@@ -195,13 +195,34 @@ def text_page_batches(
     return batches
 
 
+def _expand_nested_account_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Expand any batch part carrying a nested ``accounts`` array into per-account parts."""
+    expanded: list[dict[str, Any]] = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        nested = part.get("accounts")
+        if isinstance(nested, list) and any(isinstance(item, dict) for item in nested):
+            for item in nested:
+                if not isinstance(item, dict):
+                    continue
+                account_part = dict(item)
+                for shared_key in ("institution", "period_start", "period_end"):
+                    if _is_empty(account_part.get(shared_key)) and not _is_empty(part.get(shared_key)):
+                        account_part[shared_key] = part[shared_key]
+                expanded.append(account_part)
+        else:
+            expanded.append(part)
+    return expanded
+
+
 def merge_paged_extractions(
     parts: list[dict[str, Any]],
     *,
     allow_multiple_accounts: bool = False,
 ) -> dict[str, Any]:
     """Merge per-batch extraction payloads into one whole-document payload."""
-    dict_parts = [part for part in parts if isinstance(part, dict)]
+    dict_parts = _expand_nested_account_parts(parts)
     if not dict_parts:
         raise ValueError("merge_paged_extractions needs at least one dict payload")
     if len(dict_parts) == 1:
@@ -256,7 +277,7 @@ def merge_paged_extractions(
 
 def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group multi-account batch parts into one merged payload per distinct account (#2983)."""
-    dict_parts = [part for part in parts if isinstance(part, dict)]
+    dict_parts = _expand_nested_account_parts(parts)
     if not dict_parts:
         raise ValueError("split_paged_extractions_by_account needs at least one dict payload")
 

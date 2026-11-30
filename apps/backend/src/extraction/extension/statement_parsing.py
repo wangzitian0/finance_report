@@ -13,6 +13,7 @@ from infra2_sdk.telemetry import bind_log_context
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import TraceEmitter
@@ -54,6 +55,7 @@ from src.extraction.extension.statement_runs import (
     create_run,
     fail_run,
     finish_run,
+    heartbeat_run,
     lock_statement_for_run,
 )
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
@@ -482,7 +484,11 @@ async def handle_parse_failure(
             return
         if job is not None:
             resolved_error_code = _run_error_code(error_type, message)
-            fail_diagnostics = diagnostics or build_redacted_diagnostics(failure_code=resolved_error_code)
+            fail_diagnostics = (
+                {**diagnostics, "failure_code": diagnostics.get("failure_code") or resolved_error_code}
+                if diagnostics is not None
+                else build_redacted_diagnostics(failure_code=resolved_error_code)
+            )
             try:
                 await fail_run(
                     db,
@@ -998,17 +1004,34 @@ async def _execute_statement_ingestion(
         slices: list[AccountExtractionSlice] | None = None
         split_meta_agreed: bool | None = None
 
+        async def _flush_diagnostics(diag: dict[str, Any]) -> None:
+            try:
+                async with session_maker() as diag_session:
+                    await heartbeat_run(diag_session, job.run_id, result_summary={"diagnostics": diag})
+                    await diag_session.commit()
+            except SQLAlchemyError as diag_exc:
+                logger.warning(
+                    "statement.parsing.diagnostics_flush_failed",
+                    run_id=str(job.run_id),
+                    error_type=type(diag_exc).__name__,
+                )
+
         try:
             async with parsing_heartbeat(job.run_id, session_maker):
                 if _uses_split_extraction(service_instance):
                     checkpoint("extraction_started")
                     try:
+                        extract_kwargs: dict[str, Any] = {
+                            "institution": job.institution,
+                            "user_id": job.user_id,
+                            "file_type": file_type,
+                            "hints": hints,
+                        }
+                        if isinstance(service_instance, ExtractionService):
+                            extract_kwargs["on_diagnostics"] = _flush_diagnostics
                         slices, split_meta_agreed = await service_instance.extract_document_slices(
                             source_doc,
-                            institution=job.institution,
-                            user_id=job.user_id,
-                            file_type=file_type,
-                            hints=hints,
+                            **extract_kwargs,
                         )
                     except ExtractionError as exc:
                         async with session_maker() as err_session:

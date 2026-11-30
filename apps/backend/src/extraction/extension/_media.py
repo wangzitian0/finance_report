@@ -329,7 +329,10 @@ class _MediaMixin:
         """
         pages = read_pdf_text_pages(file_content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES)
         if not pages or not text_prints_money("\n".join(pages)):
+            self._text_covers_all_pages = False
             return None
+        self._active_page_count = len(pages)
+        self._text_covers_all_pages = all(len(page.strip()) >= 20 for page in pages)
         return text_page_batches(
             pages,
             self.PDF_TEXT_MAX_PAGES,

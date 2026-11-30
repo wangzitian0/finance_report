@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.config import settings
+from src.extraction import DocumentSource
 from src.extraction.base.paged_extraction import merge_paged_extractions
 from src.extraction.base.validation import balance_is_evaluable
 from src.extraction.extension.service import ExtractionError, ExtractionService
@@ -137,6 +138,7 @@ def test_AC_extraction_3039_prefect_worker_poll_interval_is_bounded():
     assert "PREFECT_WORKER_QUERY_SECONDS" in script
     assert "--prefetch-seconds" in script
     assert "--limit" in script
+    assert "PREFECT_WORKER_CONCURRENCY_LIMIT:-2" in script
 
 
 def test_AC_extraction_text_page_batches_splits_by_pages_and_chars():
@@ -197,3 +199,214 @@ async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_pa
     assert len(merged["transactions"]) == 5
     assert 1 < max_in_flight <= 3
     assert sorted(seen_ranges) == [(1, 15), (16, 16), (17, 17), (18, 18), (19, 19)]
+
+
+async def test_AC_extraction_complete_digital_pdf_stops_without_vision_escalation():
+    """Full-page digital PDFs with verified numbers stop after Pass 2 when unimproved instead of escalating to PNG vision."""
+    service = ExtractionService()
+    tampered_payload = _bank("12.50")
+    calls: list[bool] = []
+
+    async def fake_with_meta(**kwargs):
+        read_text = bool(kwargs.get("read_text_layer", True))
+        calls.append(read_text)
+        service._active_modality = "pdf_text" if read_text else "pdf_vision"
+        service._active_page_count = 6
+        service._active_batch_count = 1
+        service._text_covers_all_pages = True
+        service._active_pass_durations_ms.append(120)
+        return dict(tampered_payload), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(
+            service,
+            "_extract_financial_data_with_meta",
+            side_effect=fake_with_meta,
+        ),
+        patch(
+            "src.extraction.extension.service.read_pdf_text_layer",
+            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="tampered.pdf"),
+            institution="DBS",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 1
+    assert calls == [True, True]
+    assert service._active_modality == "pdf_text"
+
+
+async def test_AC_extraction_hybrid_pdf_with_blank_page_still_escalates_to_vision():
+    """Hybrid PDFs where text layer misses image-only pages still escalate Pass 3 to vision OCR."""
+    service = ExtractionService()
+    tampered_payload = _bank("12.50")
+    calls: list[bool] = []
+
+    async def fake_with_meta(**kwargs):
+        read_text = bool(kwargs.get("read_text_layer", True))
+        calls.append(read_text)
+        service._active_modality = "pdf_text" if read_text else "pdf_vision"
+        service._active_page_count = 6
+        service._active_batch_count = 1
+        service._text_covers_all_pages = False
+        service._active_pass_durations_ms.append(120)
+        return _bank("0") if not read_text else dict(tampered_payload), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(
+            service,
+            "_extract_financial_data_with_meta",
+            side_effect=fake_with_meta,
+        ),
+        patch(
+            "src.extraction.extension.service.read_pdf_text_layer",
+            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4 hybrid", filename="hybrid.pdf"),
+            institution="DBS",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 1
+    assert calls == [True, True, False]
+    assert service._active_modality == "pdf_vision"
+
+
+async def test_AC_extraction_pre_model_diagnostics_flushed_even_when_cancelled():
+    """PRE_MODEL diagnostics reach on_diagnostics before the first model response completes."""
+    import asyncio
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    flushed: list[dict] = []
+
+    async def record_diag(diag: dict) -> None:
+        flushed.append(dict(diag))
+
+    async def stall_and_cancel(**kwargs):
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(service, "_build_text_page_batches", return_value=[[{"type": "text", "text": "[Page 1]\n10.00"}]]),
+        patch.object(service, "_extract_json_with_model", side_effect=stall_and_cancel),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await service.extract_document_slices(
+                DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="slow.pdf"),
+                institution="DBS",
+                user_id=__import__("uuid").uuid4(),
+                file_type="pdf",
+                on_diagnostics=record_diag,
+            )
+    assert len(flushed) >= 1
+    assert flushed[0]["modality"] == "pdf_text"
+    assert flushed[0]["page_count"] == 1
+    assert flushed[0]["batch_count"] == 1
+
+
+async def test_AC_extraction_duplicate_currency_triggers_pass2_accounts_feedback():
+    """DuplicateCurrencyError in Pass 1 retries Pass 2 with 'accounts' feedback before rejecting."""
+    service = ExtractionService()
+    seen_feedback: list[str] = []
+    pass1_dup = {
+        "institution": "Carson Bank",
+        "currency": "USD",
+        "period_start": "2019-07-01",
+        "period_end": "2019-07-31",
+        "opening_balance": "3005.93",
+        "closing_balance": "6682.22",
+        "balances": [
+            {"currency": "USD", "opening": "3005.93", "closing": "6682.22"},
+            {"currency": "USD", "opening": "926.18", "closing": "913.01"},
+        ],
+        "transactions": [{"date": "2019-07-01", "amount": "100.00", "direction": "IN", "currency": "USD"}],
+    }
+    pass2_split = {
+        "institution": "Carson Bank",
+        "period_start": "2019-07-01",
+        "period_end": "2019-07-31",
+        "accounts": [
+            {
+                "account_last4": "6547",
+                "currency": "USD",
+                "opening_balance": "3005.93",
+                "closing_balance": "6682.22",
+                "transactions": [{"date": "2019-07-31", "amount": "3676.29", "direction": "IN", "currency": "USD"}],
+            },
+            {
+                "account_last4": "3216",
+                "currency": "USD",
+                "opening_balance": "926.18",
+                "closing_balance": "913.01",
+                "transactions": [{"date": "2019-07-22", "amount": "13.17", "direction": "OUT", "currency": "USD"}],
+            },
+        ],
+    }
+
+    async def fake_with_meta(**kwargs):
+        seen_feedback.append(str(kwargs.get("feedback") or ""))
+        service._text_covers_all_pages = True
+        return (pass1_dup if len(seen_feedback) == 1 else pass2_split), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+        patch("src.extraction.extension.service.read_pdf_text_layer", return_value=None),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="carson.pdf"),
+            institution="Carson Bank",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 2
+    assert len(seen_feedback) == 2 and '"accounts"' in seen_feedback[1]
+
+
+def test_AC_extraction_paged_merge_unnests_nested_accounts_across_batches():
+    """Batch parts carrying nested accounts[] trigger MultipleAccountsError and merge cleanly per sub-account."""
+    from src.extraction.base.paged_extraction import MultipleAccountsError, split_paged_extractions_by_account
+
+    parts = [
+        {
+            "institution": "Carson Bank",
+            "period_start": "2019-07-01",
+            "period_end": "2019-07-31",
+            "accounts": [
+                {
+                    "account_last4": "6547",
+                    "currency": "USD",
+                    "opening_balance": "3005.93",
+                    "closing_balance": "6682.22",
+                    "transactions": [{"date": "2019-07-01", "amount": "10.00", "direction": "IN"}],
+                },
+                {
+                    "account_last4": "3216",
+                    "currency": "USD",
+                    "opening_balance": "926.18",
+                    "closing_balance": "913.01",
+                    "transactions": [{"date": "2019-07-22", "amount": "13.17", "direction": "OUT"}],
+                },
+            ],
+        },
+        {
+            "institution": "Carson Bank",
+            "account_last4": "6547",
+            "currency": "USD",
+            "transactions": [{"date": "2019-07-15", "amount": "20.00", "direction": "IN"}],
+        },
+    ]
+    with pytest.raises(MultipleAccountsError):
+        merge_paged_extractions(parts)
+    accounts = split_paged_extractions_by_account(parts)
+    by_last4 = {a["account_last4"]: a for a in accounts}
+    assert set(by_last4) == {"6547", "3216"}
+    assert len(by_last4["6547"]["transactions"]) == 2
+    assert len(by_last4["3216"]["transactions"]) == 1
