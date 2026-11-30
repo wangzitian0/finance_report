@@ -208,6 +208,35 @@ def _per_currency_validation_response(per_currency: list[dict], primary_currency
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _QuarantinedBalanceRow:
+    """Lightweight transaction projection for quarantined review balance consistency."""
+
+    amount: Decimal
+    direction: str
+    currency: str
+
+
+def _quarantined_balance_rows(statement: StatementSummary) -> list[_QuarantinedBalanceRow]:
+    metadata = getattr(statement, "extraction_metadata", None)
+    raw_rows = metadata.get("quarantined_transactions") if isinstance(metadata, dict) else None
+    if not isinstance(raw_rows, list) or not raw_rows:
+        return []
+    fallback_currency = (statement.currency or "USD").strip().upper() or "USD"
+    rows: list[_QuarantinedBalanceRow] = []
+    for item in raw_rows:
+        if not isinstance(item, dict) or item.get("amount") is None:
+            continue
+        rows.append(
+            _QuarantinedBalanceRow(
+                amount=Decimal(str(item["amount"])),
+                direction=str(item.get("direction") or TransactionDirection.OUT.value),
+                currency=str(item.get("currency") or fallback_currency).strip().upper() or fallback_currency,
+            )
+        )
+    return rows
+
+
 async def validate_balance_chain(
     db: AsyncSession,
     statement_id: UUID,
@@ -223,6 +252,8 @@ async def validate_balance_chain(
 
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
+
+    validation_rows: list[Any] = list(transactions) if transactions else _quarantined_balance_rows(statement)
 
     typed_balances = statement.typed_currency_balances()
     if len(typed_balances):
@@ -240,7 +271,7 @@ async def validate_balance_chain(
                 "direction": _direction_val(txn.direction),
                 "currency": txn.currency.strip().upper(),
             }
-            for txn in transactions
+            for txn in validation_rows
         ]
         eval_res = evaluate_statement_balance(
             opening=None,
@@ -290,18 +321,18 @@ async def validate_balance_chain(
 
         return _per_currency_validation_response(per_currency, primary_currency, declared_mode=True)
 
-    transaction_currencies = {txn.currency.strip().upper() for txn in transactions}
+    transaction_currencies = {txn.currency.strip().upper() for txn in validation_rows}
     scalar_currency = (statement.currency or "").strip().upper()
     if len(transaction_currencies) > 1 or (transaction_currencies and scalar_currency not in transaction_currencies):
         nets = {currency: Decimal("0") for currency in transaction_currencies}
-        for txn in transactions:
+        for txn in validation_rows:
             nets[txn.currency.strip().upper()] += _signed_txn_amount(txn)
         per_currency = [_undeclared_currency_row(ccy, nets[ccy]) for ccy in sorted(nets)]
         return _per_currency_validation_response(per_currency, scalar_currency, declared_mode=False)
 
     opening_balance = statement.effective_opening_balance() or Decimal("0")
     opening_delta = Decimal("0.00")
-    txn_payloads = [{"amount": str(txn.amount), "direction": _direction_val(txn.direction)} for txn in transactions]
+    txn_payloads = [{"amount": str(txn.amount), "direction": _direction_val(txn.direction)} for txn in validation_rows]
     eval_res = evaluate_statement_balance(
         opening=opening_balance,
         closing=statement.closing_balance if statement.closing_balance is not None else Decimal("0"),

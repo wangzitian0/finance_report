@@ -22,6 +22,7 @@ ALLOWED_SERVICE_COMMIT_BOUNDARIES = {
     ("statement_parsing.py", "_claim_statement_ingestion_phase"),
     ("statement_parsing.py", "_persist_statement_ingestion_phase"),
     ("statement_parsing.py", "StatementIngestionUseCase._end_failed_attempt"),
+    ("statement_parsing.py", "_execute_statement_ingestion._flush_diagnostics"),
     ("statement_parsing_supervisor.py", "reap_stale_parsing_runs"),
     ("statement_parsing_supervisor.py", "parsing_heartbeat.beat"),
     ("statement_workflow.py", "approve_statement_workflow"),

@@ -237,7 +237,7 @@ MariBank Singapore statement:
 # Raise this version in the same change that edits SYSTEM_PROMPT, BROKERAGE_POSITIONS_PROMPT, an entry of
 # INSTITUTION_HINTS, single-batch meta/rows templates, the shared hints block (prompts/hints.py), or the check
 # feedback block (base/findings.py). A run stores it, so an audit can tell which prompt text a run used.
-PARSING_PROMPT_TEMPLATE_VERSION = "4"
+PARSING_PROMPT_TEMPLATE_VERSION = "5"
 
 _HINTS_PURPOSE = """It never changes the output schema, the field names, the signs or the amounts.
 Use it only to find rows and fields that the document shows. Never invent data.

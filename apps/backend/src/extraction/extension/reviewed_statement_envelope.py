@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import desc, select, update
+from sqlalchemy import desc, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +35,7 @@ from src.extraction.base.run_vocabulary import RunKind
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
 from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.reviewed_statement_envelope import (
     ReviewedStatementEnvelope,
     StatementExtractionResultRecord,
@@ -335,19 +335,34 @@ async def _resolve_statement_transaction_currencies(
     db: AsyncSession,
     *,
     statement: StatementSummary,
+    source_result: StatementExtractionResult,
     user_id: UUID,
     currency: str,
 ) -> None:
-    """Propagate confirmed statement currency onto currency-unresolved Layer-2 draft rows (#3254)."""
+    """Propagate confirmed statement currency onto currency-unresolved Layer-2 rows of this statement (#3254, #3268)."""
     uploaded_doc_id = getattr(statement, "uploaded_document_id", None)
     if uploaded_doc_id is None:
         return
+    fact_ids = {t.fact_id for t in source_result.transactions if getattr(t, "fact_id", None)}
+    if not fact_ids:
+        return
+    alias_txn_ids = select(AtomicTransactionIdentity.atomic_txn_id).where(
+        AtomicTransactionIdentity.user_id == user_id,
+        or_(
+            AtomicTransactionIdentity.identity_hash.in_(fact_ids),
+            AtomicTransactionIdentity.legacy_hash.in_(fact_ids),
+        ),
+    )
     await db.execute(
         update(AtomicTransaction)
         .where(
             AtomicTransaction.user_id == user_id,
             AtomicTransaction.currency_unresolved.is_(True),
             AtomicTransaction.source_documents.contains([{"doc_id": str(uploaded_doc_id)}]),
+            or_(
+                AtomicTransaction.dedup_hash.in_(fact_ids),
+                AtomicTransaction.id.in_(alias_txn_ids),
+            ),
         )
         .values(
             currency=currency,
@@ -436,7 +451,7 @@ async def confirm_reviewed_statement_envelope(
         _apply_envelope_to_statement(statement, existing)
         if statement.status not in _REVIEW_ENDED_STATUSES:
             await _resolve_statement_transaction_currencies(
-                db, statement=statement, user_id=user_id, currency=existing.currency
+                db, statement=statement, source_result=source_result, user_id=user_id, currency=existing.currency
             )
         await db.flush()
         return existing
@@ -491,7 +506,7 @@ async def confirm_reviewed_statement_envelope(
     db.add(envelope)
     _apply_envelope_to_statement(statement, envelope)
     await _resolve_statement_transaction_currencies(
-        db, statement=statement, user_id=user_id, currency=envelope.currency
+        db, statement=statement, source_result=source_result, user_id=user_id, currency=envelope.currency
     )
     await db.flush()
     return envelope

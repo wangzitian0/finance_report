@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from src.extraction.base.issue_codes import (
 )
 from src.extraction.base.findings import (
     Finding,
+    FindingCode,
     PassScore,
     check_feedback_block,
     document_findings,
@@ -151,6 +152,26 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_page_count: int | None = None
         self._active_batch_count: int | None = None
         self._active_pass_durations_ms: list[int] = []
+        self._text_covers_all_pages: bool = False
+        self._diagnostics_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+
+    async def _emit_diagnostics(
+        self,
+        *,
+        balance_gap: Decimal | str | None = None,
+        failure_code: str | None = None,
+    ) -> None:
+        self.last_run_diagnostics = build_redacted_diagnostics(
+            modality=self._active_modality,
+            page_count=self._active_page_count,
+            batch_count=self._active_batch_count,
+            pass_durations_ms=self._active_pass_durations_ms,
+            balance_gap=balance_gap,
+            failure_code=failure_code,
+        )
+        sink = self._diagnostics_sink
+        if sink is not None:
+            await sink(self.last_run_diagnostics)
 
     async def _extract_csv_source(self, source: DocumentSource, *, institution: str | None) -> dict[str, Any]:
         if not source.content:
@@ -209,6 +230,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         user_id: UUID,
         file_type: str = "pdf",
         hints: RunHints | None = None,
+        on_diagnostics: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> tuple[list[AccountExtractionSlice], bool | None]:
         """Extract raw document slices via CSV parser or multimodal LLM without touching DB."""
         if not isinstance(source, DocumentSource):
@@ -225,6 +247,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_page_count = None
         self._active_batch_count = None
         self._active_pass_durations_ms = []
+        self._text_covers_all_pages = False
+        self._diagnostics_sink = on_diagnostics
         logger.info(
             "Parsing document",
             institution=institution or "(auto-detect)",
@@ -258,6 +282,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 logger.exception("Failed to parse document")
                 raise ExtractionError(f"Failed to parse document: {e}") from e
             raise
+        finally:
+            self._diagnostics_sink = None
 
     async def materialize_extracted_slices(
         self,
@@ -774,7 +800,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     batch_count=self._active_batch_count,
                     pass_durations_ms=self._active_pass_durations_ms,
                     expected_closing=statement.closing_balance,
-                    calculated_closing=balance_result.get("actual_closing"),
+                    calculated_closing=balance_result.get("expected_closing"),
                     balance_gap=diag_gap,
                     suspect_row_indices=suspect_row_indices,
                     rows_not_in_text_indices=rows_not_in_text or (),
@@ -1078,9 +1104,25 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     )
                 except _PASS_FAILURES as exc:
                     # A later pass that fails this way never discards the kept pass. Without a kept pass, two
-                    # balances in one currency end the loop with a message for the user, and an unknown error is
-                    # raised. An error of another class is a bug: it ends the loop with that error.
+                    # balances in one currency retry once with top-level "accounts" guidance before failing.
                     if best is None and isinstance(exc, DuplicateCurrencyError):
+                        if attempt + 1 < max_attempts:
+                            last_error = last_pass_error = exc
+                            feedback = check_feedback_block(
+                                [
+                                    Finding(
+                                        FindingCode.BALANCE_MISMATCH,
+                                        f"The previous answer listed multiple balances in {exc.currency} (several "
+                                        f'accounts in one PDF). Return top-level "accounts": [{{"account_last4": '
+                                        f'"1234", "currency": "{exc.currency}", "opening_balance": "...", '
+                                        f'"closing_balance": "...", "transactions": [...]}}] with one object per '
+                                        f'distinct account instead of repeating {exc.currency} in "balances".',
+                                    )
+                                ]
+                            )
+                            read_text_layer = used_text_layer
+                            await self._emit_diagnostics()
+                            continue
                         raise ExtractionError(
                             f"This statement lists several balances in {exc.currency}, usually several accounts in "
                             "one PDF. Upload one account per file."
@@ -1095,6 +1137,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         error=str(exc)[:300],
                     )
                     last_error = last_pass_error = exc
+                    await self._emit_diagnostics()
                     # A pass that gave no reading has no check result. The next pass reads the pages another way.
                     read_text_layer = False
                     continue
@@ -1116,17 +1159,38 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 best, best_score, best_findings, improved = current_parse, score, findings, True
             else:
                 improved = False
+            await self._emit_diagnostics(balance_gap=best_score.gap if best_score.evaluable else None)
             if not best_findings:
                 return best
-            if not improved and (not best_score.balance_fails or (not extract_overridden and not used_text_layer)):
-                # The pass did not improve the kept pass: either the document lacks what checks ask for, or a vision pass could not repair the gap.
+            text_complete_and_verified = bool(
+                used_text_layer
+                and self._text_covers_all_pages
+                and best_score.rows > 0
+                and not (
+                    best_score.codes
+                    & {
+                        FindingCode.OPENING_NOT_IN_TEXT,
+                        FindingCode.CLOSING_NOT_IN_TEXT,
+                        FindingCode.ROWS_NOT_IN_TEXT,
+                    }
+                )
+            )
+            if not improved and (
+                not best_score.balance_fails
+                or text_complete_and_verified
+                or (not extract_overridden and not used_text_layer)
+            ):
+                # The pass did not improve the kept pass: either the document lacks what checks ask for, a complete
+                # digital text layer already verified the source numbers, or a vision pass could not repair the gap.
                 break
             # The next pass gets the check results of the kept pass. The text checks judge the text, so the
-            # next pass reads the text again. A balance gap sends the last pass to the page images, and each
-            # pass after the second.
+            # next pass reads the text again. A balance gap sends the last pass to the page images, except when
+            # all pages already carry verified digital text.
             feedback = check_feedback_block(best_findings)
             last_pass_is_next = attempt + 2 >= max_attempts
-            read_text_layer = not best_score.balance_fails or (attempt == 0 and not last_pass_is_next)
+            read_text_layer = (
+                text_complete_and_verified or not best_score.balance_fails or (attempt == 0 and not last_pass_is_next)
+            )
 
         if best is not None and best_score is not None:
             if max_attempts > 1:
@@ -1413,6 +1477,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_page_count = (
             int(total_pages_attr) if isinstance(total_pages_attr, int) else sum(len(batch) for batch in media_batches)
         )
+        await self._emit_diagnostics()
 
         async def _call(messages: list[dict[str, Any]], *, batch_index: int, pages: int) -> dict[str, Any]:
             started = time.perf_counter()

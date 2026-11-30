@@ -141,7 +141,10 @@ def _balance_finding(reading: dict[str, Any], transactions: list[dict[str, Any]]
         f"The opening balance {_quoted(reading.get('opening_balance'))} plus the rows gives "
         f"{_quoted(result['expected_closing'])}. The closing balance of the answer is "
         f"{_quoted(reading.get('closing_balance'))}. The difference is {_quoted(result['difference'])}. "
-        "Look for a missing row, a row read twice, or a wrong direction."
+        "Look for a missing row, a row read twice, or a wrong direction. "
+        "If the document prints separate sub-accounts (distinct account numbers with their own opening and closing balances), "
+        'return a top-level "accounts" list with one {account_last4, currency, opening_balance, closing_balance, transactions} object per account; '
+        "include cleared checks from any CHECKS table as OUT transactions, and exclude DAILY BALANCE SUMMARY rows."
     )
     if same:
         feedback += f" An amount equal to the difference: {_name_rows(transactions, same)}."

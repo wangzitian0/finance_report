@@ -320,7 +320,7 @@ async def test_AC_extraction_reviewed_envelope_3_5_7_trace_reparse_and_append_on
 
 
 async def test_reviewed_envelope_resolves_missing_transaction_currency(db, test_user):
-    """#3254: confirm_reviewed_statement_envelope resolves missing transaction_currency onto Layer-2 rows."""
+    """#3254/#3268: confirm_reviewed_statement_envelope resolves missing transaction_currency onto matching Layer-2 rows."""
     from src.extraction.base.source_vocabulary import DocumentStatus, DocumentType, TransactionDirection
     from src.extraction.orm.layer1 import UploadedDocument
     from src.extraction.orm.layer2 import AtomicTransaction
@@ -328,6 +328,7 @@ async def test_reviewed_envelope_resolves_missing_transaction_currency(db, test_
     statement, account, result, _ = await _seed_statement_source_and_account(
         db, test_user, source_digest="e" * 64, transaction_currency=None
     )
+    account.currency = "INR"
     assert "transaction_currency" in result.missing_required_facts
     doc = UploadedDocument(
         user_id=test_user.id,
@@ -346,9 +347,9 @@ async def test_reviewed_envelope_resolves_missing_transaction_currency(db, test_
         amount=Decimal("10.00"),
         direction=TransactionDirection.IN,
         description="Salary",
-        currency="SGD",
+        currency="XXX",
         currency_unresolved=True,
-        dedup_hash="dedup-icici-row-1",
+        dedup_hash="row-1",
         source_documents=[{"doc_id": str(doc.id)}],
     )
     db.add(txn)
@@ -358,13 +359,135 @@ async def test_reviewed_envelope_resolves_missing_transaction_currency(db, test_
         db,
         user_id=test_user.id,
         statement_id=statement.id,
-        command=_command(account_id=account.id, source_result_digest=result.content_digest),
+        command=replace(_command(account_id=account.id, source_result_digest=result.content_digest), currency="INR"),
     )
     await db.refresh(statement)
     await db.refresh(txn)
-    assert envelope.currency == "SGD"
-    assert statement.currency == "SGD"
-    assert txn.currency == "SGD"
+    assert envelope.currency == "INR"
+    assert statement.currency == "INR"
+    assert txn.currency == "INR"
     assert txn.currency_unresolved is False
     assert txn.currency_resolved_by == test_user.id
     assert txn.currency_resolved_at is not None
+
+
+async def test_confirming_one_sibling_statement_leaves_other_sibling_currency_unresolved(db, test_user):
+    """#3268: confirming one sibling statement updates only its own unresolved rows, leaving sibling rows untouched."""
+    from src.extraction.base.source_vocabulary import DocumentStatus, DocumentType, TransactionDirection
+    from src.extraction.orm.layer1 import UploadedDocument
+    from src.extraction.orm.layer2 import AtomicTransaction
+
+    doc = UploadedDocument(
+        user_id=test_user.id,
+        file_path="statements/consolidated.pdf",
+        original_filename="consolidated.pdf",
+        file_hash="c" * 64,
+        document_type=DocumentType.BANK_STATEMENT,
+        status=DocumentStatus.COMPLETED,
+    )
+    db.add(doc)
+    await db.flush()
+
+    async def _seed_sibling(*, sub_key: str, last4: str, fact_id: str, account_name: str, currency: str):
+        stmt = StatementSummary(
+            user_id=test_user.id,
+            uploaded_document_id=doc.id,
+            file_hash="c" * 64,
+            sub_account_key=sub_key,
+            institution="Consolidated Bank",
+            account_last4=last4,
+            currency=None,
+            status=BankStatementStatus.PARSED,
+        )
+        acct = await make_account(db, test_user.id, name=account_name, type=AccountType.ASSET, currency=currency)
+        db.add(stmt)
+        await db.flush()
+        res = StatementExtractionResult.create(
+            producer_version="llm@1",
+            source_content_digest=("1" if last4 == "1001" else "2") * 64,
+            source_type=StatementSourceType.BANK,
+            evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+            institution="Consolidated Bank",
+            account_last4=last4,
+            period_start=None,
+            period_end=None,
+            balances=(),
+            transactions=(
+                ExtractedTransactionFact(
+                    fact_id=fact_id,
+                    transaction_date=date(2026, 1, 2),
+                    description=f"Deposit {last4}",
+                    amount=Decimal("10.00"),
+                    direction="IN",
+                    currency=None,
+                    balance_after=None,
+                    confidence=Decimal("0.90"),
+                ),
+            ),
+            positions=(),
+            confidence=Decimal("0.90"),
+            balance_validated=None,
+            warnings=(),
+            review_reasons=("source facts require confirmation",),
+            provenance=SourceProvenance(
+                intake_mode="pdf", method=ExtractionMethod.LIVE_LLM, provider="zai", model="glm-5.3-flash"
+            ),
+            statement_currency=None,
+        )
+        traces = build_extraction_trace_records(
+            res,
+            user_id=test_user.id,
+            execution_id=f"test:{stmt.id}:result:{res.result_id}",
+            occurred_at=datetime.now(UTC),
+        )
+        await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+        await persist_statement_extraction_result(
+            db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
+        )
+        return stmt, acct, res
+
+    stmt_hkd, acct_hkd, res_hkd = await _seed_sibling(
+        sub_key="", last4="1001", fact_id="fact-hkd-1001", account_name="Consolidated HKD", currency="HKD"
+    )
+    stmt_usd, _acct_usd, _res_usd = await _seed_sibling(
+        sub_key="2002:USD", last4="2002", fact_id="fact-usd-2002", account_name="Consolidated USD", currency="USD"
+    )
+    txn_hkd = AtomicTransaction(
+        user_id=test_user.id,
+        txn_date=date(2026, 1, 2),
+        amount=Decimal("10.00"),
+        direction=TransactionDirection.IN,
+        description="Deposit 1001",
+        currency="XXX",
+        currency_unresolved=True,
+        dedup_hash="fact-hkd-1001",
+        source_documents=[{"doc_id": str(doc.id)}],
+    )
+    txn_usd = AtomicTransaction(
+        user_id=test_user.id,
+        txn_date=date(2026, 1, 2),
+        amount=Decimal("10.00"),
+        direction=TransactionDirection.IN,
+        description="Deposit 2002",
+        currency="XXX",
+        currency_unresolved=True,
+        dedup_hash="fact-usd-2002",
+        source_documents=[{"doc_id": str(doc.id)}],
+    )
+    db.add_all([txn_hkd, txn_usd])
+    await db.flush()
+
+    await _confirm(
+        db,
+        user_id=test_user.id,
+        statement_id=stmt_hkd.id,
+        command=replace(_command(account_id=acct_hkd.id, source_result_digest=res_hkd.content_digest), currency="HKD"),
+    )
+    await db.refresh(txn_hkd)
+    await db.refresh(txn_usd)
+    await db.refresh(stmt_usd)
+    assert txn_hkd.currency == "HKD" and txn_hkd.currency_unresolved is False
+    assert txn_usd.currency == "XXX"
+    assert txn_usd.currency_unresolved is True
+    assert txn_usd.currency_resolved_by is None
+    assert stmt_usd.currency is None

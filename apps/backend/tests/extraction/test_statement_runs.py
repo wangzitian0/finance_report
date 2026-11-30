@@ -494,3 +494,43 @@ async def test_statement_run_record_exposes_persisted_diagnostics(db, test_user)
     assert records[0].diagnostics.modality == "pdf_vision"
     assert records[0].diagnostics.failure_code == "provider_rate_limited"
     assert records[0].error_code == "provider_rate_limited"
+
+
+async def test_statement_run_record_backfills_reaped_failure_code_in_diagnostics(db, test_user) -> None:
+    """Reaped heartbeat_lost runs preserve partial diagnostics and surface failure_code='heartbeat_lost'."""
+    from sqlalchemy import update
+
+    from src.extraction import list_runs, reap_stale_runs
+    from src.extraction.base.issue_codes import build_redacted_diagnostics
+    from src.extraction.extension.statement_runs import HEARTBEAT_LOST
+    from src.extraction.orm.statement_run import StatementRun
+
+    s1 = await make_run_statement(db, test_user)
+    run_with_partial = await claim_test_run(db, s1)
+    await db.execute(
+        update(StatementRun)
+        .where(StatementRun.id == run_with_partial.id)
+        .values(
+            heartbeat_at=datetime.now(UTC) - timedelta(minutes=10),
+            result_summary={
+                "diagnostics": build_redacted_diagnostics(modality="pdf_text", page_count=6, batch_count=1)
+            },
+        )
+    )
+    s2 = await make_run_statement(db, test_user)
+    run_without_diag = await claim_test_run(db, s2)
+    await db.execute(
+        update(StatementRun)
+        .where(StatementRun.id == run_without_diag.id)
+        .values(heartbeat_at=datetime.now(UTC) - timedelta(minutes=10))
+    )
+    await db.commit()
+    await reap_stale_runs(db)
+    await db.commit()
+
+    r1 = (await list_runs(db, s1.id, test_user.id))[0]
+    r2 = (await list_runs(db, s2.id, test_user.id))[0]
+    assert r1.error_code == HEARTBEAT_LOST
+    assert r1.diagnostics is not None and r1.diagnostics.modality == "pdf_text"
+    assert r1.diagnostics.failure_code == "heartbeat_lost"
+    assert r2.diagnostics is not None and r2.diagnostics.failure_code == "heartbeat_lost"

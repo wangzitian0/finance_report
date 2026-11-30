@@ -41,7 +41,7 @@ from src.audit import (
     canonical_json_digest,
     text_digest,
 )
-from src.extraction.base.issue_codes import RunDiagnosticsSnapshot
+from src.extraction.base.issue_codes import RunDiagnosticsSnapshot, classify_run_failure_code
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.run_vocabulary import (
     ACTIVE_RUN_STATES,
@@ -322,10 +322,34 @@ def _to_run_record(run: StatementRun) -> StatementRunRecord:
     ]
     summary = run.result_summary or {}
     outcome = summary.get("outcome")
+    diagnostics = RunDiagnosticsSnapshot.from_dict(summary.get("diagnostics"))
+    if run.state is RunState.FAILED and run.error_code:
+        if run.error_code in {HEARTBEAT_LOST, CLAIM_TIMEOUT}:
+            resolved_failure_code = run.error_code
+        else:
+            resolved_failure_code = classify_run_failure_code(
+                error_type=run.error_code, message=run.error_message or ""
+            ).value
+        if diagnostics is None:
+            diagnostics = RunDiagnosticsSnapshot(failure_code=resolved_failure_code)
+        elif diagnostics.failure_code is None:
+            diagnostics = RunDiagnosticsSnapshot(
+                modality=diagnostics.modality,
+                page_count=diagnostics.page_count,
+                batch_count=diagnostics.batch_count,
+                pass_durations_ms=list(diagnostics.pass_durations_ms),
+                expected_closing=diagnostics.expected_closing,
+                calculated_closing=diagnostics.calculated_closing,
+                balance_gap=diagnostics.balance_gap,
+                suspect_row_indices=list(diagnostics.suspect_row_indices),
+                rows_not_in_text_indices=list(diagnostics.rows_not_in_text_indices),
+                issue_codes=list(diagnostics.issue_codes),
+                failure_code=resolved_failure_code,
+            )
     return StatementRunRecord(
         **{name: getattr(run, name) for name in names},
         outcome=outcome if isinstance(outcome, str) else None,
-        diagnostics=RunDiagnosticsSnapshot.from_dict(summary.get("diagnostics")),
+        diagnostics=diagnostics,
         # A stored row that the current rules reject must not break the audit list: no validation here.
         hints=RunHints.model_construct(keywords=list(run.hints.get("keywords", [])), note=run.hints.get("note")),
     )
