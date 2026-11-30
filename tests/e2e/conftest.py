@@ -148,13 +148,6 @@ def config() -> TestConfig:
 
 
 @pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
-
-@pytest.fixture(scope="session")
 async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
     state = await register_e2e_user(TestConfig.APP_URL, "e2e-session")
     yield state

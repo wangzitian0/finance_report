@@ -1143,6 +1143,21 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
         )
         for dec in browser_fn.decorator_list
     )
+    e2e_ini = (ROOT / "tests/e2e/pytest.ini").read_text(encoding="utf-8")
+    assert "asyncio_default_fixture_loop_scope = session" in e2e_ini
+    assert "asyncio_default_test_loop_scope = session" in e2e_ini
+
+    from common.testing import test_selection
+
+    calls: list[list[str]] = []
+    test_selection.run_pytest(
+        ["tests/e2e/test_auth_flows.py"],
+        "e2e",
+        stage_env={},
+        runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
+    )
+    assert "asyncio_default_fixture_loop_scope=session" in calls[-1]
+    assert "asyncio_default_test_loop_scope=session" in calls[-1]
 
 
 @pytest.mark.asyncio
@@ -1185,7 +1200,6 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
 
     mock_client.post.assert_awaited_once()
     assert (
-        mock_client.post.call_args.kwargs["headers"]["Authorization"]
-        == "Bearer tok-1"
+        mock_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-1"
     )
     assert deleted == [(TestConfig.APP_URL, fake_state)]

@@ -57,7 +57,18 @@ def run_pytest(
     ``STRICT_E2E_GATES=1``: without it a rejected AI/OCR statement is a skip (#2914).
     ``workers > 1`` runs the nodes in that many pytest-xdist processes (#3241).
     """
-    flags = ["-v", "--tb=short", "-o", "addopts=", "-m", marker]
+    flags = [
+        "-v",
+        "--tb=short",
+        "-o",
+        "addopts=",
+        "-o",
+        "asyncio_default_fixture_loop_scope=session",
+        "-o",
+        "asyncio_default_test_loop_scope=session",
+        "-m",
+        marker,
+    ]
     if workers > 1 and len(nodes) > 1:
         flags.extend(("--numprocesses", str(workers)))
     if junit_path is not None:
