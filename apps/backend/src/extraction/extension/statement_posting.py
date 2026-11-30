@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
@@ -425,7 +426,7 @@ async def auto_create_posted_entries_for_statement(
                 await EvidenceGraphIntegrationService().record_journal_postings_batch(
                     db, user_id=user_id, postings=postings
                 )
-        except Exception as evidence_exc:
+        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
             logger.warning(
                 "Evidence-graph journal-posting batch lineage failed (posting continues)",
                 extra={

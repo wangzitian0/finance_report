@@ -168,6 +168,32 @@ async def _find_legacy_source_entry(
     return result.scalar_one_or_none()
 
 
+async def _lock_txn_statements(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
+    """Acquire StatementSummary locks before AtomicTransaction to keep global lock order (#3055)."""
+    source_docs = await db.scalar(
+        select(AtomicTransaction.source_documents)
+        .where(AtomicTransaction.id == transaction_id)
+        .where(effective_statement_transaction_filter(user_id))
+    )
+    doc_ids: list[UUID] = []
+    for entry in source_docs or []:
+        if isinstance(entry, dict) and entry.get("doc_id"):
+            try:
+                doc_ids.append(UUID(str(entry["doc_id"])))
+            except (TypeError, ValueError):
+                continue
+    if not doc_ids:
+        return
+    await db.execute(
+        select(StatementSummary.id)
+        .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
+        .where(StatementSummary.user_id == user_id)
+        .where(UploadedDocument.id.in_(doc_ids))
+        .order_by(StatementSummary.id)
+        .with_for_update(key_share=True)
+    )
+
+
 async def submit_reviewed_disposition(
     db: AsyncSession,
     *,
@@ -179,11 +205,11 @@ async def submit_reviewed_disposition(
 ) -> JournalEntry:
     """Append one reviewed causal decision and post its single source entry.
 
-    The source transaction is locked first. Its semantic digest becomes the
-    idempotency key: a retry of the same reviewed decision returns the existing
-    source entry, while a different decision is rejected instead of rewriting
-    accounting history.
+    Follows the global lock order: StatementSummary -> AtomicTransaction ->
+    ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
+    postings to one shared counter account never deadlock, #3055).
     """
+    await _lock_txn_statements(db, user_id=user_id, transaction_id=transaction_id)
     transaction_result = await db.execute(
         select(AtomicTransaction)
         .where(AtomicTransaction.id == transaction_id)
@@ -213,7 +239,7 @@ async def submit_reviewed_disposition(
         select(Account)
         .where(Account.id == command.counter_account_id)
         .where(Account.user_id == user_id)
-        .with_for_update(key_share=True)  # the same insert takes FOR KEY SHARE on the account of its answer
+        .with_for_update(read=True, key_share=True)
     )
     counter_account = counter_result.scalar_one_or_none()
     if counter_account is None:

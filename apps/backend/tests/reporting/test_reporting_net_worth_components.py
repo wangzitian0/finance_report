@@ -379,3 +379,21 @@ async def test_income_statement_includes_applied_classification_breakdown(db: As
     assert (await generate_income_statement(db, test_user.id, start_date=rep_date, end_date=rep_date, currency="SGD"))[
         "classification_breakdown"
     ] == [{"account_name": "Salary", "account_type": "INCOME", "classified_count": 1, "avg_confidence": 95.0}]
+
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.exc import OperationalError
+
+    from src.reporting import ReportError
+    from src.reporting.extension.income_statement import _load_classification_breakdown
+
+    broken_db = AsyncMock()
+    broken_db.execute.side_effect = OperationalError("stmt", {}, Exception("db down"))
+    with pytest.raises(ReportError, match="Failed to load classification breakdown"):
+        await _load_classification_breakdown(
+            broken_db,
+            user_id=test_user.id,
+            account_types=(AccountType.INCOME, AccountType.EXPENSE),
+            start_date=rep_date,
+            end_date=rep_date,
+        )

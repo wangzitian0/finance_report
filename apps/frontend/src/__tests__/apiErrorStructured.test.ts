@@ -35,7 +35,25 @@ it.each([
     }),
     null,
     null,
-    null,
+    "x: field required",
+  ],
+  [
+    422,
+    JSON.stringify({
+      detail: [
+        {
+          loc: ["body", "email"],
+          msg: "value is not a valid email address",
+          type: "value_error",
+        },
+        { loc: ["body", "password"], msg: "field required", type: "missing" },
+      ],
+      error_id: "validation_error",
+      request_id: "req-422",
+    }),
+    "validation_error",
+    "req-422",
+    "email: value is not a valid email address; password: field required",
   ],
   [500, "plain text failure", null, null, "plain text failure"],
 ] as const)(

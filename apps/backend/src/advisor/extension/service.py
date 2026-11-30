@@ -17,7 +17,9 @@ from typing import Any, cast
 from uuid import UUID
 
 from infra2_sdk.llm import DecodingSpec
+from pydantic import ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
@@ -49,7 +51,7 @@ from src.llm import (
     estimate_tokens,
 )
 from src.llm.extension.agent import CallSite, iterate_text, model_call_failed
-from src.observability import get_logger
+from src.observability import get_logger, record_core_loop_degraded
 from src.platform import require_base_currency
 from src.platform.base.errors import DomainError
 from src.portfolio import PortfolioNotFoundError, PortfolioService, active_stock_symbols
@@ -413,10 +415,14 @@ class AIAdvisorService:
                 ).model_dump(mode="json")
             readiness["document_status"] = PersonalReportPackageSnapshotStatus.DRAFT.value
             return readiness
-        except Exception as exc:
-            logger.warning("Failed to load advisor report readiness", error=str(exc))
+        except (SQLAlchemyError, DomainError, ValidationError, ValueError, RuntimeError, TimeoutError) as exc:
+            record_core_loop_degraded(stage="advisor_report_readiness", reason=type(exc).__name__)
+            logger.warning("Failed to load advisor report readiness", error=str(exc), error_type=type(exc).__name__)
             return {
-                "state": "draft",
+                "state": "unavailable",
+                "status": "unavailable",
+                "unavailable": True,
+                "error_type": type(exc).__name__,
                 "label": "Unavailable",
                 "action_href": "/reports?tab=package",
                 "blocking_count": 0,
@@ -426,7 +432,7 @@ class AIAdvisorService:
                     "authoritative_input_count": 0,
                     "unproven_input_count": 0,
                 },
-                "document_status": "draft",
+                "document_status": PersonalReportPackageSnapshotStatus.DRAFT.value,
             }
 
     async def _load_workflow_status(
@@ -446,28 +452,34 @@ class AIAdvisorService:
                     base_currency=base_currency,
                 )
             )
-        except Exception as exc:
-            logger.warning("Failed to load advisor workflow status", error=str(exc))
+        except (SQLAlchemyError, DomainError, ValidationError, ValueError, RuntimeError, TimeoutError) as exc:
+            record_core_loop_degraded(stage="advisor_workflow_status", reason=type(exc).__name__)
+            logger.warning("Failed to load advisor workflow status", error=str(exc), error_type=type(exc).__name__)
             return {
-                "primary_state": "empty",
-                "next_action": {
-                    "type": "upload",
-                    "count": 0,
-                    "href": "/upload",
-                    "label": "Upload statements",
-                    "summary": "Add source documents to start the workflow.",
-                },
+                "status": "unavailable",
+                "unavailable": True,
+                "error_type": type(exc).__name__,
+                "primary_state": "unavailable",
+                "next_action": None,
                 "event_counts": {"unread": 0, "action_required": 0, "blocked": 0},
-                "report_readiness": {"state": "none", "blocking_count": 0, "href": "/reports"},
+                "report_readiness": {"state": "unavailable", "blocking_count": 0, "href": "/reports"},
             }
 
     async def _load_market_data_status(self, db: AsyncSession, user_id: UUID) -> dict[str, Any]:
         try:
             fx_pairs = await app_reads.fx_pairs()(db, user_id, include_default=True)
             statuses = await get_market_data_status(db, pairs=fx_pairs, symbols=await active_stock_symbols(db, user_id))
-        except Exception as exc:
-            logger.warning("Failed to load advisor market data status", error=str(exc))
-            statuses = []
+        except (SQLAlchemyError, DomainError, ValueError, RuntimeError, TimeoutError) as exc:
+            record_core_loop_degraded(stage="advisor_market_data_status", reason=type(exc).__name__)
+            logger.warning("Failed to load advisor market data status", error=str(exc), error_type=type(exc).__name__)
+            return {
+                "status": "unavailable",
+                "unavailable": True,
+                "error_type": type(exc).__name__,
+                "statuses": [],
+                "stale_count": 0,
+                "stale_scopes": [],
+            }
         rows = [self._jsonable(s) for s in statuses]
         stale = [r for r in rows if r.get("fresh") is False]
         return {"statuses": rows, "stale_count": len(stale), "stale_scopes": [str(r.get("scope")) for r in stale]}
@@ -489,13 +501,20 @@ class AIAdvisorService:
                 "total_market_value": "0.00",
                 "currency": require_base_currency(base_currency),
             }
-        except Exception as exc:
-            logger.warning("Failed to load advisor portfolio summary", error=str(exc))
-            return {"available": False, "limitation": "Portfolio summary is unavailable."}
+        except (SQLAlchemyError, DomainError, ValueError, RuntimeError, TimeoutError) as exc:
+            record_core_loop_degraded(stage="advisor_portfolio_summary", reason=type(exc).__name__)
+            logger.warning("Failed to load advisor portfolio summary", error=str(exc), error_type=type(exc).__name__)
+            return {
+                "available": False,
+                "status": "unavailable",
+                "unavailable": True,
+                "error_type": type(exc).__name__,
+                "limitation": "Portfolio summary is unavailable.",
+            }
 
     def _advisor_readiness(self, readiness: dict[str, Any]) -> dict[str, Any]:
         state = str(readiness.get("state", "draft"))
-        return {
+        result: dict[str, Any] = {
             "package_id": readiness.get("package_id"),
             "state": state,
             "label": readiness.get("label", state),
@@ -506,6 +525,10 @@ class AIAdvisorService:
             "generated_at": readiness.get("generated_at"),
             "stale_since": readiness.get("stale_since"),
         }
+        if readiness.get("unavailable"):
+            result["unavailable"] = True
+            result["status"] = readiness.get("status", "unavailable")
+        return result
 
     def _advisor_authority_coverage(self, readiness: dict[str, Any]) -> dict[str, Any]:
         cov = readiness.get("input_coverage") or {}
@@ -551,7 +574,7 @@ class AIAdvisorService:
                 "review_required",
                 ["workflow"],
                 "Pending review items may affect report readiness and advisory conclusions.",
-                str(workflow.get("next_action", {}).get("href") or "/audit"),
+                str((workflow.get("next_action") or {}).get("href") or "/audit"),
             )
         if market_data["stale_count"]:
             add(
@@ -577,6 +600,24 @@ class AIAdvisorService:
                 ["cash_flow", "reconciliation"],
                 "Unreviewed reconciliation items should not be used as trusted cash-flow conclusions.",
                 "/reconciliation?tab=review-queue",
+            )
+        unavailable_sources = [
+            name
+            for name, payload in (
+                ("report_readiness", readiness),
+                ("workflow", workflow),
+                ("market_data", market_data),
+                ("portfolio", portfolio),
+            )
+            if payload.get("unavailable")
+        ]
+        if unavailable_sources:
+            add(
+                f"Advisor context is partially unavailable ({', '.join(unavailable_sources)}).",
+                "unavailable",
+                unavailable_sources,
+                "Do not treat unavailable context sections as empty or healthy until source loaders recover.",
+                "/reports",
             )
         if not suggestions:
             add(
@@ -755,7 +796,7 @@ class AIAdvisorService:
         await db.flush()
         try:
             await db.refresh(message)
-        except Exception:
+        except (SQLAlchemyError, RuntimeError):
             logger.warning("Failed to refresh message after flush", exc_info=True)
         return message
 

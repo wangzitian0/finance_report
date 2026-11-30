@@ -7,8 +7,10 @@ closing-balance source check compares the stored closing balance with it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from src.extraction.extension._base import logger
+from src.observability import record_core_loop_degraded
 
 Word = tuple[float, float, float, float, str]
 
@@ -127,6 +129,55 @@ def _extract_document_text(document) -> list[str]:
     return pages
 
 
+TextLayerStatus = Literal["ok", "no_text", "read_error"]
+
+
+@dataclass(frozen=True, slots=True)
+class TextLayerResult:
+    """Typed outcome of reading a PDF text layer (#3279)."""
+
+    status: TextLayerStatus
+    pages: tuple[str, ...] | None = None
+    error_type: str | None = None
+    error: str | None = None
+
+    @property
+    def text(self) -> str | None:
+        if self.status == "ok" and self.pages is not None:
+            return "\n".join(self.pages)
+        return None
+
+
+def read_pdf_text_result(file_content: bytes | None, *, max_pages: int | None = None) -> TextLayerResult:
+    """Read the text layer of each PDF page and distinguish empty/scanned PDFs from read errors."""
+    if not file_content:
+        return TextLayerResult(status="no_text")
+    try:
+        import fitz
+    except ImportError as exc:
+        logger.warning("PyMuPDF is unavailable; skipping the PDF text layer")
+        record_core_loop_degraded(stage="pdf_text_layer", reason="ImportError")
+        return TextLayerResult(status="read_error", error_type="ImportError", error=str(exc))
+    try:
+        document = fitz.open(stream=file_content, filetype="pdf")
+    except (fitz.FileDataError, RuntimeError, ValueError, OSError, TypeError) as exc:
+        logger.warning("PDF text layer could not be opened", error_type=type(exc).__name__)
+        record_core_loop_degraded(stage="pdf_text_layer", reason=type(exc).__name__)
+        return TextLayerResult(status="read_error", error_type=type(exc).__name__, error=str(exc))
+    try:
+        if max_pages is not None and len(document) > max_pages:
+            return TextLayerResult(status="no_text")
+        pages = _extract_document_text(document)
+        status: TextLayerStatus = "ok" if any(page.strip() for page in pages) else "no_text"
+        return TextLayerResult(status=status, pages=tuple(pages))
+    except (fitz.FileDataError, RuntimeError, ValueError, OSError, TypeError) as exc:
+        logger.warning("PDF text layer could not be read", error_type=type(exc).__name__)
+        record_core_loop_degraded(stage="pdf_text_layer", reason=type(exc).__name__)
+        return TextLayerResult(status="read_error", error_type=type(exc).__name__, error=str(exc))
+    finally:
+        document.close()
+
+
 def read_pdf_text_pages(file_content: bytes | None, *, max_pages: int | None = None) -> list[str] | None:
     """Return the text of each PDF page, or None when the PDF has no readable text.
 
@@ -136,27 +187,8 @@ def read_pdf_text_pages(file_content: bytes | None, *, max_pages: int | None = N
     With ``max_pages`` set, a PDF above that page count returns None. The vision
     extraction fails above the same count anyway.
     """
-    if not file_content:
-        return None
-    try:
-        import fitz
-    except ImportError:
-        logger.warning("PyMuPDF is unavailable; skipping the PDF text layer")
-        return None
-    try:
-        document = fitz.open(stream=file_content, filetype="pdf")
-    except Exception as exc:
-        logger.info("PDF text layer could not be opened", error_type=type(exc).__name__)
-        return None
-    try:
-        if max_pages is not None and len(document) > max_pages:
-            return None
-        return _extract_document_text(document)
-    except Exception as exc:
-        logger.info("PDF text layer could not be read", error_type=type(exc).__name__)
-        return None
-    finally:
-        document.close()
+    result = read_pdf_text_result(file_content, max_pages=max_pages)
+    return list(result.pages) if result.pages is not None else None
 
 
 def read_pdf_text_layer(file_content: bytes | None, *, max_pages: int | None = None) -> str | None:

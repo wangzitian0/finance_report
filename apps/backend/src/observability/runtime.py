@@ -31,7 +31,7 @@ def get_observability_status() -> dict[str, Any]:
         from src.observability.telemetry_metrics import is_metrics_export_active
 
         metrics_export_enabled = is_metrics_export_active()
-    except Exception:  # pragma: no cover
+    except (ImportError, AttributeError, RuntimeError):  # pragma: no cover
         metrics_export_enabled = False
     return {
         "otel_exporter_configured": exporter_configured,

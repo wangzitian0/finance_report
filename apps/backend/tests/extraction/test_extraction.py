@@ -534,3 +534,87 @@ async def test_parse_document_activates_split_single_batch_on_vision_images():
     assert sum("HEADER & BALANCES CHECK ONLY" in prompt for prompt in calls) == 1
     assert result.requires_review is False
     assert result.confidence <= Decimal("0.80")
+
+
+async def test_brokerage_position_snapshot_without_institution_persists_as_parsed(db):
+    """#3167: brokerage/POSITION_SNAPSHOT without an institution stays PARSED with missing fact, not ExtractionError."""
+    from unittest.mock import AsyncMock
+
+    from src.extraction import StatementEvidenceType
+
+    service = ExtractionService()
+    payload = {
+        "institution": None,
+        "currency": "USD",
+        "period_start": "2026-06-30",
+        "period_end": "2026-06-30",
+        "positions": [
+            {
+                "symbol": "AAPL",
+                "quantity": "10",
+                "market_value": "2000.00",
+                "currency": "USD",
+                "snapshot_date": "2026-06-30",
+            }
+        ],
+        "transactions": [],
+    }
+    service.extract_financial_data = AsyncMock(return_value=payload)
+    result = await service.parse_document(
+        DocumentSource.resolve(path=Path("brokerage_holdings.pdf"), content=b"%PDF-1.4 dummy", filename="holdings.pdf"),
+        institution=None,
+        user_id=uuid4(),
+        file_type="pdf",
+    )
+    assert result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
+    assert result.institution is None
+    assert "institution" in result.missing_required_facts
+    assert any("institution" in reason.lower() for reason in result.review_reasons)
+
+
+async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_user):
+    """#3112: missing opening_balance must not silently substitute Decimal('0') and pass validation."""
+    from datetime import date
+
+    from src.extraction.base.source_vocabulary import BankStatementStatus, TransactionDirection
+    from src.extraction.extension.statement_validation import (
+        BalanceChainValidationError,
+        _raise_if_balance_chain_invalid,
+        validate_balance_chain,
+    )
+    from src.extraction.orm.layer2 import AtomicTransaction
+    from src.extraction.orm.statement_summary import StatementSummary
+
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=f"missing_open_{uuid4().hex[:8]}",
+        institution="DBS",
+        currency="SGD",
+        opening_balance=None,
+        closing_balance=Decimal("100.00"),
+        status=BankStatementStatus.PARSED,
+    )
+    db.add(stmt)
+    await db.flush()
+    txn = AtomicTransaction(
+        user_id=test_user.id,
+        txn_date=date(2025, 1, 15),
+        description="Salary",
+        amount=Decimal("100.00"),
+        direction=TransactionDirection.IN,
+        currency="SGD",
+        dedup_hash=f"missing_open_txn_{uuid4().hex[:8]}",
+        source_documents=[],
+    )
+    validation = await validate_balance_chain(
+        db, stmt.id, statement=stmt, transactions=[txn], include_previous_statement=False
+    )
+    assert (
+        validation["opening_balance"],
+        validation["opening_known"],
+        validation["opening_match"],
+        validation["closing_match"],
+        validation["balance_valid"],
+    ) == (None, False, False, False, False)
+    with pytest.raises(BalanceChainValidationError, match="Opening balance is required"):
+        _raise_if_balance_chain_invalid(validation)

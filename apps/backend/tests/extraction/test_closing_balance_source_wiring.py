@@ -8,7 +8,7 @@ import fitz
 import pytest
 
 from src.extraction import DocumentSource
-from src.extraction.extension.pdf_text_layer import read_pdf_text_layer
+from src.extraction.extension.pdf_text_layer import read_pdf_text_layer, read_pdf_text_result
 from src.extraction.extension.service import ExtractionService
 from src.observability import telemetry_metrics
 
@@ -145,3 +145,18 @@ async def test_AC_extraction_closing_balance_source_2_metric_and_text_layer_read
         read_pdf_text_layer(None),
         read_pdf_text_layer(b"not a pdf"),
     ) == (uncapped, None, None, None)
+
+    blank_doc = fitz.open()
+    blank_doc.new_page()
+    blank_bytes = blank_doc.tobytes()
+    blank_doc.close()
+    assert (
+        read_pdf_text_result(content).status,
+        read_pdf_text_result(blank_bytes).status,
+        read_pdf_text_result(None).status,
+        read_pdf_text_result(b"not a pdf").status,
+        read_pdf_text_result(b"not a pdf").error_type,
+    ) == ("ok", "no_text", "no_text", "read_error", "FileDataError")
+
+    corrupt_parse = await _parse(tmp_path, content=b"not a pdf", payload=_payload(COMPUTED_CLOSING), file_type="pdf")
+    assert any("could not be read (FileDataError)" in reason for reason in corrupt_parse.review_reasons)

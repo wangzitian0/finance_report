@@ -11,6 +11,7 @@ import os
 from uuid import UUID
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config import settings
@@ -79,7 +80,7 @@ async def _refresh_tenant_statistics() -> None:
             _refresh_requested = False
             try:
                 await analyze_tenant_tables(get_test_session_maker() or async_session_maker)
-            except Exception as exc:
+            except (SQLAlchemyError, OSError, TimeoutError) as exc:
                 logger.warning(
                     "statement.statistics_refresh.failed",
                     error_type=type(exc).__name__,

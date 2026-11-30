@@ -330,39 +330,65 @@ async def validate_balance_chain(
         per_currency = [_undeclared_currency_row(ccy, nets[ccy]) for ccy in sorted(nets)]
         return _per_currency_validation_response(per_currency, scalar_currency, declared_mode=False)
 
-    opening_balance = statement.effective_opening_balance() or Decimal("0")
-    opening_delta = Decimal("0.00")
-    txn_payloads = [{"amount": str(txn.amount), "direction": _direction_val(txn.direction)} for txn in validation_rows]
-    eval_res = evaluate_statement_balance(
-        opening=opening_balance,
-        closing=statement.closing_balance if statement.closing_balance is not None else Decimal("0"),
-        currency=statement.currency,
-        currency_balances=None,
-        transactions=txn_payloads,
-        tolerance=BALANCE_TOLERANCE,
-    )
-    calculated_closing = Decimal(eval_res["expected_closing"])
-
+    raw_opening_balance = statement.effective_opening_balance()
+    opening_known = raw_opening_balance is not None
     closing_known = statement.closing_balance is not None
-    closing_delta = Decimal(eval_res["raw_difference"]) if closing_known else abs(calculated_closing)
+    opening_delta = Decimal("0.00")
+    if not opening_known:
+        net_amount = sum((_signed_txn_amount(txn) for txn in validation_rows), Decimal("0"))
+        calculated_closing = net_amount.quantize(Decimal("0.01"))
+        closing_delta = (
+            abs(statement.closing_balance - calculated_closing)
+            if closing_known and statement.closing_balance is not None
+            else abs(calculated_closing)
+        )
+        opening_match = False
+        closing_match = False
+        balance_valid = False
+    else:
+        assert raw_opening_balance is not None
+        opening_balance = raw_opening_balance
+        txn_payloads = [
+            {"amount": str(txn.amount), "direction": _direction_val(txn.direction)} for txn in validation_rows
+        ]
+        eval_res = evaluate_statement_balance(
+            opening=opening_balance,
+            closing=statement.closing_balance
+            if closing_known and statement.closing_balance is not None
+            else Decimal("0"),
+            currency=statement.currency,
+            currency_balances=None,
+            transactions=txn_payloads,
+            tolerance=BALANCE_TOLERANCE,
+        )
+        calculated_closing = Decimal(eval_res["expected_closing"])
+        closing_delta = Decimal(eval_res["raw_difference"]) if closing_known else abs(calculated_closing)
+        opening_match = opening_delta <= BALANCE_TOLERANCE
+        closing_match = closing_known and closing_delta <= BALANCE_TOLERANCE
+        balance_valid = opening_match and (not closing_known or closing_delta <= BALANCE_TOLERANCE)
 
     prev_statement = await _get_previous_approved_statement(db, statement) if include_previous_statement else None
     result: dict = {
-        "opening_balance": str(opening_balance),
+        "opening_balance": str(raw_opening_balance) if opening_known else None,
         "closing_balance": str(statement.closing_balance) if closing_known else None,
         "calculated_closing": str(calculated_closing),
         "opening_delta": str(opening_delta),
         "closing_delta": str(closing_delta),
-        "opening_match": opening_delta <= BALANCE_TOLERANCE,
+        "opening_known": opening_known,
+        "opening_match": opening_match,
         "closing_known": closing_known,
-        "closing_match": closing_known and closing_delta <= BALANCE_TOLERANCE,
-        "balance_valid": (opening_delta <= BALANCE_TOLERANCE)
-        and (not closing_known or closing_delta <= BALANCE_TOLERANCE),
+        "closing_match": closing_match,
+        "balance_valid": balance_valid,
         "per_currency": [],
         "validated_at": datetime.now(UTC).isoformat(),
     }
-    if prev_statement is not None and prev_statement.closing_balance is not None:
-        cross_period_delta = opening_balance - prev_statement.closing_balance
+    if (
+        opening_known
+        and raw_opening_balance is not None
+        and prev_statement is not None
+        and prev_statement.closing_balance is not None
+    ):
+        cross_period_delta = raw_opening_balance - prev_statement.closing_balance
         result["previous_closing_balance"] = str(prev_statement.closing_balance)
         result["previous_period_end"] = prev_statement.period_end.isoformat() if prev_statement.period_end else None
         result["cross_period_delta"] = str(cross_period_delta)
@@ -425,6 +451,8 @@ def _raise_if_balance_chain_invalid(validation_result: dict) -> None:
     ]
     if failed_currencies:
         raise BalanceChainValidationError(f"Balance mismatch for currency: {', '.join(failed_currencies)}")
+    if validation_result.get("opening_known") is False:
+        raise BalanceChainValidationError("Opening balance is required to validate statement balance chain")
 
     verdict = evaluate_promotion(
         [

@@ -127,3 +127,16 @@ async def test_chat_message_midstream_failure_emits_error_event_and_prefirst_fai
     )
     with pytest.raises(ServiceUnavailableError, match="AI service temporarily unavailable"):
         await chat_router.chat_message(ChatRequest(message="Hi"), user_id=uuid4())
+
+
+async def test_suggestions_propagates_domain_error_as_service_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#3279: chat suggestions must not silently return [] on domain/DB failures."""
+    from src.platform import DomainError
+
+    service_instance = MagicMock()
+    service_instance.get_advisor_suggestions = AsyncMock(side_effect=DomainError("advisor broken"))
+    monkeypatch.setattr(chat_router, "AIAdvisorService", lambda: service_instance)
+
+    ctx = SimpleNamespace(db=AsyncMock(), user_id=uuid4(), get_base_currency=AsyncMock(return_value="SGD"))
+    with pytest.raises(ServiceUnavailableError, match="Structured chat suggestions are temporarily unavailable"):
+        await chat_router.suggestions(include_structured=True, ctx=ctx)

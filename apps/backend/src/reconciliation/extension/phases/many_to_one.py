@@ -38,7 +38,12 @@ async def run_many_to_one_phase(
             continue
         group_total = sum((txn.amount for txn in group), Decimal("0.00"))
         group_date = max(txn.txn_date for txn in group)
-        candidates = context.get_candidates_for_date(group_date)
+        candidates = [
+            entry
+            for entry in context.get_candidates_for_date(group_date)
+            if str(entry.id) not in context.consumed_entry_ids
+            and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
+        ]
         if not candidates:
             continue
         candidates = prune_candidates(
@@ -74,6 +79,7 @@ async def run_many_to_one_phase(
                 best_entry = entry
 
         if best_candidate and best_entry:
+            context.consumed_entry_ids.update(best_candidate.journal_entry_ids or [])
             status = (
                 ReconciliationStatus.AUTO_ACCEPTED
                 if auto_accept(best_candidate.score, context.config)

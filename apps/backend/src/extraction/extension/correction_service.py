@@ -26,6 +26,7 @@ async def _resolve_statement_for_transaction(
     *,
     user_id: UUID,
     txn: AtomicTransaction,
+    for_update: bool = False,
 ) -> StatementSummary | None:
     """Resolve the parent StatementSummary for an AtomicTransaction."""
     from src.extraction.orm.statement_summary import StatementSummary
@@ -46,7 +47,7 @@ async def _resolve_statement_for_transaction(
             pass
 
     if doc_ids:
-        result = await db.execute(
+        stmt_query = (
             select(StatementSummary)
             .where(
                 StatementSummary.user_id == user_id,
@@ -55,6 +56,9 @@ async def _resolve_statement_for_transaction(
             .order_by(StatementSummary.created_at.desc())
             .limit(1)
         )
+        if for_update:
+            stmt_query = stmt_query.with_for_update(key_share=True)
+        result = await db.execute(stmt_query)
         statement = result.scalar_one_or_none()
         if statement is not None:
             return statement
@@ -64,7 +68,7 @@ async def _resolve_statement_for_transaction(
         doc_result = await db.execute(select(UploadedDocument.file_hash).where(UploadedDocument.id.in_(doc_ids)))
         file_hashes = [h for h in doc_result.scalars().all() if h]
         if file_hashes:
-            stmt_result = await db.execute(
+            hash_query = (
                 select(StatementSummary)
                 .where(
                     StatementSummary.user_id == user_id,
@@ -73,6 +77,9 @@ async def _resolve_statement_for_transaction(
                 .order_by(StatementSummary.created_at.desc())
                 .limit(1)
             )
+            if for_update:
+                hash_query = hash_query.with_for_update(key_share=True)
+            stmt_result = await db.execute(hash_query)
             statement = stmt_result.scalar_one_or_none()
             if statement is not None:
                 return statement
@@ -115,6 +122,9 @@ async def record_correction(
         if account_result.scalar_one_or_none() is None:
             raise ResourceNotFoundError(f"Account {corrected_account_id} not found")
 
+    # Lock StatementSummary before ClassificationRule -> AtomicTransaction -> Account (#3055).
+    statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
+
     from src.extraction.extension.transaction_classification import apply_user_transaction_correction
 
     original_category, resolved_account_id = await apply_user_transaction_correction(
@@ -124,6 +134,14 @@ async def record_correction(
         corrected_category=corrected_category,
         corrected_account_id=corrected_account_id,
     )
+
+    if corrected_account_id is not None:
+        await db.execute(
+            select(Account.id)
+            .where(Account.id == corrected_account_id)
+            .where(Account.user_id == user_id)
+            .with_for_update(read=True, key_share=True)
+        )
 
     correction = CorrectionLog(
         user_id=user_id,
@@ -139,7 +157,6 @@ async def record_correction(
     # Reclassify posted entry / supersede transfer legs and repost if statement is approved (#2423)
     from src.extraction.base.source_vocabulary import BankStatementStatus
 
-    statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn)
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
         from src.ledger import JournalEntry, JournalEntryStatus, current_anchored_journal_entries
         from src.ledger.extension.repository import void_journal_entry
@@ -227,12 +244,14 @@ async def get_few_shot_examples(
     if not rows:
         return []
 
-    # Deduplicate by correction pattern, keep most common examples
-    seen_patterns: set[tuple[str | None, str]] = set()
+    # Deduplicate by normalized merchant/description + corrected category so distinct merchants
+    # never collapse into one example when original_category is None (#3279).
+    seen_patterns: set[tuple[str, str]] = set()
     examples: list[dict] = []
 
     for row in rows:
-        pattern = (row.original_category, row.corrected_category)
+        normalized_desc = " ".join((row.transaction_description or "").strip().casefold().split())
+        pattern = (normalized_desc, row.corrected_category)
         if pattern in seen_patterns:
             continue
         seen_patterns.add(pattern)

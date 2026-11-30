@@ -1062,8 +1062,8 @@ async def _retire_model_rows(db: AsyncSession, user_id: UUID, txn_id: UUID, *, k
     )
 
 
-async def _raise_if_superseded_by_rerun(db: AsyncSession, user_id: UUID, suggestion_id: UUID) -> None:
-    """Raise ConflictError with live_suggestion_id when a draft was superseded by a newer suggestion."""
+async def _raise_if_not_pending_draft(db: AsyncSession, user_id: UUID, suggestion_id: UUID) -> None:
+    """Raise ConflictError when a suggestion is superseded or no longer a pending DRAFT (#3056, #3279)."""
     row = (
         await db.execute(
             select(TransactionClassification)
@@ -1072,27 +1072,30 @@ async def _raise_if_superseded_by_rerun(db: AsyncSession, user_id: UUID, suggest
             .where(AtomicTransaction.user_id == user_id)
         )
     ).scalar_one_or_none()
-    if row is None or row.status is not ClassificationStatus.SUPERSEDED or row.superseded_by_id is None:
-        return
-    direct_successor = row.superseded_by_id
-    current_id: UUID = direct_successor
-    seen: set[UUID] = {row.id}
-    for _ in range(25):
-        if current_id in seen:
-            break
-        seen.add(current_id)
-        nxt = await db.get(TransactionClassification, current_id)
-        if nxt is None or nxt.status is not ClassificationStatus.SUPERSEDED or nxt.superseded_by_id is None:
-            break
-        current_id = nxt.superseded_by_id
-    raise ConflictError(
-        "Classification suggestion was superseded by a newer suggestion.",
-        detail_payload={
-            "message": "Classification suggestion was superseded by a newer suggestion.",
-            "superseded_by_id": str(direct_successor),
-            "live_suggestion_id": str(current_id),
-        },
-    )
+    if row is None:
+        raise ConflictError("Classification suggestion is no longer pending.")
+    if row.status is ClassificationStatus.SUPERSEDED and row.superseded_by_id is not None:
+        direct_successor = row.superseded_by_id
+        current_id: UUID = direct_successor
+        seen: set[UUID] = {row.id}
+        for _ in range(25):
+            if current_id in seen:
+                break
+            seen.add(current_id)
+            nxt = await db.get(TransactionClassification, current_id)
+            if nxt is None or nxt.status is not ClassificationStatus.SUPERSEDED or nxt.superseded_by_id is None:
+                break
+            current_id = nxt.superseded_by_id
+        raise ConflictError(
+            "Classification suggestion was superseded by a newer suggestion.",
+            detail_payload={
+                "message": "Classification suggestion was superseded by a newer suggestion.",
+                "superseded_by_id": str(direct_successor),
+                "live_suggestion_id": str(current_id),
+            },
+        )
+    if row.status is not ClassificationStatus.DRAFT:
+        raise ConflictError(f"Classification suggestion is already {row.status.value} and cannot be modified.")
 
 
 async def apply_suggestion_feedback(
@@ -1111,14 +1114,17 @@ async def apply_suggestion_feedback(
     )
     row = (await db.execute(pending)).first()
     if row is None:
-        await _raise_if_superseded_by_rerun(db, user_id, suggestion_id)
-        return "recorded"
-    # The lock order of a correction and of a re-ask: the policy-rule lock, then the row (#2994).
+        await _raise_if_not_pending_draft(db, user_id, suggestion_id)
+        raise ConflictError("Classification suggestion is no longer pending.")
+    # Lock order: ClassificationRule -> AtomicTransaction -> TransactionClassification -> Account (#2994, #3055).
     await _lock_policy_rule(db, user_id, policy_for(row[1].txn_date))
+    await db.execute(
+        select(AtomicTransaction.id).where(AtomicTransaction.id == row[1].id).with_for_update(key_share=True)
+    )
     row = (await db.execute(pending.with_for_update(of=TransactionClassification))).first()
     if row is None:
-        await _raise_if_superseded_by_rerun(db, user_id, suggestion_id)
-        return "recorded"
+        await _raise_if_not_pending_draft(db, user_id, suggestion_id)
+        raise ConflictError("Classification suggestion is no longer pending.")
     classification, txn = row
     previous = classification.tags if isinstance(classification.tags, dict) else {}
     if action == "reject":
@@ -1128,7 +1134,28 @@ async def apply_suggestion_feedback(
         await db.flush()
         return "rejected"
     if action != "edit_accept":
-        classification.tags = {**previous, "accepted_by_user": True}
+        tags = {**{key: value for key, value in previous.items() if key != SUSPENSE_TAG}, "accepted_by_user": True}
+        raw_cat = previous.get("category")
+        accepted_category: TransactionCategory | None = None
+        if isinstance(raw_cat, str):
+            try:
+                accepted_category = TransactionCategory(raw_cat.strip().upper())
+            except ValueError:
+                accepted_category = None
+        if accepted_category is not None:
+            if accepted_category in BALANCE_SHEET_ACCOUNTS:
+                if classification.account_id is None:
+                    classification.account_id = (
+                        await _balance_sheet_account(db, user_id, accepted_category, txn.currency)
+                    ).id
+                tags.setdefault("intent", balance_sheet_intent(accepted_category, txn.direction).value)
+            elif accepted_category in CATEGORY_ACCOUNTS and classification.account_id is None:
+                classification.account_id = (
+                    await _resolve_category_account(db, user_id, accepted_category, txn.currency)
+                ).id
+        classification.tags = tags
+        classification.status = ClassificationStatus.APPLIED
+        await _retire_model_rows(db, user_id, txn.id, keep=classification.id)
         await db.flush()
         return "accepted"
 
@@ -1199,7 +1226,10 @@ async def apply_user_transaction_correction(
     corrected_account_id: UUID | None = None,
 ) -> tuple[str | None, UUID | None]:
     category = _validate_corrected_category({"value": corrected_category}, txn)
-    rule = await _ensure_policy_rule(db, user_id, policy_for(txn.txn_date))
+    policy = policy_for(txn.txn_date)
+    await _lock_policy_rule(db, user_id, policy)
+    rule = await _ensure_policy_rule(db, user_id, policy)
+    await db.execute(select(AtomicTransaction.id).where(AtomicTransaction.id == txn.id).with_for_update(key_share=True))
     prior = (await classification_suggestions(db, [txn.id])).get(txn.id)
     original_category = prior.category if prior is not None else None
 

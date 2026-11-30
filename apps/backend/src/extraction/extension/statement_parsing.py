@@ -62,7 +62,10 @@ from src.extraction.extension.transaction_identity import TransactionIdentityRev
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import User
+from src.llm import LLMError
 from src.observability import get_logger, record_statement_parse_outcome, safe_error_message
+from src.platform import DomainError
+from src.runtime.extension.storage import StorageError
 
 logger = get_logger(__name__)
 _ORIGINAL_PARSE_DOCUMENTS = ExtractionService.parse_documents
@@ -450,7 +453,7 @@ async def handle_parse_failure(
     if statement_id is None:
         try:
             statement_id = statement.id
-        except Exception as id_exc:
+        except (SQLAlchemyError, AttributeError) as id_exc:
             logger.warning(
                 "Could not read statement id before rollback; will retry after rollback",
                 original_error=_redacted(message),
@@ -458,7 +461,7 @@ async def handle_parse_failure(
             )
     try:
         await db.rollback()
-    except Exception as rollback_exc:
+    except Exception as rollback_exc:  # noqa: BLE001 - best-effort rollback during parse-failure handling
         logger.warning(
             "Rollback failed during parse failure handling",
             statement_id=str(statement_id) if statement_id is not None else None,
@@ -467,7 +470,7 @@ async def handle_parse_failure(
     if statement_id is None:
         try:
             statement_id = statement.id
-        except Exception as id_exc:
+        except (SQLAlchemyError, AttributeError) as id_exc:
             logger.error(
                 "Could not resolve statement id in parse failure handler",
                 original_error=_redacted(message),
@@ -534,7 +537,7 @@ async def handle_parse_failure(
             safe_error_message=_redacted(message, limit=300),
         )
         record_statement_parse_outcome(outcome="failure")
-    except Exception as inner_exc:
+    except Exception as inner_exc:  # noqa: BLE001 - best-effort failure cleanup must not mask original failure
         logger.exception(
             "Failed to mark statement as rejected",
             statement_id=str(statement_id),
@@ -703,7 +706,44 @@ async def _persist_statement_ingestion_phase(
                 diagnostics=_service_diagnostics(service_instance),
             )
             return StatementIngestionOutcome(statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED)
-        except Exception as exc:
+        except LLMError as exc:
+            logger.exception(
+                "Background parsing provider failure",
+                statement_id=str(statement_id),
+                request_id=request_id,
+                phase="extraction_started",
+                error_type=type(exc).__name__,
+            )
+            await session.rollback()
+            raise RetryableStatementIngestionError(f"Statement extraction provider failure: {exc}") from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            logger.exception(
+                "Deterministic extraction error; failing fast without retry",
+                statement_id=str(statement_id),
+                request_id=request_id,
+                phase="extraction_started",
+                error_type=type(exc).__name__,
+            )
+            await handle_parse_failure(
+                statement,
+                session,
+                job=job,
+                message=f"Internal extraction error ({type(exc).__name__}): {exc}",
+                phase="extraction_started",
+                progress=None,
+                error_type=type(exc).__name__,
+                diagnostics=_service_diagnostics(service_instance),
+            )
+            return StatementIngestionOutcome(statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED)
+        except (
+            SQLAlchemyError,
+            OSError,
+            TimeoutError,
+            ConnectionError,
+            DomainError,
+            ValidationError,
+            RuntimeError,
+        ) as exc:
             logger.exception(
                 "Background parsing failed unexpectedly",
                 statement_id=str(statement_id),
@@ -924,7 +964,34 @@ async def _persist_statement_ingestion_phase(
                 request_id=request_id,
             )
             return StatementIngestionOutcome(statement_id=statement_id, status=StatementIngestionStatus.RUN_STALE)
-        except Exception as exc:
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            logger.exception(
+                "Deterministic statement finalization error; failing fast without retry",
+                statement_id=str(statement_id),
+                request_id=request_id,
+                phase="statement_persisted",
+                error_type=type(exc).__name__,
+            )
+            await handle_parse_failure(
+                statement,
+                session,
+                job=job,
+                message=f"Internal finalization error ({type(exc).__name__}): {exc}",
+                phase="statement_persisted",
+                progress=None,
+                error_type=type(exc).__name__,
+                diagnostics=_service_diagnostics(service_instance),
+            )
+            return StatementIngestionOutcome(statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED)
+        except (
+            SQLAlchemyError,
+            OSError,
+            TimeoutError,
+            ConnectionError,
+            DomainError,
+            ValidationError,
+            RuntimeError,
+        ) as exc:
             logger.exception(
                 "Failed to finalize statement parsing",
                 statement_id=str(statement_id),
@@ -975,7 +1042,7 @@ async def _execute_statement_ingestion(
         if content is None:
             try:
                 content = await content_loader(job.storage_key)
-            except Exception as exc:
+            except (StorageError, OSError, TimeoutError, ConnectionError, DomainError, RuntimeError, ValueError) as exc:
                 raise RetryableStatementIngestionError(f"Statement content load failed: {exc}") from exc
 
         source_doc = DocumentSource.resolve(
@@ -1052,7 +1119,48 @@ async def _execute_statement_ingestion(
                         )
                     except StaleRun:
                         raise
-                    except Exception as exc:
+                    except LLMError as exc:
+                        logger.exception(
+                            "Background parsing provider failure",
+                            statement_id=str(statement_id),
+                            request_id=request_id,
+                            phase=current_phase,
+                            error_type=type(exc).__name__,
+                        )
+                        raise RetryableStatementIngestionError(f"Statement extraction provider failure: {exc}") from exc
+                    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                        logger.exception(
+                            "Deterministic extraction error; failing fast without retry",
+                            statement_id=str(statement_id),
+                            request_id=request_id,
+                            phase=current_phase,
+                            error_type=type(exc).__name__,
+                        )
+                        async with session_maker() as err_session:
+                            err_stmt = await err_session.get(StatementSummary, statement_id)
+                            if err_stmt is not None:
+                                await handle_parse_failure(
+                                    err_stmt,
+                                    err_session,
+                                    job=job,
+                                    message=f"Internal extraction error ({type(exc).__name__}): {exc}",
+                                    phase=current_phase,
+                                    progress=None,
+                                    error_type=type(exc).__name__,
+                                    diagnostics=_service_diagnostics(service_instance),
+                                )
+                        return StatementIngestionOutcome(
+                            statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED
+                        )
+                    except (
+                        SQLAlchemyError,
+                        OSError,
+                        TimeoutError,
+                        ConnectionError,
+                        DomainError,
+                        ValidationError,
+                        RuntimeError,
+                    ) as exc:
                         logger.exception(
                             "Background parsing failed unexpectedly",
                             statement_id=str(statement_id),

@@ -81,3 +81,18 @@ async def test_few_shot_examples_reads_live_db_without_process_cache(db, test_us
     await db.commit()
     latest = await get_few_shot_examples(db, user_id=test_user.id)
     assert len(latest) == 10 and await get_few_shot_examples(db, user_id=test_user.id) == latest
+
+
+async def test_few_shot_examples_keeps_distinct_merchants_when_original_category_is_none(db, test_user):
+    """#3279: distinct merchants corrected to the same category with original_category=None do not collapse."""
+    t1 = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="Grab Taxi")
+    t2 = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="ComfortDelGro")
+    t3 = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="GRAB   TAXI")
+    await db.flush()
+    for txn in (t1, t2, t3):
+        await record_correction(db, user_id=test_user.id, transaction_id=txn.id, corrected_category="Transport")
+    await db.commit()
+
+    examples = await get_few_shot_examples(db, user_id=test_user.id)
+    normalized = {" ".join(ex["description"].strip().casefold().split()) for ex in examples}
+    assert len(examples) == 2 and normalized == {"grab taxi", "comfortdelgro"}

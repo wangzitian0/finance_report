@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, promote_entry_source_type
@@ -58,6 +59,20 @@ class MatchingContext:
     get_candidates_for_date: Callable[[date], list[JournalEntry]]
     get_cached_pattern_score: Callable[[AtomicTransaction], Awaitable[float]]
     semantic_scores: Mapping[str, int | None] | None = None
+    consumed_entry_ids: set[str] = field(default_factory=set)
+
+
+async def _acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None:
+    """Serialize overlapping matching runs per user on PostgreSQL (#2890)."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    lock_key = int.from_bytes(
+        hashlib.blake2b(f"reconciliation_matching:{user_id}".encode(), digest_size=8).digest(),
+        "big",
+        signed=True,
+    )
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
 
 def _build_candidate_semantic_prompt(
@@ -342,6 +357,8 @@ async def execute_matching(
         ),
     )
     repo = repository if repository is not None else SqlReconciliationRepository(db)
+    if repository is None:
+        await _acquire_matching_run_lock(db, user_id=user_id)
 
     # Read pending transactions from Layer 2 (atomic_transactions).
     transactions = await repo.list_pending_transactions(user_id, limit)
@@ -396,6 +413,7 @@ async def execute_matching(
             if release_session_for_llm and repository is None and not db.new and not db.dirty and not db.deleted:
                 await db.rollback()
                 semantic_scores = await _resolve_semantic_scores(prompts)
+                await _acquire_matching_run_lock(db, user_id=user_id)
                 transactions = await repo.list_pending_transactions(user_id, limit)
                 if not transactions:
                     return []
@@ -497,14 +515,17 @@ async def execute_matching(
             threshold=85,
             exclude_entry_ids=paired_ids,
         )
-    except Exception as e:  # noqa: BLE001 - the pairing runs after the matches are durable; the failure is an ERROR below
+    except Exception as e:
+        from src.observability import record_core_loop_degraded
+
+        record_core_loop_degraded(stage="reconciliation_transfer_pairing", reason=type(e).__name__)
         logger.error(
             "Failed to auto-pair transfers",
             user_id=str(user_id),
             error=str(e),
+            error_type=type(e).__name__,
         )
-        # Non-fatal error - continue with existing matches
-        transfer_pairs = []
+        raise
 
     if transfer_pairs:
         await persist_transfer_pairs(db, transfer_pairs)
