@@ -108,7 +108,8 @@ def flush_otel_metrics(timeout_millis: int = 10000) -> None:
         force_flush = getattr(provider, "force_flush", None)
         if callable(force_flush):
             force_flush(timeout_millis)
-    except (ImportError, AttributeError, RuntimeError, OSError, TimeoutError, TypeError, ValueError):
+    # OpenTelemetry MeterProvider.force_flush raises bare Exception if any reader fails to collect.
+    except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("OTEL metric flush failed", exc_info=True)
 
 

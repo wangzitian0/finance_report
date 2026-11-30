@@ -289,7 +289,7 @@ async def suggestions(
                 timeout_seconds=SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS,
                 error=str(exc),
             )
-        except (DomainError, SQLAlchemyError, ValueError) as exc:
+        except (DomainError, SQLAlchemyError) as exc:
             record_core_loop_degraded(stage="chat_suggestions", reason=type(exc).__name__)
             logger.warning(
                 "Failed to load structured chat suggestions",
