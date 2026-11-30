@@ -97,7 +97,17 @@ def cmd_test(args, extra_args: list[str]):
         return
     if args.e2e:
         run(
-            uv_run("python", "-m", "pytest", "-m", "e2e", "tests/e2e/") + extra_args,
+            uv_run(
+                "python",
+                "-m",
+                "pytest",
+                "-c",
+                "tests/e2e/pytest.ini",
+                "-m",
+                "e2e",
+                "tests/e2e/",
+            )
+            + extra_args,
             cwd=REPO_ROOT,
         )
         return
