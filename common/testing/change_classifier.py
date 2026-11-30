@@ -4,18 +4,21 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-LIGHTWEIGHT_EXACT = {
-    "AGENTS.md",
-    "README.md",
-    "vision.md",
-    ".github/copilot-instructions.md",
-    ".github/workflows/docs.yml",
-}
-LIGHTWEIGHT_PREFIXES = ("docs/",)
+from common.testing.matrix import (
+    CI_DEFINITION_PATHS as CI_DEFINITION_PATHS,
+    CI_FRONTEND_PREFIXES,
+    CI_LIGHTWEIGHT_EXACT as LIGHTWEIGHT_EXACT,
+    CI_LIGHTWEIGHT_PREFIXES as LIGHTWEIGHT_PREFIXES,
+    classify_ci_path,
+)
+from common.testing.preflight import API_TYPES_INPUT_GLOBS
+
+FRONTEND_PREFIXES = CI_FRONTEND_PREFIXES
 
 IMAGE_BUILD_EXACT = frozenset(
     {
@@ -36,59 +39,6 @@ IMAGE_BUILD_EXACT = frozenset(
 )
 IMAGE_BUILD_PREFIXES = ("apps/backend/scripts/",)
 
-FRONTEND_PREFIXES = ("apps/frontend/",)
-
-# Fail-closed cross-layer test selection (#2996, #3215).
-# - Vitest skips only when EVERY changed path starts with VITEST_SKIP_PREFIXES.
-# - Backend jobs skip on PRs only when EVERY changed path starts with BACKEND_TESTS_SKIP_PREFIXES.
-VITEST_SKIP_PREFIXES = ("apps/backend/",)
-BACKEND_TESTS_SKIP_PREFIXES = ("apps/frontend/",)
-
-TOOLING_LANE_PREFIXES: tuple[str, ...] = (
-    "tests/",
-    "common/",
-    "docs/reference/",
-    "apps/",
-    ".github/",
-    ".agents/",
-    ".claude/",
-    ".gemini/",
-    ".ws-publish/",
-)
-TOOLING_LANE_EXACT: frozenset[str] = frozenset(
-    {
-        "README.md",
-        "readme.md",
-        "vision.md",
-        "AGENTS.md",
-        "GEMINI.md",
-        "Makefile",
-        "pytest.ini",
-        "docker-compose.yml",
-        "toolchain.toml",
-        "mkdocs.yml",
-        "docs/hooks.py",
-        "docs/user-guide/reports.md",
-        "runtime-hooks.manifest.json",
-        ".env.example",
-        ".gitattributes",
-        ".gitignore",
-        ".node-version",
-        ".npmrc",
-        ".nvmrc",
-        ".pre-commit-config.yaml",
-        ".python-version",
-        ".tool-versions",
-    }
-)
-
-CI_DEFINITION_PATHS = frozenset(
-    {
-        ".github/workflows/ci.yml",
-        "common/testing/change_classifier.py",
-    }
-)
-
 
 @dataclass(frozen=True)
 class ChangeClassification:
@@ -99,32 +49,10 @@ class ChangeClassification:
     image_build_files: tuple[str, ...]
     image_build_required: bool
     frontend_changed: bool
-
-    def _runs_unless_all_in(self, skip_prefixes: tuple[str, ...]) -> bool:
-        return (
-            not self.files
-            or any(path in CI_DEFINITION_PATHS for path in self.files)
-            or not all(path.startswith(skip_prefixes) for path in self.files)
-        )
-
-    @property
-    def vitest_required(self) -> bool:
-        return self._runs_unless_all_in(VITEST_SKIP_PREFIXES)
-
-    @property
-    def backend_required(self) -> bool:
-        return self._runs_unless_all_in(BACKEND_TESTS_SKIP_PREFIXES)
-
-    @property
-    def tooling_required(self) -> bool:
-        return (
-            not self.files
-            or any(path in CI_DEFINITION_PATHS for path in self.files)
-            or any(
-                path in TOOLING_LANE_EXACT or path.startswith(TOOLING_LANE_PREFIXES)
-                for path in self.files
-            )
-        )
+    vitest_required: bool
+    backend_required: bool
+    tooling_required: bool
+    openapi_inputs_changed: bool
 
 
 def normalize_path(path: str) -> str:
@@ -145,31 +73,52 @@ def is_lightweight(path: str) -> bool:
     )
 
 
+def is_openapi_input(path: str) -> bool:
+    normalized = normalize_path(path)
+    return any(fnmatch.fnmatch(normalized, glob) for glob in API_TYPES_INPUT_GLOBS)
+
+
 def classify_changed_paths(paths: Iterable[str]) -> ChangeClassification:
     files = tuple(path for raw in paths if (path := normalize_path(raw)))
-    heavy_files = tuple(path for path in files if not is_lightweight(path))
-    heavy_required = bool(heavy_files or not files)
+    if not files:
+        return ChangeClassification(
+            files=(),
+            heavy_files=(),
+            heavy_required=True,
+            reason="no-changed-files-detected",
+            image_build_files=(),
+            image_build_required=True,
+            frontend_changed=True,
+            vitest_required=True,
+            backend_required=True,
+            tooling_required=True,
+            openapi_inputs_changed=True,
+        )
+
+    per_file = [classify_ci_path(path) for path in files]
+    heavy_files = tuple(
+        path
+        for path, lanes in zip(files, per_file, strict=True)
+        if lanes.heavy_required
+    )
     image_build_files = tuple(path for path in files if is_image_build_relevant(path))
     reason = (
         "runtime-or-ci-paths-changed"
         if heavy_files
-        else "no-changed-files-detected"
-        if not files
         else "lightweight-docs-or-docs-workflow-only"
-    )
-    frontend_changed = (
-        not files
-        or any(path in CI_DEFINITION_PATHS for path in files)
-        or any(path.startswith(FRONTEND_PREFIXES) for path in files)
     )
     return ChangeClassification(
         files=files,
         heavy_files=heavy_files,
-        heavy_required=heavy_required,
+        heavy_required=bool(heavy_files),
         reason=reason,
         image_build_files=image_build_files,
-        image_build_required=bool(image_build_files or not files),
-        frontend_changed=frontend_changed,
+        image_build_required=bool(image_build_files),
+        frontend_changed=any(lanes.frontend_changed for lanes in per_file),
+        vitest_required=any(lanes.vitest_required for lanes in per_file),
+        backend_required=any(lanes.backend_required for lanes in per_file),
+        tooling_required=any(lanes.tooling_required for lanes in per_file),
+        openapi_inputs_changed=any(is_openapi_input(path) for path in files),
     )
 
 
@@ -184,6 +133,10 @@ def write_github_outputs(
         ("vitest_required", str(classification.vitest_required).lower()),
         ("backend_required", str(classification.backend_required).lower()),
         ("tooling_required", str(classification.tooling_required).lower()),
+        (
+            "openapi_inputs_changed",
+            str(classification.openapi_inputs_changed).lower(),
+        ),
     ]
     with output_path.open("a", encoding="utf-8") as fh:
         fh.writelines(f"{k}={v}\n" for k, v in pairs)
@@ -202,6 +155,7 @@ def write_github_summary(
             f"- Vitest required: `{str(classification.vitest_required).lower()}`\n"
             f"- Backend required: `{str(classification.backend_required).lower()}`\n"
             f"- Tooling required: `{str(classification.tooling_required).lower()}`\n"
+            f"- OpenAPI inputs changed: `{str(classification.openapi_inputs_changed).lower()}`\n"
             f"- Changed files: `{len(classification.files)}`\n"
         )
         if classification.heavy_files:
@@ -233,6 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"vitest_required={str(classification.vitest_required).lower()}",
         f"backend_required={str(classification.backend_required).lower()}",
         f"tooling_required={str(classification.tooling_required).lower()}",
+        f"openapi_inputs_changed={str(classification.openapi_inputs_changed).lower()}",
         f"changed_files={len(classification.files)}",
     ):
         print(line)

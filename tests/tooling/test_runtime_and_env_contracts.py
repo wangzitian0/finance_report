@@ -450,7 +450,8 @@ def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
     lint_commands = "\n".join(
         str(s.get("run", "")) for s in workflow["jobs"]["lint"]["steps"]
     )
-    assert "common.testing.lockfile_registry" in lint_commands
+    assert "common.testing.preflight" in lint_commands
+    assert any(c.name == "lockfile-registry" for c in preflight.CHECKS)
 
     clean_root = tmp_path / "clean"
     lockfile = _write_lockfile(

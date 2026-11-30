@@ -2,7 +2,7 @@
 # Install: pip install pre-commit && pre-commit install
 #
 # This prevents common CI failures:
-# 1. Ruff lint errors (auto-fixed locally)
+# 1. Ruff lint and format errors (run 'make format' to auto-fix)
 # 2. Environment variable sync issues (caught before push)
 # 3. Trailing whitespace / merge conflicts
 # 4. SSOT/contract/generated-doc drift (caught at push, see pre-push block below)

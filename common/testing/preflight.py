@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import concurrent.futures
 import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -62,21 +65,35 @@ OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/main.py",
 )
 
+API_TYPES_INPUT_GLOBS: tuple[str, ...] = (
+    *OPENAPI_INPUT_GLOBS,
+    "apps/frontend/openapi.json",
+    "apps/frontend/src/lib/api-types.ts",
+    "apps/frontend/src/lib/api-operations.ts",
+    "common/platform/check_api_types.py",
+    "common/meta/extension/generate_api_operations.py",
+    "common/runtime/dev/compact_api_types.py",
+)
+
 CHECKS: tuple[Check, ...] = (
     _py_check(
         "migration-risk",
-        ("apps/backend/migrations/*",),
+        (
+            "apps/backend/migrations/*",
+            "common/meta/data/migration-risk.yaml",
+            "common/meta/extension/migration_risk.py",
+        ),
         "common.meta.extension.migration_risk",
-        why="Alembic migration changed: classify migration risk",
+        why="Alembic migration or risk manifest changed: classify migration risk",
     ),
     Check(
         name="backend-format",
-        globs=("apps/backend/*.py",),
+        globs=("apps/backend/*.py", "apps/backend/pyproject.toml"),
         commands=(
             (PY, "-m", "ruff", "check", "src", "tests"),
             (PY, "-m", "ruff", "format", "--check", "src", "tests"),
         ),
-        why="backend Python changed: ruff lint + format check",
+        why="backend Python or pyproject changed: ruff lint + format check",
         cwd="apps/backend",
     ),
     _py_check(
@@ -85,6 +102,7 @@ CHECKS: tuple[Check, ...] = (
             "apps/backend/src/config.py",
             "apps/frontend/required-env.manifest.json",
             "common/runtime/env_manifests.py",
+            "common/runtime/required-env.generated.json",
             "runtime-hooks.manifest.json",
             ".env.example",
             ".env",
@@ -96,12 +114,19 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         name="openapi-spec",
-        globs=OPENAPI_INPUT_GLOBS,
-        commands=(
-            (PY, "-m", "common.platform.generate_openapi_spec", "--check"),
-            (PY, "-m", "common.platform.check_api_types"),
+        globs=(
+            *OPENAPI_INPUT_GLOBS,
+            "apps/frontend/openapi.json",
+            "common/platform/generate_openapi_spec.py",
         ),
-        why="router/schema changed: openapi.json and frontend api-types must remain in sync (#1004, #2134)",
+        commands=((PY, "-m", "common.platform.generate_openapi_spec", "--check"),),
+        why="router/schema or openapi.json changed: openapi.json must remain in sync (#1004, #2134)",
+    ),
+    Check(
+        name="api-types",
+        globs=API_TYPES_INPUT_GLOBS,
+        commands=((PY, "-m", "common.platform.check_api_types"),),
+        why="openapi.json or frontend API types changed: api-types and api-operations must remain in sync (#1004, #2134)",
     ),
     _py_check(
         "api-reference",
@@ -115,11 +140,25 @@ CHECKS: tuple[Check, ...] = (
         why="router/schema or api.md changed: generated API reference must remain in sync",
     ),
     _py_check(
+        "user-cases-sync",
+        (
+            "common/meta/flows/user_cases_ssot.json",
+            "docs/reference/user-cases.md",
+            "common/meta/extension/generate_user_cases_doc.py",
+            "common/meta/base/user_case_proof.py",
+        ),
+        "common.meta.extension.generate_user_cases_doc",
+        "--check",
+        why="user_cases_ssot.json or user-cases.md changed: generated user-cases reference must remain in sync",
+    ),
+    _py_check(
         "toolchain-contract",
         (
             "toolchain.toml",
             ".python-version",
             ".node-version",
+            ".nvmrc",
+            ".npmrc",
             ".tool-versions",
             "apps/frontend/package.json",
             "common/runtime/check_toolchain_contract.py",
@@ -173,20 +212,79 @@ CHECKS: tuple[Check, ...] = (
         "common.meta.extension.check_tier_imports",
         why="backend source or tier gate changed: CODE-ONLY modules must not import LLM layer",
     ),
+    _py_check(
+        "model-entry-boundary",
+        ("apps/backend/src/*.py",),
+        "common.testing.preflight",
+        "--gate",
+        "model-entry-boundary",
+        why="backend source changed: product code must reach LLM models only through the entry point (#3153)",
+    ),
+    _py_check(
+        "backend-duration-seed",
+        (
+            "apps/backend/tests/*.py",
+            "apps/backend/ci/backend-test-durations.json",
+            "common/testing/backend_shard.py",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "backend-duration-seed",
+        why="backend tests or duration seed changed: every test file must be seeded in backend-test-durations.json",
+    ),
+    _py_check(
+        "skills-mirror",
+        (
+            ".agents/skills/*",
+            ".claude/skills/*",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "skills-mirror",
+        why="skills changed: .claude/skills/ must stay byte-identical to .agents/skills/",
+    ),
+    _py_check(
+        "owner-reservation-pin",
+        (
+            "AGENTS.md",
+            "tests/tooling/test_owner_reservation_pin.py",
+            "common/testing/preflight.py",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "owner-reservation-pin",
+        why="AGENTS.md changed: production reservation sentences must stay pinned",
+    ),
+    _py_check(
+        "runtime-hooks-manifest",
+        (
+            "runtime-hooks.manifest.json",
+            "common/runtime/env_manifests.py",
+            "apps/backend/src/config.py",
+            "apps/frontend/required-env.manifest.json",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "runtime-hooks-manifest",
+        why="runtime-hooks.manifest.json changed: cells, env keys, and scheduled_audit budget must remain valid",
+    ),
     Check(
         name="frontend-static",
         globs=(
             "apps/frontend/src/*",
+            "apps/frontend/playwright/*",
             "apps/frontend/package.json",
             "apps/frontend/tsconfig.json",
-            "apps/frontend/openapi.json",
+            "apps/frontend/*.js",
+            "apps/frontend/*.mjs",
+            "apps/frontend/*.ts",
+            "apps/frontend/.eslint*",
         ),
         commands=(
             ("npm", "run", "lint"),
             ("npm", "run", "typecheck"),
-            ("npm", "run", "check:api-types"),
         ),
-        why="frontend changed: eslint + tsc typecheck + openapi api-types contract sync",
+        why="frontend changed: eslint + tsc typecheck",
         cwd="apps/frontend",
     ),
 )
@@ -211,7 +309,11 @@ def select_checks(
     """Return checks whose globs match at least one changed file for ``tier``."""
     if tier != "full" and tier not in TIERS:
         raise ValueError(f"unknown tier {tier!r}: expected one of {('full', *TIERS)}")
+    from common.testing.matrix import CI_DEFINITION_PATHS
+
     files = list(changed_files)
+    if any(path in CI_DEFINITION_PATHS for path in files):
+        return [check for check in checks if tier == "full" or check.tier == tier]
     return [
         check
         for check in checks
@@ -346,6 +448,38 @@ def _working_tree_snapshot(repo_root: Path = REPO_ROOT) -> dict[str, str]:
     return snapshot
 
 
+def _run_captured_commands(
+    resolved_cmds: Sequence[tuple[str, ...]], cwd: str
+) -> tuple[bool, list[tuple[str, str]]]:
+    """Run one check's commands sequentially, buffering stdout/stderr per command."""
+    chunks: list[tuple[str, str]] = []
+    for cmd in resolved_cmds:
+        try:
+            proc = subprocess.run(
+                list(cmd),
+                cwd=cwd,
+                env=_child_env(),
+                capture_output=True,
+                text=True,
+                errors="replace",
+                check=False,
+                timeout=DEFAULT_SUBPROCESS_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            chunks.append(
+                (
+                    f"::error::Gate command timed out after {DEFAULT_SUBPROCESS_TIMEOUT}s: {' '.join(cmd)}\n",
+                    "",
+                )
+            )
+            return False, chunks
+        if proc.stdout or proc.stderr:
+            chunks.append((proc.stdout, proc.stderr))
+        if proc.returncode != 0:
+            return False, chunks
+    return True, chunks
+
+
 def run_checks(
     checks: Sequence[Check],
     *,
@@ -383,51 +517,81 @@ def run_checks(
         else None
     )
     results: list[CheckResult] = []
-    for check, cwd, resolved_cmds in prepared:
-        if ci and not quiet:
-            print(f"::group::Gate [{check.tier}] {check.name}", flush=True)
-        if is_default_runner and all(
-            dedup_results.get((cmd, cwd)) is True for cmd in resolved_cmds
-        ):
-            ok = True
-        else:
-            before_snapshot = (
-                batch_snapshot
-                if batch_snapshot is not None
-                else (_working_tree_snapshot(root) if guard_tree else {})
-            )
-            ok = True
-            for cmd in resolved_cmds:
-                if is_default_runner and dedup_results.get((cmd, cwd)) is True:
-                    continue
-                if runner(list(cmd), cwd) != 0:
-                    ok = False
-                    break
-                if is_default_runner:
-                    dedup_results[(cmd, cwd)] = True
-            if (
-                batch_snapshot is None
-                and guard_tree
-                and _working_tree_snapshot(root) != before_snapshot
-            ):
-                ok = False
-                for cmd in resolved_cmds:
-                    dedup_results.pop((cmd, cwd), None)
-                print(
-                    f"::error::Gate {check.name} mutated the working tree during execution",
-                    file=sys.stderr,
-                    flush=True,
+    if is_default_runner and len(prepared) > 1:
+        max_workers = min(8, len(prepared))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            outcomes = list(
+                pool.map(
+                    lambda item: _run_captured_commands(item[2], item[1]),
+                    prepared,
                 )
-        if ci:
-            if not quiet:
-                print("::endgroup::", flush=True)
-            if not ok:
-                print(f"::error::Gate {check.name} failed: {check.why}", flush=True)
-        results.append(CheckResult(check.name, ok))
-    if (
-        batch_snapshot is not None
-        and _working_tree_snapshot(root) != batch_snapshot
-    ):
+            )
+        for (check, _cwd, _cmds), (ok, chunks) in zip(prepared, outcomes, strict=True):
+            if ci and not quiet:
+                print(f"::group::Gate [{check.tier}] {check.name}", flush=True)
+            if not quiet or not ok:
+                for out_buf, err_buf in chunks:
+                    if out_buf:
+                        sys.stdout.write(out_buf)
+                        sys.stdout.flush()
+                    if err_buf:
+                        sys.stderr.write(err_buf)
+                        sys.stderr.flush()
+            if ci:
+                if not quiet:
+                    print("::endgroup::", flush=True)
+                if not ok:
+                    print(
+                        f"::error::Gate {check.name} failed: {check.why}",
+                        flush=True,
+                    )
+            results.append(CheckResult(check.name, ok))
+    else:
+        for check, cwd, resolved_cmds in prepared:
+            if ci and not quiet:
+                print(f"::group::Gate [{check.tier}] {check.name}", flush=True)
+            if is_default_runner and all(
+                dedup_results.get((cmd, cwd)) is True for cmd in resolved_cmds
+            ):
+                ok = True
+            else:
+                before_snapshot = (
+                    batch_snapshot
+                    if batch_snapshot is not None
+                    else (_working_tree_snapshot(root) if guard_tree else {})
+                )
+                ok = True
+                for cmd in resolved_cmds:
+                    if is_default_runner and dedup_results.get((cmd, cwd)) is True:
+                        continue
+                    if runner(list(cmd), cwd) != 0:
+                        ok = False
+                        break
+                    if is_default_runner:
+                        dedup_results[(cmd, cwd)] = True
+                if (
+                    batch_snapshot is None
+                    and guard_tree
+                    and _working_tree_snapshot(root) != before_snapshot
+                ):
+                    ok = False
+                    for cmd in resolved_cmds:
+                        dedup_results.pop((cmd, cwd), None)
+                    print(
+                        f"::error::Gate {check.name} mutated the working tree during execution",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if ci:
+                if not quiet:
+                    print("::endgroup::", flush=True)
+                if not ok:
+                    print(
+                        f"::error::Gate {check.name} failed: {check.why}",
+                        flush=True,
+                    )
+            results.append(CheckResult(check.name, ok))
+    if batch_snapshot is not None and _working_tree_snapshot(root) != batch_snapshot:
         last_name = results[-1].name if results else "static"
         print(
             f"::error::Gate {last_name} mutated the working tree during execution",
@@ -537,6 +701,263 @@ def _write_static_stamp(cache_file: Path | None, fingerprint: str) -> None:
         pass
 
 
+_MODEL_TEST_ONLY_MODULES = (
+    "vcr",
+    "pytest_recording",
+    "pydantic_ai.models.test",
+    "pydantic_ai.models.function",
+)
+_MODEL_TEST_ONLY_NAMES = ("TestModel", "FunctionModel")
+_MODEL_ENTRY_POINT_ONLY_NAMES = ("create_llm_agent", "create_llm_model")
+_MODEL_PROVIDER_SDK_MODULES = ("pydantic_ai", "openai", "anthropic")
+_MODEL_ENTRY_POINT = "apps/backend/src/llm/extension/agent.py"
+
+_OWNER_RESERVATION_PINS: tuple[str, ...] = (
+    "## Production reservation",
+    "The single definition of the production reservation.",
+    "**Only a production change returns to the owner.** A production change alters what production runs or stores (deploy, promote or apply to production; production secret write; manual production data write or deletion; production DNS, route or host change; unrecallable release; or scheduled unapproved production code).",
+    "**Self-guard:** an edit that removes, narrows or redefines the production reservation needs the owner's approval of its head SHA.",
+    "It also covers removing or weakening a pin of this section, its pin test, or the required check that runs the test.",
+    "**Production here**: the infra2 workflow `reconcile-iac-inputs.yml` with `promote_prod=true`.",
+    "- A merge that reaches **production** is a production change (Root section `Production reservation`).",
+    "Only a production change waits for the user.",
+)
+_LINE_START_RE = re.compile(r"(?:\A|\n)[ \t]*(?:(?:[->+]|\d+\.)[ \t]+)*\Z")
+_AFTER_SENTENCE_END_RE = re.compile(r"\.\s+\Z")
+
+
+def _gate_backend_duration_seed(repo_root: Path) -> int:
+    from common.testing.backend_shard import discover_test_files, file_durations
+
+    backend_root = repo_root / "apps" / "backend"
+    seed_path = backend_root / "ci" / "backend-test-durations.json"
+    if not seed_path.is_file():
+        print(f"ERROR: missing backend duration seed: {seed_path}", file=sys.stderr)
+        return 1
+    durations = json.loads(seed_path.read_text(encoding="utf-8"))
+    if len(durations) < 500:
+        print(
+            f"ERROR: backend duration seed too small ({len(durations)} < 500)",
+            file=sys.stderr,
+        )
+        return 1
+    non_positive = [
+        k for k, v in durations.items() if not isinstance(v, (int, float)) or v <= 0
+    ]
+    if non_positive:
+        print(
+            f"ERROR: non-positive backend duration entries: {non_positive[:10]}",
+            file=sys.stderr,
+        )
+        return 1
+    files = discover_test_files(backend_root)
+    per_file = file_durations(durations)
+    missing = sorted(set(files) - set(per_file))
+    if missing:
+        print(f"ERROR: unseeded backend test files: {missing}", file=sys.stderr)
+        return 1
+    print(f"[BACKEND-DURATION-SEED] PASSED ({len(files)} test files seeded).")
+    return 0
+
+
+def _tree_bytes(base: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(base).as_posix(): p.read_bytes()
+        for p in sorted(base.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+
+
+def _gate_skills_mirror(repo_root: Path) -> int:
+    agents_skills = repo_root / ".agents" / "skills"
+    claude_skills = repo_root / ".claude" / "skills"
+    if not agents_skills.is_dir() or not claude_skills.is_dir():
+        print(
+            "ERROR: .agents/skills or .claude/skills directory missing", file=sys.stderr
+        )
+        return 1
+    agents_tree = _tree_bytes(agents_skills)
+    claude_tree = _tree_bytes(claude_skills)
+    if claude_tree != agents_tree:
+        only_agents = sorted(set(agents_tree) - set(claude_tree))
+        only_claude = sorted(set(claude_tree) - set(agents_tree))
+        differing = sorted(
+            k
+            for k in (set(agents_tree) & set(claude_tree))
+            if agents_tree[k] != claude_tree[k]
+        )
+        print(
+            f"ERROR: .claude/skills/ drifted from .agents/skills/ "
+            f"(only_agents={only_agents}, only_claude={only_claude}, differing={differing})",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"[SKILLS-MIRROR] PASSED ({len(agents_tree)} mirrored file(s)).")
+    return 0
+
+
+def _dotted_name(node: object) -> str | None:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        return ".".join([node.id, *reversed(parts)])
+    return None
+
+
+def _matches_module_prefix(module: str, prefixes: tuple[str, ...]) -> bool:
+    return any(module == b or module.startswith(b + ".") for b in prefixes)
+
+
+def _imports_of_test_doubles_in(source: str, *, entry_point: bool = False) -> list[str]:
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            hits.extend(
+                f"import {alias.name}"
+                for alias in node.names
+                if _matches_module_prefix(alias.name, _MODEL_TEST_ONLY_MODULES)
+            )
+            if not entry_point:
+                hits.extend(
+                    f"import {alias.name}"
+                    for alias in node.names
+                    if _matches_module_prefix(alias.name, _MODEL_PROVIDER_SDK_MODULES)
+                )
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if _matches_module_prefix(module, _MODEL_TEST_ONLY_MODULES):
+                hits.append(f"from {module} import ...")
+            if not entry_point and _matches_module_prefix(
+                module, _MODEL_PROVIDER_SDK_MODULES
+            ):
+                hits.append(f"from {module} import ...")
+            for alias in node.names:
+                if alias.name in _MODEL_TEST_ONLY_NAMES or _matches_module_prefix(
+                    f"{module}.{alias.name}", _MODEL_TEST_ONLY_MODULES
+                ):
+                    hits.append(f"from {module} import {alias.name}")
+                if alias.name == "*" and module.startswith("pydantic_ai.models"):
+                    hits.append(f"from {module} import *")
+                if not entry_point and alias.name in _MODEL_ENTRY_POINT_ONLY_NAMES:
+                    hits.append(f"from {module} import {alias.name}")
+        elif isinstance(node, ast.Attribute):
+            dotted = _dotted_name(node)
+            if dotted and _matches_module_prefix(dotted, _MODEL_TEST_ONLY_MODULES):
+                hits.append(f"attribute {dotted}")
+            if (
+                dotted
+                and not entry_point
+                and _matches_module_prefix(dotted, _MODEL_PROVIDER_SDK_MODULES)
+            ):
+                hits.append(f"attribute {dotted}")
+            if not entry_point and node.attr in _MODEL_ENTRY_POINT_ONLY_NAMES:
+                hits.append(f"attribute {dotted or node.attr}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if re.fullmatch(r"[A-Za-z_][\w.]*", node.value) and (
+                _matches_module_prefix(node.value, _MODEL_TEST_ONLY_MODULES)
+                or (
+                    not entry_point
+                    and _matches_module_prefix(node.value, _MODEL_PROVIDER_SDK_MODULES)
+                )
+            ):
+                hits.append(f"string {node.value!r}")
+    return hits
+
+
+def _gate_model_entry_boundary(repo_root: Path) -> int:
+    src = repo_root / "apps" / "backend" / "src"
+    files = [
+        path for path in sorted(src.rglob("*.py")) if "__pycache__" not in path.parts
+    ]
+    if len(files) <= 100 or (repo_root / _MODEL_ENTRY_POINT) not in files:
+        print(
+            "ERROR: model entry boundary scan missed backend src tree", file=sys.stderr
+        )
+        return 1
+    hits = [
+        f"{path.relative_to(repo_root).as_posix()}: {hit}"
+        for path in files
+        for hit in _imports_of_test_doubles_in(
+            path.read_text(encoding="utf-8"),
+            entry_point=path.relative_to(repo_root).as_posix() == _MODEL_ENTRY_POINT,
+        )
+    ]
+    if hits:
+        print(
+            "ERROR: product code imports banned model test double or provider SDK outside entry point:\n"
+            + "\n".join(hits),
+            file=sys.stderr,
+        )
+        return 1
+    print(f"[MODEL-ENTRY-BOUNDARY] PASSED ({len(files)} file(s) scanned).")
+    return 0
+
+
+def _gate_owner_reservation_pin(repo_root: Path) -> int:
+    agents_path = repo_root / "AGENTS.md"
+    text = agents_path.read_text(encoding="utf-8")
+    for sentence in _OWNER_RESERVATION_PINS:
+        pattern = re.compile(r"\s+".join(re.escape(w) for w in sentence.split()))
+        matched = any(
+            _LINE_START_RE.search(text[: m.start()])
+            or _AFTER_SENTENCE_END_RE.search(text[: m.start()])
+            for m in pattern.finditer(text)
+        )
+        if not matched:
+            print(
+                f"ERROR: AGENTS.md missing or modified production reservation pin: {sentence!r}",
+                file=sys.stderr,
+            )
+            return 1
+    print("[OWNER-RESERVATION-PIN] PASSED.")
+    return 0
+
+
+def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
+    from infra2_sdk.delivery import (
+        CELL_POLICIES,
+        RuntimeHooksManifest,
+        resolve_check_cells,
+    )
+
+    from common.runtime.env_manifests import runtime_hooks_gate_errors
+
+    hooks_path = repo_root / "runtime-hooks.manifest.json"
+    errors = runtime_hooks_gate_errors(hooks_path)
+    if errors:
+        print("ERROR: " + "\n".join(errors), file=sys.stderr)
+        return 1
+    hooks = RuntimeHooksManifest.from_file(hooks_path)
+    by_id = {c.id: c for c in hooks.checks}
+    if by_id["prod_readonly_smoke"].writes is not False:
+        print("ERROR: prod_readonly_smoke must set writes=false", file=sys.stderr)
+        return 1
+    audit_checks = [
+        c for c in hooks.checks if "scheduled_audit" in resolve_check_cells(c)
+    ]
+    total_timeout = sum(c.timeout_seconds for c in audit_checks)
+    budget = CELL_POLICIES["scheduled_audit"].budget_seconds
+    if total_timeout > budget:
+        print(
+            f"ERROR: scheduled_audit timeout sum {total_timeout}s exceeds budget {budget}s",
+            file=sys.stderr,
+        )
+        return 1
+    print("[RUNTIME-HOOKS-MANIFEST] PASSED.")
+    return 0
+
+
+_BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
+    "backend-duration-seed": _gate_backend_duration_seed,
+    "skills-mirror": _gate_skills_mirror,
+    "model-entry-boundary": _gate_model_entry_boundary,
+    "owner-reservation-pin": _gate_owner_reservation_pin,
+    "runtime-hooks-manifest": _gate_runtime_hooks_manifest,
+}
+
+
 def run(
     argv: Sequence[str] | None = None,
     *,
@@ -554,12 +975,20 @@ def run(
     parser.add_argument("--tier", choices=("full", *TIERS), default="static")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--only", action="append", default=None, metavar="NAME")
+    parser.add_argument("--gate", default=None, metavar="NAME")
     parser.add_argument("--pytest-changed", action="store_true")
     parser.add_argument("--ci", action="store_true")
     parser.add_argument("-q", "--quiet", action="store_true")
     args = parser.parse_args(argv)
 
     root = repo_root or REPO_ROOT
+    if args.gate is not None:
+        gate_fn = _BUILTIN_GATES.get(args.gate)
+        if gate_fn is None:
+            parser.error(
+                f"unknown built-in gate {args.gate!r}; known: {', '.join(sorted(_BUILTIN_GATES))}"
+            )
+        return gate_fn(root)
     if args.only:
         if args.all or args.changed is not None:
             parser.error("--only cannot combine with --all or --changed")

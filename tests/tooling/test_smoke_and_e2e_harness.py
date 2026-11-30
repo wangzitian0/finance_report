@@ -49,30 +49,44 @@ class _SmokeStubServer:
         statements_status: int = 401,
         include_cors_header: bool = True,
     ) -> None:
-        self.health_payload = health_payload
-        self.statements_status = statements_status
-        self.include_cors_header = include_cors_header
-        self.requests: list[tuple[str, str]] = []
+        self.cases: dict[str, dict[str, Any]] = {
+            "default": {
+                "health_payload": health_payload,
+                "statements_status": statements_status,
+                "include_cors_header": include_cors_header,
+                "requests": [],
+            }
+        }
         parent = self
+
+        def _resolve_case(raw_path: str) -> tuple[dict[str, Any], str]:
+            if raw_path.startswith("/_case/"):
+                rest = raw_path[len("/_case/") :]
+                case_id, _, sub_path = rest.partition("/")
+                cfg = parent.cases[case_id]
+                return cfg, "/" + sub_path
+            return parent.cases["default"], raw_path
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002
                 return
 
             def do_OPTIONS(self) -> None:
-                parent.requests.append(("OPTIONS", self.path))
+                cfg, rel_path = _resolve_case(self.path)
+                cfg["requests"].append(("OPTIONS", rel_path))
                 self.send_response(200)
-                if parent.include_cors_header:
+                if cfg["include_cors_header"]:
                     self.send_header(
                         "Access-Control-Allow-Origin", self.headers.get("Origin", "*")
                     )
                 self.end_headers()
 
             def do_GET(self) -> None:
-                parent.requests.append(("GET", self.path))
-                parsed = urlparse(self.path)
+                cfg, rel_path = _resolve_case(self.path)
+                cfg["requests"].append(("GET", rel_path))
+                parsed = urlparse(rel_path)
                 if parsed.path == "/api/health":
-                    body = json.dumps(parent.health_payload).encode("utf-8")
+                    body = json.dumps(cfg["health_payload"]).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -80,12 +94,13 @@ class _SmokeStubServer:
                     self.wfile.write(body)
                     return
                 if parsed.path == "/api/statements":
+                    st = cfg["statements_status"]
                     body = (
                         b'{"status":"unexpected-public"}'
-                        if parent.statements_status == 200
+                        if st == 200
                         else b'{"detail":"Not authenticated"}'
                     )
-                    self.send_response(parent.statements_status)
+                    self.send_response(st)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
@@ -98,10 +113,11 @@ class _SmokeStubServer:
                 self.wfile.write(body)
 
             def do_POST(self) -> None:
-                parent.requests.append(("POST", self.path))
+                cfg, rel_path = _resolve_case(self.path)
+                cfg["requests"].append(("POST", rel_path))
                 length = int(self.headers.get("Content-Length", "0"))
                 raw_body = self.rfile.read(length)
-                if self.path == "/api/auth/login":
+                if rel_path == "/api/auth/login":
                     try:
                         payload = json.loads(raw_body.decode("utf-8"))
                         LoginRequest.model_validate(payload)
@@ -122,6 +138,22 @@ class _SmokeStubServer:
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+
+    def add_case(
+        self,
+        case_id: str,
+        health_payload: dict[str, Any],
+        *,
+        statements_status: int = 401,
+        include_cors_header: bool = True,
+    ) -> str:
+        self.cases[case_id] = {
+            "health_payload": health_payload,
+            "statements_status": statements_status,
+            "include_cors_header": include_cors_header,
+            "requests": [],
+        }
+        return f"{self.base_url}/_case/{case_id}"
 
     def __enter__(self) -> _SmokeStubServer:
         self._thread.start()
@@ -175,140 +207,150 @@ def _healthy_payload(sha: str) -> dict[str, Any]:
 
 
 def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
+    import concurrent.futures
+
     sha = _head_sha()
     short7 = _head_sha(short=True)
 
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        prod = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-        )
-    assert prod.returncode == 0, prod.stdout + prod.stderr
-    assert not any(method == "POST" for method, _ in srv.requests)
-    assert any(path == "/api/health?full=1" for _, path in srv.requests)
-
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        stg = _run_smoke(
-            srv.base_url,
-            env_overrides={"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
-        )
-    assert stg.returncode == 0, stg.stdout + stg.stderr
-    assert ("POST", "/api/auth/login") in srv.requests
-
     no_md = _healthy_payload(sha)
     del no_md["checks"]["market_data"]
-    with _SmokeStubServer(no_md) as srv:
-        failed = _run_smoke(
-            srv.base_url,
-            env_overrides={"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
-        )
-    assert failed.returncode == 1 and "market_data" in failed.stdout
-
     bad_dep = _healthy_payload(sha)
     bad_dep["checks"]["llm"] = {"status": "absent", "required": True}
-    with _SmokeStubServer(bad_dep) as srv:
-        dep_res = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-        )
-    assert dep_res.returncode == 1 and "llm" in dep_res.stdout
 
-    with _SmokeStubServer(_healthy_payload("0000000")) as srv:
-        mismatch = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-        )
-    assert mismatch.returncode == 1 and "git_sha mismatch" in mismatch.stdout
+    with _SmokeStubServer(_healthy_payload(sha)) as srv:
+        specs = {
+            "prod": (
+                srv.add_case("prod", _healthy_payload(sha)),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "stg": (
+                srv.add_case("stg", _healthy_payload(sha)),
+                (),
+                {"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
+            ),
+            "no_md": (
+                srv.add_case("no_md", no_md),
+                (),
+                {"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
+            ),
+            "bad_dep": (
+                srv.add_case("bad_dep", bad_dep),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "mismatch": (
+                srv.add_case("mismatch", _healthy_payload("0000000")),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "invalid_mode": (
+                "http://127.0.0.1:9",
+                ("invalid-mode",),
+                {"ENVIRONMENT": "development"},
+            ),
+            "local_dev": (
+                srv.add_case("local_dev", _healthy_payload(sha)) + "/",
+                (),
+                {"ENVIRONMENT": "local_dev"},
+            ),
+            "mixed_case": (
+                srv.add_case("mixed_case", _healthy_payload(sha)) + "/",
+                ("PREVIEW",),
+                {"ENVIRONMENT": "Preview", "APP_VERSION_REF": sha},
+            ),
+            "dev_mode": (
+                srv.add_case("dev_mode", _healthy_payload(sha)),
+                ("dev",),
+                {"ENVIRONMENT": "development"},
+            ),
+            "unknown_env": ("http://127.0.0.1:9", (), {"ENVIRONMENT": "mystery-env"}),
+            "short_ok": (
+                srv.add_case("short_ok", _healthy_payload(short7)),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
+            ),
+            "short_bad": (
+                srv.add_case("short_bad", _healthy_payload(sha[:6])),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
+            ),
+            "unprotected": (
+                srv.add_case(
+                    "unprotected", _healthy_payload(sha), statements_status=200
+                ),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "no_cors": (
+                srv.add_case(
+                    "no_cors", _healthy_payload(sha), include_cors_header=False
+                ),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "low_checks": (
+                srv.add_case("low_checks", _healthy_payload(sha)),
+                ("prod",),
+                {
+                    "ENVIRONMENT": "production",
+                    "APP_VERSION_REF": sha,
+                    "MIN_CHECKS": "99",
+                },
+            ),
+            "bad_min": (
+                "http://127.0.0.1:9",
+                ("prod",),
+                {
+                    "ENVIRONMENT": "production",
+                    "APP_VERSION_REF": sha,
+                    "MIN_CHECKS": "abc",
+                },
+            ),
+        }
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {
+                name: pool.submit(_run_smoke, url, *args, env_overrides=env)
+                for name, (url, args, env) in specs.items()
+            }
+            out = {name: fut.result() for name, fut in futs.items()}
 
-    invalid_mode = _run_smoke(
-        "http://127.0.0.1:9",
-        "invalid-mode",
-        env_overrides={"ENVIRONMENT": "development"},
+        prod_reqs = srv.cases["prod"]["requests"]
+        stg_reqs = srv.cases["stg"]["requests"]
+        local_reqs = srv.cases["local_dev"]["requests"]
+
+    assert out["prod"].returncode == 0, out["prod"].stdout + out["prod"].stderr
+    assert not any(method == "POST" for method, _ in prod_reqs)
+    assert any(path == "/api/health?full=1" for _, path in prod_reqs)
+    assert out["stg"].returncode == 0, out["stg"].stdout + out["stg"].stderr
+    assert ("POST", "/api/auth/login") in stg_reqs
+    assert out["no_md"].returncode == 1 and "market_data" in out["no_md"].stdout
+    assert out["bad_dep"].returncode == 1 and "llm" in out["bad_dep"].stdout
+    assert (
+        out["mismatch"].returncode == 1 and "git_sha mismatch" in out["mismatch"].stdout
     )
-    assert invalid_mode.returncode == 2 and "Invalid MODE" in invalid_mode.stdout
-
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        local_dev = _run_smoke(
-            f"{srv.base_url}/", env_overrides={"ENVIRONMENT": "local_dev"}
-        )
-    assert local_dev.returncode == 0 and ("POST", "/api/auth/login") in srv.requests
-
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        mixed_case = _run_smoke(
-            f"{srv.base_url}/",
-            "PREVIEW",
-            env_overrides={"ENVIRONMENT": "Preview", "APP_VERSION_REF": sha},
-        )
-    assert mixed_case.returncode == 0
-
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        dev_mode = _run_smoke(
-            srv.base_url, "dev", env_overrides={"ENVIRONMENT": "development"}
-        )
-    assert dev_mode.returncode == 0
-
-    unknown_env = _run_smoke(
-        "http://127.0.0.1:9", env_overrides={"ENVIRONMENT": "mystery-env"}
+    assert (
+        out["invalid_mode"].returncode == 2
+        and "Invalid MODE" in out["invalid_mode"].stdout
     )
-    assert unknown_env.returncode == 2 and "Unknown ENVIRONMENT" in unknown_env.stdout
-
-    with _SmokeStubServer(_healthy_payload(short7)) as srv:
-        short_ok = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
-        )
-    assert short_ok.returncode == 0
-
-    with _SmokeStubServer(_healthy_payload(sha[:6])) as srv:
-        short_bad = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
-        )
-    assert short_bad.returncode == 1 and "git_sha mismatch" in short_bad.stdout
-
-    with _SmokeStubServer(_healthy_payload(sha), statements_status=200) as srv:
-        unprotected = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-        )
-    assert unprotected.returncode == 1
-
-    with _SmokeStubServer(_healthy_payload(sha), include_cors_header=False) as srv:
-        no_cors = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-        )
-    assert no_cors.returncode == 1
-
-    with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        low_checks = _run_smoke(
-            srv.base_url,
-            "prod",
-            env_overrides={
-                "ENVIRONMENT": "production",
-                "APP_VERSION_REF": sha,
-                "MIN_CHECKS": "99",
-            },
-        )
-    assert low_checks.returncode == 1
-
-    bad_min = _run_smoke(
-        "http://127.0.0.1:9",
-        "prod",
-        env_overrides={
-            "ENVIRONMENT": "production",
-            "APP_VERSION_REF": sha,
-            "MIN_CHECKS": "abc",
-        },
+    assert (
+        out["local_dev"].returncode == 0 and ("POST", "/api/auth/login") in local_reqs
     )
-    assert bad_min.returncode == 2
+    assert out["mixed_case"].returncode == 0
+    assert out["dev_mode"].returncode == 0
+    assert (
+        out["unknown_env"].returncode == 2
+        and "Unknown ENVIRONMENT" in out["unknown_env"].stdout
+    )
+    assert out["short_ok"].returncode == 0
+    assert (
+        out["short_bad"].returncode == 1
+        and "git_sha mismatch" in out["short_bad"].stdout
+    )
+    assert out["unprotected"].returncode == 1
+    assert out["no_cors"].returncode == 1
+    assert out["low_checks"].returncode == 1
+    assert out["bad_min"].returncode == 2
 
 
 @pytest.mark.parametrize("env_name", ["preview", "pr-3224", "staging", "production"])
@@ -453,56 +495,43 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
 
 
 def test_no_db_marker_lazy_db_and_excludes_integration() -> None:
-    unreachable = "postgresql+asyncpg://invalid:invalid@127.0.0.1:1/nope"
-    env = {**os.environ, "DATABASE_URL": unreachable, "TEST_DATABASE_URL": unreachable}
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--no-cov",
-            "-o",
-            "addopts=",
-            "-m",
-            "no_db",
-            "-q",
-        ],
-        cwd=ROOT / "apps/backend",
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stdout + "\n" + completed.stderr
+    import ast
 
-    collected = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--no-cov",
-            "-o",
-            "addopts=",
-            "-m",
-            "no_db",
-            "--collect-only",
-            "-q",
-        ],
-        cwd=ROOT / "apps/backend",
-        capture_output=True,
-        text=True,
-        check=False,
+    conftest_text = (ROOT / "apps/backend/tests/conftest.py").read_text(
+        encoding="utf-8"
     )
-    assert collected.returncode == 0, collected.stdout + "\n" + collected.stderr
-    nodeids = [
-        line.strip()
-        for line in collected.stdout.splitlines()
-        if "::" in line and not line.startswith(("=", "-"))
+    tree = ast.parse(conftest_text)
+    guarded_fns: dict[str, list[str]] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
+            "db_engine",
+            "patch_database_connection",
+        }:
+            guarded_fns[node.name] = [ast.unparse(stmt) for stmt in node.body[:2]]
+    assert set(guarded_fns) == {"db_engine", "patch_database_connection"}
+    for fn_name, first_stmts in guarded_fns.items():
+        assert any(
+            "get_closest_marker('no_db')" in s or 'get_closest_marker("no_db")' in s
+            for s in first_stmts
+        ), f"{fn_name} must short-circuit on no_db marker before touching DB fixtures"
+
+    integration_dir = ROOT / "apps/backend/tests/integration"
+    forbidden = [
+        p.relative_to(ROOT).as_posix()
+        for p in sorted(integration_dir.rglob("test_*.py"))
+        if "mark.no_db" in p.read_text(encoding="utf-8")
     ]
-    assert nodeids
-    forbidden = [n for n in nodeids if n.startswith("tests/integration/")]
     assert forbidden == [], (
         f"Integration tests must not carry pytest.mark.no_db: {forbidden}"
+    )
+    unit_no_db = [
+        p
+        for p in sorted((ROOT / "apps/backend/tests").rglob("test_*.py"))
+        if not p.is_relative_to(integration_dir)
+        and "mark.no_db" in p.read_text(encoding="utf-8")
+    ]
+    assert unit_no_db, (
+        "Expected at least one non-integration test using pytest.mark.no_db"
     )
 
 

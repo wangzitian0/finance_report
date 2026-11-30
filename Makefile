@@ -13,9 +13,9 @@ help:
 	@echo "  make frontend     Start frontend only"
 	@echo ""
 	@echo "Quality:"
-	@echo "  make lint         Run linters (ruff + eslint)"
+	@echo "  make lint         Run linters (ruff check/format + eslint)"
 	@echo "  make format       Auto-format code"
-	@echo "  make check        Run all checks (lint + env-check)"
+	@echo "  make check        Run all static checks (preflight)"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make env-check    Validate env var consistency"
@@ -42,7 +42,7 @@ frontend:
 	cd apps/frontend && npm run dev
 
 lint:
-	cd apps/backend && uv run ruff check src/
+	cd apps/backend && uv run ruff check src tests && uv run ruff format src tests --check
 	cd apps/frontend && npm run lint
 
 format:
@@ -54,7 +54,8 @@ format:
 		echo "   Run 'npm run lint' in apps/frontend to see details"; \
 	}
 
-check: lint env-check
+check:
+	uv run --project apps/backend python -m common.testing.preflight --tier=static
 	@echo "✅ All checks passed"
 
 env-check:
