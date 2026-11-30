@@ -960,7 +960,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.1.0" },
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "infra2-sdk", extras = ["telemetry", "llm", "postgres"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.2/infra2_sdk-4.14.2-py3-none-any.whl" },
+    { name = "infra2-sdk", extras = ["telemetry", "llm", "postgres"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.24.0" },
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.45b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.45b0" },
@@ -1507,15 +1507,15 @@ wheels = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.14.2"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.2/infra2_sdk-4.14.2-py3-none-any.whl" }
+version = "4.14.4"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl" }
 dependencies = [
     { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
     { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.2/infra2_sdk-4.14.2-py3-none-any.whl", hash = "sha256:0b4f14fe1995dc509c5dc063663d7a030f374368863994223869587350bef37f" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl", hash = "sha256:0bad2802a5b2e60c4cece5acac91f2d7f35e42a7f7eb350e27c379692e419269" },
 ]
 
 [package.optional-dependencies]
