@@ -161,7 +161,7 @@ async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
     await delete_e2e_user(TestConfig.APP_URL, state)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 async def browser() -> AsyncGenerator[Browser, None]:
     async with async_playwright() as p:
         browser = await p.chromium.launch(

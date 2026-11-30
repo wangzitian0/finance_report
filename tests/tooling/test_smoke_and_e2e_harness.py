@@ -1090,3 +1090,73 @@ def test_pdf_fixture_generator_runs_module_from_repo_root(
     pdfs = list((tmp_path / "moomoo").glob("test_moomoo_*.pdf"))
     assert len(pdfs) == 1
     assert pdfs[0].stat().st_size > 0
+
+
+def test_e2e_browser_fixture_is_session_scoped() -> None:
+    """E2E browser fixture reuses one Chromium process per session/worker."""
+    import ast
+
+    tree = ast.parse((ROOT / "tests/e2e/conftest.py").read_text(encoding="utf-8"))
+    browser_fn = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "browser"
+    )
+    assert any(
+        isinstance(dec, ast.Call)
+        and isinstance(dec.func, ast.Attribute)
+        and dec.func.attr == "fixture"
+        and any(
+            kw.arg == "scope"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value == "session"
+            for kw in dec.keywords
+        )
+        for dec in browser_fn.decorator_list
+    )
+
+
+@pytest.mark.asyncio
+async def test_ai_provider_connectivity_uses_direct_http_without_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AI provider probe registers and deletes a user via HTTP without Playwright."""
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    deleted: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
+
+    async def _fake_delete(base_url: str, state: object) -> None:
+        deleted.append((base_url, state))
+
+    monkeypatch.setattr(probe_mod, "delete_e2e_user", _fake_delete)
+    monkeypatch.setattr(probe_mod, "_sdk_large_model", lambda: "gpt-test")
+
+    fake_resp = MagicMock(
+        status_code=200,
+        text=(
+            'event: meta\ndata: {"model_name": "gpt-test"}\n\n'
+            'event: delta\ndata: {"text": "Yes, I can answer finance questions."}\n\n'
+        ),
+        headers={"X-Advisor-Metadata": json.dumps({"model": "gpt-test"})},
+    )
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(return_value=fake_resp)
+
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    mock_client.post.assert_awaited_once()
+    assert (
+        mock_client.post.call_args.kwargs["headers"]["Authorization"]
+        == "Bearer tok-1"
+    )
+    assert deleted == [(TestConfig.APP_URL, fake_state)]
