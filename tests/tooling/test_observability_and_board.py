@@ -521,6 +521,7 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
             "backend": {"result": "success"},
             "frontend-vitest": {"result": "skipped"},
         },
+        invariant_core={"status": "pass", "passed": 12, "total": 12, "failed": 0},
         generated_at_utc="2026-11-25T05:00:00Z",
     )
     assert (
@@ -536,6 +537,13 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
         "backend": "success",
         "frontend-vitest": "skipped",
         "lint": "success",
+    }
+    assert payload["invariant_core"] == {
+        "status": "pass",
+        "ok": True,
+        "passed": 12,
+        "total": 12,
+        "failed": 0,
     }
 
     corrupt_be = tmp_path / "be.json"
@@ -554,6 +562,11 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
         ),
         encoding="utf-8",
     )
+    ic_summary = tmp_path / "ic.json"
+    ic_summary.write_text(
+        json.dumps({"ok": False, "passed": 10, "total": 11, "failed": 1}),
+        encoding="utf-8",
+    )
     out_file = tmp_path / "out/ci-post-telemetry.json"
     monkeypatch.setenv("TEST_NEEDS", json.dumps({"lint": {"result": "success"}}))
     assert (
@@ -565,6 +578,8 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
                 str(corrupt_be),
                 "--frontend-coverage-json",
                 str(fe_summary),
+                "--invariant-core-json",
+                str(ic_summary),
                 "--needs-json-env",
                 "TEST_NEEDS",
                 "--sha",
@@ -587,6 +602,13 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
     written = json.loads(out_file.read_text(encoding="utf-8"))
     assert written["timing"] is None and written["coverage"]["backend"] is None
     assert written["coverage"]["frontend"]["lines_pct"] == 98.2
+    assert written["invariant_core"] == {
+        "status": "fail",
+        "ok": False,
+        "passed": 10,
+        "total": 11,
+        "failed": 1,
+    }
 
     ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "--fail-under=" not in ci_yml
@@ -709,6 +731,52 @@ def test_quality_board_freshness_security_hardening_and_rendering(
             },
         )["status"]
         == "STALE_CRITICAL"
+    )
+    # Production outage or unhealthy status is STALE_CRITICAL (even when staging is healthy)
+    assert (
+        qb.compute_freshness(
+            now=BOARD_NOW,
+            ci_post=fresh_ci,
+            scheduled_audit=fresh_audit,
+            runtime_health={
+                "staging": {"reachable": True, "status": "healthy"},
+                "production": {"reachable": False, "status": "error"},
+            },
+        )["status"]
+        == "STALE_CRITICAL"
+    )
+    # Version mismatch between scheduled_audit and staging triggers STALE_WARN
+    assert (
+        qb.compute_freshness(
+            now=BOARD_NOW,
+            ci_post=fresh_ci,
+            scheduled_audit={
+                **fresh_audit,
+                "latest": {"status": "pass", "version_ref": "v0.3.12"},
+            },
+            runtime_health={
+                "staging": {
+                    "reachable": True,
+                    "status": "healthy",
+                    "version": "v0.3.14",
+                },
+                "production": {"reachable": True, "status": "healthy"},
+            },
+        )["status"]
+        == "STALE_WARN"
+    )
+    # Non-fresh benchmark ratchet triggers STALE_WARN
+    assert (
+        qb.compute_freshness(
+            now=BOARD_NOW,
+            ci_post=fresh_ci,
+            scheduled_audit=fresh_audit,
+            runtime_health=healthy_pair,
+            benchmark_ratchet={
+                "pdf_corpus_oracle": {"measurement_state": "measured_stale"}
+            },
+        )["status"]
+        == "STALE_WARN"
     )
 
     # Hardening check: ci_count > 0 with unparseable/missing latest_at_utc warns instead of silently staying FRESH
@@ -833,6 +901,11 @@ def test_quality_board_freshness_security_hardening_and_rendering(
 
 
 def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
+    from common.meta.base.user_case_proof import (
+        summarize_domain_tiers,
+        summarize_registry_totals,
+    )
+
     ci_zip = _zip_bytes(
         {
             "ci-post-telemetry.json": json.dumps(
@@ -848,9 +921,10 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                     },
                     "coverage": {
                         "backend": {"percent_covered": 96.8},
-                        "frontend": {"lines_pct": 98.4},
+                        "frontend": {"lines_pct": 98.4, "branches_pct": 84.5},
                     },
                     "jobs": {"lint": "success"},
+                    "invariant_core": {"status": "pass", "ok": True},
                 }
             ).encode("utf-8")
         }
@@ -881,7 +955,22 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                                 },
                             ],
                             "oracle_summaries": {
-                                "pdf_corpus_oracle_summary": {"passed": 8, "failed": 0}
+                                "pdf_corpus_oracle_summary": {
+                                    "fixtures_passed": 20,
+                                    "fixtures_total": 20,
+                                    "ratchet": {
+                                        "floor_passed": 12,
+                                        "hard_invariant_ok": True,
+                                    },
+                                },
+                                "financial_scenario_benchmark_summary": {
+                                    "cases_passed": 6,
+                                    "cases_total": 6,
+                                    "ratchet": {
+                                        "floor_passed": 3,
+                                        "hard_invariant_ok": True,
+                                    },
+                                },
                             },
                         }
                     ]
@@ -963,7 +1052,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                 json.dumps(
                     {
                         "status": "healthy",
-                        "version": "<script>alert(1)</script>",
+                        "version": "v0.2.98",
                         "checks": {
                             "database": {
                                 "status": "present",
@@ -979,7 +1068,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                 json.dumps(
                     {
                         "status": "healthy",
-                        "version": "v0.2.95",
+                        "version": "<script>alert(1)</script>",
                         "checks": {
                             "market_data": {
                                 "status": "present",
@@ -997,12 +1086,36 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
         output_dir=out_dir, repo_root=ROOT, opener=fake_opener, now=BOARD_NOW
     )
     assert data["freshness"]["status"] == "FRESH"
+    assert data["capability_verdict"]["status"] == "PASS"
     assert data["freshness"]["completeness"] == {"completed": 4, "expected": 4}
-    assert data["user_cases"]["total"] == 47
+    # Current ratchet_policy.json floors override stale artifact floors (12 -> 16, 3 -> 5)
+    assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 16
+    assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["artifact_floor_passed"] == 12
+    assert (
+        data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 5
+    )
+
+    ssot = json.loads(
+        (ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8")
+    )
+    expected_domains = summarize_domain_tiers(ssot["domains"])
+    expected_totals = summarize_registry_totals(ssot["domains"])
+    assert data["user_cases"]["total"] == expected_totals["total"]
+    for got_dom, exp_dom in zip(
+        data["user_cases"]["domains"], expected_domains, strict=True
+    ):
+        for k, v in exp_dom.items():
+            assert got_dom[k] == v
+
     assert data["scheduled_audit"]["runs"][0]["stage_record_verdict"] == "pass"
 
     html_text = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert 'class="banner banner-fresh"' in html_text
+    assert 'data-freshness="FRESH"' in html_text
+    assert 'data-capability="PASS"' in html_text
     assert "Freshness Heartbeat: FRESH" in html_text
+    assert "Capability Verdict: PASS" in html_text
+    assert "84.50%" in html_text
     assert "2026-11-25 20:00:00 UTC+8" in html_text
     assert "2026-11-25T12:00:00Z" in html_text
     assert "Nightly Completeness: <strong>4/4</strong>" in html_text
@@ -1169,7 +1282,7 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
 def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratchet() -> (
     None
 ):
-    """Freshness reflects timely completeness even when benchmark capability pass < 100%."""
+    """Freshness and capability are tracked separately; failed/below-floor/stale never yield green."""
     healthy_pair = {
         "staging": {"reachable": True, "status": "healthy"},
         "production": {"reachable": True, "status": "healthy"},
@@ -1191,42 +1304,129 @@ def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratc
         runtime_health=healthy_pair,
     )
     assert verdict["status"] == "FRESH"
+    cap_fail = qb.compute_capability_verdict(
+        scheduled_audit=fresh_but_capability_gap,
+        benchmark_ratchet={
+            "pdf_corpus_oracle": {
+                "passed": 14,
+                "total": 20,
+                "floor_passed": 16,
+                "hard_invariant_ok": True,
+                "measurement_state": "measured_fresh",
+            },
+            "financial_scenario_benchmark": {
+                "passed": 6,
+                "total": 6,
+                "floor_passed": 5,
+                "hard_invariant_ok": True,
+                "measurement_state": "measured_fresh",
+            },
+        },
+    )
+    assert cap_fail["status"] == "FAIL"
 
     rendered = qb.render_html(
         {
             "generated_at_utc": "2026-11-25T12:00:00Z",
             "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
             "freshness": verdict,
+            "capability_verdict": cap_fail,
             "runtime_health": healthy_pair,
             "scheduled_audit": {
                 "completeness": {"completed": 4, "expected": 4},
                 "runs": [],
             },
             "ci_post": {"runs": []},
-            "user_cases": {"total": 47, "domains": []},
+            "user_cases": {"total": 50, "domains": []},
             "benchmark_ratchet": {
                 "pdf_corpus_oracle": {
-                    "passed": 12,
+                    "passed": 14,
                     "total": 20,
-                    "floor_passed": 12,
+                    "floor_passed": 16,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
                     "p50_seconds": 18.4,
                     "p95_seconds": 95.2,
-                    "error_code_counts": {"THREE_STATEMENT_MISMATCH": 4},
+                    "error_code_counts": {"THREE_STATEMENT_MISMATCH": 6},
                 },
                 "financial_scenario_benchmark": {
-                    "passed": 3,
+                    "passed": 5,
                     "total": 6,
-                    "floor_passed": 3,
+                    "floor_passed": 5,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
                     "p50_seconds": 6.1,
                     "p95_seconds": 21.0,
-                    "error_code_counts": {"ENVELOPE_CONFIRMATION_FAILED": 2},
+                    "error_code_counts": {"ENVELOPE_CONFIRMATION_FAILED": 1},
                 },
             },
         }
     )
     assert "Benchmark Capability &amp; Ratchet Gate" in rendered
-    assert "12 / 20" in rendered and "Floor: 12" in rendered
-    assert "THREE_STATEMENT_MISMATCH: 4" in rendered
+    assert 'class="banner banner-critical"' in rendered
+    assert '<span class="badge badge-bad">14 / 20</span>' in rendered
+    assert '<span class="badge badge-warn">5 / 6</span>' in rendered
+    assert "14 / 20" in rendered and "Floor: 16" in rendered
+    assert "THREE_STATEMENT_MISMATCH: 6" in rendered
+
+    # Passing audit with below-100% ratchet >= floor yields DEGRADED + amber banner-warn
+    degraded_cap = qb.compute_capability_verdict(
+        scheduled_audit={
+            "completeness": {"completed": 4, "expected": 4},
+            "latest": {"status": "pass"},
+        },
+        benchmark_ratchet={
+            "pdf_corpus_oracle": {
+                "passed": 16,
+                "total": 20,
+                "floor_passed": 16,
+                "hard_invariant_ok": True,
+                "measurement_state": "measured_fresh",
+            },
+            "financial_scenario_benchmark": {
+                "passed": 6,
+                "total": 6,
+                "floor_passed": 5,
+                "hard_invariant_ok": True,
+                "measurement_state": "measured_fresh",
+            },
+        },
+    )
+    assert degraded_cap["status"] == "DEGRADED"
+    degraded_html = qb.render_html(
+        {
+            "generated_at_utc": "2026-11-25T12:00:00Z",
+            "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
+            "freshness": verdict,
+            "capability_verdict": degraded_cap,
+            "runtime_health": healthy_pair,
+            "scheduled_audit": {
+                "completeness": {"completed": 4, "expected": 4},
+                "runs": [],
+            },
+            "ci_post": {"runs": []},
+            "user_cases": {"total": 50, "domains": []},
+            "benchmark_ratchet": {
+                "pdf_corpus_oracle": {
+                    "passed": 16,
+                    "total": 20,
+                    "floor_passed": 16,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
+                },
+                "financial_scenario_benchmark": {
+                    "passed": 6,
+                    "total": 6,
+                    "floor_passed": 5,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
+                },
+            },
+        }
+    )
+    assert 'class="banner banner-warn"' in degraded_html
+    assert '<span class="badge badge-warn">16 / 20</span>' in degraded_html
+    assert '<span class="badge badge-ok">6 / 6</span>' in degraded_html
 
     bad_rendered = qb.render_html(
         {
@@ -1239,30 +1439,33 @@ def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratc
                 "runs": [],
             },
             "ci_post": {"runs": []},
-            "user_cases": {"total": 47, "domains": []},
+            "user_cases": {"total": 50, "domains": []},
             "benchmark_ratchet": {
                 "pdf_corpus_oracle": {
                     "passed": 12,
                     "total": 20,
-                    "floor_passed": 12,
+                    "floor_passed": 16,
                     "hard_invariant_ok": False,
+                    "measurement_state": "measured_fresh",
                     "error_code_counts": {},
                 },
                 "financial_scenario_benchmark": {
                     "passed": 3,
                     "total": 6,
-                    "floor_passed": 3,
+                    "floor_passed": 5,
                     "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
                     "error_code_counts": {},
                 },
             },
         }
     )
     assert '<span class="badge badge-bad">12 / 20</span>' in bad_rendered
+    assert '<span class="badge badge-bad">3 / 6</span>' in bad_rendered
 
 
 def test_quality_board_preserves_last_completed_and_4_state_measurement() -> None:
-    """Incomplete or aborted runs preserve prior oracle totals as measured_stale instead of zeroing."""
+    """Incomplete/stale/missing ratchets fail closed and never fabricate hard_invariant_ok or measured_fresh."""
     audit_missing_latest = {
         "latest": {
             "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=1)),
@@ -1284,6 +1487,7 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
                         "fixtures_total": 20,
                         "p50_seconds": 12.0,
                         "p95_seconds": 80.0,
+                        "ratchet": {"floor_passed": 12, "hard_invariant_ok": True},
                     },
                     "financial_scenario_benchmark_summary": {
                         "cases_passed": 6,
@@ -1297,16 +1501,49 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
     assert ratchet["pdf_corpus_oracle"]["measurement_state"] == "measured_stale"
     assert ratchet["pdf_corpus_oracle"]["passed"] == 18
     assert ratchet["pdf_corpus_oracle"]["total"] == 20
+    assert ratchet["pdf_corpus_oracle"]["floor_passed"] == 16
+    assert ratchet["pdf_corpus_oracle"]["hard_invariant_ok"] is True
     assert ratchet["pdf_corpus_oracle"]["last_completed_at_utc"] is not None
     assert (
         ratchet["financial_scenario_benchmark"]["measurement_state"] == "measured_stale"
     )
     assert ratchet["financial_scenario_benchmark"]["passed"] == 6
+    # Missing ratchet metadata fails closed!
+    assert ratchet["financial_scenario_benchmark"]["hard_invariant_ok"] is False
+
+    # Zero obs_total or unparseable timestamp never becomes measured_fresh
+    bad_ts_audit = {
+        "latest": {
+            "created_at": "not-a-timestamp",
+            "status": "pass",
+            "oracle_summaries": {
+                "pdf_corpus_oracle_summary": {
+                    "fixtures_passed": 0,
+                    "fixtures_total": 0,
+                    "ratchet": {"hard_invariant_ok": True},
+                },
+                "financial_scenario_benchmark_summary": {
+                    "cases_passed": 6,
+                    "cases_total": 6,
+                    "ratchet": {"hard_invariant_ok": True},
+                },
+            },
+        },
+        "runs": [],
+    }
+    bad_ratchet = qb._extract_benchmark_ratchet(ROOT, bad_ts_audit, now=BOARD_NOW)
+    assert bad_ratchet["pdf_corpus_oracle"]["measurement_state"] == "unmeasured"
+    assert bad_ratchet["pdf_corpus_oracle"]["hard_invariant_ok"] is False
+    assert (
+        bad_ratchet["financial_scenario_benchmark"]["measurement_state"]
+        == "measured_stale"
+    )
 
     unmeasured = qb._extract_benchmark_ratchet(
         ROOT, {"latest": {}, "runs": []}, now=BOARD_NOW
     )
     assert unmeasured["pdf_corpus_oracle"]["measurement_state"] == "unmeasured"
+    assert unmeasured["pdf_corpus_oracle"]["hard_invariant_ok"] is False
     html_text = qb.render_html(
         {
             "generated_at_utc": "2026-11-25T12:00:00Z",
@@ -1321,8 +1558,248 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
                 "runs": [],
             },
             "ci_post": {"runs": []},
-            "user_cases": {"total": 47, "domains": []},
+            "user_cases": {"total": 50, "domains": []},
             "benchmark_ratchet": unmeasured,
         }
     )
     assert "unmeasured" in html_text
+    assert '<span class="badge badge-bad">unmeasured</span>' in html_text
+
+
+def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -> None:
+    """Failed/timed-out checks do not count as completed; stage records filter to finance_report; CI paginates."""
+    audit_zip = _zip_bytes(
+        {
+            "scheduled-audit-result.json": json.dumps(
+                {
+                    "scheduled_audit_results": [
+                        {
+                            "service": "finance_report/app",
+                            "version_ref": "v0.3.12",
+                            "status": "fail",
+                            "summary": "run exited with code 1",
+                            "checks": [
+                                {"name": "audit_replay", "ok": False, "skipped": False},
+                                {"name": "core_journey", "ok": True, "skipped": False},
+                                {
+                                    "name": "pdf_corpus_oracle",
+                                    "ok": False,
+                                    "skipped": False,
+                                },
+                                {
+                                    "name": "financial_scenario_benchmark",
+                                    "ok": False,
+                                    "skipped": False,
+                                },
+                            ],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+        }
+    )
+    other_stage_zip = _zip_bytes(
+        {
+            "stage-prod.release_integrity-post-tag-v3.2.79.json": json.dumps(
+                {
+                    "env": "prod.release_integrity",
+                    "subject": "tag:v3.2.79",
+                    "verdict": "pass",
+                    "checks": [
+                        {
+                            "name": "platform/todo:prod_gate",
+                            "ok": True,
+                            "detail": "[v3.2.79] passed",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+        }
+    )
+    fr_stage_zip = _zip_bytes(
+        {
+            "stage-prod.release_integrity-operation-tag-v3.2.77.json": json.dumps(
+                {
+                    "env": "prod.release_integrity",
+                    "subject": "tag:v3.2.77",
+                    "verdict": "fail",
+                    "finished_at": "2026-11-30T09:05:27Z",
+                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/46381700400",
+                    "units": ["app:finance_report/app", "app:truealpha/app"],
+                    "checks": [
+                        {
+                            "name": "finance_report/app:prod_gate",
+                            "ok": True,
+                            "detail": "[v0.3.13] prod_gate passed",
+                        },
+                        {
+                            "name": "truealpha/app:prod_gate",
+                            "ok": False,
+                            "detail": "[v0.3.28] failed",
+                        },
+                    ],
+                }
+            ).encode("utf-8")
+        }
+    )
+    ci_zip = _zip_bytes(
+        {
+            "ci-post-telemetry.json": json.dumps(
+                {
+                    "run_id": "902",
+                    "run_url": "https://github.com/o/f/actions/runs/902",
+                    "sha": "abcdef1234",
+                    "ref": "refs/heads/main",
+                    "generated_at_utc": qb.format_utc(
+                        BOARD_NOW - timedelta(minutes=30)
+                    ),
+                    "timing": {
+                        "execution_seconds": 180,
+                        "budget": {"budget_seconds": 480, "state": "within"},
+                    },
+                    "coverage": {
+                        "backend": {"percent_covered": 95.0},
+                        "frontend": {"lines_pct": 81.0, "branches_pct": 70.0},
+                    },
+                }
+            ).encode("utf-8")
+        }
+    )
+
+    seen_urls: list[str] = []
+
+    def fake_opener(request: Any, _timeout: float) -> _FakeResp:
+        url = request.full_url
+        seen_urls.append(url)
+        if "name=scheduled-audit-results" in url:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "id": 1,
+                                "expired": False,
+                                "created_at": qb.format_utc(
+                                    BOARD_NOW - timedelta(hours=1)
+                                ),
+                                "archive_download_url": "https://api.github.com/audit-fail.zip",
+                                "workflow_run": {"id": 46342462543},
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if url == "https://api.github.com/audit-fail.zip":
+            return _FakeResp(audit_zip)
+        if "/actions/runs/46342462543/artifacts" in url:
+            return _FakeResp(b'{"artifacts": []}')
+        if "workflows/reconcile-iac-inputs.yml/runs" in url:
+            assert "event=push" not in url
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "workflow_runs": [
+                            {"id": 9001, "event": "push"},
+                            {"id": 9002, "event": "workflow_dispatch"},
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if "/actions/runs/9001/artifacts" in url:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "id": 501,
+                                "name": "stage-prod.release_integrity-post-tag-v3.2.79",
+                                "expired": False,
+                                "archive_download_url": "https://api.github.com/other-stage.zip",
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if url == "https://api.github.com/other-stage.zip":
+            return _FakeResp(other_stage_zip)
+        if "/actions/runs/9002/artifacts" in url:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "id": 502,
+                                "name": "stage-prod.release_integrity-operation-tag-v3.2.77",
+                                "expired": False,
+                                "archive_download_url": "https://api.github.com/fr-stage.zip",
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if url == "https://api.github.com/fr-stage.zip":
+            return _FakeResp(fr_stage_zip)
+        if "name=ci-post-telemetry" in url and "&page=1" in url:
+            pr_burst = [
+                {
+                    "id": 1000 + i,
+                    "expired": False,
+                    "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=2)),
+                    "archive_download_url": "https://api.github.com/pr.zip",
+                    "workflow_run": {"id": 2000 + i, "head_branch": f"pr-{i}"},
+                }
+                for i in range(100)
+            ]
+            return _FakeResp(json.dumps({"artifacts": pr_burst}).encode("utf-8"))
+        if "name=ci-post-telemetry" in url and "&page=2" in url:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "id": 2001,
+                                "expired": False,
+                                "created_at": qb.format_utc(
+                                    BOARD_NOW - timedelta(minutes=30)
+                                ),
+                                "archive_download_url": "https://api.github.com/ci-page2.zip",
+                                "workflow_run": {"id": 902, "head_branch": "main"},
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if url == "https://api.github.com/ci-page2.zip":
+            return _FakeResp(ci_zip)
+        if "workflows/ci.yml/runs" in url:
+            return _FakeResp(b'{"workflow_runs": []}')
+        raise AssertionError(f"unexpected URL: {url}")
+
+    expected = (
+        "audit_replay",
+        "core_journey",
+        "pdf_corpus_oracle",
+        "financial_scenario_benchmark",
+    )
+    audit = qb.collect_scheduled_audit(
+        "wangzitian0/infra2", expected_checks=expected, opener=fake_opener
+    )
+    assert audit["completeness"] == {"completed": 1, "expected": 4, "ratio": 0.25}
+
+    prod_rec = qb._latest_stage_record_for(
+        "wangzitian0/infra2",
+        prefix=(
+            "stage-prod.release_integrity-post-",
+            "stage-prod.release_integrity-operation-",
+        ),
+        token="",
+        opener=fake_opener,
+    )
+    assert prod_rec is not None
+    assert prod_rec["subject"] == "tag:v0.3.13"
+    assert prod_rec["verdict"] == "pass"
+
+    ci_data = qb.collect_ci_post("wangzitian0/finance_report", opener=fake_opener)
+    assert ci_data["artifacts_count"] == 1
+    assert ci_data["latest"]["sha"] == "abcdef1"
+    assert any("page=2" in u for u in seen_urls)

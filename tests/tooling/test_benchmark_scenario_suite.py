@@ -282,7 +282,10 @@ def test_financial_scenario_hook_emits_structured_json_and_summary(
 def test_ensure_corpus_pdf_fetches_and_verifies_sha256(tmp_path: Path) -> None:
     """Missing external PDFs fetch from download_url with strict sha256 verification (#3255)."""
     import hashlib
-    from tests.benchmarks.pdf_corpus_oracle import CorpusStatementSpec, ensure_corpus_pdf
+    from tests.benchmarks.pdf_corpus_oracle import (
+        CorpusStatementSpec,
+        ensure_corpus_pdf,
+    )
 
     pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
     expected_sha = hashlib.sha256(pdf_bytes).hexdigest()
@@ -401,7 +404,10 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
                 "passed": False,
                 "invariants": [
                     {"invariant_id": "fundamental_accounting_equation", "passed": True},
-                    {"invariant_id": "cash_flow_to_balance_sheet_cash", "passed": False},
+                    {
+                        "invariant_id": "cash_flow_to_balance_sheet_cash",
+                        "passed": False,
+                    },
                 ],
                 "failures": ["cash_flow_to_balance_sheet_cash: delta"],
             },
@@ -468,8 +474,13 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
         )
         for i in range(1, 7)
     ]
-    scen_ratchet = evaluate_scenario_ratchet(case_results, policy["financial_scenario_benchmark"])
-    assert scen_ratchet["gate_passed"] is True and scen_ratchet["hard_invariant_ok"] is True
+    scen_ratchet = evaluate_scenario_ratchet(
+        case_results, policy["financial_scenario_benchmark"]
+    )
+    assert (
+        scen_ratchet["gate_passed"] is True
+        and scen_ratchet["hard_invariant_ok"] is True
+    )
 
     # Equation exception raised before details population still triggers hard-invariant fail
     eq_break_cases = [
@@ -483,8 +494,12 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
             error_message="AssertionError: Balance Sheet not balanced: equation_delta=1.00",
         ),
     ]
-    eq_ratchet = evaluate_scenario_ratchet(eq_break_cases, policy["financial_scenario_benchmark"])
-    assert eq_ratchet["hard_invariant_ok"] is False and eq_ratchet["gate_passed"] is False
+    eq_ratchet = evaluate_scenario_ratchet(
+        eq_break_cases, policy["financial_scenario_benchmark"]
+    )
+    assert (
+        eq_ratchet["hard_invariant_ok"] is False and eq_ratchet["gate_passed"] is False
+    )
 
     # End-to-end main(["--case", "1,2,3,4,5,6", ...]) activates ratchet & emits summary PASS at 4/6
     from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
@@ -493,7 +508,11 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
     scen_sum = tmp_path / "scen_summary.json"
     with monkeypatch.context() as mp:
         mp.setattr(scen_mod, "_dispatch_cases", lambda *_a, **_kw: case_results)
-        mp.setattr(scen_mod, "_load_scenario_ratchet_policy", lambda *_a: policy["financial_scenario_benchmark"])
+        mp.setattr(
+            scen_mod,
+            "_load_scenario_ratchet_policy",
+            lambda *_a: policy["financial_scenario_benchmark"],
+        )
         rc_scen = scen_mod.main(
             [
                 "--case",
@@ -506,7 +525,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
         )
     assert rc_scen == 0
     assert json.loads(scen_sum.read_text(encoding="utf-8"))["status"] == "PASS"
-    assert json.loads(scen_sum.read_text(encoding="utf-8"))["ratchet"]["floor_passed"] == 3
+    assert (
+        json.loads(scen_sum.read_text(encoding="utf-8"))["ratchet"]["floor_passed"] == 3
+    )
 
     # Runner distinguishes retire_statement (DELETE 204) vs reject_statement (POST /rejections -> parsing)
     seen_calls: list[tuple[str, str]] = []
@@ -519,7 +540,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
             return httpx.Response(200, json={"id": "stmt-9", "status": "parsing"})
         return httpx.Response(404)
 
-    api = httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler))
+    api = httpx.Client(
+        base_url="http://api.test", transport=httpx.MockTransport(handler)
+    )
     runner = ScenarioBenchmarkRunner("http://api.test")
     assert runner.reject_statement(api, "stmt-9")["status"] == "parsing"
     runner.retire_statement(api, "stmt-9")
@@ -527,3 +550,16 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
         ("POST", "/api/statements/stmt-9/rejections"),
         ("DELETE", "/api/statements/stmt-9"),
     ]
+
+
+def test_checked_in_ratchet_policy_monotonic_floors() -> None:
+    """Checked-in ratchet_policy.json maintains monotonic floor and zero equation delta."""
+    policy_path = REPO_ROOT / "tests/fixtures/benchmarks/ratchet_policy.json"
+    assert policy_path.is_file(), f"Missing {policy_path}"
+    policy = json.loads(policy_path.read_text(encoding="utf-8"))
+    pdf_policy = policy["pdf_corpus_oracle"]
+    scen_policy = policy["financial_scenario_benchmark"]
+    assert int(pdf_policy["floor_passed"]) >= 16
+    assert "fundamental_accounting_equation" in pdf_policy["hard_invariants"]
+    assert int(scen_policy["floor_passed"]) >= 5
+    assert scen_policy["max_equation_delta"] == "0.00"

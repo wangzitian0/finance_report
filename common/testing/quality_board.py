@@ -12,6 +12,8 @@ import html
 import io
 import json
 import os
+import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +24,15 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from common.meta.base.user_case_proof import (  # noqa: E402
+    PROOF_TIER_ORDER,
+    summarize_domain_tiers,
+    summarize_registry_totals,
+)
+
 USER_AGENT = "finance-report-quality-board/1.0"
 GITHUB_API_BASE = "https://api.github.com"
 
@@ -182,32 +193,24 @@ def expected_scheduled_audit_checks(manifest_path: Path) -> tuple[str, ...]:
 
 
 def collect_user_cases(ssot_path: Path) -> dict[str, Any]:
-    """Summarize the 47-user-case SSOT registry without duplicating per-test tables."""
+    """Summarize the user-case SSOT registry using the canonical proof-tier classifier."""
     data = json.loads(ssot_path.read_text(encoding="utf-8"))
+    domains = data.get("domains", [])
+    domain_rows = summarize_domain_tiers(domains)
+    totals = summarize_registry_totals(domains)
+
     domains_out: list[dict[str, Any]] = []
-    total = 0
-    gap_counts: dict[str, int] = {"complete": 0, "partial": 0, "missing": 0}
     ref_counts: dict[str, int] = {
         "backend_test_ref": 0,
         "frontend_test_ref": 0,
         "e2e_test_ref": 0,
         "benchmark_cases": 0,
     }
-    for domain in data.get("domains", []):
+    for domain, row in zip(domains, domain_rows, strict=True):
         cases = domain.get("user_cases", [])
-        domain_gaps: dict[str, int] = {"complete": 0, "partial": 0, "missing": 0}
         e2e_cnt = 0
         bench_cnt = 0
         for uc in cases:
-            total += 1
-            raw_gap = uc.get("gap_kind")
-            gap_key = (
-                "complete"
-                if raw_gap in (None, "", "none", "complete")
-                else ("partial" if raw_gap == "partial" else "missing")
-            )
-            gap_counts[gap_key] = gap_counts.get(gap_key, 0) + 1
-            domain_gaps[gap_key] = domain_gaps.get(gap_key, 0) + 1
             for field in ("backend_test_ref", "frontend_test_ref", "e2e_test_ref"):
                 if uc.get(field):
                     ref_counts[field] += 1
@@ -218,20 +221,15 @@ def collect_user_cases(ssot_path: Path) -> dict[str, Any]:
                 bench_cnt += 1
         domains_out.append(
             {
-                "id": domain.get("id"),
-                "name": str(domain.get("name") or ""),
-                "total": len(cases),
-                "complete": domain_gaps["complete"],
-                "partial": domain_gaps["partial"],
-                "missing": domain_gaps["missing"],
+                **row,
                 "e2e_linked": e2e_cnt,
                 "benchmark_linked": bench_cnt,
             }
         )
     return {
         "version": str(data.get("version") or ""),
-        "total": total,
-        "gaps": gap_counts,
+        "total": totals["total"],
+        "tiers": {tier.value: totals[tier.value] for tier in PROOF_TIER_ORDER},
         "refs": ref_counts,
         "domains": domains_out,
     }
@@ -303,19 +301,23 @@ def collect_ci_post(
     runs: list[dict[str, Any]] = []
     errors: list[str] = []
     try:
-        listing = fetch_github_json(
-            f"/repos/{repo}/actions/artifacts?name=ci-post-telemetry&per_page=30",
-            token=token,
-            opener=opener,
-        )
-        artifacts = [
-            a for a in (listing.get("artifacts") or ()) if not a.get("expired")
-        ]
-        main_artifacts = [
-            a
-            for a in artifacts
-            if (a.get("workflow_run") or {}).get("head_branch") in (None, "main")
-        ]
+        main_artifacts: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            listing = fetch_github_json(
+                f"/repos/{repo}/actions/artifacts?name=ci-post-telemetry&per_page=100&page={page}",
+                token=token,
+                opener=opener,
+            )
+            raw_page = listing.get("artifacts") or ()
+            if not raw_page:
+                break
+            for art in raw_page:
+                if art.get("expired"):
+                    continue
+                if (art.get("workflow_run") or {}).get("head_branch") in (None, "main"):
+                    main_artifacts.append(art)
+            if len(main_artifacts) >= limit or len(raw_page) < 100:
+                break
         selected = main_artifacts[:limit]
         for art in selected:
             try:
@@ -354,6 +356,7 @@ def collect_ci_post(
                         "backend": cov.get("backend"),
                         "frontend": cov.get("frontend"),
                         "jobs": payload.get("jobs") or {},
+                        "invariant_core": payload.get("invariant_core"),
                     }
                 )
             except Exception as exc:  # noqa: BLE001 - continue collecting remaining runs
@@ -494,7 +497,9 @@ def collect_scheduled_audit(
                         pass
 
                 completed_names = {
-                    c["name"] for c in raw_checks if c["name"] and not c["skipped"]
+                    c["name"]
+                    for c in raw_checks
+                    if c["name"] and c.get("ok") is True and not c.get("skipped")
                 }
                 expected_set = set(expected_checks)
                 completed_count = (
@@ -594,16 +599,59 @@ def collect_scheduled_audit(
     }
 
 
+def _extract_finance_stage_record(
+    artifact_name: str,
+    rec: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return a stage record only when it belongs to `finance_report`."""
+    owner_fields = [
+        str(rec.get(k) or "").strip() for k in ("service", "app", "repo") if rec.get(k)
+    ]
+    if owner_fields and not any("finance_report" in val for val in owner_fields):
+        return None
+
+    fr_checks = [
+        c
+        for c in (rec.get("checks") or ())
+        if isinstance(c, Mapping) and "finance_report" in str(c.get("name") or "")
+    ]
+    units = [str(u) for u in (rec.get("units") or ())]
+    has_fr_unit = any("finance_report" in u for u in units)
+    if not owner_fields and not fr_checks and not has_fr_unit:
+        return None
+
+    subject = str(rec.get("subject") or "")
+    verdict = str(rec.get("verdict") or "")
+    if fr_checks:
+        verdict = "pass" if all(bool(c.get("ok")) for c in fr_checks) else "fail"
+        for c in fr_checks:
+            detail = str(c.get("detail") or "")
+            m = re.match(r"^\[([^\]]+)\]", detail)
+            if m:
+                subject = f"tag:{m.group(1)}"
+                break
+
+    return {
+        "artifact_name": artifact_name,
+        "env": str(rec.get("env") or ""),
+        "subject": subject,
+        "verdict": verdict,
+        "finished_at": str(rec.get("finished_at") or ""),
+        "run_url": str(rec.get("run_url") or ""),
+    }
+
+
 def _latest_stage_record_for(
     infra2_repo: str,
     *,
-    prefix: str,
+    prefix: str | Sequence[str],
     token: str,
     opener: HttpOpener,
 ) -> dict[str, Any] | None:
+    prefixes = (prefix,) if isinstance(prefix, str) else tuple(prefix)
     try:
         wf = fetch_github_json(
-            f"/repos/{infra2_repo}/actions/workflows/reconcile-iac-inputs.yml/runs?event=push&status=completed&per_page=8",
+            f"/repos/{infra2_repo}/actions/workflows/reconcile-iac-inputs.yml/runs?status=completed&per_page=20",
             token=token,
             opener=opener,
         )
@@ -614,24 +662,23 @@ def _latest_stage_record_for(
                 token=token,
                 opener=opener,
             )
-            for art in arts.get("artifacts") or ():
-                if str(art.get("name") or "").startswith(prefix) and not art.get(
-                    "expired"
-                ):
-                    files = download_artifact_files(
-                        str(art["archive_download_url"]), token=token, opener=opener
-                    )
-                    first = next(iter(files.values()), None)
-                    if first:
+            artifacts = arts.get("artifacts") or ()
+            for candidate_prefix in prefixes:
+                for art in artifacts:
+                    art_name = str(art.get("name") or "")
+                    if art_name.startswith(candidate_prefix) and not art.get("expired"):
+                        files = download_artifact_files(
+                            str(art["archive_download_url"]),
+                            token=token,
+                            opener=opener,
+                        )
+                        first = next(iter(files.values()), None)
+                        if not first:
+                            continue
                         rec = json.loads(first.decode("utf-8"))
-                        return {
-                            "artifact_name": str(art["name"]),
-                            "env": str(rec.get("env") or ""),
-                            "subject": str(rec.get("subject") or ""),
-                            "verdict": str(rec.get("verdict") or ""),
-                            "finished_at": str(rec.get("finished_at") or ""),
-                            "run_url": str(rec.get("run_url") or ""),
-                        }
+                        extracted = _extract_finance_stage_record(art_name, rec)
+                        if extracted is not None:
+                            return extracted
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -643,6 +690,7 @@ def compute_freshness(
     ci_post: Mapping[str, Any],
     scheduled_audit: Mapping[str, Any],
     runtime_health: Mapping[str, Mapping[str, Any]],
+    benchmark_ratchet: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compute strict `FRESH` / `STALE_WARN` / `STALE_CRITICAL` verdict (never green while empty)."""
     critical_reasons: list[str] = []
@@ -703,10 +751,12 @@ def compute_freshness(
 
     staging_health = runtime_health.get("staging") or {}
     prod_health = runtime_health.get("production") or {}
-    staging_ok = (
+    staging_ok = bool(
         staging_health.get("reachable") and staging_health.get("status") == "healthy"
     )
-    prod_ok = prod_health.get("reachable") and prod_health.get("status") == "healthy"
+    prod_ok = bool(
+        prod_health.get("reachable") and prod_health.get("status") == "healthy"
+    )
     if not staging_health.get("reachable") and not prod_health.get("reachable"):
         critical_reasons.append(
             "Both Staging and Production /api/health?full=1 probes failed"
@@ -717,9 +767,30 @@ def compute_freshness(
                 f"Staging health is {staging_health.get('status', 'unknown')}"
             )
         if not prod_ok:
-            warn_reasons.append(
+            critical_reasons.append(
                 f"Production health is {prod_health.get('status', 'unknown')}"
             )
+
+    latest_audit = scheduled_audit.get("latest") or {}
+    audit_version = str(latest_audit.get("version_ref") or "").strip()
+    staging_version = str(staging_health.get("version") or "").strip()
+    if (
+        audit_version
+        and audit_version not in ("unknown", "main")
+        and staging_version
+        and staging_version != "unknown"
+        and audit_version != staging_version
+    ):
+        warn_reasons.append(
+            f"Scheduled audit version ({audit_version}) != staging version ({staging_version})"
+        )
+
+    for suite_name, entry in sorted((benchmark_ratchet or {}).items()):
+        if not isinstance(entry, Mapping):
+            continue
+        m_state = str(entry.get("measurement_state") or "unmeasured")
+        if m_state != "measured_fresh":
+            warn_reasons.append(f"{suite_name} measurement state is {m_state}")
 
     if critical_reasons:
         status = "STALE_CRITICAL"
@@ -734,6 +805,62 @@ def compute_freshness(
         "audit_age_hours": audit_age_hours,
         "ci_age_hours": ci_age_hours,
         "completeness": {"completed": completed, "expected": expected},
+    }
+
+
+def compute_capability_verdict(
+    *,
+    scheduled_audit: Mapping[str, Any],
+    benchmark_ratchet: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute strict `PASS` / `DEGRADED` / `FAIL` capability verdict."""
+    fail_reasons: list[str] = []
+    degraded_reasons: list[str] = []
+
+    comp = scheduled_audit.get("completeness") or {}
+    completed = int(comp.get("completed") or 0)
+    expected = int(comp.get("expected") or 0)
+    latest = scheduled_audit.get("latest") or {}
+    audit_status = str(latest.get("status") or "unknown")
+
+    if expected <= 0:
+        fail_reasons.append("No scheduled_audit checks declared")
+    elif completed < expected:
+        fail_reasons.append(f"Scheduled audit completed {completed}/{expected} checks")
+    if audit_status != "pass":
+        fail_reasons.append(f"Latest scheduled_audit status is {audit_status}")
+
+    for suite_name, entry in sorted((benchmark_ratchet or {}).items()):
+        if not isinstance(entry, Mapping):
+            continue
+        passed = int(entry.get("passed") or 0)
+        total = int(entry.get("total") or 0)
+        floor_passed = int(entry.get("floor_passed") or 0)
+        hard_ok = bool(entry.get("hard_invariant_ok", False))
+        m_state = str(entry.get("measurement_state") or "unmeasured")
+        if m_state == "unmeasured" or total <= 0:
+            fail_reasons.append(f"{suite_name} is {m_state}")
+        elif not hard_ok:
+            fail_reasons.append(f"{suite_name} hard_invariant_ok is False")
+        elif passed < floor_passed:
+            fail_reasons.append(
+                f"{suite_name} passed {passed}/{total} (< floor {floor_passed})"
+            )
+        elif passed < total:
+            degraded_reasons.append(
+                f"{suite_name} passed {passed}/{total} (< 100%, floor {floor_passed})"
+            )
+
+    if fail_reasons:
+        status = "FAIL"
+    elif degraded_reasons:
+        status = "DEGRADED"
+    else:
+        status = "PASS"
+
+    return {
+        "status": status,
+        "reasons": [*fail_reasons, *degraded_reasons],
     }
 
 
@@ -780,25 +907,34 @@ def build_dashboard_data(
         ),
         "production": _latest_stage_record_for(
             infra2_repo,
-            prefix="stage-prod.release_integrity-post-",
+            prefix=(
+                "stage-prod.release_integrity-post-",
+                "stage-prod.release_integrity-operation-",
+            ),
             token=infra2_token or finance_token,
             opener=opener,
         ),
     }
+    benchmark_ratchet = _extract_benchmark_ratchet(
+        repo_root, scheduled_audit, now=current
+    )
     freshness = compute_freshness(
         now=current,
         ci_post=ci_post,
         scheduled_audit=scheduled_audit,
         runtime_health=runtime_health,
+        benchmark_ratchet=benchmark_ratchet,
     )
-    benchmark_ratchet = _extract_benchmark_ratchet(
-        repo_root, scheduled_audit, now=current
+    capability_verdict = compute_capability_verdict(
+        scheduled_audit=scheduled_audit,
+        benchmark_ratchet=benchmark_ratchet,
     )
     return {
         "schema_version": 1,
         "generated_at_utc": format_utc(current),
         "generated_at_utc8": format_utc8(current),
         "freshness": freshness,
+        "capability_verdict": capability_verdict,
         "runtime_health": runtime_health,
         "stage_records": stage_records,
         "scheduled_audit": scheduled_audit,
@@ -861,7 +997,11 @@ def _resolve_suite_ratchet(
         age_hours = (
             round((current_now - dt).total_seconds() / 3600.0, 2) if dt else None
         )
-        if 0 < obs_total < expected_total:
+        if obs_total <= 0:
+            state = "unmeasured"
+        elif dt is None:
+            state = "measured_stale"
+        elif obs_total < expected_total:
             state = "running_partial"
         elif age_hours is not None and age_hours > WARN_AUDIT_AGE_HOURS:
             state = "measured_stale"
@@ -870,7 +1010,7 @@ def _resolve_suite_ratchet(
         chosen_sum = latest_sum
         last_completed_at = (
             created_at
-            if state != "running_partial"
+            if state not in ("running_partial", "unmeasured")
             else (str(prior_run.get("created_at") or "") or None if prior_run else None)
         )
     elif prior_sum is not None and prior_run is not None:
@@ -891,19 +1031,33 @@ def _resolve_suite_ratchet(
         if isinstance(chosen_sum.get("ratchet"), Mapping)
         else {}
     )
+    if (
+        state == "unmeasured"
+        or not ratchet_info
+        or "hard_invariant_ok" not in ratchet_info
+    ):
+        hard_invariant_ok = False
+    else:
+        hard_invariant_ok = bool(ratchet_info.get("hard_invariant_ok"))
+
+    raw_artifact_floor = (ratchet_info or {}).get("floor_passed")
+    artifact_floor_passed = (
+        int(raw_artifact_floor) if raw_artifact_floor is not None else None
+    )
+
     out: dict[str, Any] = {
         "passed": passed,
         "total": total,
-        "floor_passed": int(
-            (ratchet_info or {}).get("floor_passed", floor_default) or 0
-        ),
-        "hard_invariant_ok": bool((ratchet_info or {}).get("hard_invariant_ok", True)),
+        "floor_passed": floor_default,
+        "hard_invariant_ok": hard_invariant_ok,
         "p50_seconds": chosen_sum.get("p50_seconds"),
         "p95_seconds": chosen_sum.get("p95_seconds"),
         "error_code_counts": dict(chosen_sum.get("error_code_counts") or {}),
         "measurement_state": state,
         "last_completed_at_utc": last_completed_at,
     }
+    if artifact_floor_passed is not None:
+        out["artifact_floor_passed"] = artifact_floor_passed
     if state == "running_partial" and prior_sum is not None and prior_run is not None:
         out["last_completed"] = {
             "passed": int(prior_sum.get(passed_key, prior_sum.get("passed", 0)) or 0),
@@ -1039,21 +1193,36 @@ def _safe_http_url(url: object) -> str:
 
 
 def render_html(data: Mapping[str, Any]) -> str:
-    """Render a standalone HTML dashboard with explicit freshness banner and XSS escaping."""
+    """Render a standalone HTML dashboard with explicit freshness + capability verdicts and XSS escaping."""
     fresh = data.get("freshness") or {}
     f_status = str(fresh.get("status") or "STALE_CRITICAL")
-    banner_cls = {
-        "FRESH": "banner-fresh",
-        "STALE_WARN": "banner-warn",
-        "STALE_CRITICAL": "banner-critical",
-    }.get(f_status, "banner-critical")
+    cap = data.get("capability_verdict")
+    if not isinstance(cap, Mapping):
+        cap = compute_capability_verdict(
+            scheduled_audit=data.get("scheduled_audit") or {},
+            benchmark_ratchet=data.get("benchmark_ratchet") or {},
+        )
+    c_status = str(cap.get("status") or "FAIL")
+
+    if f_status == "FRESH" and c_status == "PASS":
+        banner_cls = "banner-fresh"
+    elif f_status == "STALE_CRITICAL" or c_status == "FAIL":
+        banner_cls = "banner-critical"
+    else:
+        banner_cls = "banner-warn"
+
     comp = (data.get("scheduled_audit") or {}).get("completeness") or {}
     comp_text = f"{int(comp.get('completed') or 0)}/{int(comp.get('expected') or 0)}"
-    reasons = [f"<li>{html.escape(str(r))}</li>" for r in (fresh.get("reasons") or ())]
+    all_reasons: list[str] = []
+    for r in [*(fresh.get("reasons") or ()), *(cap.get("reasons") or ())]:
+        rs = str(r)
+        if rs not in all_reasons:
+            all_reasons.append(rs)
+    reasons = [f"<li>{html.escape(r)}</li>" for r in all_reasons]
     reasons_html = (
         f"<ul>{''.join(reasons)}</ul>"
         if reasons
-        else "<p>All nightly and CI signals fresh.</p>"
+        else "<p>All nightly, benchmark, and CI signals fresh and passing.</p>"
     )
 
     runtime = data.get("runtime_health") or {}
@@ -1117,6 +1286,18 @@ def render_html(data: Mapping[str, Any]) -> str:
         sha = html.escape(str(r.get("sha") or ""))
         be = (r.get("backend") or {}).get("percent_covered")
         fe = (r.get("frontend") or {}).get("lines_pct")
+        fe_branches = (r.get("frontend") or {}).get("branches_pct")
+        ic = (
+            r.get("invariant_core")
+            if isinstance(r.get("invariant_core"), Mapping)
+            else None
+        )
+        ic_status = str(ic.get("status") or "") if ic else ""
+        ic_badge = (
+            _badge(ic_status, "ok" if ic_status == "pass" else "bad")
+            if ic_status
+            else _badge("n/a", "muted")
+        )
         ex_s = r.get("execution_seconds")
         bu_s = r.get("budget_seconds")
         dur_text = (
@@ -1138,20 +1319,41 @@ def render_html(data: Mapping[str, Any]) -> str:
             f"<td>{_badge(st, st_kind)}</td>"
             f'<td class="num">{f"{be:.2f}%" if isinstance(be, (int, float)) else "n/a"}</td>'
             f'<td class="num">{f"{fe:.2f}%" if isinstance(fe, (int, float)) else "n/a"}</td>'
+            f'<td class="num">{f"{fe_branches:.2f}%" if isinstance(fe_branches, (int, float)) else "n/a"}</td>'
+            f"<td>{ic_badge}</td>"
             "</tr>"
         )
 
     uc = data.get("user_cases") or {}
     uc_rows = []
     for dom in uc.get("domains") or ():
+        tier_cells = "".join(
+            f'<td class="num">{int(dom.get(tier.value) or 0)}</td>'
+            for tier in PROOF_TIER_ORDER
+        )
         uc_rows.append(
             "<tr>"
-            f"<td>{html.escape(str(dom.get('id') or ''))}. {html.escape(str(dom.get('name') or ''))}</td>"
+            f"<td><strong>D{html.escape(str(dom.get('id') or ''))}: {html.escape(str(dom.get('name') or ''))}</strong></td>"
             f'<td class="num">{int(dom.get("total") or 0)}</td>'
-            f'<td class="num">{int(dom.get("complete") or 0)}</td>'
-            f'<td class="num">{int(dom.get("partial") or 0)}</td>'
+            f"{tier_cells}"
             f'<td class="num">{int(dom.get("e2e_linked") or 0)}</td>'
             f'<td class="num">{int(dom.get("benchmark_linked") or 0)}</td>'
+            "</tr>"
+        )
+    uc_tiers = uc.get("tiers") or {}
+    uc_refs = uc.get("refs") or {}
+    if uc_rows:
+        total_tier_cells = "".join(
+            f'<td class="num"><strong>{int(uc_tiers.get(tier.value) or 0)}</strong></td>'
+            for tier in PROOF_TIER_ORDER
+        )
+        uc_rows.append(
+            "<tr>"
+            "<td><strong>Total</strong></td>"
+            f'<td class="num"><strong>{int(uc.get("total") or 0)}</strong></td>'
+            f"{total_tier_cells}"
+            f'<td class="num"><strong>{int(uc_refs.get("e2e_test_ref") or 0)}</strong></td>'
+            f'<td class="num"><strong>{int(uc_refs.get("benchmark_cases") or 0)}</strong></td>'
             "</tr>"
         )
 
@@ -1165,20 +1367,22 @@ def render_html(data: Mapping[str, Any]) -> str:
         passed_n = int(entry.get("passed") or 0)
         total_n = int(entry.get("total") or 0)
         floor_n = int(entry.get("floor_passed") or 0)
-        hard_ok = bool(entry.get("hard_invariant_ok", True))
+        hard_ok = bool(entry.get("hard_invariant_ok", False))
         m_state = str(entry.get("measurement_state") or "")
         last_completed_ts = str(entry.get("last_completed_at_utc") or "")
-        if m_state == "unmeasured":
-            score_badge = _badge("unmeasured", "muted")
-        else:
-            kind = (
-                "bad"
-                if not hard_ok
-                else ("ok" if (total_n > 0 and passed_n >= floor_n) else "warn")
+        if m_state == "unmeasured" or total_n <= 0:
+            score_badge = _badge(
+                "unmeasured" if m_state == "unmeasured" else f"{passed_n} / {total_n}",
+                "bad",
             )
-            score_badge = _badge(f"{passed_n} / {total_n}", kind)
+        elif not hard_ok or passed_n < floor_n:
+            score_badge = _badge(f"{passed_n} / {total_n}", "bad")
+        elif passed_n == total_n and m_state == "measured_fresh":
+            score_badge = _badge(f"{passed_n} / {total_n}", "ok")
+        else:
+            score_badge = _badge(f"{passed_n} / {total_n}", "warn")
         state_badge = (
-            f" {_badge(m_state, 'ok' if m_state == 'measured_fresh' else ('warn' if m_state in ('measured_stale', 'running_partial') else 'muted'))}"
+            f" {_badge(m_state, 'ok' if m_state == 'measured_fresh' else ('warn' if m_state in ('measured_stale', 'running_partial') else 'bad'))}"
             if m_state
             else ""
         )
@@ -1244,9 +1448,12 @@ def render_html(data: Mapping[str, Any]) -> str:
     <p class="muted">Machine data: <a href="./data.json"><code>data.json</code></a> · Back to <a href="../">docs</a></p>
   </header>
 
-  <section class="banner {banner_cls}" data-freshness="{html.escape(f_status)}">
+  <section class="banner {banner_cls}" data-freshness="{html.escape(f_status)}" data-capability="{html.escape(c_status)}">
     <div class="card-head">
-      <strong>Freshness Heartbeat: {html.escape(f_status)}</strong>
+      <div>
+        <strong>Freshness Heartbeat: {html.escape(f_status)}</strong> ·
+        <strong>Capability Verdict: {html.escape(c_status)}</strong>
+      </div>
       <span>Nightly Completeness: <strong>{html.escape(comp_text)}</strong></span>
     </div>
     <div>Last updated: <strong>{html.escape(str(data.get("generated_at_utc8") or ""))}</strong> (<code>{html.escape(str(data.get("generated_at_utc") or ""))}</code>)</div>
@@ -1272,13 +1479,13 @@ def render_html(data: Mapping[str, Any]) -> str:
     <div class="card"><h3>Frontend Lines (%)</h3>{_svg_sparkline(fe_vals, stroke="#7c3aed", unit="%")}</div>
   </section>
   <table>
-    <thead><tr><th>SHA</th><th>Timestamp (UTC)</th><th>Execution / Budget</th><th>Budget</th><th>Backend</th><th>Frontend Lines</th></tr></thead>
-    <tbody>{"".join(ci_rows) or '<tr><td colspan="6" class="muted">No ci-post-telemetry artifacts observed yet.</td></tr>'}</tbody>
+    <thead><tr><th>SHA</th><th>Timestamp (UTC)</th><th>Execution / Budget</th><th>Budget</th><th>Backend</th><th>Frontend Lines</th><th>Frontend Branches</th><th>Invariant Core</th></tr></thead>
+    <tbody>{"".join(ci_rows) or '<tr><td colspan="8" class="muted">No ci-post-telemetry artifacts observed yet.</td></tr>'}</tbody>
   </table>
 
   <h2>4. User Cases SSOT ({int(uc.get("total") or 0)} total)</h2>
   <table>
-    <thead><tr><th>Domain</th><th>Total</th><th>Complete</th><th>Partial</th><th>E2E Linked</th><th>Benchmark Linked</th></tr></thead>
+    <thead><tr><th>Domain</th><th>Total</th>{"".join(f'<th class="num"><code>{html.escape(t.value)}</code></th>' for t in PROOF_TIER_ORDER)}<th class="num">E2E Linked</th><th class="num">Benchmark Linked</th></tr></thead>
     <tbody>{"".join(uc_rows)}</tbody>
   </table>
 </body>
@@ -1347,9 +1554,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         infra2_token=infra2_token,
     )
     fresh = data["freshness"]
+    cap = data["capability_verdict"]
     print(
         f"Wrote quality dashboard to {args.output_dir} "
-        f"(freshness={fresh['status']}, completeness={fresh['completeness']['completed']}/{fresh['completeness']['expected']})"
+        f"(freshness={fresh['status']}, capability={cap['status']}, "
+        f"completeness={fresh['completeness']['completed']}/{fresh['completeness']['expected']})"
     )
     return 0
 

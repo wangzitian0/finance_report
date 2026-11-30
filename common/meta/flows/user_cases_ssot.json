@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "description": "Single Source of Truth (SSOT) Registry for the 47 End-to-End Business User Cases in Finance Report (preserving all 30 legacy wealth flows 1:1 plus 17 lifecycle user cases across 8 domains)",
+  "version": "2.1.0",
+  "description": "Single Source of Truth (SSOT) Registry for the 50 End-to-End Business User Cases in Finance Report (preserving all 30 legacy wealth flows 1:1 plus 20 lifecycle user cases across 8 domains)",
   "domains": [
     {
       "id": 1,
@@ -48,25 +48,6 @@
         {
           "id": "UC-03",
           "legacy_flow_id": null,
-          "name": "Three-Role AI Models From The Environment",
-          "title": "三角色 AI 模型由部署环境决定",
-          "owning_packages": [
-            "llm"
-          ],
-          "ui_surface": "/chat",
-          "component": "ChatPanel",
-          "backend_endpoint": "POST /chat",
-          "invariant": "Every chat answer uses the large role and every upload uses the multimodal role of the environment; no user setting, request field or stored row changes the model, and an upload does not need a model catalog",
-          "backend_test_ref": "apps/backend/tests/ai/test_ai_advisor_service.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/chatPanelComponent.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_ai_provider_connectivity.py",
-          "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#2953"
-        },
-        {
-          "id": "UC-04",
-          "legacy_flow_id": null,
           "name": "Chart of Accounts Creation & Hierarchy Management",
           "title": "自定义会计科目表",
           "owning_packages": [
@@ -84,7 +65,7 @@
           "gap_issue": "#2957"
         },
         {
-          "id": "UC-05",
+          "id": "UC-04",
           "legacy_flow_id": null,
           "name": "Opening Balance Initialization",
           "title": "录入各账户期初余额",
@@ -108,7 +89,7 @@
       "name": "Ingestion & Multimodal Extraction",
       "user_cases": [
         {
-          "id": "UC-06",
+          "id": "UC-05",
           "legacy_flow_id": 1,
           "name": "Standard Statement Drag & Drop Upload and OCR",
           "title": "标准银行账单拖拽上传与解析",
@@ -129,7 +110,7 @@
           "gap_issue": "#2987, #3039"
         },
         {
-          "id": "UC-07",
+          "id": "UC-06",
           "legacy_flow_id": 2,
           "name": "Batch Multi-Month Ingestion & Continuity Gap Detection",
           "title": "多月份账单批量连续导入与断流预警",
@@ -137,8 +118,8 @@
             "extraction"
           ],
           "ui_surface": "/upload",
-          "component": "StatementUploader",
-          "backend_endpoint": "POST /statements",
+          "component": "StatementCoverageCard",
+          "backend_endpoint": "GET /statements/coverage",
           "invariant": "Statement[M].closing_balance == Statement[M+1].opening_balance",
           "backend_test_ref": "apps/backend/tests/accounting/test_account_statement_coverage.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/StatementUploader.test.tsx",
@@ -149,7 +130,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-08",
+          "id": "UC-07",
           "legacy_flow_id": 3,
           "name": "Custom Non-Standard CSV Column Mapping",
           "title": "非标机构 CSV 流水导入与表头映射",
@@ -157,7 +138,7 @@
             "extraction"
           ],
           "ui_surface": "/upload",
-          "component": "StatementUploader",
+          "component": "UploadPage",
           "backend_endpoint": "POST /statements",
           "invariant": "All mapped rows have valid txn_date, description, and Decimal amount",
           "backend_test_ref": "apps/backend/tests/extraction/test_csv_parsing.py",
@@ -169,26 +150,26 @@
           "gap_issue": null
         },
         {
-          "id": "UC-09",
+          "id": "UC-08",
           "legacy_flow_id": null,
           "name": "Multi-Currency Combined Bank Statement Extraction",
           "title": "多币种综合月结单拆解",
           "owning_packages": [
             "extraction"
           ],
-          "ui_surface": "/upload",
-          "component": "StatementUploader",
-          "backend_endpoint": "POST /statements",
+          "ui_surface": "/statements/{id}",
+          "component": "TransactionTable",
+          "backend_endpoint": "GET /statements/{statement_id}/review",
           "invariant": "Each currency sub-ledger validates opening + sum(IN) - sum(OUT) == closing independently",
           "backend_test_ref": "apps/backend/tests/extraction/test_source_ingestion_integrity.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/StatementUploader.test.tsx",
+          "frontend_test_ref": "apps/frontend/src/__tests__/statementDetailReview.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
           "gap_kind": "partial",
           "gap_issue": "#2983"
         },
         {
-          "id": "UC-10",
+          "id": "UC-09",
           "legacy_flow_id": null,
           "name": "Duplicate Statement Upload Idempotency",
           "title": "重复上传同一账单幂等拦截",
@@ -196,17 +177,17 @@
             "extraction"
           ],
           "ui_surface": "/upload",
-          "component": "StatementUploader",
-          "backend_endpoint": "POST /statements",
+          "component": "UploadPage",
+          "backend_endpoint": "GET /statements",
           "invariant": "Re-uploading an identical document digest/period never duplicates parsed transactions or ledger postings",
           "backend_test_ref": "apps/backend/tests/extraction/test_source_ingestion_integrity.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/StatementUploader.test.tsx",
+          "frontend_test_ref": "apps/frontend/src/__tests__/apiOperationAllPages.test.ts",
           "e2e_test_ref": null,
           "benchmark_cases": [],
           "gap_issue": null
         },
         {
-          "id": "UC-11",
+          "id": "UC-10",
           "legacy_flow_id": null,
           "name": "Hint-Guided Statement Re-Parse & Re-Classification Run",
           "title": "带用户提示词发起重析与重分类运行",
@@ -225,7 +206,7 @@
           "gap_issue": "#3029"
         },
         {
-          "id": "UC-12",
+          "id": "UC-11",
           "legacy_flow_id": null,
           "name": "Upload-to-Report Workflow Status & Event Tracking",
           "title": "实时跟踪上传到报表工作流状态",
@@ -241,6 +222,28 @@
           "e2e_test_ref": null,
           "benchmark_cases": [],
           "gap_issue": null
+        },
+        {
+          "id": "UC-12",
+          "legacy_flow_id": 4,
+          "name": "Physical Receipt & Screenshot Mobile Capture",
+          "title": "纸质小票/手机银行截图拍照识别",
+          "owning_packages": [
+            "extraction",
+            "pricing"
+          ],
+          "ui_surface": "/upload",
+          "component": "GuidedEvidenceForm",
+          "backend_endpoint": "POST /pricing/manual-valuations",
+          "invariant": "Evidence file anchored to transaction or asset with SHA-256 digest",
+          "backend_test_ref": "apps/backend/tests/pricing/test_manual_valuations_api.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/guidedEvidenceForm.test.tsx",
+          "e2e_test_ref": null,
+          "benchmark_cases": [
+            "5"
+          ],
+          "gap_kind": "gap",
+          "gap_issue": "#2964"
         }
       ]
     },
@@ -300,9 +303,9 @@
           ],
           "ui_surface": "/statements/{id}",
           "component": "ConflictResolutionDialog",
-          "backend_endpoint": "POST /reconciliation/consistency-checks/runs",
+          "backend_endpoint": "POST /statements/{statement_id}/conflict-resolutions",
           "invariant": "Duplicate candidates are flagged for one reviewer confirmation; transfer pairs link in reconciliation without double-counting in ledger",
-          "backend_test_ref": "apps/backend/tests/extraction/test_deduplication.py",
+          "backend_test_ref": "apps/backend/tests/extraction/test_statement_period_two_accounts.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/ConflictResolutionDialog.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
@@ -342,13 +345,14 @@
           "component": "StatementDetailPage",
           "backend_endpoint": "POST /chat",
           "invariant": "Metadata-preserving navigation: Chat prompt carries immutable statement metadata and gracefully recovers from SSE disconnects",
-          "backend_test_ref": "apps/backend/tests/api/test_statements_router.py",
+          "backend_test_ref": "apps/backend/tests/ai/test_ai_advisor_service.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/statementDetailReview.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
             "1"
           ],
-          "gap_issue": null
+          "gap_kind": "partial",
+          "gap_issue": "#2965"
         },
         {
           "id": "UC-18",
@@ -465,7 +469,7 @@
           "component": "Stage2ReviewQueue",
           "backend_endpoint": "POST /reconciliation/matches",
           "invariant": "Batch approve commits all matching rules atomically when checks resolved",
-          "backend_test_ref": "apps/backend/tests/api/test_statements_router.py",
+          "backend_test_ref": "apps/backend/tests/api/test_reconciliation_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/reviewQueuePage.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
@@ -482,7 +486,7 @@
             "ledger"
           ],
           "ui_surface": "/journal",
-          "component": "JournalPage",
+          "component": "JournalEntryForm",
           "backend_endpoint": "POST /journal-entries",
           "invariant": "Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions",
           "backend_test_ref": "apps/backend/tests/reporting/test_bench_articulation_matrix.py",
@@ -513,6 +517,24 @@
             "5"
           ],
           "gap_issue": null
+        },
+        {
+          "id": "UC-26",
+          "legacy_flow_id": null,
+          "name": "Journal Entry Lifecycle (List, Post & Void Reversal)",
+          "title": "日记账分录生命周期（过账与冲销）",
+          "owning_packages": [
+            "ledger"
+          ],
+          "ui_surface": "/journal",
+          "component": "JournalPage",
+          "backend_endpoint": "POST /journal-entries/{entry_id}/postings",
+          "invariant": "Posting requires balanced debits and credits; voiding an entry creates an immutable offsetting reversal without deleting posted history",
+          "backend_test_ref": "apps/backend/tests/ledger/test_journal_endpoints.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/journalPage.test.tsx",
+          "e2e_test_ref": "tests/e2e/test_journal_ui_journey.py",
+          "benchmark_cases": [],
+          "gap_issue": null
         }
       ]
     },
@@ -521,7 +543,7 @@
       "name": "Cross-Source Reconciliation & Transfers",
       "user_cases": [
         {
-          "id": "UC-26",
+          "id": "UC-27",
           "legacy_flow_id": 15,
           "name": "Inter-Account Transfer Automatic Pairing",
           "title": "内部转账自动配对",
@@ -543,7 +565,7 @@
           "gap_issue": "#2928, #2890"
         },
         {
-          "id": "UC-27",
+          "id": "UC-28",
           "legacy_flow_id": null,
           "name": "Cross-Period In-Transit Processing Funds Visibility",
           "title": "跨期在途资金追踪与核销",
@@ -562,7 +584,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-28",
+          "id": "UC-29",
           "legacy_flow_id": 16,
           "name": "Credit Card Repayment & Refund Clearing",
           "title": "信用卡还款勾稽",
@@ -573,7 +595,7 @@
           "component": "Workbench",
           "backend_endpoint": "PATCH /reconciliation/matches/{match_id}",
           "invariant": "Bank cash outflow Dr CreditCardLiability == Credit card statement payment Inflow",
-          "backend_test_ref": "tests/tooling/test_benchmark_scenario_suite.py",
+          "backend_test_ref": "apps/backend/tests/reconciliation/test_reconciliation_endpoints.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/reconciliationWorkbenchComponent.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
@@ -582,7 +604,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-29",
+          "id": "UC-30",
           "legacy_flow_id": 17,
           "name": "Multi-Currency Transfer Realized FX Gain/Loss Decomposition",
           "title": "跨币种电汇汇兑损益分解",
@@ -603,7 +625,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-30",
+          "id": "UC-31",
           "legacy_flow_id": 18,
           "name": "Reconciliation Immaterial Adjustment & Penny Rounding Write-Off",
           "title": "悬空微小差额平账",
@@ -620,7 +642,8 @@
           "benchmark_cases": [
             "3"
           ],
-          "gap_issue": null
+          "gap_kind": "partial",
+          "gap_issue": "#2966"
         }
       ]
     },
@@ -629,7 +652,7 @@
       "name": "Investments & Multi-Asset Valuation",
       "user_cases": [
         {
-          "id": "UC-31",
+          "id": "UC-32",
           "legacy_flow_id": 19,
           "name": "Brokerage Monthly Statement Position Sync",
           "title": "券商月结单持仓更新",
@@ -651,25 +674,25 @@
           "gap_issue": "#2920"
         },
         {
-          "id": "UC-32",
+          "id": "UC-33",
           "legacy_flow_id": null,
           "name": "Stock/Fund Trade Lots & Cost-Basis Accounting (FIFO/LIFO/AvgCost)",
           "title": "股票基金买卖交易与成本批次核算",
           "owning_packages": [
             "portfolio"
           ],
-          "ui_surface": "/portfolio",
-          "component": "HoldingsTable",
+          "ui_surface": "/portfolio?panel=trade",
+          "component": "RecordTradeForm",
           "backend_endpoint": "POST /portfolio/trades",
           "invariant": "Disposals consume InvestmentLot cost basis deterministically per CostBasisMethod and post balanced realized PnL",
           "backend_test_ref": "apps/backend/tests/portfolio/test_investment_accounting.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/holdingDetailPage.test.tsx",
+          "frontend_test_ref": "apps/frontend/src/__tests__/recordTradeForm.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
           "gap_issue": null
         },
         {
-          "id": "UC-33",
+          "id": "UC-34",
           "legacy_flow_id": 20,
           "name": "Dividend Gross-to-Net & Withholding Tax Split",
           "title": "股票分红预扣税拆分",
@@ -677,12 +700,12 @@
             "portfolio",
             "ledger"
           ],
-          "ui_surface": "/reconciliation?tab=unmatched",
-          "component": "UnmatchedBoard",
-          "backend_endpoint": "POST /journal-entries",
+          "ui_surface": "/portfolio",
+          "component": "HoldingDetail",
+          "backend_endpoint": "GET /portfolio/{ticker}/dividends",
           "invariant": "Gross Dividend Income == Net Cash Received + Withholding Tax Expense",
-          "backend_test_ref": "apps/backend/tests/reporting/test_bench_articulation_matrix.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/unmatchedBoardComponent.test.tsx",
+          "backend_test_ref": "apps/backend/tests/portfolio/test_portfolio_router.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/holdingDetailPage.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
             "5"
@@ -690,7 +713,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-34",
+          "id": "UC-35",
           "legacy_flow_id": 21,
           "name": "Real-Time Market Price Refresh & Unrealized PnL",
           "title": "实时市价刷新与重估",
@@ -708,27 +731,6 @@
           "benchmark_cases": [
             "5",
             "6"
-          ],
-          "gap_issue": null
-        },
-        {
-          "id": "UC-35",
-          "legacy_flow_id": 4,
-          "name": "Physical Receipt & Screenshot Mobile Capture",
-          "title": "纸质小票/手机银行截图拍照识别",
-          "owning_packages": [
-            "extraction",
-            "pricing"
-          ],
-          "ui_surface": "/portfolio?panel=evidence",
-          "component": "GuidedEvidenceForm",
-          "backend_endpoint": "POST /pricing/manual-valuations",
-          "invariant": "Evidence file anchored to transaction or asset with SHA-256 digest",
-          "backend_test_ref": "apps/backend/tests/pricing/test_manual_valuations_api.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/guidedEvidenceForm.test.tsx",
-          "e2e_test_ref": null,
-          "benchmark_cases": [
-            "5"
           ],
           "gap_issue": null
         },
@@ -757,6 +759,25 @@
         {
           "id": "UC-37",
           "legacy_flow_id": null,
+          "name": "ESOP & RSU Long-Term Compensation Valuation & Restricted Scope",
+          "title": "ESOP/RSU 长期激励估值与受限资产口径控制",
+          "owning_packages": [
+            "pricing",
+            "portfolio"
+          ],
+          "ui_surface": "/portfolio?panel=evidence&source_class=esop_rsu_plan",
+          "component": "GuidedEvidenceForm",
+          "backend_endpoint": "POST /pricing/manual-valuations",
+          "invariant": "Restricted equity grants (ESOP/RSU) record manual-trusted valuations with employer_grant_document basis and remain isolated from liquid net worth unless restricted scope is enabled",
+          "backend_test_ref": "apps/backend/tests/pricing/test_valuation_liquidity_contract.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/guidedEvidenceForm.test.tsx",
+          "e2e_test_ref": null,
+          "benchmark_cases": [],
+          "gap_issue": null
+        },
+        {
+          "id": "UC-38",
+          "legacy_flow_id": null,
           "name": "Multi-Dimensional Asset Allocation Breakdown",
           "title": "多维度资产配置透视",
           "owning_packages": [
@@ -773,7 +794,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-38",
+          "id": "UC-39",
           "legacy_flow_id": null,
           "name": "Investment Performance Disclosure Schedule (TWR / XIRR)",
           "title": "投资业绩披露附表与收益率核算",
@@ -798,7 +819,44 @@
       "name": "Financial Reporting & Accounting Equation Governance",
       "user_cases": [
         {
-          "id": "UC-39",
+          "id": "UC-40",
+          "legacy_flow_id": null,
+          "name": "Home Three-Statement Cockpit & Period Dimension Navigation",
+          "title": "首页三表驾驶舱与期间维度切换",
+          "owning_packages": [
+            "reporting"
+          ],
+          "ui_surface": "/",
+          "component": "StatementCockpit",
+          "backend_endpoint": "GET /reports/balance-sheet",
+          "invariant": "Home cockpit displays period-consistent liquid/total net worth, income, and cash flow derived strictly from posted entries in the selected reporting currency",
+          "backend_test_ref": "apps/backend/tests/reporting/test_reports_router.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/homeCoverageStart.test.tsx",
+          "e2e_test_ref": null,
+          "benchmark_cases": [],
+          "gap_issue": null
+        },
+        {
+          "id": "UC-41",
+          "legacy_flow_id": null,
+          "name": "Audit Data-Quality Health Score & Invariant Readiness Gate",
+          "title": "数据质量健康分与审计就绪门禁",
+          "owning_packages": [
+            "reporting",
+            "reconciliation"
+          ],
+          "ui_surface": "/audit?tab=health",
+          "component": "TrustScoreHero",
+          "backend_endpoint": "GET /reports/data-quality",
+          "invariant": "Audit-ready grade (A_AUDIT_READY) requires equation balance, temporal continuity, zero unmatched ledger gaps, and verified source lineage anchors",
+          "backend_test_ref": "apps/backend/tests/api/test_data_quality_router.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/auditPanels.test.tsx",
+          "e2e_test_ref": null,
+          "benchmark_cases": [],
+          "gap_issue": null
+        },
+        {
+          "id": "UC-42",
           "legacy_flow_id": 23,
           "name": "Balance Sheet Accounting Equation Validation",
           "title": "资产负债表恒等式检验",
@@ -821,7 +879,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-40",
+          "id": "UC-43",
           "legacy_flow_id": 24,
           "name": "Accounting Equation Out-of-Balance Diagnostic Triage",
           "title": "会计恒等式失衡智能排错",
@@ -839,10 +897,11 @@
             "1",
             "6"
           ],
-          "gap_issue": null
+          "gap_kind": "partial",
+          "gap_issue": "#2963"
         },
         {
-          "id": "UC-41",
+          "id": "UC-44",
           "legacy_flow_id": 25,
           "name": "Income Statement Comparative Trend Analysis",
           "title": "损益表多期环比分析",
@@ -862,7 +921,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-42",
+          "id": "UC-45",
           "legacy_flow_id": 26,
           "name": "Cash Flow Statement Multi-Activity Invariant Verification",
           "title": "现金流量表健康度与自洽检验",
@@ -882,7 +941,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-43",
+          "id": "UC-46",
           "legacy_flow_id": null,
           "name": "Frozen Personal Financial Report Package Snapshot & Export",
           "title": "冻结并导出个人财务报告包快照",
@@ -900,7 +959,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-44",
+          "id": "UC-47",
           "legacy_flow_id": 28,
           "name": "Annual Tax & Audit Package ZIP Export",
           "title": "年度报税合规包导出",
@@ -920,7 +979,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-45",
+          "id": "UC-48",
           "legacy_flow_id": 27,
           "name": "Financial Report to PDF Provenance Drilldown",
           "title": "报表到 PDF 凭证穿透",
@@ -948,7 +1007,7 @@
       "name": "Anomaly Monitoring & Explainable AI Financial Advisor",
       "user_cases": [
         {
-          "id": "UC-46",
+          "id": "UC-49",
           "legacy_flow_id": 29,
           "name": "Recurring Subscriptions & Anomaly Alerts",
           "title": "周期扣费/重复扣款异常告警",
@@ -956,12 +1015,12 @@
             "reconciliation",
             "workflow"
           ],
-          "ui_surface": "/upload",
-          "component": "WorkflowNotices",
+          "ui_surface": "/reconciliation",
+          "component": "Workbench",
           "backend_endpoint": "GET /reconciliation/transactions/{txn_id}/anomalies",
           "invariant": "Identifies recurring cadence and flags unexpected amount increases or duplicate runs",
           "backend_test_ref": "apps/backend/tests/reconciliation/test_anomaly_detection.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/workflowSurfaces.test.tsx",
+          "frontend_test_ref": "apps/frontend/src/__tests__/reconciliationWorkbenchComponent.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [
             "2"
@@ -969,7 +1028,7 @@
           "gap_issue": null
         },
         {
-          "id": "UC-47",
+          "id": "UC-50",
           "legacy_flow_id": 30,
           "name": "Natural Language Financial AI Assistant with Tool Calling",
           "title": "自然语言财务 AI 顾问",
