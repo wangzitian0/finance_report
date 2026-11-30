@@ -11,11 +11,7 @@ live in `infra2_sdk.{config,service}` and must be imported directly from there.
 
 from __future__ import annotations
 
-from src.runtime.base.env_classification import (
-    NON_DEPENDENCY_ENV_FIELDS,
-    check_env_classification,
-    resolve_tier_or_production,
-)
+from src.runtime.base.env_classification import resolve_tier_or_production
 from src.runtime.base.jobs import (
     BACKGROUND_JOBS,
     BACKGROUND_JOBS_BY_CLI,
@@ -34,7 +30,7 @@ from src.runtime.extension.adapters import (
     WorkflowEngineCheck,
 )
 from src.runtime.extension.storage import StorageError, StorageService, redact_presigned_url
-from src.runtime.extension.storage_sweep import run_storage_sweep, sweep_orphaned_storage_objects
+from src.runtime.extension.storage_sweep import sweep_orphaned_storage_objects
 
 __all__ = [
     "AnalyticsCheck",
@@ -46,16 +42,13 @@ __all__ = [
     "DatabaseCheck",
     "LlmCheck",
     "MarketDataCheck",
-    "NON_DEPENDENCY_ENV_FIELDS",
     "ObjectStorageCheck",
     "RedisCheck",
     "StorageError",
     "StorageService",
     "TelemetryCheck",
     "WorkflowEngineCheck",
-    "check_env_classification",
     "redact_presigned_url",
     "resolve_tier_or_production",
-    "run_storage_sweep",
     "sweep_orphaned_storage_objects",
 ]

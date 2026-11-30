@@ -872,17 +872,6 @@ const AI_FIX = {
     ],
     total: 1,
   },
-  audit: {
-    items: [
-      {
-        timestamp: "2026-04-01T10:00:00Z",
-        actor: "ai",
-        action: "classified",
-        old_value: { category: null },
-        new_value: { category: "Food & Dining" },
-      },
-    ],
-  },
   setBase: {
     enable_ai_reconciliation: true,
     enable_ai_classification: false,
@@ -1398,7 +1387,6 @@ const AI_DATA = {
       corrected_value: { value: "TRANSPORT" },
     },
   },
-  auditTx: "00000000-0000-0000-0000-000000000013",
 };
 const EV_DATA = {
   empty: {
@@ -1463,7 +1451,6 @@ const AI_EXTRA = {
     "Expense - Food & Dining",
     "Merchant name indicates dining.",
   ],
-  auditInfo: ["Audit Trail", "ai", "classified", /Food & Dining/],
   setPatch: {
     ...AI_FIX.setBase,
     enable_ai_classification: true,

@@ -3,14 +3,14 @@
 ## 🚨 Security Rules (NEVER violate)
 | # | Rule | Evidence |
 |---|------|---------|
-| 1 | **NEVER use float for monetary amounts** — use `Decimal` | `apps/backend/tests/accounting/test_decimal_safety.py` | | 2 | **NEVER commit sensitive files** (`.env`, `*.pem`, credentials) | `.pre-commit-config.yaml` enforces this | | 3 | **NEVER skip entry balance validation** or post entries without accounting equation check | `test_post_unbalanced_entry_rejected` |
+| 1 | **NEVER use float for monetary amounts** — use `Decimal` | `apps/backend/tests/audit/money/test_money.py` | | 2 | **NEVER commit sensitive files** (`.env`, `*.pem`, credentials) | `.pre-commit-config.yaml` enforces this | | 3 | **NEVER skip entry balance validation** or post entries without accounting equation check | `test_post_unbalanced_entry_rejected` |
 | 4 | **NEVER use raw `fetch()` in frontend** — use `lib/api.ts` wrapper | `apps/frontend/src/lib/api.ts` | | 5 | **NEVER create `sa.Enum` without `name="..."`** parameter | `test_enums_have_explicit_names` | | 6 | **NEVER put real financial data in issues / PRs / reports / commits / logs** — real amounts, balances, account/card numbers, account holder names, local file paths, or real statement filenames. Use redacted or generated/anonymized values. | Issue/PR redaction checklist (issue + PR templates); generated-fixture rule in [orchestration.md](./orchestration.md); see "Financial-data hygiene" below |
 | 7 | **NEVER hand-write LLM recordings or call a model outside the entry point** — every recording under `tests/**/cassettes/` must be recorded from a real provider call (`pytest --record-mode=rewrite`), PR CI replays recordings with zero live tokens, only `src/llm/extension/agent.py` calls the SDK, and Staging runs live-token E2E/oracle checks (See: `common/llm/readme.md#recordings`). | `tests/tooling/test_model_entry_point_boundary.py` |
 ### Financial-data hygiene
 Sensitive financial data includes: monetary amounts and balances; account, card, or IBAN numbers; account holder or counterparty names; local file paths; and real statement filenames. When a bug is found from real data, reproduce it with a **GENERATED/anonymized fixture** — never paste or commit the real document, its filename, or its values.
 ## 🏛️ Accounting Integrity
 These invariants must hold at **all times**:
-``` Assets = Liabilities + Equity + (Income - Expenses) ``` - Every `JournalEntry` must have **balanced debits and credits**. Test: `apps/backend/tests/ledger/test_accounting.py::test_balanced_entry_passes` - Accounting equation must be satisfied at every point. Test: `apps/backend/tests/ledger/test_accounting_equation.py::test_accounting_equation_violation_detected`
+``` Assets = Liabilities + Equity + (Income - Expenses) ``` - Every `JournalEntry` must have **balanced debits and credits**. Test: `apps/backend/tests/ledger/test_entry_and_balance_unit.py` - Accounting equation must be satisfied at every point. Test: `apps/backend/tests/ledger/test_accounting_equation.py::test_accounting_equation_violation_detected`
 - Reconciliation thresholds (≥85 auto-accept; 60–84 review; <60 unmatched) must not be overridden. See: [common/reconciliation/readme.md](../../common/reconciliation/readme.md#thresholds)
 ## ⚙️ Engineering Integrity
 | Rule | Detail |

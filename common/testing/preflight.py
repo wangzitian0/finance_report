@@ -478,12 +478,11 @@ def resolve_changed_pytest_targets(
             _collect_matching_tests(
                 backend_tests_dir, backend_root, stem, backend_selected
             )
-        elif rel.startswith(("common/", "tools/")):
+        elif rel.startswith("common/"):
             _collect_matching_tests(root_tests_dir, repo_root, stem, root_selected)
-            if rel.startswith("common/"):
-                _collect_matching_tests(
-                    backend_tests_dir, backend_root, stem, backend_selected
-                )
+            _collect_matching_tests(
+                backend_tests_dir, backend_root, stem, backend_selected
+            )
 
     return sorted(root_selected), sorted(backend_selected)
 

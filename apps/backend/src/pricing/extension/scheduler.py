@@ -21,13 +21,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.database import async_session_maker
-from src.observability import get_logger, record_market_data_sync_failure
+from src.observability import get_logger
 from src.pricing.extension.market_data import (
     MarketDataSyncResult,
     fetch_planned_fx_sync,
@@ -39,9 +37,6 @@ from src.pricing.extension.market_data import (
 )
 
 logger = get_logger(__name__)
-
-MARKET_DATA_SYNC_TZ = ZoneInfo("Asia/Singapore")
-MARKET_DATA_DAILY_SYNC_TIME = time(hour=22, minute=0)
 
 
 @dataclass(frozen=True)
@@ -60,15 +55,6 @@ class MarketDataScopes:
 #: The port the composition root implements: given a session, return the
 #: scopes to sync (reads only — the scheduler owns the single commit).
 MarketDataScopeProvider = Callable[[AsyncSession], Awaitable[MarketDataScopes]]
-
-
-def next_market_data_sync_at(now: datetime) -> datetime:
-    """Return the next 22:00 SGT market data sync time after ``now``."""
-    localized = now.astimezone(MARKET_DATA_SYNC_TZ)
-    candidate = datetime.combine(localized.date(), MARKET_DATA_DAILY_SYNC_TIME, tzinfo=MARKET_DATA_SYNC_TZ)
-    if candidate <= localized:
-        candidate += timedelta(days=1)
-    return candidate
 
 
 async def run_daily_market_data_sync(
@@ -106,30 +92,3 @@ async def run_daily_market_data_sync(
         fx_disagreements=len(fx_result.disagreements),
         stock_disagreements=len(stock_result.disagreements),
     )
-
-
-async def run_market_data_scheduler(
-    stop_event: asyncio.Event,
-    scopes: MarketDataScopeProvider,
-    *,
-    sessionmaker: async_sessionmaker[AsyncSession] | None = None,
-) -> None:
-    """Run the daily market data sync until ``stop_event`` is set."""
-    while not stop_event.is_set():
-        now = datetime.now(MARKET_DATA_SYNC_TZ)
-        next_run = next_market_data_sync_at(now)
-        wait_seconds = max((next_run - now).total_seconds(), 0)
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
-            continue
-        except TimeoutError:
-            pass
-
-        if stop_event.is_set():
-            break
-
-        try:
-            await run_daily_market_data_sync(scopes, sessionmaker=sessionmaker)
-        except Exception as exc:
-            logger.exception("Daily market data sync failed")
-            record_market_data_sync_failure(reason=type(exc).__name__)

@@ -54,7 +54,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
     "src.reporting.extension.income_statement": ("generate_income_statement",),
     "src.reporting.extension.lineage": ("get_account_lineage",),
     "src.reporting.extension.net_worth": (
-        "get_account_trend",
         "get_category_breakdown",
         "get_net_worth_allocation_schedule",
         "get_net_worth_timeseries",
@@ -73,7 +72,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
     ),
     "src.reporting.extension.report_package": (
         "PackageDocumentVersionError",
-        "jsonable",
         "package_currency",
         "package_dates",
         "package_snapshot_csv",
@@ -170,13 +168,11 @@ __all__ = [
     "generate_cash_flow",
     "generate_income_statement",
     "get_account_lineage",
-    "get_account_trend",
     "get_category_breakdown",
     "get_net_worth_allocation_schedule",
     "get_net_worth_timeseries",
     "income_bucket",
     "is_valid_line_for_framework",
-    "jsonable",
     "package_currency",
     "package_dates",
     "package_snapshot_csv",
@@ -257,7 +253,6 @@ if TYPE_CHECKING:
     from src.reporting.extension.income_statement import generate_income_statement
     from src.reporting.extension.lineage import get_account_lineage
     from src.reporting.extension.net_worth import (
-        get_account_trend,
         get_category_breakdown,
         get_net_worth_allocation_schedule,
         get_net_worth_timeseries,
@@ -276,7 +271,6 @@ if TYPE_CHECKING:
     )
     from src.reporting.extension.report_package import (
         PackageDocumentVersionError,
-        jsonable,
         package_currency,
         package_dates,
         package_snapshot_csv,

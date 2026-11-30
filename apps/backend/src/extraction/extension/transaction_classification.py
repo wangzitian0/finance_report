@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 import src.config
-from src.audit import canonical_json_digest
 from src.extraction.base.decoding import JSON_MAX_TOKENS
 from src.extraction.base.disposition import EconomicIntent
 from src.extraction.base.source_vocabulary import ClassificationStatus, RuleType, TransactionDirection
@@ -344,24 +343,6 @@ def build_classification_prompt(
     catalog = ", ".join(c.value for c in policy.catalog)
     prompt = templates.INDEXED_PROMPT.format(catalog=catalog, guidance=guidance, lines=lines)
     return prompt + templates.few_shot_examples_block(few_shot_examples) + hints_block(hints, templates.HINTS_PURPOSE)
-
-
-def classification_template_fingerprint() -> str:
-    """Return one SHA-256 over every text part of the classification prompt, built for fixed rows and hints.
-
-    The template, every guidance line, the catalog and the hints block are all in it. A test pins it to the version.
-    """
-    rows = [AtomicTransaction(direction=TransactionDirection.OUT, description='FIXED "ROW"')]
-    hints = RunHints(keywords=["keyword"], note="note")
-    examples = (
-        {"description": "FIXED COFFEE 1234", "original_category": "OTHER_EXPENSE", "corrected_category": "DINING"},
-    )
-    return canonical_json_digest(
-        {
-            f"v{policy.version}": build_classification_prompt(rows, policy, hints=hints, few_shot_examples=examples)
-            for policy in POLICY_VERSIONS
-        }
-    )
 
 
 async def ask_model(

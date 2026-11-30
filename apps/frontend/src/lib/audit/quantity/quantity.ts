@@ -1,16 +1,14 @@
 import Decimal from "decimal.js";
 
 import { Ratio } from "@/lib/audit/ratio";
-import { decimalStringFromWire as sharedDecimalStringFromWire, decimalToWire } from "@/lib/audit/wire";
 
-import { FloatNotAllowedError, InvalidQuantityPayloadError, InvalidUnitError, UnitMismatchError } from "./errors";
+import { FloatNotAllowedError, InvalidUnitError, UnitMismatchError } from "./errors";
 
 export const QUANTITY_DP = 6;
 export const QUANTITY_QUANTUM = new Decimal("0.000001");
 export const QUANTITY_ROUNDING: Decimal.Rounding = Decimal.ROUND_HALF_UP;
 
 export type QuantityInput = Decimal | string;
-export type QuantityWire = { value: string; unit: string };
 
 const UNIT_RE = /^[a-z][a-z0-9_-]*$/;
 
@@ -26,25 +24,6 @@ export function coerce(value: QuantityInput, what = "quantity value"): Decimal {
   }
   if (!d.isFinite()) throw new FloatNotAllowedError(`${what} must be finite`);
   return d;
-}
-
-function recordFromWire(payload: unknown): Record<string, unknown> {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new InvalidQuantityPayloadError("Quantity payload must be an object");
-  }
-  return payload as Record<string, unknown>;
-}
-
-function stringField(payload: Record<string, unknown>, key: string): string {
-  const value = payload[key];
-  if (typeof value !== "string") {
-    throw new InvalidQuantityPayloadError(`Quantity payload field ${key} must be a string`);
-  }
-  return value;
-}
-
-function decimalStringFromWire(value: unknown, what = "quantity value"): string {
-  return sharedDecimalStringFromWire(value, what, FloatNotAllowedError, InvalidQuantityPayloadError);
 }
 
 export class Unit {
@@ -131,16 +110,4 @@ export class Quantity {
   toString(): string {
     return `${this.value.toString()} ${this.unit.code}`;
   }
-}
-
-export function quantity_to_wire(quantity: Quantity): QuantityWire {
-  if (!(quantity instanceof Quantity)) {
-    throw new TypeError("quantity_to_wire expects Quantity");
-  }
-  return { value: decimalToWire(quantity.value), unit: quantity.unit.code };
-}
-
-export function quantity_from_wire(payload: unknown): Quantity {
-  const fields = recordFromWire(payload);
-  return new Quantity(decimalStringFromWire(fields.value), stringField(fields, "unit"));
 }

@@ -6,8 +6,8 @@
 
 - API title: `Finance Report API`
 - API version: `contract`
-- Endpoint count: `106`
-- Schema count: `254`
+- Endpoint count: `105`
+- Schema count: `252`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 
@@ -19,7 +19,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `accounts` | 6 |
 | `auth` | 4 |
 | `chat` | 4 |
-| `journal-entries` | 7 |
+| `journal-entries` | 6 |
 | `portfolio` | 12 |
 | `pricing` | 7 |
 | `reconciliation` | 16 |
@@ -75,7 +75,6 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `POST` | `/journal-entries` | yes | - | `JournalEntryCreate` | `201` `JournalEntryResponse` | Create Entry |
 | `GET` | `/journal-entries/{entry_id}` | yes | `entry_id`* (path) | - | `200` `JournalEntryResponse` | Get Journal Entry |
 | `DELETE` | `/journal-entries/{entry_id}` | yes | `entry_id`* (path) | - | `204` - | Delete Journal Entry |
-| `GET` | `/journal-entries/{entry_id}/audit` | yes | `entry_id`* (path), `limit` (query), `offset` (query) | - | `200` `AuditTrailResponse` | Get Journal Entry Audit |
 | `POST` | `/journal-entries/{entry_id}/postings` | yes | `entry_id`* (path) | - | `200` `JournalEntryResponse` | Post Entry |
 | `POST` | `/journal-entries/{entry_id}/voidings` | yes | `entry_id`* (path) | `VoidJournalEntryRequest` | `200` `JournalEntryResponse` | Void Entry |
 

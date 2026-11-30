@@ -1,34 +1,22 @@
 from __future__ import annotations
 
 import ast
-import asyncio
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
 from src.pricing import (
-    MARKET_DATA_SYNC_TZ,
     FetchedMarketSync,
     MarketDataScopes,
     MarketDataSyncResult,
     PlannedMarketSync,
     PlannedScopeSync,
-    next_market_data_sync_at,
 )
 from src.pricing.extension import scheduler as scheduler_module
 
 
-async def _static_scopes(_db: object) -> MarketDataScopes:
-    return MarketDataScopes(fx_pairs=["USD/SGD"], stock_symbols=["AAPL"])
-
-
-def test_next_market_data_sync_at_and_no_forbidden_imports() -> None:
-    before, after = (
-        datetime(2026, 1, 6, 21, 0, tzinfo=MARKET_DATA_SYNC_TZ),
-        datetime(2026, 1, 6, 23, 0, tzinfo=MARKET_DATA_SYNC_TZ),
-    )
+def test_scheduler_has_no_forbidden_imports() -> None:
     tree = ast.parse(Path(scheduler_module.__file__).read_text(encoding="utf-8"))
     forbidden = (
         "src.extraction",
@@ -51,11 +39,7 @@ def test_next_market_data_sync_at_and_no_forbidden_imports() -> None:
         )
         if mod.startswith(forbidden)
     ]
-    assert (next_market_data_sync_at(before), next_market_data_sync_at(after), imported) == (
-        datetime(2026, 1, 6, 22, 0, tzinfo=MARKET_DATA_SYNC_TZ),
-        datetime(2026, 1, 7, 22, 0, tzinfo=MARKET_DATA_SYNC_TZ),
-        [],
-    )
+    assert imported == []
 
 
 async def test_AC_pricing_marketdata_12_daily_sync_uses_injected_scope_provider(
@@ -168,40 +152,3 @@ async def test_AC_pricing_marketdata_12_daily_sync_uses_injected_scope_provider(
         ("persist_fx", write_session, None),
         ("persist_stock", write_session, None),
     ]
-
-
-@pytest.mark.parametrize("mode", ["runs_after_timeout", "exits_when_stopped", "continues_after_error"])
-async def test_run_market_data_scheduler_loop(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    stop_event = asyncio.Event()
-    waits = calls = 0
-
-    async def fake_wait_for(awaitable: object, *, timeout: float) -> None:
-        nonlocal waits
-        close = getattr(awaitable, "close", None)
-        if close is not None:
-            close()
-        waits += 1
-        assert timeout >= 0
-        if mode == "exits_when_stopped":
-            stop_event.set()
-            raise TimeoutError
-        if mode == "runs_after_timeout" or waits == 1:
-            raise TimeoutError
-        stop_event.set()
-
-    async def fake_daily_sync(scopes, *, sessionmaker=None):
-        nonlocal calls
-        assert (scopes is _static_scopes, sessionmaker is None) == (True, True)
-        calls += 1
-        if mode == "continues_after_error":
-            raise RuntimeError("provider down")
-        stop_event.set()
-
-    daily_sync = Mock() if mode == "exits_when_stopped" else fake_daily_sync
-    monkeypatch.setattr(scheduler_module.asyncio, "wait_for", fake_wait_for)
-    monkeypatch.setattr(scheduler_module, "run_daily_market_data_sync", daily_sync)
-    await scheduler_module.run_market_data_scheduler(stop_event, _static_scopes)
-    if mode == "exits_when_stopped":
-        daily_sync.assert_not_called()
-    else:
-        assert (calls, waits) == (1, 1 if mode == "runs_after_timeout" else 2)

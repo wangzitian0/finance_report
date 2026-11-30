@@ -10,7 +10,6 @@ export {
   FloatNotAllowedError,
   InvalidCurrencyError,
   InvalidExchangeRateError,
-  InvalidMoneyPayloadError,
   CurrencyMismatchError,
 } from "./errors";
 export { Currency, normalizeCurrency } from "./currency";
@@ -22,10 +21,6 @@ export {
   MONEY_QUANTUM,
   MONEY_DP,
   DEFAULT_ROUNDING,
-  exchange_rate_from_wire,
-  exchange_rate_to_wire,
-  money_from_wire,
-  money_to_wire,
 } from "./money";
 // Display/formatting + Decimal helpers (consolidated from the former lib/currency.ts,
 // #1167). Behaviour-preserving move so the frontend has one money module; display

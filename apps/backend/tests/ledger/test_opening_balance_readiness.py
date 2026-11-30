@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import AccountType
-from src.ledger.extension.accounting import get_opening_balance_readiness, post_opening_balance_entry
+from src.ledger.extension.accounting import get_opening_balance_readiness, initialize_opening_positions
 from tests.ledger._ledger_helpers import create_valid_posted_entry, make_account
 
 
@@ -26,7 +26,7 @@ async def test_opening_balance_readiness(
         await create_valid_posted_entry(db, test_user.id, entry_date=activity_date)
     if opening_date is not None:
         asset = await make_account(db, test_user.id, "Bank", AccountType.ASSET)
-        await post_opening_balance_entry(
+        await initialize_opening_positions(
             db,
             test_user.id,
             entry_date=opening_date,

@@ -51,20 +51,20 @@ describe("apiOperationAllPages (#3156)", () => {
     const fullPage = { items: Array.from({ length: MAX_PAGE_LIMIT }, (_, i) => ({ n: i })) };
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => fullPage, text: async () => JSON.stringify(fullPage), headers: { get: () => null } }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(apiOperationAllPages("get_journal_entry_audit_journal_entries__entry_id__audit_get", { path: { entry_id: "e1" } })).rejects.toThrow(/more than 200 full pages/);
+    await expect(apiOperationAllPages("list_statements_statements_get")).rejects.toThrow(/more than 200 full pages/);
     expect(fetchMock).toHaveBeenCalledTimes(MAX_PAGES);
   });
 
   it("stops at the first short page of a list without a total", async () => {
     const fetchMock = pagedFetch(MAX_PAGE_LIMIT + 1, false);
     vi.stubGlobal("fetch", fetchMock);
-    const result = await apiOperationAllPages("get_journal_entry_audit_journal_entries__entry_id__audit_get", { path: { entry_id: "e1" } });
+    const result = await apiOperationAllPages("list_statements_statements_get");
     expect(result.items).toHaveLength(MAX_PAGE_LIMIT + 1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("MAX_PAGE_LIMIT equals the limit maximum in openapi.json of each list that the screens read in full", () => {
-    const paths = ["/statements", "/statements/pending-review", "/statements/{statement_id}/runs", "/reconciliation/transfers/pending", "/journal-entries/{entry_id}/audit"];
+    const paths = ["/statements", "/statements/pending-review", "/statements/{statement_id}/runs", "/reconciliation/transfers/pending"];
     const maxima = paths.map((path) => openapi.paths[path].get.parameters?.find((p) => p.in === "query" && p.name === "limit")?.schema?.maximum);
     expect(maxima).toEqual(paths.map(() => MAX_PAGE_LIMIT));
   });

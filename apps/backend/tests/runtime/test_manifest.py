@@ -6,7 +6,7 @@ from infra2_sdk.service import Dependency, DependencyKind, DependencyStatus
 
 from src.config import Settings, settings
 from src.runtime import DEPENDENCY_MANIFEST
-from src.runtime.base.env_classification import settings_env_keys
+from tests.runtime._env_classification import settings_env_keys
 
 pytestmark = pytest.mark.no_db
 

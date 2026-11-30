@@ -124,8 +124,8 @@ def _tooling_read_paths() -> set[str]:
             if (
                 not cand
                 or cand == "."
-                or cand.startswith(("tools/", "tests/tooling/", ".git/"))
-                or cand in {"tools", "tests", ".git"}
+                or cand.startswith(("tests/tooling/", ".git/"))
+                or cand in {"tests", ".git"}
                 or cand.isupper()
             ):
                 continue
@@ -139,8 +139,8 @@ def _tooling_read_paths() -> set[str]:
             if (
                 not cand
                 or cand == "."
-                or cand.startswith(("tools/", "tests/tooling/", ".git/"))
-                or cand in {"tools", "tests", ".git"}
+                or cand.startswith(("tests/tooling/", ".git/"))
+                or cand in {"tests", ".git"}
             ):
                 continue
             if (ROOT / cand).exists():

@@ -52,7 +52,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 ### Prohibited Patterns
 
 <a id="decimal-rule"></a>
-- **Monetary `Decimal` rule**: NEVER use `float` for monetary amounts or FX math. All API models, domain math (`src.audit.money.to_money()`), and DB columns (`DECIMAL(18,2)`) use `Decimal` with `ROUND_HALF_EVEN` (out of scope: `ExchangeRate`, 6dp security prices/quantities, ratios). Enforced by `apps/backend/tests/accounting/test_decimal_safety.py` and `apps/backend/tests/audit/money/test_money.py`.
+- **Monetary `Decimal` rule**: NEVER use `float` for monetary amounts or FX math. All API models, domain math (`src.audit.money.to_money()`), and DB columns (`DECIMAL(18,2)`) use `Decimal` with `ROUND_HALF_EVEN` (out of scope: `ExchangeRate`, 6dp security prices/quantities, ratios). Enforced by `apps/backend/tests/audit/money/test_money.py` and `apps/backend/tests/accounting/test_schemas.py`.
 
 <a id="entry-balance"></a>
 - **Entry balance invariant**: NEVER post unbalanced debit/credit entries (`debits = credits`), skip balance checks on posting, aggregate across tenants, or mutate posted/reconciled facts directly.

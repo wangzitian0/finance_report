@@ -43,7 +43,6 @@ export const API_OPERATIONS = {
   "get_holding_realized_lots_portfolio__ticker__realized_get": { method: "GET", path: "/api/portfolio/{ticker}/realized" },
   "get_holdings_portfolio_holdings_get": { method: "GET", path: "/api/portfolio/holdings" },
   "get_investment_performance_report_schedule_portfolio_performance_report_schedule_get": { method: "GET", path: "/api/portfolio/performance/report-schedule" },
-  "get_journal_entry_audit_journal_entries__entry_id__audit_get": { method: "GET", path: "/api/journal-entries/{entry_id}/audit" },
   "get_journal_entry_journal_entries__entry_id__get": { method: "GET", path: "/api/journal-entries/{entry_id}" },
   "get_me_auth_me_get": { method: "GET", path: "/api/auth/me" },
   "get_opening_balance_readiness_status_accounts_opening_balance_readiness_get": { method: "GET", path: "/api/accounts/opening-balance-readiness" },

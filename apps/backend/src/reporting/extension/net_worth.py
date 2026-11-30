@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, localcontext
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
@@ -249,85 +249,6 @@ async def get_net_worth_allocation_schedule(
         "opening_balance_warnings": balance_sheet.get("opening_balance_warnings", []),
         "portfolio_warnings": balance_sheet.get("portfolio_warnings", []),
         "excluded_holdings": balance_sheet["excluded_holdings"],
-    }
-
-
-async def get_account_trend(
-    db: AsyncSession,
-    user_id: UUID,
-    *,
-    account_id: UUID,
-    period: str,
-    currency: str | None = None,
-) -> dict[str, object]:
-    """Get account trend data for a period granularity."""
-    target_currency = _normalize_currency(require_base_currency(currency))
-    account = (
-        await db.execute(select(Account).where(Account.id == account_id, Account.user_id == user_id))
-    ).scalar_one_or_none()
-    if not account:
-        raise ReportError("Account not found")
-
-    today = date.today()
-    if period == "daily":
-        start_date = today - timedelta(days=29)
-    elif period == "weekly":
-        start_date = today - timedelta(weeks=11)
-    elif period == "monthly":
-        start_date = _add_months(today.replace(day=1), -11)
-    else:
-        raise ReportError(f"Unsupported period: {period}")
-
-    agg_stmt = _ledger_lines_query(
-        JournalLine.currency,
-        JournalEntry.entry_date,
-        JournalLine.direction,
-        func.sum(JournalLine.amount).label("total"),
-        user_id=user_id,
-        account_id=account_id,
-        start_date=start_date,
-        as_of_date=today,
-        join_account=False,
-        exclude_fx_revaluation=False,
-    ).group_by(JournalLine.currency, JournalEntry.entry_date, JournalLine.direction)
-    rows = (await db.execute(agg_stmt)).all()
-    fx_needs = [
-        (row.currency, target_currency, row.entry_date, None, None)
-        for row in rows
-        if row.currency.upper() != target_currency
-    ]
-    fx_rates = await _prefetch_fx_rates(
-        db, fx_needs, "account trend", prefetched_cls=PrefetchedFxRates, account_id=str(account.id)
-    )
-
-    spans = _iter_periods(start_date, today, period)
-    totals: dict[date, Decimal] = {span.start: Decimal("0") for span in spans}
-
-    for row in rows:
-        rate = _require_prefetched_rate(fx_rates, row.currency, target_currency, row.entry_date)
-
-        signed = _signed_amount(account.type, row.direction, Decimal(str(row.total)) * rate)
-        key = (
-            row.entry_date
-            if period == "daily"
-            else row.entry_date - timedelta(days=row.entry_date.weekday())
-            if period == "weekly"
-            else _month_start(row.entry_date)
-        )
-        totals[key] = totals.get(key, Decimal("0")) + signed
-
-    return {
-        "account_id": account_id,
-        "currency": target_currency,
-        "period": period,
-        "points": [
-            {
-                "period_start": span.start,
-                "period_end": span.end,
-                "amount": _quantize_money(totals.get(span.start, Decimal("0"))),
-            }
-            for span in spans
-        ],
     }
 
 

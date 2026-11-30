@@ -127,10 +127,6 @@ class ManagedPosition(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         return audit.Money(self.cost_basis, audit.Currency.of(self.currency))
 
     @property
-    def unrealized_pnl_money(self) -> audit.Money:
-        return audit.Money(self.unrealized_pnl or Decimal("0.00"), audit.Currency.of(self.currency))
-
-    @property
     def realized_pnl_money(self) -> audit.Money:
         return audit.Money(self.realized_pnl or Decimal("0.00"), audit.Currency.of(self.currency))
 

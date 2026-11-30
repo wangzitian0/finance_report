@@ -52,9 +52,7 @@ async def test_ac1_ac2_reporting_and_native_cost_basis_reconcile_on_holdings(cli
     assert (
         resp.status_code,
         holding["currency"],
-        holding["reporting_currency"],
         holding["native_currency"],
         Decimal(str(holding["cost_basis"])),
-        Decimal(str(holding["reporting_cost_basis"])),
         Decimal(str(holding["native_cost_basis"])),
-    ) == (200, "SGD", "SGD", "HKD", _EXPECTED_BASE_COST, _EXPECTED_BASE_COST, _NATIVE_COST)
+    ) == (200, "SGD", "HKD", _EXPECTED_BASE_COST, _NATIVE_COST)

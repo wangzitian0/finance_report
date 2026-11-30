@@ -15,7 +15,6 @@ from src.reporting import (
     generate_balance_sheet,
     generate_cash_flow,
     generate_income_statement,
-    get_account_trend,
     get_category_breakdown,
 )
 from src.reporting.extension import _core
@@ -219,7 +218,6 @@ async def test_reporting_fx_spot_fallback_for_income_statement_and_balance_sheet
             {"start_date": date(2025, 1, 1), "end_date": date(2025, 1, 31)},
         ),
         ("get_category_breakdown", date.today(), 0, 3, {"breakdown_type": AccountType.INCOME, "period": "monthly"}),
-        ("get_account_trend", date.today(), 1, 2, {"use_usd": True, "period": "daily"}),
     ],
 )
 async def test_reporting_fx_missing_rate_raises(
@@ -244,11 +242,8 @@ async def test_reporting_fx_missing_rate_raises(
         fx_rate=Decimal("1.00"),
         commit=True,
     )
-    kw = dict(kwargs)
-    if kw.pop("use_usd", False):
-        kw["account_id"] = multi_currency_accounts[1].id
     with pytest.raises(ReportError):
-        await globals()[fn_name](db, test_user_id, currency="SGD", **kw)
+        await globals()[fn_name](db, test_user_id, currency="SGD", **kwargs)
 
 
 async def test_reporting_fx_additional_coverage_and_edge_cases(
@@ -320,10 +315,6 @@ async def test_reporting_fx_additional_coverage_and_edge_cases(
             currency="SGD",
         )
     )["expenses"] == []
-    assert (await get_account_trend(db, test_user_id, account_id=sgd_cash.id, period="daily", currency="SGD"))["points"]
-    assert (await get_account_trend(db, test_user_id, account_id=sgd_cash.id, period="weekly", currency="SGD"))[
-        "points"
-    ]
     assert any(
         i["category_name"] == "Salary"
         for i in (

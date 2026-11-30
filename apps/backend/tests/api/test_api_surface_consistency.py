@@ -292,6 +292,7 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         ("get", "/corrections/stats"),
         ("get", "/notifications"),
         ("get", "/transactions/{transaction_id}/audit"),
+        ("get", "/journal-entries/{entry_id}/audit"),
         ("get", "/review/conflicts/{statement_id}"),
         ("post", "/review/conflicts/{statement_id}/resolve"),
         ("get", "/statements/consistency-checks/list"),
@@ -300,7 +301,6 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         ("post", "/statements/batch-reject-matches"),
     )
     required = (
-        ("get", "/journal-entries/{entry_id}/audit"),
         ("get", "/statements/{statement_id}/conflicts"),
         ("post", "/statements/{statement_id}/conflict-resolutions"),
         ("get", "/reconciliation/consistency-checks"),
@@ -341,6 +341,7 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         ("GET", "/corrections/stats", (404,), None),
         ("GET", "/notifications", (404,), None),
         ("GET", f"/transactions/{uid}/audit", (404,), None),
+        ("GET", f"/journal-entries/{uid}/audit", (404,), None),
         ("GET", f"/review/conflicts/{uid}", (404,), None),
         ("POST", f"/review/conflicts/{uid}/resolve", (404,), None),
         ("GET", "/statements/consistency-checks/list", (404,), None),

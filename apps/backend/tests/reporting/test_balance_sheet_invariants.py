@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.ledger import AccountType, Direction
-from src.ledger.extension.accounting import post_opening_balance_entry
+from src.ledger.extension.accounting import initialize_opening_positions
 from src.reporting import generate_balance_sheet
 from src.reporting.extension._core import _aggregate_equity_translation_variance_sql
 from src.reporting.extension.net_worth import get_net_worth_allocation_schedule
@@ -113,7 +113,7 @@ async def test_AC2_16_4_opening_balance_gate_warning_and_clearing(db: AsyncSessi
         "opening_balance_warnings"
     ]
 
-    await post_opening_balance_entry(
+    await initialize_opening_positions(
         db,
         test_user.id,
         entry_date=date(2026, 1, 1),
