@@ -204,9 +204,15 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
         "owner-reservation-pin"
     ]
-    assert [
+    assert "owner-reservation-pin" in {
+        c.name
+        for c in preflight.select_checks(
+            ["tests/tooling/test_owner_reservation_pin.py"]
+        )
+    }
+    assert {
         c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])
-    ] == ["skills-mirror"]
+    } == {"skills-mirror"}
     assert [
         c.name
         for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])
@@ -217,6 +223,39 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert {
         c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
     } == {"env-manifests", "runtime-hooks-manifest"}
+    assert "migration-risk" in {
+        c.name
+        for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])
+    }
+    assert "backend-format" in {
+        c.name for c in preflight.select_checks(["apps/backend/pyproject.toml"])
+    }
+    assert "env-manifests" in {
+        c.name
+        for c in preflight.select_checks(["common/runtime/required-env.generated.json"])
+    }
+    assert "toolchain-contract" in {
+        c.name for c in preflight.select_checks([".nvmrc", ".npmrc"])
+    }
+    assert "frontend-static" in {
+        c.name
+        for c in preflight.select_checks(
+            [
+                "apps/frontend/playwright/smoke.spec.ts",
+                "apps/frontend/next.config.mjs",
+                "apps/frontend/.eslintrc.json",
+            ]
+        )
+    }
+    assert {"openapi-spec", "api-types"} <= {
+        c.name for c in preflight.select_checks(["apps/frontend/openapi.json"])
+    }
+    assert "api-types" in {
+        c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])
+    }
+    assert len(
+        preflight.select_checks(["common/testing/preflight.py"], tier="static")
+    ) == len(preflight.CHECKS)
     assert preflight.select_checks(["Makefile"]) == []
     assert preflight.select_checks([]) == []
 
@@ -264,7 +303,11 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     assert decorated and decorated <= set(route_files)
 
     by_name = {c.name: c for c in preflight.CHECKS}
-    assert by_name["openapi-spec"].globs == preflight.OPENAPI_INPUT_GLOBS
+    assert by_name["openapi-spec"].globs == (
+        *preflight.OPENAPI_INPUT_GLOBS,
+        "apps/frontend/openapi.json",
+        "common/platform/generate_openapi_spec.py",
+    )
     assert by_name["backend-format"].cwd == "apps/backend"
     assert by_name["frontend-static"].cwd == "apps/frontend"
     assert by_name["frontend-static"].commands == (
@@ -1023,12 +1066,17 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "apps/backend/src/routers/statements.py",
         "apps/backend/src/schemas/statement.py",
         "apps/backend/src/identity/extension/api/auth.py",
+        "common/platform/check_api_types.py",
+        "common/meta/extension/generate_api_operations.py",
+        "common/runtime/dev/compact_api_types.py",
     ):
         api_cls = classify_changed_paths([openapi_path])
         assert (
             api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
         )
-        assert api_cls.vitest_required is False and api_cls.tooling_required is False
+        assert api_cls.tooling_required is (
+            not openapi_path.startswith("apps/backend/")
+        )
 
     fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
     assert (
@@ -1045,7 +1093,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "tests/benchmarks/pdf_corpus_oracle.py",
         "tests/fixtures/pdf/generate_pdf_fixtures.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
-        "common/testing/preflight.py",
+        "common/testing/backend_shard.py",
     ):
         tl = classify_changed_paths([tooling_path])
         assert (
@@ -1068,6 +1116,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     for fail_closed_path in (
         ".github/workflows/ci.yml",
         "common/testing/change_classifier.py",
+        "common/testing/matrix.py",
+        "common/testing/preflight.py",
         "unlisted/unrelated.txt",
         "toolchain.toml",
     ):

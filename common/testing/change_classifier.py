@@ -16,7 +16,7 @@ from common.testing.matrix import (
     CI_LIGHTWEIGHT_PREFIXES as LIGHTWEIGHT_PREFIXES,
     classify_ci_path,
 )
-from common.testing.preflight import OPENAPI_INPUT_GLOBS
+from common.testing.preflight import API_TYPES_INPUT_GLOBS
 
 FRONTEND_PREFIXES = CI_FRONTEND_PREFIXES
 
@@ -75,7 +75,7 @@ def is_lightweight(path: str) -> bool:
 
 def is_openapi_input(path: str) -> bool:
     normalized = normalize_path(path)
-    return any(fnmatch.fnmatch(normalized, glob) for glob in OPENAPI_INPUT_GLOBS)
+    return any(fnmatch.fnmatch(normalized, glob) for glob in API_TYPES_INPUT_GLOBS)
 
 
 def classify_changed_paths(paths: Iterable[str]) -> ChangeClassification:

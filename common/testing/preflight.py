@@ -65,21 +65,35 @@ OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/main.py",
 )
 
+API_TYPES_INPUT_GLOBS: tuple[str, ...] = (
+    *OPENAPI_INPUT_GLOBS,
+    "apps/frontend/openapi.json",
+    "apps/frontend/src/lib/api-types.ts",
+    "apps/frontend/src/lib/api-operations.ts",
+    "common/platform/check_api_types.py",
+    "common/meta/extension/generate_api_operations.py",
+    "common/runtime/dev/compact_api_types.py",
+)
+
 CHECKS: tuple[Check, ...] = (
     _py_check(
         "migration-risk",
-        ("apps/backend/migrations/*",),
+        (
+            "apps/backend/migrations/*",
+            "common/meta/data/migration-risk.yaml",
+            "common/meta/extension/migration_risk.py",
+        ),
         "common.meta.extension.migration_risk",
-        why="Alembic migration changed: classify migration risk",
+        why="Alembic migration or risk manifest changed: classify migration risk",
     ),
     Check(
         name="backend-format",
-        globs=("apps/backend/*.py",),
+        globs=("apps/backend/*.py", "apps/backend/pyproject.toml"),
         commands=(
             (PY, "-m", "ruff", "check", "src", "tests"),
             (PY, "-m", "ruff", "format", "--check", "src", "tests"),
         ),
-        why="backend Python changed: ruff lint + format check",
+        why="backend Python or pyproject changed: ruff lint + format check",
         cwd="apps/backend",
     ),
     _py_check(
@@ -88,6 +102,7 @@ CHECKS: tuple[Check, ...] = (
             "apps/backend/src/config.py",
             "apps/frontend/required-env.manifest.json",
             "common/runtime/env_manifests.py",
+            "common/runtime/required-env.generated.json",
             "runtime-hooks.manifest.json",
             ".env.example",
             ".env",
@@ -99,18 +114,17 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         name="openapi-spec",
-        globs=OPENAPI_INPUT_GLOBS,
-        commands=((PY, "-m", "common.platform.generate_openapi_spec", "--check"),),
-        why="router/schema changed: openapi.json must remain in sync (#1004, #2134)",
-    ),
-    Check(
-        name="api-types",
         globs=(
             *OPENAPI_INPUT_GLOBS,
             "apps/frontend/openapi.json",
-            "apps/frontend/src/lib/api-types.ts",
-            "apps/frontend/src/lib/api-operations.ts",
+            "common/platform/generate_openapi_spec.py",
         ),
+        commands=((PY, "-m", "common.platform.generate_openapi_spec", "--check"),),
+        why="router/schema or openapi.json changed: openapi.json must remain in sync (#1004, #2134)",
+    ),
+    Check(
+        name="api-types",
+        globs=API_TYPES_INPUT_GLOBS,
         commands=((PY, "-m", "common.platform.check_api_types"),),
         why="openapi.json or frontend API types changed: api-types and api-operations must remain in sync (#1004, #2134)",
     ),
@@ -143,6 +157,8 @@ CHECKS: tuple[Check, ...] = (
             "toolchain.toml",
             ".python-version",
             ".node-version",
+            ".nvmrc",
+            ".npmrc",
             ".tool-versions",
             "apps/frontend/package.json",
             "common/runtime/check_toolchain_contract.py",
@@ -207,7 +223,7 @@ CHECKS: tuple[Check, ...] = (
     _py_check(
         "backend-duration-seed",
         (
-            "apps/backend/tests/*test_*.py",
+            "apps/backend/tests/*.py",
             "apps/backend/ci/backend-test-durations.json",
             "common/testing/backend_shard.py",
         ),
@@ -229,7 +245,11 @@ CHECKS: tuple[Check, ...] = (
     ),
     _py_check(
         "owner-reservation-pin",
-        ("AGENTS.md",),
+        (
+            "AGENTS.md",
+            "tests/tooling/test_owner_reservation_pin.py",
+            "common/testing/preflight.py",
+        ),
         "common.testing.preflight",
         "--gate",
         "owner-reservation-pin",
@@ -240,6 +260,8 @@ CHECKS: tuple[Check, ...] = (
         (
             "runtime-hooks.manifest.json",
             "common/runtime/env_manifests.py",
+            "apps/backend/src/config.py",
+            "apps/frontend/required-env.manifest.json",
         ),
         "common.testing.preflight",
         "--gate",
@@ -250,8 +272,13 @@ CHECKS: tuple[Check, ...] = (
         name="frontend-static",
         globs=(
             "apps/frontend/src/*",
+            "apps/frontend/playwright/*",
             "apps/frontend/package.json",
             "apps/frontend/tsconfig.json",
+            "apps/frontend/*.js",
+            "apps/frontend/*.mjs",
+            "apps/frontend/*.ts",
+            "apps/frontend/.eslint*",
         ),
         commands=(
             ("npm", "run", "lint"),
@@ -282,7 +309,11 @@ def select_checks(
     """Return checks whose globs match at least one changed file for ``tier``."""
     if tier != "full" and tier not in TIERS:
         raise ValueError(f"unknown tier {tier!r}: expected one of {('full', *TIERS)}")
+    from common.testing.matrix import CI_DEFINITION_PATHS
+
     files = list(changed_files)
+    if any(path in CI_DEFINITION_PATHS for path in files):
+        return [check for check in checks if tier == "full" or check.tier == tier]
     return [
         check
         for check in checks

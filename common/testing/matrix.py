@@ -79,6 +79,8 @@ CI_DEFINITION_PATHS: frozenset[str] = frozenset(
     {
         ".github/workflows/ci.yml",
         "common/testing/change_classifier.py",
+        "common/testing/matrix.py",
+        "common/testing/preflight.py",
     }
 )
 CI_TOOLING_ONLY_PREFIXES: tuple[str, ...] = (
