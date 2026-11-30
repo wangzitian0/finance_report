@@ -161,8 +161,6 @@ async def coverage_bank_custody_account_ids(
             or_(
                 has_brokerage_cash_balances,
                 has_brokerage_cash_txns,
-                StatementSummary.opening_balance.is_not(None),
-                StatementSummary.closing_balance.is_not(None),
             ),
         ),
         and_(
