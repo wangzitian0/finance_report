@@ -67,7 +67,11 @@ def api_url(path: str, base_url: str = APP_URL) -> str:
 
 
 def verify_session_target(
-    session: Any, *, app_url: str, expected_sha: str | None
+    session: Any,
+    *,
+    app_url: str,
+    expected_sha: str | None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> None:
     if not expected_sha:
         pytest.exit(
@@ -77,33 +81,38 @@ def verify_session_target(
     health_url, ctx = api_url("/health", app_url), ssl.create_default_context()
     if os.getenv("E2E_INSECURE_TLS", "").lower() in {"1", "true", "yes"}:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-    try:
-        with urllib.request.urlopen(
-            urllib.request.Request(
-                health_url, headers={"User-Agent": HANDSHAKE_USER_AGENT}
-            ),
-            timeout=10.0,
-            context=ctx,
-        ) as resp:
-            live_sha = json.loads(resp.read().decode("utf-8")).get("git_sha")
-        if live_sha != expected_sha:
-            pytest.exit(
-                f"Fatal: Stale target environment at {health_url}: expected {expected_sha}, got {live_sha}",
-                returncode=1,
-            )
-    except pytest.exit.Exception:
-        raise
-    except Exception as exc:
+    req = urllib.request.Request(
+        health_url, headers={"User-Agent": HANDSHAKE_USER_AGENT}
+    )
+    last_exc: Exception | None = None
+    live_sha: str | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=15.0, context=ctx) as resp:
+                live_sha = json.loads(resp.read().decode("utf-8")).get("git_sha")
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2:
+                sleep_fn(float(attempt + 1))
+    if last_exc is not None:
         pytest.exit(
-            f"Fatal: Target health check failed at {health_url}: {exc}", returncode=1
+            f"Fatal: Target health check failed at {health_url}: {last_exc}",
+            returncode=1,
+        )
+    if live_sha != expected_sha:
+        pytest.exit(
+            f"Fatal: Stale target environment at {health_url}: expected {expected_sha}, got {live_sha}",
+            returncode=1,
         )
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     report_path_quality(
         health_url,
         ctx,
-        lambda line: reporter.write_line(line)
-        if reporter
-        else print(line, file=sys.stderr),
+        lambda line: (
+            reporter.write_line(line) if reporter else print(line, file=sys.stderr)
+        ),
     )
 
 
@@ -553,8 +562,10 @@ async def upload_statement_via_ui(
         container.locator("p.font-medium", has_text=file_path.name)
     ).to_be_visible(timeout=10000)
     async with page.expect_response(
-        lambda r: r.request.method == "POST"
-        and r.url.split("?", 1)[0].endswith("/api/statements"),
+        lambda r: (
+            r.request.method == "POST"
+            and r.url.split("?", 1)[0].endswith("/api/statements")
+        ),
         timeout=60000,
     ) as info:
         await container.get_by_role("button", name="Upload & Parse Statement").click()

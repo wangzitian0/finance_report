@@ -3,8 +3,12 @@ import { Stage2ReviewQueue } from "@/components/reconciliation/Stage2ReviewQueue
 import { apiOperation } from "@/lib/api";
 import * as F from "./helpers/statementTestFixtures";
 
+const replaceSpy = vi.fn();
 vi.mock("@/lib/api", () => ({ apiOperation: vi.fn() }));
-vi.mock("next/navigation", async () => (await import("./helpers/statementTestFixtures")).navReconMock());
+vi.mock("next/navigation", async () => {
+  const base = (await import("./helpers/statementTestFixtures")).navReconMock();
+  return { ...base, useRouter: () => ({ replace: replaceSpy, push: vi.fn() }) };
+});
 const api = vi.mocked(apiOperation), S = F.S2P, { clk, has, mkQueue, OP, s2MatchClick, see, wOp } = F;
 const mQ = (o: Parameters<typeof F.mockStage2Api>[1]) => (F.mockStage2Api(api, o), F.rRev(<Stage2ReviewQueue />));
 
@@ -16,6 +20,7 @@ describe("Stage2ReviewQueue", () => {
     let n = 0; const v2 = mQ({ queue: () => (++n === 1 ? Promise.reject(new Error("x")) : Promise.resolve(S.q)) });
     await see(S.loadErr); clk("Retry"); await see("Pending Matches"); F.eq(n, 2); v2.unmount();
     mQ({ queue: mkQueue({ pending_matches: [] }) }); await see("No pending checks"); has(["No pending matches"]); F.hasOp(api, OP.S2_CHK, S.chkQuery);
+    expect(replaceSpy).not.toHaveBeenCalled();
   });
 
   it("409", async () => {
