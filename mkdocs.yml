@@ -98,32 +98,6 @@ nav:
       - Audits: project/AUDITS.md
       - Delivery Engine Recommendations: project/DELIVERY_ENGINE_RECOMMENDATIONS.md
       - Traceability Exceptions: project/traceability-exceptions.md
-      - EPICs:
-          - "EPIC-001: Setup": project/EPIC-001.phase0-setup.md
-          - "EPIC-002: Double-Entry": project/EPIC-002.double-entry-core.md
-          - "EPIC-003: Statement Parsing": project/EPIC-003.statement-parsing.md
-          - "EPIC-004: Reconciliation": project/EPIC-004.reconciliation-engine.md
-          - "EPIC-005: Reporting": project/EPIC-005.reporting-visualization.md
-          - "EPIC-006: AI Advisor": project/EPIC-006.ai-advisor.md
-          - "EPIC-007: Deployment": project/EPIC-007.deployment.md
-          - "EPIC-008: Comprehensive Testing Strategy (Smoke & E2E)": project/EPIC-008.testing-strategy.md
-          - "EPIC-010: Observability Logging (vendor-neutral OTEL)": project/EPIC-010.observability-logging.md
-          - "EPIC-011: Asset Lifecycle Management": project/EPIC-011.asset-lifecycle.md
-          - "EPIC-012: Foundation Libraries Enhancement": project/EPIC-012.foundation-libs.md
-          - "EPIC-013: Statement Parsing V2": project/EPIC-013.statement-parsing-v2.md
-          - "EPIC-014: Test-Driven Documentation (TTD) Transformation": project/EPIC-014.ttd-transformation.md
-          - "EPIC-015: Processing Account Integration": project/EPIC-015.processing-account.md
-          - "EPIC-016: Two-Stage Review & Data Validation UI": project/EPIC-016.two-stage-review-ui.md
-          - "EPIC-017: Investment Portfolio Management (100% Self-Developed)": project/EPIC-017.portfolio-management.md
-          - "EPIC-018: AI-Driven Data Pipeline": project/EPIC-018.ai-driven-pipeline.md
-          - "EPIC-019: Event-Driven Upload to Report UX": project/EPIC-019.event-driven-upload-to-report-ux.md
-          - "EPIC-020: Framework-Aware Personal Reporting": project/EPIC-020.framework-aware-personal-reporting.md
-          - "EPIC-021: Application-Layer AI Advisor": project/EPIC-021.application-ai-advisor.md
-          - "EPIC-022: Everyday-User IA": project/EPIC-022.everyday-user-ia.md
-          - "EPIC-023: LLM Provider Abstraction": project/EPIC-023.llm-provider-abstraction.md
-          - "EPIC-024: Frontend Browser Observability": project/EPIC-024.frontend-observability.md
-          - "EPIC-025: DRY/SSOT Simplification": project/EPIC-025.dry-ssot-simplification.md
-          - "EPIC-026: AC Authority Tiers": project/EPIC-026.ac-authority-tiers.md
 
 extra:
   social:

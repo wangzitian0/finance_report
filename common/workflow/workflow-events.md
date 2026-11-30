@@ -1,6 +1,6 @@
 # Workflow Events SSOT
 
-> **SSOT Key**: `workflow-events` — User-facing attention projection for EPIC-019. Does not replace audit logs, ledger state, reconciliation state, or PackageDocument readiness (`common/reporting/readme.md`). Cross-ref: [`EPIC-019`](../../docs/project/EPIC-019.event-driven-upload-to-report-ux.md).
+> **SSOT Key**: `workflow-events` — User-facing attention projection for upload-to-report workflows. Does not replace audit logs, ledger state, reconciliation state, or PackageDocument readiness (`common/reporting/readme.md`).
 
 ## 1. Source of Truth
 

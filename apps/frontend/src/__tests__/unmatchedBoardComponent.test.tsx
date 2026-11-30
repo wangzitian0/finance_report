@@ -25,7 +25,7 @@ describe("UnmatchedBoard", () => {
     await wCall(api, OP.UNM_POST, { path: { txn_id: "u1" }, body: U.postBody });
   });
 
-  it("Flow 13 error/incompatible & coexist", () => F.unmErrCoexistFlows(api, <P />));
+  it("reconciliation disposition errors, incompatible accounts, and coexistence", () => F.unmErrCoexistFlows(api, <P />));
 
   it("compatibility, completeness, flags, error", async () => {
     for (const [k, exp] of U.compat) eq(compatibleAccountTypes(k), exp);

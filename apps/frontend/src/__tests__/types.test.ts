@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { MONEY_VALUE_CONTRACT } from "@/lib/types";
+import type { DecimalValue } from "@/lib/types";
 import { it, expect } from "vitest";
-it("types module loads", () => {
-  expect(MONEY_VALUE_CONTRACT).toBe("decimal-string");
+it("DecimalValue contract uses decimal-string representation", () => {
+  const sample: DecimalValue = "123.45";
+  expect(typeof sample).toBe("string");
 });
 it("AC-ledger.8.2 keeps frontend monetary API fields Decimal-serializable instead of bare number", () => {
   const typesSource = readFileSync(

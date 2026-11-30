@@ -53,38 +53,9 @@ Implementation facts live in code and executable tests rather than prose.
 
 See [`common/llm/readme.md#recordings`](common/llm/readme.md#recordings) and [`common/testing/ci-cd.md`](common/testing/ci-cd.md).
 
-## EPIC Map
+## Architecture & Package Map
 
-Historical index for navigation. Live tracker status lives in GitHub Issues and
-CI outputs.
-
-| EPIC | Scope |
-|---|---|
-| [EPIC-001](docs/project/EPIC-001.phase0-setup.md) | Infrastructure & authentication |
-| [EPIC-002](docs/project/EPIC-002.double-entry-core.md) | Double-entry bookkeeping core |
-| [EPIC-003](docs/project/EPIC-003.statement-parsing.md) | Statement parsing |
-| [EPIC-004](docs/project/EPIC-004.reconciliation-engine.md) | Reconciliation engine |
-| [EPIC-005](docs/project/EPIC-005.reporting-visualization.md) | Reports & visualization |
-| [EPIC-006](docs/project/EPIC-006.ai-advisor.md) | AI advisor |
-| [EPIC-007](docs/project/EPIC-007.deployment.md) | Deployment |
-| [EPIC-008](docs/project/EPIC-008.testing-strategy.md) | Testing strategy & E2E gates |
-| [EPIC-010](docs/project/EPIC-010.observability-logging.md) | observability logging |
-| [EPIC-011](docs/project/EPIC-011.asset-lifecycle.md) | Asset lifecycle |
-| [EPIC-012](docs/project/EPIC-012.foundation-libs.md) | Foundation libraries |
-| [EPIC-013](docs/project/EPIC-013.statement-parsing-v2.md) | Statement parsing v2 |
-| [EPIC-014](docs/project/EPIC-014.ttd-transformation.md) | TDD/TTD transformation |
-| [EPIC-015](docs/project/EPIC-015.processing-account.md) | Processing account |
-| [EPIC-016](docs/project/EPIC-016.two-stage-review-ui.md) | Two-stage review UI |
-| [EPIC-017](docs/project/EPIC-017.portfolio-management.md) | Portfolio management |
-| [EPIC-018](docs/project/EPIC-018.ai-driven-pipeline.md) | AI-driven pipeline |
-| [EPIC-019](docs/project/EPIC-019.event-driven-upload-to-report-ux.md) | Event-driven upload-to-report UX |
-| [EPIC-020](docs/project/EPIC-020.framework-aware-personal-reporting.md) | Framework-aware personal financial reporting |
-| [EPIC-021](docs/project/EPIC-021.application-ai-advisor.md) | Application-layer AI Advisor |
-| [EPIC-022](docs/project/EPIC-022.everyday-user-ia.md) | Everyday-user information architecture |
-| [EPIC-023](docs/project/EPIC-023.llm-provider-abstraction.md) | LLM provider abstraction (infra2-sdk agent) |
-| [EPIC-024](docs/project/EPIC-024.frontend-observability.md) | Frontend browser observability |
-| [EPIC-025](docs/project/EPIC-025.dry-ssot-simplification.md) | DRY/SSOT simplification (reporting, statements, FE contracts, tests) |
-| [EPIC-026](docs/project/EPIC-026.ac-authority-tiers.md) | AC authority tiers (`CODE-ONLY/CODE-LED/HU/LLM-LED/LLM-ONLY`) and tier-import separation |
+Bounded-context specs live in [`common/readme.md`](common/readme.md) and [`docs/project/README.md`](docs/project/README.md). Live tracker status lives in GitHub Issues and CI outputs.
 
 ## Core Business Journeys
 

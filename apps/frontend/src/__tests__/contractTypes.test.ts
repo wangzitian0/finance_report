@@ -2,31 +2,22 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import type { Schemas } from "@/lib/api-schema";
-import type {
-  AccountListResponse,
-  BankStatementListResponse,
-  JournalEntryListResponse,
-  ListResponse,
-  ManualValuationSnapshotListResponse,
-  ProcessingPendingListResponse,
-  ReconciliationMatchListResponse,
-  UnmatchedTransactionsResponse,
-} from "@/lib/types";
+import type { ListResponse } from "@/lib/types";
 const srcRoot = resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(resolve(srcRoot, rel), "utf8");
 it("AC25.3.1 AC25.3.2 ListResponse SSOT, OpenAPI keys, alias cleanup, and single fetch boundary", () => {
   const empty = { items: [], total: 0 };
-  const acct: AccountListResponse = empty;
-  const asEnv: ListResponse<AccountListResponse["items"][number]> = acct;
-  const back: AccountListResponse = asEnv;
+  const acct: Schemas["ListResponse_AccountResponse_"] = empty;
+  const asEnv: ListResponse<Schemas["AccountResponse"]> = acct;
+  const back: Schemas["ListResponse_AccountResponse_"] = asEnv;
   const wrappers: ListResponse<unknown>[] = [
     acct,
-    empty satisfies JournalEntryListResponse,
-    empty satisfies BankStatementListResponse,
-    empty satisfies UnmatchedTransactionsResponse,
-    empty satisfies ReconciliationMatchListResponse,
-    empty satisfies ManualValuationSnapshotListResponse,
-    empty satisfies ProcessingPendingListResponse,
+    empty satisfies Schemas["ListResponse_JournalEntryResponse_"],
+    empty satisfies Schemas["ListResponse_BankStatementListItemResponse_"],
+    empty satisfies Schemas["ListResponse_BankTransactionSummary_"],
+    empty satisfies Schemas["ListResponse_ReconciliationMatchResponse_"],
+    empty satisfies Schemas["ListResponse_ManualValuationSnapshotResponse_"],
+    empty satisfies Schemas["ListResponse_ProcessingPendingItem_"],
   ];
   expect([back.total, wrappers.length]).toEqual([0, 7]);
   const types = read("lib/types.ts");
@@ -35,6 +26,14 @@ it("AC25.3.1 AC25.3.2 ListResponse SSOT, OpenAPI keys, alias cleanup, and single
   ).toHaveLength(1);
   expect(types).toContain("export interface ListResponse<T> {");
   for (const x of [
+    "MONEY_VALUE_CONTRACT",
+    "AccountListResponse",
+    "JournalEntryListResponse",
+    "BankStatementListResponse",
+    "UnmatchedTransactionsResponse",
+    "ReconciliationMatchListResponse",
+    "ManualValuationSnapshotListResponse",
+    "ProcessingPendingListResponse",
     "BankStatementTransactionSummary",
     "ChatMetadata",
     "PriceUpdateResponse",
@@ -42,6 +41,7 @@ it("AC25.3.1 AC25.3.2 ListResponse SSOT, OpenAPI keys, alias cleanup, and single
     "export function summarizeTraceabilityAppendix",
   ])
     expect(types).not.toContain(x);
+  expect(read("lib/api-schema.ts")).not.toContain("export type Paths");
   const keys: (
     | Schemas[
         | "AccountResponse"

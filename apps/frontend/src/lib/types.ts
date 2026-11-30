@@ -12,7 +12,6 @@ export type { BankStatementTransactionViewModel, JournalEntryViewModel };
 export type DecimalValue = string;
 export type MoneyValue = DecimalValue;
 export type DataProvenance = Schemas["ManualValuationSnapshotResponse"]["provenance"];
-export const MONEY_VALUE_CONTRACT = "decimal-string" as const;
 
 export interface ListResponse<T> {
   items: T[];
@@ -20,12 +19,10 @@ export interface ListResponse<T> {
 }
 
 export type Account = Schemas["AccountResponse"];
-export type AccountListResponse = ListResponse<Account>;
 export type JournalLine = Schemas["JournalLineResponse"];
 export type JournalEntry = JournalEntryViewModel;
 export type JournalEntryResponse = Schemas["JournalEntryResponse"];
 export type JournalEntrySummary = Schemas["JournalEntrySummary"];
-export type JournalEntryListResponse = ListResponse<JournalEntry>;
 export type BankStatementTransaction = BankStatementTransactionViewModel;
 export type BankTransactionSummary = Schemas["BankTransactionSummary"];
 export type BalanceValidationResult = Schemas["BalanceValidationResult"];
@@ -37,7 +34,6 @@ export interface BankStatementViewModel
 
 export type BankStatement = BankStatementViewModel;
 export type BankStatementListItem = Schemas["BankStatementListItemResponse"];
-export type BankStatementListResponse = ListResponse<BankStatementListItem>;
 
 export function normalizeBankStatement(
   statement: Schemas["BankStatementListItemResponse"] & {
@@ -420,19 +416,16 @@ export type ReconciliationStatsResponse = Schemas["ReconciliationStatsResponse"]
 export type ConsistencyCheck = Schemas["ConsistencyCheckResponse"];
 export type PendingMatch = Schemas["Stage2PendingMatch"];
 export type Stage2Data = Schemas["Stage2ReviewQueueResponse"];
-export type UnmatchedTransactionsResponse = ListResponse<BankTransactionSummary>;
 export type NetWorthTimeSeriesPoint = Schemas["NetWorthTimeSeriesPoint"];
 export type NetWorthTimeSeriesResponse = Schemas["NetWorthTimeSeriesResponse"];
 export type NetWorthAllocationSourceLine = Schemas["NetWorthAllocationSourceLine"];
 export type NetWorthAllocationRow = Schemas["NetWorthAllocationRow"];
 export type NetWorthAllocationResponse = Schemas["NetWorthAllocationResponse"];
 export type ReconciliationMatchResponse = Schemas["ReconciliationMatchResponse"];
-export type ReconciliationMatchListResponse = ListResponse<ReconciliationMatchResponse>;
 export type ManualValuationComponentType = Schemas["ManualValuationComponentType"];
 export type ManualValuationLiquidityClass = Schemas["ManualValuationLiquidityClass"];
 export type ManualValuationBasis = Schemas["ManualValuationBasis"];
 export type ManualValuationSnapshot = Schemas["ManualValuationSnapshotResponse"];
-export type ManualValuationSnapshotListResponse = ListResponse<ManualValuationSnapshot>;
 export type PortfolioHolding = Schemas["HoldingResponse"];
 export type HoldingsListResponse = Schemas["HoldingsListResponse"];
 export type PortfolioSummaryDashboardResponse = Schemas["PortfolioSummaryDashboardResponse"];
@@ -445,7 +438,6 @@ export type PriceUpdate = Schemas["PriceUpdateRequest"];
 export type PriceUpdateBatchResponse = Schemas["PriceUpdateBatchResponse"];
 export type ProcessingSummaryResponse = Schemas["ProcessingSummaryResponse"];
 export type ProcessingPendingItem = Schemas["ProcessingPendingItem"];
-export type ProcessingPendingListResponse = ListResponse<ProcessingPendingItem>;
 export type BrokerageImportResponse = Schemas["BrokerageImportResponse"];
 export type StatementRun = Schemas["StatementRunRecord"];
 export type StatementRunHints = Schemas["RunHints"];
