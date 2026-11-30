@@ -29,8 +29,8 @@ class PackageCashInputs:
     reason_code: Literal["cash_balance_input_missing", "cash_balance_input_unproven"] | None = None
 
     def __post_init__(self) -> None:
-        if self.reason_code is None and not self.account_ids:
-            raise ValueError("complete package cash inputs require at least one account")
+        if self.reason_code is None and not self.account_ids and not self.input_refs:
+            raise ValueError("complete package cash inputs require at least one account or statement proof")
         if any(not ref.strip() for ref in self.input_refs):
             raise ValueError("cash input refs cannot be blank")
         account_refs = {ref for ref in self.input_refs if ref.startswith("account:")}

@@ -285,6 +285,7 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
         const drift = expectedEnding.minus(ending);
         const reconciles = drift.abs().lessThanOrEqualTo("0.01");
         const hasGapAdjustment = !openingStock.isZero() && !incompleteOpeningCoverage;
+        const openingGapMonths = report?.cash_bridge?.opening_gap_months ?? [];
         return (
           <div className="card p-5 mb-6" aria-label="Cash reconciliation">
             <p className="text-xs text-muted uppercase mb-3">Cash reconciliation</p>
@@ -306,7 +307,9 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
             </div>
             {hasGapAdjustment && (
               <p className="mt-2 text-xs text-[var(--warning)]">
-                Includes an inter-statement gap plug (3198). <Link href="/upload" className="underline">Upload missing intermediate statements</Link> to replace this plug with verified cash flows.
+                Includes an inter-statement gap plug (3198).{" "}
+                {openingGapMonths.length > 0 && `Missing month(s): ${openingGapMonths.join(", ")}. `}
+                <Link href="/upload" className="underline">Upload missing intermediate statements</Link> to replace this plug with verified cash flows.
               </p>
             )}
             {!unclassifiedCash.isZero() && (

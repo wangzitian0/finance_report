@@ -466,3 +466,262 @@ async def test_credit_card_only_user_cash_flow_keeps_empty_custody_set(client, d
     payload = resp.json()
     assert payload["summary"]["ending_cash"] == "0.00"
     assert payload["summary"]["net_cash_flow"] == "0.00"
+    assert "cash_identity_missing" in payload["proof_reasons"]
+
+
+async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_and_package(
+    client, db: AsyncSession, test_user
+) -> None:
+    """Liability card + 1199 Processing repayment with zero non-system cash assets ties at 0.00 and proven."""
+    from src.audit import SqlTraceRecordRepository, TraceEmitter
+    from src.audit.money import Money
+    from src.extraction import (
+        ExtractedTransactionFact,
+        ExtractionMethod,
+        SourceProvenance,
+        StatementBalanceFact,
+        StatementEvidenceType,
+        StatementExtractionResult,
+        extraction_trace_policy_registry,
+        persist_statement_extraction_result,
+    )
+    from src.extraction.extension.extraction_trace import build_extraction_trace_records
+    from src.ledger import Entry, ProcessingAccount, account_service, post_entry
+
+    proc_cfg = ProcessingAccount()
+    card, dining, proc = await seed_accounts(
+        db,
+        test_user.id,
+        ("Citi SG Card", AccountType.LIABILITY),
+        ("Dining Expense", AccountType.EXPENSE),
+        ("Processing", AccountType.ASSET, "SGD", {"code": proc_cfg.code, "is_system": True}),
+    )
+    digest = sha256(f"{test_user.id}:{card.id}:2025-04".encode()).hexdigest()
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=digest,
+        institution="Citi SG Card",
+        account_id=card.id,
+        currency="SGD",
+        period_start=date(2025, 4, 1),
+        period_end=date(2025, 4, 30),
+        opening_balance=Decimal("-1200.00"),
+        closing_balance=Decimal("-650.00"),
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    res = StatementExtractionResult.create(
+        producer_version="test@1",
+        source_content_digest=digest,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="Citi SG Card",
+        account_last4="7890",
+        statement_currency="SGD",
+        period_start=date(2025, 4, 1),
+        period_end=date(2025, 4, 30),
+        balances=(StatementBalanceFact("SGD", Decimal("-1200.00"), Decimal("-650.00")),),
+        transactions=(
+            ExtractedTransactionFact(
+                fact_id="citi-1",
+                transaction_date=date(2025, 4, 4),
+                description="DIN TAI FUNG",
+                amount=Decimal("145.00"),
+                direction="OUT",
+                currency="SGD",
+                balance_after=Decimal("-1345.00"),
+                confidence=Decimal("0.95"),
+            ),
+            ExtractedTransactionFact(
+                fact_id="citi-2",
+                transaction_date=date(2025, 4, 11),
+                description="MARIBANK REPAYMENT",
+                amount=Decimal("1200.00"),
+                direction="IN",
+                currency="SGD",
+                balance_after=Decimal("-145.00"),
+                confidence=Decimal("0.95"),
+            ),
+        ),
+        positions=(),
+        confidence=Decimal("0.95"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
+        ),
+    )
+    traces = build_extraction_trace_records(
+        res, user_id=test_user.id, execution_id=f"test:{stmt.id}:res", occurred_at=datetime.now(UTC)
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
+    )
+    await post_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2025, 4, 4),
+        memo="DIN TAI FUNG",
+        entry=Entry.transfer(debit=dining.id, credit=card.id, money=Money(Decimal("145.00"), "SGD")),
+        base_currency="SGD",
+    )
+    await post_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2025, 4, 11),
+        memo="MARIBANK REPAYMENT",
+        entry=Entry.transfer(debit=card.id, credit=proc.id, money=Money(Decimal("1200.00"), "SGD")),
+        base_currency="SGD",
+    )
+    await db.commit()
+
+    cf_resp = await client.get(
+        "/reports/cash-flow",
+        params={"start_date": "2025-04-01", "end_date": "2025-04-30", "currency": "SGD"},
+    )
+    assert cf_resp.status_code == 200, cf_resp.text
+    cf = cf_resp.json()
+    assert cf["summary"]["ending_cash"] == "0.00"
+    assert cf["summary"]["net_cash_flow"] == "0.00"
+    assert cf["cash_bridge"]["unclassified_cash"] == "0.00"
+    assert cf["proof_state"] == "proven"
+    assert cf["proof_reasons"] == []
+
+    pkg_resp = await client.get(
+        "/reports/package",
+        params={
+            "framework_id": "personal_us_gaap_like",
+            "start_date": "2025-04-01",
+            "end_date": "2025-04-30",
+            "as_of_date": "2025-04-30",
+            "currency": "SGD",
+        },
+    )
+    assert pkg_resp.status_code == 200, pkg_resp.text
+    pkg = pkg_resp.json()
+    assert pkg["sections"]["cash_flow"]["summary"]["ending_cash"] == "0.00"
+    assert pkg["sections"]["cash_flow"]["proof_state"] == "proven"
+    blocker_codes = {b["code"] for b in pkg["readiness"]["blockers"]}
+    assert "cash_identity_missing" not in blocker_codes
+    assert "cash_balance_input_missing" not in blocker_codes
+
+
+async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_months(
+    client, db: AsyncSession, test_user
+) -> None:
+    """3198 cross-period gap plug surfaces missing intermediate YYYY-MM months and omits when adjacent."""
+    from src.audit.money import Money
+    from src.ledger import Direction, Entry, account_service, initialize_opening_positions, submit_system_journal_entry
+
+    bank, gap_equity = await seed_accounts(
+        db,
+        test_user.id,
+        ("Gap Bank", AccountType.ASSET),
+        ("Unexplained Gap", AccountType.EQUITY, "SGD", {"code": "3198", "is_system": True}),
+    )
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=sha256(f"{test_user.id}:{bank.id}:gap".encode()).hexdigest(),
+        institution="Gap Bank",
+        account_id=bank.id,
+        currency="SGD",
+        period_start=date(2025, 1, 1),
+        period_end=date(2025, 3, 31),
+        opening_balance=Decimal("100.00"),
+        closing_balance=Decimal("600.00"),
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    rec = StatementExtractionResultRecord(
+        user_id=test_user.id,
+        statement_id=stmt.id,
+        content_digest=sha256(f"gap-res:{stmt.id}".encode()).hexdigest(),
+        source_content_digest=sha256(f"gap-src:{stmt.id}".encode()).hexdigest(),
+        schema_version="2",
+        producer_version="test-2977",
+        payload={"source_type": StatementSourceType.BANK.value, "period_start": "2025-01-01"},
+        source_trace_record_id=uuid4(),
+        created_at=datetime.now(UTC),
+    )
+    db.add(rec)
+    await db.flush()
+    stmt.current_extraction_result_id = rec.id
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2025, 1, 1),
+        balances={bank.id: Decimal("100.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2025, 3, 1),
+        memo="Unexplained statement gap adjustment (2025-01-31 to 2025-03-01)",
+        lines_data=[
+            {
+                "account_id": bank.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("500.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2025-01-31", "gap_end": "2025-03-01"},
+            },
+            {
+                "account_id": gap_equity.id,
+                "direction": Direction.CREDIT,
+                "amount": Decimal("500.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2025-01-31", "gap_end": "2025-03-01"},
+            },
+        ],
+        base_currency="SGD",
+        operation="cross-period-gap",
+    )
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2025, 2, 1),
+        memo="Adjacent plug no missing month",
+        lines_data=[
+            {
+                "account_id": bank.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("10.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2025-01-31", "gap_end": "2025-02-01"},
+            },
+            {
+                "account_id": gap_equity.id,
+                "direction": Direction.CREDIT,
+                "amount": Decimal("10.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2025-01-31", "gap_end": "2025-02-01"},
+            },
+        ],
+        base_currency="SGD",
+        operation="cross-period-gap-adjacent",
+    )
+    await db.commit()
+
+    adj = await client.get(
+        "/reports/cash-flow",
+        params={"start_date": "2025-01-01", "end_date": "2025-02-15", "currency": "SGD"},
+    )
+    assert adj.status_code == 200, adj.text
+    assert "opening_gap_months" not in adj.json()["cash_bridge"]
+
+    gap = await client.get(
+        "/reports/cash-flow",
+        params={"start_date": "2025-01-01", "end_date": "2025-03-31", "currency": "SGD"},
+    )
+    assert gap.status_code == 200, gap.text
+    assert gap.json()["cash_bridge"]["opening_gap_months"] == ["2025-02"]

@@ -510,4 +510,172 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
     ).json()
     assert Decimal(cf["summary"]["beginning_cash"]) == Decimal("0.00")
     assert Decimal(cf["summary"]["ending_cash"]) == Decimal("0.00")
+    assert cf["proof_state"] == "proven"
+    assert cf["proof_reasons"] == []
+
+    pkg_resp = await client.get(
+        "/reports/package",
+        params={
+            "framework_id": "personal_us_gaap_like",
+            "start_date": "2025-09-01",
+            "end_date": "2025-09-30",
+            "as_of_date": "2025-09-30",
+            "currency": "SGD",
+        },
+    )
+    assert pkg_resp.status_code == 200, pkg_resp.text
+    pkg = pkg_resp.json()
+    assert pkg["sections"]["cash_flow"]["proof_state"] == "proven"
+    blocker_codes = {b["code"] for b in pkg["readiness"]["blockers"]}
+    assert "cash_identity_missing" not in blocker_codes
+    assert "cash_balance_input_missing" not in blocker_codes
     _ = Path(".")
+
+
+@pytest.mark.asyncio
+async def test_brokerage_statement_with_cash_movements_ties_cash_flow_and_package(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    """Brokerage statement with cash balances/transactions counts as cash custody across CF and package."""
+    from src.extraction import coverage_bank_custody_account_ids
+    from src.extraction.base.result import ExtractedPositionFact
+
+    uid = test_user.id
+    test_user.base_currency = "USD"
+    broker_cash, div_income, fee_exp = await seed_accounts(
+        db,
+        uid,
+        ("Moomoo Cash", AccountType.ASSET, "USD", {"code": "AUTO-BANK"}),
+        ("Dividend Income", AccountType.INCOME, "USD"),
+        ("Brokerage Fees", AccountType.EXPENSE, "USD"),
+    )
+    stmt = StatementSummary(
+        user_id=uid,
+        file_hash=sha256(f"{uid}:moomoo:1582:2025-03".encode()).hexdigest(),
+        institution="Moomoo",
+        account_last4="1582",
+        account_id=broker_cash.id,
+        currency="USD",
+        period_start=date(2025, 3, 1),
+        period_end=date(2025, 3, 31),
+        opening_balance=Decimal("10000.00"),
+        closing_balance=Decimal("11325.50"),
+        currency_balances=[{"currency": "USD", "opening": "10000.00", "closing": "11325.50"}],
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    res = StatementExtractionResult.create(
+        producer_version="test@1",
+        source_content_digest=stmt.file_hash,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        institution="Moomoo",
+        account_last4="1582",
+        statement_currency="USD",
+        period_start=date(2025, 3, 1),
+        period_end=date(2025, 3, 31),
+        balances=(StatementBalanceFact("USD", Decimal("10000.00"), Decimal("11325.50")),),
+        transactions=(
+            ExtractedTransactionFact(
+                fact_id="moo-1",
+                transaction_date=date(2025, 3, 4),
+                description="CASH DIVIDEND NVDA",
+                amount=Decimal("1350.50"),
+                direction="IN",
+                currency="USD",
+                balance_after=Decimal("11350.50"),
+                confidence=Decimal("0.95"),
+            ),
+            ExtractedTransactionFact(
+                fact_id="moo-2",
+                transaction_date=date(2025, 3, 14),
+                description="PLATFORM FEE",
+                amount=Decimal("25.00"),
+                direction="OUT",
+                currency="USD",
+                balance_after=Decimal("11325.50"),
+                confidence=Decimal("0.95"),
+            ),
+        ),
+        positions=(
+            ExtractedPositionFact(
+                fact_id="moo-pos-1",
+                symbol="NVDA",
+                asset_type="stock",
+                quantity=Decimal("50.00"),
+                market_value=Decimal("6000.00"),
+                currency="USD",
+                confidence=Decimal("0.95"),
+            ),
+        ),
+        confidence=Decimal("0.96"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
+        ),
+    )
+    traces = build_extraction_trace_records(
+        res, user_id=uid, execution_id=f"test:{stmt.id}:res", occurred_at=datetime.now(UTC)
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
+    )
+    await initialize_opening_positions(
+        db,
+        uid,
+        entry_date=date(2025, 3, 1),
+        balances={broker_cash.id: Decimal("10000.00")},
+        currency="USD",
+        base_currency="USD",
+    )
+    await post_entry(
+        db,
+        user_id=uid,
+        entry_date=date(2025, 3, 4),
+        memo="CASH DIVIDEND NVDA",
+        entry=Entry.transfer(debit=broker_cash.id, credit=div_income.id, money=Money(Decimal("1350.50"), "USD")),
+        base_currency="USD",
+    )
+    await post_entry(
+        db,
+        user_id=uid,
+        entry_date=date(2025, 3, 14),
+        memo="PLATFORM FEE",
+        entry=Entry.transfer(debit=fee_exp.id, credit=broker_cash.id, money=Money(Decimal("25.00"), "USD")),
+        base_currency="USD",
+    )
+    await db.commit()
+
+    custody_ids = await coverage_bank_custody_account_ids(db, user_id=uid, as_of=date(2025, 3, 31))
+    assert broker_cash.id in custody_ids
+
+    cf = (
+        await client.get(
+            "/reports/cash-flow", params={"start_date": "2025-03-01", "end_date": "2025-03-31", "currency": "USD"}
+        )
+    ).json()
+    assert Decimal(cf["summary"]["ending_cash"]) == Decimal("11325.50")
+    assert cf["proof_state"] == "proven"
+    assert cf["proof_reasons"] == []
+
+    pkg = (
+        await client.get(
+            "/reports/package",
+            params={
+                "framework_id": "personal_us_gaap_like",
+                "start_date": "2025-03-01",
+                "end_date": "2025-03-31",
+                "as_of_date": "2025-03-31",
+                "currency": "USD",
+            },
+        )
+    ).json()
+    assert Decimal(pkg["sections"]["cash_flow"]["summary"]["ending_cash"]) == Decimal("11325.50")
+    assert pkg["sections"]["cash_flow"]["proof_state"] == "proven"
+    blocker_codes = {b["code"] for b in pkg["readiness"]["blockers"]}
+    assert "cash_identity_missing" not in blocker_codes
+    assert "cash_balance_input_missing" not in blocker_codes

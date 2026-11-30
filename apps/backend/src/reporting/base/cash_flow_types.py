@@ -55,6 +55,11 @@ class CashFlowBridge(BaseModel):
     opening_stock_adjustment: Decimal = Field(
         default=Decimal("0"), exclude_if=lambda value: value == 0, description="Initial stock adjustment."
     )
+    opening_gap_months: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Missing intermediate YYYY-MM months for 3198 gap plugs.",
+    )
     cash_delta: Decimal
     discrepancy: Decimal = Decimal("0.00")
     reconciles: bool
