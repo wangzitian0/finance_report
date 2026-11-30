@@ -153,6 +153,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_batch_count: int | None = None
         self._active_pass_durations_ms: list[int] = []
         self._text_covers_all_pages: bool = False
+        self._active_balance_gap: Decimal | str | None = None
         self._diagnostics_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
     async def _emit_diagnostics(
@@ -161,12 +162,15 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         balance_gap: Decimal | str | None = None,
         failure_code: str | None = None,
     ) -> None:
+        if balance_gap is not None:
+            self._active_balance_gap = balance_gap
+        resolved_gap = self._active_balance_gap if balance_gap is None else balance_gap
         self.last_run_diagnostics = build_redacted_diagnostics(
             modality=self._active_modality,
             page_count=self._active_page_count,
             batch_count=self._active_batch_count,
             pass_durations_ms=self._active_pass_durations_ms,
-            balance_gap=balance_gap,
+            balance_gap=resolved_gap,
             failure_code=failure_code,
         )
         sink = self._diagnostics_sink
@@ -248,6 +252,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_batch_count = None
         self._active_pass_durations_ms = []
         self._text_covers_all_pages = False
+        self._active_balance_gap = None
         self._diagnostics_sink = on_diagnostics
         logger.info(
             "Parsing document",
@@ -270,12 +275,23 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     hints=hints,
                 )
             raise ExtractionError(f"Unsupported file type: {file_type}")
+        except asyncio.CancelledError as e:
+            self.last_run_diagnostics = build_redacted_diagnostics(
+                modality=self._active_modality,
+                page_count=self._active_page_count,
+                batch_count=self._active_batch_count,
+                pass_durations_ms=self._active_pass_durations_ms,
+                balance_gap=self._active_balance_gap,
+                failure_code=classify_run_failure_code(error_type=type(e).__name__, message=str(e)),
+            )
+            raise
         except Exception as e:
             self.last_run_diagnostics = build_redacted_diagnostics(
                 modality=self._active_modality,
                 page_count=self._active_page_count,
                 batch_count=self._active_batch_count,
                 pass_durations_ms=self._active_pass_durations_ms,
+                balance_gap=self._active_balance_gap,
                 failure_code=classify_run_failure_code(error_type=type(e).__name__, message=str(e)),
             )
             if not isinstance(e, ExtractionError):
@@ -1061,8 +1077,11 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         # The check results of the last pass. The next pass sends them to the model.
         feedback = ""
         read_text_layer = True
+        retry_started = time.monotonic()
 
         for attempt in range(max_attempts):
+            if attempt > 0 and best is not None and (time.monotonic() - retry_started) >= 110.0:
+                break
             seed_override = base_seed + attempt if base_seed is not None and attempt > 0 else None
             used_text_layer = read_text_layer
             with bind_log_context(extract_attempt=attempt + 1):
@@ -1175,13 +1194,22 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     }
                 )
             )
-            if not improved and (
-                not best_score.balance_fails
-                or text_complete_and_verified
-                or (not extract_overridden and not used_text_layer)
+            if (
+                (text_complete_and_verified and self._active_batch_count is not None and self._active_batch_count >= 2)
+                or (text_complete_and_verified and attempt >= 1)
+                or (best is not None and (time.monotonic() - retry_started) >= 110.0)
+                or (
+                    not improved
+                    and (
+                        not best_score.balance_fails
+                        or text_complete_and_verified
+                        or (not extract_overridden and not used_text_layer)
+                    )
+                )
             ):
-                # The pass did not improve the kept pass: either the document lacks what checks ask for, a complete
-                # digital text layer already verified the source numbers, or a vision pass could not repair the gap.
+                # Stop retries when a multi-batch digital PDF already verified text numbers in Pass 1, a
+                # single-batch digital PDF reached Pass 2, elapsed time approaches the worker wall-clock cap, or
+                # the pass did not improve the kept pass.
                 break
             # The next pass gets the check results of the kept pass. The text checks judge the text, so the
             # next pass reads the text again. A balance gap sends the last pass to the page images, except when

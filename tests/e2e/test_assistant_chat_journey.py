@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import calendar
-import json
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -12,6 +11,8 @@ import httpx
 import pytest
 from playwright.async_api import Page
 from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
+
+from common.testing.sse_chat import parse_chat_sse_stream
 
 from tests.e2e._journey_helpers import (
     api_url,
@@ -72,12 +73,17 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
             f"the assistant gave no full answer within {ANSWER_TIMEOUT_SECONDS} s: {question!r}"
         )
     seconds = round(time.monotonic() - started, 1)
-    assert resp.status_code == 200 and resp.text.strip(), EMPTY_ANSWER_FAILURE.format(
+    assert resp.status_code == 200, EMPTY_ANSWER_FAILURE.format(
         seconds=seconds, question=question
     )
-    raw_meta = resp.headers.get("X-Advisor-Metadata")
-    assert raw_meta, f"the answer has no X-Advisor-Metadata header: {resp.text}"
-    return resp.text, json.loads(raw_meta), seconds
+    parsed = parse_chat_sse_stream(resp.text, resp.headers)
+    assert parsed.text.strip(), EMPTY_ANSWER_FAILURE.format(
+        seconds=seconds, question=question
+    )
+    assert parsed.advisor_metadata is not None, (
+        f"the answer has no X-Advisor-Metadata header or SSE metadata: {resp.text}"
+    )
+    return parsed.text, parsed.advisor_metadata, seconds
 
 
 @pytest.mark.e2e

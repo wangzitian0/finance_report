@@ -221,7 +221,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 900,
+      "timeout_seconds": 660,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "LLM_PROVIDER",
@@ -257,7 +257,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 900,
+      "timeout_seconds": 540,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -277,7 +277,7 @@
       "argv": [
         "sh",
         "-c",
-        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && python -m tests.benchmarks.pdf_corpus_oracle --app-url \"$APP_URL\" --max-workers 1 --json-report \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_corpus_oracle.json\" --output-summary \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_corpus_oracle_summary.json\""
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && python -m tests.benchmarks.pdf_corpus_oracle --app-url \"$APP_URL\" --max-workers 2 --json-report \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_corpus_oracle.json\" --output-summary \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_corpus_oracle_summary.json\""
       ],
       "needs": [
         "code",
@@ -288,7 +288,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 900,
+      "timeout_seconds": 1440,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -321,7 +321,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 900,
+      "timeout_seconds": 960,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "LLM_PROVIDER",

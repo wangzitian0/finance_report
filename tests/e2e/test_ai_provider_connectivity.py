@@ -5,6 +5,7 @@ import os
 import pytest
 from playwright.async_api import Page
 
+from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import api_url
 
 PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(
@@ -35,9 +36,10 @@ async def test_staging_ai_provider_chat_connectivity(
     assert resp.status == 200, (
         f"AI provider chat connectivity failed: {resp.status} {body[:500]}"
     )
-    assert body.strip(), "AI provider chat connectivity returned an empty response"
+    parsed = parse_chat_sse_stream(body, resp.headers)
+    assert parsed.text.strip(), "AI provider chat connectivity returned an empty response"
     # Staging pins no model (#2566): the answer comes from the SDK default of the large role.
-    answered_by = resp.headers.get("x-model-name")
+    answered_by = parsed.model_name
     assert answered_by == _sdk_large_model(), (
         f"staging must answer with {_sdk_large_model()}, got {answered_by}"
     )

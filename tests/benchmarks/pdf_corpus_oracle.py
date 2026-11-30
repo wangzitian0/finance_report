@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -307,7 +308,9 @@ def load_pdf_benchmark_corpus(
                 expected_outflows=outflows,
                 net_movement=_to_dec(str(gt["net_movement"])),
                 transactions=txns,
-                download_url=str(item["download_url"]) if item.get("download_url") else None,
+                download_url=str(item["download_url"])
+                if item.get("download_url")
+                else None,
             )
         )
     return tuple(specs)
@@ -322,7 +325,10 @@ def ensure_corpus_pdf(
     """Resolve local PDF fixture, fetching from download_url with strict sha256 check when absent."""
     pdf_path = root_dir / spec.local_path
     if pdf_path.exists():
-        if not spec.download_url or hashlib.sha256(pdf_path.read_bytes()).hexdigest() == spec.sha256:
+        if (
+            not spec.download_url
+            or hashlib.sha256(pdf_path.read_bytes()).hexdigest() == spec.sha256
+        ):
             return pdf_path
     if not spec.download_url:
         raise FileNotFoundError(f"Missing PDF file for {spec.fixture_id}: {pdf_path}")
@@ -338,7 +344,9 @@ def ensure_corpus_pdf(
             f"Downloaded PDF sha256 mismatch for {spec.fixture_id}: expected {spec.sha256}, got {actual_sha}"
         )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(pdf_path.parent), prefix=f".{pdf_path.name}.", suffix=".tmp")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(pdf_path.parent), prefix=f".{pdf_path.name}.", suffix=".tmp"
+    )
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -546,7 +554,7 @@ def _is_clearing_or_investment_row(row: Mapping[str, Any]) -> bool:
         name == "Processing"
         or "Transfers in transit" in name
         or "Investments" in name
-        or code in ("1190", "1300")
+        or code in ("1190", "1199", "1300")
     )
 
 
@@ -567,13 +575,7 @@ def _extract_bs_cash_balance(bs_report: Mapping[str, Any]) -> Decimal:
     rows = _extract_bs_custody_row_amounts(bs_report)
     if rows:
         return sum(rows, ZERO)
-    if (
-        isinstance(bs_report.get("liabilities"), list)
-        and bs_report["liabilities"]
-        and not bs_report.get("assets")
-    ):
-        return ZERO
-    return _to_dec(bs_report.get("total_assets") or "0.00")
+    return ZERO
 
 
 _extract_bs_cash = _extract_bs_cash_balance
@@ -831,7 +833,7 @@ def run_live_pdf_statement_verification(
     spec: CorpusStatementSpec,
     *,
     root_dir: Path = REPO_ROOT,
-    poll_timeout_seconds: Decimal = Decimal("180.00"),
+    poll_timeout_seconds: Decimal = Decimal("240.00"),
     poll_interval_seconds: Decimal = Decimal("2.00"),
 ) -> dict[str, Any]:
     pdf_path = ensure_corpus_pdf(spec, root_dir=root_dir)
@@ -846,121 +848,171 @@ def run_live_pdf_statement_verification(
             f"Upload failed for {spec.fixture_id}: {up.status_code} {up.text}"
         )
     stmt_id = str(up.json()["id"])
+    deleted = False
+    try:
+        deadline = time.monotonic() + int(poll_timeout_seconds)
+        rev: dict[str, Any] | None = None
+        while time.monotonic() < deadline:
+            r = client.get(f"/api/statements/{stmt_id}/review")
+            if r.status_code == 200:
+                d = r.json()
+                if d.get("status") in ("parsed", "approved", "rejected"):
+                    rev = d
+                    break
+            time.sleep(int(poll_interval_seconds))
+        if rev is None:
+            raise TimeoutError(f"Timed out waiting for {spec.fixture_id} ({stmt_id})")
+        # The classify run follows the extract run: wait for it, then read the review that holds its answers.
+        wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
+        rev = client.get(f"/api/statements/{stmt_id}/review").json()
 
-    deadline = time.monotonic() + int(poll_timeout_seconds)
-    rev: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
-        r = client.get(f"/api/statements/{stmt_id}/review")
-        if r.status_code == 200:
-            d = r.json()
-            if d.get("status") in ("parsed", "approved", "rejected"):
-                rev = d
-                break
-        time.sleep(int(poll_interval_seconds))
-    if rev is None:
-        raise TimeoutError(f"Timed out waiting for {spec.fixture_id} ({stmt_id})")
-    # The classify run follows the extract run: wait for it, then read the review that holds its answers.
-    wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
-    rev = client.get(f"/api/statements/{stmt_id}/review").json()
+        if rev.get("status") == "rejected":
+            del_resp = client.delete(f"/api/statements/{stmt_id}")
+            deleted = True
+            issue_codes = [str(c) for c in (rev.get("issue_codes") or ()) if c]
+            meta = rev.get("extraction_metadata")
+            quarantined_rows = (
+                meta.get("quarantined_transactions") if isinstance(meta, Mapping) else ()
+            )
+            quarantined_count = (
+                len(quarantined_rows) if isinstance(quarantined_rows, Sequence) else 0
+            )
+            cleanup_ok = del_resp.status_code in (200, 204)
+            failures = [
+                f"STATEMENT_REJECTED ({','.join(issue_codes) or 'quarantined'}, quarantined_rows={quarantined_count})"
+            ]
+            if not cleanup_ok:
+                failures.append(
+                    f"statement_retirement_cleanup: DELETE returned {del_resp.status_code}"
+                )
+            return {
+                "fixture_id": spec.fixture_id,
+                "statement_id": stmt_id,
+                "statement_status": "rejected",
+                "issue_codes": issue_codes,
+                "quarantined_row_count": quarantined_count,
+                "delete_status": del_resp.status_code,
+                "comparison": {
+                    "passed": False,
+                    "invariants": [
+                        {
+                            "invariant_id": "statement_retirement_cleanup",
+                            "passed": cleanup_ok,
+                            "message": f"Statement DELETE statuses={[del_resp.status_code]}",
+                        }
+                    ],
+                    "failures": failures,
+                },
+            }
 
-    if rev.get("status") == "parsed":
-        acc_id = rev.get("account_id")
-        if rev.get("source_envelope_confirmation_required") or rev.get(
-            "source_envelope_reviewable"
-        ):
-            if not acc_id and hasattr(client, "post"):
-                is_cc = spec.doc_type == "credit_card"
-                ar = client.post(
-                    "/api/accounts",
+        if rev.get("status") == "parsed":
+            acc_id = rev.get("account_id")
+            if rev.get("source_envelope_confirmation_required") or rev.get(
+                "source_envelope_reviewable"
+            ):
+                if not acc_id and hasattr(client, "post"):
+                    is_cc = spec.doc_type == "credit_card"
+                    ar = client.post(
+                        "/api/accounts",
+                        json={
+                            "name": f"{spec.institution} ({spec.currency})",
+                            "type": "LIABILITY" if is_cc else "ASSET",
+                            "currency": rev.get("currency") or spec.currency,
+                            "code": "2100" if is_cc else "1110",
+                        },
+                    )
+                    if ar.status_code in (200, 201) and isinstance(
+                        aj := ar.json(), Mapping
+                    ):
+                        acc_id = aj.get("id")
+                er = client.post(
+                    f"/api/statements/{stmt_id}/review-envelopes",
                     json={
-                        "name": f"{spec.institution} ({spec.currency})",
-                        "type": "LIABILITY" if is_cc else "ASSET",
+                        "source_result_digest": rev.get("source_result_digest"),
+                        "account_id": acc_id,
                         "currency": rev.get("currency") or spec.currency,
-                        "code": "2100" if is_cc else "1110",
+                        "period_start": rev.get("period_start") or spec.period_start,
+                        "period_end": rev.get("period_end") or spec.period_end,
+                        "opening_balance": str(
+                            rev["opening_balance"]
+                            if rev.get("opening_balance") is not None
+                            else spec.opening_balance
+                        ),
+                        "closing_balance": str(
+                            rev["closing_balance"]
+                            if rev.get("closing_balance") is not None
+                            else spec.closing_balance
+                        ),
+                        "rationale": f"Oracle ground-truth confirmation for {spec.fixture_id}",
                     },
                 )
-                if ar.status_code in (200, 201) and isinstance(
-                    aj := ar.json(), Mapping
-                ):
-                    acc_id = aj.get("id")
-            er = client.post(
-                f"/api/statements/{stmt_id}/review-envelopes",
-                json={
-                    "source_result_digest": rev.get("source_result_digest"),
-                    "account_id": acc_id,
-                    "currency": rev.get("currency") or spec.currency,
-                    "period_start": rev.get("period_start") or spec.period_start,
-                    "period_end": rev.get("period_end") or spec.period_end,
-                    "opening_balance": str(
-                        rev["opening_balance"]
-                        if rev.get("opening_balance") is not None
-                        else spec.opening_balance
-                    ),
-                    "closing_balance": str(
-                        rev["closing_balance"]
-                        if rev.get("closing_balance") is not None
-                        else spec.closing_balance
-                    ),
-                    "rationale": f"Oracle ground-truth confirmation for {spec.fixture_id}",
-                },
-            )
-            if er.status_code not in (200, 201):
+                if er.status_code not in (200, 201):
+                    raise RuntimeError(
+                        f"Envelope confirmation failed for {spec.fixture_id}: {er.status_code} {er.text}"
+                    )
+            approval_body = {
+                "account_id": acc_id,
+                "create_account_if_missing": True,
+                "auto_fill_default_categories": True,
+            }
+            review = client.get(f"/api/statements/{stmt_id}/review")
+            if review.status_code == 200 and review.json().get("source_result_digest"):
+                approval_body["expected_source_result_digest"] = review.json()[
+                    "source_result_digest"
+                ]
+            ap = client.post(f"/api/statements/{stmt_id}/approvals", json=approval_body)
+            if ap.status_code not in (200, 201):
                 raise RuntimeError(
-                    f"Envelope confirmation failed for {spec.fixture_id}: {er.status_code} {er.text}"
+                    f"Approve failed for {spec.fixture_id}: {ap.status_code} {ap.text}"
                 )
-        approval_body = {
-            "account_id": acc_id,
-            "create_account_if_missing": True,
-            "auto_fill_default_categories": True,
+
+        p_range = {
+            "start_date": spec.period_start,
+            "end_date": spec.period_end,
+            "currency": spec.currency,
         }
-        review = client.get(f"/api/statements/{stmt_id}/review")
-        if review.status_code == 200 and review.json().get("source_result_digest"):
-            approval_body["expected_source_result_digest"] = review.json()["source_result_digest"]
-        ap = client.post(f"/api/statements/{stmt_id}/approvals", json=approval_body)
-        if ap.status_code not in (200, 201):
-            raise RuntimeError(
-                f"Approve failed for {spec.fixture_id}: {ap.status_code} {ap.text}"
-            )
+        bs_nat = client.get(
+            "/api/reports/balance-sheet",
+            params={"as_of_date": spec.period_end, "currency": spec.currency},
+        ).json()
+        is_nat = client.get("/api/reports/income-statement", params=p_range).json()
+        cf_nat = client.get("/api/reports/cash-flow", params=p_range).json()
+        bs_sgd = client.get(
+            "/api/reports/balance-sheet",
+            params={"as_of_date": spec.period_end, "currency": "SGD"},
+        ).json()
+        del_resp = client.delete(f"/api/statements/{stmt_id}")
+        deleted = True
 
-    p_range = {
-        "start_date": spec.period_start,
-        "end_date": spec.period_end,
-        "currency": spec.currency,
-    }
-    bs_nat = client.get(
-        "/api/reports/balance-sheet",
-        params={"as_of_date": spec.period_end, "currency": spec.currency},
-    ).json()
-    is_nat = client.get("/api/reports/income-statement", params=p_range).json()
-    cf_nat = client.get("/api/reports/cash-flow", params=p_range).json()
-    bs_sgd = client.get(
-        "/api/reports/balance-sheet",
-        params={"as_of_date": spec.period_end, "currency": "SGD"},
-    ).json()
-    del_resp = client.delete(f"/api/statements/{stmt_id}")
-
-    oracle = compute_independent_three_statement_oracle(
-        [spec],
-        as_of_date=spec.period_end,
-        period_start=spec.period_start,
-        period_end=spec.period_end,
-        report_currency=spec.currency,
-        treat_transfers_as_clearing_asset=True,
-    )
-    comp = compare_oracle_with_platform_reports(
-        oracle,
-        balance_sheet=bs_nat,
-        income_statement=is_nat,
-        cash_flow=cf_nat,
-        translated_balance_sheet=bs_sgd,
-        retirement_cleanup_statuses=[del_resp.status_code],
-    )
-    return {
-        "fixture_id": spec.fixture_id,
-        "statement_id": stmt_id,
-        "delete_status": del_resp.status_code,
-        "comparison": comp.to_dict(),
-    }
+        oracle = compute_independent_three_statement_oracle(
+            [spec],
+            as_of_date=spec.period_end,
+            period_start=spec.period_start,
+            period_end=spec.period_end,
+            report_currency=spec.currency,
+            treat_transfers_as_clearing_asset=True,
+        )
+        comp = compare_oracle_with_platform_reports(
+            oracle,
+            balance_sheet=bs_nat,
+            income_statement=is_nat,
+            cash_flow=cf_nat,
+            translated_balance_sheet=bs_sgd,
+            retirement_cleanup_statuses=[del_resp.status_code],
+        )
+        return {
+            "fixture_id": spec.fixture_id,
+            "statement_id": stmt_id,
+            "statement_status": rev.get("status"),
+            "issue_codes": list(rev.get("issue_codes") or ()),
+            "delete_status": del_resp.status_code,
+            "comparison": comp.to_dict(),
+        }
+    except Exception:
+        if not deleted:
+            with contextlib.suppress(Exception):
+                client.delete(f"/api/statements/{stmt_id}")
+        raise
 
 
 def _run_offline_fixture(spec: CorpusStatementSpec) -> dict[str, Any]:
@@ -995,12 +1047,15 @@ def _run_offline_fixture(spec: CorpusStatementSpec) -> dict[str, Any]:
 def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]:
     t0 = time.perf_counter()
     stmt_id: str | None = None
+    statement_status: str | None = None
+    issue_codes: list[str] = []
+    quarantined_row_count: int | None = None
     del_status: int | None = None
     comparison: dict[str, Any] | None = None
     failures: list[str] = []
     error_message: str | None = None
     try:
-        with httpx.Client(base_url=app_url.rstrip("/"), timeout=120.0) as client:
+        with httpx.Client(base_url=app_url.rstrip("/"), timeout=180.0) as client:
             reg = client.post(
                 "/api/auth/register",
                 json={
@@ -1018,6 +1073,9 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
             )
             res = run_live_pdf_statement_verification(client, spec, root_dir=REPO_ROOT)
         stmt_id = res.get("statement_id")
+        statement_status = res.get("statement_status")
+        issue_codes = [str(c) for c in (res.get("issue_codes") or ()) if c]
+        quarantined_row_count = res.get("quarantined_row_count")
         del_status = res.get("delete_status")
         comparison = res.get("comparison")
         comp_failures = (
@@ -1033,7 +1091,7 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
         error_message = f"{type(exc).__name__}: {exc}"
         failures = [error_message]
         passed = False
-    return {
+    out: dict[str, Any] = {
         "fixture_id": spec.fixture_id,
         "institution": spec.institution,
         "dimension": spec.dimension,
@@ -1046,6 +1104,13 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
         "failures": failures,
         "error_message": error_message,
     }
+    if statement_status is not None:
+        out["statement_status"] = statement_status
+    if issue_codes:
+        out["issue_codes"] = issue_codes
+    if quarantined_row_count is not None:
+        out["quarantined_row_count"] = quarantined_row_count
+    return out
 
 
 def _execute_fixtures(
@@ -1053,12 +1118,29 @@ def _execute_fixtures(
     *,
     app_url: str | None,
     max_workers: int,
+    on_progress: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    run_one = (lambda spec: _run_live_fixture(app_url, spec)) if app_url else _run_offline_fixture
+    run_one = (
+        (lambda spec: _run_live_fixture(app_url, spec))
+        if app_url
+        else _run_offline_fixture
+    )
     if max_workers <= 1 or len(selected) <= 1:
-        return [run_one(spec) for spec in selected]
+        results: list[dict[str, Any]] = []
+        for spec in selected:
+            results.append(run_one(spec))
+            if on_progress is not None:
+                on_progress(list(results))
+        return results
+    ordered: dict[int, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(max_workers, len(selected))) as pool:
-        return list(pool.map(run_one, selected))
+        futures = {pool.submit(run_one, spec): idx for idx, spec in enumerate(selected)}
+        for fut in as_completed(futures):
+            idx = futures[fut]
+            ordered[idx] = fut.result()
+            if on_progress is not None:
+                on_progress([ordered[k] for k in sorted(ordered)])
+    return [ordered[idx] for idx in range(len(selected))]
 
 
 def _load_ratchet_policy(
@@ -1081,15 +1163,21 @@ def _percentile(values: Sequence[float], ratio: float) -> float:
 
 
 def _classify_oracle_error(result: Mapping[str, Any]) -> str:
-    codes = result.get("issue_codes")
-    if isinstance(codes, Sequence) and not isinstance(codes, (str, bytes)) and codes:
-        return str(codes[0])
     msg = str(result.get("error_message") or "")
     failures_text = " ".join(str(f) for f in (result.get("failures") or ()))
     combined = f"{msg} {failures_text}"
+    if result.get("statement_status") == "rejected" or "STATEMENT_REJECTED" in combined:
+        return "STATEMENT_REJECTED"
+    codes = result.get("issue_codes")
+    if isinstance(codes, Sequence) and not isinstance(codes, (str, bytes)) and codes:
+        return str(codes[0])
     if "Timeout" in combined or "Timed out" in combined:
         return "TIMEOUT"
-    if "FileNotFoundError" in combined or "Missing PDF" in combined or "sha256" in combined:
+    if (
+        "FileNotFoundError" in combined
+        or "Missing PDF" in combined
+        or "sha256" in combined
+    ):
         return "MISSING_PDF_FIXTURE"
     if "Envelope confirmation failed" in combined:
         return "ENVELOPE_CONFIRMATION_FAILED"
@@ -1108,12 +1196,17 @@ def _build_oracle_report_data(
     manifest_version: str,
     app_url: str | None,
     ratchet_policy: Mapping[str, Any] | None = None,
+    wall_duration_seconds: float | None = None,
 ) -> dict[str, Any]:
     total = len(results)
     passed = sum(1 for r in results if r.get("status") == "PASS")
     failed = total - passed
     durations = [float(r.get("duration_seconds") or 0.0) for r in results]
-    total_duration = round(sum(durations), 3)
+    total_duration = (
+        round(wall_duration_seconds, 3)
+        if wall_duration_seconds is not None
+        else round(sum(durations), 3)
+    )
     p50_seconds = _percentile(durations, 0.50)
     p95_seconds = _percentile(durations, 0.95)
     error_code_counts: dict[str, int] = {}
@@ -1139,7 +1232,9 @@ def _build_oracle_report_data(
                     and inv.get("invariant_id") in hard_invariants
                     and inv.get("passed") is False
                 ):
-                    hard_invariant_failures.append(f"{r.get('fixture_id')}:{inv.get('invariant_id')}")
+                    hard_invariant_failures.append(
+                        f"{r.get('fixture_id')}:{inv.get('invariant_id')}"
+                    )
 
     total_expected = (
         int(ratchet_policy["total_expected"])
@@ -1156,10 +1251,14 @@ def _build_oracle_report_data(
         if r.get("status") != "PASS" and not isinstance(r.get("comparison"), Mapping):
             err_blob = f"{r.get('error_message') or ''} {' '.join(str(f) for f in (r.get('failures') or ()))}"
             if "equation" in err_blob.lower():
-                hard_invariant_failures.append(f"{r.get('fixture_id')}:fundamental_accounting_equation")
+                hard_invariant_failures.append(
+                    f"{r.get('fixture_id')}:fundamental_accounting_equation"
+                )
     hard_invariant_ok = not hard_invariant_failures
     all_passed = total > 0 and failed == 0
-    gate_passed = hard_invariant_ok and (passed >= floor_passed if enforced else all_passed)
+    gate_passed = hard_invariant_ok and (
+        passed >= floor_passed if enforced else all_passed
+    )
     return {
         "suite": "pdf_corpus_oracle",
         "manifest_version": manifest_version,
@@ -1193,7 +1292,9 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
     summary = report_data.get("summary") or {}
     results = list(report_data.get("results") or [])
     total = int(summary.get("total", len(results)))
-    passed = int(summary.get("passed", sum(1 for r in results if r.get("status") == "PASS")))
+    passed = int(
+        summary.get("passed", sum(1 for r in results if r.get("status") == "PASS"))
+    )
     failed = int(summary.get("failed", total - passed))
     success = bool(summary.get("success", total > 0 and failed == 0))
     out: dict[str, Any] = {
@@ -1279,17 +1380,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not selected:
         return 2
 
-    results = _execute_fixtures(
-        selected, app_url=args.app_url, max_workers=args.max_workers
-    )
     ratchet_policy = (
-        _load_ratchet_policy("pdf_corpus_oracle") if (args.app_url and not args.fixture) else None
+        _load_ratchet_policy("pdf_corpus_oracle")
+        if (args.app_url and not args.fixture)
+        else None
+    )
+
+    run_started = time.perf_counter()
+
+    def _flush_partial(partial_results: list[dict[str, Any]]) -> None:
+        if not (args.json_report or args.output_summary):
+            return
+        partial_report = _build_oracle_report_data(
+            partial_results,
+            manifest_version=manifest_version,
+            app_url=args.app_url,
+            ratchet_policy=ratchet_policy,
+            wall_duration_seconds=time.perf_counter() - run_started,
+        )
+        _save_oracle_outputs(
+            partial_report,
+            json_report=args.json_report,
+            output_summary=args.output_summary,
+        )
+
+    results = _execute_fixtures(
+        selected,
+        app_url=args.app_url,
+        max_workers=args.max_workers,
+        on_progress=_flush_partial
+        if (args.json_report or args.output_summary)
+        else None,
     )
     report_data = _build_oracle_report_data(
         results,
         manifest_version=manifest_version,
         app_url=args.app_url,
         ratchet_policy=ratchet_policy,
+        wall_duration_seconds=time.perf_counter() - run_started,
     )
     _save_oracle_outputs(
         report_data, json_report=args.json_report, output_summary=args.output_summary

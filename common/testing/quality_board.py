@@ -48,7 +48,9 @@ HttpOpener = Callable[[urllib.request.Request, float], Any]
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Stop urllib from forwarding GitHub Authorization headers onto Azure/blob 302 targets."""
 
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
         return None
 
 
@@ -333,11 +335,19 @@ def collect_ci_post(
                 cov = payload.get("coverage") or {}
                 runs.append(
                     {
-                        "run_id": str(payload.get("run_id") or (art.get("workflow_run") or {}).get("id") or ""),
+                        "run_id": str(
+                            payload.get("run_id")
+                            or (art.get("workflow_run") or {}).get("id")
+                            or ""
+                        ),
                         "run_url": str(payload.get("run_url") or ""),
                         "sha": str(payload.get("sha") or "")[:7],
                         "ref": str(payload.get("ref") or ""),
-                        "generated_at_utc": str(payload.get("generated_at_utc") or art.get("created_at") or ""),
+                        "generated_at_utc": str(
+                            payload.get("generated_at_utc")
+                            or art.get("created_at")
+                            or ""
+                        ),
                         "execution_seconds": timing.get("execution_seconds"),
                         "budget_seconds": budget.get("budget_seconds"),
                         "budget_state": budget.get("state"),
@@ -384,7 +394,9 @@ def collect_ci_post(
     }
 
 
-def _find_finance_audit_entry(audit_json: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _find_finance_audit_entry(
+    audit_json: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
     for item in audit_json.get("scheduled_audit_results") or ():
         if isinstance(item, Mapping) and item.get("service") == "finance_report/app":
             return item
@@ -463,12 +475,9 @@ def collect_scheduled_audit(
                             opener=opener,
                         )
                         for ra in run_arts.get("artifacts") or ():
-                            if (
-                                str(ra.get("name") or "").startswith(
-                                    "stage-staging.provider_regression-"
-                                )
-                                and not ra.get("expired")
-                            ):
+                            if str(ra.get("name") or "").startswith(
+                                "stage-staging.provider_regression-"
+                            ) and not ra.get("expired"):
                                 rec_files = download_artifact_files(
                                     str(ra["archive_download_url"]),
                                     token=token,
@@ -560,7 +569,9 @@ def collect_scheduled_audit(
                         }
                     )
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"ops-checks fallback query failed: {type(exc).__name__}: {exc}")
+            errors.append(
+                f"ops-checks fallback query failed: {type(exc).__name__}: {exc}"
+            )
 
     latest = runs[0] if runs else None
     completed = int(latest["completed_checks"]) if latest else 0
@@ -604,7 +615,9 @@ def _latest_stage_record_for(
                 opener=opener,
             )
             for art in arts.get("artifacts") or ():
-                if str(art.get("name") or "").startswith(prefix) and not art.get("expired"):
+                if str(art.get("name") or "").startswith(prefix) and not art.get(
+                    "expired"
+                ):
                     files = download_artifact_files(
                         str(art["archive_download_url"]), token=token, opener=opener
                     )
@@ -645,13 +658,17 @@ def compute_freshness(
     )
 
     if expected <= 0:
-        critical_reasons.append("No scheduled_audit checks declared in manifest (0 expected)")
+        critical_reasons.append(
+            "No scheduled_audit checks declared in manifest (0 expected)"
+        )
     if audit_count <= 0:
         critical_reasons.append("No scheduled-audit-results artifacts available")
     elif completed <= 0:
         critical_reasons.append(f"Latest scheduled_audit completed 0/{expected} checks")
     elif completed < expected:
-        warn_reasons.append(f"Partial scheduled_audit completeness: {completed}/{expected}")
+        warn_reasons.append(
+            f"Partial scheduled_audit completeness: {completed}/{expected}"
+        )
 
     if audit_dt is None and audit_count > 0:
         critical_reasons.append("Latest scheduled_audit timestamp is unparseable")
@@ -667,9 +684,7 @@ def compute_freshness(
 
     ci_count = int(ci_post.get("artifacts_count") or 0)
     ci_dt = parse_iso_utc(ci_post.get("latest_at_utc"))
-    ci_age_hours = (
-        round((now - ci_dt).total_seconds() / 3600.0, 2) if ci_dt else None
-    )
+    ci_age_hours = round((now - ci_dt).total_seconds() / 3600.0, 2) if ci_dt else None
     if ci_count <= 0:
         warn_reasons.append("No ci-post-telemetry artifacts available yet")
     elif ci_dt is None:
@@ -688,10 +703,14 @@ def compute_freshness(
 
     staging_health = runtime_health.get("staging") or {}
     prod_health = runtime_health.get("production") or {}
-    staging_ok = staging_health.get("reachable") and staging_health.get("status") == "healthy"
+    staging_ok = (
+        staging_health.get("reachable") and staging_health.get("status") == "healthy"
+    )
     prod_ok = prod_health.get("reachable") and prod_health.get("status") == "healthy"
     if not staging_health.get("reachable") and not prod_health.get("reachable"):
-        critical_reasons.append("Both Staging and Production /api/health?full=1 probes failed")
+        critical_reasons.append(
+            "Both Staging and Production /api/health?full=1 probes failed"
+        )
     else:
         if not staging_ok:
             warn_reasons.append(
@@ -772,7 +791,9 @@ def build_dashboard_data(
         scheduled_audit=scheduled_audit,
         runtime_health=runtime_health,
     )
-    benchmark_ratchet = _extract_benchmark_ratchet(repo_root, scheduled_audit)
+    benchmark_ratchet = _extract_benchmark_ratchet(
+        repo_root, scheduled_audit, now=current
+    )
     return {
         "schema_version": 1,
         "generated_at_utc": format_utc(current),
@@ -787,11 +808,120 @@ def build_dashboard_data(
     }
 
 
+def _resolve_suite_ratchet(
+    *,
+    runs: Sequence[Mapping[str, Any]],
+    latest: Mapping[str, Any],
+    summary_key: str,
+    passed_key: str,
+    total_key: str,
+    policy: Mapping[str, Any],
+    default_expected: int,
+    current_now: datetime,
+    include_coverage: bool = False,
+) -> dict[str, Any]:
+    expected_total = int(
+        policy.get("total_expected", default_expected) or default_expected
+    )
+    floor_default = int(policy.get("floor_passed", 0) or 0)
+
+    def _is_nonempty(summary: Any) -> bool:
+        return isinstance(summary, Mapping) and (
+            summary.get(passed_key) is not None
+            or summary.get("passed") is not None
+            or summary.get(total_key) is not None
+        )
+
+    latest_oracles = latest.get("oracle_summaries") or {}
+    latest_sum = (
+        latest_oracles.get(summary_key) if isinstance(latest_oracles, Mapping) else None
+    )
+    latest_has = _is_nonempty(latest_sum)
+
+    prior_run: Mapping[str, Any] | None = None
+    prior_sum: Mapping[str, Any] | None = None
+    for cand in runs:
+        oracles = cand.get("oracle_summaries") or {}
+        cand_sum = oracles.get(summary_key) if isinstance(oracles, Mapping) else None
+        if not _is_nonempty(cand_sum):
+            continue
+        assert isinstance(cand_sum, Mapping)
+        cand_total = int(cand_sum.get(total_key, expected_total) or 0)
+        if cand is not latest and (prior_sum is None or cand_total >= expected_total):
+            prior_run = cand
+            prior_sum = cand_sum
+            if cand_total >= expected_total:
+                break
+
+    if latest_has:
+        assert isinstance(latest_sum, Mapping)
+        obs_total = int(latest_sum.get(total_key, expected_total) or 0)
+        created_at = str(latest.get("created_at") or "") or None
+        dt = parse_iso_utc(created_at)
+        age_hours = (
+            round((current_now - dt).total_seconds() / 3600.0, 2) if dt else None
+        )
+        if 0 < obs_total < expected_total:
+            state = "running_partial"
+        elif age_hours is not None and age_hours > WARN_AUDIT_AGE_HOURS:
+            state = "measured_stale"
+        else:
+            state = "measured_fresh"
+        chosen_sum = latest_sum
+        last_completed_at = (
+            created_at
+            if state != "running_partial"
+            else (str(prior_run.get("created_at") or "") or None if prior_run else None)
+        )
+    elif prior_sum is not None and prior_run is not None:
+        chosen_sum = prior_sum
+        state = "measured_stale"
+        last_completed_at = str(prior_run.get("created_at") or "") or None
+    else:
+        chosen_sum = {}
+        state = "unmeasured"
+        last_completed_at = None
+
+    passed = int(chosen_sum.get(passed_key, chosen_sum.get("passed", 0)) or 0)
+    total = int(
+        chosen_sum.get(total_key, policy.get("total_expected", default_expected)) or 0
+    )
+    ratchet_info = (
+        chosen_sum.get("ratchet")
+        if isinstance(chosen_sum.get("ratchet"), Mapping)
+        else {}
+    )
+    out: dict[str, Any] = {
+        "passed": passed,
+        "total": total,
+        "floor_passed": int(
+            (ratchet_info or {}).get("floor_passed", floor_default) or 0
+        ),
+        "hard_invariant_ok": bool((ratchet_info or {}).get("hard_invariant_ok", True)),
+        "p50_seconds": chosen_sum.get("p50_seconds"),
+        "p95_seconds": chosen_sum.get("p95_seconds"),
+        "error_code_counts": dict(chosen_sum.get("error_code_counts") or {}),
+        "measurement_state": state,
+        "last_completed_at_utc": last_completed_at,
+    }
+    if state == "running_partial" and prior_sum is not None and prior_run is not None:
+        out["last_completed"] = {
+            "passed": int(prior_sum.get(passed_key, prior_sum.get("passed", 0)) or 0),
+            "total": int(prior_sum.get(total_key, expected_total) or 0),
+            "created_at_utc": str(prior_run.get("created_at") or "") or None,
+        }
+    if include_coverage:
+        out["thirty_flows_coverage"] = chosen_sum.get("thirty_flows_coverage") or "0/30"
+    return out
+
+
 def _extract_benchmark_ratchet(
     repo_root: Path,
     scheduled_audit: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Combine static ratchet policy floors with latest scheduled_audit oracle metrics."""
+    """Combine static ratchet policy floors with 4-state scheduled_audit oracle metrics."""
     policy_path = repo_root / RATCHET_POLICY_REL_PATH
     policy: dict[str, Any] = {}
     if policy_path.is_file():
@@ -799,36 +929,33 @@ def _extract_benchmark_ratchet(
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
         except ValueError:
             policy = {}
-    latest = scheduled_audit.get("latest") or {}
-    oracles = latest.get("oracle_summaries") or {}
-    pdf_sum = oracles.get("pdf_corpus_oracle_summary") or {}
-    scen_sum = oracles.get("financial_scenario_benchmark_summary") or {}
+    current_now = (now or datetime.now(UTC)).astimezone(UTC)
+    runs = list(scheduled_audit.get("runs") or ())
+    latest = scheduled_audit.get("latest") or (runs[0] if runs else {})
     pdf_pol = policy.get("pdf_corpus_oracle") or {}
     scen_pol = policy.get("financial_scenario_benchmark") or {}
     return {
-        "pdf_corpus_oracle": {
-            "passed": int(pdf_sum.get("fixtures_passed", pdf_sum.get("passed", 0)) or 0),
-            "total": int(pdf_sum.get("fixtures_total", pdf_pol.get("total_expected", 20)) or 0),
-            "floor_passed": int(
-                (pdf_sum.get("ratchet") or {}).get("floor_passed", pdf_pol.get("floor_passed", 0)) or 0
-            ),
-            "hard_invariant_ok": bool((pdf_sum.get("ratchet") or {}).get("hard_invariant_ok", True)),
-            "p50_seconds": pdf_sum.get("p50_seconds"),
-            "p95_seconds": pdf_sum.get("p95_seconds"),
-            "error_code_counts": dict(pdf_sum.get("error_code_counts") or {}),
-        },
-        "financial_scenario_benchmark": {
-            "passed": int(scen_sum.get("cases_passed", scen_sum.get("passed", 0)) or 0),
-            "total": int(scen_sum.get("cases_total", scen_pol.get("total_expected", 6)) or 0),
-            "floor_passed": int(
-                (scen_sum.get("ratchet") or {}).get("floor_passed", scen_pol.get("floor_passed", 0)) or 0
-            ),
-            "hard_invariant_ok": bool((scen_sum.get("ratchet") or {}).get("hard_invariant_ok", True)),
-            "p50_seconds": scen_sum.get("p50_seconds"),
-            "p95_seconds": scen_sum.get("p95_seconds"),
-            "error_code_counts": dict(scen_sum.get("error_code_counts") or {}),
-            "thirty_flows_coverage": scen_sum.get("thirty_flows_coverage") or "0/30",
-        },
+        "pdf_corpus_oracle": _resolve_suite_ratchet(
+            runs=runs,
+            latest=latest,
+            summary_key="pdf_corpus_oracle_summary",
+            passed_key="fixtures_passed",
+            total_key="fixtures_total",
+            policy=pdf_pol,
+            default_expected=20,
+            current_now=current_now,
+        ),
+        "financial_scenario_benchmark": _resolve_suite_ratchet(
+            runs=runs,
+            latest=latest,
+            summary_key="financial_scenario_benchmark_summary",
+            passed_key="cases_passed",
+            total_key="cases_total",
+            policy=scen_pol,
+            default_expected=6,
+            current_now=current_now,
+            include_coverage=True,
+        ),
     }
 
 
@@ -839,7 +966,7 @@ def _svg_sparkline(values: Sequence[object], *, stroke: str, unit: str = "") -> 
         if isinstance(v, (int, float)) and not isinstance(v, bool)
     ]
     if len(clean) < 2:
-        return "<span class=\"muted\">Insufficient trend points</span>"
+        return '<span class="muted">Insufficient trend points</span>'
     w, h, pad = 220, 44, 6
     lo, hi = min(clean), max(clean)
     span = hi - lo or 1.0
@@ -870,7 +997,9 @@ def _health_card(env_data: Mapping[str, Any]) -> str:
     status = str(env_data.get("status") or "error")
     version = html.escape(str(env_data.get("version") or "unknown"))
     latency = env_data.get("latency_ms")
-    badge_kind = "ok" if status == "healthy" else ("warn" if status == "degraded" else "bad")
+    badge_kind = (
+        "ok" if status == "healthy" else ("warn" if status == "degraded" else "bad")
+    )
     rows = []
     for cname, cinfo in sorted((env_data.get("checks") or {}).items()):
         cstatus = str(cinfo.get("status") or "unknown")
@@ -880,7 +1009,7 @@ def _health_card(env_data: Mapping[str, Any]) -> str:
             f"<td><code>{html.escape(cname)}</code></td>"
             f"<td>{_badge(cstatus, ckind)}</td>"
             f"<td>{html.escape(str(cinfo.get('detail') or ''))}</td>"
-            f"<td class=\"num\">{cinfo.get('duration_ms', 0):.1f} ms</td>"
+            f'<td class="num">{cinfo.get("duration_ms", 0):.1f} ms</td>'
             "</tr>"
         )
     if env_data.get("error"):
@@ -921,7 +1050,11 @@ def render_html(data: Mapping[str, Any]) -> str:
     comp = (data.get("scheduled_audit") or {}).get("completeness") or {}
     comp_text = f"{int(comp.get('completed') or 0)}/{int(comp.get('expected') or 0)}"
     reasons = [f"<li>{html.escape(str(r))}</li>" for r in (fresh.get("reasons") or ())]
-    reasons_html = f"<ul>{''.join(reasons)}</ul>" if reasons else "<p>All nightly and CI signals fresh.</p>"
+    reasons_html = (
+        f"<ul>{''.join(reasons)}</ul>"
+        if reasons
+        else "<p>All nightly and CI signals fresh.</p>"
+    )
 
     runtime = data.get("runtime_health") or {}
     health_html = _health_card(runtime.get("staging") or {}) + _health_card(
@@ -952,8 +1085,8 @@ def render_html(data: Mapping[str, Any]) -> str:
             f"<td><code>{html.escape(str(run.get('version_ref') or ''))}</code></td>"
             f"<td>{_badge(st, st_kind)}</td>"
             f"<td>{int(run.get('completed_checks') or 0)}/{int(run.get('expected_checks') or 0)}</td>"
-            f"<td>{checks_badges or '<span class=\"muted\">none</span>'}</td>"
-            f"<td class=\"mono\">{oracle_text}</td>"
+            f"<td>{checks_badges or '<span class="muted">none</span>'}</td>"
+            f'<td class="mono">{oracle_text}</td>'
             "</tr>"
         )
     if not audit_rows and audit.get("fallback_audit_runs"):
@@ -974,12 +1107,8 @@ def render_html(data: Mapping[str, Any]) -> str:
 
     ci_post = data.get("ci_post") or {}
     ci_runs = ci_post.get("runs") or []
-    be_vals = [
-        (r.get("backend") or {}).get("percent_covered") for r in ci_runs
-    ]
-    fe_vals = [
-        (r.get("frontend") or {}).get("lines_pct") for r in ci_runs
-    ]
+    be_vals = [(r.get("backend") or {}).get("percent_covered") for r in ci_runs]
+    fe_vals = [(r.get("frontend") or {}).get("lines_pct") for r in ci_runs]
     dur_vals = [r.get("execution_seconds") for r in ci_runs]
 
     ci_rows = []
@@ -1007,8 +1136,8 @@ def render_html(data: Mapping[str, Any]) -> str:
             f"<td>{html.escape(str(r.get('generated_at_utc') or ''))}</td>"
             f'<td class="num">{dur_text}</td>'
             f"<td>{_badge(st, st_kind)}</td>"
-            f"<td class=\"num\">{f'{be:.2f}%' if isinstance(be, (int, float)) else 'n/a'}</td>"
-            f"<td class=\"num\">{f'{fe:.2f}%' if isinstance(fe, (int, float)) else 'n/a'}</td>"
+            f'<td class="num">{f"{be:.2f}%" if isinstance(be, (int, float)) else "n/a"}</td>'
+            f'<td class="num">{f"{fe:.2f}%" if isinstance(fe, (int, float)) else "n/a"}</td>'
             "</tr>"
         )
 
@@ -1018,11 +1147,11 @@ def render_html(data: Mapping[str, Any]) -> str:
         uc_rows.append(
             "<tr>"
             f"<td>{html.escape(str(dom.get('id') or ''))}. {html.escape(str(dom.get('name') or ''))}</td>"
-            f"<td class=\"num\">{int(dom.get('total') or 0)}</td>"
-            f"<td class=\"num\">{int(dom.get('complete') or 0)}</td>"
-            f"<td class=\"num\">{int(dom.get('partial') or 0)}</td>"
-            f"<td class=\"num\">{int(dom.get('e2e_linked') or 0)}</td>"
-            f"<td class=\"num\">{int(dom.get('benchmark_linked') or 0)}</td>"
+            f'<td class="num">{int(dom.get("total") or 0)}</td>'
+            f'<td class="num">{int(dom.get("complete") or 0)}</td>'
+            f'<td class="num">{int(dom.get("partial") or 0)}</td>'
+            f'<td class="num">{int(dom.get("e2e_linked") or 0)}</td>'
+            f'<td class="num">{int(dom.get("benchmark_linked") or 0)}</td>'
             "</tr>"
         )
 
@@ -1037,25 +1166,44 @@ def render_html(data: Mapping[str, Any]) -> str:
         total_n = int(entry.get("total") or 0)
         floor_n = int(entry.get("floor_passed") or 0)
         hard_ok = bool(entry.get("hard_invariant_ok", True))
-        kind = "bad" if not hard_ok else ("ok" if (total_n > 0 and passed_n >= floor_n) else "warn")
+        m_state = str(entry.get("measurement_state") or "")
+        last_completed_ts = str(entry.get("last_completed_at_utc") or "")
+        if m_state == "unmeasured":
+            score_badge = _badge("unmeasured", "muted")
+        else:
+            kind = (
+                "bad"
+                if not hard_ok
+                else ("ok" if (total_n > 0 and passed_n >= floor_n) else "warn")
+            )
+            score_badge = _badge(f"{passed_n} / {total_n}", kind)
+        state_badge = (
+            f" {_badge(m_state, 'ok' if m_state == 'measured_fresh' else ('warn' if m_state in ('measured_stale', 'running_partial') else 'muted'))}"
+            if m_state
+            else ""
+        )
         p50 = entry.get("p50_seconds")
         p95 = entry.get("p95_seconds")
-        lat_line = (
+        lat_parts = [
             f"P50: {p50}s · P95: {p95}s"
             if isinstance(p50, (int, float)) and isinstance(p95, (int, float))
             else "Latency: n/a"
-        )
+        ]
+        if last_completed_ts:
+            lat_parts.append(f"Last completed: {last_completed_ts}")
+        lat_line = " · ".join(lat_parts)
         errs = entry.get("error_code_counts") or {}
-        err_badges = " ".join(
-            _badge(f"{k}: {v}", "warn") for k, v in sorted(errs.items())
-        ) or '<span class="muted">No recorded errors</span>'
+        err_badges = (
+            " ".join(_badge(f"{k}: {v}", "warn") for k, v in sorted(errs.items()))
+            or '<span class="muted">No recorded errors</span>'
+        )
         ratchet_cards.append(
             '<div class="card">'
             f'<div class="card-head"><h3>{html.escape(title)}</h3>'
-            f'<div>{_badge(f"{passed_n} / {total_n}", kind)} '
+            f"<div>{score_badge}{state_badge} "
             f'<span class="muted">Floor: {floor_n}</span></div></div>'
             f'<p class="muted">{html.escape(lat_line)}</p>'
-            f'<div>{err_badges}</div>'
+            f"<div>{err_badges}</div>"
             "</div>"
         )
 
@@ -1101,7 +1249,7 @@ def render_html(data: Mapping[str, Any]) -> str:
       <strong>Freshness Heartbeat: {html.escape(f_status)}</strong>
       <span>Nightly Completeness: <strong>{html.escape(comp_text)}</strong></span>
     </div>
-    <div>Last updated: <strong>{html.escape(str(data.get('generated_at_utc8') or ''))}</strong> (<code>{html.escape(str(data.get('generated_at_utc') or ''))}</code>)</div>
+    <div>Last updated: <strong>{html.escape(str(data.get("generated_at_utc8") or ""))}</strong> (<code>{html.escape(str(data.get("generated_at_utc") or ""))}</code>)</div>
     {reasons_html}
   </section>
 
@@ -1111,11 +1259,11 @@ def render_html(data: Mapping[str, Any]) -> str:
   <h2>2. Nightly scheduled_audit &amp; Oracle Verdicts</h2>
   <table>
     <thead><tr><th>Run</th><th>Created (UTC)</th><th>Version</th><th>Status</th><th>Complete</th><th>Checks</th><th>Oracle Summary</th></tr></thead>
-    <tbody>{''.join(audit_rows) or '<tr><td colspan="7" class="muted">No scheduled_audit runs observed.</td></tr>'}</tbody>
+    <tbody>{"".join(audit_rows) or '<tr><td colspan="7" class="muted">No scheduled_audit runs observed.</td></tr>'}</tbody>
   </table>
 
   <h2>2b. Benchmark Capability &amp; Ratchet Gate</h2>
-  <section class="grid">{''.join(ratchet_cards)}</section>
+  <section class="grid">{"".join(ratchet_cards)}</section>
 
   <h2>3. CI Timing &amp; Coverage Trends (ci.post)</h2>
   <section class="grid">
@@ -1125,13 +1273,13 @@ def render_html(data: Mapping[str, Any]) -> str:
   </section>
   <table>
     <thead><tr><th>SHA</th><th>Timestamp (UTC)</th><th>Execution / Budget</th><th>Budget</th><th>Backend</th><th>Frontend Lines</th></tr></thead>
-    <tbody>{''.join(ci_rows) or '<tr><td colspan="6" class="muted">No ci-post-telemetry artifacts observed yet.</td></tr>'}</tbody>
+    <tbody>{"".join(ci_rows) or '<tr><td colspan="6" class="muted">No ci-post-telemetry artifacts observed yet.</td></tr>'}</tbody>
   </table>
 
-  <h2>4. User Cases SSOT ({int(uc.get('total') or 0)} total)</h2>
+  <h2>4. User Cases SSOT ({int(uc.get("total") or 0)} total)</h2>
   <table>
     <thead><tr><th>Domain</th><th>Total</th><th>Complete</th><th>Partial</th><th>E2E Linked</th><th>Benchmark Linked</th></tr></thead>
-    <tbody>{''.join(uc_rows)}</tbody>
+    <tbody>{"".join(uc_rows)}</tbody>
   </table>
 </body>
 </html>
