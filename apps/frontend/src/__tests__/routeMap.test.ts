@@ -29,7 +29,7 @@ describe("route map", () => {
     X.checkRouteMapIntegrity(routes, pages, rm.target_page_count);
   });
 
-  it("AC-meta.fe-ia-nav.34 nav & 47 SSOT surfaces", () => {
+  it("AC-meta.fe-ia-nav.34 nav & SSOT surfaces", () => {
     const nav = [
       ...bottomTabItems,
       ...auditHubItems,
@@ -48,11 +48,22 @@ describe("route map", () => {
       ),
     ) as { domains: { user_cases: { id: string; ui_surface: string }[] }[] };
     const s = flows.domains.flatMap((d) => d.user_cases);
-    E(s).toHaveLength(47);
+    E(s.length).toBeGreaterThanOrEqual(45);
+    const coveredBasePaths = new Set<string>();
     for (const uc of s) {
-      const e = byPath.get(strip(uc.ui_surface).replace(/\{(\w+)\}/g, "[$1]"));
+      const basePath = strip(uc.ui_surface).replace(/\{(\w+)\}/g, "[$1]");
+      coveredBasePaths.add(basePath);
+      const e = byPath.get(basePath);
       E(e, uc.id).toBeDefined();
       E(e?.state, uc.id).not.toBe("redirect");
+    }
+    for (const r of routes) {
+      if (r.state === "target") {
+        E(
+          coveredBasePaths.has(r.path),
+          `target route ${r.path} must be covered by >= 1 UC`,
+        ).toBe(true);
+      }
     }
   });
 

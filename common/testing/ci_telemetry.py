@@ -29,7 +29,9 @@ def extract_backend_coverage(payload: Any) -> dict[str, Any] | None:
     """Normalize pytest/coverage.py JSON or summary JSON into compact metrics."""
     if not isinstance(payload, Mapping):
         return None
-    raw = payload.get("totals") if isinstance(payload.get("totals"), Mapping) else payload
+    raw = (
+        payload.get("totals") if isinstance(payload.get("totals"), Mapping) else payload
+    )
     if not isinstance(raw, Mapping) or "percent_covered" not in raw:
         return None
     try:
@@ -87,6 +89,45 @@ def extract_job_results(raw_needs: Any) -> dict[str, str]:
     return results
 
 
+def extract_invariant_core(payload: Any) -> dict[str, Any] | None:
+    """Normalize optional L3 invariant_core summary into `{status, ok, ...}`."""
+    if not isinstance(payload, Mapping):
+        return None
+    raw_status = str(payload.get("status") or "").strip().lower()
+    ok_flag = payload.get("ok")
+    passed_val = payload.get("passed")
+    total_val = payload.get("total")
+    failed_val = payload.get("failed")
+
+    if isinstance(ok_flag, bool):
+        status = "pass" if ok_flag else "fail"
+    elif isinstance(passed_val, bool):
+        status = "pass" if passed_val else "fail"
+    elif raw_status in {"pass", "passed", "success", "ok"}:
+        status = "pass"
+    elif raw_status in {"fail", "failed", "failure", "error"}:
+        status = "fail"
+    elif isinstance(failed_val, int) and not isinstance(failed_val, bool):
+        total_int = (
+            int(total_val)
+            if isinstance(total_val, int) and not isinstance(total_val, bool)
+            else 0
+        )
+        status = "pass" if failed_val == 0 and total_int > 0 else "fail"
+    else:
+        return None
+
+    out: dict[str, Any] = {"status": status, "ok": status == "pass"}
+    for key, val in (
+        ("passed", passed_val),
+        ("total", total_val),
+        ("failed", failed_val),
+    ):
+        if isinstance(val, int) and not isinstance(val, bool):
+            out[key] = val
+    return out
+
+
 def build_ci_telemetry_payload(
     *,
     sha: str,
@@ -98,12 +139,11 @@ def build_ci_telemetry_payload(
     backend_coverage: Any = None,
     frontend_coverage: Any = None,
     needs: Any = None,
+    invariant_core: Any = None,
     generated_at_utc: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the non-blocking `ci.post` telemetry document."""
-    timestamp = generated_at_utc or datetime.now(UTC).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    timestamp = generated_at_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "schema_version": 1,
         "generated_at_utc": timestamp,
@@ -118,6 +158,7 @@ def build_ci_telemetry_payload(
             "frontend": extract_frontend_coverage(frontend_coverage),
         },
         "jobs": extract_job_results(needs),
+        "invariant_core": extract_invariant_core(invariant_core),
     }
 
 
@@ -128,6 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--timing-json", type=Path, default=None)
     parser.add_argument("--backend-coverage-json", type=Path, default=None)
     parser.add_argument("--frontend-coverage-json", type=Path, default=None)
+    parser.add_argument("--invariant-core-json", type=Path, default=None)
     parser.add_argument("--needs-json", default="")
     parser.add_argument("--needs-json-env", default="")
     parser.add_argument("--sha", required=True)
@@ -152,6 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         backend_coverage=_read_json_or_none(args.backend_coverage_json),
         frontend_coverage=_read_json_or_none(args.frontend_coverage_json),
         needs=needs_raw,
+        invariant_core=_read_json_or_none(args.invariant_core_json),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

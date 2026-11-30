@@ -1,4 +1,4 @@
-"""Pure derivation of objective proof tiers for the 47 canonical user cases."""
+"""Pure derivation of objective proof tiers for canonical user cases."""
 
 from __future__ import annotations
 
