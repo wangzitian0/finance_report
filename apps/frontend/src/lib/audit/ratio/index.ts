@@ -8,15 +8,12 @@
 export {
   RatioError,
   FloatNotAllowedError,
-  InvalidRatioPayloadError,
   UndefinedRatioError,
 } from "./errors";
 export {
   Ratio,
   PERCENT_DP,
   PERCENT_ROUNDING,
-  ratio_from_wire,
-  ratio_to_wire,
 } from "./ratio";
 export {
   clampPercentWidthFromPercentValue,

@@ -339,17 +339,6 @@ def _resolve_position_cost_money(
     return Money(recorded.net_cost, Currency.of(recorded.currency))
 
 
-async def _batch_recorded_cost_as_of(
-    db: AsyncSession,
-    user_id: UUID,
-    position_ids: set[UUID],
-    as_of_date: date,
-) -> dict[UUID, Decimal]:
-    """Return the cost of the purchases recorded on or before as_of_date, less the cost of the sales."""
-    summary = await _batch_recorded_positions_summary(db, user_id, position_ids, as_of_date=as_of_date)
-    return {position_id: item.net_cost for position_id, item in summary.items()}
-
-
 async def _batch_managed_positions_by_asset(
     db: AsyncSession,
     user_id: UUID,
@@ -913,20 +902,6 @@ class PortfolioService:
         )
         today = date.today()
         return latest_snapshot_date if latest_snapshot_date and latest_snapshot_date > today else today
-
-    async def _get_latest_atomic(
-        self,
-        db: AsyncSession,
-        asset_identifier: str,
-        user_id: UUID,
-    ) -> AtomicPosition | None:
-        """Return latest AtomicPosition for classification fields."""
-        return await db.scalar(
-            select(AtomicPosition)
-            .where(AtomicPosition.user_id == user_id, AtomicPosition.asset_identifier == asset_identifier)
-            .order_by(AtomicPosition.snapshot_date.desc())
-            .limit(1)
-        )
 
     async def get_realized_pnl_by_asset(
         self,

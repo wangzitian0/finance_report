@@ -415,7 +415,7 @@ async def test_anchored_sink_failure_rollback_and_single_persistence_boundary(
                 name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
                 if name in mapping:
                     buckets[mapping[name]].add(rel)
-    assert buckets["ctor"] == {"ledger/extension/repository.py", "reconciliation/extension/reconciliation_audit.py"}
+    assert buckets["ctor"] == {"ledger/extension/repository.py"}
     assert buckets["raw_create"] == {"ledger/extension/anchored_posting.py"}
     assert buckets["raw_post"] == {"ledger/extension/anchored_posting.py", "routers/journal.py"}
     assert "extraction/extension/review_queue.py" in buckets["anchored"]

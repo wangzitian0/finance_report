@@ -1,4 +1,3 @@
-import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -6,10 +5,10 @@ import pytest
 from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import Settings, settings
+from src.config import settings
 from src.extraction import DocumentType, UploadedDocument, get_known_storage_paths
 from src.runtime import StorageError
-from src.runtime.extension.storage_sweep import _list_storage_keys, run_storage_sweep, sweep_orphaned_storage_objects
+from src.runtime.extension.storage_sweep import _list_storage_keys, sweep_orphaned_storage_objects
 
 
 def _old_ts(hours: int | None = None) -> datetime:
@@ -123,74 +122,18 @@ def test_list_storage_keys_pagination_and_error():
         _list_storage_keys(mock_storage)
 
 
-@pytest.mark.parametrize(
-    ("enabled", "fail_first", "deleted_count"), [(True, False, 0), (True, False, 5), (True, True, 0), (False, False, 0)]
-)
-async def test_run_storage_sweep_loop(enabled, fail_first, deleted_count):
-    stop_event, calls = asyncio.Event(), [0]
-
-    async def fake_sweep(*_args, **_kwargs):
-        calls[0] += 1
-        if fail_first and calls[0] == 1:
-            raise RuntimeError("Unexpected error")
-        stop_event.set()
-        return deleted_count
-
-    with (
-        patch("src.runtime.extension.storage_sweep.settings") as mock_settings,
-        patch(
-            "src.runtime.extension.storage_sweep.sweep_orphaned_storage_objects", side_effect=fake_sweep
-        ) as mock_sweep,
-    ):
-        mock_settings.enable_storage_sweep, mock_settings.storage_sweep_interval_seconds = enabled, 0.001
-        await run_storage_sweep(stop_event)
-    if enabled:
-        assert calls[0] == (2 if fail_first else 1)
-    else:
-        assert not stop_event.is_set()
-        mock_sweep.assert_not_called()
-
-
-async def test_run_storage_sweep_config_defaults_and_interval(monkeypatch):
-    monkeypatch.delenv("STORAGE_SWEEP_GRACE_PERIOD_HOURS", raising=False)
-    monkeypatch.delenv("STORAGE_SWEEP_INTERVAL_SECONDS", raising=False)
-    defaults = Settings(_env_file=None)
-    assert (defaults.storage_sweep_grace_period_hours, defaults.storage_sweep_interval_seconds) == (24, 86400)
-
-    stop_event, observed = asyncio.Event(), {}
-
-    async def fake_wait_for(awaitable, timeout):
-        observed["timeout"] = timeout
-        stop_event.set()
-        awaitable.close()
-        raise TimeoutError
-
-    with (
-        patch("src.runtime.extension.storage_sweep.settings") as mock_settings,
-        patch("src.runtime.extension.storage_sweep.sweep_orphaned_storage_objects", return_value=0),
-        patch("src.runtime.extension.storage_sweep.asyncio.wait_for", side_effect=fake_wait_for),
-    ):
-        mock_settings.enable_storage_sweep, mock_settings.storage_sweep_interval_seconds = True, 12345
-        await run_storage_sweep(stop_event)
-    assert observed["timeout"] == 12345
-
-
 @pytest.mark.parametrize("preview_env", ["preview", "branch-main", "pr-42"])
 async def test_storage_sweep_skipped_in_preview_environment(preview_env: str):
-    stop_event = asyncio.Event()
     with (
         patch("src.runtime.extension.storage_sweep.settings") as mock_settings,
         patch("src.runtime.extension.storage_sweep.StorageService") as mock_storage,
         patch("src.runtime.extension.storage_sweep._list_storage_keys") as mock_list,
     ):
-        mock_settings.environment, mock_settings.enable_storage_sweep, mock_settings.s3_bucket = (
+        mock_settings.environment, mock_settings.s3_bucket = (
             preview_env,
-            True,
             "finance-report-staging",
         )
         assert await sweep_orphaned_storage_objects() == 0
-        await run_storage_sweep(stop_event)
-    assert not stop_event.is_set()
     mock_storage.assert_not_called()
     mock_list.assert_not_called()
 

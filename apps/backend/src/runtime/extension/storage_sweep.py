@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -94,24 +93,3 @@ async def sweep_orphaned_storage_objects(
             record_storage_sweep_failure(stage="delete")
     logger.info("Storage sweep completed", scanned=len(candidate_keys), orphaned=len(orphaned), deleted=deleted)
     return deleted
-
-
-async def run_storage_sweep(
-    stop_event: asyncio.Event,
-    *,
-    known_paths_provider: KnownStoragePathsProvider | None = None,
-) -> None:
-    """Run periodic storage sweeps until stop_event is set."""
-    if not settings.enable_storage_sweep or _is_preview():
-        return
-    while not stop_event.is_set():
-        try:
-            if deleted := await sweep_orphaned_storage_objects(known_paths_provider=known_paths_provider):
-                logger.info("Storage sweep removed orphaned objects", count=deleted)
-        except Exception:
-            logger.exception("Storage sweep encountered an unexpected error")
-            record_storage_sweep_failure(stage="unexpected")
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=settings.storage_sweep_interval_seconds)
-        except TimeoutError:
-            continue

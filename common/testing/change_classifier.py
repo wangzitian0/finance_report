@@ -45,7 +45,6 @@ VITEST_SKIP_PREFIXES = ("apps/backend/",)
 BACKEND_TESTS_SKIP_PREFIXES = ("apps/frontend/",)
 
 TOOLING_LANE_PREFIXES: tuple[str, ...] = (
-    "tools/",
     "tests/",
     "common/",
     "docs/reference/",

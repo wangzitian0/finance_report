@@ -1,7 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
-from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +15,6 @@ from src.reporting import (
     generate_balance_sheet,
     generate_cash_flow,
     generate_income_statement,
-    get_account_trend,
     get_category_breakdown,
 )
 from src.reporting.extension.reporting_calc import MAX_TREND_POINTS, _iter_periods
@@ -219,8 +217,6 @@ async def test_reporting_dashboard_fixture_exact_totals(db: AsyncSession, chart_
             {"start_date": date(2025, 2, 1), "end_date": date(2025, 1, 1), "currency": "SGD"},
             "start_date must be before end_date",
         ),
-        ("get_account_trend", {"account_id": uuid4(), "period": "monthly", "currency": "SGD"}, "Account not found"),
-        ("get_account_trend", {"use_cash": True, "period": "yearly", "currency": "SGD"}, "Unsupported period"),
         (
             "get_category_breakdown",
             {"breakdown_type": AccountType.ASSET, "period": "monthly", "currency": "SGD"},
@@ -242,11 +238,8 @@ async def test_reporting_validation_errors(
     db: AsyncSession, chart_of_accounts, test_user_id, fn_name: str, kwargs: dict, match: str
 ) -> None:
     fn = globals()[fn_name]
-    kw = dict(kwargs)
-    if kw.pop("use_cash", False):
-        kw["account_id"] = chart_of_accounts[0].id
     with pytest.raises(ReportError, match=match):
-        await fn(db, test_user_id, **kw)
+        await fn(db, test_user_id, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -259,7 +252,6 @@ async def test_reporting_validation_errors(
             3,
             {"start_date": date(2025, 1, 1), "end_date": date(2025, 1, 31)},
         ),
-        ("get_account_trend", date.today(), 0, 2, {"use_cash": True, "period": "monthly"}),
         ("get_category_breakdown", date.today(), 4, 0, {"breakdown_type": AccountType.EXPENSE, "period": "monthly"}),
         ("generate_cash_flow", date(2025, 1, 1), 0, 2, {"start_date": date(2025, 2, 1), "end_date": date(2025, 2, 28)}),
         (
@@ -294,11 +286,8 @@ async def test_reporting_missing_fx_errors(
         )
     )
     await db.commit()
-    kw = dict(extra)
-    if kw.pop("use_cash", False):
-        kw["account_id"] = chart_of_accounts[0].id
     with pytest.raises(ReportError, match="No FX rate available"):
-        await globals()[fn_name](db, test_user_id, currency="SGD", **kw)
+        await globals()[fn_name](db, test_user_id, currency="SGD", **extra)
 
 
 async def test_balance_sheet_fx_error_partial_skip(db: AsyncSession, chart_of_accounts, test_user_id) -> None:
@@ -325,12 +314,6 @@ async def test_trends_breakdown_and_cash_flow_periods(
     db: AsyncSession, chart_of_accounts, test_user_id, monkeypatch
 ) -> None:
     cash, _l, equity, income, expense = chart_of_accounts
-    assert (await get_account_trend(db, test_user_id, account_id=cash.id, period="daily", currency="SGD"))[
-        "period"
-    ] == "daily"
-    assert (await get_account_trend(db, test_user_id, account_id=cash.id, period="weekly", currency="SGD"))[
-        "period"
-    ] == "weekly"
     assert (
         cast(
             date,
@@ -362,13 +345,6 @@ async def test_trends_breakdown_and_cash_flow_periods(
         ]
     )
     await db.commit()
-    pts = {
-        p["period_start"]: p["amount"]
-        for p in (await get_account_trend(db, test_user_id, account_id=cash.id, period="monthly", currency="SGD"))[
-            "points"
-        ]
-    }
-    assert (pts[FixedDate(2024, 12, 1)], pts[FixedDate(2025, 2, 1)]) == (Decimal("100.00"), Decimal("-40.00"))
     q_rep = await get_category_breakdown(
         db, test_user_id, breakdown_type=AccountType.EXPENSE, period="quarterly", currency="SGD"
     )

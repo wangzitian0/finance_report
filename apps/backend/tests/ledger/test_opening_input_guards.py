@@ -13,9 +13,7 @@ from src.ledger import (
     initialize_opening_positions,
     list_opening_positions,
 )
-from src.ledger.extension.accounting import post_opening_balance_entry
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
-from tests.factories import AccountFactory
 from tests.ledger._ledger_helpers import make_account
 
 
@@ -49,33 +47,6 @@ async def test_opening_invalid_inputs_leave_no_stock(db, test_user, case: str) -
             fx_rates={"USD": Decimal("0.00000001")},
             **kwargs,
         )
-    assert (
-        await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)) == 0
-    )
-
-
-@pytest.mark.parametrize("amount", [Decimal("0"), Decimal("-100")])
-async def test_legacy_opening_entry_rejects_nonpositive_and_foreign(db, test_user, amount: Decimal) -> None:
-    account = await AccountFactory.create_async(db, user_id=test_user.id, currency="SGD")
-    with pytest.raises(ValidationError, match="positive"):
-        await post_opening_balance_entry(
-            db,
-            test_user.id,
-            entry_date=date(2026, 1, 1),
-            balances={account.id: amount},
-            currency="SGD",
-            base_currency="SGD",
-        )
-    with pytest.raises(ValidationError, match="base currency"):
-        await post_opening_balance_entry(
-            db,
-            test_user.id,
-            entry_date=date(2026, 1, 1),
-            balances={uuid4(): Decimal("100")},
-            currency="USD",
-            base_currency="SGD",
-        )
-    assert await list_opening_positions(db, user_id=test_user.id, as_of=date.max) == ()
     assert (
         await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)) == 0
     )

@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from src.ledger import AccountType
-from src.reconciliation.extension import reconciliation_audit as audit
+from tests.reconciliation import _reconciliation_audit_harness as audit
 
 
 def test_AC4_10_1_backend_reconciliation_audit_writes_reports(tmp_path) -> None:

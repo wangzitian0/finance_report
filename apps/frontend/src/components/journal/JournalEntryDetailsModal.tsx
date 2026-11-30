@@ -1,82 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import { DetailDialog } from "@/components/ui/Overlay";
-import { apiOperation } from "@/lib/api";
-import { apiOperationAllPages } from "@/lib/apiPages";
 import { formatAmount, formatCurrencyLocale, multiplyAmount, sumAmounts } from "@/lib/audit/money";
-import { formatDateDisplay, formatDateTimeDisplay } from "@/lib/date";
+import { formatDateDisplay } from "@/lib/date";
 import { JournalEntry, JournalLine } from "@/lib/types";
-
-interface AuditTrailRecord {
-  timestamp: string;
-  actor: string;
-  action: string;
-  old_value?: Record<string, unknown> | null;
-  new_value?: Record<string, unknown> | null;
-}
-
-export function AuditTrailPanel({ transactionId }: { transactionId: string }) {
-  const [records, setRecords] = useState<AuditTrailRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchAuditTrail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await apiOperationAllPages("get_journal_entry_audit_journal_entries__entry_id__audit_get", {
-        path: { entry_id: transactionId },
-      });
-      setRecords(data.items);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load audit trail");
-    } finally {
-      setLoading(false);
-    }
-  }, [transactionId]);
-
-  useEffect(() => {
-    void fetchAuditTrail();
-  }, [fetchAuditTrail]);
-
-  return (
-    <section className="border border-[var(--border)] rounded-lg overflow-hidden">
-      <div className="bg-[var(--background-muted)]/50 px-4 py-2 border-b border-[var(--border)]">
-        <h4 className="font-semibold">Audit Trail</h4>
-      </div>
-      {loading ? (
-        <div className="p-4 text-sm text-muted">Loading audit trail...</div>
-      ) : error ? (
-        <div className="p-4 text-sm text-[var(--error)]">{error}</div>
-      ) : records.length === 0 ? (
-        <div className="p-4 text-sm text-muted">No audit records</div>
-      ) : (
-        <div className="divide-y divide-[var(--border)]">
-          {records.map((r) => (
-            <div key={`${r.timestamp}-${r.actor}-${r.action}`} className="p-4 text-sm">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <div className="flex items-center gap-2">
-                  <span className="badge badge-muted">{r.actor}</span>
-                  <span className="font-medium">{r.action}</span>
-                </div>
-                <span className="text-xs text-muted">{formatDateTimeDisplay(r.timestamp)}</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                <div className="rounded bg-[var(--background-muted)]/40 p-2">
-                  <span className="text-muted">Old:</span> {r.old_value ? JSON.stringify(r.old_value) : "—"}
-                </div>
-                <div className="rounded bg-[var(--background-muted)]/40 p-2">
-                  <span className="text-muted">New:</span> {r.new_value ? JSON.stringify(r.new_value) : "—"}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
 
 interface JournalEntryDetailsModalProps {
   entry: JournalEntry | null;
@@ -229,7 +156,6 @@ export default function JournalEntryDetailsModal({ entry, isOpen, onClose }: Jou
             </table>
           </div>
         </div>
-        <AuditTrailPanel transactionId={entry.id} />
       </div>
     </DetailDialog>
   );

@@ -6,12 +6,9 @@ import csv
 import hashlib
 import json
 import zipfile
-from datetime import date, datetime, timedelta
-from decimal import Decimal
-from enum import Enum
+from datetime import date, timedelta
 from io import BytesIO, StringIO
 from typing import Any
-from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -35,20 +32,6 @@ from src.schemas import (
 
 class PackageDocumentVersionError(DomainError):
     """A persisted snapshot cannot be reopened through the current document contract."""
-
-
-def jsonable(value: Any) -> Any:
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return {str(k): jsonable(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [jsonable(v) for v in value]
-    if isinstance(value, Decimal | UUID):
-        return str(value)
-    if isinstance(value, date | datetime):
-        return value.isoformat()
-    return value.value if isinstance(value, Enum) else value
 
 
 def package_dates(

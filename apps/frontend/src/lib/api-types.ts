@@ -49,7 +49,6 @@ export interface paths {
   "/health": _P<{ get: _O["health_health_get"] }>;
   "/journal-entries": _P<{ get: _O["list_journal_entries_journal_entries_get"]; post: _O["create_entry_journal_entries_post"] }>;
   "/journal-entries/{entry_id}": _P<{ get: _O["get_journal_entry_journal_entries__entry_id__get"]; delete: _O["delete_journal_entry_journal_entries__entry_id__delete"] }>;
-  "/journal-entries/{entry_id}/audit": _P<{ get: _O["get_journal_entry_audit_journal_entries__entry_id__audit_get"] }>;
   "/journal-entries/{entry_id}/postings": _P<{ post: _O["post_entry_journal_entries__entry_id__postings_post"] }>;
   "/journal-entries/{entry_id}/voidings": _P<{ post: _O["void_entry_journal_entries__entry_id__voidings_post"] }>;
   "/livez": _P<{ get: _O["livez_livez_get"] }>;
@@ -324,20 +323,6 @@ export interface components {
       statement_id?: string | null;
       txn_date: string;
       updated_at: string;
-    };
-    AuditTrailItem: {
-      action: string;
-      actor: string;
-      new_value?: {
-        [key: string]: unknown;
-      } | null;
-      old_value?: {
-        [key: string]: unknown;
-      } | null;
-      timestamp: string;
-    };
-    AuditTrailResponse: {
-      items: _S["AuditTrailItem"][];
     };
     AuthResponse: {
       access_token: string;
@@ -850,8 +835,6 @@ export interface components {
       native_currency: string;
       provenance?: ("imported" | "manual" | "derived") | null;
       quantity: string;
-      readonly reporting_cost_basis: string | null;
-      readonly reporting_currency: string;
       sector?: string | null;
       status: _S["PositionStatus"];
       unrealized_pnl: string | null;
@@ -2078,16 +2061,6 @@ export interface operations {
       }>;
     requestBody?: never;
     responses: _R204;
-  };
-  get_journal_entry_audit_journal_entries__entry_id__audit_get: {
-    parameters: _PQP<{
-        entry_id: string;
-      }, {
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["AuditTrailResponse"]>;
   };
   post_entry_journal_entries__entry_id__postings_post: {
     parameters: _PP<{

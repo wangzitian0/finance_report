@@ -498,28 +498,10 @@ async def test_get_latest_price_and_atomic_helpers(db, test_user, svc, active_po
         ),
     )
     override_price = await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    await _flush(
-        db,
-        _atom(
-            test_user.id,
-            "TEST",
-            "B",
-            qty=Decimal("10"),
-            mv=Decimal("100.00"),
-            snap_date=date.today() - timedelta(days=30),
-            sector="Old",
-            dedup_hash="test_old",
-        ),
-        _atom(test_user.id, "TEST", "B", qty=Decimal("10"), mv=Decimal("200.00"), sector="New", dedup_hash="test_new"),
-    )
-    latest = await svc._get_latest_atomic(db, "TEST", test_user.id)
-    missing = await svc._get_latest_atomic(db, "NOPE", test_user.id)
-    assert (zero_price, atomic_price, override_price, latest.sector, missing) == (
+    assert (zero_price, atomic_price, override_price) == (
         Decimal("999.00"),
         Decimal("120"),
         Decimal("200.00"),
-        "New",
-        None,
     )
 
 

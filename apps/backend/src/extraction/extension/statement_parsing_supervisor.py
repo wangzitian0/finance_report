@@ -31,7 +31,6 @@ from src.observability import get_logger
 
 logger = get_logger(__name__)
 
-PARSING_SUPERVISOR_INTERVAL_SECONDS = 60
 PARSING_HEARTBEAT_INTERVAL_SECONDS = 30
 PARSING_MAX_WALL_CLOCK_SECONDS = 240
 PARSING_TIMEOUT_MESSAGE = "Parsing timed out. Please retry."
@@ -203,19 +202,3 @@ async def reap_stale_parsing_runs(
     for statement_id in others:
         logger.warning("statement.parsing.no_active_run", statement_id=str(statement_id))
     return len(failed_ids) + len(others)
-
-
-async def run_parsing_supervisor(stop_event: asyncio.Event) -> None:
-    """Run periodic checks until stop_event is set."""
-    while not stop_event.is_set():
-        try:
-            count = await reap_stale_parsing_runs()
-            if count:
-                logger.warning("Reaped stale statement runs", count=count)
-        except Exception:
-            logger.exception("Failed to reap stale statement runs")
-
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=PARSING_SUPERVISOR_INTERVAL_SECONDS)
-        except TimeoutError:
-            continue

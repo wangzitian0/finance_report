@@ -166,7 +166,6 @@ from src.extraction.extension.statement_parsing import (
 )
 from src.extraction.extension.statement_parsing_supervisor import (
     reap_stale_parsing_runs,
-    run_parsing_supervisor,
 )
 from src.extraction.extension.statement_pipeline import (
     PENDING_PARSE_TASKS,
@@ -448,7 +447,6 @@ __all__ = [
     "resolve_statement_transactions",
     "effective_statement_transaction_filter",
     "reap_stale_parsing_runs",
-    "run_parsing_supervisor",
     "snapshot_currencies",
     "PENDING_PARSE_TASKS",
     "resolve_uploaded_document",

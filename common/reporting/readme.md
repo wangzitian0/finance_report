@@ -1,6 +1,6 @@
 # `reporting` — financial report generation over the ledger (domain package)
 
-> Conforming backend implementation: `apps/backend/src/reporting/` (`contract.implementations["be"]`). FX lookup/conversion and manual valuation lines import `pricing` (`common/pricing/readme.md`). See also: `common/ledger/readme.md#decimal-rule`, `common/ledger/readme.md#entry-balance`, `common/reconciliation/readme.md#thresholds`.
+> Conforming backend implementation: `apps/backend/src/reporting/`. FX lookup/conversion and manual valuation lines import `pricing` (`common/pricing/readme.md`). See also: `common/ledger/readme.md#decimal-rule`, `common/ledger/readme.md#entry-balance`, `common/reconciliation/readme.md#thresholds`.
 
 ## Why
 

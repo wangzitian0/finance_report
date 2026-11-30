@@ -26,7 +26,7 @@ the full FX lookup surface absorbed from the retired ``services/fx.py``
 ``get_market_data_status``/``resolve_missing_fx_rate`` — pure "given these
 scopes, sync/report on them"; discovering *which* scopes from the user's
 ledger is the caller's job, see ``extension/market_data/service.py``), the
-daily crawl orchestrator (``run_market_data_scheduler`` — scopes injected by
+daily crawl orchestrator (``run_daily_market_data_sync`` — scopes injected by
 the composition root's :data:`MarketDataScopeProvider`, absorbed from
 ``services/market_data_scheduler.py``), and the extraction-event ingest
 subscriber (``ingest_statement_price`` + ``subscribe_price_ingest``, #1642 —
@@ -57,7 +57,6 @@ from src.pricing.base.manual_valuation import (
 )
 from src.pricing.extension import (
     MARKET_DATA_QUANTITY_UNIT,
-    MARKET_DATA_SYNC_TZ,
     ExchangeRateLookup,
     FetchedFreshnessSync,
     FetchedMarketSync,
@@ -88,7 +87,6 @@ from src.pricing.extension import (
     ingest_statement_price,
     list_available_fx_currencies,
     list_current_manual_valuation_facts,
-    next_market_data_sync_at,
     persist_fetched_freshness,
     persist_fetched_fx_sync,
     persist_fetched_stock_sync,
@@ -104,7 +102,6 @@ from src.pricing.extension import (
     resolve_selected_market_valuation_contribution,
     resolve_valuation_contribution,
     run_daily_market_data_sync,
-    run_market_data_scheduler,
     subscribe_price_ingest,
     sync_fx_rates,
     sync_stock_prices,
@@ -138,7 +135,6 @@ __all__ = [
     "FxRate",
     "FxWarning",
     "MARKET_DATA_QUANTITY_UNIT",
-    "MARKET_DATA_SYNC_TZ",
     "MarketDataOverride",
     "MarketDataScopeProvider",
     "MarketDataScopeStatus",
@@ -188,7 +184,6 @@ __all__ = [
     "ingest_statement_price",
     "list_available_fx_currencies",
     "list_current_manual_valuation_facts",
-    "next_market_data_sync_at",
     "persist_fetched_freshness",
     "persist_fetched_fx_sync",
     "persist_fetched_stock_sync",
@@ -203,7 +198,6 @@ __all__ = [
     "resolve_valuation_contribution",
     "resolve_missing_fx_rate",
     "run_daily_market_data_sync",
-    "run_market_data_scheduler",
     "pricing_trace_policy_registry",
     "subscribe_price_ingest",
     "sync_fx_rates",

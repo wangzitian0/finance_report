@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.audit import DataProvenance
 from src.extraction import reject_json_floats
@@ -47,16 +47,6 @@ class HoldingResponse(BaseResponse):
     sector: str | None = None
     geography: str | None = None
     provenance: DataProvenance | None = None
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def reporting_currency(self) -> str:
-        return self.currency
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def reporting_cost_basis(self) -> MoneyAmount | None:
-        return self.cost_basis
 
 
 class HoldingsListResponse(ListResponse[HoldingResponse]):

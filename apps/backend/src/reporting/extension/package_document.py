@@ -65,8 +65,6 @@ from src.reporting.extension.cash_flow import (
     CashCoverage,
     _has_unbacked_asset_cash_lines,
     cash_coverage,
-    cash_flow_line_events,
-    cash_flow_line_events_page,
     cash_flow_preview,
     cash_flow_proof_reason_text,
     generate_cash_flow,
@@ -1107,33 +1105,6 @@ class PackageAssembler:
             )
         ).decisions
 
-    async def cash_flow_events(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        currency: str,
-        line_id: str,
-    ) -> list[dict[str, object]] | None:
-        stmts = await self._statement_contributions(
-            db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
-        )
-        cash_inputs = await _resolve_package_cash_inputs(
-            db, user_id=user_id, as_of_date=as_of_date, contributions=stmts
-        )
-        return await cash_flow_line_events(
-            db,
-            user_id,
-            line_id=line_id,
-            start_date=start_date,
-            end_date=end_date,
-            currency=currency,
-            cash_account_ids=cash_inputs.account_ids,
-        )
-
     async def line_details_page(
         self,
         db: AsyncSession,
@@ -1207,37 +1178,6 @@ class PackageAssembler:
             as_of_date=as_of_date,
         )
         return _slice_page(decisions, limit=limit, offset=offset)
-
-    async def cash_flow_events_page(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        currency: str,
-        line_id: str,
-        limit: int,
-        offset: int,
-    ) -> tuple[list[dict[str, object]], int] | None:
-        stmts = await self._statement_contributions(
-            db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
-        )
-        cash_inputs = await _resolve_package_cash_inputs(
-            db, user_id=user_id, as_of_date=as_of_date, contributions=stmts
-        )
-        return await cash_flow_line_events_page(
-            db,
-            user_id,
-            line_id=line_id,
-            start_date=start_date,
-            end_date=end_date,
-            currency=currency,
-            cash_account_ids=cash_inputs.account_ids,
-            limit=limit,
-            offset=offset,
-        )
 
     async def _selected_market_contributions(
         self, db: AsyncSession, *, user_id: UUID, selections: list[Any]

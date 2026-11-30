@@ -1,7 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiSuggestionsQueue } from "@/components/audit/AuditPanels";
-import { AuditTrailPanel } from "@/components/journal/JournalEntryDetailsModal";
 import { AiSettingsPanel } from "@/components/settings/SettingsPanels";
 import { ConfidenceBadge } from "@/components/ui";
 import { ApiError, apiOperation } from "@/lib/api";
@@ -52,15 +51,11 @@ describe("EPIC-018 Confidence + AI UI", () => {
   it("AC18.5.3/4 AC16.25.2 queue & lock", () =>
     F.aiQueueLockFlow(api, <AiSuggestionsQueue />));
 
-  it("AC18.5.5/6/7 test_AC8_13_48 errors, AuditTrail, AiSettings", async () => {
+  it("AC18.5.5/7 test_AC8_13_48 errors, AiSettings", async () => {
     api.mockRejectedValueOnce(new Error(A.sugErrMsg));
     const v1 = ren(<AiSuggestionsQueue />);
     await see(A.sugErrMsg);
     v1.unmount();
-    api.mockResolvedValueOnce(A.audit as never);
-    const v2 = ren(<AuditTrailPanel transactionId={A.auditTx} />);
-    await wFor(() => has(A.auditInfo));
-    v2.unmount();
 
     F.aiSetApi(api, "ok");
     const v3 = ren(<AiSettingsPanel />);

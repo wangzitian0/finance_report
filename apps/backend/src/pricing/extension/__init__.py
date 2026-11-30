@@ -69,12 +69,9 @@ from src.pricing.extension.market_data import (
 from src.pricing.extension.repository import SqlObservationRepository
 from src.pricing.extension.resolve import resolve
 from src.pricing.extension.scheduler import (
-    MARKET_DATA_SYNC_TZ,
     MarketDataScopeProvider,
     MarketDataScopes,
-    next_market_data_sync_at,
     run_daily_market_data_sync,
-    run_market_data_scheduler,
 )
 from src.pricing.extension.valuation import list_current_manual_valuation_facts
 from src.pricing.extension.valuation_contribution import (
@@ -94,7 +91,6 @@ __all__ = [
     "FetchedScopeSync",
     "FxWarning",
     "MARKET_DATA_QUANTITY_UNIT",
-    "MARKET_DATA_SYNC_TZ",
     "MarketDataScopeProvider",
     "MarketDataScopeStatus",
     "MarketDataScopes",
@@ -118,7 +114,6 @@ __all__ = [
     "ingest_statement_price",
     "list_available_fx_currencies",
     "list_current_manual_valuation_facts",
-    "next_market_data_sync_at",
     "persist_fetched_freshness",
     "persist_fetched_fx_sync",
     "persist_fetched_stock_sync",
@@ -135,7 +130,6 @@ __all__ = [
     "resolve_valuation_contribution",
     "resolve_missing_fx_rate",
     "run_daily_market_data_sync",
-    "run_market_data_scheduler",
     "pricing_trace_policy_registry",
     "subscribe_price_ingest",
     "sync_fx_rates",

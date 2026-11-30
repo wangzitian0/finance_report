@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from src.database import create_session_maker_from_db
 from src.extraction import BankStatementStatus, RunActorKind, RunHints, RunKind, RunTrigger, claim_run, create_run
-from src.extraction.extension.statement_parsing_supervisor import reap_stale_parsing_runs, run_parsing_supervisor
+from src.extraction.extension.statement_parsing_supervisor import reap_stale_parsing_runs
 from src.extraction.extension.statement_runs import DEFAULT_STALE_AFTER
 from src.extraction.orm.statement_run import StatementRun
 from tests.factories import StatementSummaryFactory
@@ -73,19 +73,6 @@ async def test_reap_stale_parsing_runs_thresholds(
         assert (statement.confidence_score, statement.balance_validated) == (0, False) and msg_sub in (
             statement.validation_error or ""
         ).lower()
-
-
-async def test_run_parsing_supervisor_stops(monkeypatch):
-    stop_event, calls = asyncio.Event(), []
-
-    async def fake_reap():
-        calls.append(1)
-        stop_event.set()
-        return 0
-
-    monkeypatch.setattr("src.extraction.extension.statement_parsing_supervisor.reap_stale_parsing_runs", fake_reap)
-    await run_parsing_supervisor(stop_event)
-    assert calls == [1]
 
 
 async def test_parsing_heartbeat_enforces_max_wall_clock_seconds(db, test_user):

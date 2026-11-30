@@ -1,7 +1,6 @@
 export {
   QuantityError,
   FloatNotAllowedError,
-  InvalidQuantityPayloadError,
   InvalidUnitError,
   UnitMismatchError,
 } from "./errors";
@@ -11,7 +10,5 @@ export {
   QUANTITY_DP,
   QUANTITY_QUANTUM,
   QUANTITY_ROUNDING,
-  quantity_from_wire,
-  quantity_to_wire,
 } from "./quantity";
 export { formatQuantity } from "./format";

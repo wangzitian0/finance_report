@@ -15,6 +15,3 @@ import type { components, paths } from "./api-types";
 
 /** All generated request/response models, keyed by their backend schema name. */
 export type Schemas = components["schemas"];
-
-/** All generated API paths/operations, for path-level typing when needed. */
-export type Paths = paths;

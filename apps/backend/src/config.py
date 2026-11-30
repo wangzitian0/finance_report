@@ -87,9 +87,7 @@ reconciliation_review_threshold|ff||Optional override for reconciliation pending
 enable_ai_classification|ff||EPIC-018: enable AI-assisted transaction classification suggestions (default true). A user can turn it off in the AI settings.
 auto_accept_ai_suggestions|ff||Post every row of a statement without a person: the system accepts the AI suggestions at or above the review score, and a general account takes a row that the AI could not place (default true). A user can turn it off in the AI settings. Set false to turn it off for all users: this flag is a ceiling over the setting of each user. A compose file that does not set this variable keeps the code default. Needs enable_ai_classification.
 statement_disposition_mode|ff||Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.
-enable_storage_sweep|ff||Enable periodic background sweep for orphaned S3 objects. Set to false in test/CI environments to suppress background S3 network calls.
 storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).
-storage_sweep_interval_seconds|ff||Interval (seconds) between orphaned-S3-object sweep runs (issue #356, default 86400s = daily).
 git_commit_sha|dep||Deployment commit SHA (set by CI, not manually).
 configuration_sha256|dep||SHA-256 of the deployed configuration. infra2 sets it at deploy time.
 prefect_worker_query_seconds|ai||Interval (seconds) between work-pool queries of the Prefect worker. scripts/prefect_worker_entrypoint.sh reads it.
@@ -257,9 +255,7 @@ class Settings(BaseSettings):
     enable_ai_classification: bool = _f("enable_ai_classification", True)
     auto_accept_ai_suggestions: bool = _f("auto_accept_ai_suggestions", True)
     statement_disposition_mode: Literal["off", "observe", "enforce"] = _f("statement_disposition_mode", "enforce")
-    enable_storage_sweep: bool = _f("enable_storage_sweep", True)
     storage_sweep_grace_period_hours: int = _f("storage_sweep_grace_period_hours", 24, ge=1)
-    storage_sweep_interval_seconds: int = _f("storage_sweep_interval_seconds", 86400, ge=1)
     git_commit_sha: str = _f("git_commit_sha", "unknown")
     configuration_sha256: str = _f("configuration_sha256", "")
     prefect_worker_query_seconds: int = _f("prefect_worker_query_seconds", 1, ge=1)

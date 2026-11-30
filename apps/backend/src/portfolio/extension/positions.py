@@ -61,19 +61,6 @@ class ReconcileResult:
 class PositionService:
     """Managed-position operations (was AssetService's position half)."""
 
-    async def get_position(
-        self,
-        db: AsyncSession,
-        user_id: UUID,
-        position_id: UUID,
-    ) -> ManagedPosition | None:
-        """Get a single managed position by ID."""
-        query = (
-            select(ManagedPosition).where(ManagedPosition.id == position_id).where(ManagedPosition.user_id == user_id)
-        )
-        result = await db.execute(query)
-        return result.scalar_one_or_none()
-
     async def reconcile_positions(self, db: AsyncSession, user_id: UUID) -> ReconcileResult:
         """Reconcile managed positions from latest atomic snapshots.
 

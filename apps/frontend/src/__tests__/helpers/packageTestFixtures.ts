@@ -218,8 +218,6 @@ const makeHolding = (o: Partial<PortfolioHolding> = {}): PortfolioHolding => ({
   currency: "USD",
   native_cost_basis: o.cost_basis ?? "1500.00",
   native_currency: o.currency ?? "USD",
-  reporting_cost_basis: o.cost_basis ?? "1500.00",
-  reporting_currency: o.currency ?? "USD",
   acquisition_date: "2025-01-15",
   status: "active",
   account_name: "IBKR",
