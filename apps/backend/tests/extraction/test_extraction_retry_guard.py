@@ -410,3 +410,113 @@ def test_AC_extraction_paged_merge_unnests_nested_accounts_across_batches():
     assert set(by_last4) == {"6547", "3216"}
     assert len(by_last4["6547"]["transactions"]) == 2
     assert len(by_last4["3216"]["transactions"]) == 1
+
+
+async def test_AC_extraction_multi_batch_complete_digital_stops_after_pass1():
+    """Multi-batch complete digital PDFs verified in text stop after Pass 1 (<150s budget)."""
+    service = ExtractionService()
+    tampered_payload = _bank("12.50")
+    calls: list[bool] = []
+
+    async def fake_with_meta(**kwargs):
+        read_text = bool(kwargs.get("read_text_layer", True))
+        calls.append(read_text)
+        service._active_modality = "pdf_text" if read_text else "pdf_vision"
+        service._active_page_count = 6
+        service._active_batch_count = 2
+        service._text_covers_all_pages = True
+        service._active_pass_durations_ms.append(120)
+        return dict(tampered_payload), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+        patch(
+            "src.extraction.extension.service.read_pdf_text_layer",
+            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="tampered-2batch.pdf"),
+            institution="DBS",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 1
+    assert calls == [True]
+    assert service._active_modality == "pdf_text"
+
+
+async def test_AC_extraction_complete_digital_caps_at_two_passes_even_when_pass2_improves():
+    """Single-batch complete digital PDFs cap at two passes even when Pass 2 reduces balance gap."""
+    service = ExtractionService()
+    calls: list[bool] = []
+
+    async def fake_with_meta(**kwargs):
+        read_text = bool(kwargs.get("read_text_layer", True))
+        calls.append(read_text)
+        service._active_modality = "pdf_text" if read_text else "pdf_vision"
+        service._active_page_count = 6
+        service._active_batch_count = 1
+        service._text_covers_all_pages = True
+        service._active_pass_durations_ms.append(100)
+        gap = "20.00" if len(calls) == 1 else "12.50"
+        return _bank(gap), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+        patch(
+            "src.extraction.extension.service.read_pdf_text_layer",
+            return_value="Opening balance 0.00 Closing balance 100.00 Amount 80.00 Amount 87.50",
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="improved-gap.pdf"),
+            institution="DBS",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 1
+    assert calls == [True, True]
+    assert service._active_modality == "pdf_text"
+
+
+async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
+    """Wall-clock CancelledError preserves partial modality, pass durations, and balance_gap."""
+    import asyncio
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    attempt_num = 0
+
+    async def pass1_then_cancel(**kwargs):
+        nonlocal attempt_num
+        attempt_num += 1
+        service._active_modality = "pdf_text"
+        service._active_page_count = 6
+        service._active_batch_count = 1
+        if attempt_num == 1:
+            service._text_covers_all_pages = False
+            service._active_pass_durations_ms.append(42000)
+            return _bank("12.50"), None
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=pass1_then_cancel),
+        patch("src.extraction.extension.service.read_pdf_text_layer", return_value=None),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await service.extract_document_slices(
+                DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="slow.pdf"),
+                institution="DBS",
+                user_id=__import__("uuid").uuid4(),
+                file_type="pdf",
+            )
+    assert service.last_run_diagnostics is not None
+    assert service.last_run_diagnostics["modality"] == "pdf_text"
+    assert service.last_run_diagnostics["page_count"] == 6
+    assert service.last_run_diagnostics["batch_count"] == 1
+    assert service.last_run_diagnostics["pass_durations_ms"] == [42000]
+    assert service.last_run_diagnostics["balance_gap"] == "12.50"

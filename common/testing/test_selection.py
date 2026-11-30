@@ -58,7 +58,7 @@ def run_pytest(
     ``workers > 1`` runs the nodes in that many pytest-xdist processes (#3241).
     """
     flags = ["-v", "--tb=short", "-o", "addopts=", "-m", marker]
-    if workers > 1:
+    if workers > 1 and len(nodes) > 1:
         flags.extend(("--numprocesses", str(workers)))
     if junit_path is not None:
         resolved_junit = (

@@ -13,7 +13,7 @@ import sys
 import time
 import uuid
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from common.runtime.sdk_pin import read_sdk_pin  # noqa: E402
+from common.testing.sse_chat import parse_chat_sse_stream  # noqa: E402
 from tests.benchmarks.benchmark_summary import (  # noqa: E402
     extract_summary_data,
     sanitize_for_json,
@@ -714,10 +715,11 @@ class ScenarioBenchmarkRunner:
         )
 
     def query_ai_advisor(self, client: httpx.Client, question: str) -> str:
-        return _check_resp(
+        resp = _check_resp(
             client.post("/api/chat", json={"message": question}, timeout=self.timeout),
             "AI Advisor request failed",
-        ).text
+        )
+        return parse_chat_sse_stream(resp.text, resp.headers).text
 
     def verify_browser_ui_hygiene(
         self,
@@ -788,6 +790,7 @@ def _dispatch_cases(
     case_arg: str,
     domain_arg: str | None = None,
     flow_arg: str | None = None,
+    on_progress: Callable[[list[CaseResult]], None] | None = None,
 ) -> list[CaseResult]:
     executors = {
         "1": execute_case_1,
@@ -824,9 +827,16 @@ def _dispatch_cases(
             raise ValueError(f"Unknown {label} id(s) {unknown_ids}")
 
     run_all = "all" in requested
-    results = [executors[cid](runner) for cid in sorted(executors) if run_all or cid in requested]
+    results: list[CaseResult] = []
+    for cid in sorted(executors):
+        if run_all or cid in requested:
+            results.append(executors[cid](runner))
+            if on_progress is not None:
+                on_progress(list(results))
     if run_all or "ui" in requested or getattr(runner, "verify_ui", False):
         results.append(execute_case_ui(runner))
+        if on_progress is not None:
+            on_progress(list(results))
     return results
 
 
@@ -1009,8 +1019,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         replay_mode=args.cassette,
     )
     runner.verify_ui = args.verify_ui
+    core_case_ids = {f"case_{i}" for i in range(1, 7)}
+
+    def _flush_partial(partial_results: list[CaseResult]) -> None:
+        if not (args.json_report or args.output_summary):
+            return
+        partial_all_passed = _run_succeeded(partial_results, args.allow_skip)
+        partial_full = not args.domain and not args.flow and core_case_ids.issubset({r.case_id for r in partial_results})
+        partial_policy = _load_scenario_ratchet_policy() if partial_full else None
+        partial_ratchet = evaluate_scenario_ratchet(partial_results, partial_policy)
+        _save_reports(args, _build_report_data(args, partial_results, partial_all_passed, ratchet=partial_ratchet))
+
     try:
-        results = _dispatch_cases(runner, case_arg, domain_arg=args.domain, flow_arg=args.flow)
+        results = _dispatch_cases(
+            runner,
+            case_arg,
+            domain_arg=args.domain,
+            flow_arg=args.flow,
+            on_progress=_flush_partial if (args.json_report or args.output_summary) else None,
+        )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -1018,7 +1045,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: No valid benchmark cases selected.", file=sys.stderr)
         return 2
     all_passed = _run_succeeded(results, args.allow_skip)
-    core_case_ids = {f"case_{i}" for i in range(1, 7)}
     is_full_suite = (
         not args.domain
         and not args.flow

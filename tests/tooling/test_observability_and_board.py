@@ -1166,7 +1166,9 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
     )
 
 
-def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratchet() -> None:
+def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratchet() -> (
+    None
+):
     """Freshness reflects timely completeness even when benchmark capability pass < 100%."""
     healthy_pair = {
         "staging": {"reachable": True, "status": "healthy"},
@@ -1232,7 +1234,10 @@ def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratc
             "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
             "freshness": verdict,
             "runtime_health": healthy_pair,
-            "scheduled_audit": {"completeness": {"completed": 4, "expected": 4}, "runs": []},
+            "scheduled_audit": {
+                "completeness": {"completed": 4, "expected": 4},
+                "runs": [],
+            },
             "ci_post": {"runs": []},
             "user_cases": {"total": 47, "domains": []},
             "benchmark_ratchet": {
@@ -1254,3 +1259,70 @@ def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratc
         }
     )
     assert '<span class="badge badge-bad">12 / 20</span>' in bad_rendered
+
+
+def test_quality_board_preserves_last_completed_and_4_state_measurement() -> None:
+    """Incomplete or aborted runs preserve prior oracle totals as measured_stale instead of zeroing."""
+    audit_missing_latest = {
+        "latest": {
+            "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=1)),
+            "status": "fail",
+            "oracle_summaries": {},
+        },
+        "runs": [
+            {
+                "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=1)),
+                "status": "fail",
+                "oracle_summaries": {},
+            },
+            {
+                "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=25)),
+                "status": "pass",
+                "oracle_summaries": {
+                    "pdf_corpus_oracle_summary": {
+                        "fixtures_passed": 18,
+                        "fixtures_total": 20,
+                        "p50_seconds": 12.0,
+                        "p95_seconds": 80.0,
+                    },
+                    "financial_scenario_benchmark_summary": {
+                        "cases_passed": 6,
+                        "cases_total": 6,
+                    },
+                },
+            },
+        ],
+    }
+    ratchet = qb._extract_benchmark_ratchet(ROOT, audit_missing_latest, now=BOARD_NOW)
+    assert ratchet["pdf_corpus_oracle"]["measurement_state"] == "measured_stale"
+    assert ratchet["pdf_corpus_oracle"]["passed"] == 18
+    assert ratchet["pdf_corpus_oracle"]["total"] == 20
+    assert ratchet["pdf_corpus_oracle"]["last_completed_at_utc"] is not None
+    assert (
+        ratchet["financial_scenario_benchmark"]["measurement_state"] == "measured_stale"
+    )
+    assert ratchet["financial_scenario_benchmark"]["passed"] == 6
+
+    unmeasured = qb._extract_benchmark_ratchet(
+        ROOT, {"latest": {}, "runs": []}, now=BOARD_NOW
+    )
+    assert unmeasured["pdf_corpus_oracle"]["measurement_state"] == "unmeasured"
+    html_text = qb.render_html(
+        {
+            "generated_at_utc": "2026-11-25T12:00:00Z",
+            "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
+            "freshness": {"status": "STALE_WARN", "reasons": []},
+            "runtime_health": {
+                "staging": {"reachable": True, "status": "healthy"},
+                "production": {"reachable": True, "status": "healthy"},
+            },
+            "scheduled_audit": {
+                "completeness": {"completed": 0, "expected": 4},
+                "runs": [],
+            },
+            "ci_post": {"runs": []},
+            "user_cases": {"total": 47, "domains": []},
+            "benchmark_ratchet": unmeasured,
+        }
+    )
+    assert "unmeasured" in html_text
