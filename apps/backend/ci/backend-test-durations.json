@@ -1071,6 +1071,7 @@
   "tests/infra/test_router_contract.py::test_routers_have_no_legacy_patterns": 0.05,
   "tests/infra/test_router_contract.py::test_tests_do_not_use_dual_http_and_domain_error_raises": 0.05,
   "tests/infra/test_schema_drift.py::test_missing_migrations_check": 0.007,
+  "tests/infra/test_schema_drift.py::test_no_orm_model_maps_the_dropped_tables": 0.05,
   "tests/infra/test_schema_guardrails.py::test_enums_have_explicit_names": 0.005,
   "tests/infra/test_schema_guardrails.py::test_migration_filenames_length": 0.004,
   "tests/infra/test_snapshot_anonymizer.py::test_AC_runtime_snapshot_anonymizer_1_every_live_column_is_classified": 0.022,

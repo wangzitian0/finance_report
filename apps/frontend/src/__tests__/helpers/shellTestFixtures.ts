@@ -592,13 +592,14 @@ export async function runApiFnWrappersCheck(
   expect(await callDownload(OPS.EXP as never, { query: {} } as never)).toMatchObject({ blob: csv, filename: "cash-flow.csv" });
 }
 export async function runAiToggleAndErrorFlows(api: ApiMockFn, renderPanel: () => { unmount: () => void }) {
-  for (const [getVal, patchVal, label, body] of [
-    [AI_S1, { ...AI_S1, auto_accept_ai_suggestions: false, auto_accept_ai_suggestions_active: false }, "Auto-accept AI suggestions", { auto_accept_ai_suggestions: false }],
-    [AI_S2, { ...AI_S2, enable_ai_reconciliation: true }, "Enable AI reconciliation", { enable_ai_reconciliation: true }],
+  for (const [getVal, patchVal, label, body, expectAutoAccept] of [
+    [AI_S1, { ...AI_S1, auto_accept_ai_suggestions: false, auto_accept_ai_suggestions_active: false }, "Auto-accept AI suggestions", { auto_accept_ai_suggestions: false }, true],
+    [AI_S2, { ...AI_S2, enable_ai_reconciliation: true }, "Enable AI reconciliation", { enable_ai_reconciliation: true }, false],
   ] as const) {
     mockAiSettingsRoutes(api, getVal, patchVal);
     const v = renderPanel();
     await screen.findByText("AI Settings");
+    await waitFor(() => (expectAutoAccept ? expect(screen.getByLabelText("Auto-accept AI suggestions")).toBeChecked() : expect(screen.getByLabelText("Auto-accept AI suggestions")).not.toBeChecked()));
     clkLbl(label); clkBtn(/Save changes/i);
     await waitOp(api, OPS.AI_PATCH, { body });
     v.unmount();
