@@ -265,7 +265,8 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
   // Write the filters to the URL and keep the other parameters, for example `tab` and `from`.
   const updateUrlParams = useCallback(() => {
     if (embedded) return;
-    const params = new URLSearchParams(searchParams?.toString());
+    const currentQs = searchParams?.toString() ?? "";
+    const params = new URLSearchParams(currentQs);
     const filters: [string, string][] = [
       ["check_type", checkTypeFilter],
       ["status", statusFilter],
@@ -277,6 +278,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       else params.delete(name);
     }
     const qs = params.toString();
+    if (qs === currentQs) return;
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }, [embedded, checkTypeFilter, statusFilter, severityFilter, minScore, router, pathname, searchParams]);
 

@@ -57,9 +57,13 @@ def is_strict_or_ci() -> bool:
 
 
 def pytest_sessionstart(session) -> None:
+    if getattr(session.config, "workerinput", None) is not None:
+        return
     if is_strict_or_ci() and TestConfig.TEST_ENV != "local":
         verify_session_target(
-            session, app_url=TestConfig.APP_URL, expected_sha=TestConfig.EXPECTED_VERSION
+            session,
+            app_url=TestConfig.APP_URL,
+            expected_sha=TestConfig.EXPECTED_VERSION,
         )
 
 

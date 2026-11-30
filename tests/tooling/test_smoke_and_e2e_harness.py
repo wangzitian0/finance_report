@@ -341,9 +341,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
     monkeypatch.setattr(
         rtd.os,
         "kill",
-        lambda pid, _sig: None
-        if pid == 111
-        else (_ for _ in ()).throw(ProcessLookupError()),
+        lambda pid, _sig: (
+            None if pid == 111 else (_ for _ in ()).throw(ProcessLookupError())
+        ),
     )
     dropped: list[str] = []
     monkeypatch.setattr(
@@ -664,6 +664,65 @@ def test_version_check_pin_matches_tag_or_short_sha(
     assert expected_version_from_env() is None
     monkeypatch.setenv("APP_VERSION_REF", "v0.2.94")
     assert expected_version_from_env() == "v0.2.94"
+
+
+def test_pytest_sessionstart_skips_verify_on_xdist_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.e2e import conftest as e2e_conftest
+
+    calls: list[str] = []
+    monkeypatch.setattr(e2e_conftest, "is_strict_or_ci", lambda: True)
+    monkeypatch.setattr(e2e_conftest.TestConfig, "TEST_ENV", "staging")
+    monkeypatch.setattr(
+        e2e_conftest,
+        "verify_session_target",
+        lambda *_a, **_kw: calls.append("called"),
+    )
+    e2e_conftest.pytest_sessionstart(
+        SimpleNamespace(config=SimpleNamespace(workerinput={"workerid": "gw0"}))
+    )
+    assert calls == []
+
+
+def test_verify_session_target_retries_transient_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+
+    attempts = 0
+    sleeps: list[float] = []
+
+    class _Resp(BytesIO):
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(*_a: object, **_kw: object) -> _Resp:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise TimeoutError("The read operation timed out")
+        return _Resp(b'{"git_sha": "v0.3.14"}')
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _n: None)
+        )
+    )
+    jh.verify_session_target(
+        session,
+        app_url="https://report-staging.example",
+        expected_sha="v0.3.14",
+        sleep_fn=sleeps.append,
+    )
+    assert attempts == 3
+    assert sleeps == [1.0, 2.0]
 
 
 def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
