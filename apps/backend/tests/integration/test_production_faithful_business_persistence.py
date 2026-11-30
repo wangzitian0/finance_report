@@ -60,17 +60,23 @@ async def test_alembic_business_persistence_keeps_user_fk_contract() -> None:
         assert res.returncode == 0, res.stdout + res.stderr
         engine = create_async_engine(db_url, poolclass=NullPool)
         async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as db:
-            fks = (
-                (
-                    await db.execute(
-                        text(
-                            "SELECT kcu.constraint_name FROM information_schema.referential_constraints rc JOIN information_schema.key_column_usage kcu USING (constraint_catalog, constraint_schema, constraint_name) JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_catalog=rc.unique_constraint_catalog AND ccu.constraint_schema=rc.unique_constraint_schema AND ccu.constraint_name=rc.unique_constraint_name WHERE kcu.table_schema='public' AND kcu.table_name='accounts' AND kcu.column_name='user_id' AND ccu.table_schema='public' AND ccu.table_name='users' AND ccu.column_name='id'"
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+            fk_query = text(
+                "SELECT kcu.constraint_name "
+                "FROM information_schema.referential_constraints rc "
+                "JOIN information_schema.key_column_usage kcu "
+                "USING (constraint_catalog, constraint_schema, constraint_name) "
+                "JOIN information_schema.constraint_column_usage ccu "
+                "ON ccu.constraint_catalog = rc.unique_constraint_catalog "
+                "AND ccu.constraint_schema = rc.unique_constraint_schema "
+                "AND ccu.constraint_name = rc.unique_constraint_name "
+                "WHERE kcu.table_schema = 'public' "
+                "AND kcu.table_name = 'accounts' "
+                "AND kcu.column_name = 'user_id' "
+                "AND ccu.table_schema = 'public' "
+                "AND ccu.table_name = 'users' "
+                "AND ccu.column_name = 'id'"
             )
+            fks = (await db.execute(fk_query)).scalars().all()
             assert fks
             detached_user_id = uuid4()
             db.add(

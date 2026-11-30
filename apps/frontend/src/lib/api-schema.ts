@@ -11,7 +11,7 @@
  * Migrate high-traffic modules to these aliases incrementally; do not edit
  * `api-types.ts` by hand (run `npm run gen:api-types`).
  */
-import type { components, paths } from "./api-types";
+import type { components } from "./api-types";
 
 /** All generated request/response models, keyed by their backend schema name. */
 export type Schemas = components["schemas"];

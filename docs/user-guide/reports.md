@@ -1,6 +1,6 @@
 # Reports & Dashboards
 
-Finance Report generates deterministic point-in-time and period financial statements ([EPIC-005](../project/EPIC-005.reporting-visualization.md)).
+Finance Report generates deterministic point-in-time and period financial statements ([reporting package spec](../../common/reporting/readme.md)).
 
 ## Personal Report Package
 

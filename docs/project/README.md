@@ -1,40 +1,24 @@
-# Project EPIC Index
+# Project Overview
 
-Package specifications live in `common/<pkg>/readme.md`, and end-to-end business journeys (`UC-01..UC-47`) live in `common/meta/flows/user_cases_ssot.json`. `docs/project/EPIC-*.md` is a shrink-only historical goal/design index. Live status lives in GitHub issues and CI outputs.
+Package specifications live in [common/readme.md](../../common/readme.md) (`common/<pkg>/readme.md`), and end-to-end business journeys (`UC-01..UC-47`) live in [user-cases.md](../reference/user-cases.md) (`common/meta/flows/user_cases_ssot.json`). Live delivery status lives in GitHub issues and CI outputs.
 
 ## Current Milestone: Usable
 
 Tracked by [milestone "Usable: a year of real data on prod"](https://github.com/wangzitian0/finance_report/milestone/1) (G1 prod safety, G2 year ingest, G3 trustworthy numbers, G4 everyday IA).
 
-## EPIC Documents
+## Domain Package Index
 
-| EPIC | Scope |
+| Domain | Package Spec |
 |---|---|
-| [EPIC-001](./EPIC-001.phase0-setup.md) | Infrastructure & authentication |
-| [EPIC-002](./EPIC-002.double-entry-core.md) | Double-entry bookkeeping |
-| [EPIC-003](./EPIC-003.statement-parsing.md) | Statement parsing |
-| [EPIC-004](./EPIC-004.reconciliation-engine.md) | Reconciliation engine |
-| [EPIC-005](./EPIC-005.reporting-visualization.md) | Reports & visualization |
-| [EPIC-006](./EPIC-006.ai-advisor.md) | AI advisor |
-| [EPIC-007](./EPIC-007.deployment.md) | Deployment |
-| [EPIC-008](./EPIC-008.testing-strategy.md) | Testing strategy & E2E gates |
-| [EPIC-010](./EPIC-010.observability-logging.md) | Observability logging |
-| [EPIC-011](./EPIC-011.asset-lifecycle.md) | Asset lifecycle |
-| [EPIC-012](./EPIC-012.foundation-libs.md) | Foundation libraries |
-| [EPIC-013](./EPIC-013.statement-parsing-v2.md) | Statement parsing v2 |
-| [EPIC-014](./EPIC-014.ttd-transformation.md) | TTD transformation |
-| [EPIC-015](./EPIC-015.processing-account.md) | Processing account |
-| [EPIC-016](./EPIC-016.two-stage-review-ui.md) | Two-stage review UI |
-| [EPIC-017](./EPIC-017.portfolio-management.md) | Portfolio management |
-| [EPIC-018](./EPIC-018.ai-driven-pipeline.md) | AI-driven pipeline |
-| [EPIC-019](./EPIC-019.event-driven-upload-to-report-ux.md) | Upload-to-report UX |
-| [EPIC-020](./EPIC-020.framework-aware-personal-reporting.md) | Framework reporting |
-| [EPIC-021](./EPIC-021.application-ai-advisor.md) | Application-layer AI advisor (`EPIC-021.application-ai-advisor.md`) |
-| [EPIC-022](./EPIC-022.everyday-user-ia.md) | Everyday-user IA |
-| [EPIC-023](./EPIC-023.llm-provider-abstraction.md) | LLM provider abstraction |
-| [EPIC-024](./EPIC-024.frontend-observability.md) | Frontend observability |
-| [EPIC-025](./EPIC-025.dry-ssot-simplification.md) | DRY/SSOT simplification |
-| [EPIC-026](./EPIC-026.ac-authority-tiers.md) | AC authority tiers |
+| Double-entry bookkeeping | [`common/ledger/readme.md`](../../common/ledger/readme.md) |
+| Statement parsing & extraction | [`common/extraction/readme.md`](../../common/extraction/readme.md) |
+| Reconciliation engine | [`common/reconciliation/readme.md`](../../common/reconciliation/readme.md) |
+| Reports & framework policy | [`common/reporting/readme.md`](../../common/reporting/readme.md) |
+| Portfolio & asset lifecycle | [`common/portfolio/readme.md`](../../common/portfolio/readme.md) · [`common/pricing/readme.md`](../../common/pricing/readme.md) |
+| AI advisor & LLM runtime | [`common/advisor/readme.md`](../../common/advisor/readme.md) · [`common/llm/readme.md`](../../common/llm/readme.md) |
+| Workflow events | [`common/workflow/workflow-events.md`](../../common/workflow/workflow-events.md) |
+| Platform, identity & observability | [`common/platform/readme.md`](../../common/platform/readme.md) · [`common/identity/readme.md`](../../common/identity/readme.md) · [`common/observability/observability.md`](../../common/observability/observability.md) |
+| Testing & meta contracts | [`common/testing/ci-cd.md`](../../common/testing/ci-cd.md) · [`common/meta/readme.md`](../../common/meta/readme.md) |
 
 ## Reports & Governance
 

@@ -15,9 +15,9 @@ if str(ROOT) not in sys.path:
 from tests.e2e._journey_helpers import (  # noqa: E402
     AuthState,
     capture_page_failure_diagnostics,
-    delete_e2e_user,
     open_authenticated_page,
     register_e2e_user,
+    release_ephemeral_e2e_user,
     scrub_report_longrepr,
     verify_session_target,
 )
@@ -158,7 +158,7 @@ def event_loop():
 async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
     state = await register_e2e_user(TestConfig.APP_URL, "e2e-session")
     yield state
-    await delete_e2e_user(TestConfig.APP_URL, state)
+    release_ephemeral_e2e_user(state)
 
 
 @pytest.fixture(scope="session")
@@ -245,7 +245,7 @@ async def _teardown_page(
         await capture_page_failure_diagnostics(request.node, page)
     await page.close()
     if state is not None:
-        await delete_e2e_user(TestConfig.APP_URL, state)
+        release_ephemeral_e2e_user(state)
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Schemas } from "@/lib/api-schema";
 import type {
-  AccountListResponse,
   BalanceSheetResponse,
   BankStatement,
 } from "@/lib/types";
@@ -33,8 +33,8 @@ export function balanceSheetVector(): BalanceSheetResponse {
     "balance_sheet",
   ) as BalanceSheetResponse;
 }
-export function accountsListVector(): AccountListResponse {
-  return loadEndpointResponse("ledger", "accounts_list") as AccountListResponse;
+export function accountsListVector(): Schemas["ListResponse_AccountResponse_"] {
+  return loadEndpointResponse("ledger", "accounts_list") as Schemas["ListResponse_AccountResponse_"];
 }
 export function statementUploadAcceptedVector(): BankStatement {
   return loadEndpointResponse(

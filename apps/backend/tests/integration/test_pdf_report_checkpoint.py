@@ -34,12 +34,24 @@ from tests.factories import UserFactory
 
 
 def generated_bank_pdf() -> bytes:
+    statement_text = "\n".join(
+        [
+            "GENERATED CHECKPOINT BANK",
+            "Account: ****1234",
+            "Currency: SGD",
+            "Statement period: 2026-01-01 to 2026-01-31",
+            "Opening balance: SGD 1000.00",
+            "",
+            "Date              Description           Credit    Debit    Balance",
+            "2026-01-05    Salary                     500.00                1500.00",
+            "2026-01-10    Grocery purchase                      100.00    1400.00",
+            "",
+            "Closing balance: SGD 1400.00",
+            "GENERATED TEST DATA",
+        ]
+    )
     with fitz.open() as doc:
-        doc.new_page().insert_text(
-            (50, 60),
-            "GENERATED CHECKPOINT BANK\nAccount: ****1234\nCurrency: SGD\nStatement period: 2026-01-01 to 2026-01-31\nOpening balance: SGD 1000.00\n\nDate              Description           Credit    Debit    Balance\n2026-01-05    Salary                     500.00                1500.00\n2026-01-10    Grocery purchase                      100.00    1400.00\n\nClosing balance: SGD 1400.00\nGENERATED TEST DATA",
-            fontsize=11,
-        )
+        doc.new_page().insert_text((50, 60), statement_text, fontsize=11)
         return doc.tobytes()
 
 

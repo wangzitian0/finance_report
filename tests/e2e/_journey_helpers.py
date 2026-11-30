@@ -224,16 +224,18 @@ async def register_e2e_user(
     return state
 
 
+def release_ephemeral_e2e_user(state: AuthState) -> None:
+    """Retire ephemeral E2E auth state locally without calling a nonexistent user-delete API.
+
+    Disposable ``e2e-*`` accounts are reclaimed by ``apps/backend/scripts/purge_test_accounts.py`` (#3217).
+    """
+    state.access_token = None
+
+
 async def delete_e2e_user(base_url: str, state: AuthState) -> None:
-    if state.user_id and state.access_token:
-        try:
-            async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
-                await client.delete(
-                    api_url(f"/users/{state.user_id}", base_url),
-                    headers={"Authorization": f"Bearer {state.access_token}"},
-                )
-        except Exception as exc:
-            logger.debug(f"User cleanup error (non-critical): {exc}")
+    """Clear ephemeral E2E auth state locally (compatibility wrapper for probes, #3217)."""
+    del base_url
+    release_ephemeral_e2e_user(state)
 
 
 async def open_authenticated_page(

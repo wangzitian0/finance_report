@@ -41,7 +41,10 @@ def _statement_poll_failure_message(
     statement_id: str, last_payload: dict | None
 ) -> str:
     if not last_payload:
-        return f"statement {statement_id} did not reach parsed within {PARSING_TIMEOUT_MS}ms; no poll payload was returned"
+        return (
+            f"statement {statement_id} did not reach parsed within "
+            f"{PARSING_TIMEOUT_MS}ms; no poll payload was returned"
+        )
     status, progress, txns = (
         last_payload.get("status"),
         last_payload.get("parsing_progress"),
@@ -60,7 +63,13 @@ def _statement_poll_failure_message(
         if status in {"uploaded", "parsing"}
         else f"unexpected statement status {status!r}"
     )
-    return f"statement {statement_id} did not reach parsed within {PARSING_TIMEOUT_MS}ms; {reason}; status={status!r}; parsing_progress={progress!r}; transactions={tx_count!r}; balance_validated={last_payload.get('balance_validated')!r}; validation_error={last_payload.get('validation_error')!r}"
+    return (
+        f"statement {statement_id} did not reach parsed within {PARSING_TIMEOUT_MS}ms; "
+        f"{reason}; status={status!r}; parsing_progress={progress!r}; "
+        f"transactions={tx_count!r}; "
+        f"balance_validated={last_payload.get('balance_validated')!r}; "
+        f"validation_error={last_payload.get('validation_error')!r}"
+    )
 
 
 def _portfolio_valuation_failure_message(
@@ -79,7 +88,19 @@ def _portfolio_valuation_failure_message(
         for ln in asset_lines
         if ln in val_lines or money_amount(ln.get("amount", "0")) < Decimal("0.00")
     ]
-    return f"portfolio market valuation coverage failed; imported_positions={imported_positions}; holdings_count={len(holdings)}; holdings_total_market_value={total_market_value}; market_valuation_adjustment_total={line_total(val_lines)}; non_portfolio_asset_total={line_total([ln for ln in asset_lines if ln not in val_lines])}; total_assets={balance_sheet.get('total_assets')}; net_worth_adjustment_gain_loss={balance_sheet.get('net_worth_adjustment_gain_loss')}; relevant_asset_lines={relevant}"
+    non_portfolio_total = line_total([ln for ln in asset_lines if ln not in val_lines])
+    return (
+        "portfolio market valuation coverage failed; "
+        f"imported_positions={imported_positions}; "
+        f"holdings_count={len(holdings)}; "
+        f"holdings_total_market_value={total_market_value}; "
+        f"market_valuation_adjustment_total={line_total(val_lines)}; "
+        f"non_portfolio_asset_total={non_portfolio_total}; "
+        f"total_assets={balance_sheet.get('total_assets')}; "
+        "net_worth_adjustment_gain_loss="
+        f"{balance_sheet.get('net_worth_adjustment_gain_loss')}; "
+        f"relevant_asset_lines={relevant}"
+    )
 
 
 def _assert_portfolio_market_valuation_covered(
@@ -211,7 +232,9 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
             for h in holdings
         )
         # A statement import records no purchase: cost and profit are empty, not the market value (#2920).
-        assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {(None, None)}
+        assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {
+            (None, None)
+        }
         _assert_portfolio_market_valuation_covered(
             holdings=holdings,
             imported_positions=imported_positions,

@@ -11,10 +11,10 @@ New to Finance Report? Follow these steps: <div class="grid cards" markdown> -  
     [:octicons-arrow-right-24: Learn more](user-guide/accounts.md) -   :material-book-open-variant:{ .lg .middle } __Journal Entries__ Record transactions with double-entry bookkeeping [:octicons-arrow-right-24: View guide](user-guide/journal-entries.md) -   :material-sync:{ .lg .middle } __Bank Reconciliation__ Match bank statements with your records automatically
     [:octicons-arrow-right-24: Reconcile](user-guide/reconciliation.md) </div>
 ## 🌟 Key Features
-Feature status and proof live in the root [README](https://github.com/wangzitian0/finance_report/blob/main/README.md) and EPIC documents. This page only provides navigation: | Feature | Entry point |
+Feature status and proof live in the root [README](https://github.com/wangzitian0/finance_report/blob/main/README.md) and bounded-context package specs. This page only provides navigation: | Feature | Entry point |
 |---------|-------------|
-| **Double-Entry Bookkeeping** | [EPIC-002](project/EPIC-002.double-entry-core.md) | | **Statement Import** | [EPIC-003](project/EPIC-003.statement-parsing.md) and [EPIC-013](project/EPIC-013.statement-parsing-v2.md) | | **Reconciliation** | [EPIC-004](project/EPIC-004.reconciliation-engine.md) | | **Reports & Visualization** | [EPIC-005](project/EPIC-005.reporting-visualization.md) |
-| **AI Advisor** | [EPIC-006](project/EPIC-006.ai-advisor.md) | | **Portfolio Management** | [EPIC-017](project/EPIC-017.portfolio-management.md) |
+| **Double-Entry Bookkeeping** | [Ledger Spec](../common/ledger/readme.md) | | **Statement Import** | [Extraction Spec](../common/extraction/readme.md) | | **Reconciliation** | [Reconciliation Spec](../common/reconciliation/readme.md) | | **Reports & Visualization** | [Reporting Spec](../common/reporting/readme.md) |
+| **AI Advisor** | [Advisor Spec](../common/advisor/readme.md) | | **Portfolio Management** | [Portfolio Spec](../common/portfolio/readme.md) |
 ## 📚 Documentation Structure
 This documentation site is organized as follows:
 ### User Guide
@@ -27,8 +27,7 @@ Rationale docs with links to code owners, generated references, and proof tests:
 - [Statement Extraction](../common/extraction/readme.md) — AI parsing pipeline - [Reporting](../common/reporting/readme.md) — Report generation logic - [AI Advisor](../common/llm/readme.md) — AI advisor implementation - [Database Schema](../common/meta/schema.md) — Data-layer rules and migration guardrails - [Development Guide](../common/meta/development.md) — Development environment setup
 ### Development & Project Management
 Project tracking and development guides:
-- [Project Overview](project/README.md) — Historical EPIC index
-- EPICs: [Setup](project/EPIC-001.phase0-setup.md) | [Double-Entry](project/EPIC-002.double-entry-core.md) | [Statement Parsing](project/EPIC-003.statement-parsing.md) | [Reconciliation](project/EPIC-004.reconciliation-engine.md) | [Reporting](project/EPIC-005.reporting-visualization.md) | [AI Advisor](project/EPIC-006.ai-advisor.md) | [Deployment](project/EPIC-007.deployment.md)
+- [Project Overview](project/README.md) — Domain package index and governance links
 ## 🏗️ System Architecture
 ```mermaid graph TB  subgraph Frontend["Frontend (Next.js 14)"]  UI[React UI]  TQ[TanStack Query]  end  subgraph Backend["Backend (FastAPI)"]  API[REST API]  SVC[Services Layer]  DB[(PostgreSQL)]  end  subgraph AI["AI Services"]  Provider[Configured AI Provider]  end  UI --> TQ --> API  API --> SVC --> DB  SVC --> Provider ``` For detailed architecture documentation, see bounded-context documentation in [common/](../common/readme.md) and [common/meta/readme.md](../common/meta/readme.md).
 ## 🔗 Quick Links
