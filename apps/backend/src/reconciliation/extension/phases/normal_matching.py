@@ -32,7 +32,7 @@ async def run_normal_matching_phase(
 ) -> list[ReconciliationMatch]:
     """Run standard single and multi-entry candidate matching."""
     created_matches: list[ReconciliationMatch] = []
-    consumed_entry_ids: set[str] = set()
+    consumed_entry_ids = context.consumed_entry_ids
     for txn in transactions:
         if txn.id in matched_txn_ids:
             continue

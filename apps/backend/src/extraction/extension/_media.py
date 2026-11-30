@@ -202,7 +202,7 @@ class _MediaMixin:
     def _open_pdf_document(fitz: Any, file_content: bytes) -> Any:
         try:
             return fitz.open(stream=file_content, filetype="pdf")
-        except Exception as e:
+        except (fitz.FileDataError, RuntimeError, ValueError, OSError, TypeError) as e:
             raise ExtractionError("PDF vision fallback could not open PDF content") from e
 
     def _render_pdf_page_image_payload(
@@ -414,7 +414,7 @@ class _MediaMixin:
                 return False
 
             return True
-        except Exception as exc:
+        except (ValueError, TypeError, AttributeError) as exc:
             url_preview = url[:100] if isinstance(url, str) else repr(url)[:100]
             logger.debug(
                 "URL validation failed",

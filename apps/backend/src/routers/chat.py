@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
 from infra2_sdk.service import sse_stream_response
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.advisor import (
     AIAdvisorService,
@@ -22,8 +23,9 @@ from src.advisor import (
 from src.config_app import get_effective_base_currency
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
-from src.observability import get_logger
+from src.observability import get_logger, record_core_loop_degraded
 from src.platform import (
+    DomainError,
     ResourceNotFoundError,
     ServiceUnavailableError,
     get_owned_or_raise,
@@ -281,13 +283,20 @@ async def suggestions(
                 timeout=SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
+            record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
             logger.warning(
                 "Timed out loading structured chat suggestions",
                 timeout_seconds=SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS,
                 error=str(exc),
             )
-        except Exception as exc:
-            logger.warning("Failed to load structured chat suggestions", error=str(exc))
+        except (DomainError, SQLAlchemyError) as exc:
+            record_core_loop_degraded(stage="chat_suggestions", reason=type(exc).__name__)
+            logger.warning(
+                "Failed to load structured chat suggestions",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            raise ServiceUnavailableError("Structured chat suggestions are temporarily unavailable.") from exc
     return ChatSuggestionsResponse(
         suggestions=_SUGGESTIONS["zh" if resolved == "zh" else "en"], structured_suggestions=structured
     )

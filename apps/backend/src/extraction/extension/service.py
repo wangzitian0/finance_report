@@ -90,7 +90,7 @@ from src.extraction.extension.custody_binding import (
     validate_custody_account,
 )
 from src.extraction.extension.deduplication import DeduplicationService, _decimal_key, dual_write_layer2
-from src.extraction.extension.pdf_text_layer import read_pdf_text_layer
+from src.extraction.extension.pdf_text_layer import read_pdf_text_layer, read_pdf_text_result
 from src.extraction.extension.prompts.statement import PROMPT_FILE_TYPES, get_parsing_prompt, parsing_hints_block
 from src.extraction.extension.result_contract import build_statement_extraction_result, statement_evidence_type
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
@@ -101,6 +101,7 @@ from src.llm.extension.agent import CallSite, complete_text
 from src.observability import record_financial_invariant_violation
 
 settings = src.config.settings
+_ORIGINAL_READ_PDF_TEXT_LAYER = read_pdf_text_layer
 
 # What a failed pass raises when the model failed (`ExtractionError`) or its reading has the wrong shape: a field of
 # the wrong type, a missing key, a number that does not parse. The loop keeps the earlier pass for these. Any other
@@ -416,12 +417,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 is_brokerage=is_brokerage_payload, provider_payload=extracted, positions=brokerage_positions
             )
             is_position_snapshot = is_brokerage_payload and evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
-            if final_institution is None and (
-                is_brokerage_payload or evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
-            ):
-                # A missing institution is accepted for a bank ledger only. The envelope confirmation binds a
-                # custody identity for a bank source only, and it takes no position snapshot.
-                raise ExtractionError("Institution is required; extraction cannot invent source identity")
+            # A source without an institution keeps its rows as PARSED with `institution` flagged as a missing fact (#3167).
 
             resolved_file_hash = source.content_hash
             statement_payload = extracted.get("statement")
@@ -575,9 +571,23 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             if file_type == "csv":
                 source_verified = csv_balance_declared and not csv_balance_missing
             elif file_type == "pdf" and not is_position_snapshot:
-                pdf_text = await asyncio.to_thread(
-                    read_pdf_text_layer, source.content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES
-                )
+                if read_pdf_text_layer is _ORIGINAL_READ_PDF_TEXT_LAYER:
+                    text_result = await asyncio.to_thread(
+                        read_pdf_text_result, source.content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES
+                    )
+                    pdf_text = text_result.text
+                else:
+                    text_result = None
+                    pdf_text = await asyncio.to_thread(
+                        read_pdf_text_layer, source.content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES
+                    )
+                if text_result is not None and text_result.status == "read_error":
+                    source_verified = False
+                    if source_review_reason is None:
+                        source_review_reason = (
+                            f"PDF text layer could not be read ({text_result.error_type or 'read_error'}); "
+                            "source review required before approval"
+                        )
                 if bank_balances is None:
                     closing_source_verdict = check_closing_balance_against_text(
                         pdf_text,

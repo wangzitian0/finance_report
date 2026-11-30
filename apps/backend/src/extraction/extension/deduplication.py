@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, text_digest
@@ -289,7 +290,7 @@ async def dual_write_layer2(
                 statement=canonical_statement,
                 uploaded_document=uploaded_doc,
             )
-        except Exception as evidence_exc:
+        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
             logger.warning(
                 "Evidence-graph source artifact refresh failed (ingestion continues)",
                 error=str(evidence_exc),
@@ -429,7 +430,7 @@ async def _upsert_layer2_transactions(
                 atomic_transactions=upserted_txns,
                 document_type=doc_type,
             )
-        except Exception as evidence_exc:
+        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
             logger.warning(
                 "Evidence-graph dual-write lineage failed (ingestion continues)",
                 error=str(evidence_exc),

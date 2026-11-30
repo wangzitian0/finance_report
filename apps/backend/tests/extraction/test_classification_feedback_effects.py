@@ -80,7 +80,7 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
 @pytest.mark.parametrize(
     ("action", "corrected_value", "effect", "expected_status"),
     [
-        ("accept", None, "accepted", ClassificationStatus.DRAFT),
+        ("accept", None, "accepted", ClassificationStatus.APPLIED),
         ("reject", None, "rejected", ClassificationStatus.SUPERSEDED),
         ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.DRAFT),
     ],
@@ -117,24 +117,25 @@ async def test_feedback_edge_cases_foreign_applied_repeat_and_pending_list(
     r_second = await _post(client, rejected.id, "accept")
     await db.refresh(applied)
     await db.refresh(rejected)
+    orphan_feedback = (
+        (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id.in_([applied.id])))).scalars().all()
+    )
     assert (
         foreign.status,
         foreign.tags["category"],
         r_app.status_code,
-        r_app.json()["effect"],
         applied.status,
         r_second.status_code,
-        r_second.json()["effect"],
         rejected.status,
+        orphan_feedback,
     ) == (
         ClassificationStatus.DRAFT,
         "DINING",
-        201,
-        "recorded",
+        409,
         ClassificationStatus.APPLIED,
-        201,
-        "recorded",
+        409,
         ClassificationStatus.SUPERSEDED,
+        [],
     )
 
     await _post(client, corrected.id, "edit_accept", {"value": "groceries"})
@@ -142,7 +143,7 @@ async def test_feedback_edge_cases_foreign_applied_repeat_and_pending_list(
     listed = {
         item["suggestion_id"] for item in (await client.get("/statements/classification-suggestions")).json()["items"]
     }
-    assert str(accepted.id) in listed and str(corrected.id) not in listed
+    assert str(accepted.id) not in listed and str(corrected.id) not in listed
 
 
 @pytest.mark.parametrize(
@@ -322,5 +323,5 @@ async def test_AC_extraction_classification_hardening_3056_accept_persists_accep
     assert resp.status_code == 201
     assert resp.json()["effect"] == "accepted"
     await db.refresh(draft)
-    assert draft.status is ClassificationStatus.DRAFT
+    assert draft.status is ClassificationStatus.APPLIED
     assert draft.tags["accepted_by_user"] is True

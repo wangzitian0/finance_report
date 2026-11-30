@@ -284,8 +284,8 @@ class Bootloader:
                         logger.error(message, environment=environment)
                         return False
             return True
-        except Exception as exc:
-            logger.error("Configuration load failed", error=str(exc))
+        except (ValueError, TypeError, AttributeError, RuntimeError, OSError) as exc:
+            logger.error("Configuration load failed", error=str(exc), error_type=type(exc).__name__)
             return False
 
     @staticmethod

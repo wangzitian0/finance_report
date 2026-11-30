@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import case, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.database import async_session_maker
@@ -83,7 +84,7 @@ async def parsing_heartbeat(
                 async with session_factory() as session:
                     alive = await heartbeat_run(session, run_id)
                     await session.commit()
-            except Exception:
+            except (SQLAlchemyError, OSError, TimeoutError):
                 logger.warning("statement.parsing.heartbeat_failed", run_id=str(run_id), exc_info=True)
                 continue
             if not alive and worker is not None:

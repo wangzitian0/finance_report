@@ -99,7 +99,7 @@ class OutboxRelay:
                     await repo.mark_published(row, published_at=datetime.now(UTC))
                 published += 1
                 mutated = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - per-event handler isolation boundary moves failing events to dead-letter
                 error_text = f"{type(exc).__name__}: {exc}"
                 moved = await repo.record_failure(
                     row,

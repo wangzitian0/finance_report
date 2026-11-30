@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryAuthorityState, JournalLine
@@ -420,6 +421,11 @@ async def _load_classification_breakdown(
             }
             for row in (await db.execute(cls_stmt)).all()
         ]
-    except Exception as e:
-        logger.warning("Failed to build classification breakdown, skipping", error=str(e), error_type=type(e).__name__)
-        return []
+    except (SQLAlchemyError, ImportError, AttributeError, ValueError, TypeError) as e:
+        logger.error(
+            "Failed to build classification breakdown",
+            error_id=ErrorIds.REPORT_GENERATION_FAILED,
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        raise ReportError(f"Failed to load classification breakdown: {type(e).__name__}") from e

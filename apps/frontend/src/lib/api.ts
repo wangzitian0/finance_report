@@ -74,6 +74,27 @@ export type ApiErrorEnvelope =
   | components["schemas"]["ErrorResponse"]
   | components["schemas"]["HTTPValidationError"];
 
+function formatValidationDetail(detail: unknown[]): string | null {
+  const parts = detail
+    .map((item) => {
+      if (typeof item === "string") return item.trim();
+      if (!item || typeof item !== "object") return "";
+      const record = item as { loc?: unknown; msg?: unknown };
+      const msg = typeof record.msg === "string" ? record.msg.trim() : "";
+      if (!msg) return "";
+      const rawLoc = Array.isArray(record.loc) ? record.loc.map(String) : [];
+      const locParts =
+        rawLoc.length > 1 &&
+        ["body", "query", "path", "header", "cookie"].includes(rawLoc[0])
+          ? rawLoc.slice(1)
+          : rawLoc;
+      const field = locParts.filter(Boolean).join(".");
+      return field ? `${field}: ${msg}` : msg;
+    })
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join("; ") : null;
+}
+
 /** Parse a backend error body into `{ message, errorId, requestId }`. */
 function parseApiError(
   errorText: string,
@@ -98,11 +119,15 @@ function parseApiError(
           error_id?: string;
           request_id?: string;
         };
-        // FastAPI validation errors (422) return `detail` as an array of objects,
-        // not a string. Only use it as the message when it's actually a string;
-        // otherwise keep the raw text so users never see `[object Object]`.
-        message =
-          typeof parsedBody.detail === "string" ? parsedBody.detail : errorText;
+        if (typeof parsedBody.detail === "string") {
+          message = parsedBody.detail;
+        } else if (Array.isArray(parsedBody.detail)) {
+          message =
+            formatValidationDetail(parsedBody.detail) ??
+            `Request failed with ${status}`;
+        } else {
+          message = errorText;
+        }
         errorId = parsedBody.error_id ?? null;
         requestId = parsedBody.request_id ?? null;
       } else {

@@ -525,10 +525,14 @@ async def test_execute_matching_errors_repo_links_and_phases(db: AsyncSession, t
     ):
         await execute_matching(db, user_id=uid, currency="SGD")
     await db.rollback()
-    with patch(
-        "src.reconciliation.extension.matching.find_transfer_pairs", side_effect=Exception("Pair search failed")
+    with (
+        patch(
+            "src.reconciliation.extension.matching.find_transfer_pairs", side_effect=RuntimeError("Pair search failed")
+        ),
+        pytest.raises(RuntimeError, match="Pair search failed"),
     ):
-        assert isinstance(await execute_matching(db, user_id=uid, currency="SGD"), list)
+        await execute_matching(db, user_id=uid, currency="SGD")
+    await db.rollback()
 
     uid2 = (await UserFactory.create_async(db)).id
     await _seed_scenario(
@@ -1280,3 +1284,88 @@ async def test_resolve_semantic_scores_keeps_the_cause_of_the_error_that_leaves(
     with pytest.raises(ValueError, match="bug") as raised:
         await matching_mod._resolve_semantic_scores(["p1", "p2"], max_concurrency=2)
     assert isinstance(raised.value.__cause__, KeyError)
+
+
+async def test_many_to_one_pending_match_prevents_normal_phase_double_binding(db: AsyncSession, test_user) -> None:
+    """#2928: a PENDING_REVIEW match in many_to_one marks the entry consumed for normal_matching in the same run."""
+    uid = test_user.id
+    stmt, txns, entries = await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Batch Bulk payment",
+        txn_amount=["50.00", "50.00"],
+        pair_specs=[("103.00", "Different XYZ")],
+    )
+    single_txn = AtomicTransaction(
+        user_id=uid,
+        txn_date=txns[0].txn_date,
+        description="Single payment",
+        amount=Decimal("103.00"),
+        direction=TransactionDirection.OUT,
+        currency="SGD",
+        dedup_hash=f"single-m2o-guard-{uuid4().hex}",
+        source_documents=txns[0].source_documents,
+    )
+    db.add(single_txn)
+    await db.flush()
+    with patch(
+        "src.reconciliation.extension.matching.load_reconciliation_config",
+        return_value=_cfg(enable_ai_reconciliation=False, auto_accept=99, pending_review=50),
+    ):
+        matches = await execute_matching(db, user_id=uid, currency="SGD")
+    entry_id = str(entries[0].id)
+    bound_to_entry = [m for m in matches if entry_id in (m.journal_entry_ids or [])]
+    # Only the 2 transactions in the many-to-one group should claim the entry, NOT the 3rd single transaction.
+    assert len(bound_to_entry) == 2
+    assert {m.atomic_txn_id for m in bound_to_entry} == {txns[0].id, txns[1].id}
+    assert single_txn.id not in {m.atomic_txn_id for m in bound_to_entry}
+
+
+async def test_concurrent_execute_matching_runs_never_double_bind_journal_entry(
+    db: AsyncSession, db_engine, test_user
+) -> None:
+    """#2890: two overlapping execute_matching runs serialize cleanly and never bind one entry to two transactions."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    uid = test_user.id
+    _, txns, entries = await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Coffee Shop",
+        txn_amount=["25.00", "25.00"],
+        pair_specs=[("25.00", "Coffee Shop")],
+    )
+    await db.commit()
+    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def run_one():
+        async with maker() as session:
+            res = await execute_matching(session, user_id=uid, currency="SGD")
+            await session.commit()
+            return res
+
+    with patch(
+        "src.reconciliation.extension.matching.load_reconciliation_config",
+        return_value=_cfg(enable_ai_reconciliation=False),
+    ):
+        await asyncio.gather(run_one(), run_one())
+
+    active = (
+        (
+            await db.execute(
+                select(ReconciliationMatch)
+                .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
+                .where(
+                    AtomicTransaction.user_id == uid,
+                    ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+                    ReconciliationMatch.superseded_by_id.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    entry_id = str(entries[0].id)
+    claimed_by = [m for m in active if entry_id in (m.journal_entry_ids or [])]
+    assert len(claimed_by) == 1
+    assert claimed_by[0].atomic_txn_id in {txns[0].id, txns[1].id}

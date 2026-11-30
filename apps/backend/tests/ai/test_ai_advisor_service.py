@@ -144,6 +144,11 @@ def test_guardrails_normalization_redaction_and_cache() -> None:
         25,
         0,
     )
+    assert (
+        normalize_question("我的支出2024") != normalize_question("我的收入2024")
+        and normalize_question("我的PIN码是多少") != normalize_question("我的PIN是多少")
+        and normalize_question("我的支出2024？") == normalize_question("我的支出2024")
+    )
 
     redacted, redactor, tail = (
         redact_sensitive("Card: 4111 1111 1111 1111"),
@@ -311,6 +316,23 @@ async def test_chat_stream_serves_a_cached_answer(db: AsyncSession, test_user, m
     body = await _drain_stream(cached_chat.stream)
     assert cached_chat.cached is True and "cached response" in body and body.endswith(DISCLAIMER_EN)
 
+    # #3211: Distinct Chinese questions sharing ASCII tokens must not collide on the cache key.
+    llm_calls: list[str] = []
+    service.api_key = "test-key"
+
+    async def chinese_model(messages):
+        user_msg = messages[-1]["content"]
+        llm_calls.append(user_msg)
+        yield f"reply:{user_msg}"
+
+    monkeypatch.setattr(service, "_stream_model", chinese_model)
+    c1 = await service.chat_stream(db, test_user.id, "我的支出2024", base_currency="SGD")
+    b1 = await _drain_stream(c1.stream)
+    c2 = await service.chat_stream(db, test_user.id, "我的收入2024", base_currency="SGD")
+    b2 = await _drain_stream(c2.stream)
+    assert (c1.cached, c2.cached, len(llm_calls)) == (False, False, 2)
+    assert "我的支出2024" in b1 and "我的收入2024" in b2
+
 
 @pytest.mark.parametrize(
     ("raised_exc", "expected_cls", "match"),
@@ -474,21 +496,33 @@ async def test_AC21_2_1_advisor_context_sources_and_degradation(
     )
     assert (
         degraded["report_readiness"]["label"],
+        degraded["report_readiness"]["state"],
+        degraded["report_readiness"]["unavailable"],
+        degraded["report_readiness"]["trusted"],
         degraded["workflow"]["primary_state"],
+        degraded["workflow"]["unavailable"],
+        degraded["market_data"]["unavailable"],
         degraded["market_data"]["stale_count"],
+        degraded["portfolio"]["unavailable"],
         degraded["portfolio"]["limitation"],
         degraded["suggestions"],
     ) == (
         "Unavailable",
-        "empty",
+        "unavailable",
+        True,
+        False,
+        "unavailable",
+        True,
+        True,
         0,
+        True,
         "Portfolio summary is unavailable.",
         [
             {
-                "basis": "No blocking advisor facts were found in the current application state.",
-                "confidence_tier": "deterministic",
-                "source_refs": ["financial_summary"],
-                "limitation": "The advisor remains read-only and should cite source limitations when the user asks for detail.",
+                "basis": "Advisor context is partially unavailable (report_readiness, workflow, market_data, portfolio).",
+                "confidence_tier": "unavailable",
+                "source_refs": ["report_readiness", "workflow", "market_data", "portfolio"],
+                "limitation": "Do not treat unavailable context sections as empty or healthy until source loaders recover.",
                 "next_action_href": "/reports",
             }
         ],

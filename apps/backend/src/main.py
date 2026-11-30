@@ -103,7 +103,7 @@ async def run_outbox_relay(stop_event: asyncio.Event) -> None:
         try:
             async with async_session_maker() as session:
                 await outbox_relay.run_once(session)
-        except Exception:
+        except Exception:  # noqa: BLE001 - top-level background relay loop survives per-tick crashes
             logger.exception("Outbox relay pass failed")
         with suppress(TimeoutError):
             await asyncio.wait_for(stop_event.wait(), timeout=OUTBOX_RELAY_POLL_SECONDS)
@@ -166,7 +166,7 @@ def _init_otel_instrumentation() -> None:
         SQLAlchemyInstrumentor().instrument(engine=engine.sync_engine)
         HTTPXClientInstrumentor().instrument()
         logger.info("OTEL instrumentation initialized", components=["sqlalchemy", "httpx"])
-    except Exception:  # pragma: no cover
+    except (ImportError, AttributeError, RuntimeError, ValueError):  # pragma: no cover
         logger.warning("OTEL instrumentation not available", exc_info=True)
 
 

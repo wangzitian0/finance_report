@@ -21,9 +21,9 @@ def detect_language(message: str) -> str:
 
 
 def normalize_question(message: str) -> str:
-    """Normalize question string for caching."""
+    """Normalize question string for caching while preserving Unicode letters and digits."""
     cleaned = re.sub(r"\s+", " ", message.strip().lower())
-    normalized = re.sub(r"[^a-z0-9\s]", "", cleaned)
+    normalized = re.sub(r"\s+", " ", re.sub(r"[^\w\s]|_", "", cleaned)).strip()
     if normalized:
         return normalized
     return hashlib.sha1(message.encode("utf-8")).hexdigest()

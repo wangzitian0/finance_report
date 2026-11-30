@@ -509,3 +509,73 @@ async def test_batch_accept_reject_idempotency_errors_and_evidence_graph(db, tes
     le_node = nodes["ledger_entry", "journal_entry", g_entry_id]
     assert (nodes["atomic_fact", "atomic_transaction", g_txn_id].id, le_node.id, "posted_as") in edges
     assert {(le_node.id, nodes["ledger_line", "journal_line", lid].id, "contains") for lid in g_line_ids} <= edges
+
+
+async def test_concurrent_autofill_and_reviewed_disposition_no_deadlock(db, db_engine, test_user):
+    """#3055: auto_fill_default_statement_dispositions and submit_reviewed_disposition share lock order and never deadlock."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from src.composition import auto_fill_default_statement_dispositions, compose_reviewed_disposition_dependencies
+    from src.extraction.base.disposition import EconomicIntent
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.reconciliation import ReviewedDispositionCommand, submit_reviewed_disposition
+
+    uid = test_user.id
+    bank = await create_statement_account(db, uid, "Concurrent Bank")
+    counter = Account(user_id=uid, name="Shared Expense", type=AccountType.EXPENSE, currency="SGD", is_active=True)
+    db.add(counter)
+    await db.flush()
+
+    stmt = build_statement(uid, f"hash_lock_order_{uuid4().hex[:8]}", 92)
+    stmt.status = BankStatementStatus.PARSED
+    stmt.stage1_status = Stage1Status.PENDING_REVIEW
+    stmt.account_id = bank.id
+    stmt.opening_balance = Decimal("100.00")
+    stmt.closing_balance = Decimal("80.00")
+    db.add(stmt)
+    await db.flush()
+
+    await add_txn(db, stmt, txn_date=date(2025, 1, 10), description="Row 1", amount=Decimal("10.00"), direction="OUT")
+    t2 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 11), description="Row 2", amount=Decimal("10.00"), direction="OUT"
+    )
+    await db.commit()
+
+    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def run_autofill():
+        async with maker() as s1:
+            stmt_ref = await s1.get(StatementSummary, stmt.id)
+            assert stmt_ref is not None
+            await auto_fill_default_statement_dispositions(s1, stmt_ref, uid)
+            await s1.commit()
+
+    async def run_manual():
+        async with maker() as s2:
+            try:
+                await submit_reviewed_disposition(
+                    s2,
+                    transaction_id=t2.id,
+                    user_id=uid,
+                    command=ReviewedDispositionCommand(
+                        intent=EconomicIntent.EXPENSE,
+                        counter_account_id=counter.id,
+                        category="DINING",
+                        rationale="Manual review",
+                    ),
+                    dependencies=compose_reviewed_disposition_dependencies(s2),
+                    base_currency="SGD",
+                )
+                await s2.commit()
+            except Exception:
+                await s2.rollback()
+                raise
+
+    results = await asyncio.gather(run_autofill(), run_manual(), return_exceptions=True)
+    for res in results:
+        if isinstance(res, Exception):
+            # A serialized conflict (entry already exists) is valid; a DB deadlock is NOT.
+            assert "deadlock" not in str(res).lower()
+            assert isinstance(res, DomainError | ValueError)

@@ -61,6 +61,11 @@ _COUNTER_SPECS: tuple[tuple[str, str, str], ...] = (
         "finance.storage_sweep.failure",
         "Orphaned S3 storage sweep failures.",
     ),
+    (
+        "core_loop_degraded",
+        "finance.core_loop.degraded",
+        "Degraded fallback or read-error events across the core statement-to-advisor loop.",
+    ),
 )
 
 _HISTOGRAM_SPECS: tuple[tuple[str, str, str], ...] = (
@@ -103,7 +108,8 @@ def flush_otel_metrics(timeout_millis: int = 10000) -> None:
         force_flush = getattr(provider, "force_flush", None)
         if callable(force_flush):
             force_flush(timeout_millis)
-    except Exception:
+    # OpenTelemetry MeterProvider.force_flush raises bare Exception if any reader fails to collect.
+    except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("OTEL metric flush failed", exc_info=True)
 
 
@@ -144,7 +150,7 @@ def configure_otel_metrics() -> None:
     try:
         from infra2_sdk.telemetry import get_meter
         from opentelemetry import metrics
-    except Exception:  # pragma: no cover
+    except (ImportError, AttributeError, RuntimeError):  # pragma: no cover
         logging.getLogger(__name__).warning("OTEL metrics API not available", exc_info=True)
         _clear_metrics_state()
         return
@@ -176,7 +182,7 @@ def _observation(value: int | float, attributes: dict[str, str] | None = None) -
         from opentelemetry.metrics import Observation
 
         return Observation(value, attributes or {})
-    except Exception:  # pragma: no cover
+    except (ImportError, AttributeError, TypeError, ValueError):  # pragma: no cover
         return (value, attributes or {})
 
 
@@ -242,7 +248,7 @@ def _pool_stat(pool: Any, name: str) -> int:
     value = getattr(pool, name, 0)
     try:
         return max(0, int((value() if callable(value) else value) or 0))
-    except Exception:
+    except (AttributeError, RuntimeError, TypeError, ValueError):
         return 0
 
 
@@ -336,3 +342,9 @@ def record_low_confidence_proportion(*, proportion: float, source: str = "replay
     clamped = max(0.0, min(1.0, float(proportion)))
     if (histogram := _instruments.get("low_confidence_proportion")) is not None:
         histogram.record(clamped, {"source": source})
+
+
+def record_core_loop_degraded(*, stage: str, reason: str) -> None:
+    """Count degraded core-loop boundary fallbacks or read errors with low-cardinality labels."""
+    if (counter := _instruments.get("core_loop_degraded")) is not None:
+        counter.add(1, {"stage": stage, "reason": reason})
