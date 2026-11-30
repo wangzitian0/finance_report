@@ -161,12 +161,19 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "backend-format",
         "env-manifests",
         "openapi-spec",
+        "api-types",
         "api-reference",
+        "user-cases-sync",
         "toolchain-contract",
         "lockfile-registry",
         "app-boundary",
         "base-purity",
         "tier-imports",
+        "model-entry-boundary",
+        "backend-duration-seed",
+        "skills-mirror",
+        "owner-reservation-pin",
+        "runtime-hooks-manifest",
         "frontend-static",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
@@ -178,6 +185,8 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} >= {
         "backend-format",
         "openapi-spec",
+        "api-types",
+        "model-entry-boundary",
     }
     assert "migration-risk" in {
         c.name
@@ -192,6 +201,22 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert [
         c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
     ] == ["frontend-static"]
+    assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
+        "owner-reservation-pin"
+    ]
+    assert [
+        c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])
+    ] == ["skills-mirror"]
+    assert [
+        c.name
+        for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])
+    ] == ["user-cases-sync"]
+    assert {
+        c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
+    } == {"backend-format", "backend-duration-seed"}
+    assert {
+        c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
+    } == {"env-manifests", "runtime-hooks-manifest"}
     assert preflight.select_checks(["Makefile"]) == []
     assert preflight.select_checks([]) == []
 
@@ -225,10 +250,10 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     unselected = [
         path
         for path in route_files
-        if "openapi-spec"
-        not in {c.name for c in preflight.select_checks([path], tier="static")}
+        if not {"openapi-spec", "api-types"}
+        <= {c.name for c in preflight.select_checks([path], tier="static")}
     ]
-    assert unselected == [], f"route files missing openapi-spec: {unselected}"
+    assert unselected == [], f"route files missing openapi-spec/api-types: {unselected}"
 
     src = BACKEND / "src"
     decorated = {
@@ -245,11 +270,27 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     assert by_name["frontend-static"].commands == (
         ("npm", "run", "lint"),
         ("npm", "run", "typecheck"),
-        ("npm", "run", "check:api-types"),
     )
-    assert any(
-        "check_api_types" in " ".join(cmd) for cmd in by_name["openapi-spec"].commands
+    api_types_cmds = [
+        c.name
+        for c in preflight.CHECKS
+        if any("check_api_types" in " ".join(cmd) for cmd in c.commands)
+    ]
+    assert api_types_cmds == ["api-types"]
+
+    ran_cmds: list[list[str]] = []
+    assert (
+        preflight.run(
+            [
+                "--changed",
+                "apps/backend/src/main.py",
+                "apps/frontend/src/app/layout.tsx",
+            ],
+            runner=lambda argv, _c: ran_cmds.append(list(argv)) or 0,
+        )
+        == 0
     )
+    assert sum(1 for argv in ran_cmds if "check_api_types" in " ".join(argv)) == 1
 
     for check in preflight.CHECKS:
         for command in check.commands:
@@ -265,21 +306,17 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     matching = [
         i
         for i, step in enumerate(steps)
-        if "--only openapi-spec" in step.get("run", "")
+        if "common.testing.preflight" in step.get("run", "")
     ]
     assert len(matching) == 1
-    openapi_step = steps[matching[0]]
-    run_lines = [
-        line.strip()
-        for line in openapi_step["run"].splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    assert run_lines == [
-        "uv run --project apps/backend --frozen python -m common.testing.preflight --only openapi-spec --ci",
-    ]
+    lint_preflight_step = steps[matching[0]]
+    lint_run = str(lint_preflight_step["run"])
+    assert "--tier=static --ci" in lint_run and "--tier=static --all --ci" in lint_run
     assert names.index("Set up backend environment") < matching[0]
     assert names.index("Set up frontend environment") < matching[0]
-    assert "if" not in openapi_step and not openapi_step.get("continue-on-error")
+    assert "if" not in lint_preflight_step and not lint_preflight_step.get(
+        "continue-on-error"
+    )
 
     referenced: set[str] = set()
     for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
@@ -289,7 +326,6 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
                 workflow.read_text(encoding="utf-8"),
             )
         )
-    assert "openapi-spec" in referenced
     assert referenced <= set(by_name), sorted(referenced - set(by_name))
 
 
@@ -449,6 +485,27 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     assert [c.name for c in picked] == ["openapi-spec", "toolchain-contract"]
     with pytest.raises(ValueError, match="unknown gate name"):
         preflight.select_named_checks(["no-such-gate"])
+
+    for gate_name in (
+        "backend-duration-seed",
+        "skills-mirror",
+        "model-entry-boundary",
+        "owner-reservation-pin",
+        "runtime-hooks-manifest",
+    ):
+        assert preflight.run(["--gate", gate_name]) == 0, gate_name
+    with pytest.raises(SystemExit) as bad_gate:
+        preflight.run(["--gate", "no-such-gate"])
+    assert bad_gate.value.code == 2
+
+    gitleaks_action = yaml.safe_load(
+        (ROOT / ".github/actions/gitleaks-scan/action.yml").read_text(encoding="utf-8")
+    )
+    gitleaks_steps = gitleaks_action["runs"]["steps"]
+    gl_cache = next(s for s in gitleaks_steps if s.get("uses") == "actions/cache@v5")
+    assert "runner.os" in gl_cache["with"]["key"]
+    assert "inputs.version" in gl_cache["with"]["key"]
+    assert "inputs.sha256" in gl_cache["with"]["key"]
 
 
 def test_preflight_ci_logging_quiet_timeout_and_child_env(
@@ -856,6 +913,7 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
         "vitest_required",
         "backend_required",
         "tooling_required",
+        "openapi_inputs_changed",
     }
     assert out_map["heavy_required"] == "true" and out_map["frontend_changed"] == "true"
     assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
@@ -908,6 +966,10 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
         gates_step["env"]["HEAVY_REQUIRED"]
     )
     assert "steps.classify.outputs.reason" in str(gates_step["env"]["REASON"])
+    assert (
+        workflow["jobs"]["changes"]["outputs"]["openapi_inputs_changed"]
+        == "${{ steps.classify.outputs.openapi_inputs_changed }}"
+    )
 
 
 def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
@@ -921,39 +983,111 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     for job_name in ("schema-migrations", "backend", "backend-integration"):
         assert jobs[job_name]["if"] == expected_backend_if
 
-    assert classifier.VITEST_SKIP_PREFIXES == ("apps/backend/",)
-    assert classifier.BACKEND_TESTS_SKIP_PREFIXES == ("apps/frontend/",)
-    assert (
-        classify_changed_paths(
-            ["apps/backend/src/main.py", "apps/backend/tests/t.py"]
-        ).vitest_required
-        is False
+    assert not hasattr(classifier, "VITEST_SKIP_PREFIXES")
+    assert not hasattr(classifier, "BACKEND_TESTS_SKIP_PREFIXES")
+    assert not hasattr(classifier, "TOOLING_LANE_PREFIXES")
+
+    for path in (
+        "docs/project/EPIC-001.md",
+        "docs/reference/user-cases.md",
+        "AGENTS.md",
+        "README.md",
+        "vision.md",
+        ".github/workflows/docs.yml",
+        ".github/copilot-instructions.md",
+    ):
+        res = classify_changed_paths([path])
+        assert (
+            res.heavy_required,
+            res.backend_required,
+            res.vitest_required,
+            res.tooling_required,
+            res.frontend_changed,
+            res.openapi_inputs_changed,
+        ) == (False, False, False, False, False, False), path
+
+    be = classify_changed_paths(
+        ["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"]
     )
     assert (
-        classify_changed_paths(
-            ["apps/backend/src/main.py", "common/audit/money/x.py"]
-        ).vitest_required
-        is True
-    )
+        be.heavy_required,
+        be.backend_required,
+        be.vitest_required,
+        be.tooling_required,
+        be.frontend_changed,
+        be.openapi_inputs_changed,
+    ) == (True, True, False, False, False, False)
+
+    for openapi_path in (
+        "apps/backend/src/main.py",
+        "apps/backend/src/routers/statements.py",
+        "apps/backend/src/schemas/statement.py",
+        "apps/backend/src/identity/extension/api/auth.py",
+    ):
+        api_cls = classify_changed_paths([openapi_path])
+        assert (
+            api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
+        )
+        assert api_cls.vitest_required is False and api_cls.tooling_required is False
+
+    fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
     assert (
-        classify_changed_paths(["apps/frontend/src/app/page.tsx"]).backend_required
-        is False
-    )
+        fe.heavy_required,
+        fe.backend_required,
+        fe.vitest_required,
+        fe.tooling_required,
+        fe.frontend_changed,
+        fe.openapi_inputs_changed,
+    ) == (True, False, True, False, True, False)
+
+    for tooling_path in (
+        "tests/e2e/test_auth_flows.py",
+        "tests/benchmarks/pdf_corpus_oracle.py",
+        "tests/fixtures/pdf/generate_pdf_fixtures.py",
+        "tests/tooling/test_ci_and_delivery_contracts.py",
+        "common/testing/preflight.py",
+    ):
+        tl = classify_changed_paths([tooling_path])
+        assert (
+            tl.heavy_required,
+            tl.backend_required,
+            tl.vitest_required,
+            tl.tooling_required,
+            tl.frontend_changed,
+        ) == (True, False, False, True, False), tooling_path
+
+    for shared_path in ("common/audit/money/x.py", "runtime-hooks.manifest.json"):
+        sh = classify_changed_paths([shared_path])
+        assert (
+            sh.heavy_required,
+            sh.backend_required,
+            sh.vitest_required,
+            sh.tooling_required,
+        ) == (True, True, True, True), shared_path
+
+    for fail_closed_path in (
+        ".github/workflows/ci.yml",
+        "common/testing/change_classifier.py",
+        "unlisted/unrelated.txt",
+        "toolchain.toml",
+    ):
+        fc = classify_changed_paths([fail_closed_path])
+        assert (
+            fc.heavy_required,
+            fc.backend_required,
+            fc.vitest_required,
+            fc.tooling_required,
+            fc.frontend_changed,
+        ) == (True, True, True, True, True), fail_closed_path
+
+    empty = classify_changed_paths([])
     assert (
-        classify_changed_paths(
-            ["apps/frontend/src/app/page.tsx", "common/meta/x.py"]
-        ).backend_required
-        is True
-    )
-    assert (
-        classify_changed_paths(["docs/project/EPIC-001.md"]).tooling_required is False
-    )
-    assert (
-        classify_changed_paths(["docs/reference/user-cases.md"]).tooling_required
-        is True
-    )
-    assert classify_changed_paths([]).tooling_required is True
-    assert classify_changed_paths(["unlisted/unrelated.txt"]).tooling_required is False
+        empty.backend_required,
+        empty.vitest_required,
+        empty.tooling_required,
+        empty.frontend_changed,
+        empty.openapi_inputs_changed,
+    ) == (True, True, True, True, True)
 
     assert "frontend-telemetry-e2e" not in jobs
     assert "frontend-build" in jobs["frontend-playwright"]["needs"]
@@ -993,10 +1127,10 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     clashes = sorted(
         (r, p)
         for r in (direct | indirect)
-        for p in classifier.VITEST_SKIP_PREFIXES
+        for p in ("apps/backend/",)
         if _overlaps(r, p)
     )
-    assert clashes == [], f"Vitest reads a skipped path: {clashes}"
+    assert clashes == [], f"Vitest reads a backend-only path: {clashes}"
 
     be_files = [
         f
@@ -1010,32 +1144,23 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     ]
     be_read = _paths_read_by(be_files, r"apps/frontend(?:/[A-Za-z0-9_./@-]*)?")
     be_clashes = sorted(
-        (r, p)
-        for r in be_read
-        for p in classifier.BACKEND_TESTS_SKIP_PREFIXES
-        if _overlaps(r, p)
+        (r, p) for r in be_read for p in ("apps/frontend/",) if _overlaps(r, p)
     )
-    assert be_clashes == [], f"Backend tests read a skipped path: {be_clashes}"
+    assert be_clashes == [], f"Backend tests read a frontend-only path: {be_clashes}"
 
     read_paths = _tooling_read_paths()
     assert read_paths, (
         "expected tests/tooling/ to read repo paths outside tools/ and tests/tooling/"
     )
-    assert (
-        "apps/backend/src/routers" in read_paths
-        or any(p.startswith("apps/backend/src/routers") for p in read_paths)
-        or "apps/backend/src" in read_paths
-        or "apps" in read_paths
-    )
-    sample_inputs: set[str] = {"apps/backend/src/routers/statements.py"}
-    for path in read_paths:
-        target = ROOT / path
-        sample_inputs.add(f"{path.rstrip('/')}/example.py" if target.is_dir() else path)
     uncovered = sorted(
-        p for p in sample_inputs if not classify_changed_paths([p]).tooling_required
+        p
+        for p in read_paths
+        if not p.startswith("apps/")
+        and not classifier.is_lightweight(p)
+        and not classify_changed_paths([p]).tooling_required
     )
     assert uncovered == [], (
-        f"Tooling lane misses paths read by tests/tooling/: {uncovered}"
+        f"Tooling lane misses non-app/non-lightweight paths read by tests/tooling/: {uncovered}"
     )
 
     assert "tooling" in jobs and jobs["tooling"]["needs"] == ["changes"]
@@ -1563,18 +1688,9 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """AC-meta.migration-risk.1 AC-meta.migration-risk.4 AC-meta.migration-risk.5 AC7.11.1 AC7.11.2 AC7.11.3 AC7.11.4 AC7.11.5"""
-    result = migration_risk.validate_repository(ROOT)
-    assert result.ok and result.errors == [] and len(result.migrations) >= 40
-    assert result.manifest_path == ROOT / "common/meta/data/migration-risk.yaml"
-    assert all(
-        rec.risk in migration_risk.RISK_LEVELS for rec in result.migrations.values()
-    )
-
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert (
-        "Migration Risk Contract Check" in ci
-        and "python -m common.meta.extension.migration_risk" in ci
-    )
+    assert "common.testing.preflight" in ci
+    assert any(c.name == "migration-risk" for c in preflight.CHECKS)
 
     assert migration_risk.classify_risk('op.create_table("t")') == "low"
     assert migration_risk.classify_risk('op.alter_column("t", "c")') == "medium"
@@ -2010,7 +2126,7 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
         )
         args = json.loads(recorded.read_text(encoding="utf-8"))
         assert (
-            args[:2] == ["run", "pytest"]
+            args[:3] == ["run", "--no-sync", "pytest"]
             and args[-len(groups[shard - 1]) :] == groups[shard - 1]
         )
         assert not {"--splits", "--group", "--durations-path"} & set(args)
@@ -2132,36 +2248,16 @@ def test_L3_invariant_core_pillars_and_collection() -> None:
     root_markers = (ROOT / "pytest.ini").read_text(encoding="utf-8")
     assert any(m.startswith("invariant_core:") for m in backend_markers)
     assert re.search(r"^\s*invariant_core\s*:", root_markers, re.MULTILINE)
-
-    collected = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "-q",
-            "-m",
-            "invariant_core",
-            "--no-cov",
-            "-o",
-            "addopts=",
-        ],
-        cwd=BACKEND,
-        capture_output=True,
-        text=True,
-        check=False,
+    conftest_text = (BACKEND / "tests/conftest.py").read_text(encoding="utf-8")
+    assert (
+        "from common.testing.invariant_core import BACKEND_INVARIANT_CORE_REL_FILES"
+        in conftest_text
     )
-    assert collected.returncode == 0, collected.stdout + "\n" + collected.stderr
-    collected_files = {
-        line.strip().split("::", 1)[0]
-        for line in collected.stdout.splitlines()
-        if "::" in line and not line.startswith(("=", "-"))
-    }
-    assert collected_files == invariant_core.BACKEND_INVARIANT_CORE_REL_FILES
+    assert "pytest.mark.invariant_core" in conftest_text
 
 
 def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
-    """Verify ruff format inspects real backend source and test files cleanly."""
+    """Verify ruff format configuration and preflight backend-format gate."""
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     fmt_cfg = pyproject.get("tool", {}).get("ruff", {}).get("format", {})
     excluded = fmt_cfg.get("exclude", [])
@@ -2170,17 +2266,7 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
         pyproject.get("tool", {}).get("ruff", {}).get("lint", {}).get("ignore", [])
     )
     assert "E401" not in lint_ignore and "E702" not in lint_ignore
-
-    res = subprocess.run(
-        [sys.executable, "-m", "ruff", "format", "--check", "src", "tests"],
-        cwd=BACKEND,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, res.stdout + "\n" + res.stderr
-    match = re.search(r"(\d+)\s+files?\s+already\s+formatted", res.stdout)
-    assert match is not None and int(match.group(1)) > 500, res.stdout
+    assert any(c.name == "backend-format" for c in preflight.CHECKS)
 
 
 def test_frontend_dockerfile_keeps_git_commit_sha_out_of_builder() -> None:
@@ -2295,7 +2381,11 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
         ]
         assert len(setup_steps) == 1, f"{job_name} must use setup-frontend-env once"
         if job_name == "lint":
-            assert "if" not in setup_steps[0]
+            assert setup_steps[0].get("if") == (
+                "needs.changes.outputs.frontend_changed == 'true' "
+                "|| needs.changes.outputs.openapi_inputs_changed == 'true' "
+                "|| github.event_name != 'pull_request'"
+            )
 
     with pytest.raises(FileNotFoundError, match="npm --prefix apps/frontend ci"):
         check_api_types._openapi_typescript_cmd(

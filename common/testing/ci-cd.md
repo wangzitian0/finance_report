@@ -6,7 +6,13 @@
 
 `.github/workflows/ci.yml` runs `changes` then fans out to `lint` and the test lanes:
 - `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-build`, `frontend-vitest`, `frontend-playwright` (provider-free UI + telemetry emission), `tooling` (`tests/tooling/`), and `container-images` (`push` only on main push or `workflow_dispatch`; PR CI dry-runs staging image builds before merge when `image_build_required=true`).
-- On PRs, `backend_required=false` skips `schema-migrations`, `backend`, and `backend-integration` for pure `apps/frontend/` changes, `vitest_required=false` skips `frontend-vitest` for pure `apps/backend/` changes, `frontend_changed=false` skips frontend `npm ci` + `npm run lint` inside `lint`, and `tooling` runs only for shared, CI, reference-doc, or tooling paths.
+- On PRs, routing derives positively from `common/testing/matrix.py` via `common/testing/change_classifier.py`:
+  - `docs/**`, `AGENTS.md`, `README.md`, `vision.md`, `.github/workflows/docs.yml`, and `.github/copilot-instructions.md` are lightweight (`heavy_required=false`; only `lint` runs).
+  - Pure `apps/backend/**` changes set `backend_required=true` (`schema-migrations`, `backend`, `backend-integration`) and skip `frontend-vitest` and `tooling`.
+  - Pure `apps/frontend/**` changes set `frontend_changed=true` and `vitest_required=true` (`frontend-build`, `frontend-vitest`, `frontend-playwright`) and skip backend jobs and `tooling`.
+  - `tests/e2e/**`, `tests/benchmarks/**`, `tests/fixtures/**`, `tests/tooling/**`, and `common/testing/**` (except `change_classifier.py`) set `tooling_required=true` (`tooling`) and skip backend/frontend runtime lanes.
+  - Shared `common/<other>/**`, `runtime-hooks.manifest.json`, `.github/workflows/ci.yml`, `common/testing/change_classifier.py`, and unknown top-level paths fail closed (`backend_required=true`, `vitest_required=true`, `tooling_required=true`).
+- In `lint`, `setup-frontend-env` runs only when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'` (`preflight.OPENAPI_INPUT_GLOBS`), or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan` and `check_pr_review_threads` (PRs only).
 - `frontend-playwright` reuses the `.next` tarball artifact from `frontend-build` (and builds only when `frontend-build` skips on main push or manual dispatch).
 - `main`-only `container-images -> verify-sha-image-published` verifies the `:<sha>` tag digest in GHCR.
 - `finish` aggregates all jobs, appends the `Pipeline time contract` summary (derived from `infra2_sdk.delivery.CELL_POLICIES` via `common.testing.github_workflow_timing_summary`), and uploads non-blocking `ci-post-telemetry` artifacts via `common.testing.ci_telemetry`.

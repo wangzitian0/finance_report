@@ -41,6 +41,7 @@ jobs:
       backend_required: ${{ steps.classify.outputs.backend_required }}
       tooling_required: ${{ steps.classify.outputs.tooling_required }}
       frontend_changed: ${{ steps.classify.outputs.frontend_changed }}
+      openapi_inputs_changed: ${{ steps.classify.outputs.openapi_inputs_changed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -116,22 +117,11 @@ jobs:
           # Keep exactly one setup-uv cache writer per CI run. Other jobs restore
           # the shared cache but do not race to reserve the same save key.
           save-uv-cache: 'true'
-      - name: Toolchain Contract Check
-        run: python -m common.runtime.check_toolchain_contract
-      - name: Lockfile Registry Check
-        run: python -m common.testing.lockfile_registry
-      - name: Migration Risk Contract Check
-        run: |
-          uv run --project apps/backend --frozen python -m common.meta.extension.migration_risk
       - name: Set up frontend environment
+        if: needs.changes.outputs.frontend_changed == 'true' || needs.changes.outputs.openapi_inputs_changed == 'true' || github.event_name != 'pull_request'
         uses: ./.github/actions/setup-frontend-env
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: Run Lint
-        run: |
-          cd apps/backend
-          uv run --frozen ruff check src tests
-          uv run --frozen ruff format src tests --check
       - name: Audit frontend production dependencies
         if: needs.changes.outputs.frontend_changed == 'true' || github.event_name != 'pull_request'
         env:
@@ -156,40 +146,15 @@ jobs:
           fi
           cd apps/frontend
           npm run audit:prod
-      - name: Run Frontend Lint
-        if: needs.changes.outputs.frontend_changed == 'true' || github.event_name != 'pull_request'
-        run: npm run lint
-        working-directory: apps/frontend
-      - name: Generated API Reference Check
+      - name: Run Preflight Static Gates
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
         run: |
-          uv run --project apps/backend --frozen python -m common.platform.generate_api_reference --check
-      - name: Environment Manifest Check (infra2 SDK)
-        run: |
-          # infra2_sdk.config and common.runtime.env_manifests check the backend manifest from config.py, the
-          # hand-written frontend manifest, and the backend block of .env.example.
-          uv run --project apps/backend --frozen python -m common.runtime.env_manifests --check
-      - name: Generated OpenAPI Spec and API Types Check
-        run: |
-          # The committed apps/frontend/openapi.json and src/lib/api-types.ts must
-          # equal the generated output (#2378). The command list is the
-          # `openapi-spec` gate of common/testing/preflight.py, so CI and the
-          # local pre-push run share one source. Needs the backend venv and the
-          # frontend dependencies installed by the steps above.
-          uv run --project apps/backend --frozen python -m common.testing.preflight --only openapi-spec --ci
-      - name: Structural Boundary & Purity Checks
-        run: |
-          python -m common.meta.extension.check_app_boundary
-          python -m common.meta.extension.check_base_purity
-      - name: Tier Import Guard (CODE-ONLY must not import the LLM layer)
-        run: |
-          # EPIC-026 phase 3: enforce the cross-tier STRUCTURAL MUST rule
-          # (common/meta/readme.md, rule 2 "CODE-ONLY stays pure"). AST-based,
-          # direct-imports-only: a curated set of CODE-ONLY/financial-truth modules
-          # (money/**, ledger/**, journal model, deterministic services) must
-          # not import the LLM layer (src.llm) or a raw provider SDK
-          # (pydantic_ai/openrouter/anthropic/openai). GREEN on main today; this is a
-          # regression guard that keeps the deterministic core pure.
-          python -m common.meta.extension.check_tier_imports
+          if [ "${CI_EVENT_NAME}" = "pull_request" ]; then
+            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci
+          else
+            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --all --ci
+          fi
       - name: PR Review Thread Merge Gate
         # Block merge when unresolved review threads score >= 1.0 under literal
         # severity weights (high=1.0, middle/medium=0.5, low=0.25, unlabelled=0.5).
@@ -200,7 +165,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run python -m common.testing.check_pr_review_threads
+          apps/backend/.venv/bin/python -m common.testing.check_pr_review_threads
 
   schema-migrations:
     name: Schema Migration Contract
@@ -254,12 +219,12 @@ jobs:
             echo "proof=alembic-upgrade-head-plus-alembic-check-plus-enum-labels"
           } > ci-context/schema-migration-context.txt
           {
-            echo "[schema-migration] uv run --frozen alembic upgrade head"
-            uv run --frozen alembic upgrade head
-            echo "[schema-migration] uv run --frozen alembic check"
-            uv run --frozen alembic check
-            echo "[schema-migration] uv run --frozen python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini"
-            uv run --frozen python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini
+            echo "[schema-migration] uv run --no-sync alembic upgrade head"
+            uv run --no-sync alembic upgrade head
+            echo "[schema-migration] uv run --no-sync alembic check"
+            uv run --no-sync alembic check
+            echo "[schema-migration] uv run --no-sync python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini"
+            uv run --no-sync python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini
           } 2>&1 | tee test-results/schema-migration.log
 
       - name: Upload schema migration test context
@@ -361,7 +326,7 @@ jobs:
             export COVERAGE_FILE="cov-data-shard-${{ matrix.shard }}"
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
-          uv run pytest -n auto -v \
+          uv run --no-sync pytest -n auto -v \
             -m "not slow and not e2e and not integration" \
             "${COV_ARGS[@]}" \
             --dist load \
@@ -454,7 +419,7 @@ jobs:
             export COVERAGE_FILE="cov-data-integration"
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
-          uv run pytest -n auto -v \
+          uv run --no-sync pytest -n auto -v \
             --override-ini addopts="" \
             -m "integration" \
             "${COV_ARGS[@]}" \
@@ -891,10 +856,10 @@ jobs:
         run: |
           cd apps/backend
           ls -la cov-data-*
-          uv run coverage combine cov-data-*
-          uv run coverage json -o coverage-backend.json
-          uv run python -c "import json, pathlib; totals = json.loads(pathlib.Path('coverage-backend.json').read_text(encoding='utf-8')).get('totals', {}); pathlib.Path('coverage-backend-summary.json').write_text(json.dumps({k: totals.get(k) for k in ('percent_covered', 'covered_lines', 'num_statements', 'missing_lines')}, indent=2) + '\n', encoding='utf-8')"
-          uv run coverage report
+          uv run --no-sync coverage combine cov-data-*
+          uv run --no-sync coverage json -o coverage-backend.json
+          uv run --no-sync python -c "import json, pathlib; totals = json.loads(pathlib.Path('coverage-backend.json').read_text(encoding='utf-8')).get('totals', {}); pathlib.Path('coverage-backend-summary.json').write_text(json.dumps({k: totals.get(k) for k in ('percent_covered', 'covered_lines', 'num_statements', 'missing_lines')}, indent=2) + '\n', encoding='utf-8')"
+          uv run --no-sync coverage report
 
       - name: Upload backend coverage summary
         if: ${{ always() }}

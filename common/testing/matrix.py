@@ -54,6 +54,72 @@ def emit_execution_matrix_yaml() -> str:
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class CiPathLanes:
+    """Positive CI lane requirements for a single repository path."""
+
+    heavy_required: bool
+    backend_required: bool
+    vitest_required: bool
+    tooling_required: bool
+    frontend_changed: bool
+
+
+CI_LIGHTWEIGHT_EXACT: frozenset[str] = frozenset(
+    {
+        "AGENTS.md",
+        "README.md",
+        "vision.md",
+        ".github/copilot-instructions.md",
+        ".github/workflows/docs.yml",
+    }
+)
+CI_LIGHTWEIGHT_PREFIXES: tuple[str, ...] = ("docs/",)
+CI_DEFINITION_PATHS: frozenset[str] = frozenset(
+    {
+        ".github/workflows/ci.yml",
+        "common/testing/change_classifier.py",
+    }
+)
+CI_TOOLING_ONLY_PREFIXES: tuple[str, ...] = (
+    "tests/e2e/",
+    "tests/benchmarks/",
+    "tests/fixtures/",
+    "tests/tooling/",
+    "common/testing/",
+)
+CI_BACKEND_PREFIXES: tuple[str, ...] = ("apps/backend/",)
+CI_FRONTEND_PREFIXES: tuple[str, ...] = ("apps/frontend/",)
+CI_SHARED_FAIL_CLOSED_EXACT: frozenset[str] = frozenset({"runtime-hooks.manifest.json"})
+CI_SHARED_FAIL_CLOSED_PREFIXES: tuple[str, ...] = ("common/",)
+
+_FAIL_CLOSED_ALL = CiPathLanes(True, True, True, True, True)
+_FAIL_CLOSED_SHARED = CiPathLanes(True, True, True, True, False)
+_LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, False, False)
+_BACKEND_ONLY = CiPathLanes(True, True, False, False, False)
+_FRONTEND_ONLY = CiPathLanes(True, False, True, False, True)
+_TOOLING_ONLY = CiPathLanes(True, False, False, True, False)
+
+
+def classify_ci_path(path: str) -> CiPathLanes:
+    """Return positive CI lane flags for one normalized repo-relative path."""
+    if path in CI_DEFINITION_PATHS:
+        return _FAIL_CLOSED_ALL
+    if path in CI_LIGHTWEIGHT_EXACT or path.startswith(CI_LIGHTWEIGHT_PREFIXES):
+        return _LIGHTWEIGHT_ONLY
+    if path.startswith(CI_BACKEND_PREFIXES):
+        return _BACKEND_ONLY
+    if path.startswith(CI_FRONTEND_PREFIXES):
+        return _FRONTEND_ONLY
+    if path.startswith(CI_TOOLING_ONLY_PREFIXES):
+        return _TOOLING_ONLY
+    if path in CI_SHARED_FAIL_CLOSED_EXACT or path.startswith(
+        CI_SHARED_FAIL_CLOSED_PREFIXES
+    ):
+        return _FAIL_CLOSED_SHARED
+    return _FAIL_CLOSED_ALL
+
+
 NEEDS_LLM_PROVIDER = "llm_provider"
 NEEDS_MARKET_DATA = "market_data"
 NEEDS_DEPLOYED_ENV = "deployed_env"

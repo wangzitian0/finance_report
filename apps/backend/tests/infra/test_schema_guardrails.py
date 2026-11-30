@@ -1,7 +1,8 @@
 from pathlib import Path
+import pytest
 from sqlalchemy.types import Enum
 import src.orm_registry
-from src.database import Base
+from src.database import Base, get_test_session_maker
 
 get_all_models = lambda: [mapper.class_ for mapper in Base.registry.mappers]
 
@@ -36,3 +37,11 @@ def test_migration_filenames_length():
     assert not violations, (
         f"The following migration filenames are too long (>120 chars):\n{violations}\nPlease rename them to be shorter."
     )
+
+
+@pytest.mark.no_db
+def test_no_db_marker_skips_database_session_patch(request):
+    """Verify @pytest.mark.no_db skips DB engine setup and test session maker patching."""
+    assert "db_engine" not in request.fixturenames
+    assert "_schema_engine" not in request.fixturenames
+    assert get_test_session_maker() is None
