@@ -84,7 +84,11 @@ describe("CashFlowPage", () => {
           beginning_cash: "100",
           ending_cash: "620",
         },
-        cash_bridge: { opening_stock_adjustment: "500.00", reconciles: true },
+        cash_bridge: {
+          opening_stock_adjustment: "500.00",
+          opening_gap_months: ["2025-02"],
+          reconciles: true,
+        },
         proof_state: "proven",
         proof_reasons: [],
       }) as never,
@@ -92,6 +96,7 @@ describe("CashFlowPage", () => {
     render(<ReportsPage />);
     const rec = await F.fLbl("Cash reconciliation");
     expect(rec).toHaveTextContent(/Opening gap adjustment \(3198\)/i);
+    expect(rec).toHaveTextContent(/Missing month\(s\): 2025-02/i);
     expect(rec).not.toHaveTextContent("✓ Reconciles");
   });
 }); // AC-reporting.fe-ia-reports.10 AC-reporting.fe-ia-reports.12 AC-reporting.fe-report-surfaces.16 AC-reporting.fe-report-surfaces.17 AC-reporting.fe-report-surfaces.18 AC-reporting.report-integrity.3

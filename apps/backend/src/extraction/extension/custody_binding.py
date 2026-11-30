@@ -144,14 +144,37 @@ async def coverage_bank_custody_account_ids(
     )
     result_start = cast(func.nullif(StatementExtractionResultRecord.payload["period_start"].astext, ""), Date)
     period_start = func.coalesce(envelope_start, result_start, StatementSummary.period_start)
+    has_brokerage_cash_balances = and_(
+        func.jsonb_typeof(StatementExtractionResultRecord.payload["balances"]) == "array",
+        func.jsonb_array_length(StatementExtractionResultRecord.payload["balances"]) > 0,
+    )
+    has_brokerage_cash_txns = and_(
+        func.jsonb_typeof(StatementExtractionResultRecord.payload["transactions"]) == "array",
+        func.jsonb_array_length(StatementExtractionResultRecord.payload["transactions"]) > 0,
+    )
     is_bank_source = or_(
         StatementExtractionResultRecord.payload["source_type"].astext == StatementSourceType.BANK.value,
         StatementExtractionResultRecord.payload["evidence_type"].astext
         == StatementEvidenceType.TRANSACTION_LEDGER.value,
         and_(
+            StatementExtractionResultRecord.payload["source_type"].astext == StatementSourceType.BROKERAGE.value,
+            or_(
+                has_brokerage_cash_balances,
+                has_brokerage_cash_txns,
+                StatementSummary.opening_balance.is_not(None),
+                StatementSummary.closing_balance.is_not(None),
+            ),
+        ),
+        and_(
             StatementExtractionResultRecord.id.is_(None),
             StatementSummary.status == BankStatementStatus.APPROVED,
         ),
+    )
+    is_cash_custody_asset = and_(
+        Account.type == AccountType.ASSET,
+        Account.is_system.is_(False),
+        Account.is_active.is_(True),
+        or_(Account.code.is_(None), Account.code != "1300"),
     )
     primary_accounts = (
         select(StatementSummary.account_id.label("account_id"))
@@ -165,9 +188,7 @@ async def coverage_bank_custody_account_ids(
             StatementSummary.account_id.is_not(None),
             period_start <= as_of,
             is_bank_source,
-            Account.type == AccountType.ASSET,
-            Account.is_system.is_(False),
-            Account.is_active.is_(True),
+            is_cash_custody_asset,
         )
     )
     secondary_accounts = (
@@ -190,9 +211,7 @@ async def coverage_bank_custody_account_ids(
             StatementSummary.account_last4.is_not(None),
             period_start <= as_of,
             is_bank_source,
-            Account.type == AccountType.ASSET,
-            Account.is_system.is_(False),
-            Account.is_active.is_(True),
+            is_cash_custody_asset,
         )
     )
     custody_cte = union(primary_accounts, secondary_accounts).cte("custody_accounts")
@@ -236,6 +255,22 @@ async def resolve_cash_flow_custody_ids(
     if custody_ids:
         return custody_ids
     if latest_approved_end and latest_approved_end[0] is not None:
+        return frozenset()
+    has_any_statement = (
+        await db.execute(
+            select(StatementSummary.id)
+            .where(
+                StatementSummary.user_id == user_id,
+                or_(
+                    StatementSummary.status == BankStatementStatus.APPROVED,
+                    StatementSummary.current_extraction_result_id.is_not(None),
+                ),
+                or_(StatementSummary.period_start.is_(None), StatementSummary.period_start <= as_of),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if has_any_statement is not None:
         return frozenset()
     return None
 

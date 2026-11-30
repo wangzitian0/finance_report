@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Literal, TypeVar, cast
 from uuid import UUID
 
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform import require_base_currency
@@ -35,7 +36,7 @@ from src.extraction import (
     statement_disposition_policy_for_user,
 )
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
-from src.ledger import ledger_trace_policy_registry, list_journal_contributions
+from src.ledger import Account, AccountType, ledger_trace_policy_registry, list_journal_contributions
 from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
     MarketValuationSelection,
@@ -62,6 +63,7 @@ from src.reporting.extension._core import _aggregate_net_income_sql, _quantize_m
 from src.reporting.extension.annualized_income import generate_annualized_income_schedule
 from src.reporting.extension.cash_flow import (
     CashCoverage,
+    _has_unbacked_asset_cash_lines,
     cash_coverage,
     cash_flow_line_events,
     cash_flow_line_events_page,
@@ -346,26 +348,47 @@ def _is_bank_statement_contribution(c: Any) -> bool:
     if c.contribution_type != "statement_source":
         return False
     res = getattr(c.payload, "source_result", None)
-    return res is not None and (
-        res.source_type is StatementSourceType.BANK or res.evidence_type is StatementEvidenceType.TRANSACTION_LEDGER
+    if res is None:
+        return False
+    if res.source_type is StatementSourceType.BANK or res.evidence_type is StatementEvidenceType.TRANSACTION_LEDGER:
+        return True
+    return res.source_type is StatementSourceType.BROKERAGE and bool(
+        getattr(res, "balances", None) or getattr(res, "transactions", None)
     )
 
 
-def _cash_inputs_from_contributions(contributions: tuple[PackageSectionContribution[Any], ...]) -> PackageCashInputs:
+def _cash_inputs_from_contributions(
+    contributions: tuple[PackageSectionContribution[Any], ...],
+    *,
+    cash_eligible_ids: frozenset[UUID] | None = None,
+    has_unbacked_asset_cash_lines: bool = False,
+) -> PackageCashInputs:
     account_ids: set[UUID] = set()
     input_refs: set[str] = set()
+    non_cash_statement_refs: set[str] = set()
     has_unproven = False
     for c in contributions:
+        if c.contribution_type != "statement_source":
+            continue
         if not _is_bank_statement_contribution(c):
+            if c.is_authoritative:
+                non_cash_statement_refs.update(c.input_refs)
             continue
         payload_ids = getattr(c.payload, "all_account_ids", None)
         if payload_ids is None:
             single_id = getattr(c.payload, "account_id", None)
             payload_ids = (single_id,) if single_id is not None else ()
-        input_refs.update(c.input_refs)
+        eligible_payload_ids = tuple(
+            aid for aid in payload_ids if aid is not None and (cash_eligible_ids is None or aid in cash_eligible_ids)
+        )
         if c.is_authoritative and payload_ids:
-            account_ids.update(payload_ids)
+            if eligible_payload_ids:
+                input_refs.update(c.input_refs)
+                account_ids.update(eligible_payload_ids)
+            else:
+                non_cash_statement_refs.update(c.input_refs)
         else:
+            input_refs.update(c.input_refs)
             has_unproven = True
     if has_unproven:
         return PackageCashInputs(
@@ -373,10 +396,42 @@ def _cash_inputs_from_contributions(contributions: tuple[PackageSectionContribut
             input_refs=tuple(sorted(input_refs)),
             reason_code="cash_balance_input_unproven",
         )
-    return (
-        PackageCashInputs(account_ids=frozenset(account_ids), input_refs=tuple(sorted(input_refs)))
-        if account_ids
-        else PackageCashInputs.missing()
+    if account_ids:
+        return PackageCashInputs(account_ids=frozenset(account_ids), input_refs=tuple(sorted(input_refs)))
+    if non_cash_statement_refs and not has_unbacked_asset_cash_lines:
+        return PackageCashInputs(
+            account_ids=frozenset(),
+            input_refs=tuple(sorted(non_cash_statement_refs)),
+            reason_code=None,
+        )
+    return PackageCashInputs.missing()
+
+
+async def _resolve_package_cash_inputs(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    as_of_date: date,
+    contributions: tuple[PackageSectionContribution[Any], ...],
+) -> PackageCashInputs:
+    eligible_rows = (
+        await db.scalars(
+            select(Account.id).where(
+                Account.user_id == user_id,
+                Account.type == AccountType.ASSET,
+                Account.is_system.is_(False),
+                Account.is_active.is_(True),
+                or_(Account.code.is_(None), Account.code != "1300"),
+            )
+        )
+    ).all()
+    eligible_ids = frozenset(eligible_rows)
+    preliminary = _cash_inputs_from_contributions(contributions, cash_eligible_ids=eligible_ids)
+    if preliminary.reason_code != "cash_balance_input_missing":
+        return preliminary
+    has_unbacked = await _has_unbacked_asset_cash_lines(db, user_id, end_date=as_of_date)
+    return _cash_inputs_from_contributions(
+        contributions, cash_eligible_ids=eligible_ids, has_unbacked_asset_cash_lines=has_unbacked
     )
 
 
@@ -656,7 +711,9 @@ class PackageAssembler:
             base_contributions = await self._contributions(
                 db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
             )
-            cash_inputs = _cash_inputs_from_contributions(base_contributions)
+            cash_inputs = await _resolve_package_cash_inputs(
+                db, user_id=user_id, as_of_date=as_of_date, contributions=base_contributions
+            )
             sections = await self._sections(
                 db,
                 user_id=user_id,
@@ -851,6 +908,7 @@ class PackageAssembler:
             end_date=end_date,
             currency=currency,
             cash_account_ids=cash_inputs.account_ids,
+            empty_custody_proven=(cash_inputs.is_complete and not cash_inputs.account_ids),
         )
         inv = await self._investment_performance(
             db,
@@ -1063,6 +1121,9 @@ class PackageAssembler:
         stmts = await self._statement_contributions(
             db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
         )
+        cash_inputs = await _resolve_package_cash_inputs(
+            db, user_id=user_id, as_of_date=as_of_date, contributions=stmts
+        )
         return await cash_flow_line_events(
             db,
             user_id,
@@ -1070,7 +1131,7 @@ class PackageAssembler:
             start_date=start_date,
             end_date=end_date,
             currency=currency,
-            cash_account_ids=_cash_inputs_from_contributions(stmts).account_ids,
+            cash_account_ids=cash_inputs.account_ids,
         )
 
     async def line_details_page(
@@ -1163,6 +1224,9 @@ class PackageAssembler:
         stmts = await self._statement_contributions(
             db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
         )
+        cash_inputs = await _resolve_package_cash_inputs(
+            db, user_id=user_id, as_of_date=as_of_date, contributions=stmts
+        )
         return await cash_flow_line_events_page(
             db,
             user_id,
@@ -1170,7 +1234,7 @@ class PackageAssembler:
             start_date=start_date,
             end_date=end_date,
             currency=currency,
-            cash_account_ids=_cash_inputs_from_contributions(stmts).account_ids,
+            cash_account_ids=cash_inputs.account_ids,
             limit=limit,
             offset=offset,
         )
@@ -1333,11 +1397,12 @@ async def report_coverage(db: AsyncSession, *, user_id: UUID, as_of: date) -> Ca
     custody_ids = await coverage_bank_custody_account_ids(
         db, user_id=user_id, as_of=as_of, out_latest_approved_end=latest_end
     )
+    has_latest = bool(latest_end and latest_end[0] is not None)
     return await cash_coverage(
         db,
         user_id,
         as_of=as_of,
-        cash_account_id_sets=(None, custody_ids),
+        cash_account_id_sets=(custody_ids,) if (custody_ids or has_latest) else (None,),
         latest_statement_end=latest_end[0] if latest_end else None,
     )
 

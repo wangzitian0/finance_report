@@ -485,6 +485,7 @@ export interface components {
       classified_activity: string;
       discrepancy: string;
       fx_effect: string;
+      opening_gap_months?: string[];
       opening_stock_adjustment: string;
       reconciles: boolean;
       unclassified_cash: string;

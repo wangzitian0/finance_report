@@ -628,6 +628,7 @@ def test_AC_reporting_package_document_10_and_2667_1_coordinates_and_bound_defau
         ("BalanceSheetResponse", "portfolio_warnings"),
         ("BalanceSheetResponse", "unrealized_fx_gain_loss"),
         ("CashFlowBridge", "discrepancy"),
+        ("CashFlowBridge", "opening_gap_months"),
         ("CashFlowBridge", "opening_stock_adjustment"),
         ("CashFlowEventLineage", "decision_anchor_id"),
         ("CashFlowEventLineage", "event_types"),

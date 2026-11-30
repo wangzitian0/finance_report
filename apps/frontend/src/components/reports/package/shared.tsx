@@ -527,9 +527,18 @@ export function PackageSectionCards({
           <PackageMetric label={incompleteOpeningCoverage ? "Known Beginning Cash" : "Beginning Cash"} value={cf.summary.beginning_cash} currency={cf.currency} />
           <PackageMetric label="Ending Cash" value={cf.summary.ending_cash} currency={cf.currency} />
           {cf.cash_bridge?.opening_stock_adjustment && (
-            <PackageMetric label="Opening balance adjustment" value={cf.cash_bridge.opening_stock_adjustment} currency={cf.currency} />
+            <PackageMetric
+              label="Opening balance adjustment"
+              value={cf.cash_bridge.opening_stock_adjustment}
+              currency={cf.currency}
+            />
           )}
         </dl>
+        {cf.cash_bridge?.opening_gap_months && cf.cash_bridge.opening_gap_months.length > 0 && (
+          <p className="mt-2 text-xs text-[var(--warning)]">
+            Opening gap adjustment (3198). Missing month(s): {cf.cash_bridge.opening_gap_months.join(", ")}.
+          </p>
+        )}
         {cf.proof_reasons?.includes("opening_position_unproven") && (
           <p className="mt-3 text-sm text-[var(--warning)]">Opening balance evidence needs review. Cash flow is not yet verified.</p>
         )}

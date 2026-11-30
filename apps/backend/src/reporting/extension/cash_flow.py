@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Select, exists, select
+from sqlalchemy import Select, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -116,6 +116,26 @@ class _LineFacts:
     currency: str
     event_type: str | None
     economic_category: str | None
+    gap_start: str | None = None
+    gap_end: str | None = None
+
+
+def _gap_months_between(gap_start: str | None, gap_end: str | None) -> list[str]:
+    if not gap_start or not gap_end:
+        return []
+    try:
+        start_d = date.fromisoformat(gap_start) + timedelta(days=1)
+        end_d = date.fromisoformat(gap_end) - timedelta(days=1)
+    except ValueError:
+        return []
+    if start_d > end_d:
+        return []
+    months: list[str] = []
+    year, month = start_d.year, start_d.month
+    while date(year, month, 1) <= end_d and len(months) < 120:
+        months.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return months
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +257,8 @@ async def _load_cash_events(
                     currency=row.currency,
                     event_type=row.event_type,
                     economic_category=row.economic_category,
+                    gap_start=row.gap_start,
+                    gap_end=row.gap_end,
                 ),
                 account_by_id[row.account_id],
             )
@@ -281,6 +303,8 @@ def _cash_event_rows_statement(
             JournalLine.currency,
             JournalLine.event_type,
             JournalLine.tags["economic_category"].astext.label("economic_category"),
+            JournalLine.tags["gap_start"].astext.label("gap_start"),
+            JournalLine.tags["gap_end"].astext.label("gap_end"),
             Account.id.label("account_id"),
             JournalEntry.id.label("entry_id"),
             JournalEntry.entry_date,
@@ -349,11 +373,18 @@ async def generate_cash_flow(
     end_date: date,
     currency: str | None = None,
     cash_account_ids: frozenset[UUID] | None = None,
+    empty_custody_proven: bool | None = None,
 ) -> dict[str, object]:
     """Generate cash flow from journal-entry cash-touch events, never account-period inference."""
     return (
         await _build_cash_flow(
-            db, user_id, start_date=start_date, end_date=end_date, currency=currency, cash_account_ids=cash_account_ids
+            db,
+            user_id,
+            start_date=start_date,
+            end_date=end_date,
+            currency=currency,
+            cash_account_ids=cash_account_ids,
+            empty_custody_proven=empty_custody_proven,
         )
     ).document
 
@@ -459,12 +490,41 @@ def _select_cash_account_ids(
         selected_ids = {account_id for account_id in cash_account_ids if account_id in account_ids}
         exact_selected_ids = set(selected_ids)
 
-    selected_ids.update(
-        account.id
-        for account in accounts
-        if account.is_system and account.code == _PROCESSING_ACCOUNT.code and account.type == AccountType.ASSET
-    )
+    if selected_ids:
+        selected_ids.update(
+            account.id
+            for account in accounts
+            if account.is_system and account.code == _PROCESSING_ACCOUNT.code and account.type == AccountType.ASSET
+        )
     return frozenset(selected_ids), frozenset(exact_selected_ids)
+
+
+async def _has_unbacked_asset_cash_lines(db: AsyncSession, user_id: UUID, *, end_date: date) -> bool:
+    foreign_line = aliased(JournalLine)
+    foreign_account = aliased(Account)
+    has_foreign_account = exists(
+        select(foreign_line.id)
+        .join(foreign_account, foreign_line.account_id == foreign_account.id)
+        .where(foreign_line.journal_entry_id == JournalEntry.id)
+        .where(foreign_account.user_id != user_id)
+    )
+    stmt = (
+        select(JournalLine.id)
+        .join(Account, JournalLine.account_id == Account.id)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalEntry.user_id == user_id,
+            Account.user_id == user_id,
+            ~has_foreign_account,
+            active_journal_entry_filter(JournalEntry),
+            JournalEntry.entry_date <= end_date,
+            Account.type == AccountType.ASSET,
+            Account.is_system.is_(False),
+            or_(Account.code.is_(None), Account.code != "1300"),
+        )
+        .limit(1)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none() is not None
 
 
 async def cash_opening_positions(
@@ -532,6 +592,7 @@ async def _build_cash_flow(
     end_date: date,
     currency: str | None,
     cash_account_ids: frozenset[UUID] | None,
+    empty_custody_proven: bool | None = None,
 ) -> _CashFlowBuild:
     """Build the cash-flow document and its line records in one pass over cash events."""
     if start_date > end_date:
@@ -580,11 +641,26 @@ async def _build_cash_flow(
     records: list[_LineRecord] = []
     unclassified_cash = Decimal("0")
     opening_stock_adjustment = Decimal("0")
+    opening_gap_months: set[str] = set()
     proof_reasons: set[str] = set()
     if cash_account_ids is None:
         proof_reasons.add("cash_identity_compatibility_fallback")
     elif not exact_selected_ids:
-        proof_reasons.add("cash_identity_missing")
+        if len(cash_account_ids) > 0:
+            proof_reasons.add("cash_identity_missing")
+        else:
+            is_proven_empty = empty_custody_proven
+            if is_proven_empty is None:
+                from src.extraction import list_statement_contributions
+
+                has_auth_stmt = any(
+                    c.is_authoritative for c in await list_statement_contributions(db, user_id=user_id, as_of=end_date)
+                )
+                is_proven_empty = has_auth_stmt and not await _has_unbacked_asset_cash_lines(
+                    db, user_id, end_date=end_date
+                )
+            if not is_proven_empty:
+                proof_reasons.add("cash_identity_missing")
 
     if any(position.state != "authoritative" or position.decision is None for position in opening_positions):
         proof_reasons.add("opening_position_unproven")
@@ -640,6 +716,9 @@ async def _build_cash_flow(
                 beginning_cash += opening_amount
             else:
                 opening_stock_adjustment += opening_amount
+                for line, _account in opening_lines:
+                    if line.event_type == account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE:
+                        opening_gap_months.update(_gap_months_between(line.gap_start, line.gap_end))
             lineage = _event_lineage(event, activity=None, reason_code="opening_stock")
             event_lineage.append(lineage)
             records.append(_line_record(event, CASH_FLOW_OPENING_STOCK_LINE_ID, opening_amount, lineage))
@@ -747,6 +826,7 @@ async def _build_cash_flow(
                 "unclassified_cash": _quantize_money(unclassified_cash),
                 "fx_effect": bridge.fx_effect,
                 "opening_stock_adjustment": _quantize_money(opening_stock_adjustment),
+                **({"opening_gap_months": sorted(opening_gap_months)} if opening_gap_months else {}),
                 "cash_delta": bridge.cash_delta,
                 "discrepancy": bridge.discrepancy,
                 "reconciles": bridge.reconciles,
