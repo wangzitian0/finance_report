@@ -271,8 +271,15 @@ async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, in
         "src.portfolio.extension.performance._xirr_newton",
         lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("forced failure")),
     )
-    with pytest.raises(XIRRCalculationError):
-        await calculate_xirr(db, test_user.id, base_currency="SGD")
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        with pytest.raises(XIRRCalculationError):
+            await calculate_xirr(db, test_user.id, base_currency="SGD")
+    assert logs and "cash_flows" not in logs[-1]
+    assert (
+        "1000000" not in repr(logs[-1]) and logs[-1]["error_type"] == "ValueError" and logs[-1]["cash_flow_count"] >= 2
+    )
 
 
 def test_xirr_solver_helpers_and_AC17_10_5_no_float():

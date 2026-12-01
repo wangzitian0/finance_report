@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import datetime
 import logging
+import sys
+import traceback
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -81,6 +83,22 @@ def _sanitize_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _format_redacted_exc_info(exc_info: Any) -> str | None:
+    """Format exc_info into a PII-redacted traceback string."""
+    if not exc_info:
+        return None
+    if isinstance(exc_info, BaseException):
+        resolved = (type(exc_info), exc_info, exc_info.__traceback__)
+    elif isinstance(exc_info, tuple) and len(exc_info) == 3:
+        resolved = exc_info
+    else:
+        resolved = sys.exc_info()
+    if resolved[0] is None and resolved[1] is None:
+        return None
+    formatted = "".join(traceback.format_exception(*resolved))
+    return _redact_detected_pii(formatted)
+
+
 class _StructuredLogger:
     """Thin stdlib logger adapter supporting keyword fields while honoring SDK JSON formatting."""
 
@@ -100,19 +118,22 @@ class _StructuredLogger:
         ctx_vars = structlog.contextvars.get_contextvars()
         merged = {**ctx_vars, **self._bound, **(caller_extra or {}), **kwargs}
         safe = _sanitize_fields(merged)
+        safe_args = tuple(_sanitize_value(arg) for arg in args)
         msg = _redact_detected_pii(event) if isinstance(event, str) else event
+        if exc_info:
+            redacted_tb = _format_redacted_exc_info(exc_info)
+            if redacted_tb is not None:
+                safe["exception"] = redacted_tb
         if structlog.is_configured():
             sl = structlog.get_logger(self._name)
-            if exc_info is not None:
-                safe["exc_info"] = exc_info
-            getattr(sl, method)(msg, *args, **safe)
+            getattr(sl, method)(msg, *safe_args, **safe)
             return
         safe_extra = {k if k not in _RESERVED_RECORD_ATTRS else f"field_{k}": v for k, v in safe.items()}
         self._std.log(
             level,
             msg,
-            *args,
-            exc_info=exc_info,
+            *safe_args,
+            exc_info=None,
             stack_info=stack_info,
             stacklevel=stacklevel,
             extra=safe_extra or None,
@@ -137,8 +158,7 @@ class _StructuredLogger:
         self._emit(logging.CRITICAL, "critical", event, *args, **kwargs)
 
     def exception(self, event: str, *args: Any, **kwargs: Any) -> None:
-        kwargs.setdefault("exc_info", True)
-        self._emit(logging.ERROR, "exception", event, *args, **kwargs)
+        self._emit(logging.ERROR, "error", event, *args, exc_info=kwargs.pop("exc_info", True), **kwargs)
 
 
 def get_logger(name: str | None = None) -> _StructuredLogger:

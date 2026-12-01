@@ -9,7 +9,13 @@ from __future__ import annotations
 import hashlib
 import re
 
-from src.advisor.base.constants import DISCLAIMER_BY_LANG, SENSITIVE_NUMBER_RE
+from src.advisor.base.constants import (
+    DISCLAIMER_BY_LANG,
+    SENSITIVE_NUMBER_RE,
+    SENSITIVE_PASSWORD_RE,
+    SENSITIVE_PATTERNS,
+    SENSITIVE_SECRET_CODE_RE,
+)
 from src.advisor.base.prompt import DISCLAIMER_EN
 
 
@@ -30,8 +36,10 @@ def normalize_question(message: str) -> str:
 
 
 def redact_sensitive(text: str) -> str:
-    """Redact long number sequences to avoid sensitive data leaks."""
-    return SENSITIVE_NUMBER_RE.sub("[REDACTED]", text)
+    """Redact sensitive number sequences and labeled credentials to avoid leaks."""
+    redacted = SENSITIVE_NUMBER_RE.sub("[REDACTED]", text)
+    redacted = SENSITIVE_SECRET_CODE_RE.sub(r"\1[REDACTED]", redacted)
+    return SENSITIVE_PASSWORD_RE.sub(r"\1[REDACTED]", redacted)
 
 
 def ensure_disclaimer(text: str, language: str) -> str:
@@ -61,12 +69,17 @@ class StreamRedactor:
         if cut <= 0:
             self._buffer = combined
             return ""
-        # A number that crosses the cut stays whole in the buffer: its digits must not leave in two parts, because
-        # a model streams deltas of a few characters and the pattern cannot match a part (#3209 review).
-        for match in SENSITIVE_NUMBER_RE.finditer(combined):
-            if match.start() < cut < match.end():
-                cut = match.start()
+        # Hold any sensitive match that crosses the cut so streamed deltas never split a secret across chunks (#3209, #3218).
+        while True:
+            next_cut = cut
+            for pattern in SENSITIVE_PATTERNS:
+                for match in pattern.finditer(combined):
+                    if match.start() < cut < match.end():
+                        next_cut = min(next_cut, match.start())
+                        break
+            if next_cut == cut:
                 break
+            cut = next_cut
         self._buffer = combined[cut:]
         return redact_sensitive(combined[:cut])
 

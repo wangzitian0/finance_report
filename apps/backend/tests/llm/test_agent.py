@@ -273,3 +273,56 @@ async def test_iterate_text_forwards_an_error_that_is_not_an_exception_instead_o
     with pytest.raises(UnexpectedExternalIO, match="a guard refused"):
         await asyncio.wait_for(read(), timeout=5)
     assert seen == ["a "]
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_kind"),
+    [
+        (
+            lambda: ModelHTTPError(
+                status_code=429, model_name="m", body={"error": {"message": "PROMPT_SECRET_MARKER"}}
+            ),
+            ModelFailureKind.RATE_LIMIT,
+        ),
+        (
+            lambda: __import__("pydantic_ai.exceptions", fromlist=["ContentFilterError"]).ContentFilterError(
+                "PROMPT_SECRET_MARKER"
+            ),
+            ModelFailureKind.BAD_REPLY,
+        ),
+        (
+            lambda: __import__("pydantic_ai.exceptions", fromlist=["UnexpectedModelBehavior"]).UnexpectedModelBehavior(
+                "PROMPT_SECRET_MARKER"
+            ),
+            ModelFailureKind.BAD_REPLY,
+        ),
+        (lambda: RuntimeError("PROMPT_SECRET_MARKER"), ModelFailureKind.UNCLASSIFIED),
+    ],
+)
+async def test_failed_model_calls_log_only_class_not_raw_summary(fake_llm, exc_factory, expected_kind) -> None:
+    """#3058: model failures across complete_text, stream_text, and iterate_text never log prompt/provider text."""
+    from structlog.testing import capture_logs
+
+    def fail(_content):
+        raise exc_factory()
+
+    fake_llm(fail)
+    with capture_logs() as logs:
+        with pytest.raises(ModelCallFailed) as r1:
+            await complete_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1)
+        with pytest.raises(ModelCallFailed) as r2:
+            async with stream_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1) as pieces:
+                [piece async for piece in pieces]
+        with pytest.raises(ModelCallFailed) as r3:
+            async for _piece in iterate_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1):
+                pass
+
+    for raised in (r1, r2, r3):
+        assert raised.value.kind is expected_kind
+        assert "PROMPT_SECRET_MARKER" not in raised.value.summary
+        assert "PROMPT_SECRET_MARKER" not in str(raised.value)
+    model_logs = [entry for entry in logs if entry.get("event") == "Model call failed"]
+    assert len(model_logs) == 3
+    for entry in model_logs:
+        assert "PROMPT_SECRET_MARKER" not in repr(entry)
+        assert "summary" not in entry and "error_class" in entry
