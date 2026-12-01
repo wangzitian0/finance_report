@@ -1121,43 +1121,61 @@ def test_pdf_fixture_generator_runs_module_from_repo_root(
     assert pdfs[0].stat().st_size > 0
 
 
-def test_e2e_browser_fixture_is_session_scoped() -> None:
-    """E2E browser fixture reuses one Chromium process per session/worker."""
+def test_e2e_playwright_fixtures_match_the_root_asyncio_loop_scope() -> None:
+    """A Playwright fixture wider than function scope needs a session asyncio loop.
+
+    Playwright objects are bound to the loop that created them. The e2e gate runs with the
+    root pytest.ini. Reproduced 2026-12-01 with the real tests/e2e/conftest.py: a session-scoped
+    `browser` plus the root config (no loop scope) hangs in `browser.new_context()`; the same
+    fixture passes with tests/e2e/pytest.ini (session loops). #3276 broke the Staging gate of
+    v3.2.83 this way.
+    """
     import ast
+    import configparser
+
+    root_ini = configparser.ConfigParser()
+    root_ini.read(ROOT / "pytest.ini", encoding="utf-8")
+    section = root_ini["pytest"]
+    session_loops = (
+        section.get("asyncio_default_fixture_loop_scope", "").strip() == "session"
+        and section.get("asyncio_default_test_loop_scope", "").strip() == "session"
+    )
+
+    def fixture_scope(decorator: ast.expr) -> str | None:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        name = (
+            target.attr
+            if isinstance(target, ast.Attribute)
+            else getattr(target, "id", "")
+        )
+        if name != "fixture":
+            return None
+        if isinstance(decorator, ast.Call):
+            for kw in decorator.keywords:
+                if kw.arg == "scope" and isinstance(kw.value, ast.Constant):
+                    return str(kw.value.value)
+        return "function"
 
     tree = ast.parse((ROOT / "tests/e2e/conftest.py").read_text(encoding="utf-8"))
-    browser_fn = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "browser"
+    wide: list[str] = []
+    checked = 0
+    for node in tree.body:
+        if not isinstance(node, ast.AsyncFunctionDef) or node.returns is None:
+            continue
+        if not any(
+            token in ast.unparse(node.returns)
+            for token in ("Browser", "BrowserContext", "Page")
+        ):
+            continue
+        scopes = [s for d in node.decorator_list if (s := fixture_scope(d))]
+        checked += 1
+        if scopes and scopes[0] != "function":
+            wide.append(f"{node.name} (scope={scopes[0]})")
+    assert checked >= 1, "no Playwright fixture found: the guard checks nothing"
+    assert session_loops or not wide, (
+        f"Playwright fixtures wider than function scope need session asyncio loops in "
+        f"pytest.ini: {wide}"
     )
-    assert any(
-        isinstance(dec, ast.Call)
-        and isinstance(dec.func, ast.Attribute)
-        and dec.func.attr == "fixture"
-        and any(
-            kw.arg == "scope"
-            and isinstance(kw.value, ast.Constant)
-            and kw.value.value == "session"
-            for kw in dec.keywords
-        )
-        for dec in browser_fn.decorator_list
-    )
-    e2e_ini = (ROOT / "tests/e2e/pytest.ini").read_text(encoding="utf-8")
-    assert "asyncio_default_fixture_loop_scope = session" in e2e_ini
-    assert "asyncio_default_test_loop_scope = session" in e2e_ini
-
-    from common.testing import test_selection
-
-    calls: list[list[str]] = []
-    test_selection.run_pytest(
-        ["tests/e2e/test_auth_flows.py"],
-        "e2e",
-        stage_env={},
-        runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
-    )
-    assert "asyncio_default_fixture_loop_scope=session" in calls[-1]
-    assert "asyncio_default_test_loop_scope=session" in calls[-1]
 
 
 @pytest.mark.asyncio

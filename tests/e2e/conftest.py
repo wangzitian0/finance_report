@@ -154,7 +154,12 @@ async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
     release_ephemeral_e2e_user(state)
 
 
-@pytest.fixture(scope="session")
+# Function scope on purpose. Playwright objects are bound to the event loop that created
+# them. The gate runs with the root pytest.ini, which sets no asyncio loop scope, so a
+# session-scoped `browser` is created on another loop than the test and
+# `browser.new_context()` hangs (reproduced 2026-12-01; #3276 broke the Staging gate of
+# v3.2.83 this way).
+@pytest.fixture
 async def browser() -> AsyncGenerator[Browser, None]:
     async with async_playwright() as p:
         browser = await p.chromium.launch(
