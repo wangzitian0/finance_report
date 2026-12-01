@@ -22,8 +22,7 @@
           "frontend_test_ref": "apps/frontend/src/__tests__/loginPage.test.tsx",
           "e2e_test_ref": "tests/e2e/test_auth_flows.py",
           "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#2978"
+          "gap_issue": null
         },
         {
           "id": "UC-02",
@@ -58,11 +57,10 @@
           "backend_endpoint": "POST /accounts",
           "invariant": "Account hierarchy is acyclic, tenant-owned, and protects system clearing/equity accounts",
           "backend_test_ref": "apps/backend/tests/accounting/test_accounts_endpoints.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/accountsPage.test.tsx",
+          "frontend_test_ref": "apps/frontend/src/__tests__/accountFormModal.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#2957"
+          "gap_issue": null
         },
         {
           "id": "UC-04",
@@ -165,8 +163,7 @@
           "frontend_test_ref": "apps/frontend/src/__tests__/statementDetailReview.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#2983"
+          "gap_issue": null
         },
         {
           "id": "UC-09",
@@ -202,8 +199,7 @@
           "frontend_test_ref": "apps/frontend/src/__tests__/statementRuns.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#3029"
+          "gap_issue": null
         },
         {
           "id": "UC-11",
@@ -290,8 +286,7 @@
           "benchmark_cases": [
             "1"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#3112"
+          "gap_issue": null
         },
         {
           "id": "UC-15",
@@ -429,8 +424,7 @@
           "benchmark_cases": [
             "2"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#3055"
+          "gap_issue": null
         },
         {
           "id": "UC-22",
@@ -557,8 +551,7 @@
           "benchmark_cases": [
             "3"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#2928, #2890"
+          "gap_issue": null
         },
         {
           "id": "UC-28",
@@ -666,8 +659,7 @@
           "benchmark_cases": [
             "5"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#2920"
+          "gap_issue": null
         },
         {
           "id": "UC-33",
@@ -805,8 +797,7 @@
           "frontend_test_ref": "apps/frontend/src/__tests__/investmentPerformanceSchedule.test.tsx",
           "e2e_test_ref": null,
           "benchmark_cases": [],
-          "gap_kind": "partial",
-          "gap_issue": "#2923"
+          "gap_issue": null
         }
       ]
     },
@@ -888,13 +879,12 @@
           "invariant": "When Equation Delta != 0, returns classified cause: UNPOSTED_DRAFT, FX_ROUNDING_DRIFT, UNKNOWN_DISCREPANCY",
           "backend_test_ref": "apps/backend/tests/reporting/test_equation_diagnostics.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/balanceSheetPage.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "tests/e2e/test_sparse_then_fill_journey.py",
           "benchmark_cases": [
             "1",
             "6"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#2963"
+          "gap_issue": null
         },
         {
           "id": "UC-44",
