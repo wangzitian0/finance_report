@@ -72,7 +72,7 @@ async def submit_parse_pipeline(
     content: bytes,
     use_case_factory: Callable[[], StatementIngestionUseCase],
 ) -> asyncio.Task[None] | None:
-    """Dispatch statement parsing to Prefect when configured; fail closed if PREFECT_API_URL is set."""
+    """Dispatch non-CSV parsing to Prefect when configured; run deterministic CSVs in-process."""
 
     def _run_in_process() -> asyncio.Task[None]:
         use_case = use_case_factory()
@@ -84,9 +84,15 @@ async def submit_parse_pipeline(
             )
         )
         task.add_done_callback(_consume_background_task_exception)
+        logger.info(
+            "statement.parse.submitted_in_process",
+            statement_id=str(job.statement_id),
+            filename=job.filename,
+            request_id=job.request_id,
+        )
         return task
 
-    if settings.prefect_api_url:
+    if settings.prefect_api_url and not job.filename.lower().endswith(".csv"):
         import time
 
         from prefect.deployments import run_deployment

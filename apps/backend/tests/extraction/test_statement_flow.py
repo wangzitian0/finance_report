@@ -14,16 +14,16 @@ from src.extraction.extension import statement_pipeline
 pytestmark = pytest.mark.no_db
 
 
-def _parse_job() -> ParseJob:
+def _parse_job(filename: str = "stmt.pdf") -> ParseJob:
     return ParseJob(
         statement_id=uuid4(),
         run_id=uuid4(),
-        filename="stmt.pdf",
+        filename=filename,
         institution="DBS",
         user_id=uuid4(),
         account_id=None,
         file_hash="abc",
-        storage_key="statements/stmt.pdf",
+        storage_key=f"statements/{filename}",
         request_id="req-1",
     )
 
@@ -54,6 +54,40 @@ async def test_prefect_api_url_fails_closed_for_parse_and_classify(monkeypatch: 
             uuid4(), session_maker=MagicMock(), posting_dependencies=MagicMock()
         )
     assert create_task_called is False
+
+
+async def test_csv_parse_runs_in_process_when_prefect_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deterministic CSV uploads run in-process without calling Prefect even when PREFECT_API_URL is set."""
+    import prefect.deployments as prefect_deployments
+
+    monkeypatch.setattr(statement_pipeline.settings, "prefect_api_url", "http://prefect:4200/api")
+    run_deployment_mock = AsyncMock(side_effect=AssertionError("CSV parse must not submit to Prefect"))
+    monkeypatch.setattr(prefect_deployments, "run_deployment", run_deployment_mock)
+
+    logger_info_calls: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        statement_pipeline.logger,
+        "info",
+        lambda event, **kwargs: logger_info_calls.append((event, kwargs)),
+    )
+
+    use_case = MagicMock()
+    use_case.execute = AsyncMock(return_value=None)
+    factory = MagicMock(return_value=use_case)
+
+    csv_job = _parse_job(filename="Statement.CSV")
+    task = await statement_pipeline.submit_parse_pipeline(
+        job=csv_job,
+        content=b"date,description,amount\n",
+        use_case_factory=factory,
+    )
+    assert isinstance(task, asyncio.Task)
+    await task
+
+    factory.assert_called_once()
+    use_case.execute.assert_awaited_once_with(csv_job, content=b"date,description,amount\n")
+    run_deployment_mock.assert_not_called()
+    assert any(event == "statement.parse.submitted_in_process" for event, _ in logger_info_calls)
 
 
 def test_register_prefect_deployment_registers_all_pool_flows(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,6 +126,8 @@ def test_register_prefect_deployment_registers_all_pool_flows(monkeypatch: pytes
         "parsing-supervisor-reap",
     ]
     assert all(pool == "finance-report" for _, pool, _ in registered)
+    reap_entry = next(kwargs for name, _, kwargs in registered if name == "parsing-supervisor-reap")
+    assert reap_entry["interval"] == 300
 
     registered.clear()
     monkeypatch.setenv("ENVIRONMENT", "staging")

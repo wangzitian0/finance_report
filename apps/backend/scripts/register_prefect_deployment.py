@@ -86,7 +86,7 @@ def main() -> int:
             parsing_supervisor_reap_flow,
             "parsing-supervisor-reap",
             "src/statement_flow.py:parsing_supervisor_reap_flow",
-            {"interval": 60},
+            {"interval": 300},
         ),
     ]
     env_name = (os.environ.get("ENVIRONMENT") or settings.environment or "").strip().lower()

@@ -200,7 +200,7 @@ class ScenarioBenchmarkRunner:
         client: httpx.Client,
         statement_id: str,
         max_wait_seconds: int = 150,
-        poll_interval: int = 3,
+        poll_interval: int = 1,
         max_rate_limit_retries: int = 2,
         retry_backoff_seconds: float = 15.0,
     ) -> dict[str, Any]:

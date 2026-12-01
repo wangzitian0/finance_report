@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 
 import { DetailDialog } from "@/components/ui/Overlay";
@@ -236,20 +236,37 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
   const [filteredChecks, setFilteredChecks] = useState<ConsistencyCheck[] | null>(null);
 
   const isRunReview = Boolean(runId);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const fetchData = useCallback(async () => {
+  const loadQueue = useCallback(async () => {
+    const fetchQueue = () => apiOperation("get_stage2_review_queue_reconciliation_review_queue_get", { query: { run_id: runId } });
     try {
-      const result = await apiOperation("get_stage2_review_queue_reconciliation_review_queue_get", { query: { run_id: runId } });
+      let result: Stage2Data;
+      try {
+        result = await fetchQueue();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (!mountedRef.current) return;
+        result = await fetchQueue();
+      }
+      if (!mountedRef.current) return;
       setData(result);
       setError(null);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load review queue");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [runId]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { loadQueue(); }, [loadQueue]);
 
   const fetchProcessingSummary = useCallback(async () => {
     if (!isRunReview) return;
@@ -320,7 +337,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       const result = await apiOperation("batch_update_matches_reconciliation_matches_post", { body: { action: "accept", match_ids: Array.from(selectedMatches) } });
       showToast(`Approved ${result.approved_count} matches`, "success");
       setSelectedMatches(new Set());
-      fetchData();
+      loadQueue();
       fetchFilteredChecks();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to approve", "error");
@@ -336,7 +353,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       const result = await apiOperation("batch_update_matches_reconciliation_matches_post", { body: { action: "reject", match_ids: Array.from(selectedMatches) } });
       showToast(`Rejected ${result.rejected_count} matches`, "success");
       setSelectedMatches(new Set());
-      fetchData();
+      loadQueue();
       fetchFilteredChecks();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to reject", "error");
@@ -356,7 +373,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       const result = await apiOperation("batch_update_matches_reconciliation_matches_post", { body: { action: "accept", match_ids: matchIds, run_id: runId } });
       showToast(`Approved ${result.approved_count} run matches`, "success");
       setSelectedMatches(new Set());
-      fetchData();
+      loadQueue();
       fetchFilteredChecks();
       fetchProcessingSummary();
     } catch (err) {
@@ -375,7 +392,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       showToast(`Check ${labels[action] ?? `${action}ed`}`, "success");
       setResolveDialogOpen(false);
       setSelectedCheck(null);
-      fetchData();
+      loadQueue();
       fetchFilteredChecks();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to resolve", "error");
@@ -384,12 +401,22 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
     }
   };
 
+  const pageHeader = !embedded && (
+    <div className="mb-6">
+      <h1 className="page-title">Review queue</h1>
+      <p className="page-description">{isRunReview ? "Matches and checks from this reconciliation run that need a human check before they post." : "Matches and checks that need a human check before they post to your books."}</p>
+    </div>
+  );
+
   if (loading) {
     return (
-      <div className="py-4">
-        <div className="card p-8 text-center text-muted">
-          <div className="inline-block w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin mb-2" />
-          <p className="text-sm">Loading review queue...</p>
+      <div className="space-y-4">
+        {pageHeader}
+        <div className="py-4">
+          <div className="card p-8 text-center text-muted">
+            <div className="inline-block w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin mb-2" />
+            <p className="text-sm">Loading review queue...</p>
+          </div>
         </div>
       </div>
     );
@@ -397,10 +424,13 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
 
   if (!data) {
     return (
-      <div className="py-4">
-        <div className="card p-8 text-center">
-          <p className="text-muted mb-4">Failed to load review queue</p>
-          <button type="button" onClick={fetchData} className="btn-primary">Retry</button>
+      <div className="space-y-4">
+        {pageHeader}
+        <div className="py-4">
+          <div className="card p-8 text-center">
+            <p className="text-muted mb-4">Failed to load review queue</p>
+            <button type="button" onClick={loadQueue} className="btn-primary">Retry</button>
+          </div>
         </div>
       </div>
     );
@@ -415,12 +445,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
 
   return (
     <div className="space-y-4">
-      {!embedded && (
-        <div className="mb-6">
-          <h1 className="page-title">Review queue</h1>
-          <p className="page-description">{isRunReview ? "Matches and checks from this reconciliation run that need a human check before they post." : "Matches and checks that need a human check before they post to your books."}</p>
-        </div>
-      )}
+      {pageHeader}
       {isRunReview && (
         <RunSummaryPanel
           runId={runId}
