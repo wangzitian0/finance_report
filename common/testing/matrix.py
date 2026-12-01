@@ -132,6 +132,7 @@ CORE_JOURNEY_ONLY_FILES: frozenset[str] = frozenset(
         "tests/e2e/test_transfer_processing_journey.py",
         "tests/e2e/test_opening_balance_browser_journey.py",
         "tests/e2e/test_twelve_month_journey.py",
+        "tests/e2e/test_sparse_then_fill_journey.py",
         "tests/e2e/test_confidence_metrics_journey.py",
     }
 )
@@ -228,6 +229,11 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "test_twelve_month_journey.py",
         (NEEDS_DEPLOYED_ENV,),
         "Core-journey board proof U9 (#2370): post-deploy core_journey lane.",
+    ),
+    _e2e(
+        "test_sparse_then_fill_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey board proof U15 (#2976): sparse-then-fill statement chain rollforward.",
     ),
     _e2e(
         "test_confidence_metrics_journey.py",
@@ -390,7 +396,10 @@ def preview_minimum_e2e_selection() -> tuple[str, ...]:
 SUPPLEMENTAL_LLM_FILES = ["tests/e2e/test_statement_upload_e2e.py"]
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
 CORE_JOURNEY_MAP_PATH = REPO_ROOT / "common/testing/data/core-journey-checkpoints.json"
-CORE_JOURNEY_LAST = ("tests/e2e/test_twelve_month_journey.py",)
+CORE_JOURNEY_LAST = (
+    "tests/e2e/test_twelve_month_journey.py",
+    "tests/e2e/test_sparse_then_fill_journey.py",
+)
 _CONNECTIVITY_FILE = "tests/e2e/test_ai_provider_connectivity.py"
 
 

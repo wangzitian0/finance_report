@@ -15,7 +15,8 @@
     {"id": "U11", "title": "A report line traces to its source decision", "uc_ids": ["UC-48"]},
     {"id": "U12", "title": "The test ran against the pinned deployed revision", "uc_ids": ["UC-04", "UC-05", "UC-06", "UC-13", "UC-50"]},
     {"id": "U13", "title": "The proportion of low-confidence data is measured", "uc_ids": ["UC-20"]},
-    {"id": "U14", "title": "The assistant answer equals the reports, cites them, and invents no amount for a period with no data", "uc_ids": ["UC-50"]}
+    {"id": "U14", "title": "The assistant answer equals the reports, cites them, and invents no amount for a period with no data", "uc_ids": ["UC-50"]},
+    {"id": "U15", "title": "Two distant statements surface missing months, calibrate 3198, and tie out when middle months arrive", "uc_ids": ["UC-06", "UC-43", "UC-45"]}
   ],
   "proofs": [
     {
@@ -62,6 +63,11 @@
       "test": "test_assistant_chat_journey::test_assistant_answers_from_the_data_of_the_user",
       "file": "tests/e2e/test_assistant_chat_journey.py",
       "reaches": ["U12", "U14"]
+    },
+    {
+      "test": "test_sparse_then_fill_journey::test_sparse_statements_surface_gaps_and_converge_when_middle_months_arrive",
+      "file": "tests/e2e/test_sparse_then_fill_journey.py",
+      "reaches": ["U12", "U15"]
     }
   ]
 }

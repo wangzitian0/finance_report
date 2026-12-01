@@ -143,11 +143,13 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
     assert by_id["UC-33"]["backend_endpoint"] == "POST /portfolio/trades"
     assert by_id["UC-33"]["gap_issue"] is None and not by_id["UC-33"].get("gap_kind")
     assert derive_proof_tier(by_id["UC-33"]) != ProofTier.L1_PARTIAL
+    assert by_id["UC-39"]["gap_issue"] is None and not by_id["UC-39"].get("gap_kind")
+    assert derive_proof_tier(by_id["UC-39"]) != ProofTier.L1_PARTIAL
     assert (
-        by_id["UC-39"]["gap_issue"] == "#2923"
-        and by_id["UC-39"]["gap_kind"] == "partial"
+        by_id["UC-31"]["gap_issue"] == "#2966"
+        and by_id["UC-31"]["gap_kind"] == "partial"
     )
-    assert derive_proof_tier(by_id["UC-39"]) == ProofTier.L1_PARTIAL
+    assert derive_proof_tier(by_id["UC-31"]) == ProofTier.L1_PARTIAL
     assert (
         by_id["UC-12"]["gap_kind"] == "gap" and by_id["UC-12"]["gap_issue"] == "#2964"
     )
@@ -212,7 +214,7 @@ def test_core_journey_checkpoints_map_to_valid_user_cases() -> None:
     payload = json.loads(checkpoints_path.read_text(encoding="utf-8"))
     by_id = {c["id"] for c in _all_user_cases()}
     checkpoints = payload.get("checkpoints") or []
-    assert [c["id"] for c in checkpoints] == [f"U{i}" for i in range(1, 15)]
+    assert [c["id"] for c in checkpoints] == [f"U{i}" for i in range(1, 16)]
     for cp in checkpoints:
         uc_ids = cp.get("uc_ids")
         assert isinstance(uc_ids, list) and uc_ids, (
