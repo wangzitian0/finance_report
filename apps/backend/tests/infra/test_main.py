@@ -49,6 +49,54 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
     )
 
 
+async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch) -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.service import init_service
+    from src import main as main_module
+    from src.boot import Bootloader, ServiceStatus
+    from src.runtime import DEPENDENCY_MANIFEST
+
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
+    monkeypatch.setattr(Bootloader, "_check_database", AsyncMock(return_value=ServiceStatus("database", "ok", "OK")))
+    monkeypatch.setattr(Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("minio", "ok", "OK")))
+    monkeypatch.setattr(Bootloader, "_check_cache", AsyncMock(return_value=ServiceStatus("cache", "ok", "OK")))
+    monkeypatch.setattr(
+        Bootloader, "_check_workflow_engine", AsyncMock(return_value=ServiceStatus("workflow_engine", "ok", "OK"))
+    )
+    monkeypatch.setattr(Bootloader, "_check_telemetry", AsyncMock(return_value=ServiceStatus("telemetry", "ok", "OK")))
+    monkeypatch.setattr(
+        Bootloader, "_check_ai_provider", AsyncMock(return_value=ServiceStatus("ai_provider", "error", "LLM timeout"))
+    )
+    monkeypatch.setattr(
+        Bootloader, "_check_analytics", AsyncMock(return_value=ServiceStatus("analytics", "error", "OpenPanel timeout"))
+    )
+    monkeypatch.setattr(
+        Bootloader, "_check_market_data", AsyncMock(return_value=ServiceStatus("market_data", "error", "Yahoo timeout"))
+    )
+
+    test_app = FastAPI()
+    init_service(
+        test_app,
+        "finance-report-backend",
+        checks=main_module._build_health_checks(),
+        manifest=DEPENDENCY_MANIFEST,
+        enable_otel=False,
+    )
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
+        resp = await c.get("/health?full=1")
+    payload = resp.json()
+    assert resp.status_code == 200
+    assert payload["status"] == "degraded"
+    for dep in ("market_data", "analytics", "llm"):
+        assert payload["checks"][dep]["status"] == "absent"
+        assert payload["checks"][dep]["required"] is False
+    for dep in ("database", "object_storage", "cache", "workflow_engine", "telemetry"):
+        assert payload["checks"][dep]["status"] == "present"
+        assert payload["checks"][dep]["required"] is True
+
+
 async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeypatch) -> None:
     from infra2_sdk.llm import LlmSettings
     from src import main as main_module

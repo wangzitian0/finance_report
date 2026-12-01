@@ -1250,3 +1250,183 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
     assert unreclaimable == [], (
         f"Generated test emails will not be reclaimed by account_purge.py: {unreclaimable}"
     )
+
+
+@pytest.mark.asyncio
+async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ast
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+    from tests.e2e import conftest as e2e_conftest
+    from tests.e2e import path_quality
+
+    # 1. path_quality takes 1 sample (not 6) and verify_session_target reuses cf-ray / /api/livez.
+    assert path_quality.SAMPLE_COUNT == 1
+    seen_urls: list[str] = []
+
+    class _HdrResp(BytesIO):
+        def __init__(self, body: bytes, cf_ray: str | None) -> None:
+            super().__init__(body)
+            self.headers = {"cf-ray": cf_ray} if cf_ray is not None else {}
+
+        def __enter__(self) -> _HdrResp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, **_kw: object) -> _HdrResp:
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        seen_urls.append(url)
+        if url.endswith("/api/health"):
+            return _HdrResp(b'{"git_sha": "v0.3.19"}', "abc-SIN")
+        return _HdrResp(b'{"status": "alive"}', None)
+
+    lines: list[str] = []
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(
+                get_plugin=lambda _n: SimpleNamespace(write_line=lines.append)
+            )
+        )
+    )
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
+    assert seen_urls == ["https://report-staging.example/api/health"]
+    assert any("edge location SIN" in line for line in lines)
+
+    seen_urls.clear()
+
+    def _fake_urlopen_no_cf_ray(req: Any, **_kw: object) -> _HdrResp:
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        seen_urls.append(url)
+        if url.endswith("/api/health"):
+            return _HdrResp(b'{"git_sha": "v0.3.19"}', None)
+        return _HdrResp(b'{"status": "alive"}', "xyz-LAX")
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen_no_cf_ray)
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
+    assert seen_urls == [
+        "https://report-staging.example/api/health",
+        "https://report-staging.example/api/livez",
+    ]
+
+    # 2. Neither conftest.py nor _journey_helpers.py imports playwright at top level.
+    for rel in ("tests/e2e/conftest.py", "tests/e2e/_journey_helpers.py"):
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+        top_imports = [
+            n
+            for n in tree.body
+            if isinstance(n, (ast.Import, ast.ImportFrom))
+            and (
+                (
+                    isinstance(n, ast.ImportFrom)
+                    and (n.module or "").startswith("playwright")
+                )
+                or (
+                    isinstance(n, ast.Import)
+                    and any(a.name.startswith("playwright") for a in n.names)
+                )
+            )
+        ]
+        assert top_imports == [], f"{rel} must lazy-import playwright: {top_imports}"
+
+    # 3. register_e2e_user skips AI classification when disable_auto_accept=True unless disabled explicitly.
+    patch_calls: list[dict[str, Any]] = []
+
+    class _FakeClient:
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *_a: object) -> bool:
+            return False
+
+        async def post(self, _url: str, *, json: dict[str, Any]) -> Any:
+            _ = json
+            return MagicMock(
+                status_code=201,
+                json=lambda: {"id": "user-1", "access_token": "tok-1"},
+            )
+
+        async def patch(
+            self, _url: str, *, json: dict[str, Any], headers: dict[str, str]
+        ) -> Any:
+            _ = headers
+            patch_calls.append(json)
+            return MagicMock(status_code=200)
+
+    monkeypatch.setattr(jh.httpx, "AsyncClient", lambda **_kw: _FakeClient())
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-core", disable_auto_accept=True
+    )
+    await jh.register_e2e_user(
+        "https://app.example",
+        "e2e-llm",
+        disable_auto_accept=True,
+        disable_ai_classification=False,
+    )
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-default", disable_auto_accept=False
+    )
+    assert patch_calls == [
+        {"auto_accept_ai_suggestions": False, "enable_ai_classification": False},
+        {"auto_accept_ai_suggestions": False},
+    ]
+
+    # Verify authenticated_page_unique keeps AI enabled for @pytest.mark.llm and off for non-llm core journeys.
+    recorded_reg: list[dict[str, Any]] = []
+
+    async def _fake_reg(base_url: str, prefix: str, **kw: Any) -> Any:
+        recorded_reg.append({"base_url": base_url, "prefix": prefix, **kw})
+        return SimpleNamespace(user_id="u", email="e@example.com", access_token="t")
+
+    monkeypatch.setattr(e2e_conftest, "register_e2e_user", _fake_reg)
+    monkeypatch.setattr(
+        e2e_conftest,
+        "open_authenticated_page",
+        AsyncMock(return_value=MagicMock(close=AsyncMock())),
+    )
+    monkeypatch.setattr(e2e_conftest, "_teardown_page", AsyncMock())
+
+    for markers, expected in (
+        ({}, {"disable_auto_accept": True, "disable_ai_classification": True}),
+        ({"llm"}, {"disable_auto_accept": True, "disable_ai_classification": False}),
+        (
+            {"llm", "product_defaults"},
+            {"disable_auto_accept": False, "disable_ai_classification": False},
+        ),
+    ):
+        req = SimpleNamespace(
+            node=SimpleNamespace(
+                get_closest_marker=lambda name, m=markers: object()
+                if name in m
+                else None
+            )
+        )
+        gen = e2e_conftest.authenticated_page_unique.__wrapped__(MagicMock(), req)
+        await anext(gen)
+        with pytest.raises(StopAsyncIteration):
+            await anext(gen)
+        assert (
+            recorded_reg[-1]["disable_auto_accept"] is expected["disable_auto_accept"]
+        )
+        assert (
+            recorded_reg[-1]["disable_ai_classification"]
+            is expected["disable_ai_classification"]
+        )
+
+    # 4. tests/e2e/requirements.txt pins all declared dependencies.
+    req_lines = [
+        line.strip()
+        for line in (ROOT / "tests/e2e/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert req_lines and all("==" in line for line in req_lines), req_lines

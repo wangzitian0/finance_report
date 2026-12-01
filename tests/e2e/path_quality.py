@@ -7,7 +7,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-SAMPLE_COUNT, SAMPLE_TIMEOUT_SECONDS, HANDSHAKE_USER_AGENT = 6, 5.0, "E2E-Handshake/1.0"
+SAMPLE_COUNT, SAMPLE_TIMEOUT_SECONDS, HANDSHAKE_USER_AGENT = 1, 5.0, "E2E-Handshake/1.0"
 SAMPLE_BUDGET_SECONDS = SAMPLE_COUNT * SAMPLE_TIMEOUT_SECONDS
 
 

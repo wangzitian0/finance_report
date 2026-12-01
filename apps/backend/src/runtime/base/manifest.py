@@ -2,14 +2,41 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from infra2_sdk.config import EnvironmentTier
 from infra2_sdk.service import Dependency, DependencyKind, DependencyManifest
 
-__all__ = ["DEPENDENCY_MANIFEST"]
+__all__ = [
+    "ADVISORY_DEPENDENCIES",
+    "ALL_DECLARED_DEPENDENCIES",
+    "AdvisoryDependency",
+    "DEPENDENCY_MANIFEST",
+]
 
 _ALL = frozenset(EnvironmentTier)
 _VPS = frozenset({EnvironmentTier.PREVIEW, EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
 _SP = frozenset({EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
+
+
+@dataclass(frozen=True)
+class AdvisoryDependency:
+    """An optional 3rd-party dependency probed in `/health` without flipping status to 503."""
+
+    name: str
+    kind: DependencyKind
+    env_vars: frozenset[str]
+    purpose: str
+    fallback: str
+    summary: str
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.name.replace("_", "").isalnum():
+            raise ValueError("advisory dependency name must be a non-empty identifier")
+        if not self.env_vars:
+            raise ValueError(f"advisory dependency {self.name!r} must declare environment variables")
+        if any(not k or k.upper() != k for k in self.env_vars):
+            raise ValueError("advisory dependency environment variables must be uppercase")
 
 
 def _dep(
@@ -25,6 +52,25 @@ def _dep(
         kind=kind,
         required_in=required_in,
         env_vars=frozenset(env_vars),
+        summary=summary,
+    )
+
+
+def _advisory(
+    name: str,
+    kind: DependencyKind,
+    *,
+    env_vars: tuple[str, ...],
+    purpose: str,
+    fallback: str,
+    summary: str,
+) -> AdvisoryDependency:
+    return AdvisoryDependency(
+        name=name,
+        kind=kind,
+        env_vars=frozenset(env_vars),
+        purpose=purpose,
+        fallback=fallback,
         summary=summary,
     )
 
@@ -56,13 +102,6 @@ DEPENDENCY_MANIFEST = DependencyManifest(
             summary="S3-compatible object storage for uploaded statements (S3_*).",
         ),
         _dep(
-            "llm",
-            DependencyKind.MODEL_DOMINANT,
-            _SP,
-            env_vars=("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL"),
-            summary="AI provider for statement extraction and advisor (LLM_*); required on staging and production.",
-        ),
-        _dep(
             "cache",
             DependencyKind.CODE_DOMINANT,
             _SP,
@@ -83,19 +122,37 @@ DEPENDENCY_MANIFEST = DependencyManifest(
             env_vars=("OTEL_EXPORTER_OTLP_ENDPOINT",),
             summary="OTel exporter (OTEL_EXPORTER_OTLP_ENDPOINT).",
         ),
-        _dep(
-            "analytics",
-            DependencyKind.CODE_DOMINANT,
-            _SP,
-            env_vars=("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID"),
-            summary="OpenPanel product analytics (OPENPANEL_API_URL).",
-        ),
-        _dep(
-            "market_data",
-            DependencyKind.CODE_DOMINANT,
-            _SP,
-            env_vars=("MARKET_DATA_YAHOO_TIMEOUT_SECONDS",),
-            summary="Yahoo Finance market-data fetch for report-side FX.",
-        ),
     )
+)
+
+ADVISORY_DEPENDENCIES: tuple[AdvisoryDependency, ...] = (
+    _advisory(
+        "llm",
+        DependencyKind.MODEL_DOMINANT,
+        env_vars=("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL"),
+        purpose="Statement extraction, AI classification suggestions, and financial advisor chat.",
+        fallback="Deterministic CSV/manual review and degraded chat/suggestion error handling when provider blips.",
+        summary="AI provider (LLM_*); advisory probe on staging and production (never flips /health to 503).",
+    ),
+    _advisory(
+        "analytics",
+        DependencyKind.CODE_DOMINANT,
+        env_vars=("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID"),
+        purpose="Product usage analytics tracking via OpenPanel.",
+        fallback="Drop/skip analytics telemetry events without failing core request paths.",
+        summary="OpenPanel product analytics (OPENPANEL_API_URL); advisory probe on staging and production.",
+    ),
+    _advisory(
+        "market_data",
+        DependencyKind.CODE_DOMINANT,
+        env_vars=("MARKET_DATA_YAHOO_TIMEOUT_SECONDS",),
+        purpose="Report-side FX and market price fetches via Yahoo Finance.",
+        fallback="Serve stored DB rates/prices and mark stale market data rather than failing /health.",
+        summary="Yahoo Finance market-data fetch; advisory probe on staging and production.",
+    ),
+)
+
+ALL_DECLARED_DEPENDENCIES: tuple[Dependency | AdvisoryDependency, ...] = (
+    *DEPENDENCY_MANIFEST,
+    *ADVISORY_DEPENDENCIES,
 )

@@ -604,7 +604,7 @@ def test_sdk_pin_reports_malformed_field(
 def test_background_jobs_dependencies_and_cli() -> None:
     import src.main as main_module
     from src.observability import telemetry_metrics
-    from src.runtime import BACKGROUND_JOBS, DEPENDENCY_MANIFEST
+    from src.runtime import ALL_DECLARED_DEPENDENCIES, BACKGROUND_JOBS
 
     job_names = [job.name for job in BACKGROUND_JOBS]
     cli_names = [job.cli_name for job in BACKGROUND_JOBS]
@@ -680,7 +680,7 @@ def test_background_jobs_dependencies_and_cli() -> None:
         "analytics": ("openpanel_api_url", "openpanel_client_id"),
         "market_data": ("market_data_yahoo_timeout_seconds",),
     }
-    assert set(expected_consumers) == DEPENDENCY_MANIFEST.names()
+    assert set(expected_consumers) == {d.name for d in ALL_DECLARED_DEPENDENCIES}
     combined = "\n".join(
         path.read_text(encoding="utf-8")
         for path in sorted((BACKEND_DIR / "src").rglob("*.py"))

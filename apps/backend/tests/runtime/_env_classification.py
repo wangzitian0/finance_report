@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from infra2_sdk.service import DependencyManifest
+from collections.abc import Iterable
+
 from pydantic_settings import BaseSettings
 
-from src.runtime.base.manifest import DEPENDENCY_MANIFEST
+from src.runtime.base.manifest import ALL_DECLARED_DEPENDENCIES, AdvisoryDependency, Dependency
 
 NON_DEPENDENCY_CATEGORIES: frozenset[str] = frozenset({"security", "deployment", "domain", "feature", "tuning"})
 
@@ -51,7 +52,7 @@ def settings_env_keys(settings_cls: type[BaseSettings], field_name: str) -> froz
 def check_env_classification(
     settings_cls: type[BaseSettings],
     *,
-    manifest: DependencyManifest = DEPENDENCY_MANIFEST,
+    manifest: Iterable[Dependency | AdvisoryDependency] = ALL_DECLARED_DEPENDENCIES,
     non_dependency_fields: dict[str, str] | None = None,
 ) -> list[str]:
     """Reconcile `Settings` against the manifest and return any violations."""

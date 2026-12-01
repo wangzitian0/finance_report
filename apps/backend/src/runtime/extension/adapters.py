@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import httpx
@@ -24,7 +25,11 @@ from infra2_sdk.storage import (
     redact_redis_error,
 )
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
 _HTTP_3S = HttpClientSettings(timeout_seconds=3.0, connect_timeout_seconds=3.0)
 _HTTP_5S = HttpClientSettings(timeout_seconds=5.0, connect_timeout_seconds=5.0)
@@ -45,18 +50,27 @@ def _absent(name: str, detail: str = "Not configured", start: float | None = Non
 
 
 class DatabaseCheck:
-    """Postgres reachability via `SELECT 1`."""
+    """Postgres reachability via `SELECT 1`, reusing the shared pooled engine when URLs match."""
 
     name = "database"
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, *, engine: AsyncEngine | None = None) -> None:
         self._database_url = database_url
+        self._engine = engine
 
     async def probe(self) -> ProbeResult:
         start = time.perf_counter()
-        engine = None
+        engine: AsyncEngine | None = self._engine
+        owns_engine = False
         try:
-            engine = create_async_engine(self._database_url, echo=False, hide_parameters=True)
+            if engine is None:
+                from src.database import engine as shared_engine
+
+                if make_url(self._database_url) == shared_engine.url:
+                    engine = shared_engine
+                else:
+                    engine = create_async_engine(self._database_url, echo=False, hide_parameters=True)
+                    owns_engine = True
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
             return _ok(self.name, "Connection successful", start)
@@ -64,7 +78,7 @@ class DatabaseCheck:
             detail = redact_postgres_error(exc, self._database_url)
             return _absent(self.name, detail, start)
         finally:
-            if engine is not None:
+            if owns_engine and engine is not None:
                 await engine.dispose()
 
 

@@ -18,7 +18,12 @@ from src.runtime.base.jobs import (
     BACKGROUND_JOBS_BY_NAME,
     BackgroundJobSpec,
 )
-from src.runtime.base.manifest import DEPENDENCY_MANIFEST
+from src.runtime.base.manifest import (
+    ADVISORY_DEPENDENCIES,
+    ALL_DECLARED_DEPENDENCIES,
+    DEPENDENCY_MANIFEST,
+    AdvisoryDependency,
+)
 from src.runtime.extension.adapters import (
     AnalyticsCheck,
     DatabaseCheck,
@@ -33,6 +38,9 @@ from src.runtime.extension.storage import StorageError, StorageService, redact_p
 from src.runtime.extension.storage_sweep import sweep_orphaned_storage_objects
 
 __all__ = [
+    "ADVISORY_DEPENDENCIES",
+    "ALL_DECLARED_DEPENDENCIES",
+    "AdvisoryDependency",
     "AnalyticsCheck",
     "BACKGROUND_JOBS",
     "BACKGROUND_JOBS_BY_CLI",

@@ -20,6 +20,7 @@ from infra2_sdk.service import DependencyStatus
 from src.config import ENV_SOURCE_CLASSES, PROTECTED_ENVIRONMENTS, Settings, settings
 from src.observability import get_logger
 from src.runtime import (
+    ADVISORY_DEPENDENCIES,
     DEPENDENCY_MANIFEST,
     AnalyticsCheck,
     DatabaseCheck,
@@ -111,6 +112,16 @@ class Bootloader:
         required = DEPENDENCY_MANIFEST.required_for(tier)
         probed = {name: _PROBE_METHODS[name] for name in required if name in _PROBE_METHODS}
         return probed, sorted(required - probed.keys())
+
+    @staticmethod
+    def _health_checks(tier: EnvironmentTier) -> dict[str, str]:
+        """Return all probe methods for ``/health``: required checks plus advisory 3rd-party probes on VPS tiers."""
+        probed, _ = Bootloader._required_checks(tier)
+        checks = dict(probed)
+        if tier in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
+            for dep in ADVISORY_DEPENDENCIES:
+                checks.setdefault(dep.name, _PROBE_METHODS[dep.name])
+        return checks
 
     @staticmethod
     async def validate(mode: BootMode = BootMode.CRITICAL, tier: EnvironmentTier | None = None) -> bool:
@@ -294,10 +305,6 @@ class Bootloader:
 
     @staticmethod
     async def _check_s3() -> ServiceStatus:
-        tier = resolve_tier_or_production(
-            settings.environment,
-            github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true",
-        )
         return await _probe_status(
             "minio",
             ObjectStorageCheck(
@@ -306,11 +313,6 @@ class Bootloader:
                 secret_key=settings.s3_secret_key,
                 region=settings.s3_region,
                 bucket=settings.s3_bucket,
-                public_endpoint=settings.s3_public_endpoint,
-                public_access_key=settings.s3_public_access_key,
-                public_secret_key=settings.s3_public_secret_key,
-                public_bucket=settings.s3_public_bucket,
-                verify_write=(tier is EnvironmentTier.STAGING),
             ),
         )
 
