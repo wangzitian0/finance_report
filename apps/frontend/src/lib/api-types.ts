@@ -186,6 +186,9 @@ export interface components {
       account_type: _S["AccountType"];
       as_of_date: string;
       currency: string;
+      fx_warnings?: {
+        [key: string]: string;
+      }[];
       lines: _S["AccountLineageLine"][];
       start_date?: string | null;
       total: string;

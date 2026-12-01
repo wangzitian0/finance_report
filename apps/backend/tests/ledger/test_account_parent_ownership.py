@@ -98,3 +98,30 @@ async def test_own_parent_create_update_succeeds_and_self_parent_rejected(client
 
     self_resp = await client.put(f"/accounts/{child_id}", json={"parent_id": child_id})
     assert self_resp.status_code == 400
+
+
+async def test_multihop_parent_cycle_rejected_and_delete_referenced_account_returns_409(
+    client: AsyncClient,
+) -> None:
+    """Reject multi-hop parent cycles (400) and return 409 when deleting an account with children (#2957)."""
+    root = (await client.post("/accounts", json={"name": "Root Asset", "type": "ASSET", "currency": "SGD"})).json()
+    mid = (
+        await client.post(
+            "/accounts",
+            json={"name": "Mid Asset", "type": "ASSET", "currency": "SGD", "parent_id": root["id"]},
+        )
+    ).json()
+    leaf = (
+        await client.post(
+            "/accounts",
+            json={"name": "Leaf Asset", "type": "ASSET", "currency": "SGD", "parent_id": mid["id"]},
+        )
+    ).json()
+
+    cycle_resp = await client.put(f"/accounts/{root['id']}", json={"parent_id": leaf["id"]})
+    assert cycle_resp.status_code == 400
+    assert "cycle" in cycle_resp.text.lower()
+
+    del_parent_resp = await client.delete(f"/accounts/{root['id']}")
+    assert del_parent_resp.status_code == 409
+    assert "child" in del_parent_resp.text.lower()

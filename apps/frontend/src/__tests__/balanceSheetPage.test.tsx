@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ReportsPage from "@/app/(main)/reports/page";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
@@ -73,5 +73,37 @@ describe("BalanceSheetPage", () => {
     const amtBtn = F.btn("View source transactions for Cash");
     expect(amtBtn).toHaveClass("decoration-dotted");
     await F.assertLineageTriggers([amtBtn, F.btn("Cash")], "Opening deposit");
+  });
+
+  it("shows neutral No entries yet instead of Balanced when ledger has zero entries", async () => {
+    api.mockImplementation(((op: string) =>
+      Promise.resolve(
+        op === "balance_sheet_reports_balance_sheet_get"
+          ? {
+              as_of_date: "2026-01-31",
+              currency: "SGD",
+              assets: [],
+              liabilities: [],
+              equity: [],
+              total_assets: "0.00",
+              total_liabilities: "0.00",
+              total_equity: "0.00",
+              net_income: "0.00",
+              unrealized_fx_gain_loss: "0.00",
+              net_worth_adjustment_gain_loss: "0.00",
+              cta_adjustment: "0.00",
+              equation_delta: "0.00",
+              is_balanced: true,
+              fx_warnings: [],
+              excluded_holdings: [],
+              opening_balance_warnings: [],
+              portfolio_warnings: [],
+            }
+          : { currency: "SGD", granularity: "monthly", points: [], fx_warnings: [] },
+      )) as never);
+    render(<ReportsPage />);
+    expect(await F.fTxt("No entries yet")).toBeInTheDocument();
+    expect(F.txt("No posted entries yet")).toBeInTheDocument();
+    expect(screen.queryByText("✓ Balanced")).toBeNull();
   });
 }); // AC-reporting.api-vectors.2 AC-reporting.fe-report-surfaces.10 AC-reporting.fe-report-surfaces.11 AC-reporting.fe-report-surfaces.12 AC-reporting.fe-viz-reports.10 AC-reporting.fe-viz-reports.8 AC-reporting.fe-viz-reports.9 AC-reporting.net-worth-scope.6 AC-reporting.net-worth-scope.7

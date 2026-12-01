@@ -333,6 +333,10 @@ def test_AC_reporting_package_document_3_trust_is_one_trace_decision_fold() -> N
         if b.code == "opening_coverage_starts_after_period"
     ).reason.startswith("Your statements start after the first day of this period.")
 
+    sections.cash_flow.cash_bridge.opening_gap_months = ["2026-02", "2026-03"]
+    gap_blocker = next(b for b in blockers() if b.code == "statement_continuity_gap")
+    assert (gap_blocker.count, gap_blocker.action_href) == (2, "/upload?month=2026-02")
+
 
 def test_AC_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
     from src.reporting.extension import cash_flow as cash_flow_module

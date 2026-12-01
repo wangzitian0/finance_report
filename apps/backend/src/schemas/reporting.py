@@ -91,6 +91,7 @@ class AccountLineageResponse(BaseModel):
     start_date: date | None = None
     total: Decimal
     lines: list[AccountLineageLine]
+    fx_warnings: list[dict[str, str]] = default_list()
 
 
 class ExcludedHoldingRow(BaseModel):

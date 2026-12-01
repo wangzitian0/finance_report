@@ -292,11 +292,25 @@ def _statement_unmatched_txns_query(statement: StatementSummary, user_id: UUID):
             ReconciliationMatch.atomic_txn_id.is_not(None),
         )
     )
-    return select(AtomicTransaction).where(
-        effective_statement_transaction_filter(user_id, statement.id),
-        AtomicTransaction.id.notin_(matched_subq),
-        AtomicTransaction.id.notin_(posted_statement_source_ids(user_id)),
+    return (
+        select(AtomicTransaction)
+        .where(
+            effective_statement_transaction_filter(user_id, statement.id),
+            AtomicTransaction.id.notin_(matched_subq),
+            AtomicTransaction.id.notin_(posted_statement_source_ids(user_id)),
+        )
+        .order_by(AtomicTransaction.id)
     )
+
+
+async def account_deletion_blocker(db: AsyncSession, user_id: UUID, account_id: UUID) -> str | None:
+    """Return a conflict reason if deleting an account would violate non-journal references."""
+    from src.extraction import extraction_account_deletion_blocker
+    from src.ledger import account_service
+
+    return await account_service.ledger_account_deletion_blocker(
+        db, user_id, account_id
+    ) or await extraction_account_deletion_blocker(db, account_id)
 
 
 def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:

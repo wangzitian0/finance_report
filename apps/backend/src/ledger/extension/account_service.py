@@ -259,15 +259,46 @@ async def get_account(db: AsyncSession, user_id: UUID, account_id: UUID) -> Acco
     return account
 
 
+_MAX_PARENT_HOPS = 64
+
+
+async def _validate_parent_hierarchy(
+    db: AsyncSession,
+    user_id: UUID,
+    account_id: UUID | None,
+    parent_id: UUID,
+) -> Account:
+    """Validate that parent_id belongs to user_id and introduces no hierarchy cycle."""
+    if account_id is not None and parent_id == account_id:
+        raise ValidationError("Account cannot be its own parent")
+    parent = await get_account(db, user_id, parent_id)
+    if account_id is None:
+        return parent
+    visited: set[UUID] = {account_id, parent.id}
+    cursor_parent_id = parent.parent_id
+    hops = 0
+    while cursor_parent_id is not None:
+        hops += 1
+        if hops > _MAX_PARENT_HOPS:
+            raise ValidationError("Account hierarchy exceeds maximum depth")
+        if cursor_parent_id in visited:
+            raise ValidationError("Account hierarchy cannot contain cycles")
+        visited.add(cursor_parent_id)
+        cursor_parent_id = (
+            await db.execute(
+                select(Account.parent_id).where(Account.id == cursor_parent_id, Account.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+    return parent
+
+
 async def update_account(db: AsyncSession, user_id: UUID, account_id: UUID, account_data: AccountUpdate) -> Account:
     account = await get_account(db, user_id, account_id)
     if account.is_system:
         raise ValidationError("System accounts cannot be modified or deleted")
     update_data = account_data.model_dump(exclude_unset=True)
     if "parent_id" in update_data and update_data["parent_id"] is not None:
-        if update_data["parent_id"] == account_id:
-            raise ValidationError("Account cannot be its own parent")
-        await get_account(db, user_id, update_data["parent_id"])
+        await _validate_parent_hierarchy(db, user_id, account_id, update_data["parent_id"])
 
     for field, value in update_data.items():
         if hasattr(account, field):
@@ -277,3 +308,22 @@ async def update_account(db: AsyncSession, user_id: UUID, account_id: UUID, acco
     await db.refresh(account)
 
     return account
+
+
+async def ledger_account_deletion_blocker(db: AsyncSession, user_id: UUID, account_id: UUID) -> str | None:
+    """Return a conflict reason when ledger hierarchy or opening-position records still reference account_id."""
+    from src.ledger.orm.opening_position import OpeningPositionRecord
+
+    child_exists = (
+        await db.execute(select(Account.id).where(Account.user_id == user_id, Account.parent_id == account_id).limit(1))
+    ).scalar_one_or_none()
+    if child_exists is not None:
+        return "Cannot delete account with child accounts. Reassign or delete child accounts first."
+    opening_exists = (
+        await db.execute(
+            select(OpeningPositionRecord.id).where(OpeningPositionRecord.account_id == account_id).limit(1)
+        )
+    ).scalar_one_or_none()
+    if opening_exists is not None:
+        return "Cannot delete account referenced by opening balance records. Archive it instead."
+    return None

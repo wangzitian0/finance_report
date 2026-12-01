@@ -50,3 +50,28 @@ async def test_AC22_3_3_account_lineage_returns_posted_contributing_lines(db: As
 
     with pytest.raises(ReportError):
         await get_account_lineage(db, test_user.id, uuid4(), as_of_date=date(2025, 1, 31))
+
+
+async def test_account_lineage_emits_fx_warning_instead_of_1_to_1_on_missing_fx(db: AsyncSession, test_user) -> None:
+    """Missing FX rate emits missing_fx_rate_partial_skip instead of converting 1:1 (#2963)."""
+    cash_usd, income_usd = await seed_accounts(
+        db,
+        test_user.id,
+        ("USD Bank", AccountType.ASSET, "USD"),
+        ("USD Consulting", AccountType.INCOME, "USD"),
+    )
+    await post_pair(
+        db, test_user.id, date(2025, 1, 10), "Consulting USD", cash_usd, income_usd, "500.00", currency="USD"
+    )
+    res = await get_account_lineage(db, test_user.id, cash_usd.id, as_of_date=date(2025, 1, 31), currency="SGD")
+    assert res["total"] == Decimal("0.00")
+    assert res["lines"][0]["original_amount"] == Decimal("500.00")
+    assert res["lines"][0]["amount"] == Decimal("0.00")
+    assert res["fx_warnings"] == [
+        {
+            "type": "missing_fx_rate_partial_skip",
+            "base_currency": "USD",
+            "quote_currency": "SGD",
+            "rate_date": "2025-01-31",
+        }
+    ]

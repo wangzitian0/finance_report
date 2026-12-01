@@ -1559,6 +1559,7 @@
   "tests/reconciliation/test_performance.py::test_score_single_bands[EXPENSE-entry_date3-Client Dinner Expense-150.00-txn_date3-CLIENT DINNER-150.00-OUT-65-100]": 0.05,
   "tests/reconciliation/test_performance.py::test_score_single_bands[INCOME-entry_date1-January Salary from Employer Inc-5000.00-txn_date1-EMPLOYER INC SALARY JAN-5000.00-IN-60-100]": 0.05,
   "tests/reconciliation/test_performance.py::test_score_single_bands[INCOME-entry_date2-Monthly Subscription-99.00-txn_date2-Monthly Subscription-99.00-IN-70-100]": 0.05,
+  "tests/reconciliation/test_posting_lock_order.py::test_concurrent_autofill_and_reviewed_disposition_share_counter_account_without_deadlock": 0.25,
   "tests/reconciliation/test_reconciliation_audit.py::test_AC4_10_1_and_3_cli_and_runtime_target_failure": 0.05,
   "tests/reconciliation/test_reconciliation_audit.py::test_AC4_10_1_backend_reconciliation_audit_writes_reports": 0.148,
   "tests/reconciliation/test_reconciliation_audit.py::test_AC4_10_2_backend_reconciliation_audit_classifies_failure_modes": 0.01,
