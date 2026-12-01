@@ -15,7 +15,7 @@ Engineering truth uses a streamlined two-layer model:
 vision.md -> bounded-context invariants & tests -> user_cases_ssot.json -> UI / API / E2E
 ```
 
-- **README** is the project entry point: EPIC navigation, governance checks,
+- **README** is the project entry point: governance checks, architecture map,
   and local development commands.
 - **Layer 1 — Bounded Contexts & Structural Boundaries** (`common/<pkg>/`,
   `apps/backend/src/<pkg>/`): each package owns its domain rules, verified by
@@ -23,11 +23,11 @@ vision.md -> bounded-context invariants & tests -> user_cases_ssot.json -> UI / 
   (`common/meta/extension/check_app_boundary.py`, `common/meta/extension/check_base_purity.py`,
   `common/meta/extension/check_tier_imports.py`).
 - **Layer 2 — Business User Cases** (`common/meta/flows/user_cases_ssot.json`):
-  owns the 47 end-to-end business user cases (`UC-01..UC-47` across 8 domains),
+  owns the 50 end-to-end business user cases (`UC-01..UC-50` across 8 domains),
   binding UI routes, backend endpoints, and backend/frontend/E2E tests (see
   [`docs/reference/user-cases.md`](docs/reference/user-cases.md)).
-- **EPIC documents** (`docs/project/EPIC-*.md`) retain historical goal stubs and
-  architectural context as a closed, shrink-only directory.
+- **Project governance index** (`docs/project/README.md`): links domain package
+  specs, milestone trackers, and project audit reports.
 
 `vision.md` is intentionally different. It owns the product's north-star goal
 and culture — the axioms, trade-off rules, and decision filter for ambiguous
@@ -40,8 +40,8 @@ own implementation status.
 |---|---|---|---|
 | Goal & culture | `vision.md` | North-star goal, axioms, trade-off rules, and direction for ambiguous choices | Decision filter |
 | Bounded contexts & boundaries | `common/<pkg>/`, `apps/backend/src/<pkg>/` | Package specs (`readme.md`) and five-layer dependency/purity boundaries | `check_app_boundary.py`, `check_base_purity.py`, `check_tier_imports.py` |
-| Business user cases | `common/meta/flows/user_cases_ssot.json` | 47 end-to-end business user cases (`UC-01..UC-47`) across 8 domains | `tests/tooling/test_user_cases_consistency.py` |
-| Historical EPIC index | `docs/project/EPIC-*.md` | Closed, shrink-only goal stubs and design context | [EPIC Index](docs/project/README.md) |
+| Business user cases | `common/meta/flows/user_cases_ssot.json` | 50 end-to-end business user cases (`UC-01..UC-50`) across 8 domains | `tests/tooling/test_user_cases_consistency.py` |
+| Project governance index | `docs/project/README.md` | Milestone tracker, domain package index, and audit reports | [Project Index](docs/project/README.md) |
 
 Implementation facts live in code and executable tests rather than prose.
 
@@ -59,7 +59,7 @@ Bounded-context specs live in [`common/readme.md`](common/readme.md) and [`docs/
 
 ## Core Business Journeys
 
-The 47 end-to-end business user cases live in [`common/meta/flows/user_cases_ssot.json`](common/meta/flows/user_cases_ssot.json) and are documented in [`docs/reference/user-cases.md`](docs/reference/user-cases.md). Six core financial outcomes anchor E2E and benchmark proof:
+The 50 end-to-end business user cases live in [`common/meta/flows/user_cases_ssot.json`](common/meta/flows/user_cases_ssot.json) and are documented in [`docs/reference/user-cases.md`](docs/reference/user-cases.md). Six core financial outcomes anchor E2E and benchmark proof:
 
 | Outcome ID | Purpose |
 |---|---|
@@ -138,7 +138,7 @@ apps/
 common/          # Bounded-context domain specs (meta, testing, runtime,
                  # ledger, extraction, llm, ...), meta/flows/user_cases_ssot.json,
                  # and shared cross-cutting validators
-docs/project/    # Historical EPIC stubs and project audit reports
+docs/project/    # Project governance index and audit reports
 ```
 
 ## Key Links
@@ -146,8 +146,8 @@ docs/project/    # Historical EPIC stubs and project audit reports
 | Resource | Purpose |
 |---|---|
 | [vision.md](vision.md) | Decision filter and long-term direction |
-| [common/meta/flows/user_cases_ssot.json](common/meta/flows/user_cases_ssot.json) | 47 end-to-end business user cases SSOT ([docs/reference/user-cases.md](docs/reference/user-cases.md)) |
-| [docs/project/](docs/project/) | Historical EPIC index and project audits |
+| [common/meta/flows/user_cases_ssot.json](common/meta/flows/user_cases_ssot.json) | 50 end-to-end business user cases SSOT ([docs/reference/user-cases.md](docs/reference/user-cases.md)) |
+| [docs/project/](docs/project/) | Project governance index and audits |
 | [common/readme.md](common/readme.md) | Bounded-context architecture and structural boundary guards |
 | [docs/index.md](docs/index.md) | Documentation portal and system architecture |
 | [docs/agents/](docs/agents/) | Agent workflow and red-line rules |

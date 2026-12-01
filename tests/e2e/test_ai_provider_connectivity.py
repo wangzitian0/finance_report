@@ -6,7 +6,11 @@ import httpx
 import pytest
 
 from common.testing.sse_chat import parse_chat_sse_stream
-from tests.e2e._journey_helpers import api_url, delete_e2e_user, register_e2e_user
+from tests.e2e._journey_helpers import (
+    api_url,
+    register_e2e_user,
+    release_ephemeral_e2e_user,
+)
 from tests.e2e.conftest import TestConfig
 
 PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(
@@ -38,7 +42,7 @@ async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None
                 headers={"Authorization": f"Bearer {state.access_token}"},
             )
     finally:
-        await delete_e2e_user(config.APP_URL, state)
+        release_ephemeral_e2e_user(state)
     body = resp.text
     assert resp.status_code == 200, (
         f"AI provider chat connectivity failed: {resp.status_code} {body[:500]}"

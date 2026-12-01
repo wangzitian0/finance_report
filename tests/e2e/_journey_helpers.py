@@ -232,12 +232,6 @@ def release_ephemeral_e2e_user(state: AuthState) -> None:
     state.access_token = None
 
 
-async def delete_e2e_user(base_url: str, state: AuthState) -> None:
-    """Clear ephemeral E2E auth state locally (compatibility wrapper for probes, #3217)."""
-    del base_url
-    release_ephemeral_e2e_user(state)
-
-
 async def open_authenticated_page(
     context: BrowserContext,
     request: pytest.FixtureRequest,

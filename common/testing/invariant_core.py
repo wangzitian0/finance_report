@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
+import json
+import sys
+import xml.etree.ElementTree as ET
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
 INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
     "double_entry_conservation": (
         "apps/backend/tests/ledger/test_accounting_equation.py",
@@ -88,3 +96,100 @@ BACKEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
 FRONTEND_INVARIANT_CORE_FILES: frozenset[str] = frozenset(
     path for path in ALL_INVARIANT_CORE_FILES if path.startswith("apps/frontend/")
 )
+
+_REL_FILE_TO_MODULE: dict[str, str] = {
+    rel: rel.removesuffix(".py").replace("/", ".")
+    for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
+}
+
+
+def _matching_invariant_file(classname: str, file_attr: str) -> str | None:
+    if file_attr:
+        normalized = file_attr.replace("\\", "/").removeprefix("apps/backend/")
+        if normalized in _REL_FILE_TO_MODULE:
+            return normalized
+    for rel, mod in _REL_FILE_TO_MODULE.items():
+        if classname == mod or classname.startswith(mod + "."):
+            return rel
+    return None
+
+
+def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
+    """Aggregate pytest JUnit XML results filtered to `BACKEND_INVARIANT_CORE_REL_FILES`."""
+    passed = 0
+    failed = 0
+    skipped = 0
+    errors = 0
+    files_covered: set[str] = set()
+
+    for path in sorted(xml_paths):
+        if not path.is_file():
+            continue
+        try:
+            tree = ET.parse(path)
+        except (ET.ParseError, OSError) as exc:
+            print(
+                f"::warning::ignoring unreadable JUnit XML {path}: {exc}",
+                file=sys.stderr,
+            )
+            continue
+        for case in tree.getroot().iter("testcase"):
+            matched = _matching_invariant_file(
+                case.get("classname") or "",
+                case.get("file") or "",
+            )
+            if matched is None:
+                continue
+            files_covered.add(matched)
+            if case.find("failure") is not None:
+                failed += 1
+            elif case.find("error") is not None:
+                errors += 1
+            elif case.find("skipped") is not None:
+                skipped += 1
+            else:
+                passed += 1
+
+    total = passed + failed + skipped + errors
+    if total == 0:
+        return None
+    ok = failed == 0 and errors == 0 and passed > 0
+    return {
+        "ok": ok,
+        "status": "pass" if ok else "fail",
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "errors": errors,
+        "total": total,
+        "files_covered": sorted(files_covered),
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Summarize backend L3 invariant_core tests from pytest JUnit XML files."
+    )
+    parser.add_argument("--junit-dir", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    xml_paths = (
+        sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
+    )
+    summary = summarize_junit_xmls(xml_paths)
+    if summary is None:
+        print(
+            f"No backend invariant_core JUnit testcases found under {args.junit_dir}; skipping output."
+        )
+        return 0
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"Wrote invariant_core summary to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

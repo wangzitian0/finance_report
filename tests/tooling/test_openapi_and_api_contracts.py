@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import re
 import runpy
 import sys
 from pathlib import Path
@@ -27,6 +26,7 @@ from common.platform import api_response_vectors as arv_impl
 from common.platform import generate_api_reference as gar
 from common.platform import generate_openapi_spec as gen
 from common.runtime.dev.compact_api_types import compact_api_types, main as compact_main
+from common.testing import preflight
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -592,83 +592,26 @@ def test_cross_layer_next_config_and_ci_contracts() -> None:
     assert (ROOT / "common/testing/preflight.py").exists()
 
 
-_PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("GET", "/health"),
-        ("GET", "/livez"),
-        ("GET", "/readyz"),
-    }
-)
-
-# Verified backend endpoints with zero non-test frontend callers (bounded <= 10).
-_NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
-    ("POST", "/pricing/fx/syncs"): "Manual replay trigger for scheduled FX sync",
-    ("POST", "/pricing/stocks/syncs"): "Manual replay trigger for scheduled stock sync",
-    ("POST", "/reconciliation/adjustments"): "Financial scenario benchmark caller",
-    (
-        "GET",
-        "/reports/balance-sheet/diagnostics",
-    ): "Financial scenario benchmark caller",
-    ("GET", "/journal-entries/{entry_id}"): "API and ledger single-entry lookup route",
-    ("GET", "/reconciliation/matches"): "E2E transfer journey and benchmark caller",
-    ("GET", "/pricing/valuation-components"): "E2E net worth and benchmark caller",
-    ("GET", "/pricing/market-data/status"): "E2E market data price path caller",
-    (
-        "POST",
-        "/reconciliation/consistency-checks/runs",
-    ): "E2E transfer and benchmark caller",
-    ("POST", "/portfolio/{ticker}/dividends"): "E2E personal report package caller",
-}
+_PROBE_OPERATIONS = preflight.PROBE_OPERATIONS
+_NON_UI_OPERATION_ALLOWLIST = preflight.NON_UI_OPERATION_ALLOWLIST
 
 
 def test_api_operations_have_live_frontend_callers_or_allowlist() -> None:
     """Every non-probe OpenAPI operation has a live frontend caller or documented reason."""
     assert len(_NON_UI_OPERATION_ALLOWLIST) <= 10
-    ops_text = (ROOT / "apps/frontend/src/lib/api-operations.ts").read_text(
-        encoding="utf-8"
+    unexpected, stale_unknown, now_used = preflight.find_api_operation_caller_issues(
+        ROOT
     )
-    operations = re.findall(
-        r'"([^"]+)":\s*\{\s*method:\s*"([^"]+)",\s*path:\s*"([^"]+)"\s*\}',
-        ops_text,
-    )
-    assert operations, "failed to parse API_OPERATIONS"
-
-    fe_src = ROOT / "apps/frontend/src"
-    live_texts = [
-        p.read_text(encoding="utf-8")
-        for p in fe_src.rglob("*")
-        if p.suffix in {".ts", ".tsx"}
-        and "__tests__" not in p.parts
-        and not p.name.endswith((".test.ts", ".test.tsx"))
-        and p.name not in {"api-operations.ts", "api-types.ts"}
-    ]
-
-    unreferenced: dict[tuple[str, str], str] = {}
-    all_non_probe: set[tuple[str, str]] = set()
-    for op_id, method, full_path in operations:
-        endpoint = (method, full_path.removeprefix("/api"))
-        if endpoint in _PROBE_OPERATIONS:
-            continue
-        all_non_probe.add(endpoint)
-        if not any(op_id in text for text in live_texts):
-            unreferenced[endpoint] = op_id
-
-    unexpected = {
-        f"{m} {p} ({op_id})"
-        for (m, p), op_id in unreferenced.items()
-        if (m, p) not in _NON_UI_OPERATION_ALLOWLIST
-    }
     assert not unexpected, (
         "Non-probe API operations lack non-test frontend callers and allowlist entries: "
-        f"{sorted(unexpected)}"
+        f"{unexpected}"
     )
-
-    stale_unknown = set(_NON_UI_OPERATION_ALLOWLIST) - all_non_probe
     assert not stale_unknown, (
-        f"Allowlist contains unknown or probe endpoints: {sorted(stale_unknown)}"
+        f"Allowlist contains unknown or probe endpoints: {stale_unknown}"
     )
-    now_used = set(_NON_UI_OPERATION_ALLOWLIST) - set(unreferenced)
     assert not now_used, (
         "Allowlist endpoints now have frontend callers; remove them: "
-        f"{sorted(now_used)}"
+        f"{now_used}"
     )
+    # Comments mentioning an op_id must not count as live callers.
+    assert preflight.strip_js_comments('/* opFoo */ // opBar\nconst x = "https://x"; apiOperation("opBaz")').strip() == 'const x = "https://x"; apiOperation("opBaz")'

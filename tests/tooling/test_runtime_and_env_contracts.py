@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import re
 import runpy
 import shutil
 import subprocess
@@ -703,21 +702,8 @@ def test_background_jobs_dependencies_and_cli() -> None:
 
 def test_AC1_10_4_csp_script_src_allows_external_hosts_and_blocks_unsafe_eval() -> None:
     """AC1.10.4"""
-    match = re.search('"script-src ([^"]+)"', NEXT_CONFIG.read_text(encoding="utf-8"))
-    assert match, "no script-src directive found in next.config.mjs CSP"
-    directive = match.group(1)
-
-    analytics_match = re.search(
-        r'DEFAULT_OPENPANEL_API_URL\s*=\s*"https://([^/"]+)',
-        ANALYTICS.read_text(encoding="utf-8"),
-    )
-    assert analytics_match, "expected OpenPanel script host in RootClients.tsx"
-    host = analytics_match.group(1)
-    assert (
-        f"https://{host}" in directive
-        or f"https://*.{host.split('.', 1)[1]}" in directive
-    )
-    assert "'unsafe-eval'" not in directive
+    directive, host = preflight.check_frontend_csp(ROOT)
+    assert directive and host
 
 
 def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(

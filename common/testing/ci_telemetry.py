@@ -98,6 +98,15 @@ def extract_invariant_core(payload: Any) -> dict[str, Any] | None:
     passed_val = payload.get("passed")
     total_val = payload.get("total")
     failed_val = payload.get("failed")
+    errors_val = payload.get("errors")
+    skipped_val = payload.get("skipped")
+    files_covered = payload.get("files_covered")
+
+    errors_int = (
+        int(errors_val)
+        if isinstance(errors_val, int) and not isinstance(errors_val, bool)
+        else 0
+    )
 
     if isinstance(ok_flag, bool):
         status = "pass" if ok_flag else "fail"
@@ -113,7 +122,7 @@ def extract_invariant_core(payload: Any) -> dict[str, Any] | None:
             if isinstance(total_val, int) and not isinstance(total_val, bool)
             else 0
         )
-        status = "pass" if failed_val == 0 and total_int > 0 else "fail"
+        status = "pass" if failed_val == 0 and errors_int == 0 and total_int > 0 else "fail"
     else:
         return None
 
@@ -122,9 +131,13 @@ def extract_invariant_core(payload: Any) -> dict[str, Any] | None:
         ("passed", passed_val),
         ("total", total_val),
         ("failed", failed_val),
+        ("skipped", skipped_val),
+        ("errors", errors_val),
     ):
         if isinstance(val, int) and not isinstance(val, bool):
             out[key] = val
+    if isinstance(files_covered, list):
+        out["files_covered"] = [str(f) for f in files_covered]
     return out
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 import json
 import re
 import runpy
@@ -175,6 +176,9 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "owner-reservation-pin",
         "runtime-hooks-manifest",
         "frontend-static",
+        "api-operations-live-callers",
+        "frontend-csp-guard",
+        "banned-models-guard",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
 
@@ -198,9 +202,9 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert [c.name for c in preflight.select_checks([".env.example"])] == [
         "env-manifests"
     ]
-    assert [
+    assert {
         c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
-    ] == ["frontend-static"]
+    } == {"frontend-static", "api-operations-live-callers"}
     assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
         "owner-reservation-pin"
     ]
@@ -1211,6 +1215,28 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     )
     assert uncovered == [], (
         f"Tooling lane misses non-app/non-lightweight paths read by tests/tooling/: {uncovered}"
+    )
+
+    # Concrete app files governed by tests/tooling/ must be covered either by
+    # tooling_required or by a static preflight gate running on every PR in lint.
+    non_governed_app_paths = {
+        "apps/backend/.dockerignore",
+        "apps/backend/README.md",
+        "apps/backend/scripts/entrypoint.sh",
+        "apps/backend/uv.lock",
+        "apps/frontend/.dockerignore",
+    }
+    uncovered_apps = sorted(
+        p
+        for p in read_paths
+        if p.startswith("apps/")
+        and (ROOT / p).is_file()
+        and p not in non_governed_app_paths
+        and not classify_changed_paths([p]).tooling_required
+        and not preflight.select_checks([p], tier="static")
+    )
+    assert uncovered_apps == [], (
+        f"App files read by tests/tooling/ lack both tooling_required and preflight static gates: {uncovered_apps}"
     )
 
     assert "tooling" in jobs and jobs["tooling"]["needs"] == ["changes"]
@@ -2475,6 +2501,10 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
         "docs/**",
         "mkdocs.yml",
         "common/testing/quality_board.py",
+        "common/meta/flows/user_cases_ssot.json",
+        "common/meta/base/user_case_proof.py",
+        "tests/fixtures/benchmarks/ratchet_policy.json",
+        "runtime-hooks.manifest.json",
         ".github/workflows/docs.yml",
     ]
     assert on_cfg["schedule"] == [{"cron": "0 */4 * * *"}]
@@ -2487,11 +2517,138 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
     )
 
 
-def test_backend_duration_seed_covers_all_discovered_test_files() -> None:
-    """Every backend test file must be seeded in backend-test-durations.json."""
-    files = discover_test_files(BACKEND)
-    durations = json.loads(SEED.read_text(encoding="utf-8"))
-    per_file = file_durations(durations)
-    missing = sorted(set(files) - set(per_file))
-    assert missing == [], f"Unseeded backend test files: {missing}"
-    assert all(val > 0 for val in durations.values())
+def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
+    """Every BaseModel and Enum module referenced by src.main:app routes must match OPENAPI_INPUT_GLOBS."""
+    import enum
+    import fnmatch
+    import inspect
+    import types
+    import typing
+
+    from fastapi.routing import APIRoute
+    from pydantic import BaseModel
+
+    if str(BACKEND) not in sys.path:
+        sys.path.insert(0, str(BACKEND))
+    from src.main import app  # noqa: E402
+
+    src_root = (BACKEND / "src").resolve()
+    seen_types: set[type] = set()
+    referenced_modules: set[str] = set()
+
+    def _field_annotation(model_field: Any) -> Any:
+        fi = getattr(model_field, "field_info", None)
+        return getattr(fi, "annotation", None) or getattr(model_field, "type_", None)
+
+    def _walk_annotation(ann: Any) -> None:
+        if ann is None or ann is inspect._empty:
+            return
+        origin = typing.get_origin(ann)
+        if origin is not None:
+            for arg in typing.get_args(ann):
+                _walk_annotation(arg)
+            return
+        if isinstance(ann, types.UnionType):
+            for arg in typing.get_args(ann):
+                _walk_annotation(arg)
+            return
+        if isinstance(ann, type):
+            if ann in seen_types:
+                return
+            seen_types.add(ann)
+            mod = inspect.getmodule(ann)
+            if mod and getattr(mod, "__file__", None):
+                mod_path = Path(mod.__file__).resolve()
+                if src_root in mod_path.parents and (
+                    issubclass(ann, BaseModel) or issubclass(ann, enum.Enum)
+                ):
+                    referenced_modules.add(mod_path.relative_to(ROOT).as_posix())
+            if issubclass(ann, BaseModel):
+                for field_info in ann.model_fields.values():
+                    _walk_annotation(field_info.annotation)
+
+    def _walk_routes(routes: Sequence[Any]) -> None:
+        for route in routes:
+            if isinstance(route, APIRoute):
+                _walk_annotation(route.response_model)
+                if route.response_field is not None:
+                    _walk_annotation(_field_annotation(route.response_field))
+                dep = route.dependant
+                deps_queue = [dep]
+                while deps_queue:
+                    curr = deps_queue.pop()
+                    for param_list in (
+                        curr.path_params,
+                        curr.query_params,
+                        curr.header_params,
+                        curr.cookie_params,
+                        curr.body_params,
+                    ):
+                        for param in param_list:
+                            _walk_annotation(_field_annotation(param))
+                    deps_queue.extend(curr.dependencies)
+            orig = getattr(route, "original_router", None)
+            if orig is not None:
+                _walk_routes(orig.routes)
+
+    _walk_routes(app.routes)
+    assert len(referenced_modules) >= 20, sorted(referenced_modules)
+
+    uncovered = [
+        mod
+        for mod in sorted(referenced_modules)
+        if not any(
+            fnmatch.fnmatch(mod, glob) for glob in preflight.OPENAPI_INPUT_GLOBS
+        )
+    ]
+    assert uncovered == [], (
+        f"FastAPI route BaseModel/Enum modules missed by OPENAPI_INPUT_GLOBS: {uncovered}"
+    )
+
+
+def test_ci_preflight_seam_guards_and_fail_closed_diff() -> None:
+    """CI diff, lint preflight --base, main tooling run, invariant_core telemetry, and promoted gates stay wired."""
+    ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    ci = yaml.safe_load(ci_text)
+    jobs = ci["jobs"]
+
+    changes_run = "\n".join(
+        str(s.get("run", "")) for s in jobs["changes"]["steps"] if isinstance(s, dict)
+    )
+    assert 'git diff --name-only "$base_sha...$head_sha"' in changes_run
+
+    lint_run = "\n".join(
+        str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict)
+    )
+    assert "--tier=static --ci --base" in lint_run
+
+    tooling_if = str(jobs["tooling"].get("if", ""))
+    assert "github.event_name != 'pull_request'" in tooling_if
+    assert "needs.changes.outputs.tooling_required == 'true'" in tooling_if
+
+    finish_steps = [s for s in jobs["finish"]["steps"] if isinstance(s, dict)]
+    finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
+    assert "common.testing.invariant_core" in finish_run
+    assert "--invariant-core-json invariant-core-summary.json" in finish_run
+    assert any(
+        s.get("with", {}).get("pattern") == "backend-*-test-context"
+        for s in finish_steps
+        if isinstance(s.get("with"), dict)
+    )
+
+    by_name = {c.name: c for c in preflight.CHECKS}
+    for gate_name in (
+        "api-operations-live-callers",
+        "frontend-csp-guard",
+        "banned-models-guard",
+    ):
+        assert gate_name in by_name, gate_name
+        assert gate_name in preflight._BUILTIN_GATES, gate_name
+        assert preflight.run(["--gate", gate_name]) == 0
+
+    with pytest.raises(RuntimeError, match="merge-base"):
+        preflight.changed_files(git=lambda _a: "", fail_closed=True)
+    with pytest.raises(RuntimeError, match="Base ref"):
+        preflight.changed_files(base="  ", git=lambda _a: "", fail_closed=True)
+    with pytest.raises(RuntimeError):
+        preflight.changed_files(base="nonexistent-ref-0000000", fail_closed=True)

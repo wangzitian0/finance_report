@@ -1014,9 +1014,14 @@ def _resolve_suite_ratchet(
             else (str(prior_run.get("created_at") or "") or None if prior_run else None)
         )
     elif prior_sum is not None and prior_run is not None:
+        obs_total = int(prior_sum.get(total_key, expected_total) or 0)
         chosen_sum = prior_sum
-        state = "measured_stale"
-        last_completed_at = str(prior_run.get("created_at") or "") or None
+        if obs_total <= 0:
+            state = "unmeasured"
+            last_completed_at = None
+        else:
+            state = "measured_stale"
+            last_completed_at = str(prior_run.get("created_at") or "") or None
     else:
         chosen_sum = {}
         state = "unmeasured"
@@ -1192,6 +1197,39 @@ def _safe_http_url(url: object) -> str:
     return "#"
 
 
+def _stage_record_card(env_label: str, rec: Any) -> str:
+    title = html.escape(env_label.upper())
+    if not isinstance(rec, Mapping):
+        return (
+            '<div class="card">'
+            f'<div class="card-head"><h3>{title} Release Stage</h3>'
+            f'{_badge("unrecorded", "muted")}</div>'
+            '<p class="muted">No infra2 stage record observed.</p>'
+            "</div>"
+        )
+    subject = html.escape(str(rec.get("subject") or "n/a"))
+    verdict = str(rec.get("verdict") or "unknown")
+    verdict_kind = (
+        "ok" if verdict == "pass" else ("bad" if verdict == "fail" else "warn")
+    )
+    raw_finished = str(rec.get("finished_at") or "")
+    dt = parse_iso_utc(raw_finished)
+    finished_utc8 = format_utc8(dt) if dt is not None else (raw_finished or "n/a")
+    raw_url = str(rec.get("run_url") or "").strip()
+    run_link = (
+        f'<a href="{_safe_http_url(raw_url)}">infra2 run</a>'
+        if raw_url.startswith(("https://", "http://"))
+        else '<span class="muted">no run link</span>'
+    )
+    return (
+        '<div class="card">'
+        f'<div class="card-head"><h3>{title} · <code>{subject}</code></h3>'
+        f"<div>{_badge(verdict, verdict_kind)}</div></div>"
+        f'<p class="muted">Finished: {html.escape(finished_utc8)} · {run_link}</p>'
+        "</div>"
+    )
+
+
 def render_html(data: Mapping[str, Any]) -> str:
     """Render a standalone HTML dashboard with explicit freshness + capability verdicts and XSS escaping."""
     fresh = data.get("freshness") or {}
@@ -1229,6 +1267,10 @@ def render_html(data: Mapping[str, Any]) -> str:
     health_html = _health_card(runtime.get("staging") or {}) + _health_card(
         runtime.get("production") or {}
     )
+    stage_records = data.get("stage_records") or {}
+    stage_html = _stage_record_card(
+        "staging", stage_records.get("staging")
+    ) + _stage_record_card("production", stage_records.get("production"))
 
     audit = data.get("scheduled_audit") or {}
     audit_rows = []
@@ -1395,7 +1437,18 @@ def render_html(data: Mapping[str, Any]) -> str:
         ]
         if last_completed_ts:
             lat_parts.append(f"Last completed: {last_completed_ts}")
+        cov_30 = entry.get("thirty_flows_coverage")
+        if cov_30:
+            lat_parts.append(f"30-flows: {cov_30}")
         lat_line = " · ".join(lat_parts)
+        raw_art_floor = entry.get("artifact_floor_passed")
+        floor_text = f"Floor: {floor_n}"
+        if (
+            isinstance(raw_art_floor, int)
+            and not isinstance(raw_art_floor, bool)
+            and raw_art_floor != floor_n
+        ):
+            floor_text += f" (artifact floor: {raw_art_floor})"
         errs = entry.get("error_code_counts") or {}
         err_badges = (
             " ".join(_badge(f"{k}: {v}", "warn") for k, v in sorted(errs.items()))
@@ -1405,7 +1458,7 @@ def render_html(data: Mapping[str, Any]) -> str:
             '<div class="card">'
             f'<div class="card-head"><h3>{html.escape(title)}</h3>'
             f"<div>{score_badge}{state_badge} "
-            f'<span class="muted">Floor: {floor_n}</span></div></div>'
+            f'<span class="muted">{html.escape(floor_text)}</span></div></div>'
             f'<p class="muted">{html.escape(lat_line)}</p>'
             f"<div>{err_badges}</div>"
             "</div>"
@@ -1462,6 +1515,9 @@ def render_html(data: Mapping[str, Any]) -> str:
 
   <h2>1. Runtime Dependencies (/api/health?full=1)</h2>
   <section class="grid">{health_html}</section>
+
+  <h2>1b. Release Stage Records (infra2)</h2>
+  <section class="grid">{stage_html}</section>
 
   <h2>2. Nightly scheduled_audit &amp; Oracle Verdicts</h2>
   <table>
