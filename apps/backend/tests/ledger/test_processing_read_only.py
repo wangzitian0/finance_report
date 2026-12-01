@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from src.config_app import set_base_currency
+from src.identity import set_base_currency
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     Account,

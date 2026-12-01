@@ -6,7 +6,18 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    Account,
+    AccountType,
+    Direction,
+    JournalEntry,
+    JournalEntryStatus,
+    JournalLine,
+    calculate_fx_transfer_split,
+    get_processing_balance,
+    post_fx_transfer_entries,
+    verify_accounting_equation,
+)
 from src.reconciliation.extension.fx_transfer import (
     REVALUATION_SOURCE_TYPE,
     FxTransferError,
@@ -218,3 +229,62 @@ async def test_discover_fx_conversions(db: AsyncSession, test_user, ambiguous: b
             in_entry.id,
         )
         assert discovered[0].pair.implied_rate == Decimal("1.36")
+
+
+@pytest.mark.no_db
+def test_fx_transfer_split_gain_loss_and_equilibrium() -> None:
+    gain_plan = calculate_fx_transfer_split(
+        source_amount=Decimal("1000.00"),
+        source_currency="USD",
+        dest_amount=Decimal("1365.00"),
+        dest_currency="SGD",
+        base_currency="SGD",
+        source_fx_rate=Decimal("1.350000"),
+    )
+    assert (gain_plan.source_base_amount, gain_plan.dest_base_amount, gain_plan.fx_gain_loss) == (
+        Decimal("1350.00"),
+        Decimal("1365.00"),
+        Decimal("15.00"),
+    )
+    assert [ln.account_code for ln in gain_plan.in_leg_lines if ln.role == "realized_fx_gain"] == ["4210"]
+
+    loss_plan = calculate_fx_transfer_split(
+        source_amount=Decimal("1000.00"),
+        source_currency="USD",
+        dest_amount=Decimal("910.00"),
+        dest_currency="EUR",
+        base_currency="SGD",
+        source_fx_rate=Decimal("1.350000"),
+        dest_fx_rate=Decimal("1.450000"),
+    )
+    assert (loss_plan.source_base_amount, loss_plan.dest_base_amount, loss_plan.fx_gain_loss) == (
+        Decimal("1350.00"),
+        Decimal("1319.50"),
+        Decimal("-30.50"),
+    )
+    assert [ln.account_code for ln in loss_plan.in_leg_lines if ln.role == "realized_fx_loss"] == ["5310"]
+
+
+async def test_post_fx_transfer_entries_clears_1199_and_balances_equation(db: AsyncSession, test_user) -> None:
+    uid = test_user.id
+    usd_bank = Account(user_id=uid, name="USD Checking", type=AccountType.ASSET, currency="USD")
+    sgd_bank = Account(user_id=uid, name="SGD Savings", type=AccountType.ASSET, currency="SGD")
+    db.add_all([usd_bank, sgd_bank])
+    await db.flush()
+
+    out_entry, in_entry = await post_fx_transfer_entries(
+        db,
+        user_id=uid,
+        source_account_id=usd_bank.id,
+        dest_account_id=sgd_bank.id,
+        source_amount=Decimal("1000.00"),
+        dest_amount=Decimal("1365.00"),
+        txn_date=date(2025, 6, 20),
+        description="Wire USD to SGD",
+        base_currency="SGD",
+        source_fx_rate=Decimal("1.350000"),
+        source_id=uuid4(),
+    )
+    assert out_entry.status == JournalEntryStatus.POSTED and in_entry.status == JournalEntryStatus.POSTED
+    assert await get_processing_balance(db, uid, currency="SGD") == Decimal("0.00")
+    assert await verify_accounting_equation(db, user_id=uid, base_currency="SGD") is True

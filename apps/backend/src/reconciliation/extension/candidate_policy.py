@@ -12,8 +12,9 @@ from decimal import Decimal
 from itertools import combinations
 
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import JournalEntry, JournalEntryStatus, detect_transfer_pattern, fit_journal_memo
+from src.ledger import JournalEntry, JournalEntryStatus, fit_journal_memo
 from src.reconciliation.base.config import MAX_COMBINATION_CANDIDATES, MatchCandidate, ReconciliationConfig
+from src.reconciliation.base.scoring_engine import detect_transfer_pattern
 from src.reconciliation.extension.entry_reads import (
     _candidate_is_better,
     entry_bank_side_amount,

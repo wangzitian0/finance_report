@@ -36,8 +36,10 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
+    AccountSubtype,
     AccountType,
     AnchoredJournalCommand,
+    BalancedPostingCommand,
     DecisionAnchor,
     DecisionAnchorError,
     Direction,
@@ -45,7 +47,10 @@ from src.ledger import (
     JournalEntryAuthorityState,
     JournalEntryStatus,
     ValidationError,
+    derive_account_subtype,
+    general_account_name,
     submit_anchored_journal_entry,
+    submit_balanced_posting_command,
 )
 from src.ledger.base.decision_anchor import journal_command_target
 from tests.ledger._ledger_helpers import lines_pair, make_account, make_entry
@@ -310,3 +315,60 @@ async def test_direct_database_bypass_interception(db, test_user) -> None:
     with pytest.raises((DBAPIError, IntegrityError)):
         await db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     await db.rollback()
+
+
+@pytest.mark.no_db
+def test_balanced_posting_command_and_account_subtype_unit() -> None:
+    cash_id, income_id = uuid4(), uuid4()
+    cmd = BalancedPostingCommand.from_mappings(
+        entry_date=date(2025, 6, 15),
+        memo="Balanced salary receipt",
+        lines_data=[
+            {"account_id": cash_id, "direction": "DEBIT", "amount": Decimal("500.00"), "currency": "SGD"},
+            {"account_id": income_id, "direction": "CREDIT", "amount": Decimal("500.00"), "currency": "SGD"},
+        ],
+        base_currency="sgd",
+        source_type=JournalEntrySourceType.SYSTEM,
+        operation="salary-credit",
+    )
+    assert cmd.base_currency == "SGD" and len(cmd.lines) == 2
+
+    with pytest.raises(ValidationError):
+        BalancedPostingCommand.from_mappings(
+            entry_date=date(2025, 6, 15),
+            memo="Unbalanced receipt",
+            lines_data=[
+                {"account_id": cash_id, "direction": "DEBIT", "amount": Decimal("500.00"), "currency": "SGD"},
+                {"account_id": income_id, "direction": "CREDIT", "amount": Decimal("400.00"), "currency": "SGD"},
+            ],
+            base_currency="SGD",
+            source_type=JournalEntrySourceType.SYSTEM,
+            operation="bad-credit",
+        )
+
+    assert general_account_name(AccountType.EXPENSE, "sgd") == "General Expense (SGD)"
+    assert derive_account_subtype(account_type=AccountType.ASSET, code="1199", is_system=True) == (
+        AccountSubtype.PROCESSING_CLEARING
+    )
+    assert derive_account_subtype(account_type=AccountType.INCOME, code="4210") == AccountSubtype.FX_GAIN
+    assert derive_account_subtype(account_type=AccountType.EXPENSE, code="5310") == AccountSubtype.FX_LOSS
+    assert derive_account_subtype(account_type=AccountType.LIABILITY, code="2210") == AccountSubtype.LOAN_PAYABLE
+
+
+async def test_submit_balanced_posting_command_idempotent(db, test_user) -> None:
+    uid = test_user.id
+    cash = await make_account(db, uid, f"Cash {uuid4()}", AccountType.ASSET)
+    sales = await make_account(db, uid, f"Sales {uuid4()}", AccountType.INCOME)
+    source_id = uuid4()
+    cmd = BalancedPostingCommand.from_mappings(
+        entry_date=date(2025, 6, 20),
+        memo="Command port idempotent post",
+        lines_data=lines_pair(cash.id, sales.id, "250.00"),
+        base_currency="SGD",
+        source_type=JournalEntrySourceType.SYSTEM,
+        operation="unit-command-port",
+        source_id=source_id,
+    )
+    first = await submit_balanced_posting_command(db, user_id=uid, command=cmd)
+    second = await submit_balanced_posting_command(db, user_id=uid, command=cmd)
+    assert first.id == second.id and first.status == JournalEntryStatus.POSTED

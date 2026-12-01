@@ -21,9 +21,9 @@ from src.ledger import (
     JournalEntry,
     JournalEntryStatus,
     JournalLine,
-    detect_transfer_pattern,
     fit_journal_memo,
 )
+from src.reconciliation.base import detect_transfer_pattern
 from src.reconciliation.base.config import DEFAULT_CONFIG, ReconciliationConfig
 from src.reconciliation.extension.candidate_policy import (
     _find_many_to_one_candidates,

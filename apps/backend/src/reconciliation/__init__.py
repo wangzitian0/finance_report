@@ -20,6 +20,7 @@ from src.reconciliation.base import (
     ReviewedDispositionError,
     UnresolvedConsistencyChecksError,
     build_reconciliation_prompt,
+    detect_transfer_pattern,
 )
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
 from src.reconciliation.data import (
@@ -183,6 +184,7 @@ __all__ = [
     "count_pending_review_items",
     "count_unmatched_transactions",
     "detect_anomalies",
+    "detect_transfer_pattern",
     "derive_reconciliation_score_tier",
     "discover_fx_conversions",
     "entry_bank_side_amount",

@@ -24,8 +24,8 @@ from src.ledger import (
     JournalLine,
     ProcessingAccount,
     account_service,
+    active_journal_entry_filter,
 )
-from src.ledger.orm.journal import active_journal_entry_filter
 from src.platform import require_base_currency
 from src.pricing import PrefetchedFxRates
 from src.reporting.base.cash_flow_calculator import calculate_cash_flow_bridge

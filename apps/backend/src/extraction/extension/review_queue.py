@@ -66,47 +66,14 @@ async def get_or_create_account(
     db: AsyncSession, *, name: str, account_type: AccountType, currency: str, user_id: UUID
 ) -> Account:
     """Fetch or create an active default account, reusing the oldest on legacy duplicates."""
-    cache = db.info.setdefault("_default_account_cache", {})
-    cache_key = (user_id, name, account_type, currency)
-    if cache_key in cache:
-        return cache[cache_key]
-
-    async def find(session: AsyncSession) -> Account | None:
-        accounts = list(
-            (
-                await session.execute(
-                    select(Account)
-                    .where(
-                        Account.name == name,
-                        Account.type == account_type,
-                        Account.currency == currency,
-                        Account.user_id == user_id,
-                        Account.is_active.is_(True),
-                    )
-                    .order_by(Account.created_at, Account.id)
-                    .limit(2)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if len(accounts) > 1:
-            logger.error(
-                "A user holds more than one default account with one name; the oldest is used",
-                user_id=str(user_id),
-                account_name=name,
-                account_ids=[str(account.id) for account in accounts],
-            )
-        return accounts[0] if accounts else None
-
-    account = await account_service.find_or_create_account(
+    return await account_service.get_or_create_default_account(
         db,
         user_id=user_id,
-        find=find,
-        build=lambda: Account(user_id=user_id, name=name, type=account_type, currency=currency),
+        account_type=account_type,
+        currency=currency,
+        name=name,
+        duplicate_logger=logger,
     )
-    cache[cache_key] = account
-    return account
 
 
 async def resolve_secondary_currency_custody_account(

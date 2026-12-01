@@ -30,9 +30,11 @@ from src.ledger.base.processing import (
 from src.ledger.base.types.entry import Entry
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import account_service
+from src.ledger.extension.anchored_posting import BalancedPostingCommand, submit_balanced_posting_command
 from src.ledger.extension.post import post_entry
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import Direction, JournalEntry, JournalLine, active_journal_entry_filter
+from src.ledger.splits import CurrencySplitLine, calculate_fx_transfer_split
 from src.observability import get_logger
 
 logger = get_logger(__name__)
@@ -361,3 +363,133 @@ async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, curr
             }
         )
     return legs
+
+
+def _split_line_payload(
+    line: CurrencySplitLine,
+    *,
+    account_id: UUID,
+    event_type: str,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "account_id": account_id,
+        "direction": line.direction,
+        "amount": line.amount,
+        "currency": line.currency,
+        "event_type": event_type,
+    }
+    if line.fx_rate is not None:
+        payload["fx_rate"] = line.fx_rate
+    return payload
+
+
+async def post_fx_transfer_entries(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    source_account_id: UUID,
+    dest_account_id: UUID,
+    source_amount: Decimal,
+    dest_amount: Decimal,
+    txn_date: date,
+    description: str,
+    base_currency: str,
+    source_fx_rate: Decimal | None = None,
+    dest_fx_rate: Decimal | None = None,
+    source_id: UUID | None = None,
+) -> tuple[JournalEntry, JournalEntry]:
+    """Post balanced multi-currency 1199 Processing out/in entries with Realized FX Gain/Loss."""
+    _validate_transfer_params(source_amount, description)
+    _validate_transfer_params(dest_amount, description)
+    if source_account_id == dest_account_id:
+        raise ValidationError("FX transfer source and destination accounts must differ")
+
+    norm_base = Currency.of(base_currency).code
+    accounts = {
+        acc.id: acc
+        for acc in (
+            await db.execute(
+                select(Account).where(Account.user_id == user_id, Account.id.in_((source_account_id, dest_account_id)))
+            )
+        )
+        .scalars()
+        .all()
+    }
+    source_account = accounts.get(source_account_id)
+    dest_account = accounts.get(dest_account_id)
+    if source_account is None or dest_account is None:
+        raise ValidationError("Unknown or non-owned FX transfer account(s)")
+
+    processing = await get_or_create_processing_account(db, user_id, currency=norm_base)
+    proc_ccy = Currency.of(processing.currency).code
+    if proc_ccy != norm_base:
+        raise ProcessingCurrencyConflictError(
+            f"Processing account currency is {proc_ccy}; got base currency {norm_base}"
+        )
+
+    plan = calculate_fx_transfer_split(
+        source_amount=source_amount,
+        source_currency=source_account.currency,
+        dest_amount=dest_amount,
+        dest_currency=dest_account.currency,
+        base_currency=norm_base,
+        source_fx_rate=source_fx_rate,
+        dest_fx_rate=dest_fx_rate,
+    )
+
+    fx_account_id: UUID | None = None
+    if plan.fx_gain_loss != Decimal("0"):
+        fx_account = await account_service.get_or_create_fx_gain_loss_account(
+            db,
+            user_id=user_id,
+            base_currency=norm_base,
+            is_gain=plan.fx_gain_loss > Decimal("0"),
+        )
+        fx_account_id = fx_account.id
+
+    out_account_map = {
+        "processing_clearing": processing.id,
+        "source_account": source_account.id,
+    }
+    in_account_map = {
+        "dest_account": dest_account.id,
+        "processing_clearing": processing.id,
+        "realized_fx_gain": fx_account_id,
+        "realized_fx_loss": fx_account_id,
+    }
+
+    out_command = BalancedPostingCommand.from_mappings(
+        entry_date=txn_date,
+        memo=f"FX Transfer OUT: {description}",
+        lines_data=[
+            _split_line_payload(
+                ln,
+                account_id=out_account_map[ln.role],
+                event_type="fx-transfer-out",
+            )
+            for ln in plan.out_leg_lines
+        ],
+        base_currency=norm_base,
+        source_type=JournalEntrySourceType.SYSTEM,
+        operation="processing-fx-transfer-out",
+        source_id=source_id,
+    )
+    in_command = BalancedPostingCommand.from_mappings(
+        entry_date=txn_date,
+        memo=f"FX Transfer IN: {description}",
+        lines_data=[
+            _split_line_payload(
+                ln,
+                account_id=in_account_map[ln.role],  # type: ignore[arg-type]
+                event_type="fx-transfer-in",
+            )
+            for ln in plan.in_leg_lines
+        ],
+        base_currency=norm_base,
+        source_type=JournalEntrySourceType.SYSTEM,
+        operation="processing-fx-transfer-in",
+        source_id=source_id,
+    )
+    out_entry = await submit_balanced_posting_command(db, user_id=user_id, command=out_command)
+    in_entry = await submit_balanced_posting_command(db, user_id=user_id, command=in_command)
+    return out_entry, in_entry

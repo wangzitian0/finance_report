@@ -172,6 +172,7 @@ _NON_DOMAIN_PACKAGE_DIRS = frozenset({"routers", "__pycache__"})
 
 @pytest.mark.no_db
 def test_domain_packages_do_not_import_config_app() -> None:
+    assert not (_SRC_DIR / "config_app.py").exists()
     violators: list[str] = []
     discovered_dirs = tuple(
         sorted(

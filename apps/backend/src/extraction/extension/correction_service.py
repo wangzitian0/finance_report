@@ -163,8 +163,7 @@ async def record_correction(
     from src.extraction.base.source_vocabulary import BankStatementStatus
 
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
-        from src.ledger import JournalEntry, JournalEntryStatus, current_anchored_journal_entries
-        from src.ledger.extension.repository import void_journal_entry
+        from src.ledger import JournalEntry, JournalEntryStatus, current_anchored_journal_entries, void_journal_entry
 
         existing_entries: list[JournalEntry] = []
         anchored_stmt = current_anchored_journal_entries(

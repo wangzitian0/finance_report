@@ -17,7 +17,7 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.config_app import set_base_currency
+from src.identity import set_base_currency
 from src.extraction import BankStatementStatus, DocumentSource, extraction_trace_policy_registry
 from src.extraction.extension.extraction_trace import ExtractionPromotionTracePolicy
 from src.extraction.extension.reviewed_statement_envelope import (

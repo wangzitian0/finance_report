@@ -15,10 +15,13 @@ from src.ledger.extension.accounting import (
 )
 from src.ledger.extension.anchored_posting import (
     AnchoredJournalCommand,
+    BalancedPostingCommand,
+    JournalCommandLine,
     current_anchored_journal_entries,
     ledger_trace_policy_registry,
     submit_anchored_journal_entries,
     submit_anchored_journal_entry,
+    submit_balanced_posting_command,
     submit_manual_journal_entry,
     submit_system_journal_entry,
     validate_manual_journal_entry_for_post,
@@ -37,6 +40,7 @@ from src.ledger.extension.processing import (
     get_processing_balance,
     get_unpaired_transfers,
     list_processing_transfer_legs,
+    post_fx_transfer_entries,
 )
 from src.ledger.extension.repository import (
     active_journal_entry_filter,
@@ -50,6 +54,8 @@ __all__ = [
     "list_opening_positions",
     "AccountNotFoundError",
     "AnchoredJournalCommand",
+    "BalancedPostingCommand",
+    "JournalCommandLine",
     "current_anchored_journal_entries",
     "ledger_trace_policy_registry",
     "list_journal_contributions",
@@ -66,8 +72,10 @@ __all__ = [
     "get_unpaired_transfers",
     "list_processing_transfer_legs",
     "post_entry",
+    "post_fx_transfer_entries",
     "submit_anchored_journal_entries",
     "submit_anchored_journal_entry",
+    "submit_balanced_posting_command",
     "submit_manual_journal_entry",
     "submit_system_journal_entry",
     "validate_manual_journal_entry_for_post",

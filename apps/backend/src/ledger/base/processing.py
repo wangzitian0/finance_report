@@ -17,13 +17,10 @@ PROCESSING_ACCOUNT_NAME = "Processing"
 PROCESSING_ACCOUNT_TYPE = AccountType.ASSET
 PROCESSING_ACCOUNT_DESCRIPTION = "System-managed virtual account for tracking in-transit transfers"
 
-TRANSFER_KEYWORDS = ["transfer", "payment to", "fund transfer", "withdrawal", "paynow", "fast", "giro"]
-
 AUTO_PAIR_THRESHOLD = 85
-AMOUNT_WEIGHT = Decimal("0.40")
+AMOUNT_WEIGHT = Decimal("0.50")
 DESCRIPTION_WEIGHT = Decimal("0.30")
 DATE_WEIGHT = Decimal("0.20")
-HISTORY_WEIGHT = Decimal("0.10")
 MAX_DATE_DIFF_DAYS = 7
 
 
@@ -64,13 +61,6 @@ def _validate_transfer_params(amount: Decimal, description: str) -> None:
         raise ValueError("Transfer amount must be positive")
     if not description or not description.strip():
         raise ValueError("Transfer description must not be empty")
-
-
-def detect_transfer_pattern(description: str | None) -> bool:
-    if not description:
-        return False
-    lower = description.lower()
-    return any(kw in lower for kw in TRANSFER_KEYWORDS)
 
 
 def _score_amount_match(amount1: Decimal, amount2: Decimal) -> float:
@@ -127,7 +117,6 @@ def _calculate_pair_confidence(
         "amount": _score_amount_match(out_amount, in_amount),
         "description": description_scorer(out_entry.memo, in_entry.memo),
         "date": _score_date_proximity(out_entry.entry_date, in_entry.entry_date),
-        "history": 0.0,
     }
     total = sum(
         (
@@ -136,7 +125,6 @@ def _calculate_pair_confidence(
                 ("amount", AMOUNT_WEIGHT),
                 ("description", DESCRIPTION_WEIGHT),
                 ("date", DATE_WEIGHT),
-                ("history", HISTORY_WEIGHT),
             )
         ),
         Decimal("0"),

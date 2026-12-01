@@ -1,9 +1,7 @@
 """Current-user settings endpoints."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
 
-from src.config_app import set_base_currency
 from src.deps import Ctx, ReadCtx
 from src.extraction import (
     auto_accept_preference,
@@ -14,11 +12,12 @@ from src.extraction import (
 from src.identity import (
     BaseCurrencyResponse,
     BaseCurrencyUpdate,
-    User,
     UserAiSettingsResponse,
     UserAiSettingsUpdate,
+    get_user_ai_settings,
+    set_base_currency,
+    update_user_ai_settings,
 )
-from src.platform import ResourceNotFoundError
 
 router = APIRouter(prefix="/users/me/settings", tags=["user-settings"])
 
@@ -40,11 +39,8 @@ async def get_current_user_settings(
     ctx: ReadCtx,
 ) -> UserAiSettingsResponse:
     """Return effective current-user AI settings."""
-    result = await ctx.db.execute(select(User).where(User.id == ctx.user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise ResourceNotFoundError("User not found")
-    return _effective_settings(user.ai_settings)
+    overrides = await get_user_ai_settings(ctx.db, user_id=ctx.user_id)
+    return _effective_settings(overrides)
 
 
 @router.patch("", response_model=UserAiSettingsResponse)
@@ -53,17 +49,9 @@ async def patch_current_user_settings(
     ctx: Ctx,
 ) -> UserAiSettingsResponse:
     """Persist current-user AI setting overrides."""
-    db, user_id = ctx.db, ctx.user_id
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise ResourceNotFoundError("User not found")
-
     updates = payload.model_dump(exclude_unset=True, exclude_none=True)
-    user.ai_settings = {**(user.ai_settings or {}), **updates}
-    await db.flush()
-    await db.refresh(user)
-    return _effective_settings(user.ai_settings)
+    overrides = await update_user_ai_settings(ctx.db, updates, user_id=ctx.user_id)
+    return _effective_settings(overrides)
 
 
 @router.get("/base-currency", response_model=BaseCurrencyResponse)

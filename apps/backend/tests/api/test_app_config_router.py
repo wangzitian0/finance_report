@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency
 from src.config import settings
-from src.config_app import get_effective_base_currency
-from src.identity import User, create_access_token
+from src.identity import (
+    User,
+    create_access_token,
+    get_effective_base_currency,
+    get_operator_base_currency,
+    get_user_context,
+)
 from src.ledger import (
     Account,
     AccountType,
@@ -29,21 +34,23 @@ pytestmark = pytest.mark.asyncio
 
 
 async def test_AC12_39_2_effective_accessor_falls_back_to_env_default(db: AsyncSession, test_user: User) -> None:
-    import src.config_app as config_app
+    import src.identity.extension.settings as identity_settings
 
-    assert not hasattr(config_app, "_user_base_currency_cache")
-    assert not hasattr(config_app, "_operator_base_currency_cache")
+    assert not hasattr(identity_settings, "_user_base_currency_cache")
+    assert not hasattr(identity_settings, "_operator_base_currency_cache")
     default = Currency(settings.base_currency).code
     operator_value = "EUR" if default != "EUR" else "USD"
     own_value = "JPY" if default != "JPY" else "GBP"
     assert await get_effective_base_currency(db, user_id=test_user.id) == default
     db.add(AppConfig(key=BASE_CURRENCY_KEY, value=f" {operator_value.lower()} "))
     await db.commit()
-    assert await config_app.get_operator_base_currency(db) == operator_value
+    assert await get_operator_base_currency(db) == operator_value
     assert await get_effective_base_currency(db, user_id=test_user.id) == operator_value
     test_user.base_currency = own_value
     await db.commit()
     assert await get_effective_base_currency(db, user_id=test_user.id) == own_value
+    ctx = await get_user_context(db, user_id=test_user.id)
+    assert (ctx.user_id, ctx.base_currency) == (test_user.id, own_value)
     with pytest.raises(TypeError):
         await get_effective_base_currency(db)  # type: ignore[call-arg]
 
@@ -93,7 +100,8 @@ async def test_AC_audit_39_6_put_changes_only_the_callers_base_currency(client: 
 async def test_AC_audit_39_7_only_boundary_modules_read_settings_base_currency() -> None:
     backend_root = Path(__file__).resolve().parents[2]
     src_root = backend_root / "src"
-    allowed = {"src/config_app.py", "src/ledger/orm/journal.py", "src/ledger/extension/repository.py"}
+    assert not (src_root / "config_app.py").exists()
+    allowed = {"src/identity/extension/settings.py", "src/ledger/orm/journal.py", "src/ledger/extension/repository.py"}
     violators: set[str] = set()
     for path in sorted(src_root.rglob("*.py")):
         rel = path.relative_to(backend_root).as_posix()

@@ -1,8 +1,21 @@
 """Identity-owned user-settings wire vocabulary."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from uuid import UUID
+
 from pydantic import BaseModel, field_validator
 
 from src.audit import Currency, InvalidCurrencyError
+
+
+@dataclass(frozen=True, slots=True)
+class UserContext:
+    """Read-only published tenant context owned by identity."""
+
+    user_id: UUID
+    base_currency: str
+    ai_settings: Mapping[str, bool]
 
 
 class BaseCurrencyResponse(BaseModel):
@@ -49,4 +62,5 @@ __all__ = [
     "BaseCurrencyUpdate",
     "UserAiSettingsResponse",
     "UserAiSettingsUpdate",
+    "UserContext",
 ]
