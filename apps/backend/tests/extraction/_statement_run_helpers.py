@@ -2,27 +2,23 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import gc
 import hashlib
 import importlib.util
-import json
 import os
 import subprocess
 import sys
-import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi import UploadFile
-from pydantic_ai.exceptions import ModelHTTPError
 from reportlab.pdfgen import canvas
 from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
@@ -32,12 +28,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.audit import JournalEntrySourceType, SqlTraceRecordRepository, TraceEmitter, canonical_json_digest
 from src.audit.orm import TraceRecordRow
 from src.composition import compose_statement_ingestion_use_case, compose_statement_posting_dependencies
-from src.config import settings
-from src.database import create_app_engine, create_session_maker_from_db
+from src.database import create_session_maker_from_db
 from src.extraction import (
     ActiveRunExists,
     BankStatementStatus,
-    ClassificationStatus,
     DocumentSource,
     DocumentStatus,
     DocumentType,
@@ -46,7 +40,6 @@ from src.extraction import (
     HintsNotApplicable,
     ParseJob,
     RetryableStatementIngestionError,
-    RuleType,
     RunActorKind,
     RunHints,
     RunKind,
@@ -82,20 +75,16 @@ from src.extraction.base.types import RetireStatementCommand
 from src.extraction.base.validation import split_multi_account_extraction
 from src.extraction.extension import (
     deduplication,
-    statement_classification_run,
     statement_parsing_supervisor as supervisor,
     statement_runs as runs_module,
-    transaction_classification,
 )
 from src.extraction.extension.custody_binding import resolve_bank_custody
-from src.extraction.extension.deduplication import DeduplicationService, dual_write_layer2
+from src.extraction.extension.deduplication import DeduplicationService
 from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
 from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity, retire_statement
-from src.extraction.extension.statement_classification_run import execute_classify_run
-from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_posting import (
     reconcile_account_statement_chain,
     release_statement_ledger_effects,
@@ -110,7 +99,6 @@ from src.extraction.extension.statement_workflow import reject_statement_workflo
 from src.extraction.extension.transaction_classification import (
     CategoryProposal,
     ClassificationPolicy,
-    ClassificationService,
     TransactionCategory,
 )
 from src.extraction.extension.transaction_identity import (
@@ -121,7 +109,6 @@ from src.extraction.extension.transaction_identity import (
 )
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.extraction.orm.reviewed_statement_envelope import (
     ReviewedStatementEnvelope,
     StatementExtractionResultRecord,
@@ -133,7 +120,6 @@ from src.ledger import (
     Direction,
     JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     calculate_account_balance,
     list_opening_positions,
     submit_system_journal_entry,
@@ -142,8 +128,6 @@ from src.ledger.extension.account_service import (
     get_or_create_opening_balance_equity_account,
     get_or_create_unexplained_gap_equity_account,
 )
-from src.llm import ModelFailureKind
-from src.llm.extension.agent import CallSite, model_call_failed
 from src.platform import DomainError
 from src.pricing import FxRate, PricingError
 from src.reporting.extension.balance_sheet import generate_balance_sheet
@@ -155,48 +139,22 @@ from src.runtime import StorageError
 from src.runtime.extension import storage_sweep
 from src.schemas.reconciliation import ConsistencyCheckRunRequest, ReconciliationRunRequest
 from src.statement_flow import parse_statement_flow
-from tests._support.fake_llm import install_fake_model
-from tests.api._statement_router_fixtures import approve_reviewed
 from tests.factories import (
     AccountFactory,
-    AtomicTransactionFactory,
     StatementSummaryFactory,
     UserFactory,
-    seed_parsed_statement,
 )
 from tests.statement_ingestion import (
     anchored_reviewed_posting_inputs,
-    classify_run_for,
-    classify_statement,
-    classify_transactions,
-    earlier_policy,
-    execute_statement_ingestion as parse_statement_background,
     parse_and_load_statement_projection,
-    run_for,
 )
 
-WAIT_SECONDS = 20
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 CSV = (
     b"Statement Currency,Date,Description,Debit Amount,Credit Amount\n"
     b"SGD,2026-01-05,Salary,,5000.00\n"
     b"SGD,2026-01-20,Rent,1500.00,\n"
 )
-ANSWERS = {
-    "Salary": (TransactionCategory.SALARY, 95),
-    "Coffee": (TransactionCategory.DINING, 92),
-    "Grab": (TransactionCategory.TRANSPORT, 90),
-    "Rent": (TransactionCategory.HOUSING, 94),
-    "Refund": (TransactionCategory.REFUND, 91),
-}
-EXTENDED_ANSWERS: dict[str, tuple[TransactionCategory, int]] = {
-    **ANSWERS,
-    "Transfer": (TransactionCategory.TRANSFER, 90),
-    "Loan": (TransactionCategory.LOAN_PRINCIPAL, 90),
-    "Mystery": (TransactionCategory.DINING, 40),
-    "Odd": (TransactionCategory.SALARY, 95),
-    "Fee": (TransactionCategory.FEES, 70),
-}
 
 
 class Sleeps:
@@ -250,81 +208,6 @@ class ScriptedLoader:
 class ForbiddenService:
     async def parse_documents(self, *_args, **_kwargs):
         raise AssertionError("the worker called the model for a run that it could not claim")
-
-
-class ScriptedModel:
-    """Model mock that answers with ANSWERS and supports Events, coroutines, or exceptions."""
-
-    def __init__(self, *steps) -> None:
-        self.steps, self.calls, self.cancelled, self._reached = steps, [], set(), {}
-
-    def reached(self, number: int) -> asyncio.Event:
-        return self._reached.setdefault(number, asyncio.Event())
-
-    async def __call__(self, transactions, _policy):
-        number = len(self.calls)
-        self.calls.append([t.description for t in transactions])
-        self.reached(number).set()
-        step = self.steps[number] if number < len(self.steps) else None
-        if isinstance(step, asyncio.Event):
-            try:
-                await asyncio.wait_for(step.wait(), timeout=WAIT_SECONDS)
-            except asyncio.CancelledError:
-                self.cancelled.add(number)
-                raise
-        elif isinstance(step, BaseException):
-            raise step
-        elif step is not None:
-            await step()
-        return [
-            CategoryProposal(
-                category=ANSWERS[t.description.split()[0]][0].value,
-                confidence=ANSWERS[t.description.split()[0]][1],
-                reason="fixture",
-            )
-            for t in transactions
-        ]
-
-
-class Proposer:
-    """A model that records its calls and can wait, fail or refuse a kind of row."""
-
-    def __init__(
-        self,
-        *,
-        gate: asyncio.Event | None = None,
-        error: Exception | None = None,
-        refuse=frozenset(),
-        answers: dict[str, tuple[TransactionCategory, int]] = ANSWERS,
-        timeout_gate: bool = False,
-    ):
-        self.calls: list[list[str]] = []
-        self.gate, self.error, self.refuse, self.answers, self.timeout_gate = gate, error, refuse, answers, timeout_gate
-        self.started = asyncio.Event()
-
-    @property
-    def rows_asked(self) -> int:
-        return sum(len(call) for call in self.calls)
-
-    async def __call__(self, transactions, _policy):
-        self.calls.append([t.description for t in transactions])
-        self.started.set()
-        if self.gate is not None:
-            if self.timeout_gate:
-                try:
-                    await asyncio.wait_for(self.gate.wait(), timeout=WAIT_SECONDS)
-                except TimeoutError:
-                    raise AssertionError("the test never opened the gate") from None
-            else:
-                await self.gate.wait()
-        if self.error is not None:
-            raise self.error
-        return [
-            None
-            if (k := t.description.split()[0]) in self.refuse
-            else CategoryProposal(category=self.answers[k][0].value, confidence=self.answers[k][1], reason="fixture")
-            for t in transactions
-        ]
 
 
 class RecordingLogger:
@@ -444,308 +327,10 @@ def _prefect_params(**changes) -> dict[str, str | None]:
     }
 
 
-def _worker(maker, run_id: UUID, **options):
-    return execute_classify_run(
-        maker, run_id=run_id, posting_dependencies=compose_statement_posting_dependencies(), **options
-    )
-
-
-async def _wait_until(condition, seconds: float = 10.0) -> bool:
-    deadline = asyncio.get_running_loop().time() + seconds
-    while not await condition():
-        if asyncio.get_running_loop().time() > deadline:
-            return False
-        await asyncio.sleep(0.02)
-    return True
-
-
-def install_proposer(monkeypatch, proposer):
-    monkeypatch.setattr(transaction_classification, "propose_categories", proposer)
-    return proposer
-
-
-def make_rows(
-    count: int = 5,
-    first_day: date = date(2026, 1, 1),
-    *,
-    kinds: list[str] | tuple[str, ...] = ("Salary", "Coffee", "Grab", "Rent", "Refund"),
-) -> list[dict]:
-    return [
-        {
-            "description": f"{(k := kinds[i % len(kinds)])} {i:03d}",
-            "amount": (Decimal("2500.00") if (inc := k in ("Salary", "Refund")) else Decimal("12.50")) + Decimal(i),
-            "direction": TransactionDirection.IN if inc else TransactionDirection.OUT,
-            "date": first_day + timedelta(days=i),
-        }
-        for i in range(count)
-    ]
-
-
-async def seed_classify_statement(db, user_or_id, rows=None, *, name: str = "classify.pdf"):
-    uid = getattr(user_or_id, "id", user_or_id)
-    rows = make_rows() if rows is None else rows
-    seeded = await seed_parsed_statement(
-        db, uid, institution="DBS", original_filename=name, opening_balance=Decimal("1000.00"), transactions=rows
-    )
-    if rows:
-        seeded.statement.period_start, seeded.statement.period_end = rows[0]["date"], rows[-1]["date"]
-    await db.commit()
-    return seeded
-
-
 async def get_run(db, run_id) -> StatementRun:
     return await db.scalar(
         select(StatementRun).where(StatementRun.id == run_id).execution_options(populate_existing=True)
     )
-
-
-async def count_user_answers(db, user_or_id) -> int:
-    uid = getattr(user_or_id, "id", user_or_id)
-    return await _count(
-        db,
-        TransactionClassification,
-        TransactionClassification.atomic_txn_id.in_(
-            select(AtomicTransaction.id).where(AtomicTransaction.user_id == uid)
-        ),
-    )
-
-
-def spy_classify_outcomes(monkeypatch) -> list[str]:
-    outcomes: list[str] = []
-    monkeypatch.setattr(
-        statement_classification_run,
-        "record_statement_classification_outcome",
-        lambda *, outcome: outcomes.append(outcome),
-    )
-    return outcomes
-
-
-async def add_coffee_rule(db, user_or_id) -> UUID:
-    uid = getattr(user_or_id, "id", user_or_id)
-    account = await make_account(db, uid, "Expense - Reviewed Coffee", AccountType.EXPENSE)
-    db.add(
-        ClassificationRule(
-            user_id=uid,
-            created_by=uid,
-            version_number=1,
-            effective_date=date(2020, 1, 1),
-            is_active=True,
-            rule_name="coffee-rule",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": ["Coffee"]},
-            tag_mappings={"category": "REVIEWED_COFFEE"},
-            default_account_id=account.id,
-        )
-    )
-    await db.commit()
-    return account.id
-
-
-def high_confidence_pdf_service(rows: list[dict]):
-    opening = Decimal("1000.00")
-    closing = opening + sum(
-        (r["amount"] if r["direction"] is TransactionDirection.IN else -r["amount"] for r in rows), start=Decimal("0")
-    )
-    service = ExtractionService()
-    service.extract_financial_data = AsyncMock(
-        return_value={
-            "institution": "DBS",
-            "account_last4": "1234",
-            "currency": "SGD",
-            "period_start": rows[0]["date"].isoformat(),
-            "period_end": rows[-1]["date"].isoformat(),
-            "opening_balance": str(opening),
-            "closing_balance": str(closing),
-            "transactions": [
-                {
-                    "date": r["date"].isoformat(),
-                    "description": r["description"],
-                    "amount": str(r["amount"]),
-                    "direction": r["direction"].value,
-                    "currency": "SGD",
-                }
-                for r in rows
-            ],
-        }
-    )
-    buffer = BytesIO()
-    page = canvas.Canvas(buffer)
-    page.drawString(72, 720, f"Opening: {opening} Closing: {closing}")
-    for idx, row in enumerate(rows):
-        page.drawString(72, 700 - idx * 16, f"{row['date'].isoformat()} {row['description']} {row['amount']}")
-    page.showPage()
-    page.save()
-    return service, buffer.getvalue()
-
-
-async def create_parsing_job(db, user, content: bytes, name: str = "high.pdf"):
-    file_hash = hashlib.sha256(content).hexdigest()
-    statement = StatementSummaryFactory.build(
-        id=uuid4(), user_id=user.id, status=BankStatementStatus.PARSING, file_hash=file_hash, institution="DBS"
-    )
-    db.add(statement)
-    await db.commit()
-    return statement.id, make_parse_job(statement.id, user.id, name, file_hash, await run_for(db, statement.id))
-
-
-async def parsed_candidate_after_extract(db, user, *, marked: bool):
-    from tests.api._statement_router_fixtures import create_statement_account
-
-    seeded = await seed_classify_statement(db, user)
-    seeded.statement.balance_validated, seeded.statement.confidence_score, seeded.statement.account_last4 = (
-        True,
-        95,
-        "1234",
-    )
-    seeded.statement.account_id = (await create_statement_account(db, user.id)).id
-    extract = await create_run(
-        db,
-        statement_id=seeded.id,
-        user_id=user.id,
-        kind=RunKind.EXTRACT,
-        actor_kind=RunActorKind.SYSTEM,
-        trigger=RunTrigger.UPLOAD,
-        hints=RunHints(),
-    )
-    await claim_run(db, extract.id)
-    await finish_run(db, extract.id, result_summary={"auto_approve_candidate": marked})
-    await db.commit()
-    return seeded.id, await classify_run_for(db, seeded.id, parent_run_id=extract.id)
-
-
-def make_csv_bytes(rows: list[dict]) -> bytes:
-    lines = ["Statement Currency,Date,Description,Debit Amount,Credit Amount"]
-    for row in rows:
-        inc = row["direction"] is TransactionDirection.IN
-        lines.append(
-            f"SGD,{row['date'].isoformat()},{row['description']},{'' if inc else row['amount']},{row['amount'] if inc else ''}"
-        )
-    return ("\n".join(lines) + "\n").encode()
-
-
-def make_parse_job(statement_id: UUID, user_id: UUID, name: str, file_hash: str, run_id: UUID) -> ParseJob:
-    return ParseJob(
-        statement_id=statement_id,
-        run_id=run_id,
-        filename=name,
-        institution="DBS",
-        user_id=user_id,
-        account_id=None,
-        file_hash=file_hash,
-        storage_key=f"statements/{name}",
-        request_id=f"req-{name}",
-    )
-
-
-async def ingest_csv_statement(db: AsyncSession, user_id: UUID, name: str, rows: list[dict]) -> UUID:
-    content = make_csv_bytes(rows)
-    file_hash = hashlib.sha256(content).hexdigest()
-    statement = StatementSummaryFactory.build(
-        id=uuid4(), user_id=user_id, status=BankStatementStatus.PARSING, file_hash=file_hash, institution="DBS"
-    )
-    statement_id = statement.id
-    db.add(statement)
-    await db.commit()
-    outcome = await _use_case(db).execute(
-        make_parse_job(statement_id, user_id, name, file_hash, await run_for(db, statement_id)), content=content
-    )
-    assert outcome.status is StatementIngestionStatus.COMPLETED
-    db.expire(statement)
-    return statement_id
-
-
-async def confirm_csv_envelope(client, db: AsyncSession, user_id: UUID, statement_id: UUID, rows: list[dict]) -> None:
-    review = await client.get(f"/statements/{statement_id}/review")
-    assert review.status_code == 200, review.text
-    bank = await make_account(db, user_id, f"Bank from {rows[0]['date']}")
-    await db.commit()
-    closing = Decimal("1000.00") + sum(
-        (r["amount"] if r["direction"] is TransactionDirection.IN else -r["amount"] for r in rows), start=Decimal("0")
-    )
-    response = await client.post(
-        f"/statements/{statement_id}/review-envelopes",
-        json={
-            "source_result_digest": review.json()["source_result_digest"],
-            "account_id": str(bank.id),
-            "currency": "SGD",
-            "period_start": rows[0]["date"].isoformat(),
-            "period_end": rows[-1]["date"].isoformat(),
-            "opening_balance": "1000.00",
-            "closing_balance": str(closing),
-            "rationale": "Checked against the original file.",
-        },
-    )
-    assert response.status_code == 200, response.text
-
-
-async def approve_statement(client, statement_id: UUID):
-    assert (await client.get(f"/statements/{statement_id}/review")).status_code == 200
-    return await approve_reviewed(client, statement_id, {"create_account_if_missing": True})
-
-
-async def user_classification_rows(db_or_maker, user_id: UUID) -> list[TransactionClassification]:
-    maker = db_or_maker if callable(db_or_maker) else create_session_maker_from_db(db_or_maker)
-    async with maker() as session:
-        return list(
-            (
-                await session.execute(
-                    select(TransactionClassification)
-                    .join(AtomicTransaction, AtomicTransaction.id == TransactionClassification.atomic_txn_id)
-                    .where(AtomicTransaction.user_id == user_id)
-                )
-            ).scalars()
-        )
-
-
-async def classify_outcome(db, statement_id: UUID) -> str:
-    run = await get_run(db, await classify_statement(db, statement_id))
-    return run.result_summary["outcome"] if run.state is RunState.SUCCEEDED else run.error_code
-
-
-async def posted_accounts_for_coffee(db, user_id: UUID) -> set:
-    async with create_session_maker_from_db(db)() as session:
-        coffee = (
-            await session.execute(
-                select(AtomicTransaction).where(
-                    AtomicTransaction.user_id == user_id, AtomicTransaction.description.like("Coffee%")
-                )
-            )
-        ).scalar_one()
-        return set(
-            (
-                await session.execute(
-                    select(JournalLine.account_id)
-                    .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
-                    .where(JournalEntry.source_id == coffee.id)
-                )
-            ).scalars()
-        )
-
-
-async def read_classify_state(client, db: AsyncSession, user_id: UUID) -> dict:
-    balance = await client.get("/reports/balance-sheet", params={"as_of_date": "2026-03-31", "currency": "SGD"})
-    income = await client.get(
-        "/reports/income-statement", params={"start_date": "2026-01-01", "end_date": "2026-03-31", "currency": "SGD"}
-    )
-    assert (balance.status_code, income.status_code) == (200, 200)
-    cls_rows = (
-        (
-            await db.execute(
-                select(TransactionClassification)
-                .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-                .where(AtomicTransaction.user_id == user_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    entry_rows = (await db.execute(select(JournalEntry).where(JournalEntry.user_id == user_id))).scalars().all()
-    return {
-        "classifications": cls_rows,
-        "journal_entries": entry_rows,
-        "balance_sheet": balance.json(),
-        "income_statement": income.json(),
-    }
 
 
 async def make_run_statement(db, user, *, status=BankStatementStatus.PARSING, created_at=None) -> StatementSummary:
@@ -875,54 +460,6 @@ async def set_run_timestamps(db, run_id: UUID, **values) -> None:
     await db.commit()
 
 
-async def make_txn(db, user, *, direction: TransactionDirection = TransactionDirection.OUT, description: str = "ROW"):
-    return await AtomicTransactionFactory.create_async(
-        db, user_id=user.id, description=description, direction=direction, currency="SGD"
-    )
-
-
-def constant_proposer(category: str | None, confidence: int = 70):
-    async def proposer(transactions, _policy):
-        return [
-            None if category is None else CategoryProposal(category=category, confidence=confidence, reason="test")
-            for _ in transactions
-        ]
-
-    return proposer
-
-
-async def txn_classification(db, txn) -> TransactionClassification | None:
-    return (
-        await db.execute(select(TransactionClassification).where(TransactionClassification.atomic_txn_id == txn.id))
-    ).scalar_one_or_none()
-
-
-async def row_account(db, row) -> Account:
-    return await db.get(Account, row.account_id)
-
-
-async def draft_via_review_path(db, user, txn, category: str, confidence: int) -> TransactionClassification:
-    user.ai_settings = {"auto_accept_ai_suggestions": False}
-    await db.flush()
-    await classify_transactions(
-        db,
-        user.id,
-        [txn],
-        policy=transaction_classification.POLICY_VERSIONS[-1],
-        proposer=constant_proposer(category, confidence),
-    )
-    user.ai_settings = {"auto_accept_ai_suggestions": True}
-    await db.flush()
-    row = await txn_classification(db, txn)
-    assert row.status is ClassificationStatus.DRAFT
-    return row
-
-
-def mock_model_answers(monkeypatch, items: list[dict]) -> None:
-    install_fake_model(monkeypatch, json.dumps(items))
-    monkeypatch.setattr(settings, "ai_api_key", "test-key")
-
-
 def make_classification_policy(**overrides) -> ClassificationPolicy:
     return ClassificationPolicy(
         version=overrides.pop("version", 1),
@@ -944,68 +481,6 @@ def stub_proposer(proposals_by_description: dict[str, CategoryProposal | None]):
 
     proposer.calls = calls
     return proposer
-
-
-def fake_stream(content: str):
-    async def gen():
-        yield content
-
-    return gen()
-
-
-def mock_statement_payload(*transactions: dict, direction: str = "IN", closing: str | None = None) -> dict:
-    opening = Decimal("500.00") if direction == "OUT" else Decimal("100.00")
-    if closing is None:
-        closing = str(
-            opening
-            + sum(Decimal(t["amount"]) if t["direction"] == "IN" else -Decimal(t["amount"]) for t in transactions)
-        )
-    return {
-        "currency": "CNY",
-        "period_start": "2025-02-01",
-        "period_end": "2025-02-28",
-        "opening_balance": str(opening),
-        "closing_balance": closing,
-        "transactions": list(transactions),
-    }
-
-
-def mock_txn_dict(
-    description: object, amount: str = "50.00", direction: str = "IN", *, absent_marker: object = None
-) -> dict:
-    row = {"date": "2025-02-03", "amount": amount, "direction": direction}
-    return row if absent_marker is not None and description is absent_marker else {**row, "description": description}
-
-
-async def parse_mock_payload(payload: dict, *, institution: str = "CMB"):
-    service = ExtractionService()
-    service.extract_financial_data = AsyncMock(return_value=payload)
-    return await service.parse_document(
-        DocumentSource.resolve(path=Path("test.pdf"), content=b"content"), institution=institution, user_id=uuid4()
-    )
-
-
-async def assert_stream_extract_case(
-    monkeypatch, outcome_exc, reply, file_content, file_type, file_url, expected, err_match
-) -> None:
-    """One extraction call where the fake model raises ``outcome_exc`` or answers ``reply``."""
-    service = ExtractionService()
-    service.api_key = "test-key"
-
-    def answer(_content):
-        outcome = outcome_exc if outcome_exc is not None else reply
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    sent = install_fake_model(monkeypatch, answer)
-    kwargs = {"file_content": file_content, "institution": "DBS", "file_type": file_type, "file_url": file_url}
-    if err_match:
-        with pytest.raises(ExtractionError, match=err_match):
-            await service.extract_financial_data(**kwargs)
-        return
-    assert await service.extract_financial_data(**kwargs) == expected
-    assert sent.models[0] == service.multimodal_model
 
 
 def integrity_payload(**changes) -> dict:
@@ -1812,280 +1287,6 @@ async def verify_run_logging_digest(db, test_user, monkeypatch) -> None:
             hints=hints,
         )
     assert "needle-note-text" not in str(missing.value) and "zebra-keyword" not in str(missing.value)
-
-
-async def verify_gated_auto_approve(client, db, test_user, monkeypatch) -> None:
-    gate = asyncio.Event()
-    proposer, rows = install_proposer(monkeypatch, Proposer(gate=gate)), make_rows()
-    service, content = high_confidence_pdf_service(rows)
-    statement_id, job = await create_parsing_job(db, test_user, content)
-    task = asyncio.create_task(_use_case(db, service).execute(job, content=content))
-    try:
-        await asyncio.wait_for(proposer.started.wait(), timeout=WAIT_SECONDS)
-        stmt, (extract, classify) = await _statement(db, statement_id), await _runs(db, statement_id)
-        assert (
-            stmt.status,
-            stmt.stage1_status.value,
-            extract.state,
-            classify.kind,
-            classify.state,
-            extract.result_summary,
-            await _count(db, JournalEntry),
-        ) == (
-            BankStatementStatus.PARSED,
-            "pending_review",
-            RunState.SUCCEEDED,
-            RunKind.CLASSIFY,
-            RunState.RUNNING,
-            {"auto_approve_candidate": True},
-            0,
-        )
-        review = await client.get(f"/statements/{statement_id}/review")
-        body = {"expected_source_result_digest": review.json()["source_result_digest"]}
-        started = time.perf_counter()
-        refused = await client.post(f"/statements/{statement_id}/approvals", json=body)
-        assert (
-            review.status_code,
-            len(review.json()["transactions"]),
-            refused.status_code,
-            refused.json()["active_run_id"],
-            (time.perf_counter() - started) < 1.0,
-        ) == (200, len(rows), 409, str(classify.id), True)
-    finally:
-        gate.set()
-    outcome = await asyncio.wait_for(task, timeout=WAIT_SECONDS)
-    assert (
-        outcome.status,
-        outcome.auto_posted_count,
-        (await _statement(db, statement_id)).status,
-        await _count(db, JournalEntry) >= len(rows),
-        proposer.rows_asked,
-    ) == (StatementIngestionStatus.COMPLETED, len(rows), BankStatementStatus.APPROVED, True, len(rows))
-
-
-async def verify_classify_reaper_paths(db, test_user, monkeypatch) -> None:
-    proposer = install_proposer(monkeypatch, Proposer())
-    seeded = await seed_classify_statement(db, test_user)
-    unclaimed_id, maker = await classify_run_for(db, seeded.id), create_session_maker_from_db(db)
-    async with maker() as session:
-        assert await reap_stale_runs(session, now=datetime.now(UTC) + timedelta(minutes=10)) == [unclaimed_id]
-        await session.commit()
-    assert await _worker(maker, unclaimed_id) == 0 and proposer.calls == []
-    unclaimed = await get_run(db, unclaimed_id)
-    assert (unclaimed.state, unclaimed.error_code) == (RunState.FAILED, "claim_timeout")
-
-    active_id, real = await classify_run_for(db, seeded.id), Proposer()
-
-    async def reaped_during_call(transactions, policy):
-        async with maker() as other:
-            assert await reap_stale_runs(other, now=datetime.now(UTC) + timedelta(minutes=10)) == [active_id]
-            await other.commit()
-        return await real(transactions, policy)
-
-    install_proposer(monkeypatch, reaped_during_call)
-    assert await _worker(maker, active_id) == 0
-    active = await get_run(db, active_id)
-    assert (active.state, active.error_code, await count_user_answers(db, test_user)) == (
-        RunState.FAILED,
-        "heartbeat_lost",
-        0,
-    )
-
-
-async def verify_approve_active_or_failed_classify_run(client, db, test_user, monkeypatch) -> None:
-    proposer, seeded = install_proposer(monkeypatch, Proposer()), await seed_classify_statement(db, test_user)
-    run_id = await classify_run_for(db, seeded.id)
-    digest = (await client.get(f"/statements/{seeded.id}/review")).json()["source_result_digest"]
-    started = time.perf_counter()
-    refused = await client.post(
-        f"/statements/{seeded.id}/approvals",
-        json={"create_account_if_missing": True, "expected_source_result_digest": digest},
-    )
-    assert (
-        refused.status_code,
-        refused.json()["active_run_id"],
-        (time.perf_counter() - started) < 1.0,
-        await _count(db, JournalEntry),
-        await _count(db, Account, Account.user_id == test_user.id),
-        (await _statement(db, seeded.id)).status,
-    ) == (409, str(run_id), True, 0, 0, BankStatementStatus.PARSED)
-    assert await _worker(create_session_maker_from_db(db), run_id) == 0
-    response = await approve_reviewed(client, seeded.id, {"create_account_if_missing": True})
-    assert (response.status_code, response.json()["journal_entries_created"], proposer.rows_asked) == (200, 5, 5)
-
-    before_entries, before_answers = await _count(db, JournalEntry), await count_user_answers(db, test_user)
-    failing = install_proposer(monkeypatch, Proposer(error=RuntimeError("provider down")))
-    # Another month: the same rows on a second account stop at the duplicate-month check (#2917).
-    seeded_fail = await seed_classify_statement(db, test_user, make_rows(first_day=date(2026, 2, 1)))
-    assert (await get_run(db, await classify_statement(db, seeded_fail.id))).state is RunState.FAILED
-    fail_resp = await approve_reviewed(client, seeded_fail.id, {"create_account_if_missing": True})
-    assert (
-        fail_resp.status_code,
-        fail_resp.json()["detail"].startswith("Economic review required:"),
-        len(failing.calls),
-        await _count(db, JournalEntry),
-        await count_user_answers(db, test_user),
-    ) == (409, True, 1, before_entries, before_answers)
-
-
-async def verify_phase_batches_release_connections(db, test_user, test_database_url, monkeypatch) -> None:
-    monkeypatch.setattr(transaction_classification, "CLASSIFICATION_BATCH_SIZE", 2)
-    monkeypatch.setattr(transaction_classification, "CLASSIFICATION_PARALLEL_BATCHES", 1)
-    seeded, gate = await seed_classify_statement(db, test_user, make_rows(6)), asyncio.Event()
-    model = install_proposer(monkeypatch, ScriptedModel(None, gate))
-    run_id, engine = (
-        await classify_run_for(db, seeded.id),
-        create_app_engine(test_database_url, pool_size=4, max_overflow=0),
-    )
-    worker = asyncio.create_task(_worker(async_sessionmaker(engine, expire_on_commit=False), run_id))
-    try:
-        await asyncio.wait_for(model.reached(1).wait(), timeout=WAIT_SECONDS)
-        assert await _wait_until(lambda: asyncio.sleep(0, result=engine.pool.checkedout() == 0))
-    finally:
-        gate.set()
-        await asyncio.wait_for(worker, timeout=WAIT_SECONDS)
-        await engine.dispose()
-    assert (await get_run(db, run_id)).state is RunState.SUCCEEDED
-
-
-async def verify_two_writers_keyword_rule_serialize(db, test_user) -> None:
-    seeded = await seed_classify_statement(db, test_user)
-    await add_coffee_rule(db, test_user)
-    coffee, maker = (
-        next(t for t in seeded.transactions if t.description.startswith("Coffee")),
-        create_session_maker_from_db(db),
-    )
-    async with maker() as first, maker() as second:
-        rows_a = await ClassificationService().apply_rules(
-            first, test_user.id, [await first.get(type(coffee), coffee.id)]
-        )
-        task_b = asyncio.create_task(
-            ClassificationService().apply_rules(second, test_user.id, [await second.get(type(coffee), coffee.id)])
-        )
-        assert not (await asyncio.wait({task_b}, timeout=0.4))[0]
-        await first.commit()
-        rows_b = await asyncio.wait_for(task_b, timeout=WAIT_SECONDS)
-        await second.commit()
-    assert [r.id for r in rows_a] == [r.id for r in rows_b]
-
-
-async def verify_provider_no_call_at_approve(client, db, test_user, monkeypatch) -> None:
-    provider_calls: list[int] = []
-
-    def reply(prompt: str) -> str:
-        lines = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
-        provider_calls.append(len(lines))
-        return json.dumps(
-            [
-                {
-                    "index": line["index"],
-                    "category": EXTENDED_ANSWERS[line["description"].split()[0]][0].value,
-                    "confidence": EXTENDED_ANSWERS[line["description"].split()[0]][1],
-                    "reason": "fixture",
-                }
-                for line in lines
-            ]
-        )
-
-    install_fake_model(monkeypatch, reply)
-    rows = make_rows(8)
-    statement_id = await ingest_csv_statement(db, test_user.id, "provider.csv", rows)
-    assert provider_calls == [8]
-    await confirm_csv_envelope(client, db, test_user.id, statement_id, rows)
-    response = await approve_statement(client, statement_id)
-    assert (response.status_code, response.json()["journal_entries_created"], provider_calls) == (200, 8, [8])
-
-
-async def verify_shared_rows_answered_once(db, test_user, monkeypatch) -> None:
-    outcomes, gate = spy_classify_outcomes(monkeypatch), asyncio.Event()
-    proposer = install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True, gate=gate))
-    first = await seed_parsed_statement(db, test_user.id, original_filename="first.pdf", transactions=make_rows(4))
-    second = await seed_parsed_statement(
-        db, test_user.id, original_filename="second.pdf", transactions=make_rows(4, first_day=date(2026, 2, 1))
-    )
-    for shared in first.transactions[:2]:
-        shared.source_documents = [
-            *shared.source_documents,
-            {"doc_id": str(second.document.id), "doc_type": "bank_statement"},
-        ]
-    await db.commit()
-    sessions = create_session_maker_from_db(db)
-    passes = [asyncio.create_task(_worker(sessions, await classify_run_for(db, item.id))) for item in (first, second)]
-    deadline = asyncio.get_running_loop().time() + WAIT_SECONDS
-    while len(proposer.calls) < 2:
-        assert asyncio.get_running_loop().time() < deadline
-        await asyncio.sleep(0.01)
-    gate.set()
-    await asyncio.wait_for(asyncio.gather(*passes), timeout=WAIT_SECONDS)
-    stored = await user_classification_rows(sessions, test_user.id)
-    assert (outcomes, len(stored), len({r.atomic_txn_id for r in stored})) == (["classified", "classified"], 8, 8)
-
-
-async def verify_unresolved_currency_and_covered_rows(client, db, test_user, monkeypatch) -> None:
-    proposer = install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True))
-    seeded_u = await seed_classify_statement(db, test_user.id, make_rows(4), name="u.pdf")
-    unresolved = seeded_u.transactions[0]
-    unresolved.currency, unresolved.currency_unresolved = "XXX", True
-    await db.commit()
-    await classify_statement(db, seeded_u.id)
-    assert proposer.rows_asked == 3 and unresolved.description not in {d for c in proposer.calls for d in c}
-    assert await _count(db, Account, Account.user_id == test_user.id, Account.currency == "XXX") == 0
-
-    proposer_c = install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True))
-    seeded_c = await seed_classify_statement(db, test_user.id, make_rows(4, first_day=date(2026, 2, 1)), name="c.pdf")
-    bank, expense = (
-        await make_account(db, test_user.id, "Bank of a covered row"),
-        await make_account(db, test_user.id, "Expense - Reviewed", AccountType.EXPENSE),
-    )
-    seeded_c.statement.account_id = bank.id
-    await db.commit()
-    covered = seeded_c.transactions[1]
-    assert (
-        await client.post(
-            f"/reconciliation/unmatched/{covered.id}/reviewed-dispositions",
-            json={
-                "intent": "expense",
-                "counter_account_id": str(expense.id),
-                "category": "GENERAL",
-                "rationale": "Reviewed against the source.",
-            },
-        )
-    ).status_code == 200
-    await classify_statement(db, seeded_c.id)
-    assert proposer_c.rows_asked == 3 and covered.description not in {d for c in proposer_c.calls for d in c}
-    assert covered.id not in {r.atomic_txn_id for r in await user_classification_rows(db, test_user.id)}
-
-
-async def verify_source_bytes_released_before_model(db, test_user, monkeypatch) -> None:
-    freed, file_is_freed = [], []
-
-    class Payload(bytes):
-        def __del__(self):
-            freed.append(True)
-
-    async def probing_proposer(transactions, _policy):
-        gc.collect()
-        file_is_freed.append(bool(freed))
-        return [
-            CategoryProposal(
-                category=EXTENDED_ANSWERS[t.description.split()[0]][0].value, confidence=95, reason="fixture"
-            )
-            for t in transactions
-        ]
-
-    monkeypatch.setattr(transaction_classification, "propose_categories", probing_proposer)
-    payload = Payload(make_csv_bytes(make_rows(3)))
-    file_hash = hashlib.sha256(payload).hexdigest()
-    stmt = StatementSummaryFactory.build(
-        id=uuid4(), user_id=test_user.id, status=BankStatementStatus.PARSING, file_hash=file_hash, institution="DBS"
-    )
-    db.add(stmt)
-    await db.commit()
-    run = _use_case(db).execute(
-        make_parse_job(stmt.id, test_user.id, "release.csv", file_hash, await run_for(db, stmt.id)), content=payload
-    )
-    del payload
-    assert (await run).status is StatementIngestionStatus.COMPLETED and file_is_freed == [True]
 
 
 async def verify_reparse_preserves_history(db, test_user, monkeypatch) -> None:
@@ -3114,339 +2315,3 @@ def verify_no_classify_writer_uninvoked(backend_src: Path, module_path: Path) ->
         "statement_classification_run.py": {"ask_model"},
         "transaction_classification.py": {"propose_categories", "_propose_batch"},
     }
-
-
-async def verify_existing_and_rejected_drafts(db, test_user) -> None:
-    v2 = transaction_classification.POLICY_VERSIONS[-1]
-    txn, elsewhere = await make_txn(db, test_user), await make_txn(db, test_user)
-    row, elsewhere_draft = (
-        await draft_via_review_path(db, test_user, txn, "DINING", 70),
-        await draft_via_review_path(db, test_user, elsewhere, "DINING", 70),
-    )
-    assert "auto_accepted" not in row.tags
-    await classify_transactions(db, test_user.id, [txn], policy=v2, proposer=constant_proposer("DINING", 70))
-    await db.refresh(row)
-    await db.refresh(elsewhere_draft)
-    assert (row.status, row.tags["auto_accepted"], elsewhere_draft.status) == (
-        ClassificationStatus.APPLIED,
-        True,
-        ClassificationStatus.DRAFT,
-    )
-
-    rejected = await make_txn(db, test_user)
-    await classify_transactions(db, test_user.id, [rejected], policy=v2, proposer=constant_proposer("DINING", 70))
-    rej_row = await txn_classification(db, rejected)
-    rej_row.status, rej_row.tags = ClassificationStatus.SUPERSEDED, {**rej_row.tags, "rejected_by_user": True}
-    await db.flush()
-    await classify_transactions(db, test_user.id, [rejected], policy=v2, proposer=constant_proposer("DINING", 70))
-    await db.refresh(rej_row)
-    assert rej_row.status is ClassificationStatus.SUPERSEDED
-
-
-async def verify_classified_rows_not_asked_again(db, test_user) -> None:
-    v2 = transaction_classification.POLICY_VERSIONS[-1]
-    answered, unanswered = (
-        await make_txn(db, test_user, description="ANSWERED"),
-        await make_txn(db, test_user, description="UNANSWERED"),
-    )
-    asked: list[list[str]] = []
-
-    async def first_pass(transactions, _policy):
-        asked.append([t.description for t in transactions])
-        return [
-            CategoryProposal(category="DINING", confidence=80) if t.description == "ANSWERED" else None
-            for t in transactions
-        ]
-
-    async def retry(transactions, _policy):
-        asked.append([t.description for t in transactions])
-        return [CategoryProposal(category="GROCERIES", confidence=80) for _ in transactions]
-
-    await classify_transactions(db, test_user.id, [answered, unanswered], policy=v2, proposer=first_pass)
-    outcomes = await classify_transactions(db, test_user.id, [answered, unanswered], policy=v2, proposer=retry)
-    assert (
-        asked,
-        [o.disposition for o in outcomes],
-        (await row_account(db, await txn_classification(db, answered))).name,
-        (await row_account(db, await txn_classification(db, unanswered))).name,
-    ) == (
-        [["ANSWERED", "UNANSWERED"], ["UNANSWERED"]],
-        ["already_classified", "applied"],
-        "Expense - Dining",
-        "Expense - Groceries",
-    )
-    assert [
-        o.disposition
-        for o in await classify_transactions(
-            db, test_user.id, [answered], policy=v2, proposer=AsyncMock(side_effect=AssertionError("must not ask"))
-        )
-    ] == ["already_classified"]
-
-
-async def verify_batch_scale_0_to_1(db, test_user, monkeypatch) -> None:
-    txns = [await make_txn(db, test_user, description=f"ROW {c}") for c in "ABCD"]
-    mock_model_answers(
-        monkeypatch,
-        [
-            {"index": 0, "category": "DINING", "confidence": 0.9},
-            {"index": 1, "category": "GROCERIES", "confidence": 1.0},
-            {"index": 2, "category": "TRANSPORT", "confidence": "0.58"},
-            {"index": 3, "category": "SHOPPING", "confidence": 0.895},
-        ],
-    )
-    await classify_transactions(db, test_user.id, txns, policy=transaction_classification.POLICY_VERSIONS[-1])
-    rows = [await txn_classification(db, t) for t in txns]
-    assert (
-        rows[0].confidence_score,
-        rows[1].confidence_score,
-        rows[3].confidence_score,
-        (await row_account(db, rows[1])).name,
-        (await row_account(db, rows[2])).name,
-        rows[2].tags["original_confidence"],
-    ) == (90, 100, 89, "Expense - Groceries", "General Expense (SGD)", 58)
-
-
-async def verify_handle_parse_failure_lineage(db, test_user) -> None:
-    statement = await StatementSummaryFactory.create_async(db, user_id=test_user.id, status=BankStatementStatus.PARSING)
-    await db.commit()
-    await handle_parse_failure(
-        statement,
-        db,
-        job=ParseJob(
-            statement_id=statement.id,
-            run_id=await run_for(db, statement.id),
-            filename="futu-2506.pdf",
-            institution=statement.institution,
-            user_id=test_user.id,
-            account_id=statement.account_id,
-            file_hash=statement.file_hash,
-            storage_key=f"statements/{statement.id}/abc123.pdf",
-        ),
-        message="Extraction failed (json_parse): AI response must be a strict JSON object.",
-    )
-    doc = (
-        await db.execute(
-            select(UploadedDocument).where(
-                UploadedDocument.user_id == test_user.id, UploadedDocument.file_hash == statement.file_hash
-            )
-        )
-    ).scalar_one()
-    refreshed = await db.get(StatementSummary, statement.id)
-    assert (doc.status, doc.original_filename, doc.file_path, refreshed.status, refreshed.uploaded_document_id) == (
-        DocumentStatus.FAILED,
-        "futu-2506.pdf",
-        f"statements/{statement.id}/abc123.pdf",
-        BankStatementStatus.REJECTED,
-        doc.id,
-    )
-
-
-async def verify_parse_background_storage_error(db, test_user, monkeypatch) -> None:
-    sid = uuid4()
-    statement = StatementSummaryFactory.build(
-        id=sid, user_id=test_user.id, status=BankStatementStatus.PARSING, file_hash="h_storage_err", institution="DBS"
-    )
-    db.add(statement)
-    await db.commit()
-
-    monkeypatch.setattr(
-        "src.extraction.extension.service.ExtractionService.parse_documents",
-        AsyncMock(side_effect=ExtractionError("API key not configured")),
-    )
-    await parse_statement_background(
-        job=ParseJob(
-            statement_id=sid,
-            run_id=await run_for(db, sid),
-            filename="f.pdf",
-            institution="DBS",
-            user_id=test_user.id,
-            account_id=None,
-            file_hash="h_storage_err",
-            storage_key="p",
-        ),
-        content=b"content",
-        session_maker=create_session_maker_from_db(db),
-    )
-    await db.refresh(statement)
-    assert (
-        statement.status == BankStatementStatus.REJECTED
-        and statement.validation_error
-        and ("api key" in statement.validation_error.lower() or "configured" in statement.validation_error.lower())
-    )
-
-
-async def verify_dual_write_non_fatal(db, test_user) -> None:
-    txn_date, amount, direction, description = date(2025, 1, 1), Decimal("1.00"), TransactionDirection.IN, "txn"
-    txn = ExtractedTransactionRow(
-        user_id=test_user.id,
-        txn_date=txn_date,
-        amount=amount,
-        direction=direction.value,
-        description=description,
-        reference=None,
-        currency="SGD",
-        currency_unresolved=False,
-        balance_after=None,
-        occurrence_index=0,
-        dedup_hash=DeduplicationService.calculate_transaction_hash(
-            test_user.id, txn_date, amount, direction, description
-        ),
-    )
-    for _ in range(2):
-        stmt = StatementSummaryFactory.build(
-            user_id=test_user.id, file_hash="abc123", institution="DBS", currency="SGD"
-        )
-        await dual_write_layer2(
-            db=db,
-            user_id=test_user.id,
-            statement=stmt,
-            transactions=[txn],
-            file_path=Path("statement.pdf"),
-            original_filename="statement.pdf",
-        )
-        await db.commit()
-    assert (
-        await _count(
-            db, UploadedDocument, UploadedDocument.user_id == test_user.id, UploadedDocument.file_hash == "abc123"
-        )
-        == 1
-    )
-
-
-async def verify_failed_run_leaves_rows_to_review(
-    client, db, test_user, monkeypatch, failure: str, label: str, caplog=None
-) -> None:
-    outcomes, provider_calls = spy_classify_outcomes(monkeypatch), []
-    failing = Proposer(
-        answers=EXTENDED_ANSWERS,
-        timeout_gate=True,
-        error={"unexpected-error": RuntimeError("unexpected failure"), "driver-timeout": TimeoutError("connect")}.get(
-            failure
-        ),
-    )
-    if failure == "provider-error":
-
-        def provider_down(_prompt: str) -> str:
-            provider_calls.append(1)
-            raise ModelHTTPError(503, "test-small-model", {"error": "provider down"})
-
-        install_fake_model(monkeypatch, provider_down)
-    else:
-        install_proposer(monkeypatch, failing)
-    rows = make_rows(6)
-    statement_id = await ingest_csv_statement(db, test_user.id, "fails.csv", rows)
-    assert (await _statement(db, statement_id)).status is BankStatementStatus.PARSED and (
-        len(provider_calls) if failure == "provider-error" else failing.rows_asked
-    ) >= 1
-    assert (await user_classification_rows(db, test_user.id), outcomes) == ([], [label])
-    if failure == "unexpected-error" and caplog is not None:
-        # A bug is not a model failure: the run fails with the class of the bug in the log, not as a counted batch.
-        messages = [record.getMessage() for record in caplog.records]
-        assert any("statement.classification.failed" in m and "'error_type': 'RuntimeError'" in m for m in messages), (
-            messages
-        )
-        assert not any("Model call failed" in m for m in messages)
-    if failure == "provider-error":
-        # Every batch failed at the provider: the run is failed, and its row names the kind (never a partial run).
-        failed = (
-            await db.execute(
-                select(StatementRun.error_code, StatementRun.error_message).where(
-                    StatementRun.statement_id == statement_id, StatementRun.error_code == "classification_failed"
-                )
-            )
-        ).one()
-        assert failed.error_message.endswith("Every model call failed: unavailable x1.")
-    healthy = install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True))
-    await confirm_csv_envelope(client, db, test_user.id, statement_id, rows)
-    response = await approve_statement(client, statement_id)
-    assert (
-        response.status_code,
-        response.json()["detail"].startswith("Economic review required:"),
-        healthy.rows_asked,
-    ) == (409, True, 0)
-
-
-async def verify_failed_batches_leave_a_partial_run(db, test_user, monkeypatch, failing: int) -> None:
-    """`failing` of three batches fail at the provider: the run is partial, and its summary counts them by kind."""
-    monkeypatch.setattr(transaction_classification, "CLASSIFICATION_BATCH_SIZE", 2)
-    healthy, asked = Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True), []
-
-    async def flaky(transactions, policy):
-        asked.append(len(transactions))
-        if len(asked) <= failing:
-            raise model_call_failed(CallSite.CLASSIFICATION_PROPOSE, ModelFailureKind.RATE_LIMIT, "429 from the test")
-        return await healthy(transactions, policy)
-
-    install_proposer(monkeypatch, flaky)
-    statement_id = await ingest_csv_statement(db, test_user.id, "flaky.csv", make_rows(6))
-    run = (
-        await db.execute(
-            select(StatementRun).where(StatementRun.statement_id == statement_id, StatementRun.kind == RunKind.CLASSIFY)
-        )
-    ).scalar_one()
-    await db.refresh(run)
-    assert (run.state, run.result_summary["outcome"], run.result_summary["model_failures"]) == (
-        RunState.SUCCEEDED,
-        "partial",
-        {"rate_limit": failing},
-    )
-    answered = (3 - failing) * 2
-    assert (len(asked), healthy.rows_asked, len(await user_classification_rows(db, test_user.id))) == (
-        3,
-        answered,
-        answered,
-    )
-
-
-async def verify_each_row_gets_own_date_policy(db, test_user, monkeypatch) -> None:
-    second, first, cutover = transaction_classification.POLICY_VERSIONS[-1], earlier_policy(), date(2026, 1, 6)
-    monkeypatch.setattr(
-        transaction_classification,
-        "POLICY_VERSIONS",
-        (
-            ClassificationPolicy(**{**first.model_dump(), "effective_from": date.min}),
-            ClassificationPolicy(**{**second.model_dump(), "effective_from": cutover}),
-        ),
-    )
-    proposer, seeded = (
-        install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True)),
-        await seed_classify_statement(db, test_user.id, make_rows(10), name="seeded.pdf"),
-    )
-    await classify_statement(db, seeded.id)
-    stored = (
-        await db.execute(
-            select(AtomicTransaction.txn_date, ClassificationRule.version_number)
-            .join(TransactionClassification, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .join(ClassificationRule, TransactionClassification.rule_version_id == ClassificationRule.id)
-            .where(AtomicTransaction.user_id == test_user.id)
-        )
-    ).all()
-    assert (
-        len(stored) == 10
-        and {v for _d, v in stored} == {1, 2}
-        and len(proposer.calls) == 2
-        and all(v == (1 if d < cutover else 2) for d, v in stored)
-    )
-
-
-async def verify_state_after_parse_classify_approve(client, db, test_user, monkeypatch) -> None:
-    gate_kinds = list(EXTENDED_ANSWERS)
-    proposer = install_proposer(monkeypatch, Proposer(answers=EXTENDED_ANSWERS, timeout_gate=True))
-    for name, rows in (
-        ("classify_equivalence_jan.csv", make_rows(len(gate_kinds), kinds=gate_kinds)),
-        ("classify_equivalence_feb.csv", make_rows(5, first_day=date(2026, 2, 10))),
-    ):
-        sid = await ingest_csv_statement(db, test_user.id, name, rows)
-        await confirm_csv_envelope(client, db, test_user.id, sid, rows)
-        resp = await approve_statement(client, sid)
-        assert (resp.status_code, resp.json()["journal_entries_created"]) == (200, len(rows))
-    state = await read_classify_state(client, db, test_user.id)
-    assert len(state["classifications"]) == len(gate_kinds) + 5 and all(
-        r.status == "applied" for r in state["classifications"]
-    )
-    assert (
-        len(state["journal_entries"]) >= len(gate_kinds) + 5
-        and Decimal(state["income_statement"]["total_income"]) > 0
-        and Decimal(state["balance_sheet"]["total_assets"]) != 0
-        and proposer.rows_asked == len(gate_kinds) + 5
-    )

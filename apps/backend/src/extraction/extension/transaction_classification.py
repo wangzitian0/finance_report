@@ -1095,7 +1095,11 @@ async def _raise_if_not_pending_draft(db: AsyncSession, user_id: UUID, suggestio
             },
         )
     if row.status is not ClassificationStatus.DRAFT:
-        raise ConflictError(f"Classification suggestion is already {row.status.value} and cannot be modified.")
+        msg = f"Classification suggestion is already {row.status.value} and cannot be modified."
+        raise ConflictError(
+            msg,
+            detail_payload={"message": msg, "status": row.status.value, "suggestion_id": str(row.id)},
+        )
 
 
 async def apply_suggestion_feedback(
@@ -1160,11 +1164,11 @@ async def apply_suggestion_feedback(
         return "accepted"
 
     category = _validate_corrected_category(corrected_value, txn)
-    account_id = (
-        (await _resolve_category_account(db, user_id, category, txn.currency)).id
-        if category in CATEGORY_ACCOUNTS
-        else None
-    )
+    account_id: UUID | None = None
+    if category in BALANCE_SHEET_ACCOUNTS:
+        account_id = (await _balance_sheet_account(db, user_id, category, txn.currency)).id
+    elif category in CATEGORY_ACCOUNTS:
+        account_id = (await _resolve_category_account(db, user_id, category, txn.currency)).id
     if previous.get("category") != category.value:
         db.add(
             CorrectionLog(
@@ -1177,13 +1181,20 @@ async def apply_suggestion_feedback(
                 transaction_description=txn.description,
             )
         )
-    classification.tags = {
+    tags = {
         **{key: value for key, value in previous.items() if key != SUSPENSE_TAG},
         "category": category.value,
         "original_category": previous.get("original_category", previous.get("category")),
         "corrected_by_user": True,
     }
+    if category in BALANCE_SHEET_ACCOUNTS:
+        tags.setdefault("intent", balance_sheet_intent(category, txn.direction).value)
+    else:
+        tags.pop("intent", None)
+    classification.tags = tags
     classification.account_id = account_id
+    classification.status = ClassificationStatus.APPLIED
+    await _retire_model_rows(db, user_id, txn.id, keep=classification.id)
     await db.flush()
     return "corrected"
 

@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from sqlalchemy import event, insert, inspect as sa_inspect, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType, TraceRecord, TraceResult, TraceScope, TraceTargetClass, VersionedTraceRef
-from src.audit.extension.trace_repository import _row_from_record
-from src.audit.orm import TraceRecordParentRow, TraceRecordRow
+from src.audit import JournalEntrySourceType
 from src.config import settings
 from src.extraction import RuleType
 from src.extraction.extension import transaction_classification
@@ -23,13 +21,10 @@ from src.ledger import (
     AccountType,
     Direction,
     JournalEntry,
-    JournalEntryAuthorityState,
     JournalEntryStatus,
     JournalLine,
     initialize_opening_positions,
 )
-from src.ledger.base.decision_anchor import journal_command_target
-from src.ledger.extension.anchored_posting import SystemJournalCommandPolicy
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
@@ -325,103 +320,6 @@ async def seed_ready_package_state(
     await _ingest_reviewed_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
     await db.commit()
     return bank, securities, income
-
-
-async def seed_year_of_anchored_entries(
-    db: AsyncSession, user_id: UUID, *, bank: Account | None = None, categories: Sequence[str] = ()
-) -> None:
-    bank = bank or Account(user_id=user_id, name="Bank", code="1001", type=AccountType.ASSET, currency="SGD")
-    salary = Account(user_id=user_id, name="Salary", code="4001", type=AccountType.INCOME, currency="SGD")
-    exp_names = list(categories) or ["Groceries"]
-    expenses = [
-        Account(user_id=user_id, name=n.title(), code=f"5{i:03d}", type=AccountType.EXPENSE, currency="SGD")
-        for i, n in enumerate(exp_names, 1)
-    ]
-    db.add_all([bank, salary, *expenses])
-    await db.flush()
-    policy, scope, now = SystemJournalCommandPolicy(), TraceScope.tenant(user_id), datetime.now(UTC)
-    trace_rows, parent_rows, entry_rows, line_rows = [], [], [], []
-    for idx in range(YEAR_ENTRY_COUNT):
-        e_date, memo, is_inc = date(2026, 1, 1) + timedelta(days=idx % 365), f"year-scale entry {idx}", idx % 2 == 0
-        amt = Decimal("3000.00") if is_inc else Decimal(f"{idx % 90 + 10}.25")
-        exp = expenses[idx % len(expenses)]
-        debit, credit = (bank.id, salary.id) if is_inc else (exp.id, bank.id)
-        counter_id = salary.id if is_inc else exp.id
-        tags = {"economic_category": "SALARY" if is_inc else exp_names[idx % len(exp_names)]}
-        lines_data = [
-            {"account_id": debit, "direction": Direction.DEBIT, "amount": amt, "currency": "SGD"},
-            {"account_id": credit, "direction": Direction.CREDIT, "amount": amt, "currency": "SGD"},
-        ]
-        target = journal_command_target(
-            entry_date=e_date,
-            memo=memo,
-            lines_data=lines_data,
-            base_currency="SGD",
-            source_identity=f"ledger-system:year-scale:{idx}",
-        )
-        obs = TraceRecord.observation(
-            scope=scope,
-            target=target,
-            target_class=TraceTargetClass.FINANCIAL,
-            assertion=VersionedTraceRef("ledger_system_input", "year-scale", "1"),
-            authority=policy.authority,
-            result=TraceResult.PASS,
-            execution_id=f"ledger-system:{target.id}:{target.version}",
-            evidence_manifest_digest=target.version,
-            occurred_at=now,
-            score=None,
-            reason_code="ledger_system_command_materialized",
-        )
-        dec = TraceRecord.decision(
-            scope=scope, target=target, policy=policy, execution_id=obs.execution_id, occurred_at=now, parents=(obs,)
-        )
-        trace_rows.extend((_row_from_record(obs), _row_from_record(dec)))
-        parent_rows.append(
-            {"scope_kind": scope.kind, "scope_id": scope.id, "record_id": dec.record_id, "parent_id": obs.record_id}
-        )
-        eid = uuid4()
-        entry_rows.append(
-            {
-                "id": eid,
-                "user_id": user_id,
-                "entry_date": e_date,
-                "memo": memo,
-                "source_type": JournalEntrySourceType.SYSTEM,
-                "source_id": None,
-                "decision_anchor_id": dec.record_id,
-                "decision_authority_state": JournalEntryAuthorityState.ANCHORED,
-                "base_currency": "SGD",
-                "status": JournalEntryStatus.POSTED,
-                "void_reason": None,
-                "void_reversal_entry_id": None,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
-        for lno, line in enumerate(lines_data):
-            line_rows.append(
-                {
-                    "id": uuid4(),
-                    "journal_entry_id": eid,
-                    "line_no": lno,
-                    "account_id": line["account_id"],
-                    "direction": line["direction"],
-                    "amount": line["amount"],
-                    "currency": "SGD",
-                    "fx_rate": None,
-                    "event_type": None,
-                    "tags": tags if categories and line["account_id"] == counter_id else None,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            )
-    cols = [(a.key, a.columns[0].name) for a in sa_inspect(TraceRecordRow).column_attrs]
-    await db.execute(insert(TraceRecordRow.__table__), [{c: getattr(r, k) for k, c in cols} for r in trace_rows])
-    await db.execute(insert(TraceRecordParentRow), parent_rows)
-    await db.execute(insert(JournalEntry), entry_rows)
-    await db.execute(insert(JournalLine), line_rows)
-    await db.execute(text("ANALYZE trace_records, trace_record_parents"))
-    await db.commit()
 
 
 async def seed_reviewed_statement(db: AsyncSession, user_id: UUID, monkeypatch: Any) -> StockPrice:

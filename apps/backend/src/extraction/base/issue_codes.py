@@ -139,7 +139,11 @@ def classify_statement_issue_codes(
         add(StatementIssueCode.OPENING_NOT_IN_SOURCE_TEXT)
     if "rows not found in the document text" in msg_lower:
         add(StatementIssueCode.ROWS_NOT_IN_TEXT)
-    if "text layer is unusable" in msg_lower or "no verifiable text layer" in msg_lower:
+    if (
+        "text layer is unusable" in msg_lower
+        or "no verifiable text layer" in msg_lower
+        or "pdf text layer could not be read" in msg_lower
+    ):
         add(StatementIssueCode.UNVERIFIABLE_TEXT_LAYER)
     if "several balances" in msg_lower or "several accounts" in msg_lower:
         add(StatementIssueCode.MULTI_ACCOUNT_SUBSECTION)

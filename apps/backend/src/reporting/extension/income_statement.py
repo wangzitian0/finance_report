@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryAuthorityState, JournalLine
 from src.observability import ErrorIds, get_logger
-from src.platform import require_base_currency
+from src.platform import ServiceUnavailableError, require_base_currency
 from src.pricing import FxWarning, PrefetchedFxRates, PricingError, convert_money
 from src.reporting.base.income_statement_calculator import calculate_income_statement_totals
 from src.reporting.base.l1_registry import economic_category_line
@@ -257,6 +257,7 @@ async def generate_income_statement(
         target_currency=target_currency,
         base_currency=resolved_base,
         ending_unrealized_fx_gain_loss=ending_unrealized_fx_gain_loss,
+        fx_warnings=fx_warnings,
     )
     trend_items = [
         {
@@ -348,6 +349,7 @@ async def _calculate_unrealized_fx_change(
     target_currency: str,
     base_currency: str | None = None,
     ending_unrealized_fx_gain_loss: Decimal | None = None,
+    fx_warnings: list[FxWarning] | None = None,
 ) -> Decimal:
     """Calculate Unrealized FX Gain/Loss change for the period without full balance-sheet assembly."""
     start_fx = await _compute_unrealized_fx_gain_loss(
@@ -356,12 +358,18 @@ async def _calculate_unrealized_fx_change(
         as_of_date=start_date - timedelta(days=1),
         target_currency=target_currency,
         base_currency=base_currency,
+        fx_warnings=fx_warnings,
     )
     end_fx = (
         _quantize_money(Decimal(str(ending_unrealized_fx_gain_loss)))
         if ending_unrealized_fx_gain_loss is not None
         else await _compute_unrealized_fx_gain_loss(
-            db, user_id, as_of_date=end_date, target_currency=target_currency, base_currency=base_currency
+            db,
+            user_id,
+            as_of_date=end_date,
+            target_currency=target_currency,
+            base_currency=base_currency,
+            fx_warnings=fx_warnings,
         )
     )
     return _quantize_money(end_fx - start_fx)
@@ -421,7 +429,15 @@ async def _load_classification_breakdown(
             }
             for row in (await db.execute(cls_stmt)).all()
         ]
-    except (SQLAlchemyError, ImportError, AttributeError, ValueError, TypeError) as e:
+    except SQLAlchemyError as e:
+        logger.error(
+            "Failed to build classification breakdown",
+            error_id=ErrorIds.REPORT_GENERATION_FAILED,
+            error=str(e),
+            error_type=type(e).__name__,
+        )
+        raise ServiceUnavailableError("Report database query failed") from e
+    except (ImportError, AttributeError, ValueError, TypeError) as e:
         logger.error(
             "Failed to build classification breakdown",
             error_id=ErrorIds.REPORT_GENERATION_FAILED,

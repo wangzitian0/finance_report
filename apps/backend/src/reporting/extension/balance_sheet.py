@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import DataProvenance
 from src.ledger import AccountType, RevaluationError, calculate_unrealized_fx_gains
 from src.observability import ErrorIds, get_logger
-from src.platform import require_base_currency
+from src.platform import ServiceUnavailableError, require_base_currency
 from src.pricing import FxWarning, PricingError, build_manual_valuation_lines, get_exchange_rate
 from src.reporting.base.balance_sheet_calculator import (
     absorb_translation_rounding,
@@ -172,7 +172,7 @@ async def generate_balance_sheet(
         raise
     except SQLAlchemyError as exc:
         logger.error("Balance sheet aggregation failed", error_id=ErrorIds.REPORT_GENERATION_FAILED, error=str(exc))
-        raise ReportError(str(exc)) from exc
+        raise ServiceUnavailableError("Report database query failed") from exc
 
     for account in accounts:
         balances.setdefault(account.id, Decimal("0"))
@@ -235,7 +235,7 @@ async def generate_balance_sheet(
         raise
     except SQLAlchemyError as exc:
         logger.error("Net income aggregation failed", error_id=ErrorIds.REPORT_GENERATION_FAILED, error=str(exc))
-        raise ReportError(str(exc)) from exc
+        raise ServiceUnavailableError("Report database query failed") from exc
 
     net_income = _quantize_money(net_income_raw)
     is_presentation_currency = target_currency.upper() != base_curr

@@ -12,6 +12,7 @@ from uuid import UUID
 from infra2_sdk.llm import DecodingSpec
 from infra2_sdk.telemetry import bind_log_context
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.config
@@ -96,7 +97,7 @@ from src.extraction.extension.result_contract import build_statement_extraction_
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
-from src.llm import ModelCallFailed, ModelFailureKind
+from src.llm import LLMError, ModelCallFailed, ModelFailureKind
 from src.llm.extension.agent import CallSite, complete_text
 from src.observability import record_financial_invariant_violation
 
@@ -112,6 +113,18 @@ _PASS_FAILURES = (ExtractionError, ValueError, ArithmeticError, LookupError, Att
 _EXTRACTION_RATE_LIMITED = frozenset({ModelFailureKind.RATE_LIMIT, ModelFailureKind.USAGE_LIMIT})
 _EXTRACTION_PROVIDER_FAULTS = frozenset(
     {ModelFailureKind.UNAVAILABLE, ModelFailureKind.REJECTED, ModelFailureKind.NOT_CONFIGURED}
+)
+# Exceptions re-raised unchanged by extraction boundaries so statement_parsing retry/fail-fast handlers act on them.
+_PASSTHROUGH_ERRORS = (
+    ExtractionError,
+    LLMError,
+    SQLAlchemyError,
+    TimeoutError,
+    ConnectionError,
+    OSError,
+    TypeError,
+    KeyError,
+    AttributeError,
 )
 
 
@@ -295,10 +308,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 balance_gap=self._active_balance_gap,
                 failure_code=classify_run_failure_code(error_type=type(e).__name__, message=str(e)),
             )
-            if not isinstance(e, ExtractionError):
-                logger.exception("Failed to parse document")
-                raise ExtractionError(f"Failed to parse document: {e}") from e
-            raise
+            if isinstance(e, _PASSTHROUGH_ERRORS):
+                raise
+            logger.exception("Failed to parse document")
+            raise ExtractionError(f"Failed to parse document: {e}") from e
         finally:
             self._diagnostics_sink = None
 
@@ -342,10 +355,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 self.last_run_diagnostics = self.last_slice_diagnostics[0]
             return results
         except Exception as e:
-            if not isinstance(e, ExtractionError):
-                logger.exception("Failed to parse document")
-                raise ExtractionError(f"Failed to parse document: {e}") from e
-            raise
+            if isinstance(e, _PASSTHROUGH_ERRORS):
+                raise
+            logger.exception("Failed to parse document")
+            raise ExtractionError(f"Failed to parse document: {e}") from e
 
     async def parse_documents(
         self,
@@ -861,10 +874,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             return extraction_result
 
         except Exception as e:
-            if not isinstance(e, ExtractionError):
-                logger.exception("Failed to parse document")
-                raise ExtractionError(f"Failed to parse document: {e}") from e
-            raise
+            if isinstance(e, _PASSTHROUGH_ERRORS):
+                raise
+            logger.exception("Failed to parse document")
+            raise ExtractionError(f"Failed to parse document: {e}") from e
 
     async def _resolve_bank_account_binding(
         self,
@@ -1156,7 +1169,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                             f"This statement lists several balances in {exc.currency}, usually several accounts in "
                             "one PDF. Upload one account per file."
                         ) from exc
-                    if best is None and not isinstance(exc, (ExtractionError, ValueError, ArithmeticError)):
+                    if best is None and (
+                        isinstance(exc, LLMError) or not isinstance(exc, (ExtractionError, ValueError, ArithmeticError))
+                    ):
                         raise
                     logger.warning(
                         "Extraction pass failed",
@@ -1324,20 +1339,31 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
 
         except ModelCallFailed as e:
             # The entry point counted and logged the failure and redacted its text; the kind is the cause.
+            if e.retryable:
+                if e.kind in _EXTRACTION_RATE_LIMITED:
+                    logger.warning("AI extraction rate limited", error_id=ErrorIds.OPENROUTER_HTTP_ERROR, model=model)
+                elif e.kind is ModelFailureKind.TIMEOUT:
+                    logger.warning(
+                        "AI extraction timed out",
+                        error_id=ErrorIds.OPENROUTER_TIMEOUT,
+                        model=model,
+                        timeout_seconds=EXTRACTION_TIMEOUT_SECONDS,
+                    )
+                else:
+                    logger.warning(
+                        "AI extraction provider unavailable", error_id=ErrorIds.OPENROUTER_HTTP_ERROR, model=model
+                    )
+                raise
             if e.kind in _EXTRACTION_RATE_LIMITED:
                 logger.warning("AI extraction rate limited", error_id=ErrorIds.OPENROUTER_HTTP_ERROR, model=model)
                 raise failed("rate_limit", f"Model {model} rate limited: {e.summary}") from e
-            if e.kind is ModelFailureKind.TIMEOUT:
-                logger.warning(
-                    "AI extraction timed out",
-                    error_id=ErrorIds.OPENROUTER_TIMEOUT,
-                    model=model,
-                    timeout_seconds=EXTRACTION_TIMEOUT_SECONDS,
-                )
-                raise failed("timeout", f"Model {model} timed out: {e.summary}") from e
             if e.kind in _EXTRACTION_PROVIDER_FAULTS:
                 raise failed("http_error", f"Model {model} failed: {e.summary}") from e
             raise failed("model_error", f"Model {model} failed: {e.summary}") from e
+        except LLMError as e:
+            if e.retryable:
+                raise
+            raise failed("model_error", str(e)) from e
         except ExtractionError:
             raise
         except (ValueError, TypeError, KeyError, AttributeError) as e:

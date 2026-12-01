@@ -103,7 +103,7 @@ def test_AC10_10_1_configure_metrics_lifecycle_and_import_failure(monkeypatch) -
     meter = _enable_otel(monkeypatch)
     assert telemetry_metrics.is_metrics_export_active() is True
     assert "http.server.request.count" not in meter.counters and "http.server.request.duration" not in meter.histograms
-    assert "finance.statement_parse.outcome" in meter.counters and "finance.ai_provider.latency" in meter.histograms
+    assert "finance.statement_parse.outcome" in meter.counters and "finance.ai_provider.latency" not in meter.histograms
     assert {"db.pool.size", "finance.async_parse.in_flight"} <= set(meter.gauges)
 
     telemetry_metrics.record_rate_limit_rejected(scope="global_api")
@@ -205,17 +205,11 @@ def test_AC10_10_2_to_10_4_endpoints_gauges_and_record_metrics(monkeypatch) -> N
     ) == ([7], [3], [1])
 
     telemetry_metrics.record_statement_parse_outcome(outcome="success", parser="csv")
-    telemetry_metrics.record_ai_provider_call(
-        provider="openrouter", model="glm-5.1", outcome="success", duration_ms=321.0
-    )
     telemetry_metrics.record_reconciliation_match_outcome(outcome="accepted")
     telemetry_metrics.record_statement_classification_outcome(outcome="failed")
     telemetry_metrics.record_statement_classification_outcome(outcome="classified")
     telemetry_metrics.record_rate_limit_rejected(scope="global_api")
     assert meter.counters["finance.statement_parse.outcome"].add_calls == [(1, {"outcome": "success", "parser": "csv"})]
-    assert meter.histograms["finance.ai_provider.latency"].record_calls == [
-        (321.0, {"provider": "openrouter", "model": "glm-5.1", "outcome": "success"})
-    ]
     assert meter.counters["finance.reconciliation.match.outcome"].add_calls == [(1, {"outcome": "accepted"})]
     assert meter.counters["finance.statement_classification.outcome"].add_calls == [
         (1, {"outcome": "failed"}),
@@ -312,3 +306,23 @@ async def test_AC10_12_3_parse_failure_state_and_log_contract_are_preserved(
         and "synthetic@example.com" not in stmt.validation_error
     )
     metric.assert_called_once_with(outcome="failure")
+
+
+def test_record_core_loop_degraded_allowlist_and_priming(monkeypatch) -> None:
+    meter = _enable_otel(monkeypatch)
+    warnings: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        telemetry_metrics, "logger", types.SimpleNamespace(warning=lambda m, **kw: warnings.append((m, kw)))
+    )
+
+    telemetry_metrics.record_core_loop_degraded(stage="unlisted_stage", reason="TimeoutError")
+    assert len(warnings) == 1 and meter.counters["finance.core_loop.degraded"].add_calls == []
+
+    telemetry_metrics.enable_series_priming(True)
+    telemetry_metrics.record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
+    telemetry_metrics.record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
+    assert meter.counters["finance.core_loop.degraded"].add_calls == [
+        (0, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+        (1, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+        (1, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+    ]

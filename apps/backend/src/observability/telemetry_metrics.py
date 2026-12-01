@@ -69,12 +69,21 @@ _COUNTER_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 
 _HISTOGRAM_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("ai_provider_latency", "finance.ai_provider.latency", "AI provider call latency by model and outcome."),
     (
         "low_confidence_proportion",
         "finance.correction_loop.low_confidence_proportion",
         "Fraction of low-confidence items observed in correction-loop replay.",
     ),
+)
+
+CORE_LOOP_DEGRADED_STAGES = (
+    "pdf_text_layer",
+    "advisor_report_readiness",
+    "advisor_workflow_status",
+    "advisor_market_data_status",
+    "advisor_portfolio_summary",
+    "chat_suggestions",
+    "reconciliation_transfer_pairing",
 )
 
 CONFIDENCE_TIERS = ("high", "medium", "low")
@@ -278,11 +287,6 @@ def record_statement_classification_outcome(*, outcome: str) -> None:
         counter.add(1, {"outcome": outcome})
 
 
-def record_ai_provider_call(*, provider: str, model: str, outcome: str, duration_ms: float) -> None:
-    if (histogram := _instruments.get("ai_provider_latency")) is not None:
-        histogram.record(duration_ms, {"provider": provider, "model": model, "outcome": outcome})
-
-
 def record_reconciliation_match_outcome(*, outcome: str) -> None:
     if (counter := _instruments.get("reconciliation_match_outcome")) is not None:
         counter.add(1, {"outcome": outcome})
@@ -346,5 +350,12 @@ def record_low_confidence_proportion(*, proportion: float, source: str = "replay
 
 def record_core_loop_degraded(*, stage: str, reason: str) -> None:
     """Count degraded core-loop boundary fallbacks or read errors with low-cardinality labels."""
+    if stage not in CORE_LOOP_DEGRADED_STAGES:
+        logger.warning(
+            "Ignoring core-loop degraded event with unknown stage",
+            stage=stage,
+            valid_stages=list(CORE_LOOP_DEGRADED_STAGES),
+        )
+        return
     if (counter := _instruments.get("core_loop_degraded")) is not None:
-        counter.add(1, {"stage": stage, "reason": reason})
+        _add_counter("core_loop_degraded", counter, {"stage": stage, "reason": reason})

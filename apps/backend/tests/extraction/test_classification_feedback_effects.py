@@ -82,7 +82,7 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
     [
         ("accept", None, "accepted", ClassificationStatus.APPLIED),
         ("reject", None, "rejected", ClassificationStatus.SUPERSEDED),
-        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.DRAFT),
+        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.APPLIED),
     ],
 )
 async def test_feedback_effects_and_status_transitions(
@@ -175,7 +175,7 @@ async def test_edit_accept_replaces_category_and_account(
         draft.tags["category"],
         draft.tags["original_category"],
         draft.tags["corrected_by_user"],
-    ) == (201, ClassificationStatus.DRAFT, category, initial_category, True)
+    ) == (201, ClassificationStatus.APPLIED, category, initial_category, True)
     if account_name is None:
         assert draft.account_id is None
     else:

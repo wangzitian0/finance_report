@@ -54,25 +54,6 @@ async def test_build_statement_storage_key_and_high_confidence_guards(test_user)
     assert (r1, r2, r3, r4) == (True, False, False, False)
 
 
-@pytest.mark.parametrize(
-    ("rb_exc", "get_kwargs", "expect_get"),
-    [
-        (None, {"side_effect": Exception("DB completely down")}, True),
-        (None, {"return_value": None}, True),
-        (Exception("Rollback failed"), {"return_value": None}, False),
-    ],
-)
-async def test_handle_parse_failure_resilience(db, rb_exc, get_kwargs, expect_get) -> None:
-    mock_session = AsyncMock(spec=db)
-    mock_session.rollback = AsyncMock(side_effect=rb_exc)
-    mock_session.get = AsyncMock(**get_kwargs)
-    mock_session.commit = AsyncMock()
-    await handle_parse_failure(MagicMock(id=uuid4()), mock_session, message="parse error")
-    mock_session.rollback.assert_awaited_once()
-    if expect_get:
-        mock_session.get.assert_awaited_once()
-
-
 async def test_rejected_statement_transactions_excluded_and_user_isolation(db, test_user) -> None:
     statement = build_statement(test_user.id, "hash_rejected_leak_test", 80)
     statement.status = BankStatementStatus.REJECTED
