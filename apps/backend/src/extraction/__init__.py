@@ -442,6 +442,7 @@ __all__ = [
     "is_bank_custody_source",
     "is_custody_account_clause",
     "coverage_bank_custody_account_ids",
+    "extraction_account_deletion_blocker",
     "resolve_cash_flow_custody_ids",
     "resolve_statement_posting_account",
     "resolve_statement_transactions",
@@ -462,6 +463,7 @@ __all__ = [
 from src.extraction.data.account_coverage import is_custody_account_clause
 from src.extraction.extension.custody_binding import (
     coverage_bank_custody_account_ids,
+    extraction_account_deletion_blocker,
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,
 )

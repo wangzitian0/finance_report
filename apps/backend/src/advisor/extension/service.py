@@ -73,6 +73,75 @@ logger = get_logger("src.advisor")
 
 _BALANCE_TOKENS = ("net worth", "assets", "asset", "liabilities", "liability", "balance", "equity", "worth")
 _CASH_FLOW_TOKENS = ("expense", "expenses", "spending", "income", "cash flow", "cash-flow", "cashflow", "month")
+_USER_DATA_REF_TOKENS = (
+    *_BALANCE_TOKENS,
+    *_CASH_FLOW_TOKENS,
+    "portfolio",
+    "holding",
+    "holdings",
+    "investment",
+    "investments",
+    "statement",
+    "statements",
+    "reconcil",
+    "review",
+    "pending",
+    "audit",
+    "quality",
+    "report",
+    "reports",
+    "summary",
+    "account",
+    "accounts",
+    "transaction",
+    "transactions",
+    "spend",
+    "spent",
+    "earn",
+    "earned",
+    "save",
+    "saved",
+    "savings",
+    "debt",
+    "my ",
+    "i ",
+    "我",
+    "我的",
+    "净资产",
+    "余额",
+    "收支",
+    "现金流",
+    "持仓",
+    "报表",
+    "对账",
+)
+_WRITE_INTENT_VERBS = (
+    "create ",
+    "add ",
+    "post ",
+    "record ",
+    "book ",
+    "delete ",
+    "void ",
+    "insert ",
+    "update ",
+    "edit ",
+)
+_WRITE_INTENT_NOUNS = ("journal entry", "journal_entry", "transaction", "entry", "account", "statement")
+_GENERAL_CONCEPT_PREFIXES = ("what is a ", "what is an ", "define ", "explain ")
+_PERSONAL_SCOPE_TOKENS = (" my ", " our ", " i ", " this ", " current ", " pending")
+
+
+def _asks_for_user_financial_data(message: str) -> bool:
+    """Return True only when the message asks about the user's financial figures or review state."""
+    lower = f" {message.strip().lower()} "
+    if any(v in lower for v in _WRITE_INTENT_VERBS) and any(n in lower for n in _WRITE_INTENT_NOUNS):
+        return False
+    if message.strip().lower().startswith(_GENERAL_CONCEPT_PREFIXES) and not any(
+        tok in lower for tok in _PERSONAL_SCOPE_TOKENS
+    ):
+        return False
+    return any(tok in lower for tok in _USER_DATA_REF_TOKENS)
 
 
 class AIAdvisorError(DomainError):
@@ -654,6 +723,9 @@ class AIAdvisorService:
                 seen_actions.add((kind, safe_href))
                 actions.append(ChatActionChip(kind=kind, label=label, href=safe_href, count=count))
 
+        if not _asks_for_user_financial_data(message):
+            return ChatResponseMetadata(citations=[], actions=[])
+
         lower_message = message.lower()
         pending_review = self._parse_positive_int(context.get("pending_review"))
         if any(t in lower_message for t in _BALANCE_TOKENS):
@@ -692,7 +764,7 @@ class AIAdvisorService:
                 if len(citations) >= 4:
                     break
 
-        if not citations:
+        if "financial_summary" not in seen_citations and len(citations) < 4:
             add_citation("Financial Summary", "financial_summary", "DETERMINISTIC", "/reports")
         return ChatResponseMetadata(citations=citations[:4], actions=actions[:3])
 

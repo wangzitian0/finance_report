@@ -375,10 +375,23 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
           }
         >
           <span className="inline-flex items-center">
-            <span className={`badge ${report?.is_balanced ? "badge-success" : "badge-warning"}`}>
-              {report?.is_balanced ? "✓ Balanced" : "⚠ Drift"}
-            </span>
-            <InfoHint term={report?.is_balanced ? "balanced" : "drift"} label={report?.is_balanced ? "Balanced" : "Drift"} />
+            {report != null &&
+            report.assets.length === 0 &&
+            report.liabilities.length === 0 &&
+            report.equity.length === 0 &&
+            toDecimal(report.total_assets ?? 0).isZero() &&
+            toDecimal(report.total_liabilities ?? 0).isZero() &&
+            toDecimal(report.total_equity ?? 0).isZero() &&
+            toDecimal(report.net_income ?? 0).isZero() ? (
+              <span className="badge badge-muted">No entries yet</span>
+            ) : (
+              <>
+                <span className={`badge ${report?.is_balanced ? "badge-success" : "badge-warning"}`}>
+                  {report?.is_balanced ? "✓ Balanced" : "⚠ Drift"}
+                </span>
+                <InfoHint term={report?.is_balanced ? "balanced" : "drift"} label={report?.is_balanced ? "Balanced" : "Drift"} />
+              </>
+            )}
           </span>
         </ReportToolbar>
       }
@@ -402,7 +415,20 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
           <span className="flex flex-wrap items-center gap-2 min-w-0">
             <span>Balance Equation Detail</span>
             <span className="text-xs font-normal text-muted whitespace-nowrap">
-              {report?.is_balanced ? "Books in balance" : report ? `Delta: ${formatCurrencyLocale(report.equation_delta, report.currency)}` : "—"}
+              {report != null &&
+              report.assets.length === 0 &&
+              report.liabilities.length === 0 &&
+              report.equity.length === 0 &&
+              toDecimal(report.total_assets ?? 0).isZero() &&
+              toDecimal(report.total_liabilities ?? 0).isZero() &&
+              toDecimal(report.total_equity ?? 0).isZero() &&
+              toDecimal(report.net_income ?? 0).isZero()
+                ? "No posted entries yet"
+                : report?.is_balanced
+                  ? "Books in balance"
+                  : report
+                    ? `Delta: ${formatCurrencyLocale(report.equation_delta, report.currency)}`
+                    : "—"}
             </span>
           </span>
           <span className="text-xs text-muted group-open:rotate-180 transition-transform shrink-0">▼</span>

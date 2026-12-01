@@ -521,3 +521,20 @@ async def resolve_bank_custody_account(
     except ExtractionError as exc:
         raise ValidationFailedError(str(exc)) from exc
     return allocation.account
+
+
+async def extraction_account_deletion_blocker(db: AsyncSession, account_id: UUID) -> str | None:
+    """Return a conflict reason when custody bindings or reviewed statement envelopes reference account_id."""
+    binding_exists = (
+        await db.execute(select(BankCustodyBinding.id).where(BankCustodyBinding.account_id == account_id).limit(1))
+    ).scalar_one_or_none()
+    if binding_exists is not None:
+        return "Cannot delete account bound to bank custody records. Archive it instead."
+    envelope_exists = (
+        await db.execute(
+            select(ReviewedStatementEnvelope.id).where(ReviewedStatementEnvelope.account_id == account_id).limit(1)
+        )
+    ).scalar_one_or_none()
+    if envelope_exists is not None:
+        return "Cannot delete account referenced by reviewed statement envelopes. Archive it instead."
+    return None

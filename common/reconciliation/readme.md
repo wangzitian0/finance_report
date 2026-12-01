@@ -84,4 +84,13 @@ Two `TransferLeg` candidates pair via `pair_fx_legs` / `discover_fx_conversions`
 | `PATCH` | `/reconciliation/matches/{id}` | Accept or reject a single match (`action`) |
 | `POST` | `/reconciliation/matches` | Batch accept or reject matches (`action`, optional `run_id`/`min_score`) |
 
+## Posting Lock Order
+
+Every multi-row or single-row statement posting and correction path acquires row locks in one global order so concurrent approvals, reviewed dispositions, and category corrections never form lock cycles:
+
+1. `StatementSummary` (`FOR NO KEY UPDATE`, ordered by `id`)
+2. `AtomicTransaction` (`FOR NO KEY UPDATE`, ordered by ascending `id`)
+3. `ReconciliationMatch` / `ClassificationRule` / `TransactionClassification`
+4. `Account` (`FOR KEY SHARE`, allowing concurrent postings against a shared counter account)
+
 Key files: `src/reconciliation/extension/{matching,candidate_policy,entry_reads,consistency_checks,processing_transfers,review_queue,reviewed_disposition}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/{review/Stage2ReviewQueue,reconciliation/Workbench}.tsx`.

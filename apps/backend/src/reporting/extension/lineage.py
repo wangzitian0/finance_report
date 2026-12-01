@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import Account, JournalEntry, JournalLine
 from src.observability import get_logger
+from src.pricing import FxWarning
 from src.reporting.extension._core import _get_fx_rates_map, _ledger_lines_query
 from src.reporting.extension.reporting_calc import (
     ReportError,
@@ -58,13 +59,22 @@ async def get_account_lineage(
 
     rows = (await db.execute(line_stmt)).all()
     currencies = {line.currency.upper() for line, _entry in rows}
-    fx_rates = await _get_fx_rates_map(db, currencies, target_currency, as_of_date) if currencies else {}
+    fx_warnings: list[FxWarning] = []
+    fx_rates = (
+        await _get_fx_rates_map(db, currencies, target_currency, as_of_date, fx_warnings=fx_warnings)
+        if currencies
+        else {}
+    )
 
     lines: list[dict[str, Any]] = []
     total = Decimal("0")
     for line, entry in rows:
-        rate = fx_rates.get(line.currency.upper(), Decimal("1"))
-        signed = _quantize_money(_signed_amount(account.type, line.direction, line.amount) * rate)
+        rate = fx_rates.get(line.currency.upper())
+        signed = (
+            _quantize_money(_signed_amount(account.type, line.direction, line.amount) * rate)
+            if rate is not None
+            else Decimal("0.00")
+        )
         total += signed
         lines.append(
             {
@@ -88,4 +98,5 @@ async def get_account_lineage(
         "start_date": start_date,
         "total": _quantize_money(total),
         "lines": lines,
+        "fx_warnings": fx_warnings,
     }

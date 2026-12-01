@@ -122,8 +122,13 @@ async def record_correction(
         if account_result.scalar_one_or_none() is None:
             raise ResourceNotFoundError(f"Account {corrected_account_id} not found")
 
-    # Lock StatementSummary before ClassificationRule -> AtomicTransaction -> Account (#3055).
+    # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
     statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
+    await db.execute(
+        select(AtomicTransaction.id)
+        .where(AtomicTransaction.id == transaction_id, AtomicTransaction.user_id == user_id)
+        .with_for_update(key_share=True)
+    )
 
     from src.extraction.extension.transaction_classification import apply_user_transaction_correction
 

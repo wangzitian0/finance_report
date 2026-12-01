@@ -562,7 +562,20 @@ def _section_invariant_blockers(
             "A restricted holding has no FX rate to the document currency, so the restricted fair-value total leaves it out.",
         ),
     )
-    return [_blocker(code, reason) for failed, code, reason in checks if failed]
+    blockers = [_blocker(code, reason) for failed, code, reason in checks if failed]
+    cash_bridge = getattr(cf, "cash_bridge", None)
+    gap_months = list(getattr(cash_bridge, "opening_gap_months", None) or [])
+    if gap_months:
+        blockers.append(
+            _blocker(
+                "statement_continuity_gap",
+                f"Missing intermediate statement month(s): {', '.join(gap_months)}.",
+                label="Statement continuity gap",
+                count=len(gap_months),
+                href=f"/upload?month={gap_months[0]}",
+            )
+        )
+    return blockers
 
 
 @dataclass(frozen=True)

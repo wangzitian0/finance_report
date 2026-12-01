@@ -636,6 +636,25 @@ def test_AC22_14_grounding_metadata_and_confidence_rollup() -> None:
     )
 
 
+@pytest.mark.no_db
+def test_build_chat_grounding_metadata_skips_citations_for_non_data_and_write_prompts() -> None:
+    """Concept questions and write requests must not carry Financial Summary or review actions (#3219)."""
+    service = AIAdvisorService()
+    ctx = {"total_assets": "SGD 1200.00", "pending_review": "2"}
+    for msg in (
+        "Tell me a joke about finance",
+        "What is double-entry bookkeeping?",
+        "What is an income statement?",
+        "Create a journal entry for rent of 1500.",
+    ):
+        meta = service.build_chat_grounding_metadata(ctx, msg)
+        assert (meta.citations, meta.actions) == ([], [])
+
+    nw_meta = service.build_chat_grounding_metadata(ctx, "What is my net worth?")
+    refs = {c.source_ref for c in nw_meta.citations}
+    assert {"balance_sheet.total_equity", "financial_summary"} <= refs
+
+
 async def test_session_history_and_record_message(db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch) -> None:
     service, session = (
         AIAdvisorService(),

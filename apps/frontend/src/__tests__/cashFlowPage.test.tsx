@@ -98,5 +98,33 @@ describe("CashFlowPage", () => {
     expect(rec).toHaveTextContent(/Opening gap adjustment \(3198\)/i);
     expect(rec).toHaveTextContent(/Missing month\(s\): 2025-02/i);
     expect(rec).not.toHaveTextContent("✓ Reconciles");
+    expect(F.lnk("Upload missing intermediate statements")).toHaveAttribute(
+      "href",
+      "/upload?month=2025-02",
+    );
+  });
+
+  it("blocks green Reconciles when opening_gap_months is non-empty even with zero adjustment", async () => {
+    api.mockResolvedValue(
+      F.makeCashFlow({
+        start_date: "2026-01-01",
+        end_date: "2026-03-31",
+        cash_bridge: {
+          opening_stock_adjustment: "0.00",
+          opening_gap_months: ["2026-02"],
+          reconciles: true,
+        },
+        proof_state: "proven",
+        proof_reasons: [],
+      }) as never,
+    );
+    render(<ReportsPage />);
+    const rec = await F.fLbl("Cash reconciliation");
+    expect(rec).toHaveTextContent(/Opening gap adjustment \(3198\)/i);
+    expect(rec).not.toHaveTextContent("✓ Reconciles");
+    expect(F.lnk("Upload missing intermediate statements")).toHaveAttribute(
+      "href",
+      "/upload?month=2026-02",
+    );
   });
 }); // AC-reporting.fe-ia-reports.10 AC-reporting.fe-ia-reports.12 AC-reporting.fe-report-surfaces.16 AC-reporting.fe-report-surfaces.17 AC-reporting.fe-report-surfaces.18 AC-reporting.report-integrity.3

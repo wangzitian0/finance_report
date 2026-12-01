@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 from sqlalchemy import select
 
-from src.composition import post_guided_opening_balances
+from src.composition import account_deletion_blocker, post_guided_opening_balances
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
     AccountType,
@@ -16,7 +16,7 @@ from src.ledger import (
     get_opening_balance_readiness,
 )
 from src.observability import get_logger
-from src.platform import ValidationFailedError
+from src.platform import ConflictError, ValidationFailedError
 from src.schemas import (
     AccountCreate,
     AccountListResponse,
@@ -149,6 +149,8 @@ async def delete_account(
     result = await db.execute(select(JournalLine).where(JournalLine.account_id == account_id).limit(1))
     if result.scalar_one_or_none():
         raise ValidationFailedError("Cannot delete account with existing transactions. Archive it instead.")
+    if blocker := await account_deletion_blocker(db, user_id, account_id):
+        raise ConflictError(blocker)
 
     await db.delete(account)
     await db.flush()
