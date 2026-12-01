@@ -1188,7 +1188,7 @@ async def apply_suggestion_feedback(
         "corrected_by_user": True,
     }
     if category in BALANCE_SHEET_ACCOUNTS:
-        tags.setdefault("intent", balance_sheet_intent(category, txn.direction).value)
+        tags["intent"] = balance_sheet_intent(category, txn.direction).value
     else:
         tags.pop("intent", None)
     classification.tags = tags

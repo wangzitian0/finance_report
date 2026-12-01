@@ -430,6 +430,7 @@
   "tests/extraction/test_brokerage_position_extraction_wiring.py::test_public_us_brokerages_route_through_brokerage_prompt[pershing_brokerage_sample.pdf-Pershing LLC]": 0.05,
   "tests/extraction/test_brokerage_position_extraction_wiring.py::test_public_us_brokerages_route_through_brokerage_prompt[schwab_brokerage_sample.pdf-Charles Schwab & Co., Inc.]": 0.05,
   "tests/extraction/test_brokerage_position_extraction_wiring.py::test_text_layer_positions_short_circuit_without_vision_fallback": 0.05,
+  "tests/extraction/test_classification_feedback_effects.py::test_edit_accept_overwrites_or_clears_stale_balance_sheet_intent": 0.05,
   "tests/extraction/test_classification_feedback_effects.py::test_edit_accept_replaces_category_and_account[IN-OTHER_INCOME-corrected_value4-SALARY-Income - Salary]": 0.05,
   "tests/extraction/test_classification_feedback_effects.py::test_edit_accept_replaces_category_and_account[OUT-DINING-corrected_value3-TRANSFER-None]": 0.05,
   "tests/extraction/test_classification_feedback_effects.py::test_edit_accept_replaces_category_and_account[OUT-TRANSPORT-corrected_value0-GROCERIES-Expense - Groceries]": 0.05,
