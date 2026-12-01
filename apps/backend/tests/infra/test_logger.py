@@ -134,3 +134,77 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
         structlog.contextvars.clear_contextvars()
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
+
+
+def test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog(monkeypatch) -> None:
+    import structlog
+    from structlog.testing import capture_logs
+
+    root, stream = logging.getLogger(), io.StringIO()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    monkeypatch.setattr("sys.stdout", stream)
+    try:
+        root.handlers.clear()
+        init_worker(
+            observability.settings.otel_service_name,
+            strict=False,
+            log_level=logging.INFO,
+            set_global=False,
+            environ={"ENVIRONMENT": observability.settings.environment, "OTEL_SDK_DISABLED": "true"},
+        )
+        root.setLevel(logging.INFO)
+        with patch.object(structlog, "is_configured", return_value=False):
+            get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))
+            try:
+                raise ValueError("jane@example.com 1234567890")
+            except ValueError:
+                get_logger("test.tb").exception("boom")
+
+        json_lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip().startswith("{")]
+        assert len(json_lines) >= 2
+        for payload in json_lines[-2:]:
+            raw = json.dumps(payload)
+            assert "jane@example.com" not in raw and "1234567890" not in raw
+            assert "[EMAIL]" in payload["exception"] and "[BANK_ACCOUNT]" in payload["exception"]
+
+        with capture_logs() as logs:
+            get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))
+            try:
+                raise ValueError("jane@example.com 1234567890")
+            except ValueError:
+                get_logger("test.tb").exception("boom")
+        assert len(logs) == 2
+        for entry in logs:
+            raw = repr(entry)
+            assert "jane@example.com" not in raw and "1234567890" not in raw
+            assert "[EMAIL]" in entry["exception"] and "[BANK_ACCOUNT]" in entry["exception"]
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+
+
+async def test_create_app_engine_hides_insert_parameters_on_constraint_error() -> None:
+    import pytest
+    from sqlalchemy import Column, Integer, MetaData, String, Table
+    from sqlalchemy.exc import IntegrityError
+
+    from src.database import create_app_engine
+
+    engine = create_app_engine("sqlite+aiosqlite:///:memory:")
+    meta = MetaData()
+    tbl = Table(
+        "t",
+        meta,
+        Column("id", Integer, primary_key=True),
+        Column("required", String, nullable=False),
+        Column("merchant", String, nullable=False),
+    )
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(meta.create_all)
+        async with engine.begin() as conn:
+            with pytest.raises(IntegrityError) as raised:
+                await conn.execute(tbl.insert().values(required=None, merchant="SECRET-MERCHANT"))
+        assert "SECRET-MERCHANT" not in str(raised.value)
+    finally:
+        await engine.dispose()

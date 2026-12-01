@@ -112,7 +112,6 @@ async def calculate_xirr(
         as_of_date = date.today()
 
     # Collect cash flows (transactions)
-    cash_flows: list[tuple[date, Decimal]] = []
     dates: list[date] = []
     amounts: list[Decimal] = []
 
@@ -135,7 +134,6 @@ async def calculate_xirr(
             txn.transaction_date,
         )
         sign = -1 if txn.transaction_type == InvestmentTransactionType.BUY else 1
-        cash_flows.append((txn.transaction_date, amount_base * sign))
         dates.append(txn.transaction_date)
         amounts.append(amount_base * sign)
 
@@ -160,7 +158,7 @@ async def calculate_xirr(
         xirr_ratio = Ratio(xirr)
         return xirr_ratio.to_percent()
     except (ValueError, RuntimeError) as e:
-        logger.error(f"XIRR calculation failed: {e}", cash_flows=cash_flows)
+        logger.error("XIRR calculation failed", error_type=type(e).__name__, cash_flow_count=len(dates))
         raise XIRRCalculationError(f"XIRR calculation failed to converge: {e}") from e
 
 

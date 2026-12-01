@@ -37,6 +37,7 @@ from infra2_sdk.llm import (
     DecodingSpec,
     create_llm_agent,
     is_retryable_llm_error,
+    redact_llm_error,
     stream_text as _sdk_stream_text,
 )
 from pydantic_ai import BinaryContent, ImageUrl
@@ -60,7 +61,7 @@ from pydantic_ai.usage import UsageLimits
 
 import src.config
 from src.llm.base.errors import ModelCallFailed, ModelFailureKind
-from src.observability import get_logger, record_llm_call_failure
+from src.observability import get_logger, record_llm_call_failure, safe_error_message
 
 logger = get_logger(__name__)
 
@@ -150,17 +151,28 @@ _BAD_REPLY_LABELS = frozenset(
 )
 
 
-def model_call_failed(call_site: CallSite, kind: ModelFailureKind, summary: str) -> ModelCallFailed:
+def model_call_failed(
+    call_site: CallSite,
+    kind: ModelFailureKind,
+    summary: str,
+    *,
+    error_class: str | None = None,
+) -> ModelCallFailed:
     """Count and log one failed model call, and return the error to raise.
 
     A call site raises the result for a reply that it cannot use (``bad_reply``); the entry point uses it for the
     failures below the SDK. An ``unclassified`` failure is an ERROR: it is an actionable fault. The others are
     expected outcomes of a call to a provider.
     """
-    summary = summary[:_SUMMARY_LIMIT]  # a content-filter error carries the body of the answer: bound the text
+    summary = safe_error_message(summary, limit=_SUMMARY_LIMIT)
     record_llm_call_failure(call_site=call_site.value, kind=kind.value)
     log = logger.error if kind is ModelFailureKind.UNCLASSIFIED else logger.warning
-    log("Model call failed", call_site=call_site.value, kind=kind.value, summary=summary)
+    log(
+        "Model call failed",
+        call_site=call_site.value,
+        kind=kind.value,
+        error_class=error_class or kind.value,
+    )
     return ModelCallFailed(kind, summary, call_site=call_site.value)
 
 
@@ -205,7 +217,9 @@ def _is_local_refusal(exc: Exception) -> bool:
 def _wrap(call_site: CallSite, exc: Exception) -> Exception:
     if _is_local_refusal(exc):
         return exc
-    return model_call_failed(call_site, _kind_of(exc), str(exc))
+    kind = _kind_of(exc)
+    safe_summary = str(redact_llm_error(exc))
+    return model_call_failed(call_site, kind, safe_summary, error_class=type(exc).__name__)
 
 
 def _agent(

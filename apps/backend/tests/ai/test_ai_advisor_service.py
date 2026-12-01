@@ -232,6 +232,64 @@ async def test_a_message_is_never_refused_by_a_keyword_list(
     assert all("4111" not in m["content"] for m in calls[0]), "a card number must not reach the model"
 
 
+@pytest.mark.parametrize(
+    ("message", "secret"),
+    [
+        ("My PIN is 4821", "4821"),
+        ("OTP 482913", "482913"),
+        ("CVV 123", "123"),
+        ("my password is hunter2", "hunter2"),
+    ],
+)
+async def test_chat_stream_masks_labeled_credentials_before_db_and_model(
+    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch, message: str, secret: str
+) -> None:
+    """#3218: labeled credentials are masked before DB persistence and model calls without pre-model refusal."""
+    service, calls = AIAdvisorService(), []
+    service.api_key = "test-key"
+    _stub_context(service, monkeypatch)
+
+    async def model(messages):
+        calls.append(messages)
+        yield "Please do not share credentials."
+
+    monkeypatch.setattr(service, "_stream_model", model)
+    chat = await service.chat_stream(db, test_user.id, message, base_currency="SGD")
+    await _drain_stream(chat.stream)
+    assert len(calls) == 1
+    assert all(secret not in m["content"] for m in calls[0])
+    session = await db.get(ChatSession, chat.session_id)
+    assert session is not None and secret not in (session.title or "")
+    stored_msgs = list(
+        (await db.execute(select(ChatMessage).where(ChatMessage.session_id == chat.session_id))).scalars()
+    )
+    assert stored_msgs and all(secret not in m.content for m in stored_msgs)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "my 2024 income is 5000",
+        "我的PIN码是多少",
+    ],
+)
+async def test_chat_stream_preserves_benign_numeric_and_cjk_questions(
+    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    service, calls = AIAdvisorService(), []
+    service.api_key = "test-key"
+    _stub_context(service, monkeypatch)
+
+    async def model(messages):
+        calls.append(messages)
+        yield "model answer"
+
+    monkeypatch.setattr(service, "_stream_model", model)
+    chat = await service.chat_stream(db, test_user.id, message, base_currency="SGD")
+    await _drain_stream(chat.stream)
+    assert len(calls) == 1 and calls[0][-1]["content"] == message
+
+
 def test_prompt_states_the_rules_in_priority_order() -> None:
     prompt = get_ai_advisor_prompt({}, language="en")
     assert "the rule with the lower number wins" in prompt

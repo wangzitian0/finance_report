@@ -34,6 +34,9 @@ SENSITIVE_NUMBER_RE = re.compile(
     r"|"
     r"(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)"  # Credit card format: 4x4 digits
 )
+SENSITIVE_SECRET_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
+SENSITIVE_PASSWORD_RE = re.compile(r"(?i)(\b(?:password|passcode|passphrase|passwd)\b\s*(?:is|=|:)\s*)\S+")
+SENSITIVE_PATTERNS = (SENSITIVE_NUMBER_RE, SENSITIVE_SECRET_CODE_RE, SENSITIVE_PASSWORD_RE)
 
 DISCLAIMER_BY_LANG = {
     "en": DISCLAIMER_EN,

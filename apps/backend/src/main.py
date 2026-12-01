@@ -47,6 +47,7 @@ from src.observability import (
     record_market_data_sync_failure,
     record_outbox_dead_letter,
     record_rate_limit_rejected,
+    safe_error_message,
 )
 from src.platform import (
     BaseAppException,
@@ -260,7 +261,7 @@ class _BootCheck:
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "Health check: Unexpected error in probe",
-                error=str(exc),
+                error=safe_error_message(exc),
                 error_id=ErrorIds.HEALTH_CHECK_FAILED,
                 check=self.name,
                 error_type=type(exc).__name__,
@@ -450,7 +451,10 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
     detail = str(exc) if settings.debug else "An internal server error occurred. Please try again later."
     request_id = getattr(request.state, "request_id", None) or current_request_id()
     logger.exception(
-        "HTTP Request Failed", error=str(exc), error_id=ErrorIds.UNHANDLED_EXCEPTION, request_id=request_id
+        "HTTP Request Failed",
+        error=safe_error_message(exc),
+        error_id=ErrorIds.UNHANDLED_EXCEPTION,
+        request_id=request_id,
     )
     return _error_json(
         500,

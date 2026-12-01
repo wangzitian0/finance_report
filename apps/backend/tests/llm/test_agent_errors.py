@@ -409,6 +409,7 @@ async def test_the_failure_counter_reaches_the_metric_with_its_labels(provider, 
 
 def test_the_summary_of_a_failure_is_bounded(failures) -> None:
     """A content-filter error carries the body of the answer: the summary that reaches a log or an HTTP detail is short."""
-    error = agent_module._wrap(SITE, ContentFilterError("x" * 2000))
-    assert error.kind is ModelFailureKind.BAD_REPLY and len(error.summary) == 300
-    assert len(str(error)) < 400
+    error = agent_module._wrap(SITE, ContentFilterError("SECRET " + "x" * 2000))
+    assert error.kind is ModelFailureKind.BAD_REPLY and "SECRET" not in error.summary
+    bounded = agent_module.model_call_failed(SITE, ModelFailureKind.BAD_REPLY, "x" * 2000)
+    assert len(bounded.summary) == 300 and len(str(bounded)) < 400
