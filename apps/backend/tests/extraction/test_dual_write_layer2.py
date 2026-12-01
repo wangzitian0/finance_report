@@ -160,7 +160,7 @@ async def test_dual_write_persists_brokerage_extraction_metadata(db, test_user):
             )
         )
     ).scalar_one()
-    expected_meta = {"statement_extraction_result": res.to_payload()}
+    expected_meta = {"is_brokerage": True, "result_id": str(res.result_id)}
     assert (
         txns,
         bool(res.positions),

@@ -49,7 +49,7 @@ def should_invert_positive_balance_owed(
 ) -> bool:
     """Return True when credit-card positive balance-owed sign inversion reconciles the chain."""
     return (
-        txn_count >= 2
+        (txn_count >= 2 or (opening > Decimal("0") and closing >= Decimal("0")))
         and net != Decimal("0")
         and abs((opening + net) - closing) > tolerance
         and abs((opening - net) - closing) <= Decimal("0.01")
@@ -184,7 +184,7 @@ def analyze_statement_balance_payload(extracted: dict[str, Any]) -> BalanceNorma
         for group in ([transactions] if single_currency else txn_groups.values())
     )
 
-    if not extracted.get("balances") and opening_dec is not None and closing_dec is not None and len(transactions) >= 2:
+    if not extracted.get("balances") and opening_dec is not None and closing_dec is not None and len(transactions) >= 1:
         parsed_amts = [(_safe_parse_decimal(txn.get("amount")), txn.get("direction")) for txn in transactions]
         if all(amt is not None for amt, _ in parsed_amts):
             net = sum(

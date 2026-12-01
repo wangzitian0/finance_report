@@ -116,19 +116,20 @@ async def execute_classify_run(
         return 0
 
     posted = 0
-    deadline = asyncio.timeout(deadline_seconds)
+    phase_deadline_at = time.monotonic() + deadline_seconds
     try:
         hints = RunHints.model_validate(run.hints)  # after the claim committed; the run row is immutable
 
         async def covered_by(db: AsyncSession, txn_ids: Sequence[UUID]) -> set[UUID]:
             return await ledger_covered_txn_ids(db, user_id, txn_ids, posting_dependencies)
 
-        # A user run with hints asks again for the rows with a model answer. With no hints the prompt equals the
-        # prompt of the automatic run, so it asks only the rows without an answer.
-        reask = run.trigger is RunTrigger.RERUN and not hints.is_empty
+        # A user rerun with changed hints or few-shot examples produces a new prompt_digest and asks undecided rows again;
+        # unchanged inputs match the earlier run's prompt_digest and skip already-answered rows.
+        reask = run.trigger is RunTrigger.RERUN
         ask = RunAsk(run_id, statement_id, run.prompt_digest, reask, covered_by)
-        async with deadline:
-            outcome, summary = await _classify_in_phases(session_maker, run_id, statement_id, user_id, hints, ask)
+        outcome, summary = await _classify_in_phases(
+            session_maker, run_id, statement_id, user_id, hints, ask, phase_deadline_at=phase_deadline_at
+        )
         if outcome is ClassifyOutcome.FAILED:
             # Every model call failed: no auto-approve, the statement keeps its rows, and the run row says why.
             logger.warning(
@@ -155,7 +156,9 @@ async def execute_classify_run(
     except Exception as exc:  # noqa: BLE001 - the statement keeps its rows, and the approve sends them to review
         # A TimeoutError of the driver is a failure, not the deadline of the run. The text of an error can hold row
         # data or driver detail: the log carries the class only.
-        timed_out = isinstance(exc, TimeoutError) and deadline.expired()
+        timed_out = isinstance(exc, _PhaseDeadlineExceeded) or (
+            isinstance(exc, TimeoutError) and time.monotonic() >= phase_deadline_at
+        )
         outcome = ClassifyOutcome.TIMED_OUT if timed_out else ClassifyOutcome.FAILED
         logger.warning(
             "statement.classification.failed",
@@ -226,6 +229,10 @@ async def _plan(
     return None, plans, examples
 
 
+class _PhaseDeadlineExceeded(TimeoutError):
+    """Raised when waiting for model batches exceeds the classification phase deadline."""
+
+
 async def _classify_in_phases(
     session_maker: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -233,6 +240,8 @@ async def _classify_in_phases(
     user_id: UUID,
     hints: RunHints,
     ask: RunAsk,
+    *,
+    phase_deadline_at: float | None = None,
 ) -> tuple[ClassifyOutcome, dict]:
     """Run the phases. Return the outcome and the summary, which holds counts only. The run itself is still running."""
     started = time.perf_counter()
@@ -276,7 +285,18 @@ async def _classify_in_phases(
     model_failures: Counter[str] = Counter()
     try:
         for finished in asyncio.as_completed(tasks):  # phase c: write each batch when its answer arrives
-            index, plan, batch, proposals, model_ms, failure = await finished
+            if phase_deadline_at is not None:
+                remaining = phase_deadline_at - time.monotonic()
+                if remaining <= 0:
+                    raise _PhaseDeadlineExceeded("Classification phase deadline exceeded")
+                try:
+                    index, plan, batch, proposals, model_ms, failure = await asyncio.wait_for(
+                        finished, timeout=remaining
+                    )
+                except TimeoutError as exc:
+                    raise _PhaseDeadlineExceeded("Classification phase deadline exceeded") from exc
+            else:
+                index, plan, batch, proposals, model_ms, failure = await finished
             if failure is not None:
                 model_failures[failure.value] += 1
             started = time.perf_counter()

@@ -219,6 +219,7 @@ async def dual_write_layer2(
     document_type: DocumentType | None = None,
     extraction_metadata: dict[str, Any] | None = None,
     envelope_only: bool = False,
+    new_result_payload: dict[str, Any] | None = None,
 ) -> None:
     """Persist ODS document, Layer-2 atomic transactions, and conformed StatementSummary."""
     if any(not isinstance(txn, ExtractedTransactionRow) for txn in transactions):
@@ -241,6 +242,7 @@ async def dual_write_layer2(
             file_hash,
             effective_metadata,
             sub_account_key=statement.sub_account_key or "",
+            new_result_payload=new_result_payload,
         )
         uploaded_doc, document_created = await resolve_source_identity(
             db,
@@ -326,6 +328,7 @@ async def _check_reparse_identity_conflicts(
     effective_metadata: dict[str, Any] | None,
     *,
     sub_account_key: str = "",
+    new_result_payload: dict[str, Any] | None = None,
 ) -> None:
     """Changing an already-posted source needs the explicit correction/void lifecycle."""
     prior = await db.scalar(
@@ -355,7 +358,11 @@ async def _check_reparse_identity_conflicts(
         if valid_source_record is not None
         else (prior.extraction_metadata or {}).get("statement_extraction_result")
     )
-    new_payload = (effective_metadata or {}).get("statement_extraction_result")
+    new_payload = (
+        new_result_payload
+        if new_result_payload is not None
+        else (effective_metadata or {}).get("statement_extraction_result")
+    )
     if old_payload == new_payload:
         return
 

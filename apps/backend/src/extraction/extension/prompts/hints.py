@@ -7,6 +7,7 @@ the header or the end line changes both prompts, so it needs a new template vers
 """
 
 import json
+from collections.abc import Mapping, Sequence
 
 from src.audit import canonical_json_digest
 from src.extraction.base.types import RunHints
@@ -39,12 +40,23 @@ def hints_block(hints: RunHints | None, purpose: str) -> str:
     return "".join(lines)
 
 
-def run_prompt_digest(template_version: str, model: str | None, hints: RunHints) -> str:
+def run_prompt_digest(
+    template_version: str,
+    model: str | None,
+    hints: RunHints,
+    *,
+    few_shot_examples: Sequence[Mapping[str, object]] = (),
+) -> str:
     """Return the SHA-256 of the canonical JSON of the template version, the model and the hints.
 
     The inputs are the stored columns of a run, so a reader recomputes the digest from the run row. The final
     prompt also depends on the other inputs of the run, such as the institution, which the digest does not name.
     """
-    return canonical_json_digest(
-        {"template_version": template_version, "model": model, "hints": hints.model_dump(mode="json")}
-    )
+    payload: dict[str, object] = {
+        "template_version": template_version,
+        "model": model,
+        "hints": hints.model_dump(mode="json"),
+    }
+    if few_shot_examples:
+        payload["few_shot_examples"] = [dict(example) for example in few_shot_examples]
+    return canonical_json_digest(payload)

@@ -72,7 +72,10 @@ from src.extraction.extension.statement_validation import (
 )
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.platform import ConflictError, ValidationFailedError, require_base_currency
-from src.extraction.extension.transaction_classification import classification_suggestions
+from src.extraction.extension.transaction_classification import (
+    classification_suggestions,
+    promote_drafts_for_auto_accept,
+)
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
@@ -278,6 +281,7 @@ async def auto_create_posted_entries_for_statement(
         tuple[AtomicTransaction, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
     ] = []
 
+    await promote_drafts_for_auto_accept(db, user_id, txns_to_post)
     classification_by_txn_id, accounts_by_id = await _applied_classifications(db, [txn.id for txn in txns_to_post])
     for txn in txns_to_post:
         pair = classification_by_txn_id.get(txn.id)
@@ -329,12 +333,7 @@ async def auto_create_posted_entries_for_statement(
         if statement.current_extraction_result_id is not None
         else None
     )
-    if current_result is not None:
-        result_id: str | None = str(current_result.result_id)
-    else:
-        result_payload = (statement.extraction_metadata or {}).get("statement_extraction_result")
-        raw_id = result_payload.get("result_id") if isinstance(result_payload, dict) else None
-        result_id = str(raw_id) if raw_id is not None else None
+    result_id: str | None = str(current_result.result_id) if current_result is not None else None
     occurred_at = statement.created_at or datetime.now(UTC)
     if occurred_at.tzinfo is None:
         occurred_at = occurred_at.replace(tzinfo=UTC)

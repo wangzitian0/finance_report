@@ -155,3 +155,27 @@ async def test_auto_approve_balance_mismatch_clears_balance_validated_flag(db, t
         False,
         "Balance mismatch: delta=0.05 exceeds tolerance 0.001",
     )
+
+
+def test_AC_extraction_3112_multicurrency_currency_balances_verified_against_text():
+    from src.extraction.base.source_balance_check import check_currency_balances_against_text
+
+    assert (
+        check_currency_balances_against_text(
+            PRINTED_STATEMENT,
+            bank_balances=[{"currency": "SGD", "opening": "2000.00", "closing": "4837.55"}],
+            amounts=AMOUNTS,
+        )
+        is SourceBalanceVerdict.VERIFIED
+    )
+    assert (
+        check_currency_balances_against_text(
+            PRINTED_STATEMENT,
+            bank_balances=[
+                {"currency": "SGD", "opening": "2000.00", "closing": "4837.55"},
+                {"currency": "USD", "opening": "100.00", "closing": "999.99"},
+            ],
+            amounts=AMOUNTS,
+        )
+        is SourceBalanceVerdict.CLOSING_NOT_IN_TEXT
+    )

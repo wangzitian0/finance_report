@@ -45,8 +45,8 @@ from src.extraction.base.result import ExtractionMethod, StatementEvidenceType, 
 from src.extraction.base.source_balance_check import (
     SourceBalanceVerdict,
     check_closing_balance_against_text,
+    check_currency_balances_against_text,
     rows_missing_from_text,
-    text_prints_money,
 )
 from src.extraction.base.source_capability import SOURCE_CAPABILITIES
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
@@ -595,40 +595,42 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         closing=statement.closing_balance,
                         amounts=[transaction.amount for transaction in transactions],
                     )
-                    if closing_source_verdict is SourceBalanceVerdict.CLOSING_NOT_IN_TEXT:
-                        closing_not_in_source = True
-                        source_verified = False
-                        record_financial_invariant_violation(
-                            kind="closing_balance_not_in_source", institution_class=institution_class
-                        )
-                        if source_review_reason is None:
-                            source_review_reason = (
-                                f"Closing balance {statement.closing_balance} is not in the document text"
-                            )
-                    elif closing_source_verdict is SourceBalanceVerdict.OPENING_NOT_IN_TEXT:
-                        opening_not_in_source = True
-                        source_verified = False
-                        record_financial_invariant_violation(
-                            kind="opening_balance_not_in_source", institution_class=institution_class
-                        )
-                        if source_review_reason is None:
-                            source_review_reason = (
-                                f"Opening balance {statement.opening_balance} is not in the document text"
-                            )
-                    elif closing_source_verdict is SourceBalanceVerdict.TEXT_UNUSABLE:
-                        source_verified = False
-                        if source_review_reason is None:
-                            source_review_reason = (
-                                source_capability.review_semantics
-                                if source_capability and "text" in source_capability.review_semantics.lower()
-                                else "PDF text layer is unusable; source review required before approval"
-                            )
-                    else:
-                        source_verified = True
                 else:
-                    source_verified = bool(pdf_text and text_prints_money(pdf_text))
-                    if not source_verified and source_review_reason is None:
-                        source_review_reason = "PDF text layer is unusable; source review required before approval"
+                    closing_source_verdict = check_currency_balances_against_text(
+                        pdf_text,
+                        bank_balances=bank_balances,
+                        amounts=[transaction.amount for transaction in transactions],
+                    )
+                if closing_source_verdict is SourceBalanceVerdict.CLOSING_NOT_IN_TEXT:
+                    closing_not_in_source = True
+                    source_verified = False
+                    record_financial_invariant_violation(
+                        kind="closing_balance_not_in_source", institution_class=institution_class
+                    )
+                    if source_review_reason is None:
+                        source_review_reason = (
+                            f"Closing balance {statement.closing_balance} is not in the document text"
+                        )
+                elif closing_source_verdict is SourceBalanceVerdict.OPENING_NOT_IN_TEXT:
+                    opening_not_in_source = True
+                    source_verified = False
+                    record_financial_invariant_violation(
+                        kind="opening_balance_not_in_source", institution_class=institution_class
+                    )
+                    if source_review_reason is None:
+                        source_review_reason = (
+                            f"Opening balance {statement.opening_balance} is not in the document text"
+                        )
+                elif closing_source_verdict is SourceBalanceVerdict.TEXT_UNUSABLE:
+                    source_verified = False
+                    if source_review_reason is None:
+                        source_review_reason = (
+                            source_capability.review_semantics
+                            if source_capability and "text" in source_capability.review_semantics.lower()
+                            else "PDF text layer is unusable; source review required before approval"
+                        )
+                else:
+                    source_verified = True
                 rows_not_in_text = rows_missing_from_text(pdf_text, [(t.amount, t.balance_after) for t in transactions])
                 if rows_not_in_text:
                     source_verified = False
@@ -778,7 +780,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 )
             except (TypeError, ValueError) as exc:
                 raise ExtractionError(f"Incomplete statement extraction result: {exc}") from exc
-            result_metadata: dict[str, Any] = {"statement_extraction_result": extraction_result.to_payload()}
+            result_metadata: dict[str, Any] = {
+                "is_brokerage": bool(is_brokerage_payload),
+                "result_id": str(extraction_result.result_id),
+            }
             if llm_led_gate.quarantined and transactions:
                 result_metadata["quarantined_transactions"] = [
                     {
@@ -856,6 +861,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     ),
                     extraction_metadata=result_metadata,
                     envelope_only=llm_led_gate.quarantined,
+                    new_result_payload=extraction_result.to_payload(),
                 )
 
             return extraction_result
@@ -1601,7 +1607,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         del meta_media
         meta_part = await _call(meta_messages, batch_index=0, pages=meta_pages)
         del meta_messages
-        parts.append({k: v for k, v in meta_part.items() if k not in ("transactions", "positions")})
+        parts.append(
+            {"_is_paged_meta": True, **{k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}}
+        )
 
         first_media = await _load_batch(0)
         context_page: dict[str, Any] | None = first_media[0] if first_media else None

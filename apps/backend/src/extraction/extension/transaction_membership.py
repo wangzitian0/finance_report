@@ -43,13 +43,6 @@ def effective_statement_transaction_filter(
     to ``APPROVED`` statements so Stage-2 reconciliation queues and stats exclude
     unapproved Stage-1 statements (#2826).
     """
-    payload = case(
-        (
-            StatementSummary.current_extraction_result_id.is_(None),
-            StatementSummary.extraction_metadata["statement_extraction_result"],
-        ),
-        else_=StatementExtractionResultRecord.payload,
-    )
     active_statements = _materialized_cte(
         select(
             StatementSummary.id.label("stmt_id"),
@@ -59,7 +52,7 @@ def effective_statement_transaction_filter(
             StatementSummary.currency_balances.label("currency_balances"),
             StatementSummary.current_extraction_result_id.label("current_extraction_result_id"),
             UploadedDocument.file_hash.label("file_hash"),
-            payload.label("payload"),
+            StatementExtractionResultRecord.payload.label("payload"),
         )
         .select_from(StatementSummary)
         .join(UploadedDocument, UploadedDocument.id == StatementSummary.uploaded_document_id)
