@@ -186,7 +186,7 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
     ]
     dec_txns = [
         {"date": "2025-01-05", "amount": "0.10", "direction": "IN", "balance_after": "1000.10"},
-        {"date": "2025-01-06", "amount": "0.20", "direction": "IN", "balance_after": "1000.35"},
+        {"date": "2025-01-06", "amount": "0.20", "direction": "IN", "balance_after": "1000.301"},
     ]
     brk = detect_balance_chain_break(dropped)
     assert (
@@ -195,7 +195,7 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
         and (brk.index, brk.expected_balance, brk.observed_balance) == (1, Decimal("1800.00"), Decimal("1300.00"))
     )
     assert detect_balance_chain_break(dec_txns, opening_balance=Decimal("1000.00")) is None
-    dec_txns[1]["balance_after"] = "1000.80"
+    dec_txns[1]["balance_after"] = "1000.31"
     assert detect_balance_chain_break(dec_txns, opening_balance=Decimal("1000.00")).index == 1
     assert (
         detect_balance_chain_break(

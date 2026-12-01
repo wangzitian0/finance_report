@@ -4,7 +4,7 @@ Peer to [`meta`](../meta/readme.md): `audit.base` defines the Shared-Kernel valu
 
 ## TraceRecord assurance boundary
 
-`TraceRecord` (`trace/contract/trace_record.contract.md`) is append-only (UUID5 ids, immutable triggers, `supersedes_id` chains). `OBSERVATION` records measurements; `DECISION` folds direct/manifest parent records under transaction-scoped locks via `TraceEmitter` and caller UoW (`current_authoritative_trace_decision_projection` / `current_authoritative_trace_decisions` + `shared_current_authority`). `TerminalAuditVerifier` verifies frozen package decisions.
+`TraceRecord` (`trace/contract/trace_record.contract.md`) is append-only (UUID5 ids, immutable triggers, `supersedes_id` chains). `OBSERVATION` records measurements; `DECISION` folds direct/manifest parent records under transaction-scoped locks via `TraceEmitter` and caller UoW (`current_authoritative_trace_decision_projection` / `current_authoritative_trace_decisions` + `shared_current_authority`), using `combine_independent_observation_scores` (`1 - prod(1 - p_k)`) when multiple independent observations exist and `STATEMENT_BALANCE_TOLERANCE` (`0.001`) as the single balance-chain tolerance source of truth. `TerminalAuditVerifier` verifies frozen package decisions.
 
 ## Source-type trust hierarchy (provenance)
 

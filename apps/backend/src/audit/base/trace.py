@@ -642,6 +642,19 @@ def _validate_text(value: str, *, name: str, maximum: int = 200) -> None:
         raise TraceRecordValidationError(f"{name} exceeds {maximum} characters")
 
 
+def combine_independent_observation_scores(scores: Sequence[Ratio], *, hard_invariants_pass: bool = True) -> Ratio:
+    """Combine independent observation scores via 1 - prod(1 - p_k)."""
+    if not scores:
+        raise TraceRecordValidationError("observation scores must be non-empty")
+    if not hard_invariants_pass:
+        return Ratio(Decimal("0"))
+    residual = Decimal("1")
+    for item in scores:
+        residual *= Decimal("1") - item.value
+    combined = min(Decimal("1"), max(Decimal("0"), Decimal("1") - residual))
+    return Ratio(combined)
+
+
 def _decimal_wire(value: Decimal) -> str:
     if value.is_zero():
         return "0"

@@ -35,6 +35,7 @@ from src.audit.base.trace import (
     TraceScopeKind,
     TraceTargetClass,
     VersionedTraceRef,
+    combine_independent_observation_scores,
 )
 from src.audit.base.trace_repository import TraceDecisionHead
 from src.audit.data import TraceConfidenceProjection
@@ -148,6 +149,7 @@ __all__ = [
     "TraceLineage",
     "SqlTraceRecordRepository",
     "VersionedTraceRef",
+    "combine_independent_observation_scores",
     "Quantity",
     "Ratio",
     "Unit",

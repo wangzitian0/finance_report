@@ -1063,7 +1063,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         be.tooling_required,
         be.frontend_changed,
         be.openapi_inputs_changed,
-    ) == (True, True, False, False, False, False)
+    ) == (True, True, False, True, False, False)
 
     for openapi_path in (
         "apps/backend/src/main.py",
@@ -1078,9 +1078,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         assert (
             api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
         )
-        assert api_cls.tooling_required is (
-            not openapi_path.startswith("apps/backend/")
-        )
+        assert api_cls.tooling_required is True
 
     fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
     assert (
@@ -1090,7 +1088,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         fe.tooling_required,
         fe.frontend_changed,
         fe.openapi_inputs_changed,
-    ) == (True, False, True, False, True, False)
+    ) == (True, False, True, True, True, False)
 
     for tooling_path in (
         "tests/e2e/test_auth_flows.py",
@@ -2597,9 +2595,7 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
     uncovered = [
         mod
         for mod in sorted(referenced_modules)
-        if not any(
-            fnmatch.fnmatch(mod, glob) for glob in preflight.OPENAPI_INPUT_GLOBS
-        )
+        if not any(fnmatch.fnmatch(mod, glob) for glob in preflight.OPENAPI_INPUT_GLOBS)
     ]
     assert uncovered == [], (
         f"FastAPI route BaseModel/Enum modules missed by OPENAPI_INPUT_GLOBS: {uncovered}"

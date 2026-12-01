@@ -10,6 +10,8 @@ from src.audit import (
     evaluate_promotion,
     tier_rank,
 )
+from src.extraction.base import validation as extraction_validation
+from src.extraction.data import account_coverage
 from src.extraction.extension import statement_validation
 
 
@@ -61,6 +63,8 @@ def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:
         RECONCILIATION_AUTO_ACCEPT_SCORE,
         RECONCILIATION_REVIEW_SCORE,
         statement_validation.BALANCE_TOLERANCE is STATEMENT_BALANCE_TOLERANCE,
+        extraction_validation.BALANCE_TOLERANCE is STATEMENT_BALANCE_TOLERANCE,
+        account_coverage.BALANCE_TOLERANCE is STATEMENT_BALANCE_TOLERANCE,
         reconciliation.DEFAULT_CONFIG.auto_accept,
         reconciliation.DEFAULT_CONFIG.pending_review,
     ) == (
@@ -80,6 +84,8 @@ def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:
         Decimal("0.001"),
         85,
         60,
+        True,
+        True,
         True,
         RECONCILIATION_AUTO_ACCEPT_SCORE,
         RECONCILIATION_REVIEW_SCORE,

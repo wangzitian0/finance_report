@@ -8,9 +8,9 @@
 
 | Context | Tolerance | Source |
 |---|---|---|
-| Stage 1 balance-chain validation | `0.001 USD` | `src.audit.promotion.STATEMENT_BALANCE_TOLERANCE` |
+| Stage 1 balance-chain validation | `0.001 USD` | `src.audit.base.promotion.STATEMENT_BALANCE_TOLERANCE` |
 | Cross-period statement gap plug (`3198`) | `0.10 USD` | `src.ledger.account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE` |
-| Stage 2 auto-accept / review | `85 / 60` | `src.audit.promotion.RECONCILIATION_{AUTO_ACCEPT,REVIEW}_SCORE` |
+| Stage 2 auto-accept / review | `85 / 60` | `src.audit.base.promotion.RECONCILIATION_{AUTO_ACCEPT,REVIEW}_SCORE` |
 
 ## <a id="state-machine"></a>State Machine & Rules
 

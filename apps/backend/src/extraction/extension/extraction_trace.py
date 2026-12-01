@@ -19,6 +19,7 @@ from src.audit import (
     TraceScope,
     TraceTargetClass,
     VersionedTraceRef,
+    combine_independent_observation_scores,
     text_digest,
 )
 from src.extraction.base.result import ExtractionMethod, StatementExtractionResult
@@ -66,20 +67,29 @@ class ExtractionPromotionTracePolicy(DeclarativeTracePolicy):
     authority: TraceAuthorityProfile = field(default_factory=lambda: _CODE_AUTH)
 
     def fold(self, parents: Sequence[TraceRecord]) -> TraceDecisionOutcome:
-        observation = next((item for item in parents if item.reason_code.startswith("extraction_")), None)
+        observations = [item for item in parents if item.reason_code.startswith("extraction_")]
         guard = next((item for item in parents if item.reason_code == "result_integrity_satisfied"), None)
+        scores = [item.score for item in observations if item.score is not None]
+        all_scored = bool(observations) and len(scores) == len(observations)
+        all_validated = bool(
+            all_scored
+            and all(
+                item.reason_code == "extraction_balance_validated" and item.result is TraceResult.PASS
+                for item in observations
+            )
+        )
+        guard_ok = guard is not None and guard.result is TraceResult.AUTHORITATIVE
+        combined_score = combine_independent_observation_scores(scores) if all_scored else None
         authoritative = bool(
-            observation
-            and guard
-            and observation.reason_code == "extraction_balance_validated"
-            and observation.score is not None
-            and observation.score.value * 100 >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-            and guard.result is TraceResult.AUTHORITATIVE
+            all_validated
+            and guard_ok
+            and combined_score is not None
+            and combined_score.value * 100 >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
         )
         return TraceDecisionOutcome(
             result=TraceResult.AUTHORITATIVE if authoritative else TraceResult.REVIEW,
             reason_code="extraction_promoted" if authoritative else "extraction_requires_review",
-            score=observation.score if observation else None,
+            score=combined_score,
         )
 
 

@@ -16,6 +16,7 @@ from common.meta.base.user_case_proof import (
     summarize_registry_totals,
 )
 from common.meta.extension.generate_user_cases_doc import render_user_cases_doc
+from common.testing.preflight import NON_UI_OPERATION_ALLOWLIST
 
 GAP_ISSUE_PATTERN = re.compile(r"#\d+(?:, #\d+)*")
 
@@ -67,6 +68,43 @@ def _load_frontend_component_index() -> tuple[set[str], str]:
         p.read_text(encoding="utf-8", errors="ignore") for p in files
     )
     return stems, combined_source
+
+
+def _resolve_fe_import(fe_src: Path, cur: Path, spec: str) -> list[Path]:
+    if spec.startswith("@/"):
+        base = fe_src / spec[2:]
+    elif spec.startswith("."):
+        base = (cur.parent / spec).resolve()
+    else:
+        return []
+    candidates = [
+        base,
+        base.with_suffix(".ts"),
+        base.with_suffix(".tsx"),
+        base / "index.ts",
+        base / "index.tsx",
+    ]
+    return [c.resolve() for c in candidates if c.is_file()]
+
+
+@lru_cache(maxsize=128)
+def _frontend_transitive_source(entry_rel: str) -> str:
+    repo_root = _repo_root()
+    fe_src = (repo_root / "apps/frontend/src").resolve()
+    entry = (repo_root / entry_rel).resolve()
+    seen: set[Path] = set()
+    stack: list[Path] = [entry]
+    chunks: list[str] = []
+    while stack:
+        current = stack.pop()
+        if current in seen or not current.is_file():
+            continue
+        seen.add(current)
+        text = current.read_text(encoding="utf-8", errors="ignore")
+        chunks.append(f"{current.stem}\n{text}")
+        for spec in re.findall(r"""from\s+["']([^"']+)["']""", text):
+            stack.extend(_resolve_fe_import(fe_src, current, spec))
+    return "\n".join(chunks)
 
 
 def _assert_real_test_file(repo_root: Path, rel_path: str, label: str) -> None:
@@ -135,6 +173,11 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         by_id["UC-15"]["backend_endpoint"]
         == "POST /statements/{statement_id}/conflict-resolutions"
     )
+    assert (
+        by_id["UC-43"]["gap_kind"] == "partial"
+        and by_id["UC-43"]["gap_issue"] == "#3302"
+    )
+    assert derive_proof_tier(by_id["UC-43"]) == ProofTier.L1_PARTIAL
     assert "Accounting Equation" in by_id["UC-43"]["name"]
     assert (
         by_id["UC-47"]["backend_endpoint"]
@@ -405,44 +448,61 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
         comp = uc["component"].strip()
         fe_ref = repo_root / uc["frontend_test_ref"]
         fe_text = fe_ref.read_text(encoding="utf-8")
-        mock_pattern = re.compile(
-            rf"""vi\.mock\(\s*["'][^"']*/{re.escape(comp)}["']"""
-        )
+        mock_pattern = re.compile(rf"""vi\.mock\(\s*["'][^"']*/{re.escape(comp)}["']""")
         assert not mock_pattern.search(fe_text), (
             f"{uc['id']} frontend_test_ref {uc['frontend_test_ref']} mocks its own declared component {comp}"
+        )
+        assert comp in _frontend_transitive_source(uc["frontend_test_ref"]), (
+            f"{uc['id']} frontend_test_ref {uc['frontend_test_ref']} never reaches declared component {comp}"
+        )
+        method, raw_path = uc["backend_endpoint"].split(" ", 1)
+        assert (method.upper(), raw_path) not in NON_UI_OPERATION_ALLOWLIST, (
+            f"{uc['id']} endpoint '{uc['backend_endpoint']}' is still in NON_UI_OPERATION_ALLOWLIST without gap_issue"
         )
 
     assert by_id["UC-50"]["benchmark_cases"] == []
     assert (
         by_id["UC-50"]["frontend_test_ref"]
-        == "apps/frontend/src/__tests__/chatPanelComponent.test.tsx"
+        == "apps/frontend/src/__tests__/chatPage.test.tsx"
     )
     assert derive_proof_tier(by_id["UC-50"]) == ProofTier.L3_E2E_PROVEN
-    chat_panel_test = (
-        repo_root / by_id["UC-50"]["frontend_test_ref"]
-    ).read_text(encoding="utf-8")
-    assert "ChatPanel" in chat_panel_test and "ChatPageClient" not in chat_panel_test
+    chat_page_test = (repo_root / by_id["UC-50"]["frontend_test_ref"]).read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "ChatPage" in chat_page_test
+        and "ChatPageClient"
+        in _frontend_transitive_source(by_id["UC-50"]["frontend_test_ref"])
+    )
 
     assert by_id["UC-17"]["benchmark_cases"] == []
     assert by_id["UC-15"]["benchmark_cases"] == []
 
     assert (
-        by_id["UC-09"]["frontend_test_ref"]
+        by_id["UC-05"]["frontend_test_ref"]
         == "apps/frontend/src/__tests__/StatementUploader.test.tsx"
     )
-    uploader_test = (repo_root / by_id["UC-09"]["frontend_test_ref"]).read_text(
+    uploader_test = (repo_root / by_id["UC-05"]["frontend_test_ref"]).read_text(
         encoding="utf-8"
     )
     assert "StatementUploader" in uploader_test
+    assert (
+        by_id["UC-09"]["frontend_test_ref"]
+        == "apps/frontend/src/__tests__/uploadPage.test.tsx"
+    )
+    upload_page_test = (repo_root / by_id["UC-09"]["frontend_test_ref"]).read_text(
+        encoding="utf-8"
+    )
+    assert "UploadPage" in upload_page_test
 
     assert (
         by_id["UC-16"]["frontend_test_ref"]
         == "apps/frontend/src/__tests__/statementDetailReview.test.tsx"
     )
     assert by_id["UC-16"]["benchmark_cases"] == ["2"]
-    detail_review_test = (
-        repo_root / by_id["UC-16"]["frontend_test_ref"]
-    ).read_text(encoding="utf-8")
+    detail_review_test = (repo_root / by_id["UC-16"]["frontend_test_ref"]).read_text(
+        encoding="utf-8"
+    )
     assert "reject" in detail_review_test.lower()
 
     assert by_id["UC-24"]["benchmark_cases"] == ["5"]

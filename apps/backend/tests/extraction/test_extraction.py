@@ -111,7 +111,8 @@ def _extracted(txns: list[dict], *, institution: str = "DBS", currency: str | No
             None,
         ),
         ("1000.00", "2000.00", [{"amount": "100.00", "direction": "IN"}], False, None, "mismatch"),
-        ("1000.00", "1100.005", [{"amount": "100.00", "direction": "IN"}], True, None, None),
+        ("1000.00", "1100.001", [{"amount": "100.00", "direction": "IN"}], True, None, None),
+        ("1000.00", "1100.01", [{"amount": "100.00", "direction": "IN"}], False, None, "mismatch"),
     ],
 )
 def test_balance_validation(opening, closing, txns, valid, diff, note_sub):
