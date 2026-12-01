@@ -153,7 +153,7 @@ async def test_auto_approve_balance_mismatch_clears_balance_validated_flag(db, t
         BankStatementStatus.PARSED,
         Stage1Status.PENDING_REVIEW,
         False,
-        "Balance mismatch: delta=0.05 exceeds tolerance 0.001",
+        "Balance mismatch: delta=0.05 exceeds tolerance 0.01",
     )
 
 

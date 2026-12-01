@@ -8,20 +8,20 @@
 
 | Context | Tolerance | Source |
 |---|---|---|
-| Stage 1 balance-chain validation | `0.001 USD` | `src.audit.promotion.STATEMENT_BALANCE_TOLERANCE` |
+| Stage 1 balance-chain validation | `0.01 USD` | `src.audit.base.promotion.STATEMENT_BALANCE_TOLERANCE` |
 | Cross-period statement gap plug (`3198`) | `0.10 USD` | `src.ledger.account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE` |
-| Stage 2 auto-accept / review | `85 / 60` | `src.audit.promotion.RECONCILIATION_{AUTO_ACCEPT,REVIEW}_SCORE` |
+| Stage 2 auto-accept / review | `85 / 60` | `src.audit.base.promotion.RECONCILIATION_{AUTO_ACCEPT,REVIEW}_SCORE` |
 
 ## <a id="state-machine"></a>State Machine & Rules
 
 ```text
-Stage 1: upload -> parsed -> (score >= 85 + 0.001 USD + account + non-overlapping period -> approved)
+Stage 1: upload -> parsed -> (score >= 85 + 0.01 USD + account + non-overlapping period -> approved)
                           -> (pending_review -> approve_statement -> approved | reject_statement -> rejected -> re-parse)
 Stage 2: reconciliation_match -> (>= 85 auto_accepted | 60..84 pending_review -> accepted/rejected | < 60 unmatched)
 ```
 
 - Always scope mutations by `user_id`. Reject + re-parse instead of in-place editing (no edit-and-approve endpoint exists).
-- Block Stage 1 approval on `> 0.001 USD` balance-chain error or unresolved duplicate/transfer-pair candidates.
+- Block Stage 1 approval on `> 0.01 USD` balance-chain error or unresolved duplicate/transfer-pair candidates.
 - Block Stage 1 approval, until the reviewer confirms one different account, when an approved statement of another account of the user holds the same rows: equal date, absolute amount and direction on at least 3 rows and 80 percent of the statement with fewer rows. A confirmation covers the statements approved before it; a statement approved later needs a new confirmation (#2917).
 - Render Stage 1 rows with LOW rows on top, unrated rows marked `Not rated`, wrapped descriptions, and source preview only for PDF/PNG/JPG (`GET /api/statements/pending-review`, `POST /api/statements/{id}/{approvals,rejections}`).
 

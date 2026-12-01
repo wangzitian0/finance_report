@@ -201,3 +201,169 @@ def discover_and_compute_edges(repo_root: Path) -> list[str]:
         published=published,
         repo_root=repo_root.resolve(),
     )
+
+
+BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset(
+    {
+        "extraction::_brokerage_import_not_ready_reason",
+        "extraction::_brokerage_payload_from_persisted_extraction",
+        "extraction::_brokerage_payload_from_statement",
+        "reconciliation::_candidate_is_better",
+        "reconciliation::_find_many_to_one_candidates",
+        "reconciliation::_find_normal_candidates",
+        "reconciliation::_find_transfer_candidates",
+        "reconciliation::_within_combination_tolerance",
+        "reporting::_add_months",
+        "reporting::_aggregate_balances_sql",
+        "reporting::_aggregate_net_income_sql",
+        "reporting::_combine_provenance",
+        "reporting::_iter_periods",
+        "reporting::_month_end",
+        "reporting::_month_start",
+        "reporting::_normalize_currency",
+        "reporting::_provenance_from_source_type",
+        "reporting::_quantize_money",
+        "reporting::_quarter_start",
+        "reporting::_signed_amount",
+    }
+)
+
+BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset(
+    {
+        "extraction/extension/correction_service.py::src.ledger.extension.repository::void_journal_entry",
+        "portfolio/extension/allocation.py::src.extraction.orm.layer2::AtomicPosition",
+        "portfolio/extension/holdings.py::src.extraction.orm.layer2::AtomicPosition",
+        "portfolio/extension/performance.py::src.extraction.orm.layer2::AtomicPosition",
+        "portfolio/extension/performance_report.py::src.extraction.orm.layer2::AtomicPosition",
+        "portfolio/extension/positions.py::src.extraction.orm.layer2::AtomicPosition",
+        "reconciliation/data/stats.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/anomaly.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/candidate_policy.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/consistency_checks.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/matching.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/named_transfers.py::src.extraction.extension.statement_summary::resolve_custody_account_id",
+        "reconciliation/extension/named_transfers.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/phases/many_to_one.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/phases/normal_matching.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/phases/transfer_detection.py::src.extraction.extension.statement_summary::resolve_custody_account_id",
+        "reconciliation/extension/phases/transfer_detection.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/repository.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/review_queue.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/reviewed_disposition.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/scoring.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reconciliation/extension/transfer_pairs.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reporting/extension/_core.py::src.ledger.orm.journal::active_journal_entry_filter",
+        "reporting/extension/annualized_income.py::src.ledger.orm.journal::active_journal_entry_filter",
+        "reporting/extension/cash_flow.py::src.ledger.orm.journal::active_journal_entry_filter",
+        "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AssetType",
+        "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AtomicPosition",
+        "reporting/extension/framework_policy.py::src.ledger.orm.journal::active_journal_entry_filter",
+        "reporting/extension/framework_policy.py::src.pricing.orm.market_data::StockPrice",
+        "reporting/extension/income_statement.py::src.extraction.orm.layer2::AtomicTransaction",
+        "reporting/extension/income_statement.py::src.extraction.orm.layer3::TransactionClassification",
+        "reporting/extension/package_document.py::src.extraction.extension.extraction_trace::extraction_trace_policy_registry",
+    }
+)
+
+BASELINE_L4_INLINE_SQL_IMPORTS: frozenset[str] = frozenset(
+    {
+        "composition.py::sqlalchemy.select",
+        "routers/accounts.py::sqlalchemy.select",
+        "routers/chat.py::sqlalchemy.select",
+        "routers/journal.py::sqlalchemy.select",
+        "routers/reports.py::sqlalchemy.select",
+        "routers/statements.py::sqlalchemy.select",
+        "routers/user_settings.py::sqlalchemy.select",
+    }
+)
+
+_SQL_QUERY_NAMES: frozenset[str] = frozenset({"select", "insert", "update", "delete"})
+
+
+def discover_private_root_exports(repo_root: Path) -> list[str]:
+    """Return ``pkg::_symbol`` entries for underscore names listed in package ``__all__``."""
+    backend_src = (repo_root / "apps/backend/src").resolve()
+    if not backend_src.is_dir():
+        return []
+    found: set[str] = set()
+    for pkg_dir in sorted(backend_src.iterdir()):
+        init_py = pkg_dir / "__init__.py"
+        if not pkg_dir.is_dir() or not init_py.is_file():
+            continue
+        for symbol in _package_all(pkg_dir):
+            if symbol.startswith("_"):
+                found.add(f"{pkg_dir.name}::{symbol}")
+    return sorted(found)
+
+
+def discover_l3_peer_internal_imports(repo_root: Path) -> list[str]:
+    """Return L3-to-L3 deep submodule imports bypassing published package roots."""
+    from common.meta.base.layering import PACKAGE_LAYER
+
+    backend_src = (repo_root / "apps/backend/src").resolve()
+    if not backend_src.is_dir():
+        return []
+    l3_pkgs = {name for name, layer in PACKAGE_LAYER.items() if layer == "domain"}
+    found: set[str] = set()
+    for py in sorted(backend_src.rglob("*.py")):
+        if "__pycache__" in py.parts:
+            continue
+        rel = py.relative_to(backend_src)
+        top = rel.parts[0]
+        if top not in l3_pkgs:
+            continue
+        try:
+            tree = parse_ast_cached(py)
+        except SyntaxError:
+            continue
+        for module, name in _iter_src_imports(tree):
+            parts = module.split(".")
+            if (
+                len(parts) > 2
+                and parts[0] == "src"
+                and parts[1] in l3_pkgs
+                and parts[1] != top
+            ):
+                found.add(f"{rel.as_posix()}::{module}::{name or '<import>'}")
+    return sorted(found)
+
+
+def discover_l4_inline_sql_imports(repo_root: Path) -> list[str]:
+    """Return direct SQLAlchemy query imports in L4 routers or composition root."""
+    backend_src = (repo_root / "apps/backend/src").resolve()
+    if not backend_src.is_dir():
+        return []
+    found: set[str] = set()
+    for py in sorted(backend_src.rglob("*.py")):
+        if "__pycache__" in py.parts:
+            continue
+        rel = py.relative_to(backend_src)
+        if rel.parts[0] != "routers" and rel.name != "composition.py":
+            continue
+        try:
+            tree = parse_ast_cached(py)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and node.module.startswith("sqlalchemy")
+            ):
+                for alias in node.names:
+                    if alias.name in _SQL_QUERY_NAMES:
+                        found.add(f"{rel.as_posix()}::sqlalchemy.{alias.name}")
+    return sorted(found)
+
+
+def shrink_only_violations(
+    label: str,
+    current: list[str] | set[str],
+    baseline: frozenset[str] | set[str],
+) -> list[str]:
+    """Return shrink-only violations: fail on newly added debt or unshrunk stale baseline."""
+    current_set = set(current)
+    return [
+        *(f"new {label}: {item}" for item in sorted(current_set - baseline)),
+        *(f"stale {label} baseline: {item}" for item in sorted(baseline - current_set)),
+    ]

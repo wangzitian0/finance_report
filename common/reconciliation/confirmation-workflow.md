@@ -1,6 +1,6 @@
 # Confirmation Workflow — Match-Confirm (Stage 2)
 
-> Match-confirm (Stage 2) half of `confirmation-workflow`. Parse-confirm (Stage 1), cross-cutting diagram, tolerances (`0.001 USD` Stage 1 / `85`/`60` Stage 2), and design constraints are canonical in [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine). Threshold details: `common/reconciliation/readme.md#thresholds`.
+> Match-confirm (Stage 2) half of `confirmation-workflow`. Parse-confirm (Stage 1), cross-cutting diagram, tolerances (`0.01 USD` Stage 1 / `85`/`60` Stage 2), and design constraints are canonical in [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine). Threshold details: `common/reconciliation/readme.md#thresholds`.
 
 ## <a id="state-machine"></a>Cross-Cutting State Machine
 

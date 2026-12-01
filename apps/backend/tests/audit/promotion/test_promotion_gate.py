@@ -10,6 +10,7 @@ from src.audit import (
     evaluate_promotion,
     tier_rank,
 )
+from src.extraction.base import validation as extraction_validation
 from src.extraction.extension import statement_validation
 
 
@@ -61,13 +62,14 @@ def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:
         RECONCILIATION_AUTO_ACCEPT_SCORE,
         RECONCILIATION_REVIEW_SCORE,
         statement_validation.BALANCE_TOLERANCE is STATEMENT_BALANCE_TOLERANCE,
+        extraction_validation.BALANCE_TOLERANCE is STATEMENT_BALANCE_TOLERANCE,
         reconciliation.DEFAULT_CONFIG.auto_accept,
         reconciliation.DEFAULT_CONFIG.pending_review,
     ) == (
         PromotionDecision.REJECTED,
         False,
         "balance_chain",
-        {"delta": "0.05", "tolerance": "0.001"},
+        {"delta": "0.05", "tolerance": "0.01"},
         PromotionDecision.REVIEW,
         False,
         True,
@@ -77,9 +79,10 @@ def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:
         True,
         PromotionDecision.REVIEW,
         PromotionDecision.AUTHORITATIVE,
-        Decimal("0.001"),
+        Decimal("0.01"),
         85,
         60,
+        True,
         True,
         RECONCILIATION_AUTO_ACCEPT_SCORE,
         RECONCILIATION_REVIEW_SCORE,

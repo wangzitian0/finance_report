@@ -9,11 +9,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE as BALANCE_TOLERANCE
 from src.audit.money.adopt import balance_check
 from src.extraction.base.normalization_engine import sanitize_account_last4
 
 HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD = 85
-BALANCE_TOLERANCE = Decimal("0.10")
 IN_DIRECTION_ALIASES = {"IN", "CREDIT", "CR", "DEPOSIT", "INFLOW"}
 OUT_DIRECTION_ALIASES = {"OUT", "DEBIT", "DR", "WITHDRAWAL", "WITHDRAW", "OUTFLOW", "PAYMENT"}
 BROKERAGE_MIN_PLAUSIBLE_TXNS = 2

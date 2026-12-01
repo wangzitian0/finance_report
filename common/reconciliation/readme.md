@@ -49,7 +49,7 @@ Amount matching compares `AtomicTransaction.currency` against the same-currency 
 
 ### Stage 1 — record-level review
 
-- `/statements/{id}` validates intra-statement balances (`opening_delta <= 0.001` and `closing_delta <= 0.001`), surfaces cross-period `Prior Gap (3198)` diagnostics (`abs(delta) <= 0.10`), and transitions `PARSED / pending_review -> APPROVED` or `REJECTED`.
+- `/statements/{id}` validates intra-statement balances (`opening_delta <= 0.01` and `closing_delta <= 0.01`), surfaces cross-period `Prior Gap (3198)` diagnostics (`abs(delta) <= 0.10`), and transitions `PARSED / pending_review -> APPROVED` or `REJECTED`.
 
 ### <a id="per-currency-balance-reconciliation"></a>Per-currency balance reconciliation
 

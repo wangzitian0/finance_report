@@ -662,6 +662,8 @@ def compare_oracle_with_platform_reports(
     cash_flow: Mapping[str, Any],
     translated_balance_sheet: Mapping[str, Any] | None = None,
     retirement_cleanup_statuses: Sequence[int] | None = None,
+    extracted_txn_count: int | None = None,
+    expected_txn_count: int | None = None,
     tolerance: Decimal = Decimal("0.05"),
 ) -> OracleComparisonResult:
     if isinstance(tolerance, float) or not isinstance(tolerance, Decimal):
@@ -821,11 +823,43 @@ def compare_oracle_with_platform_reports(
             Decimal(len(bad_st)),
         ),
     )
+    if (
+        expected_txn_count is not None
+        and expected_txn_count > 0
+        and extracted_txn_count is not None
+    ):
+        verdicts = (
+            *verdicts,
+            InvariantVerdict(
+                "extracted_txn_count_match",
+                extracted_txn_count == expected_txn_count,
+                f"Extracted txns ({extracted_txn_count}) vs expected ({expected_txn_count})",
+                Decimal(abs(extracted_txn_count - expected_txn_count)),
+            ),
+        )
     failures = tuple(f"{v.invariant_id}: {v.message}" for v in verdicts if not v.passed)
     return OracleComparisonResult(not failures, verdicts, failures)
 
 
 evaluate_three_statement_consistency = compare_oracle_with_platform_reports
+
+
+def build_review_envelope_payload(
+    rev: Mapping[str, Any], spec: Any, acc_id: str | None
+) -> dict[str, Any]:
+    """Build review envelope strictly from extracted values; never backfill missing facts from ground-truth specs."""
+    opening = rev.get("opening_balance")
+    closing = rev.get("closing_balance")
+    return {
+        "source_result_digest": rev.get("source_result_digest"),
+        "account_id": acc_id,
+        "currency": rev.get("currency") or getattr(spec, "currency", None),
+        "period_start": rev.get("period_start"),
+        "period_end": rev.get("period_end"),
+        "opening_balance": str(opening) if opening is not None else None,
+        "closing_balance": str(closing) if closing is not None else None,
+        "rationale": f"Oracle confirmation for {getattr(spec, 'fixture_id', 'statement')}",
+    }
 
 
 def run_live_pdf_statement_verification(
@@ -872,7 +906,9 @@ def run_live_pdf_statement_verification(
             issue_codes = [str(c) for c in (rev.get("issue_codes") or ()) if c]
             meta = rev.get("extraction_metadata")
             quarantined_rows = (
-                meta.get("quarantined_transactions") if isinstance(meta, Mapping) else ()
+                meta.get("quarantined_transactions")
+                if isinstance(meta, Mapping)
+                else ()
             )
             quarantined_count = (
                 len(quarantined_rows) if isinstance(quarantined_rows, Sequence) else 0
@@ -927,24 +963,7 @@ def run_live_pdf_statement_verification(
                         acc_id = aj.get("id")
                 er = client.post(
                     f"/api/statements/{stmt_id}/review-envelopes",
-                    json={
-                        "source_result_digest": rev.get("source_result_digest"),
-                        "account_id": acc_id,
-                        "currency": rev.get("currency") or spec.currency,
-                        "period_start": rev.get("period_start") or spec.period_start,
-                        "period_end": rev.get("period_end") or spec.period_end,
-                        "opening_balance": str(
-                            rev["opening_balance"]
-                            if rev.get("opening_balance") is not None
-                            else spec.opening_balance
-                        ),
-                        "closing_balance": str(
-                            rev["closing_balance"]
-                            if rev.get("closing_balance") is not None
-                            else spec.closing_balance
-                        ),
-                        "rationale": f"Oracle ground-truth confirmation for {spec.fixture_id}",
-                    },
+                    json=build_review_envelope_payload(rev, spec, acc_id),
                 )
                 if er.status_code not in (200, 201):
                     raise RuntimeError(
@@ -992,6 +1011,10 @@ def run_live_pdf_statement_verification(
             report_currency=spec.currency,
             treat_transfers_as_clearing_asset=True,
         )
+        extracted_txns = rev.get("transactions")
+        extracted_txn_count = (
+            len(extracted_txns) if isinstance(extracted_txns, Sequence) else None
+        )
         comp = compare_oracle_with_platform_reports(
             oracle,
             balance_sheet=bs_nat,
@@ -999,6 +1022,8 @@ def run_live_pdf_statement_verification(
             cash_flow=cf_nat,
             translated_balance_sheet=bs_sgd,
             retirement_cleanup_statuses=[del_resp.status_code],
+            extracted_txn_count=extracted_txn_count,
+            expected_txn_count=spec.expected_txn_count,
         )
         return {
             "fixture_id": spec.fixture_id,

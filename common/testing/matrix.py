@@ -98,8 +98,8 @@ CI_SHARED_FAIL_CLOSED_PREFIXES: tuple[str, ...] = ("common/",)
 _FAIL_CLOSED_ALL = CiPathLanes(True, True, True, True, True)
 _FAIL_CLOSED_SHARED = CiPathLanes(True, True, True, True, False)
 _LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, False, False)
-_BACKEND_ONLY = CiPathLanes(True, True, False, False, False)
-_FRONTEND_ONLY = CiPathLanes(True, False, True, False, True)
+_BACKEND_ONLY = CiPathLanes(True, True, False, True, False)
+_FRONTEND_ONLY = CiPathLanes(True, False, True, True, True)
 _TOOLING_ONLY = CiPathLanes(True, False, False, True, False)
 
 

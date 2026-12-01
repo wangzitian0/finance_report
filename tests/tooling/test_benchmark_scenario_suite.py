@@ -563,3 +563,39 @@ def test_checked_in_ratchet_policy_monotonic_floors() -> None:
     assert "fundamental_accounting_equation" in pdf_policy["hard_invariants"]
     assert int(scen_policy["floor_passed"]) >= 5
     assert scen_policy["max_equation_delta"] == "0.00"
+
+
+def test_benchmark_enables_ai_by_default_and_oracle_never_backfills_spec() -> None:
+    """BenchmarkRunner keeps AI classification enabled by default; oracle never fabricates missing facts."""
+    from types import SimpleNamespace
+
+    from tests.benchmarks import pdf_corpus_oracle as oracle_mod
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        ScenarioBenchmarkRunner,
+    )
+
+    runner = ScenarioBenchmarkRunner("http://api.test")
+    assert runner.enable_ai is True
+
+    fake_spec = SimpleNamespace(
+        fixture_id="dbs_001",
+        currency="SGD",
+        period_start="2025-01-01",
+        period_end="2025-01-31",
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1500.00"),
+    )
+    sparse_rev = {
+        "source_result_digest": "digest-1",
+        "currency": None,
+        "period_start": None,
+        "period_end": None,
+        "opening_balance": None,
+        "closing_balance": None,
+    }
+    envelope = oracle_mod.build_review_envelope_payload(sparse_rev, fake_spec, "acc-1")
+    assert envelope["opening_balance"] is None
+    assert envelope["closing_balance"] is None
+    assert envelope["period_start"] is None
+    assert envelope["period_end"] is None
+    assert envelope["account_id"] == "acc-1"

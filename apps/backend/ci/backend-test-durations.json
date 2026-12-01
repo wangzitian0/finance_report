@@ -290,6 +290,8 @@
   "tests/audit/test_currency_resolution.py::test_AC12_40_2_and_4_placeholder_and_promotion_guard[False-USD]": 0.05,
   "tests/audit/test_currency_resolution.py::test_AC12_40_2_and_4_placeholder_and_promotion_guard[True-XXX]": 0.05,
   "tests/audit/test_digest_helpers.py::test_AC_audit_44_1_canonical_json_digest_keeps_the_old_bytes": 0.065,
+  "tests/audit/test_multi_observation_trace_fold.py::test_combine_independent_observation_scores_monotonic_and_invariant_gated": 0.05,
+  "tests/audit/test_multi_observation_trace_fold.py::test_extraction_promotion_policy_folds_multiple_caliber_observations": 0.05,
   "tests/audit/trace/test_shared_current_authority.py::test_AC_audit_trace_record_8_shared_block_reads_projection_once_and_invalidates_on_write": 0.05,
   "tests/audit/trace/test_terminal_audit.py::test_AC_audit_terminal_trace_1_verifies_exact_frozen_graph": 0.005,
   "tests/audit/trace/test_terminal_audit.py::test_AC_audit_terminal_trace_2_counterexamples_fail_closed[assertion-ledger]": 0.05,

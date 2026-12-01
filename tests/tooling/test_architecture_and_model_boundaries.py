@@ -10,9 +10,16 @@ from common.meta.extension import check_tier_imports as tier_gate
 from common.meta.extension.app_boundary import (
     APP_ENTRYPOINT_MODULES,
     APP_REMAINDER_SUBDIRS,
+    BASELINE_L3_PEER_INTERNAL_IMPORTS,
+    BASELINE_L4_INLINE_SQL_IMPORTS,
+    BASELINE_PRIVATE_ROOT_EXPORTS,
     cross_boundary_edges,
     discover_and_compute_edges,
+    discover_l3_peer_internal_imports,
+    discover_l4_inline_sql_imports,
+    discover_private_root_exports,
     l4_deep_import_edges,
+    shrink_only_violations,
 )
 from common.meta.extension.base_purity import discover_impurities
 from common.meta.extension.check_base_purity import BASELINE_BASE_IMPURITIES
@@ -299,3 +306,81 @@ def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) 
         "cannot scan package base layers" in f
         for f in base_purity_violations(empty_tmp, empty_baseline)
     )
+
+
+def test_AC_meta_dependency_governance_5_ddd_shrink_only_guards(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """AC-meta.dependency-governance.5"""
+    assert (
+        shrink_only_violations(
+            "private-root-export",
+            discover_private_root_exports(ROOT),
+            BASELINE_PRIVATE_ROOT_EXPORTS,
+        )
+        == []
+    )
+    assert (
+        shrink_only_violations(
+            "l3-peer-internal-import",
+            discover_l3_peer_internal_imports(ROOT),
+            BASELINE_L3_PEER_INTERNAL_IMPORTS,
+        )
+        == []
+    )
+    assert (
+        shrink_only_violations(
+            "l4-inline-sql",
+            discover_l4_inline_sql_imports(ROOT),
+            BASELINE_L4_INLINE_SQL_IMPORTS,
+        )
+        == []
+    )
+
+    ddd_tmp = tmp_path / "_ddd"
+    src = ddd_tmp / "apps/backend/src"
+    (src / "extraction/orm").mkdir(parents=True)
+    (src / "extraction/__init__.py").write_text(
+        '__all__ = ["PublicDto", "_secret_helper"]\n', encoding="utf-8"
+    )
+    (src / "portfolio/extension").mkdir(parents=True)
+    (src / "portfolio/__init__.py").write_text("__all__ = []\n", encoding="utf-8")
+    (src / "portfolio/extension/reader.py").write_text(
+        "from src.extraction.orm.layer2 import AtomicPosition\n", encoding="utf-8"
+    )
+    (src / "routers").mkdir(parents=True)
+    (src / "routers/reports.py").write_text(
+        "from sqlalchemy import select\n", encoding="utf-8"
+    )
+    assert discover_private_root_exports(ddd_tmp) == ["extraction::_secret_helper"]
+    assert discover_l3_peer_internal_imports(ddd_tmp) == [
+        "portfolio/extension/reader.py::src.extraction.orm.layer2::AtomicPosition"
+    ]
+    assert discover_l4_inline_sql_imports(ddd_tmp) == [
+        "routers/reports.py::sqlalchemy.select"
+    ]
+
+    fail_findings = shrink_only_violations(
+        "l3-peer-internal-import",
+        ["portfolio/extension/new_leak.py::src.extraction.orm.layer2::AtomicPosition"],
+        frozenset({"retired/old_leak.py::src.ledger.orm.journal::JournalEntry"}),
+    )
+    assert any("new l3-peer-internal-import" in msg for msg in fail_findings)
+    assert any("stale l3-peer-internal-import" in msg for msg in fail_findings)
+
+    monkeypatch.setattr(
+        check_app_boundary,
+        "discover_and_compute_edges",
+        lambda _root: [],
+    )
+    monkeypatch.setattr(
+        check_app_boundary,
+        "discover_l4_deep_import_edges",
+        lambda _root: [],
+    )
+    monkeypatch.setattr(
+        check_app_boundary,
+        "discover_private_root_exports",
+        lambda _root: ["extraction::_new_private_leak"],
+    )
+    assert check_app_boundary.main(["--repo-root", str(tmp_path)]) == 1
