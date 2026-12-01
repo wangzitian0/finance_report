@@ -29,6 +29,43 @@ it.each([
     "Blocked",
   ],
   [
+    409,
+    {
+      error_id: "conflict",
+      detail: {
+        message: "Classification suggestion was superseded by a newer run.",
+        superseded_by_id: "sug-2",
+        live_suggestion_id: "sug-2",
+      },
+      request_id: "req-409",
+    },
+    "conflict",
+    "req-409",
+    "Classification suggestion was superseded by a newer run.",
+  ],
+  [
+    409,
+    {
+      error_id: "conflict",
+      detail: { detail: "Nested detail message" },
+      request_id: "req-409-nested",
+    },
+    "conflict",
+    "req-409-nested",
+    "Nested detail message",
+  ],
+  [
+    503,
+    {
+      error_id: "service_unavailable",
+      detail: "Advisor suggestions are temporarily unavailable.",
+      request_id: "req-503",
+    },
+    "service_unavailable",
+    "req-503",
+    "Advisor suggestions are temporarily unavailable.",
+  ],
+  [
     422,
     JSON.stringify({
       detail: [{ loc: ["query", "x"], msg: "field required", type: "missing" }],

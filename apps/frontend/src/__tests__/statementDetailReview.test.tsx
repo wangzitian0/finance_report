@@ -302,4 +302,25 @@ describe("StatementReviewPage", () => {
     await see(/Quarantined draft rows/);
     await see("Quarantined draft fee");
   });
+
+  it("renders amber warning callout for validation_error on parsed statements", async () => {
+    const warningMsg =
+      "PDF text layer could not be read (RuntimeError); source review required before approval";
+    const parsedWithWarning = {
+      ...stmt,
+      status: "parsed",
+      validation_error: warningMsg,
+    };
+    renP({
+      stmt: parsedWithWarning,
+      rev: {
+        ...parsedWithWarning,
+        source_missing_facts: [],
+        source_envelope_reviewable: false,
+      },
+    });
+    const warning = await screen.findByTestId("statement-validation-warning");
+    expect(warning).toHaveTextContent(warningMsg);
+    expect(screen.queryByText("Parsing Failed")).toBeNull();
+  });
 });

@@ -125,6 +125,24 @@ function parseApiError(
           message =
             formatValidationDetail(parsedBody.detail) ??
             `Request failed with ${status}`;
+        } else if (parsedBody.detail && typeof parsedBody.detail === "object") {
+          const detailRecord = parsedBody.detail as {
+            message?: unknown;
+            detail?: unknown;
+          };
+          if (
+            typeof detailRecord.message === "string" &&
+            detailRecord.message.trim()
+          ) {
+            message = detailRecord.message;
+          } else if (
+            typeof detailRecord.detail === "string" &&
+            detailRecord.detail.trim()
+          ) {
+            message = detailRecord.detail;
+          } else {
+            message = errorText;
+          }
         } else {
           message = errorText;
         }

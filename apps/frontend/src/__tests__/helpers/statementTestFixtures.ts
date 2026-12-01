@@ -59,7 +59,7 @@ const qLbl = (l: string | RegExp, r?: HTMLElement) => q(r).queryByLabelText(l);
 export const noLbl = (l: string | RegExp, r?: HTMLElement) => expect(qLbl(l, r)).toBeNull();
 export const txt = (t: string | RegExp, r?: HTMLElement) => q(r).getByText(t);
 export const fTxt = (t: string | RegExp, r?: HTMLElement) => q(r).findByText(t);
-export const allTxt = (t: string | RegExp, r?: HTMLElement) => q(r).getAllByText(t);
+const allTxt = (t: string | RegExp, r?: HTMLElement) => q(r).getAllByText(t);
 export const fAllTxt = (t: string | RegExp, r?: HTMLElement) => q(r).findAllByText(t);
 export const tid = (id: string, r?: HTMLElement) => q(r).getByTestId(id);
 export const fTid = (id: string, r?: HTMLElement) => q(r).findByTestId(id);
@@ -398,7 +398,7 @@ export const REV = { ...REV_FIX, ...REV_DATA, ...REV_EXTRA, ...REV_TBL, backAtt:
 export const S2P = { ...S2_FIX, ...S2_PAGE_DATA, ...S2_PAGE_TBL, load: "Loading review queue...", appSel: /Approve Selected/i };
 export const RUN = { ...RUN_FIX, ...RUN_EXTRA, ...RUN_TBL, panel: "run-again-panel", attemptsId: "parsing-attempts", stopped: "Auto-refresh Stopped", activeTxt: /A run is in progress/, tooManyKw: "Use at most 20 keywords.", kwLen: "Each keyword has at most 64 characters.", clsOk: "Classification started", parseOk: "Parsing started", t0: "2026-01-01T00:00:00Z", t530: "2026-01-01T00:05:30Z", t701: "2026-01-01T00:07:01Z", pa1: "parsing-attempt-1", pa2: "parsing-attempt-2", kwLst: "Keywords of attempt 2" };
 export const T = {
-  ren, clk, fClk, chg, fChg, chgEl, see, has, noTxt, dis, en, wFor, tick, cnt, callsOf, dlg, noDlg, box, alrt, fAlrt, noAlrt, tid, fTid, txt, fTxt, allTxt, fAllTxt, lbl, fLbl, noLbl, btn, fBtn, noBtn, lnk, hasLnk, fHasLnk, stRole, role, fRole, noRole, eq, mObj, txtIs, valIs, wValIs, wDis, wEn, wNoTxt, wCnt, wGt, wCall, hasOp, wOp, hasC, cN, hasCls, noCls, hasAttr, esc, sub, selOpt, deferred, memStorage, mockMM, rejectFlow, approveStmt,
+  ren, clk, fClk, chg, fChg, chgEl, see, has, noTxt, dis, en, wFor, tick, cnt, callsOf, dlg, noDlg, box, alrt, fAlrt, noAlrt, tid, fTid, txt, fTxt, fAllTxt, lbl, fLbl, noLbl, btn, fBtn, noBtn, lnk, hasLnk, fHasLnk, stRole, role, fRole, noRole, eq, mObj, txtIs, valIs, wValIs, wDis, wEn, wNoTxt, wCnt, wGt, wCall, hasOp, wOp, hasC, cN, hasCls, noCls, hasAttr, esc, sub, selOpt, deferred, memStorage, mockMM, rejectFlow, approveStmt,
 };
 
 export function revPreset(api: ApiMock, mode: "dormant" | "unsup" | "unrated" | "bank" | "gap") {

@@ -6,6 +6,7 @@ import {
   countLabel,
   currencyCodeOrDash,
   humanizeIdentifier,
+  liabilityToneClass,
   pnlColorClass,
   readinessVariant,
   reportAccountDisplayName,
@@ -68,4 +69,20 @@ it("statusLabels (#1609 #1868 S5 #2728)", () => {
     reportAccountDisplayName("Processing"),
     reportAccountDisplayName("GXS Bank"),
   ]).toEqual(["Transfers in transit", "GXS Bank"]);
+  expect([
+    liabilityToneClass("0"),
+    liabilityToneClass("0.00"),
+    liabilityToneClass(0),
+    liabilityToneClass(null),
+    liabilityToneClass("500.00"),
+    liabilityToneClass("0.01"),
+  ]).toEqual([
+    "text-muted",
+    "text-muted",
+    "text-muted",
+    "text-muted",
+    "text-[var(--error)]",
+    "text-[var(--error)]",
+  ]);
 });
+// AC-reporting.fe-report-surfaces.1

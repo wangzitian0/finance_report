@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiSuggestionsQueue } from "@/components/audit/AuditPanels";
 import { AiSettingsPanel } from "@/components/settings/SettingsPanels";
 import { ConfidenceBadge } from "@/components/ui";
@@ -22,6 +22,10 @@ describe("EPIC-018 Confidence + AI UI", () => {
   beforeEach(() => {
     api.mockReset();
     showToastMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("AC18.5.1/2 Badge & Journal LOW", async () => {
@@ -127,5 +131,80 @@ describe("EPIC-018 Confidence + AI UI", () => {
     );
     expect((await screen.findAllByText("TRANSPORT")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/^Accepted\./)).not.toBeInTheDocument();
+  });
+
+  it("extracts human message from 409 object detail_payload over real fetch wire", async () => {
+    const s = (
+      n: string,
+      suggested_category_or_match: string,
+      ai_score: number,
+      ai_reasoning: string,
+    ) => ({
+      suggestion_id: `00000000-0000-0000-0000-0000000000${n}`,
+      transaction: "GRAB RIDE",
+      suggested_category_or_match,
+      ai_score,
+      ai_reasoning,
+    });
+    const conflictBody = {
+      error_id: "conflict",
+      detail: {
+        message: "Classification suggestion was superseded by a newer run.",
+        superseded_by_id: "00000000-0000-0000-0000-000000000052",
+        live_suggestion_id: "00000000-0000-0000-0000-000000000052",
+      },
+      request_id: "req-1",
+    };
+    let listCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/statements/classification-suggestions")) {
+        listCalls += 1;
+        const payload =
+          listCalls === 1
+            ? { items: [s("51", "SHOPPING", 72, "Initial.")], total: 1 }
+            : { items: [s("52", "TRANSPORT", 80, "Updated.")], total: 1 };
+        return {
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify(payload)),
+          json: () => Promise.resolve(payload),
+          headers: { get: (): string | null => null },
+        };
+      }
+      if (url.includes("/api/statements/classification-feedback") && init?.method === "POST") {
+        const raw = JSON.stringify(conflictBody);
+        return {
+          ok: false,
+          status: 409,
+          text: () => Promise.resolve(raw),
+          json: () => Promise.resolve(conflictBody),
+          headers: { get: (): string | null => null },
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { apiOperation: realApiOperation } =
+      await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    api.mockImplementation((...args) => realApiOperation(...args));
+
+    ren(<AiSuggestionsQueue />);
+    await screen.findAllByText("GRAB RIDE");
+    fireEvent.click(
+      within(
+        screen.getByTestId(
+          "ai-suggestion-mobile-card-00000000-0000-0000-0000-000000000051",
+        ),
+      ).getByRole("button", { name: "Accept" }),
+    );
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts[0]).toHaveTextContent(
+      "Classification suggestion was superseded by a newer run.",
+    );
+    expect(alerts[0].textContent).not.toContain("{");
+    expect(alerts[0].textContent).not.toContain('"error_id"');
+    expect((await screen.findAllByText("TRANSPORT")).length).toBeGreaterThan(0);
   });
 }); // AC-extraction.fe-remainder-extraction.1 AC-ledger.fe-accounts2.4 AC-llm.fe-ai-settings2.1 AC-llm.fe-ai-settings2.2 AC-meta.fe-app-shell2.1 AC-reconciliation.fe-remainder-reconciliation.2 AC-reconciliation.fe-remainder-reconciliation.3
