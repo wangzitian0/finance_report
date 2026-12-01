@@ -785,10 +785,10 @@ async def settle_drafts(db: AsyncSession, plan: ClassificationPlan) -> None:
 
 
 async def promote_drafts_for_auto_accept(
-    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransaction]
+    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransaction], *, check_setting: bool = True
 ) -> None:
     """Promote eligible DRAFT classifications when auto-accept is enabled at posting time (#3029)."""
-    if not transactions or not await auto_accept_enabled(db, user_id):
+    if not transactions or (check_setting and not await auto_accept_enabled(db, user_id)):
         return
     for policy, rows in await policy_buckets(db, user_id, transactions):
         if policy is not None:
