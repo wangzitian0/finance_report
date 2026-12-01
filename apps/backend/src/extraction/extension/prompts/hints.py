@@ -47,10 +47,11 @@ def run_prompt_digest(
     *,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
 ) -> str:
-    """Return the SHA-256 of the canonical JSON of the template version, the model and the hints.
+    """Return the SHA-256 of canonical JSON for template_version, model, hints, and optional few_shot_examples.
 
-    The inputs are the stored columns of a run, so a reader recomputes the digest from the run row. The final
-    prompt also depends on the other inputs of the run, such as the institution, which the digest does not name.
+    The inputs match the persisted run inputs and few-shot examples when present on classify runs, so a reader
+    can recompute the digest. The final prompt also depends on the other run inputs, such as the institution,
+    which the digest does not name.
     """
     payload: dict[str, object] = {
         "template_version": template_version,
