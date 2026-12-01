@@ -182,7 +182,7 @@ async def reject_statement_workflow(
         await db.execute(
             select(StatementSummary.status)
             .where(StatementSummary.id == statement_id, StatementSummary.user_id == user_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     ).scalar_one_or_none()
     statement = await reject_statement(db, statement_id, user_id, reason=reason)

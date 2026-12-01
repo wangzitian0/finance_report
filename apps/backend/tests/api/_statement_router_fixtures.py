@@ -1,46 +1,32 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
-from io import BytesIO
-from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentSource,
     DocumentType,
-    ExtractedTransactionFact,
     ExtractedTransactionRow,
     ExtractionMethod,
     RuleType,
-    SourceProvenance,
     StatementEvidenceType,
-    StatementExtractionResult,
-    StatementSourceType,
     TransactionDirection,
     UploadedDocument,
-    extraction_trace_policy_registry,
-    persist_statement_extraction_result,
 )
 from src.extraction.extension.classification import ClassificationService
 from src.extraction.extension.deduplication import dual_write_layer2
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.result_contract import build_statement_extraction_result
-from src.extraction.extension.transaction_classification import POLICY_RULE_NAME
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.extraction.orm.layer3 import ClassificationRule
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, JournalEntry
-from src.platform import DomainError
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.runtime import StorageError
 
@@ -56,10 +42,6 @@ def _compose_mock_ingestion(mock_execute):
         return FakeUseCase()
 
     return compose
-
-
-def make_upload_file(name: str, content: bytes) -> UploadFile:
-    return UploadFile(filename=name, file=BytesIO(content))
 
 
 def build_statement(user_id, file_hash: str, confidence_score: int) -> StatementSummary:
@@ -103,21 +85,6 @@ async def add_statement(
     return statement
 
 
-async def expect_status(
-    awaitable,
-    status_code: int,
-    *,
-    match: str | None = None,
-    exc_types: type[Exception] | tuple[type[Exception], ...] = DomainError,
-):
-    with pytest.raises(exc_types) as exc:
-        await awaitable
-    assert exc.value.status_code == status_code
-    if match is not None:
-        assert match.lower() in str(exc.value.detail).lower()
-    return exc.value
-
-
 def failing_storage(
     monkeypatch: pytest.MonkeyPatch, method: str = "upload_bytes", detail: str = "S3 Down"
 ) -> MagicMock:
@@ -151,88 +118,6 @@ async def seed_uploaded_document(
     db.add(statement)
     await db.flush()
     return document
-
-
-async def seed_historical_source_evidence(db, statement: StatementSummary) -> None:
-    import fitz
-
-    from tests.extraction.test_source_ingestion_integrity import _parse, _payload, _store_result
-
-    document = await seed_uploaded_document(db, statement)
-    doc = fitz.open()
-    page = doc.new_page()
-    for idx, line in enumerate(
-        (statement.file_hash, "Opening Balance 100.00", "Synthetic deposit 10.00", "Closing Balance 110.00")
-    ):
-        page.insert_text((72, 72 + 16 * idx), line)
-    pdf_bytes = doc.tobytes()
-    doc.close()
-    source = DocumentSource.resolve(path=Path("synthetic-history.pdf"), content=pdf_bytes)
-    document.file_hash = statement.file_hash = source.content_hash
-    result = await _parse(
-        _payload(institution=statement.institution, account_last4=statement.account_last4, currency=statement.currency),
-        user_id=statement.user_id,
-        source=source,
-    )
-    await _store_result(db, statement, result)
-
-
-async def seed_reviewed_envelope(
-    db,
-    user_id,
-    statement: StatementSummary,
-    *,
-    digest: str = "a" * 64,
-    description: str = "Salary",
-    direction: str = "IN",
-) -> tuple[StatementExtractionResult, AtomicTransaction]:
-    source_result = StatementExtractionResult.create(
-        producer_version="csv-parser@1",
-        source_content_digest=digest,
-        source_type=StatementSourceType.BANK,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        institution="DBS",
-        account_last4="1234",
-        period_start=None,
-        period_end=None,
-        balances=(),
-        transactions=(
-            ExtractedTransactionFact(
-                fact_id="row-1",
-                transaction_date=date(2025, 1, 2),
-                description=description,
-                amount=Decimal("10.00"),
-                direction=direction,
-                currency="SGD",
-                balance_after=None,
-                confidence=Decimal("0.95"),
-            ),
-        ),
-        positions=(),
-        confidence=Decimal("0.90"),
-        balance_validated=None,
-        warnings=(),
-        review_reasons=("source facts require confirmation",),
-        provenance=SourceProvenance(
-            intake_mode="csv", method=ExtractionMethod.DETERMINISTIC, provider="csv-parser", model="csv-parser@1"
-        ),
-        statement_currency=None,
-    )
-    trace_records = build_extraction_trace_records(
-        source_result,
-        user_id=user_id,
-        execution_id=f"test:{statement.id}:result:{source_result.result_id}",
-        occurred_at=datetime.now(UTC),
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(trace_records)
-    await persist_statement_extraction_result(
-        db, statement=statement, result=source_result, source_trace_record_id=trace_records[0].record_id
-    )
-    txn = await add_txn(
-        db, statement, txn_date=date(2025, 1, 2), description=description, amount=Decimal("10.00"), direction=direction
-    )
-    txn.dedup_hash = "row-1"
-    return source_result, txn
 
 
 async def persist_mock_result(
@@ -329,56 +214,6 @@ async def create_statement_account(db, user_id, name: str = "DBS Statement Accou
     db.add(account)
     await db.flush()
     return account
-
-
-async def create_category_account(db, user_id, name: str, account_type: AccountType) -> Account:
-    account = Account(user_id=user_id, name=name, type=account_type, currency="SGD")
-    db.add(account)
-    await db.flush()
-    return account
-
-
-async def seed_classification(
-    db,
-    user_id,
-    txn,
-    *,
-    category: str,
-    account: Account | None,
-    score: int,
-    status: ClassificationStatus = ClassificationStatus.DRAFT,
-) -> None:
-    rule = (
-        await db.execute(
-            select(ClassificationRule)
-            .where(ClassificationRule.user_id == user_id)
-            .where(ClassificationRule.rule_name == POLICY_RULE_NAME)
-        )
-    ).scalar_one_or_none()
-    if rule is None:
-        rule = ClassificationRule(
-            user_id=user_id,
-            created_by=user_id,
-            rule_name=POLICY_RULE_NAME,
-            version_number=2,
-            effective_date=date(2020, 1, 1),
-            is_active=False,
-            rule_type=RuleType.ML_MODEL,
-            rule_config={"policy_version": 2},
-        )
-        db.add(rule)
-        await db.flush()
-    db.add(
-        TransactionClassification(
-            atomic_txn_id=txn.id,
-            rule_version_id=rule.id,
-            account_id=account.id if account else None,
-            tags={"category": category, "reason": "test"},
-            confidence_score=score,
-            status=status,
-        )
-    )
-    await db.flush()
 
 
 async def create_statement_with_bank(

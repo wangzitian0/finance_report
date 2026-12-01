@@ -146,11 +146,11 @@ def get_logger(name: str | None = None) -> _StructuredLogger:
 
 
 from src.observability.telemetry_metrics import (
+    CORE_LOOP_DEGRADED_STAGES,
     INVARIANT_VIOLATION_KINDS,
     configure_database_pool_metrics,
     configure_otel_metrics,
     is_metrics_export_active,
-    record_ai_provider_call,
     record_confidence_tier,
     record_core_loop_degraded,
     record_financial_invariant_violation,
@@ -171,6 +171,7 @@ from src.observability.worker_telemetry import flow_run_telemetry
 settings = src.config.settings
 
 __all__ = [
+    "CORE_LOOP_DEGRADED_STAGES",
     "INVARIANT_VIOLATION_KINDS",
     "ErrorIds",
     "configure_database_pool_metrics",
@@ -187,7 +188,6 @@ __all__ = [
     "log_observability_startup",
     "log_security_warning",
     "mark_fastapi_instrumentation_active",
-    "record_ai_provider_call",
     "record_confidence_tier",
     "record_core_loop_degraded",
     "record_financial_invariant_violation",

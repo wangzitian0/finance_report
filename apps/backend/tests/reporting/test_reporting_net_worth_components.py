@@ -384,12 +384,12 @@ async def test_income_statement_includes_applied_classification_breakdown(db: As
 
     from sqlalchemy.exc import OperationalError
 
-    from src.reporting import ReportError
+    from src.platform import ServiceUnavailableError
     from src.reporting.extension.income_statement import _load_classification_breakdown
 
     broken_db = AsyncMock()
     broken_db.execute.side_effect = OperationalError("stmt", {}, Exception("db down"))
-    with pytest.raises(ReportError, match="Failed to load classification breakdown"):
+    with pytest.raises(ServiceUnavailableError, match="Report database query failed"):
         await _load_classification_breakdown(
             broken_db,
             user_id=test_user.id,

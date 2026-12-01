@@ -337,8 +337,7 @@ async def test_corrected_suggestion_posts_as_manual_decision(client: AsyncClient
         "edit_accept",
         {"value": "groceries"},
     )
-    test_user.ai_settings = {}
-    await _install_and_classify(db, monkeypatch, statement, {"Lunch": ("DINING", 66)})
+    await db.commit()
 
     assert (await client.post(f"/statements/{statement.id}/approvals")).status_code == 200
     entry = (await db.execute(select(JournalEntry).where(JournalEntry.source_id == lunch.id))).scalar_one()

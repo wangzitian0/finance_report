@@ -94,7 +94,7 @@ async def _get_locked_pending_match(db: AsyncSession, match_id: UUID | str, user
             select(ReconciliationMatch)
             .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
             .where(ReconciliationMatch.id == match_id, AtomicTransaction.user_id == user_id)
-            .with_for_update()
+            .with_for_update(of=ReconciliationMatch)
         )
     ).scalar_one_or_none()
     if not match:

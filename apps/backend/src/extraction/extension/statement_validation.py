@@ -436,7 +436,7 @@ async def _get_statement_for_update(db: AsyncSession, statement_id: UUID, user_i
         await db.execute(
             select(StatementSummary)
             .where(StatementSummary.id == statement_id, StatementSummary.user_id == user_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()

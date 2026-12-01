@@ -15,6 +15,7 @@ from src.extraction.extension.transaction_classification import (
 )
 from src.extraction.orm.correction import CorrectionLog
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.platform import ConflictError
 from tests.factories import AtomicTransactionFactory
 from tests.statement_ingestion import classify_transactions
 
@@ -109,7 +110,7 @@ def _propose(category: str | None, confidence: int = 75):
 @pytest.mark.parametrize(
     ("action", "value", "expected_effect", "expected_state"),
     [
-        ("edit_accept", {"value": "groceries"}, "corrected", (ClassificationStatus.DRAFT, "GROCERIES")),
+        ("edit_accept", {"value": "groceries"}, "corrected", (ClassificationStatus.APPLIED, "GROCERIES")),
         ("reject", None, "rejected", (ClassificationStatus.SUPERSEDED, "DINING")),
     ],
 )
@@ -143,7 +144,8 @@ async def test_AC_extraction_classification_hardening_7_reject_retires_all_and_c
     before = (await classification_suggestions(db, [txn2.id]))[txn2.id]
     await apply_suggestion_feedback(db, test_user.id, draft2.id, "edit_accept", {"value": "groceries"})
     after = (await classification_suggestions(db, [txn2.id]))[txn2.id]
-    await apply_suggestion_feedback(db, test_user.id, draft2.id, "edit_accept", {"value": "transport"})
+    with pytest.raises(ConflictError):
+        await apply_suggestion_feedback(db, test_user.id, draft2.id, "edit_accept", {"value": "transport"})
     await db.refresh(draft2)
     log = (
         (
@@ -157,6 +159,7 @@ async def test_AC_extraction_classification_hardening_7_reject_retires_all_and_c
     assert (
         (before.category, before.corrected),
         (after.category, after.corrected),
+        draft2.status,
         draft2.tags["category"],
         draft2.tags["original_category"],
         [(e.original_category, e.corrected_category) for e in log],
@@ -164,9 +167,10 @@ async def test_AC_extraction_classification_hardening_7_reject_retires_all_and_c
     ) == (
         ("DINING", False),
         ("GROCERIES", True),
-        "TRANSPORT",
+        ClassificationStatus.APPLIED,
+        "GROCERIES",
         "DINING",
-        [("DINING", "GROCERIES"), ("GROCERIES", "TRANSPORT")],
+        [("DINING", "GROCERIES")],
         True,
     )
 
@@ -190,7 +194,7 @@ async def test_AC_extraction_classification_hardening_3_sweep_repairs_and_respec
     await _row(db, test_user, txn2, version=2, status=ClassificationStatus.DRAFT, category="SHOPPING")
     await apply_suggestion_feedback(db, test_user.id, older2.id, "edit_accept", {"value": "groceries"})
     await classify_transactions(db, test_user.id, [txn2], policy=V2, proposer=_propose("SHOPPING", 75))
-    assert (await _states(db, txn2))[tc.POLICY_RULE_NAME, 1] == (ClassificationStatus.DRAFT, "GROCERIES")
+    assert (await _states(db, txn2))[tc.POLICY_RULE_NAME, 1] == (ClassificationStatus.APPLIED, "GROCERIES")
 
     txn3 = await _txn(db, test_user, "NONLIVE")
     await _row(db, test_user, txn3, version=1, status=ClassificationStatus.APPLIED, category="DINING", score=92)

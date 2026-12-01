@@ -82,7 +82,7 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
     [
         ("accept", None, "accepted", ClassificationStatus.APPLIED),
         ("reject", None, "rejected", ClassificationStatus.SUPERSEDED),
-        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.DRAFT),
+        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.APPLIED),
     ],
 )
 async def test_feedback_effects_and_status_transitions(
@@ -175,7 +175,7 @@ async def test_edit_accept_replaces_category_and_account(
         draft.tags["category"],
         draft.tags["original_category"],
         draft.tags["corrected_by_user"],
-    ) == (201, ClassificationStatus.DRAFT, category, initial_category, True)
+    ) == (201, ClassificationStatus.APPLIED, category, initial_category, True)
     if account_name is None:
         assert draft.account_id is None
     else:
@@ -325,3 +325,33 @@ async def test_AC_extraction_classification_hardening_3056_accept_persists_accep
     await db.refresh(draft)
     assert draft.status is ClassificationStatus.APPLIED
     assert draft.tags["accepted_by_user"] is True
+
+
+async def test_edit_accept_overwrites_or_clears_stale_balance_sheet_intent(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    bs_to_bs = await _draft(
+        db,
+        test_user.id,
+        direction=TransactionDirection.OUT,
+        tags={"category": "LOAN_PRINCIPAL", "intent": "loan_principal", "reason": "test"},
+    )
+    resp1 = await _post(client, bs_to_bs.id, "edit_accept", {"value": "investment_trade"})
+    await db.refresh(bs_to_bs)
+    assert resp1.status_code == 201
+    assert bs_to_bs.status is ClassificationStatus.APPLIED
+    assert bs_to_bs.tags["category"] == "INVESTMENT_TRADE"
+    assert bs_to_bs.tags["intent"] == "investment_purchase"
+
+    bs_to_cat = await _draft(
+        db,
+        test_user.id,
+        direction=TransactionDirection.OUT,
+        tags={"category": "LOAN_PRINCIPAL", "intent": "loan_principal", "reason": "test"},
+    )
+    resp2 = await _post(client, bs_to_cat.id, "edit_accept", {"value": "groceries"})
+    await db.refresh(bs_to_cat)
+    assert resp2.status_code == 201
+    assert bs_to_cat.status is ClassificationStatus.APPLIED
+    assert bs_to_cat.tags["category"] == "GROCERIES"
+    assert "intent" not in bs_to_cat.tags
