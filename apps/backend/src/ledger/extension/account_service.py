@@ -251,7 +251,11 @@ async def get_or_create_default_account(
             resolved_code = prefix_and_code[1]
 
     cache = db.info.setdefault("_default_account_cache", {})
-    cache_key = (user_id, resolved_name, account_type, resolved_currency)
+    cache_key = (
+        (user_id, resolved_name, account_type, resolved_currency)
+        if resolved_code is None
+        else (user_id, resolved_name, account_type, resolved_currency, resolved_code)
+    )
     if cache_key in cache:
         return cache[cache_key]
 

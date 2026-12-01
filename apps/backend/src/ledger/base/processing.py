@@ -18,8 +18,8 @@ PROCESSING_ACCOUNT_TYPE = AccountType.ASSET
 PROCESSING_ACCOUNT_DESCRIPTION = "System-managed virtual account for tracking in-transit transfers"
 
 AUTO_PAIR_THRESHOLD = 85
-AMOUNT_WEIGHT = Decimal("0.50")
-DESCRIPTION_WEIGHT = Decimal("0.30")
+AMOUNT_WEIGHT = Decimal("0.30")
+DESCRIPTION_WEIGHT = Decimal("0.50")
 DATE_WEIGHT = Decimal("0.20")
 MAX_DATE_DIFF_DAYS = 7
 

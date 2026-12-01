@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from src.composition import _get_or_create_default_counter_account
 from src.extraction.extension import review_queue
 from src.extraction.extension.review_queue import get_or_create_account
-from src.ledger import Account, AccountType
+from src.ledger import Account, AccountType, account_service
 
 pytestmark = pytest.mark.asyncio
 NAME = "General Expense (SGD)"
@@ -53,3 +53,19 @@ async def test_AC_extraction_default_account_1_oldest_wins_and_reports_duplicate
         db, name=NAME, account_type=AccountType.EXPENSE, currency="SGD", user_id=test_user.id
     )
     assert found.id == older.id and set(error.call_args.kwargs["account_ids"]) == {str(older.id), str(newer.id)}
+
+    acc_5310 = Account(
+        user_id=test_user.id, name="Custom FX", type=AccountType.EXPENSE, currency="SGD", code="5310", is_active=True
+    )
+    acc_5311 = Account(
+        user_id=test_user.id, name="Other FX", type=AccountType.EXPENSE, currency="SGD", code="5311", is_active=True
+    )
+    db.add_all([acc_5310, acc_5311])
+    await db.flush()
+    first_coded = await account_service.get_or_create_default_account(
+        db, user_id=test_user.id, account_type=AccountType.EXPENSE, currency="SGD", name="Custom FX", code="5310"
+    )
+    second_coded = await account_service.get_or_create_default_account(
+        db, user_id=test_user.id, account_type=AccountType.EXPENSE, currency="SGD", name="Custom FX", code="5311"
+    )
+    assert (first_coded.id, second_coded.id) == (acc_5310.id, acc_5311.id)

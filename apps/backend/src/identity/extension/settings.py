@@ -71,7 +71,7 @@ async def set_base_currency(db: AsyncSession, code: str, *, user_id: UUID) -> st
     normalized = Currency(code).code
     user = await db.get(User, user_id)
     if user is None:
-        raise LookupError(f"user {user_id} does not exist")
+        raise ResourceNotFoundError("User not found")
     user.base_currency = normalized
     await db.flush()
     return normalized
@@ -82,7 +82,7 @@ async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, 
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
         raise ResourceNotFoundError("User not found")
-    return dict(user.ai_settings) if isinstance(user.ai_settings, dict) else {}
+    return dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
 
 
 async def update_user_ai_settings(
@@ -95,10 +95,11 @@ async def update_user_ai_settings(
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
         raise ResourceNotFoundError("User not found")
-    user.ai_settings = {**(user.ai_settings or {}), **updates}
+    existing = dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
+    user.ai_settings = {**existing, **updates}
     await db.flush()
     await db.refresh(user)
-    return dict(user.ai_settings) if isinstance(user.ai_settings, dict) else {}
+    return dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
 
 
 async def get_user_context(db: AsyncSession, *, user_id: UUID) -> UserContext:

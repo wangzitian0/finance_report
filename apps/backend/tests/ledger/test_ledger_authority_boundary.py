@@ -354,6 +354,11 @@ def test_balanced_posting_command_and_account_subtype_unit() -> None:
     assert derive_account_subtype(account_type=AccountType.EXPENSE, code="5310") == AccountSubtype.FX_LOSS
     assert derive_account_subtype(account_type=AccountType.LIABILITY, code="2210") == AccountSubtype.LOAN_PAYABLE
 
+    from src.ledger.base.vocabulary import Direction as BaseDirection
+    from src.ledger.orm.journal import Direction as OrmDirection
+
+    assert OrmDirection is BaseDirection
+
 
 async def test_submit_balanced_posting_command_idempotent(db, test_user) -> None:
     uid = test_user.id

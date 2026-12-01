@@ -16,7 +16,9 @@ from src.identity import (
     get_effective_base_currency,
     get_operator_base_currency,
     get_user_context,
+    set_base_currency,
 )
+from src.platform import BASE_CURRENCY_KEY, AppConfig, ResourceNotFoundError
 from src.ledger import (
     Account,
     AccountType,
@@ -26,7 +28,6 @@ from src.ledger import (
     JournalLine,
     calculate_unrealized_fx_gains,
 )
-from src.platform import BASE_CURRENCY_KEY, AppConfig
 from src.pricing import FxRate
 from src.reporting import generate_balance_sheet, generate_income_statement
 
@@ -53,6 +54,8 @@ async def test_AC12_39_2_effective_accessor_falls_back_to_env_default(db: AsyncS
     assert (ctx.user_id, ctx.base_currency) == (test_user.id, own_value)
     with pytest.raises(TypeError):
         await get_effective_base_currency(db)  # type: ignore[call-arg]
+    with pytest.raises(ResourceNotFoundError):
+        await set_base_currency(db, "USD", user_id=uuid4())
 
 
 async def test_AC12_39_1_get_returns_env_default_when_unset(client: AsyncClient) -> None:
