@@ -1,12 +1,17 @@
 # ruff: noqa: E402
+from __future__ import annotations
+
 import asyncio
 import os
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+
+if TYPE_CHECKING:
+    from playwright.async_api import Browser, BrowserContext, Page
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -156,6 +161,8 @@ async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
 
 @pytest.fixture(scope="session")
 async def browser() -> AsyncGenerator[Browser, None]:
+    from playwright.async_api import async_playwright
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(
             headless=TestConfig.HEADLESS, slow_mo=TestConfig.SLOW_MO
@@ -276,10 +283,15 @@ async def authenticated_page(
 async def authenticated_page_unique(
     context: BrowserContext, request: pytest.FixtureRequest
 ) -> AsyncGenerator[Page, None]:
+    is_product_defaults = (
+        request.node.get_closest_marker("product_defaults") is not None
+    )
+    is_llm = request.node.get_closest_marker("llm") is not None
     state = await register_e2e_user(
         TestConfig.APP_URL,
         "e2e-unique",
-        disable_auto_accept=request.node.get_closest_marker("product_defaults") is None,
+        disable_auto_accept=not is_product_defaults,
+        disable_ai_classification=(not is_product_defaults) and (not is_llm),
     )
     page = await open_authenticated_page(
         context,

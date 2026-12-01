@@ -160,30 +160,21 @@ async def test_check_s3(mock_settings, error_msg: str | None) -> None:
         assert st.status == "error" and error_msg in str(st.message)
     else:
         assert (st.status, st.service) == ("ok", "minio")
-        assert client.head_bucket.call_count == 2
+        assert client.head_bucket.call_count == 1
         client.put_object.assert_not_called()
 
 
-async def test_check_s3_staging_write_delete_and_prod_readonly(mock_settings) -> None:
-    stored: dict[str, bytes] = {}
-    staging_client = MagicMock()
-    staging_client.put_object.side_effect = lambda **kw: stored.__setitem__(kw["Key"], kw["Body"]) or {"ETag": '"e"'}
-    staging_client.get_object.side_effect = lambda **kw: {"Body": MagicMock(read=lambda: stored[kw["Key"]])}
-    mock_settings.environment = "staging"
-    with patch("infra2_sdk.storage.create_s3_client", return_value=staging_client):
-        st_staging = await Bootloader._check_s3()
-    assert (st_staging.status, st_staging.service) == ("ok", "minio")
-    staging_client.put_object.assert_called_once()
-    staging_client.get_object.assert_called_once()
-    staging_client.delete_object.assert_called_once()
-
-    for readonly_env in ("production", "prod", "preview", "prod-eu"):
+async def test_check_s3_readonly_across_all_tiers(mock_settings) -> None:
+    for env_name in ("staging", "production", "prod", "preview", "prod-eu"):
         ro_client = MagicMock()
-        mock_settings.environment = readonly_env
+        mock_settings.environment = env_name
         with patch("infra2_sdk.storage.create_s3_client", return_value=ro_client):
             st_ro = await Bootloader._check_s3()
-        assert (st_ro.status, st_ro.service) == ("ok", "minio"), readonly_env
+        assert (st_ro.status, st_ro.service) == ("ok", "minio"), env_name
+        assert ro_client.head_bucket.call_count == 1
         ro_client.put_object.assert_not_called()
+        ro_client.get_object.assert_not_called()
+        ro_client.delete_object.assert_not_called()
 
     with patch(
         "httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=200, json=lambda: {"ready": True}))
@@ -529,8 +520,23 @@ async def test_manifest_driven_full_validate(
         assert await Bootloader.validate(BootMode.FULL, tier=getattr(EnvironmentTier, tier_name)) is expected
     if tier_name == "GITHUB_CI":
         boot_mocks.ai.assert_not_called()
-    elif tier_name == "STAGING" and expected:
-        boot_mocks.ai.assert_called_once()
-        assert extra["market_data"].call_count == 1
-    elif tier_name == "PRODUCTION" and expected:
-        assert all(m.call_count == 1 for m in extra.values())
+        assert all(m.call_count == 0 for m in extra.values())
+    elif tier_name in {"STAGING", "PRODUCTION"} and expected:
+        boot_mocks.ai.assert_not_called()
+        assert (
+            extra["cache"].call_count,
+            extra["workflow_engine"].call_count,
+            extra["telemetry"].call_count,
+            extra["analytics"].call_count,
+            extra["market_data"].call_count,
+        ) == (1, 1, 1, 0, 0)
+    assert set(Bootloader._health_checks(EnvironmentTier.STAGING)) == {
+        "database",
+        "object_storage",
+        "cache",
+        "workflow_engine",
+        "telemetry",
+        "llm",
+        "analytics",
+        "market_data",
+    }

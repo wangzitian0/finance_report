@@ -19,13 +19,15 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from common.testing import money_amount
-from playwright.async_api import BrowserContext, Page, expect
 from tests.benchmarks.run_financial_scenario_benchmark import ScenarioBenchmarkRunner
+
+if TYPE_CHECKING:
+    from playwright.async_api import BrowserContext, Page
 from tests.fixtures.provider_review import (
     FixtureDisposition,
     FixtureEnvelope,
@@ -86,10 +88,13 @@ def verify_session_target(
     )
     last_exc: Exception | None = None
     live_sha: str | None = None
+    cf_ray: str | None = None
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=15.0, context=ctx) as resp:
                 live_sha = json.loads(resp.read().decode("utf-8")).get("git_sha")
+                headers = getattr(resp, "headers", None)
+                cf_ray = headers.get("cf-ray") if headers is not None else None
             last_exc = None
             break
         except Exception as exc:
@@ -108,11 +113,12 @@ def verify_session_target(
         )
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     report_path_quality(
-        health_url,
+        api_url("/livez", app_url),
         ctx,
         lambda line: (
             reporter.write_line(line) if reporter else print(line, file=sys.stderr)
         ),
+        fetch=(lambda: cf_ray) if cf_ray is not None else None,
     )
 
 
@@ -189,12 +195,21 @@ def scrub_report_longrepr(report: object) -> None:
 
 
 async def register_e2e_user(
-    base_url: str, prefix: str, *, disable_auto_accept: bool = False
+    base_url: str,
+    prefix: str,
+    *,
+    disable_auto_accept: bool = False,
+    disable_ai_classification: bool | None = None,
 ) -> AuthState:
     state = AuthState()
     state.email, state.password = (
         f"{prefix}-{uuid.uuid4().hex[:8]}@test.example.com",
         "E2ETestPassword123!",
+    )
+    skip_ai = (
+        disable_auto_accept
+        if disable_ai_classification is None
+        else disable_ai_classification
     )
     try:
         async with httpx.AsyncClient(verify=False, timeout=30.0) as client:
@@ -210,10 +225,15 @@ async def register_e2e_user(
             assert state.user_id and state.access_token, (
                 f"Registration response invalid: {data}"
             )
+            settings_patch: dict[str, bool] = {}
             if disable_auto_accept:
+                settings_patch["auto_accept_ai_suggestions"] = False
+            if skip_ai:
+                settings_patch["enable_ai_classification"] = False
+            if settings_patch:
                 settings = await client.patch(
                     api_url("/users/me/settings", base_url),
-                    json={"auto_accept_ai_suggestions": False},
+                    json=settings_patch,
                     headers={"Authorization": f"Bearer {state.access_token}"},
                 )
                 assert settings.status_code == 200, (
@@ -537,6 +557,8 @@ async def upload_statement_via_ui(
     csv_mode: bool = False,
     base_url: str = APP_URL,
 ) -> str:
+    from playwright.async_api import expect
+
     await page.goto(get_url("/upload", base_url), wait_until="domcontentloaded")
     container = (
         page.locator("details").filter(has_text="CSV import") if csv_mode else page

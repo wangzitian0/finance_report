@@ -243,16 +243,48 @@ async def test_http_checks(make_check, name: str, outcomes: list[tuple[object, D
 
 
 async def test_database_and_object_storage_checks() -> None:
+    from src.database import engine as shared_engine
+
+    injected = MagicMock(dispose=AsyncMock())
+    injected.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
+    with patch("src.runtime.extension.adapters.create_async_engine") as create_fn:
+        ok_injected = await DatabaseCheck(
+            "postgresql+asyncpg://postgres:secret123@127.0.0.1:5432/finance", engine=injected
+        ).probe()
+    assert (ok_injected.name, ok_injected.status, ok_injected.detail) == (
+        "database",
+        DependencyStatus.PRESENT,
+        "Connection successful",
+    )
+    create_fn.assert_not_called()
+    injected.dispose.assert_not_awaited()
+
+    shared_mock = MagicMock(url=shared_engine.url, dispose=AsyncMock())
+    shared_mock.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
+    with (
+        patch("src.database.engine", shared_mock),
+        patch("src.runtime.extension.adapters.create_async_engine") as create_fn,
+    ):
+        ok_shared = await DatabaseCheck(shared_engine.url.render_as_string(hide_password=False)).probe()
+    assert (ok_shared.name, ok_shared.status, ok_shared.detail) == (
+        "database",
+        DependencyStatus.PRESENT,
+        "Connection successful",
+    )
+    create_fn.assert_not_called()
+    shared_mock.dispose.assert_not_awaited()
+
     eng = MagicMock(dispose=AsyncMock())
     eng.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
     with patch("src.runtime.extension.adapters.create_async_engine", return_value=eng):
         assert (
-            (ok := await DatabaseCheck("postgresql+asyncpg://postgres:secret123@127.0.0.1:5432/finance").probe()).name,
+            (ok := await DatabaseCheck("postgresql+asyncpg://postgres:secret123@127.0.0.1:5999/other").probe()).name,
             ok.status,
             ok.detail,
         ) == ("database", DependencyStatus.PRESENT, "Connection successful")
+    eng.dispose.assert_awaited_once()
 
-    dsn = "postgresql+asyncpg://postgres:super_secret_password@127.0.0.1:5432/finance"
+    dsn = "postgresql+asyncpg://postgres:super_secret_password@127.0.0.1:5999/other"
     with patch("src.runtime.extension.adapters.create_async_engine", side_effect=Exception(f"failed {dsn}")):
         assert (
             ((err := await DatabaseCheck(dsn).probe()).name, err.status) == ("database", DependencyStatus.ABSENT)

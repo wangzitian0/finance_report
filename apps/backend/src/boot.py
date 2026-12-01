@@ -113,6 +113,16 @@ class Bootloader:
         return probed, sorted(required - probed.keys())
 
     @staticmethod
+    def _health_checks(tier: EnvironmentTier) -> dict[str, str]:
+        """Return all probe methods for ``/health``: required checks plus advisory 3rd-party probes on VPS tiers."""
+        probed, _ = Bootloader._required_checks(tier)
+        checks = dict(probed)
+        if tier in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
+            for name in ("llm", "analytics", "market_data"):
+                checks.setdefault(name, _PROBE_METHODS[name])
+        return checks
+
+    @staticmethod
     async def validate(mode: BootMode = BootMode.CRITICAL, tier: EnvironmentTier | None = None) -> bool:
         if tier is None:
             tier = resolve_tier_or_production(
@@ -294,10 +304,6 @@ class Bootloader:
 
     @staticmethod
     async def _check_s3() -> ServiceStatus:
-        tier = resolve_tier_or_production(
-            settings.environment,
-            github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true",
-        )
         return await _probe_status(
             "minio",
             ObjectStorageCheck(
@@ -306,11 +312,6 @@ class Bootloader:
                 secret_key=settings.s3_secret_key,
                 region=settings.s3_region,
                 bucket=settings.s3_bucket,
-                public_endpoint=settings.s3_public_endpoint,
-                public_access_key=settings.s3_public_access_key,
-                public_secret_key=settings.s3_public_secret_key,
-                public_bucket=settings.s3_public_bucket,
-                verify_write=(tier is EnvironmentTier.STAGING),
             ),
         )
 

@@ -10,6 +10,7 @@ __all__ = ["DEPENDENCY_MANIFEST"]
 _ALL = frozenset(EnvironmentTier)
 _VPS = frozenset({EnvironmentTier.PREVIEW, EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
 _SP = frozenset({EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
+_ADVISORY_3P = frozenset({EnvironmentTier.LOCAL_DEV})
 
 
 def _dep(
@@ -58,9 +59,9 @@ DEPENDENCY_MANIFEST = DependencyManifest(
         _dep(
             "llm",
             DependencyKind.MODEL_DOMINANT,
-            _SP,
+            _ADVISORY_3P,
             env_vars=("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL"),
-            summary="AI provider for statement extraction and advisor (LLM_*); required on staging and production.",
+            summary="AI provider for statement extraction and advisor (LLM_*); advisory on staging and production.",
         ),
         _dep(
             "cache",
@@ -86,16 +87,16 @@ DEPENDENCY_MANIFEST = DependencyManifest(
         _dep(
             "analytics",
             DependencyKind.CODE_DOMINANT,
-            _SP,
+            _ADVISORY_3P,
             env_vars=("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID"),
-            summary="OpenPanel product analytics (OPENPANEL_API_URL).",
+            summary="OpenPanel product analytics (OPENPANEL_API_URL); advisory on staging and production.",
         ),
         _dep(
             "market_data",
             DependencyKind.CODE_DOMINANT,
-            _SP,
+            _ADVISORY_3P,
             env_vars=("MARKET_DATA_YAHOO_TIMEOUT_SECONDS",),
-            summary="Yahoo Finance market-data fetch for report-side FX.",
+            summary="Yahoo Finance market-data fetch for report-side FX; advisory on staging and production.",
         ),
     )
 )

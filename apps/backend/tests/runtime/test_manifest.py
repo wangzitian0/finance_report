@@ -36,14 +36,12 @@ def test_manifest_declares_the_known_external_dependencies() -> None:
         )
     assert {d.name for d in DEPENDENCY_MANIFEST if d.kind is DependencyKind.MODEL_DOMINANT} == {"llm"}
     assert all({"database", "object_storage"} <= DEPENDENCY_MANIFEST.required_for(t) for t in EnvironmentTier)
-    assert "llm" in DEPENDENCY_MANIFEST.required_for(
-        EnvironmentTier.STAGING
-    ) and "llm" not in DEPENDENCY_MANIFEST.required_for(EnvironmentTier.PREVIEW)
+    for tier in (EnvironmentTier.PREVIEW, EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION):
+        assert {"llm", "analytics", "market_data"}.isdisjoint(DEPENDENCY_MANIFEST.required_for(tier)), tier
     assert "cache" in DEPENDENCY_MANIFEST.required_for(
         EnvironmentTier.PRODUCTION
     ) and "cache" not in DEPENDENCY_MANIFEST.required_for(EnvironmentTier.PREVIEW)
-    assert {"market_data"} <= DEPENDENCY_MANIFEST.required_for(EnvironmentTier.STAGING)
-    assert "market_data" in DEPENDENCY_MANIFEST.required_for(
-        EnvironmentTier.PRODUCTION
-    ) and "market_data" not in DEPENDENCY_MANIFEST.required_for(EnvironmentTier.GITHUB_CI)
+    assert "workflow_engine" in DEPENDENCY_MANIFEST.required_for(
+        EnvironmentTier.STAGING
+    ) and "telemetry" in DEPENDENCY_MANIFEST.required_for(EnvironmentTier.PREVIEW)
     assert {s.value for s in DependencyStatus} == {"present", "absent"}

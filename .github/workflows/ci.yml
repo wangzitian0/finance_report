@@ -485,10 +485,8 @@ jobs:
             nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-
             nextjs-${{ runner.os }}-
 
-      - name: Run Frontend Type Check
-        run: npm run typecheck
-        working-directory: apps/frontend
-
+      # TypeScript typecheck already runs in `lint` (preflight frontend-static)
+      # and inside `next build` (`npm run build`).
       - name: Build Frontend
         run: npm run build
         working-directory: apps/frontend

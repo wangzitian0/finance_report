@@ -315,7 +315,7 @@ def _health_extra() -> dict[str, Any]:
 def _build_health_checks() -> list[_BootCheck]:
     in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     tier = resolve_tier_or_production(settings.environment, github_actions=in_gha)
-    probed, _ = Bootloader._required_checks(tier)
+    probed = Bootloader._health_checks(tier)
     checks: list[_BootCheck] = []
     for name in sorted(probed):
         if name == "database":
