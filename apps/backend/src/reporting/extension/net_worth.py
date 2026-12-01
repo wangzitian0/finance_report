@@ -36,6 +36,7 @@ from src.reporting.extension.portfolio_market import (
     _portfolio_eval_date,
     _portfolio_market_adjustment_lines_from_basis,
     _portfolio_market_basis_by_account,
+    _split_cost_basis_and_residual,
 )
 from src.reporting.extension.reporting_calc import (
     MAX_NET_WORTH_DAILY_POINTS,
@@ -125,14 +126,9 @@ def _add_asset_allocation_line(
     account_id = line.get("account_id")
     basis = portfolio_basis_by_account.get(account_id) if isinstance(account_id, UUID) else None
 
-    if (
-        line.get("type") == AccountType.ASSET
-        and source_type == "ledger_account"
-        and basis is not None
-        and amount >= Decimal(str(basis["cost_basis"]))
-        and Decimal(str(basis["cost_basis"])) > Decimal("0.00")
-    ):
-        cost_basis = _quantize_money(Decimal(str(basis["cost_basis"])))
+    if (split := _split_cost_basis_and_residual(amount, line, basis)) is not None:
+        assert basis is not None
+        cost_basis, residual = split
         _add_allocation_component(
             grouped,
             asset_class="public_equity",
@@ -143,7 +139,6 @@ def _add_asset_allocation_line(
                 line, value=cost_basis, label=f"{line['name']} ledger cost basis", source_type=source_type
             ),
         )
-        residual = _quantize_money(amount - cost_basis)
         _add_allocation_component(
             grouped,
             asset_class="cash",

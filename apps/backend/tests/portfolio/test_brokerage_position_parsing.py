@@ -964,3 +964,37 @@ async def test_AC_extraction_2661_1_positions_csv_with_date_column_imports_witho
         data["created_atomic_positions"],
         data["reconcile_created"],
     ) == ("2026-05-15", "2026-05-18", "2026-05-18", "2026-05-18", ["2026-05-15", "2026-05-18"], 200, 2, 2, 2)
+
+
+async def test_brokerage_import_persists_cost_basis_and_unit_cost_and_treats_na_as_none(client, db, test_user):
+    """#2920: Statement-stated cost_basis and unit_cost persist on AtomicPosition while N/A stays None."""
+    headers = ["Symbol", "Quantity", "Market Value", "Cost Basis", "Unit Cost", "Currency", "As-Of Date"]
+    rows = [
+        {
+            "Symbol": "VTI",
+            "Quantity": "10",
+            "Market Value": "2800.00",
+            "Cost Basis": "2500.00",
+            "Unit Cost": "250.000000",
+            "Currency": "USD",
+            "As-Of Date": "2026-05-18",
+        },
+        {
+            "Symbol": "SPAXX",
+            "Quantity": "500",
+            "Market Value": "500.00",
+            "Cost Basis": "N/A",
+            "Unit Cost": "--",
+            "Currency": "USD",
+            "As-Of Date": "2026-05-18",
+        },
+    ]
+    payload = parse_brokerage_csv_payload(headers, rows, institution="Fidelity", filename="fidelity.csv")
+    resp = await client.post("/portfolio/brokerage-imports", json={"filename": "fidelity.csv", "payload": payload})
+    assert resp.status_code == 200
+    imported = {
+        pos.asset_identifier: pos
+        for pos in (await db.scalars(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).all()
+    }
+    assert (imported["VTI"].cost_basis, imported["VTI"].unit_cost) == (Decimal("2500.00"), Decimal("250.000000"))
+    assert (imported["SPAXX"].cost_basis, imported["SPAXX"].unit_cost) == (None, None)

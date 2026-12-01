@@ -96,6 +96,21 @@ def _atomic_snapshot_unit_price(snapshot: AtomicPosition) -> Decimal:
     return snapshot.market_value / snapshot_quantity.value if not snapshot_quantity.is_zero() else snapshot.market_value
 
 
+def _atomic_snapshot_cost_money(snapshot: AtomicPosition | None, target_quantity: Quantity) -> Money | None:
+    """Derive cost basis in snapshot currency when an imported AtomicPosition states cost_basis or unit_cost."""
+    if snapshot is None or target_quantity.is_zero():
+        return None
+    ccy = Currency.of(normalize_currency_code(snapshot.currency))
+    if snapshot.cost_basis is not None:
+        snap_qty = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
+        if not snap_qty.is_zero() and snap_qty.value != target_quantity.value:
+            return Money(to_money((snapshot.cost_basis * target_quantity.value) / snap_qty.value), ccy)
+        return Money(to_money(snapshot.cost_basis), ccy)
+    if snapshot.unit_cost is not None:
+        return Money(to_money(snapshot.unit_cost * target_quantity.value), ccy)
+    return None
+
+
 def _convert_amount_with_prefetched(
     amount: Decimal,
     currency: str,
@@ -254,6 +269,50 @@ async def _batch_latest_atomic_positions(
         await db.scalars(select(AtomicPosition).join(ranked, AtomicPosition.id == ranked.c.id).where(ranked.c.rn == 1))
     ).all()
     return {ap.asset_identifier: ap for ap in rows}
+
+
+async def _batch_latest_trade_prices(
+    db: AsyncSession,
+    user_id: UUID,
+    position_ids: set[UUID],
+    eval_date: date,
+) -> dict[UUID, tuple[Decimal, str]]:
+    """Load latest BUY/SELL unit price on or before eval_date per position as fallback for trade-only holdings (#2962)."""
+    if not position_ids:
+        return {}
+    ranked = (
+        select(
+            InvestmentTransaction.id,
+            func.row_number()
+            .over(
+                partition_by=InvestmentTransaction.position_id,
+                order_by=[
+                    InvestmentTransaction.transaction_date.desc(),
+                    InvestmentTransaction.created_at.desc(),
+                    InvestmentTransaction.id.desc(),
+                ],
+            )
+            .label("rn"),
+        )
+        .where(
+            InvestmentTransaction.user_id == user_id,
+            InvestmentTransaction.position_id.in_(position_ids),
+            InvestmentTransaction.transaction_date <= eval_date,
+            InvestmentTransaction.unit_price.is_not(None),
+            InvestmentTransaction.unit_price > 0,
+        )
+        .subquery()
+    )
+    rows = (
+        await db.scalars(
+            select(InvestmentTransaction).join(ranked, InvestmentTransaction.id == ranked.c.id).where(ranked.c.rn == 1)
+        )
+    ).all()
+    return {
+        txn.position_id: (Decimal(txn.unit_price), str(txn.currency))
+        for txn in rows
+        if txn.position_id is not None and txn.unit_price is not None
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,20 +604,41 @@ class PortfolioService:
         latest_atomics = await _batch_latest_atomic_positions(
             db, user_id, asset_identifiers, max_snapshot_date=eval_date
         )
-        recorded_summary = await _batch_recorded_positions_summary(db, user_id, {p.id for p in positions})
+        position_ids = {p.id for p in positions}
+        missing_price_ids = {
+            p.id
+            for p in positions
+            if p.asset_identifier not in overrides
+            and p.asset_identifier.strip().upper() not in synced_prices
+            and p.asset_identifier not in latest_atomics
+        }
+        trade_prices = (
+            await _batch_latest_trade_prices(db, user_id, missing_price_ids, eval_date) if missing_price_ids else {}
+        )
+        recorded_summary = await _batch_recorded_positions_summary(db, user_id, position_ids)
 
         cost_by_position: dict[UUID, Money | None] = {}
+        cost_date_by_position: dict[UUID, date] = {}
         fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
         for position in positions:
             asset = position.asset_identifier
             override_price = overrides.get(asset)
             synced_price = synced_prices.get(asset.strip().upper()) if override_price is None else None
             latest_atomic = latest_atomics.get(asset)
-            if override_price is None and synced_price is None and latest_atomic is None:
+            trade_price = trade_prices.get(position.id)
+            if override_price is None and synced_price is None and latest_atomic is None and trade_price is None:
                 raise AssetNotFoundError(f"No price data available for {asset} on {eval_date}")
 
             if synced_price is not None and synced_price.currency != position.currency:
                 fx_pairs.append((synced_price.currency, position.currency, eval_date, None, None))
+            elif (
+                override_price is None
+                and synced_price is None
+                and latest_atomic is None
+                and trade_price is not None
+                and trade_price[1] != position.currency
+            ):
+                fx_pairs.append((trade_price[1], position.currency, eval_date, None, None))
             if normalize_currency_code(position.currency) != resolved_base:
                 fx_pairs.append((position.currency, resolved_base, eval_date, None, None))
             cost_money = _resolve_position_cost_money(
@@ -567,9 +647,15 @@ class PortfolioService:
                 recorded_summary,
                 fallback_to_position=True,
             )
+            cost_rate_date = position.acquisition_date
+            if cost_money is None and latest_atomic is not None:
+                cost_money = _atomic_snapshot_cost_money(latest_atomic, position.quantity_qty.quantize())
+                if cost_money is not None:
+                    cost_rate_date = latest_atomic.snapshot_date
             cost_by_position[position.id] = cost_money
+            cost_date_by_position[position.id] = cost_rate_date
             if cost_money is not None and cost_money.currency.code != resolved_base:
-                fx_pairs.append((cost_money.currency.code, resolved_base, position.acquisition_date, None, None))
+                fx_pairs.append((cost_money.currency.code, resolved_base, cost_rate_date, None, None))
 
         fx_rates = PrefetchedFxRates(lazy_load=True)
         await fx_rates.prefetch(db, fx_pairs)
@@ -592,9 +678,21 @@ class PortfolioService:
                         fx_rates,
                     )
                 )
-            else:
-                assert latest_atomic is not None
+            elif latest_atomic is not None:
                 latest_price = _atomic_snapshot_unit_price(latest_atomic)
+            else:
+                trade_unit_price, trade_ccy = trade_prices[position.id]
+                latest_price = (
+                    trade_unit_price
+                    if trade_ccy == position.currency
+                    else _convert_amount_with_prefetched(
+                        trade_unit_price,
+                        trade_ccy,
+                        position.currency,
+                        eval_date,
+                        fx_rates,
+                    )
+                )
 
             position_quantity = position.quantity_qty.quantize()
             market_value = (
@@ -605,7 +703,7 @@ class PortfolioService:
                 value=market_value,
                 value_rate_date=eval_date,
                 cost=cost_money,
-                cost_rate_date=position.acquisition_date,
+                cost_rate_date=cost_date_by_position[position.id],
                 target_currency=resolved_base,
                 fx_rates=fx_rates,
             )
@@ -746,6 +844,10 @@ class PortfolioService:
                 fallback_to_position=False,
             )
             cost_rate_date = position.acquisition_date
+            if cost_money is None:
+                cost_money = _atomic_snapshot_cost_money(snapshot, snapshot_quantity)
+                if cost_money is not None:
+                    cost_rate_date = snapshot.snapshot_date
             if market_money.currency.code != resolved_base:
                 fx_pairs.append((market_money.currency.code, resolved_base, as_of_date, None, None))
             if cost_money is not None and cost_money.currency.code != resolved_base:
@@ -807,20 +909,38 @@ class PortfolioService:
         total_unrealized_pnl = sum((h.unrealized_pnl or Decimal("0") for h in active_holdings), Decimal("0"))
         active_count = len(active_holdings)
         net_pnl_ratio = Ratio.fraction_or_zero(total_unrealized_pnl, total_cost_basis)
+        effective_eval_date = as_of_date or await self._default_holdings_eval_date(db, user_id)
         currency = (
             active_holdings[0].currency
             if active_holdings
             else (holdings[0].currency if holdings else require_base_currency(base_currency))
+        )
+        realized_by_asset, _ = await self.get_realized_pnl_by_asset(
+            db,
+            user_id,
+            start_date=date.min,
+            end_date=effective_eval_date,
+            target_currency=currency,
+        )
+        total_realized_pnl = to_money(sum(realized_by_asset.values(), Decimal("0.00")))
+        realized_pct = (
+            Ratio.fraction_or_zero(total_realized_pnl, total_cost_basis).to_percent()
+            if cost_known and total_cost_basis > Decimal("0")
+            else Ratio.zero().to_percent()
+        )
+        net_pnl_value = to_money(total_unrealized_pnl + total_realized_pnl) if cost_known else None
+        net_pnl_pct = (
+            Ratio.fraction_or_zero(net_pnl_value, total_cost_basis).to_percent() if net_pnl_value is not None else None
         )
         return _portfolio_schemas().PortfolioSummaryResponse(
             total_market_value=to_money(total_market_value),
             total_cost_basis=to_money(total_cost_basis) if cost_known else None,
             total_unrealized_pnl=to_money(total_unrealized_pnl) if cost_known else None,
             total_unrealized_pnl_percent=net_pnl_ratio.to_percent() if cost_known else None,
-            total_realized_pnl=Decimal("0"),
-            total_realized_pnl_percent=Ratio.zero().to_percent(),
-            net_pnl=to_money(total_unrealized_pnl) if cost_known else None,
-            net_pnl_percent=net_pnl_ratio.to_percent() if cost_known else None,
+            total_realized_pnl=total_realized_pnl,
+            total_realized_pnl_percent=realized_pct,
+            net_pnl=net_pnl_value,
+            net_pnl_percent=net_pnl_pct,
             positions_without_cost_count=without_cost_count,
             holdings_count=len(holdings),
             active_positions_count=active_count,
@@ -873,6 +993,30 @@ class PortfolioService:
         if snapshot:
             return _atomic_snapshot_unit_price(snapshot)
 
+        trade_txn = await db.scalar(
+            select(InvestmentTransaction)
+            .where(
+                InvestmentTransaction.user_id == user_id,
+                InvestmentTransaction.position_id == position.id,
+                InvestmentTransaction.transaction_date <= eval_date,
+                InvestmentTransaction.unit_price.is_not(None),
+                InvestmentTransaction.unit_price > 0,
+            )
+            .order_by(InvestmentTransaction.transaction_date.desc(), InvestmentTransaction.created_at.desc())
+            .limit(1)
+        )
+        if trade_txn is not None and trade_txn.unit_price is not None:
+            if trade_txn.currency == position.currency:
+                return Decimal(trade_txn.unit_price)
+            return await convert_amount(
+                db,
+                amount=Decimal(trade_txn.unit_price),
+                currency=trade_txn.currency,
+                target_currency=position.currency,
+                rate_date=eval_date,
+                lazy_load=True,
+            )
+
         raise AssetNotFoundError(f"No price data available for {position.asset_identifier} on {eval_date}")
 
     async def _get_latest_synced_stock_price(
@@ -896,12 +1040,23 @@ class PortfolioService:
         )
 
     async def _default_holdings_eval_date(self, db: AsyncSession, user_id: UUID) -> date:
-        """Use today unless the latest imported portfolio snapshot is newer."""
-        latest_snapshot_date = await db.scalar(
-            select(func.max(AtomicPosition.snapshot_date)).where(AtomicPosition.user_id == user_id)
-        )
+        """Use today unless the latest imported portfolio snapshot or trade is newer."""
+        row = (
+            await db.execute(
+                select(
+                    select(func.max(AtomicPosition.snapshot_date))
+                    .where(AtomicPosition.user_id == user_id)
+                    .scalar_subquery(),
+                    select(func.max(InvestmentTransaction.transaction_date))
+                    .where(InvestmentTransaction.user_id == user_id)
+                    .scalar_subquery(),
+                )
+            )
+        ).one()
+        candidates = [d for d in row if d is not None]
+        latest = max(candidates) if candidates else None
         today = date.today()
-        return latest_snapshot_date if latest_snapshot_date and latest_snapshot_date > today else today
+        return latest if latest and latest > today else today
 
     async def get_realized_pnl_by_asset(
         self,

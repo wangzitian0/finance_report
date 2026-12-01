@@ -126,6 +126,8 @@ class ExtractedPositionFact:
     asset_type: str | None = None
     sector: str | None = None
     geography: str | None = None
+    cost_basis: Decimal | None = None
+    unit_cost: Decimal | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fact_id", required_text(self.fact_id, "position fact_id"))
@@ -133,6 +135,10 @@ class ExtractedPositionFact:
         object.__setattr__(self, "currency", _currency(self.currency))
         if not isinstance(self.quantity, Decimal) or not isinstance(self.market_value, Decimal):
             raise TypeError("position values must use Decimal")
+        if self.cost_basis is not None and not isinstance(self.cost_basis, Decimal):
+            raise TypeError("position cost_basis must use Decimal")
+        if self.unit_cost is not None and not isinstance(self.unit_cost, Decimal):
+            raise TypeError("position unit_cost must use Decimal")
         if self.confidence is not None:
             _confidence(self.confidence, "position confidence")
 
@@ -297,6 +303,8 @@ class StatementExtractionResult:
                     "asset_type": x.asset_type,
                     "sector": x.sector,
                     "geography": x.geography,
+                    **({"cost_basis": str(x.cost_basis)} if x.cost_basis is not None else {}),
+                    **({"unit_cost": str(x.unit_cost)} if x.unit_cost is not None else {}),
                 }
                 for x in self.positions
             ],
@@ -382,6 +390,8 @@ class StatementExtractionResult:
                     x.get("asset_type"),
                     x.get("sector"),
                     x.get("geography"),
+                    Decimal(x["cost_basis"]) if x.get("cost_basis") is not None else None,
+                    Decimal(x["unit_cost"]) if x.get("unit_cost") is not None else None,
                 )
                 for x in payload["positions"]
             ),

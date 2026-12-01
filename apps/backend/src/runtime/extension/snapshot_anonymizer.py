@@ -46,7 +46,7 @@ def _expand(groups: dict[str, str]) -> frozenset[str]:
 
 MONEY_COLUMNS: frozenset[str] = _expand(
     {
-        "atomic_positions": "market_value",
+        "atomic_positions": "cost_basis market_value unit_cost",
         "atomic_transactions": "amount balance_after",
         "dividend_income": "amount",
         "fx_conversions": "amount_from amount_to fee",

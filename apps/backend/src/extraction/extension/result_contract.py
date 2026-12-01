@@ -29,6 +29,8 @@ def _position_id(position: BrokeragePositionSnapshot) -> str:
         "currency": position.currency,
         "quantity": str(position.quantity),
         "market_value": str(position.market_value),
+        **({"cost_basis": str(position.cost_basis)} if position.cost_basis is not None else {}),
+        **({"unit_cost": str(position.unit_cost)} if position.unit_cost is not None else {}),
     }
     return canonical_json_digest(payload)
 
@@ -152,6 +154,8 @@ def build_statement_extraction_result(
                 asset_type=position.asset_type.value if position.asset_type else None,
                 sector=position.sector,
                 geography=position.geography,
+                cost_basis=position.cost_basis,
+                unit_cost=position.unit_cost,
             )
             for position in positions
         ),
