@@ -54,6 +54,7 @@ from src.extraction.extension.custody_binding import (
     statement_balance_to_ledger_amount,
 )
 from src.extraction.extension.disposition_policy import (
+    AUTO_ACCEPT_POLICY_VERSION,
     current_statement_disposition_policy_snapshot,
     statement_disposition_policy_for_user,
 )
@@ -72,7 +73,10 @@ from src.extraction.extension.statement_validation import (
 )
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.platform import ConflictError, ValidationFailedError, require_base_currency
-from src.extraction.extension.transaction_classification import classification_suggestions
+from src.extraction.extension.transaction_classification import (
+    classification_suggestions,
+    promote_drafts_for_auto_accept,
+)
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
@@ -278,7 +282,21 @@ async def auto_create_posted_entries_for_statement(
         tuple[AtomicTransaction, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
     ] = []
 
-    classification_by_txn_id, accounts_by_id = await _applied_classifications(db, [txn.id for txn in txns_to_post])
+    include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
+    classification_by_txn_id, accounts_by_id = await _applied_classifications(
+        db, [txn.id for txn in txns_to_post], include_drafts=include_drafts
+    )
+    if include_drafts:
+        draft_txn_ids = {
+            txn_id for txn_id, (cl, _) in classification_by_txn_id.items() if cl.status == ClassificationStatus.DRAFT
+        }
+        if draft_txn_ids:
+            await promote_drafts_for_auto_accept(
+                db, user_id, [t for t in txns_to_post if t.id in draft_txn_ids], check_setting=False
+            )
+            classification_by_txn_id, accounts_by_id = await _applied_classifications(
+                db, [txn.id for txn in txns_to_post]
+            )
     for txn in txns_to_post:
         pair = classification_by_txn_id.get(txn.id)
         classification, classification_rule = pair if pair is not None else (None, None)
@@ -329,12 +347,7 @@ async def auto_create_posted_entries_for_statement(
         if statement.current_extraction_result_id is not None
         else None
     )
-    if current_result is not None:
-        result_id: str | None = str(current_result.result_id)
-    else:
-        result_payload = (statement.extraction_metadata or {}).get("statement_extraction_result")
-        raw_id = result_payload.get("result_id") if isinstance(result_payload, dict) else None
-        result_id = str(raw_id) if raw_id is not None else None
+    result_id: str | None = str(current_result.result_id) if current_result is not None else None
     occurred_at = statement.created_at or datetime.now(UTC)
     if occurred_at.tzinfo is None:
         occurred_at = occurred_at.replace(tzinfo=UTC)
@@ -442,21 +455,27 @@ async def auto_create_posted_entries_for_statement(
 
 
 async def _applied_classifications(
-    db: AsyncSession, txn_ids: Sequence[UUID]
+    db: AsyncSession, txn_ids: Sequence[UUID], *, include_drafts: bool = False
 ) -> tuple[dict[UUID, tuple[TransactionClassification, ClassificationRule]], dict[UUID, Account]]:
     classification_by_txn_id: dict[UUID, tuple[TransactionClassification, ClassificationRule]] = {}
     accounts_by_id: dict[UUID, Account] = {}
     if not txn_ids:
         return classification_by_txn_id, accounts_by_id
+    allowed_statuses = (
+        (ClassificationStatus.APPLIED, ClassificationStatus.DRAFT)
+        if include_drafts
+        else (ClassificationStatus.APPLIED,)
+    )
     rows = (
         await db.execute(
             select(TransactionClassification, ClassificationRule)
             .join(ClassificationRule, TransactionClassification.rule_version_id == ClassificationRule.id)
             .where(
                 TransactionClassification.atomic_txn_id.in_(list(txn_ids)),
-                TransactionClassification.status == ClassificationStatus.APPLIED,
+                TransactionClassification.status.in_(allowed_statuses),
             )
             .order_by(
+                case((TransactionClassification.status == ClassificationStatus.APPLIED, 0), else_=1),
                 case(
                     (ClassificationRule.rule_type.in_((RuleType.KEYWORD_MATCH, RuleType.REGEX_MATCH)), 0),
                     else_=1,

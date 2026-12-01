@@ -23,7 +23,6 @@ PRIVACY INSTRUCTIONS:
 CRITICAL: Return a SINGLE JSON object (not an array).
 Do NOT wrap the JSON in markdown or code fences.
 Do NOT include any extra text before or after the JSON.
-If the document holds several accounts, list the balances of each account as its own entry of "balances".
 
 Output format (JSON object - NOT an array):
 {
@@ -68,7 +67,8 @@ Important Rules:
 11. MULTI-SECTION STATEMENTS: a statement may contain more than one transaction section (e.g. "SAVINGS - TRANSACTION DETAILS" and "INVESTMENTS - TRANSACTION DETAILS"). Extract transactions from EVERY section, but record each cash movement EXACTLY ONCE. A transfer or fund purchase/redemption between the user's own accounts (e.g. "Buy - Mari Invest" / "Sell - Mari Invest") is shown as a cash movement in one section AND mirrored in another - include ONLY the single cash leg that moves THIS statement's balance (a purchase/"Buy" reduces cash -> OUT; a redemption/"Sell" adds cash -> IN), and do NOT also add the mirrored row from the other section as a second transaction. Do NOT skip transfers between the user's own accounts, and do NOT double-count them.
 12. opening_balance, closing_balance and each "opening" / "closing" of "balances": report a value ONLY when the document explicitly prints it; otherwise null. NEVER derive, compute, or adjust a balance from the transactions.
 13. FOREIGN-EXCHANGE / CROSS-CURRENCY: if a line converts one currency to another (e.g. "Converted 1,000 SGD to 740 USD"), record the leg in the currency that actually moved on THIS statement and set its "currency" accordingly; preserve the other currency, the exchange rate, and any fee/spread in "description" (and "reference" if shown). List a separately-shown fee as its own transaction.
-14. MULTI-CURRENCY STATEMENTS ("balances" array): if the statement holds balances in MORE THAN ONE currency (e.g. a multi-currency / consolidated account that prints a per-currency or per-account opening & closing, or a "Currency Breakdown"), additionally emit a "balances" array with one {currency, opening, closing} entry PER currency — each currency's own opening and closing as shown, NEVER cross-summed or converted into a single currency. Put each currency's native amounts (do NOT convert to the "base/SGD equivalent" column). The top-level "currency"/"opening_balance"/"closing_balance" remain the PRIMARY currency's values. OMIT "balances" entirely for an ordinary single-currency statement.
+14. SINGLE-ACCOUNT MULTI-CURRENCY STATEMENTS ("balances" array): if ONE account holds balances in MORE THAN ONE currency (for example a single multi-currency account or "Currency Breakdown"), additionally emit a "balances" array with one {currency, opening, closing} entry PER currency — each currency's own opening and closing as shown, NEVER cross-summed or converted into a single currency, and never converted to a base equivalent. Keep top-level "currency"/"opening_balance"/"closing_balance" as the primary currency's values. OMIT "balances" for an ordinary single-currency account.
+15. MULTIPLE DISTINCT ACCOUNTS IN ONE PDF ("accounts" array): if the document contains MORE THAN ONE separate account (for example Checking + Reserve Line, Savings + Credit Card, or two separate EUR accounts with different account numbers), do NOT merge them into "balances". Instead return a top-level "accounts" array inside the single JSON object: `{"institution": "...", "period_start": "...", "period_end": "...", "accounts": [{"account_last4": "...", "currency": "...", "opening_balance": "...", "closing_balance": "...", "transactions": [...]}]}` so each account keeps its own balances and transactions.
 """
 
 # Brokerage POSITIONS output schema (issue #1139 / #1088).
@@ -237,7 +237,7 @@ MariBank Singapore statement:
 # Raise this version in the same change that edits SYSTEM_PROMPT, BROKERAGE_POSITIONS_PROMPT, an entry of
 # INSTITUTION_HINTS, single-batch meta/rows templates, the shared hints block (prompts/hints.py), or the check
 # feedback block (base/findings.py). A run stores it, so an audit can tell which prompt text a run used.
-PARSING_PROMPT_TEMPLATE_VERSION = "5"
+PARSING_PROMPT_TEMPLATE_VERSION = "6"
 
 _HINTS_PURPOSE = """It never changes the output schema, the field names, the signs or the amounts.
 Use it only to find rows and fields that the document shows. Never invent data.

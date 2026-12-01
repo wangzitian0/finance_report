@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -226,3 +226,30 @@ async def test_validate_statement_balance_uses_quarantined_transactions_fallback
     assert Decimal(res["closing_delta"]) == Decimal("2733.47")
     assert res["closing_match"] is False
     assert res["balance_valid"] is False
+
+
+def test_compose_statement_list_item_preserves_is_brokerage_metadata():
+    from src.extraction.base.issue_codes import StatementIssueCode
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.schemas.extraction import compose_statement_list_item_response
+
+    now = datetime.now(UTC)
+    summary = StatementSummary(
+        user_id=uuid4(),
+        account_id=uuid4(),
+        file_hash="hash_brokerage_list",
+        institution="Fidelity",
+        status=BankStatementStatus.PARSED,
+        confidence_score=75,
+        balance_validated=True,
+        extraction_metadata={"is_brokerage": True, "result_id": str(uuid4())},
+    )
+    summary.id = uuid4()
+    summary.created_at = now
+    summary.updated_at = now
+    item = compose_statement_list_item_response(summary, None)
+    assert StatementIssueCode.MISSING_BALANCES not in item.issue_codes
+
+    summary.extraction_metadata = {"is_brokerage": False, "result_id": str(uuid4())}
+    item_non_brokerage = compose_statement_list_item_response(summary, None)
+    assert StatementIssueCode.MISSING_BALANCES in item_non_brokerage.issue_codes

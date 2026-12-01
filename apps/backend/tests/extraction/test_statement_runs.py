@@ -534,3 +534,46 @@ async def test_statement_run_record_backfills_reaped_failure_code_in_diagnostics
     assert r1.diagnostics is not None and r1.diagnostics.modality == "pdf_text"
     assert r1.diagnostics.failure_code == "heartbeat_lost"
     assert r2.diagnostics is not None and r2.diagnostics.failure_code == "heartbeat_lost"
+
+
+async def test_AC_extraction_3029_classify_prompt_digest_includes_few_shot_examples(db, test_user) -> None:
+    """#3029: CorrectionLog few-shot examples change RunKind.CLASSIFY prompt_digest so reruns re-ask undecided rows."""
+    from src.extraction import RunActorKind, RunHints, RunKind, RunTrigger, create_run
+    from src.extraction.orm.correction import CorrectionLog
+    from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory
+
+    s1 = await make_run_statement(db, test_user)
+    s2 = await make_run_statement(db, test_user)
+    doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    txn = await AtomicTransactionFactory.create_async(
+        db, test_user.id, source_doc_id=doc.id, description="GRAB TRANSPORT"
+    )
+    before = await create_run(
+        db,
+        statement_id=s1.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    db.add(
+        CorrectionLog(
+            user_id=test_user.id,
+            transaction_id=txn.id,
+            transaction_description="GRAB TRANSPORT",
+            original_category="OTHER_EXPENSE",
+            corrected_category="TRANSPORT",
+        )
+    )
+    await db.flush()
+    after = await create_run(
+        db,
+        statement_id=s2.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    assert before.prompt_digest != after.prompt_digest

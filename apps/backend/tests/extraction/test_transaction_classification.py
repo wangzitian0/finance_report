@@ -323,3 +323,29 @@ async def test_AC_extraction_accept_ai_suggestions_4_reader_returns_latest_per_t
         found[txn_applied.id].applied,
         await classification_suggestions(db, []),
     ) == ({txn_draft.id, txn_applied.id}, True, "DINING", 75, False, False, "GROCERIES", 95, True, {})
+
+
+async def test_AC_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
+    from src.extraction.extension.transaction_classification import promote_drafts_for_auto_accept
+    from src.identity import User
+
+    user = await db.get(User, test_user.id)
+    user.auto_accept_ai_suggestions = True
+    txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="CAFE LATTE")
+    await db.flush()
+    await classify_transactions(
+        db,
+        test_user.id,
+        [txn],
+        policy=policy_for(date(2026, 6, 1)),
+        proposer=_stub_proposer({"CAFE LATTE": CategoryProposal(category="DINING", confidence=75)}),
+    )
+    # Force one DRAFT row then promote via posting-time helper.
+    draft_row = (
+        await db.execute(select(TransactionClassification).where(TransactionClassification.atomic_txn_id == txn.id))
+    ).scalar_one()
+    draft_row.status = ClassificationStatus.DRAFT
+    await db.flush()
+    await promote_drafts_for_auto_accept(db, test_user.id, [txn])
+    await db.refresh(draft_row)
+    assert draft_row.status is ClassificationStatus.APPLIED

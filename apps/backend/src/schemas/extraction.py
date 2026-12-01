@@ -203,9 +203,12 @@ def compose_statement_list_item_response(
     file_path = uploaded_document.file_path if uploaded_document else ""
     original_filename = uploaded_document.original_filename if uploaded_document else ""
     failure_reason = brokerage_import_failure_reason(summary)
-    extraction_result_meta = (getattr(summary, "extraction_metadata", None) or {}).get("statement_extraction_result")
-    is_brokerage = failure_reason is not None or (
-        isinstance(extraction_result_meta, dict) and extraction_result_meta.get("is_brokerage") is True
+    metadata = getattr(summary, "extraction_metadata", None) or {}
+    legacy_meta = metadata.get("statement_extraction_result")
+    is_brokerage = (
+        failure_reason is not None
+        or metadata.get("is_brokerage") is True
+        or (isinstance(legacy_meta, dict) and legacy_meta.get("is_brokerage") is True)
     )
     return BankStatementListItemResponse(
         id=summary.id,

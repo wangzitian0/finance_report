@@ -52,6 +52,7 @@ from src.extraction.base.run_vocabulary import (
     RunTrigger,
 )
 from src.extraction.base.types import RunHints
+from src.extraction.extension.correction_service import get_few_shot_examples
 from src.extraction.extension.prompts.classification import CLASSIFICATION_PROMPT_TEMPLATE_VERSION
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION, hints_apply_to_file_type
@@ -407,7 +408,8 @@ async def create_run(
     """
     if prompt_template_version is None and prompt_digest is None:
         prompt_template_version = _TEMPLATE_VERSIONS[kind]
-        prompt_digest = run_prompt_digest(prompt_template_version, model, hints)
+        examples = tuple(await get_few_shot_examples(db, user_id=user_id, limit=10)) if kind is RunKind.CLASSIFY else ()
+        prompt_digest = run_prompt_digest(prompt_template_version, model, hints, few_shot_examples=examples)
     requested_at = _now()
     last_error: IntegrityError | None = None
     for _attempt in range(_SEQ_ATTEMPTS):

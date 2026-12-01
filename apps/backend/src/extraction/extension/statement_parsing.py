@@ -549,14 +549,15 @@ async def handle_parse_failure(
 def _uses_split_extraction(service_instance: Any) -> bool:
     if not hasattr(service_instance, "extract_document_slices"):
         return False
-    if type(service_instance).__name__ == "ScriptedService":
-        return True
     cls = type(service_instance)
+    if cls is ExtractionService:
+        return cls.parse_documents is _ORIGINAL_PARSE_DOCUMENTS and "parse_documents" not in getattr(
+            service_instance, "__dict__", {}
+        )
     return (
-        cls is ExtractionService
-        and cls.parse_documents is _ORIGINAL_PARSE_DOCUMENTS
-        and "parse_documents" not in getattr(service_instance, "__dict__", {})
-    )
+        "extract_document_slices" in cls.__dict__
+        and "extract_document_slices" not in getattr(service_instance, "__dict__", {})
+    ) or ("parse_documents" not in cls.__dict__ and "parse_documents" not in getattr(service_instance, "__dict__", {}))
 
 
 async def _claim_statement_ingestion_phase(
@@ -846,12 +847,12 @@ async def _persist_statement_ingestion_phase(
                 sibling_summaries = [s for s in all_summaries if s.id != statement.id]
                 results_by_id = {str(res.result_id): res for res in extraction_results[1:]}
                 for sib_idx, sibling in enumerate(sibling_summaries):
-                    sib_meta = (sibling.extraction_metadata or {}).get("statement_extraction_result")
-                    sib_result_id = (
-                        str(sib_meta.get("result_id"))
-                        if isinstance(sib_meta, dict) and sib_meta.get("result_id")
-                        else None
+                    sib_metadata = sibling.extraction_metadata if isinstance(sibling.extraction_metadata, dict) else {}
+                    sib_meta = sib_metadata.get("statement_extraction_result")
+                    raw_sib_id = sib_metadata.get("result_id") or (
+                        sib_meta.get("result_id") if isinstance(sib_meta, dict) else None
                     )
+                    sib_result_id = str(raw_sib_id) if raw_sib_id else None
                     sib_result = results_by_id.get(sib_result_id) if sib_result_id else None
                     if sib_result is None:
                         if sib_idx < len(extraction_results) - 1:

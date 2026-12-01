@@ -520,3 +520,52 @@ async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
     assert service.last_run_diagnostics["batch_count"] == 1
     assert service.last_run_diagnostics["pass_durations_ms"] == [42000]
     assert service.last_run_diagnostics["balance_gap"] == "12.50"
+
+
+def test_split_paged_extractions_folds_balanceless_card_and_isolates_paged_meta():
+    """#2983: _is_paged_meta does not leak account 2 balances onto account 1; balanceless supplementary cards fold back."""
+    from src.extraction.base.paged_extraction import split_paged_extractions_by_account
+
+    multi_parts = [
+        {
+            "_is_paged_meta": True,
+            "institution": "Carson Bank",
+            "account_last4": "6547",
+            "period_start": "2019-07-01",
+            "period_end": "2019-07-31",
+            "opening_balance": "3005.93",
+            "closing_balance": "913.01",
+        },
+        {
+            "account_last4": "6547",
+            "currency": "USD",
+            "opening_balance": "3005.93",
+            "closing_balance": "3015.93",
+            "transactions": [{"date": "2019-07-05", "amount": "10.00", "direction": "IN"}],
+        },
+        {
+            "account_last4": "3216",
+            "currency": "USD",
+            "opening_balance": "926.18",
+            "closing_balance": "913.01",
+            "transactions": [{"date": "2019-07-22", "amount": "13.17", "direction": "IN"}],
+        },
+    ]
+    split = {a["account_last4"]: a for a in split_paged_extractions_by_account(multi_parts)}
+    assert (split["6547"]["closing_balance"], split["3216"]["closing_balance"]) == ("3015.93", "913.01")
+
+    card_parts = [
+        {
+            "institution": "DBS Card",
+            "account_last4": "1111",
+            "opening_balance": "100.00",
+            "closing_balance": "150.00",
+            "transactions": [{"date": "2026-01-01", "amount": "30.00", "direction": "OUT"}],
+        },
+        {
+            "account_last4": "2222",
+            "transactions": [{"date": "2026-01-02", "amount": "20.00", "direction": "OUT"}],
+        },
+    ]
+    single = split_paged_extractions_by_account(card_parts)
+    assert len(single) == 1 and single[0]["account_last4"] == "1111" and len(single[0]["transactions"]) == 2

@@ -285,9 +285,16 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
     unassigned: list[dict[str, Any]] = []
     shared_institution: object = None
     last_suffix: str | None = None
-    for part in dict_parts:
+    cleaned_parts: list[dict[str, Any]] = []
+    for raw_part in dict_parts:
+        is_paged_meta = bool(raw_part.get("_is_paged_meta"))
+        part = {k: v for k, v in raw_part.items() if k != "_is_paged_meta"} if is_paged_meta else raw_part
+        cleaned_parts.append(part)
         if shared_institution is None and not _is_empty(part.get("institution")):
             shared_institution = part.get("institution")
+        if is_paged_meta:
+            unassigned.append(part)
+            continue
         suffix = sanitize_account_last4(str(part["account_last4"])) if part.get("account_last4") else None
         if suffix:
             grouped.setdefault(suffix, []).append(part)
@@ -297,8 +304,36 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
         else:
             unassigned.append(part)
 
+    # Fold continuation parts carrying only a supplementary card suffix (no own opening/closing)
+    # back into the sole account that declares balances so a single card statement never fragments.
+    def _has_declared_balances(account_parts: list[dict[str, Any]]) -> bool:
+        return any(
+            not _is_empty(p.get("opening_balance"))
+            or not _is_empty(p.get("closing_balance"))
+            or bool(p.get("balances"))
+            for p in account_parts
+        )
+
+    if len(grouped) > 1:
+        with_balances = [suffix for suffix, ap in grouped.items() if _has_declared_balances(ap)]
+        if len(with_balances) == 1:
+            primary_suffix = with_balances[0]
+            cleaned_parts = [
+                {k: v for k, v in p.items() if k != "account_last4"}
+                if (p.get("account_last4") and sanitize_account_last4(str(p["account_last4"])) != primary_suffix)
+                else p
+                for p in cleaned_parts
+            ]
+            for suffix in list(grouped):
+                if suffix != primary_suffix:
+                    for extra_part in grouped.pop(suffix):
+                        grouped[primary_suffix].append({k: v for k, v in extra_part.items() if k != "account_last4"})
+
     if len(grouped) <= 1:
-        return [merge_paged_extractions(dict_parts)]
+        merged_single = merge_paged_extractions(cleaned_parts)
+        if grouped:
+            merged_single["account_last4"] = next(iter(grouped))
+        return [merged_single]
 
     merged_accounts: list[dict[str, Any]] = []
     for index, (suffix, account_parts) in enumerate(grouped.items()):

@@ -197,7 +197,9 @@ async def persist_statement_extraction_result(
         and "statement_extraction_result" in statement.extraction_metadata
     ):
         remaining = {k: v for k, v in statement.extraction_metadata.items() if k != "statement_extraction_result"}
-        statement.extraction_metadata = remaining or None
+        remaining.setdefault("is_brokerage", result.source_type is StatementSourceType.BROKERAGE)
+        remaining.setdefault("result_id", str(result.result_id))
+        statement.extraction_metadata = remaining
     await db.flush()
     return source_record
 

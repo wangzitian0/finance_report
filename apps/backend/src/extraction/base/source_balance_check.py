@@ -16,7 +16,8 @@ then returns ``TEXT_UNUSABLE`` and the caller changes nothing.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 from decimal import Decimal
 from enum import StrEnum
 
@@ -151,5 +152,35 @@ def check_closing_balance_against_text(
     if not closing_in_text:
         return SourceBalanceVerdict.CLOSING_NOT_IN_TEXT
     if opening_missing:
+        return SourceBalanceVerdict.OPENING_NOT_IN_TEXT
+    return SourceBalanceVerdict.VERIFIED
+
+
+def check_currency_balances_against_text(
+    text: str | None,
+    *,
+    bank_balances: Sequence[Mapping[str, Any]],
+    amounts: Iterable[Decimal],
+) -> SourceBalanceVerdict:
+    """Verify multi-currency bank balances against numbers printed in the document text (#3112)."""
+    amount_list = list(amounts)
+    if not text or not text.strip() or not bank_balances or not amount_list:
+        return SourceBalanceVerdict.TEXT_UNUSABLE
+    values = text_money_values(text)
+    matched = sum(1 for amount in amount_list if abs(amount) in values)
+    if matched * MIN_AMOUNT_MATCH_DENOMINATOR < len(amount_list) * MIN_AMOUNT_MATCH_NUMERATOR:
+        return SourceBalanceVerdict.TEXT_UNUSABLE
+    any_missing_opening = False
+    for bucket in bank_balances:
+        raw_open, raw_close = bucket.get("opening"), bucket.get("closing")
+        opening = Decimal(str(raw_open)) if raw_open is not None else None
+        closing = Decimal(str(raw_close)) if raw_close is not None else None
+        if closing is None or closing == 0:
+            continue
+        if abs(closing) not in values:
+            return SourceBalanceVerdict.CLOSING_NOT_IN_TEXT
+        if opening is not None and opening != 0 and abs(opening) not in values:
+            any_missing_opening = True
+    if any_missing_opening:
         return SourceBalanceVerdict.OPENING_NOT_IN_TEXT
     return SourceBalanceVerdict.VERIFIED
