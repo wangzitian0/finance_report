@@ -20,6 +20,7 @@ from infra2_sdk.service import DependencyStatus
 from src.config import ENV_SOURCE_CLASSES, PROTECTED_ENVIRONMENTS, Settings, settings
 from src.observability import get_logger
 from src.runtime import (
+    ADVISORY_DEPENDENCIES,
     DEPENDENCY_MANIFEST,
     AnalyticsCheck,
     DatabaseCheck,
@@ -118,8 +119,8 @@ class Bootloader:
         probed, _ = Bootloader._required_checks(tier)
         checks = dict(probed)
         if tier in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
-            for name in ("llm", "analytics", "market_data"):
-                checks.setdefault(name, _PROBE_METHODS[name])
+            for dep in ADVISORY_DEPENDENCIES:
+                checks.setdefault(dep.name, _PROBE_METHODS[dep.name])
         return checks
 
     @staticmethod

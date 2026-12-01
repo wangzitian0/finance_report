@@ -5,7 +5,7 @@ from infra2_sdk.config import EnvironmentTier
 from infra2_sdk.service import Dependency, DependencyKind, DependencyManifest
 
 from src.config import Settings
-from src.runtime import DEPENDENCY_MANIFEST
+from src.runtime import ALL_DECLARED_DEPENDENCIES, DEPENDENCY_MANIFEST
 from tests.runtime._env_classification import (
     NON_DEPENDENCY_CATEGORIES,
     NON_DEPENDENCY_ENV_FIELDS,
@@ -25,7 +25,7 @@ def test_every_config_env_var_is_classified() -> None:
         )
     )
     all_keys = {key for field in Settings.model_fields for key in settings_env_keys(Settings, field)}
-    assert all(ev in all_keys for dep in DEPENDENCY_MANIFEST for ev in dep.env_vars)
+    assert all(ev in all_keys for dep in ALL_DECLARED_DEPENDENCIES for ev in dep.env_vars)
 
     stray = DependencyManifest(
         dependencies=(
@@ -40,7 +40,7 @@ def test_every_config_env_var_is_classified() -> None:
     )
     assert any("GHOST_BACKEND_URL" in e for e in check_env_classification(Settings, manifest=stray))
 
-    declared = {ev for dep in DEPENDENCY_MANIFEST for ev in dep.env_vars}
+    declared = {ev for dep in ALL_DECLARED_DEPENDENCIES for ev in dep.env_vars}
     matched_count = 0
     for field_name in Settings.model_fields:
         keys = settings_env_keys(Settings, field_name)
