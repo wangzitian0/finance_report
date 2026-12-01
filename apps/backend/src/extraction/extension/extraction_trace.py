@@ -70,15 +70,16 @@ class ExtractionPromotionTracePolicy(DeclarativeTracePolicy):
         observations = [item for item in parents if item.reason_code.startswith("extraction_")]
         guard = next((item for item in parents if item.reason_code == "result_integrity_satisfied"), None)
         scores = [item.score for item in observations if item.score is not None]
+        all_scored = bool(observations) and len(scores) == len(observations)
         all_validated = bool(
-            observations
+            all_scored
             and all(
                 item.reason_code == "extraction_balance_validated" and item.result is TraceResult.PASS
                 for item in observations
             )
         )
         guard_ok = guard is not None and guard.result is TraceResult.AUTHORITATIVE
-        combined_score = combine_independent_observation_scores(scores) if scores else None
+        combined_score = combine_independent_observation_scores(scores) if all_scored else None
         authoritative = bool(
             all_validated
             and guard_ok

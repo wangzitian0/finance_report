@@ -149,6 +149,14 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         "Legacy flow IDs 1..30 must be preserved 1:1"
     )
 
+    seen_triples: dict[tuple[str, str, str], str] = {}
+    for uc in cases:
+        triple = (uc["ui_surface"], uc["component"], uc["backend_endpoint"])
+        assert triple not in seen_triples, (
+            f"{uc['id']} duplicates (ui_surface, component, backend_endpoint) triple {triple} from {seen_triples[triple]}"
+        )
+        seen_triples[triple] = uc["id"]
+
     by_id = {c["id"]: c for c in cases}
     assert (
         by_id["UC-45"]["frontend_test_ref"]

@@ -594,6 +594,7 @@ def test_benchmark_enables_ai_by_default_and_oracle_never_backfills_spec() -> No
         "closing_balance": None,
     }
     envelope = oracle_mod.build_review_envelope_payload(sparse_rev, fake_spec, "acc-1")
+    assert envelope["currency"] is None
     assert envelope["opening_balance"] is None
     assert envelope["closing_balance"] is None
     assert envelope["period_start"] is None

@@ -26,7 +26,7 @@ from src.extraction.extension.extraction_trace import (
 )
 
 
-def _obs(*, score: str, reason_code: str, assertion_id: str) -> TraceRecord:
+def _obs(*, score: str | None, reason_code: str, assertion_id: str) -> TraceRecord:
     user_id = uuid4()
     return TraceRecord.observation(
         scope=TraceScope.tenant(user_id),
@@ -46,7 +46,7 @@ def _obs(*, score: str, reason_code: str, assertion_id: str) -> TraceRecord:
         execution_id=f"exec-{assertion_id}",
         evidence_manifest_digest=text_digest("doc-1"),
         occurred_at=datetime(2026, 12, 1, tzinfo=UTC),
-        score=Ratio(Decimal(score)),
+        score=Ratio(Decimal(score)) if score is not None else None,
         reason_code=reason_code,
     )
 
@@ -120,3 +120,13 @@ def test_extraction_promotion_policy_folds_multiple_caliber_observations() -> No
     conflicted = policy.fold((obs_a, obs_bad, guard))
     assert conflicted.result is TraceResult.REVIEW
     assert conflicted.reason_code == "extraction_requires_review"
+
+    obs_unscored = _obs(
+        score=None,
+        reason_code="extraction_balance_validated",
+        assertion_id="page_checkpoints",
+    )
+    unscored = policy.fold((obs_a, obs_b, obs_unscored, guard))
+    assert unscored.result is TraceResult.REVIEW
+    assert unscored.reason_code == "extraction_requires_review"
+    assert unscored.score is None

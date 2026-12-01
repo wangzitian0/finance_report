@@ -853,7 +853,7 @@ def build_review_envelope_payload(
     return {
         "source_result_digest": rev.get("source_result_digest"),
         "account_id": acc_id,
-        "currency": rev.get("currency") or getattr(spec, "currency", None),
+        "currency": rev.get("currency"),
         "period_start": rev.get("period_start"),
         "period_end": rev.get("period_end"),
         "opening_balance": str(opening) if opening is not None else None,
