@@ -146,7 +146,7 @@ async def capture_page_failure_diagnostics(
     raw_text = ""
     try:
         shot = artifact_dir / "screenshot.png"
-        data = await target.screenshot(path=str(shot), full_page=True)
+        data = await target.screenshot(path=str(shot), full_page=True, timeout=10000)
         if not shot.exists() and isinstance(data, (bytes, bytearray)):
             shot.write_bytes(bytes(data))
         raw_text = await target.locator("body").inner_text(timeout=2000)
@@ -251,7 +251,7 @@ async def open_authenticated_page(
     await context.add_init_script(
         f"localStorage.setItem('finance_user_id', {json.dumps(str(state.user_id))});localStorage.setItem('finance_user_email', {json.dumps(state.email)});"
     )
-    await page.goto(f"{base_url}/dashboard", wait_until="domcontentloaded")
+    await page.goto(f"{base_url}/", wait_until="domcontentloaded")
     await page.wait_for_load_state("domcontentloaded")
     if "/login" in page.url:
         pytest.fail(

@@ -16,9 +16,23 @@ describe("Stage2ReviewQueue", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   it("load", async () => {
-    const v1 = mQ({ queue: () => new Promise(() => {}) }); has([S.load]); v1.unmount();
-    let n = 0; const v2 = mQ({ queue: () => (++n === 1 ? Promise.reject(new Error("x")) : Promise.resolve(S.q)) });
-    await see(S.loadErr); clk("Retry"); await see("Pending Matches"); F.eq(n, 2); v2.unmount();
+    const v1 = mQ({ queue: () => new Promise(() => {}) });
+    const heading = F.role("heading", "Review queue");
+    expect(heading).toBeInTheDocument();
+    expect(heading.tagName).toBe("H1");
+    has([S.load]);
+    v1.unmount();
+
+    let transientAttempts = 0;
+    const vTransient = mQ({
+      queue: () => (++transientAttempts === 1 ? Promise.reject(new Error("transient")) : Promise.resolve(S.q)),
+    });
+    await see("Pending Matches");
+    F.eq(transientAttempts, 2);
+    vTransient.unmount();
+
+    let n = 0; const v2 = mQ({ queue: () => (++n <= 2 ? Promise.reject(new Error("x")) : Promise.resolve(S.q)) });
+    await see(S.loadErr); clk("Retry"); await see("Pending Matches"); F.eq(n, 3); v2.unmount();
     mQ({ queue: mkQueue({ pending_matches: [] }) }); await see("No pending checks"); has(["No pending matches"]); F.hasOp(api, OP.S2_CHK, S.chkQuery);
     expect(replaceSpy).not.toHaveBeenCalled();
   });
