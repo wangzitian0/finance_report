@@ -12,8 +12,6 @@ export const MOBILE_PROJECT_NAME = 'mobile-chrome';
 
 /**
  * The EPIC-022 shell journeys that MUST run under the mobile project.
- * Locked by src/__tests__/playwrightMobileLane.test.ts — removing the
- * project or dropping a journey from this list turns vitest red.
  */
 export const MOBILE_LANE_SPECS = [
   'ui-visual-smoke.spec.ts',

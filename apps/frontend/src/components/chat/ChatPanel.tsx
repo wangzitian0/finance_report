@@ -103,6 +103,8 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [advisorSuggestions, setAdvisorSuggestions] = useState<
     AdvisorSuggestion[]
@@ -135,6 +137,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
       const data = await apiOperation("suggestions_chat_suggestions_get", {
         query: { language, include_structured: true },
       });
+      setSuggestionsError(null);
       setSuggestions(data.suggestions || []);
       setAdvisorSuggestions(
         normalizeAdvisorSuggestions(data.structured_suggestions),
@@ -142,6 +145,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
     } catch {
       setSuggestions([]);
       setAdvisorSuggestions([]);
+      setSuggestionsError("Advisor suggestions are temporarily unavailable.");
     }
   }, [language]);
 
@@ -149,12 +153,14 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
     const data = await apiOperation("chat_history_chat_history_get", {
       query: { limit: 50 },
     });
+    setHistoryError(null);
     setChatSessions(data.sessions || []);
     return data.sessions || [];
   }, []);
 
   const loadSession = useCallback(async (nextSessionId: string) => {
     setLoadingHistory(true);
+    setHistoryError(null);
     try {
       const data = await apiOperation("chat_history_chat_history_get", {
         query: { session_id: nextSessionId },
@@ -178,6 +184,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
       localStorage.removeItem(SESSION_KEY);
       setSessionId(null);
       setMessages([]);
+      setHistoryError("Unable to load chat history.");
     } finally {
       setLoadingHistory(false);
     }
@@ -186,6 +193,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
   const loadHistory = useCallback(async () => {
     const storedSession =
       typeof window !== "undefined" ? localStorage.getItem(SESSION_KEY) : null;
+    setHistoryError(null);
     try {
       const sessions = await refreshSessionList();
       const selectedSession =
@@ -202,6 +210,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
       if (storedSession) {
         await loadSession(storedSession);
       } else {
+        setHistoryError("Unable to load chat history.");
         setLoadingHistory(false);
       }
     }
@@ -431,10 +440,16 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
         width="max-w-sm"
       >
         <div className="space-y-2">
-          {chatSessions.length === 0 && (
-            <div className="rounded-md border border-dashed border-[var(--border)] p-4 text-sm text-muted">
-              No saved conversations yet.
+          {historyError ? (
+            <div role="alert" className="alert-error">
+              {historyError}
             </div>
+          ) : (
+            chatSessions.length === 0 && (
+              <div className="rounded-md border border-dashed border-[var(--border)] p-4 text-sm text-muted">
+                No saved conversations yet.
+              </div>
+            )
           )}
           {chatSessions.map((session) => (
             <button
@@ -488,6 +503,18 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
           compact
           className="mt-4"
         />
+      )}
+
+      {suggestionsError && (
+        <div role="alert" className="mt-4 alert-error">
+          {suggestionsError}
+        </div>
+      )}
+
+      {historyError && (
+        <div role="alert" className="mt-4 alert-error">
+          {historyError}
+        </div>
       )}
 
       {error && <div className="mt-4 alert-error">{error}</div>}

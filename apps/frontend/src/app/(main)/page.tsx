@@ -36,7 +36,16 @@ export default function HomePage() {
       <HomeActionBanner />
       <ReportDimensionBar filters={filters} showScope />
       <StatementCockpit filters={filters} />
-      {advisorSuggestions.length > 0 ? <AdvisorBrief suggestions={advisorSuggestions} /> : null}
+      {suggestionsQuery.isError ? (
+        <div role="alert" className="alert-warning">
+          Advisor brief is temporarily unavailable.{" "}
+          {suggestionsQuery.error instanceof Error && suggestionsQuery.error.message
+            ? suggestionsQuery.error.message
+            : "Please try again later."}
+        </div>
+      ) : advisorSuggestions.length > 0 ? (
+        <AdvisorBrief suggestions={advisorSuggestions} />
+      ) : null}
     </div>
   );
 }

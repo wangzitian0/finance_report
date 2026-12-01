@@ -666,6 +666,16 @@ export default function StatementDetailPage() {
           {statement.validation_error && <div className="text-sm text-[var(--foreground-muted)] break-words">{statement.validation_error}</div>}
         </div>
       )}
+      {statement.status === "parsed" && statement.validation_error && (
+        <div
+          role="alert"
+          data-testid="statement-validation-warning"
+          className="mb-4 p-4 border border-[var(--warning)]/40 bg-[var(--warning-muted)] rounded-lg"
+        >
+          <div className="font-medium text-[var(--warning)] mb-1">Source Review Warning</div>
+          <div className="text-sm text-[var(--foreground)] break-words">{statement.validation_error}</div>
+        </div>
+      )}
       {(canRunAgain || runs) && (
         <div className="mb-4 grid gap-4 lg:grid-cols-2">
           {runs && <ParsingAttempts runs={runs} />}

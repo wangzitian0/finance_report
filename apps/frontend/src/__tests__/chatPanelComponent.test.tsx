@@ -43,10 +43,20 @@ describe("ChatPanel", () => {
     await W(() => E(stream).toHaveBeenCalledWith(X.OPS.CHAT_POST, E.objectContaining({ body: { message: "Analyze my data", session_id: "sess-1" } })));
   });
 
-  it("empty sessions, fallback, errors", async () => {
+  it("surfaces visible error alerts when suggestions or history fail", async () => {
     await X.runChatErrorStates(() => R(<ChatPanel />), stream);
     localStorage.clear();
-    mockChat(() => { throw new Error("S"); }, () => { throw new Error("H"); });
-    R(<ChatPanel />); await W(() => X.noTxt(/Loading chat history/i)); X.clkBtn("Sessions"); await S.findByText("No saved conversations yet.");
+    mockChat(
+      () => Promise.reject(new Error("Suggestions 503")),
+      () => Promise.reject(new Error("History 503")),
+    );
+    R(<ChatPanel />);
+    await W(() => X.noTxt(/Loading chat history/i));
+    const alerts = await S.findAllByRole("alert");
+    E(alerts.map((el) => el.textContent).join(" ")).toMatch(/unavailable/i);
+    E(alerts.map((el) => el.textContent).join(" ")).toMatch(/history/i);
+    X.clkBtn("Sessions");
+    E(S.queryByText("No saved conversations yet.")).toBeNull();
+    E(S.getAllByRole("alert").length).toBeGreaterThanOrEqual(2);
   });
 });
