@@ -1009,9 +1009,15 @@ async def test_record_trade_buy_sell_lifecycle_creates_lots_journal_and_realized
     assert realized_resp.status_code == 200
     lots = realized_resp.json()
     assert len(lots) == 1
-    assert (Decimal(lots[0]["quantity"]), Decimal(lots[0]["basis"]), Decimal(lots[0]["gain_loss"])) == (
+    assert (
+        Decimal(lots[0]["quantity"]),
+        Decimal(lots[0]["basis"]),
+        Decimal(lots[0]["proceeds"]),
+        Decimal(lots[0]["gain_loss"]),
+    ) == (
         Decimal("4"),
         Decimal("402.00"),
+        Decimal("598.00"),
         Decimal("196.00"),
     )
 
@@ -1038,6 +1044,20 @@ async def test_performance_report_schedule_accepts_non_sgd_currency(
             "as_of_date": "2026-03-31",
             "currency": "USD",
         },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["currency"] == "USD"
+
+
+async def test_performance_report_schedule_defaults_to_user_base_currency(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    """#2923: GET /portfolio/performance/report-schedule defaults to user's base_currency when currency omitted."""
+    test_user.base_currency = "USD"
+    await db.commit()
+    resp = await client.get(
+        "/portfolio/performance/report-schedule",
+        params={"period_start": "2026-01-01", "period_end": "2026-03-31", "as_of_date": "2026-03-31"},
     )
     assert resp.status_code == 200
     assert resp.json()["currency"] == "USD"

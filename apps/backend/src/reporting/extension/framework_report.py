@@ -17,7 +17,10 @@ from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReporti
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.reporting.extension.framework_policy import derive_user_framework_policy_result
 from src.reporting.extension.income_statement import generate_income_statement
-from src.reporting.extension.portfolio_market import _portfolio_market_basis_by_account
+from src.reporting.extension.portfolio_market import (
+    _portfolio_market_basis_by_account,
+    _split_cost_basis_and_residual,
+)
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -121,22 +124,14 @@ async def _split_portfolio_cost_basis_lines(
 
     split_lines: list[dict[str, Any]] = []
     for line in asset_lines:
-        source_type = line.get("allocation_source_type")
         account_id = line.get("account_id")
         basis = portfolio_basis_by_account.get(account_id) if isinstance(account_id, UUID) else None
         amount = _quantize_money(Decimal(str(line["amount"])))
-        cost_basis = _quantize_money(Decimal(str(basis["cost_basis"]))) if basis is not None else Decimal("0.00")
-
-        if (
-            line.get("type") != AccountType.ASSET
-            or source_type != "ledger_account"
-            or basis is None
-            or cost_basis <= Decimal("0.00")
-            or amount < cost_basis
-        ):
+        split = _split_cost_basis_and_residual(amount, line, basis)
+        if split is None:
             split_lines.append(line)
             continue
-
+        cost_basis, residual = split
         cost_basis_line = dict(line)
         cost_basis_line.update(
             {
@@ -148,7 +143,6 @@ async def _split_portfolio_cost_basis_lines(
         )
         split_lines.append(cost_basis_line)
 
-        residual = _quantize_money(amount - cost_basis)
         if residual != Decimal("0.00"):
             residual_line = dict(line)
             residual_line["amount"] = residual

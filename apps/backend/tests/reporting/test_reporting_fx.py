@@ -401,3 +401,61 @@ async def test_AC_reporting_2728_1_balance_sheet_exposes_native_amount_when_fx_r
         w.get("type") == "missing_fx_rate_partial_skip" and w.get("base_currency") == "CNY" for w in ser["fx_warnings"]
     )
     assert not hasattr(_core, "_REPORT_STATUSES")
+
+
+async def test_cross_currency_portfolio_balance_sheet_uses_as_of_spot_cost_basis(
+    db: AsyncSession, test_user_id
+) -> None:
+    """#2962: Falling FX rates translate ledger cost_basis at spot so Balance Sheet never double-counts holdings."""
+    from src.extraction.orm.layer2 import AtomicPosition
+    from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+
+    usd_broker, capital = await seed_accounts(
+        db,
+        test_user_id,
+        ("USD Broker", AccountType.ASSET, "USD"),
+        ("Capital", AccountType.EQUITY, "SGD"),
+    )
+    acq_date = date(2026, 1, 1)
+    as_of = date(2026, 1, 31)
+    await seed_fx_rates(db, ("USD", "SGD", "1.400000", acq_date), ("USD", "SGD", "1.300000", as_of))
+    await post_lines(
+        db,
+        test_user_id,
+        acq_date,
+        "Seed brokerage USD holding",
+        [
+            (usd_broker, Direction.DEBIT, "1000.00", "USD", Decimal("1.40")),
+            (capital, Direction.CREDIT, "1400.00", "SGD", None),
+        ],
+    )
+    db.add_all(
+        [
+            ManagedPosition(
+                user_id=test_user_id,
+                account_id=usd_broker.id,
+                asset_identifier="AAPL",
+                quantity=Decimal("10"),
+                cost_basis=Decimal("1000.00"),
+                currency="USD",
+                acquisition_date=acq_date,
+                status=PositionStatus.ACTIVE,
+                cost_basis_method=CostBasisMethod.FIFO,
+            ),
+            AtomicPosition(
+                user_id=test_user_id,
+                snapshot_date=as_of,
+                asset_identifier="AAPL",
+                broker="USD Broker",
+                quantity=Decimal("10"),
+                market_value=Decimal("1100.00"),
+                currency="USD",
+                dedup_hash="aapl_2962_fx_drop",
+                source_documents={},
+            ),
+        ]
+    )
+    await db.commit()
+
+    bs = await generate_balance_sheet(db, test_user_id, as_of_date=as_of, currency="SGD")
+    assert bs["total_assets"] == Decimal("1430.00")

@@ -204,6 +204,12 @@ class AtomicPosition(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     market_value: Mapped[Decimal] = mapped_column(
         Numeric(18, 2), nullable=False, comment="Fair value in asset's currency"
     )
+    cost_basis: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 2), nullable=True, comment="Total cost basis in asset currency when stated by source"
+    )
+    unit_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 6), nullable=True, comment="Per-unit cost basis in asset currency when stated by source"
+    )
     currency: Mapped[str] = mapped_column(String(3), nullable=False, comment="Asset currency")
 
     # Portfolio management fields (EPIC-017)

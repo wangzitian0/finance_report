@@ -251,7 +251,11 @@ async def get_holding_realized_lots(
             sold_date=txn.transaction_date,
             quantity=txn.quantity or Decimal("0.000000"),
             basis=to_money(txn.cost_basis or Decimal("0.00")),
-            proceeds=to_money(txn.gross_amount - txn.fees),
+            proceeds=to_money(
+                txn.cost_basis + txn.realized_pnl
+                if txn.cost_basis is not None and txn.realized_pnl is not None
+                else txn.gross_amount - txn.fees
+            ),
             gain_loss=to_money(txn.realized_pnl or Decimal("0.00")),
             holding_period=(txn.transaction_date - acq).days if acq else None,
             currency=txn.currency,
@@ -282,7 +286,7 @@ async def get_investment_performance_report_schedule(
     period_start: date | None = Query(None, description="Report period start date (default: Jan 1 of period end year)"),
     period_end: date | None = Query(None, description="Report period end date (default: today)"),
     as_of_date: date | None = Query(None, description="Valuation date (default: period_end)"),
-    currency: str = Query(default="SGD", min_length=3, max_length=3),
+    currency: str | None = Query(default=None, min_length=3, max_length=3),
 ) -> InvestmentPerformanceReportScheduleResponse:
     """Build the report-ready investment performance schedule."""
     db, user_id = ctx.db, ctx.user_id
@@ -293,15 +297,16 @@ async def get_investment_performance_report_schedule(
         raise PreconditionFailedError("period_start must be <= period_end")
     if as_of_date < period_end:
         raise PreconditionFailedError("as_of_date must be >= period_end")
-    currency = currency.strip().upper()
+    base_currency = await ctx.get_base_currency()
+    resolved_currency = currency.strip().upper() if currency is not None else base_currency
     return await build_investment_performance_report_schedule(
         db,
         user_id,
         period_start=period_start,
         period_end=period_end,
         as_of_date=as_of_date,
-        currency=currency,
-        base_currency=await ctx.get_base_currency(),
+        currency=resolved_currency,
+        base_currency=base_currency,
     )
 
 

@@ -105,6 +105,8 @@ def brokerage_payload_from_extraction_result(result: StatementExtractionResult) 
                 "asset_type": item.asset_type,
                 "sector": item.sector,
                 "geography": item.geography,
+                **({"cost_basis": str(item.cost_basis)} if item.cost_basis is not None else {}),
+                **({"unit_cost": str(item.unit_cost)} if item.unit_cost is not None else {}),
             }
             for item in result.positions
         ],

@@ -116,6 +116,8 @@ Output format (JSON object - NOT an array):
       "quantity": "10",
       "price": "190.025",
       "market_value": "1900.25",
+      "cost_basis": "1500.00",
+      "unit_cost": "150.000000",
       "currency": "USD",
       "asset_type": "stock",
       "sector": "Technology",
@@ -138,8 +140,12 @@ Important Rules:
 1. Output MUST be a single JSON object starting with `{`, NOT an array `[`, and no markdown
 2. Extract EVERY row of the holdings/positions table - do NOT truncate
 3. For each position emit at least an identifier (`symbol`/`ticker`/`isin`/`asset_identifier`),
-   a `quantity`, and a `market_value`. Optionally include the closing `price` per unit and the
-   position `currency`, `asset_type`, `sector`, and `geography` when the document shows them.
+   a `quantity`, and a `market_value`. Optionally include the closing `price` per unit,
+   `cost_basis` (total cost basis / book cost when printed, e.g. "Cost Basis Total"),
+   `unit_cost` (average cost per unit when printed), and the position `currency`,
+   `asset_type`, `sector`, and `geography` when the document shows them. Set `cost_basis`
+   and `unit_cost` to `null` (or omit) when printed as "N/A", "--", or absent — NEVER copy
+   `market_value` into `cost_basis`.
 4. All amounts/quantities as non-negative numbers or strings, no thousands separators (e.g. "1900.25", "10")
 5. Normalize EVERY date to ISO YYYY-MM-DD (convert from the source format yourself)
 6. `snapshot_date` is the as-of date of the holdings (usually the statement period end)
@@ -237,7 +243,7 @@ MariBank Singapore statement:
 # Raise this version in the same change that edits SYSTEM_PROMPT, BROKERAGE_POSITIONS_PROMPT, an entry of
 # INSTITUTION_HINTS, single-batch meta/rows templates, the shared hints block (prompts/hints.py), or the check
 # feedback block (base/findings.py). A run stores it, so an audit can tell which prompt text a run used.
-PARSING_PROMPT_TEMPLATE_VERSION = "6"
+PARSING_PROMPT_TEMPLATE_VERSION = "7"
 
 _HINTS_PURPOSE = """It never changes the output schema, the field names, the signs or the amounts.
 Use it only to find rows and fields that the document shows. Never invent data.

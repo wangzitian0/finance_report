@@ -541,3 +541,97 @@ async def test_snapshot_currency_change_converts_purchase_cost_without_relabelin
         "USD",
         Decimal("150.00"),
     )
+
+
+async def test_imported_snapshot_with_stated_cost_basis_powers_holdings_without_ledger_leak(db, test_user):
+    """#2920/#2962: Stated AtomicPosition cost_basis surfaces in holdings while ledger balance-sheet basis stays 0."""
+    snap = AtomicPosition(
+        user_id=test_user.id,
+        snapshot_date=SEPTEMBER,
+        asset_identifier="FXAIX",
+        broker="Fidelity",
+        quantity=Decimal("10"),
+        market_value=Decimal("2100.00"),
+        cost_basis=Decimal("1800.00"),
+        unit_cost=Decimal("180.000000"),
+        currency="SGD",
+        dedup_hash="fxaix_2920_stated_cost",
+        source_documents={},
+    )
+    db.add(snap)
+    await db.flush()
+    await PositionService().reconcile_positions(db, test_user.id)
+
+    service = PortfolioService()
+    current = (await service.get_holdings(db, test_user.id, base_currency="SGD"))[0]
+    as_of_sep = (await service.get_holdings(db, test_user.id, as_of_date=SEPTEMBER, base_currency="SGD"))[0]
+    summary = await service.get_portfolio_summary(db, test_user.id, base_currency="SGD")
+    position = (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == test_user.id))).scalar_one()
+    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
+
+    assert position.cost_basis is None
+    assert basis[position.account_id]["cost_basis"] == Decimal("0")
+    assert (current.cost_basis, current.unrealized_pnl, as_of_sep.cost_basis, as_of_sep.unrealized_pnl) == (
+        Decimal("1800.00"),
+        Decimal("300.00"),
+        Decimal("1800.00"),
+        Decimal("300.00"),
+    )
+    assert (summary.total_cost_basis, summary.total_unrealized_pnl, summary.positions_without_cost_count) == (
+        Decimal("1800.00"),
+        Decimal("300.00"),
+        0,
+    )
+
+
+async def test_trade_only_holding_falls_back_to_latest_trade_price_and_summary_realized_pnl(db, test_user):
+    """#2962: Trade-only positions without MarketDataPoint use latest trade price and include realized PnL in summary."""
+    cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
+    broker = Account(user_id=test_user.id, name="Fidelity", type=AccountType.ASSET, currency="SGD")
+    pnl = Account(user_id=test_user.id, name="Realized P&L", type=AccountType.INCOME, currency="SGD")
+    db.add_all([cash, broker, pnl])
+    await db.flush()
+
+    acct_svc = InvestmentAccountingService()
+    accounts = TradeAccounts(cash=cash.id, investment=broker.id, realized_pnl=pnl.id)
+    await acct_svc.post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=JUNE,
+            asset_identifier="NVDA",
+            quantity=Decimal("10"),
+            unit_price=Decimal("100.00"),
+            currency="SGD",
+        ),
+        accounts=accounts,
+    )
+    await acct_svc.post_sell(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=SEPTEMBER,
+            asset_identifier="NVDA",
+            quantity=Decimal("4"),
+            unit_price=Decimal("150.00"),
+            currency="SGD",
+        ),
+        accounts=accounts,
+    )
+    await db.flush()
+
+    portfolio = PortfolioService()
+    holdings = await portfolio.get_holdings(db, test_user.id, base_currency="SGD")
+    summary = await portfolio.get_portfolio_summary(db, test_user.id, base_currency="SGD")
+    assert len(holdings) == 1
+    assert (holdings[0].quantity, holdings[0].market_value, holdings[0].cost_basis, holdings[0].unrealized_pnl) == (
+        Decimal("6.000000"),
+        Decimal("900.00"),
+        Decimal("600.00"),
+        Decimal("300.00"),
+    )
+    assert (summary.total_unrealized_pnl, summary.total_realized_pnl, summary.net_pnl) == (
+        Decimal("300.00"),
+        Decimal("200.00"),
+        Decimal("500.00"),
+    )

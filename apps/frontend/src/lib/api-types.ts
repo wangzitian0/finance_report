@@ -2126,7 +2126,7 @@ export interface operations {
         period_start?: string | null;
         period_end?: string | null;
         as_of_date?: string | null;
-        currency?: string;
+        currency?: string | null;
       }>;
     requestBody?: never;
     responses: _R<_S["InvestmentPerformanceReportScheduleResponse"]>;

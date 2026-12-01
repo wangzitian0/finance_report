@@ -153,9 +153,8 @@ async def _portfolio_basis_for_positions(
                 market_value = await convert_money(
                     db, market_value, target_currency, rate_date=portfolio_eval_date, lazy_load=True
                 )
-                cost_basis = await convert_money(
-                    db, cost_basis, target_currency, rate_date=position.acquisition_date, lazy_load=True
-                )
+                # Translate ledger cost basis at the reporting valuation date matching _aggregate_balances_sql (#2962).
+                cost_basis = await convert_money(db, cost_basis, target_currency, rate_date=eval_date, lazy_load=True)
             except PricingError as exc:
                 raise ReportError(str(exc)) from exc
 
@@ -202,6 +201,21 @@ async def _build_portfolio_market_adjustment_lines(
     return _portfolio_market_adjustment_lines_from_basis(
         basis_by_account, asset_lines=asset_lines, target_currency=target_currency
     )
+
+
+def _split_cost_basis_and_residual(
+    amount: Decimal,
+    line: dict[str, Any],
+    basis: dict[str, Any] | None,
+) -> tuple[Decimal, Decimal] | None:
+    """Split a ledger brokerage line into (securities cost_basis, residual cash) when applicable."""
+    source_type = str(line.get("allocation_source_type") or "ledger_account")
+    if line.get("type") != AccountType.ASSET or source_type != "ledger_account" or basis is None:
+        return None
+    cost_basis = _quantize_money(Decimal(str(basis["cost_basis"])))
+    if cost_basis <= Decimal("0.00") or amount < cost_basis:
+        return None
+    return cost_basis, _quantize_money(amount - cost_basis)
 
 
 def _portfolio_market_adjustment_lines_from_basis(

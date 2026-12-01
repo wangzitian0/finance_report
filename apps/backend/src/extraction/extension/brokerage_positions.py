@@ -48,6 +48,8 @@ class BrokeragePositionSnapshot:
     asset_type: AssetType | None = None
     sector: str | None = None
     geography: str | None = None
+    cost_basis: Decimal | None = None
+    unit_cost: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -256,6 +258,13 @@ def _optional_str(value: Any) -> str | None:
     return str(value).strip() if value else None
 
 
+def _first_present(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        if key in item and item[key] is not None:
+            return item[key]
+    return None
+
+
 def _parse_structured_positions(
     payload: dict[str, Any], broker: str, snapshot_date: date | None
 ) -> list[BrokeragePositionSnapshot]:
@@ -276,6 +285,19 @@ def _parse_structured_positions(
         )
         if quantity is None or market_value is None:
             continue
+        raw_cost_basis = _clean_decimal(
+            _first_present(item, ("cost_basis", "total_cost", "total_cost_basis", "book_value", "costBasis")),
+            field="cost_basis",
+            row=identifier,
+        )
+        raw_unit_cost = _clean_decimal(
+            _first_present(
+                item,
+                ("unit_cost", "average_cost", "avg_cost", "cost_price", "cost_per_share", "unitCost", "averageCost"),
+            ),
+            field="unit_cost",
+            row=identifier,
+        )
         snapshots.append(
             BrokeragePositionSnapshot(
                 snapshot_date=_parse_date(item.get("snapshot_date") or item.get("as_of_date")) or snapshot_date,
@@ -287,6 +309,8 @@ def _parse_structured_positions(
                 asset_type=_asset_type(item.get("asset_type") or item.get("asset_class")),
                 sector=_optional_str(item.get("sector")),
                 geography=_optional_str(item.get("geography")),
+                cost_basis=_position_money(identifier, raw_cost_basis) if raw_cost_basis is not None else None,
+                unit_cost=raw_unit_cost,
             )
         )
     return snapshots
@@ -528,6 +552,10 @@ def parse_brokerage_positions_csv_rows(
     price_col = _find_csv_column(headers, ("current price", "price", "mark price", "last price"))
     currency_col = _find_csv_column(headers, ("currency", "ccy"))
     asset_type_col = _find_csv_column(headers, ("asset type", "asset class", "type", "category"))
+    cost_basis_col = _find_csv_column(headers, ("cost basis", "total cost", "book value", "cost_basis"))
+    unit_cost_col = _find_csv_column(
+        headers, ("unit cost", "average cost", "avg cost", "cost price", "cost per share", "unit_cost")
+    )
     date_col = _find_csv_date_column(headers)
 
     positions: list[dict[str, Any]] = []
@@ -545,6 +573,10 @@ def parse_brokerage_positions_csv_rows(
             continue
         currency = str(row.get(currency_col, "") or "").strip().upper() if currency_col else ""
         row_date = _coerce_date(row.get(date_col)) if date_col else None
+        cost_basis = (
+            _clean_decimal(row.get(cost_basis_col), field="cost_basis", row=identifier) if cost_basis_col else None
+        )
+        unit_cost = _clean_decimal(row.get(unit_cost_col), field="unit_cost", row=identifier) if unit_cost_col else None
         position_item: dict[str, Any] = {
             "symbol": identifier,
             "asset_identifier": identifier,
@@ -554,6 +586,10 @@ def parse_brokerage_positions_csv_rows(
             "asset_type": _optional_str(row.get(asset_type_col)) if asset_type_col else None,
             "broker": broker,
         }
+        if cost_basis is not None:
+            position_item["cost_basis"] = str(to_money(cost_basis))
+        if unit_cost is not None:
+            position_item["unit_cost"] = str(unit_cost)
         if row_date is not None:
             position_item["snapshot_date"] = row_date.isoformat()
         positions.append(position_item)
@@ -722,8 +758,10 @@ def _storable_snapshots(snapshots: list[BrokeragePositionSnapshot]) -> list[Brok
         except InvalidCurrencyError:
             reject(_unpriceable_currency_reason(snapshot.currency))
         rounded: dict[str, Decimal] = {}
-        for field in ("quantity", "market_value"):
+        for field in ("quantity", "market_value", "cost_basis", "unit_cost"):
             amount = getattr(snapshot, field)
+            if amount is None:
+                continue
             numeric = cast(Numeric, columns[field].type)
             if numeric.precision is None or numeric.scale is None:
                 continue
@@ -742,6 +780,8 @@ def _storable_snapshots(snapshots: list[BrokeragePositionSnapshot]) -> list[Brok
                 snapshot,
                 quantity=rounded.get("quantity", snapshot.quantity),
                 market_value=rounded.get("market_value", snapshot.market_value),
+                cost_basis=rounded.get("cost_basis", snapshot.cost_basis),
+                unit_cost=rounded.get("unit_cost", snapshot.unit_cost),
             )
         )
     return storable
@@ -817,6 +857,8 @@ class BrokeragePositionImportService:
                     broker=snapshot.broker,
                     quantity=snapshot.quantity,
                     market_value=snapshot.market_value,
+                    cost_basis=snapshot.cost_basis,
+                    unit_cost=snapshot.unit_cost,
                     currency=snapshot.currency,
                     asset_type=snapshot.asset_type,
                     sector=snapshot.sector,
