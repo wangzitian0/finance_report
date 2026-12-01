@@ -55,8 +55,10 @@ describe("ChatPanel", () => {
     const alerts = await S.findAllByRole("alert");
     E(alerts.map((el) => el.textContent).join(" ")).toMatch(/unavailable/i);
     E(alerts.map((el) => el.textContent).join(" ")).toMatch(/history/i);
+    E(S.getAllByText("Unable to load chat history.")).toHaveLength(1);
     X.clkBtn("Sessions");
     E(S.queryByText("No saved conversations yet.")).toBeNull();
-    E(S.getAllByRole("alert").length).toBeGreaterThanOrEqual(2);
+    E(S.getAllByText("Unable to load chat history.")).toHaveLength(1);
+    E(S.getAllByRole("alert")).toHaveLength(2);
   });
 });

@@ -511,7 +511,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
         </div>
       )}
 
-      {historyError && (
+      {!sessionsOpen && historyError && (
         <div role="alert" className="mt-4 alert-error">
           {historyError}
         </div>
