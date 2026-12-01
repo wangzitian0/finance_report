@@ -37,20 +37,20 @@ Link each open business bug to its user case in `gap_issue` (`#N` or `#N, #M`).
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **D1: Setup, Identity & Chart of Accounts** | 4 | 0 | 1 | 0 | 0 | 3 | 0 |
 | **D2: Ingestion & Multimodal Extraction** | 8 | 2 | 0 | 0 | 2 | 3 | 1 |
-| **D3: Fact Review & Human-in-the-Loop** | 8 | 1 | 2 | 2 | 1 | 2 | 0 |
-| **D4: Economic Intent & Categorization** | 6 | 1 | 1 | 3 | 0 | 1 | 0 |
+| **D3: Fact Review & Human-in-the-Loop** | 8 | 1 | 2 | 1 | 2 | 2 | 0 |
+| **D4: Economic Intent & Categorization** | 6 | 0 | 1 | 3 | 0 | 2 | 0 |
 | **D5: Cross-Source Reconciliation & Transfers** | 5 | 0 | 1 | 2 | 0 | 2 | 0 |
 | **D6: Investments & Multi-Asset Valuation** | 8 | 2 | 0 | 1 | 3 | 2 | 0 |
 | **D7: Financial Reporting & Accounting Equation Governance** | 9 | 2 | 1 | 3 | 2 | 1 | 0 |
-| **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 1 | 0 | 1 | 0 | 0 | 0 |
-| **Total** | **50** | **9** | **6** | **12** | **8** | **14** | **1** |
+| **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
+| **Total** | **50** | **7** | **7** | **11** | **9** | **15** | **1** |
 
 ### Incremental Proof Upgrade Queue
 
-- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-01 (#2978), UC-02 (#3156), UC-03 (#2957), UC-05 (#2987, #3039), UC-08 (#2983), UC-10 (#3029), UC-12 (#2964), UC-14 (#3112), UC-17 (#2965), UC-21 (#3055), UC-27 (#2928, #2890), UC-31 (#2966), UC-32 (#2920), UC-39 (#2923), UC-43 (#2963)
-- **Surface-only (`L2_SURFACE` — add E2E or benchmark)**: UC-09, UC-11, UC-18, UC-33, UC-37, UC-38, UC-40, UC-41
-- **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-15, UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-34, UC-44, UC-45, UC-47, UC-49
-- **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-04, UC-19, UC-20, UC-26, UC-28, UC-46
+- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-01 (#2978), UC-02 (#3156), UC-03 (#2957), UC-05 (#2987, #3039), UC-08 (#2983), UC-10 (#3029), UC-12 (#2964), UC-14 (#3112), UC-17 (#2965), UC-21 (#3055), UC-24 (#3105), UC-27 (#2928, #2890), UC-31 (#2966), UC-32 (#2920), UC-39 (#2923), UC-43 (#2963)
+- **Surface-only (`L2_SURFACE` — add E2E or benchmark)**: UC-09, UC-11, UC-15, UC-18, UC-33, UC-37, UC-38, UC-40, UC-41
+- **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-34, UC-44, UC-45, UC-47, UC-49
+- **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-04, UC-19, UC-20, UC-26, UC-28, UC-46, UC-50
 
 ---
 
@@ -94,7 +94,7 @@ Governs Stage-1 fact validation, mismatch defense, deduplication, rejection tria
 |---|---|---|---|---|---|---|---|
 | **UC-13** | Stage-1 Review Quick Human Approval<br>*(事实核对快速批准)* | `/statements/{id}` | `ReviewActionBar` | `POST /statements/{id}/approvals` | `Approved statements create posted journal entries with matching custody account` | `L4_FULL` | [`apps/backend/tests/api/test_statements_router.py`](../../apps/backend/tests/api/test_statements_router.py) |
 | **UC-14** | Stage-1 Balance Mismatch Defense & Rejection Guidance<br>*(链断裂防御与驳回重析引导)* | `/statements/{id}` | `LowConfidenceReviewModal` | `POST /statements/{id}/rejections` | `Mismatch prevents silent corruption; rejects in-place mutation and routes to re-parse` | `L1_PARTIAL (#3112)` | [`apps/backend/tests/api/test_statements_router.py`](../../apps/backend/tests/api/test_statements_router.py) |
-| **UC-15** | Cross-Statement Overlapping Transaction Deduplication<br>*(跨账单重叠交易去重)* | `/statements/{id}` | `ConflictResolutionDialog` | `POST /statements/{statement_id}/conflict-resolutions` | `Duplicate candidates are flagged for one reviewer confirmation; transfer pairs link in reconciliation without double-counting in ledger` | `L3_BENCH` | [`apps/backend/tests/extraction/test_statement_period_two_accounts.py`](../../apps/backend/tests/extraction/test_statement_period_two_accounts.py) |
+| **UC-15** | Cross-Statement Overlapping Transaction Deduplication<br>*(跨账单重叠交易去重)* | `/statements/{id}` | `ConflictResolutionDialog` | `POST /statements/{statement_id}/conflict-resolutions` | `Duplicate candidates are flagged for one reviewer confirmation; transfer pairs link in reconciliation without double-counting in ledger` | `L2_SURFACE` | [`apps/backend/tests/extraction/test_statement_period_two_accounts.py`](../../apps/backend/tests/extraction/test_statement_period_two_accounts.py) |
 | **UC-16** | Low Quality Document Triage and Rejection Recovery<br>*(劣质文档排查与废弃)* | `/statements/{id}` | `ConfirmDialog` | `POST /statements/{id}/rejections` | `Rejected statements excluded from general ledger and marked with taxonomy reason` | `L3_BENCH` | [`apps/backend/tests/api/test_statements_router.py`](../../apps/backend/tests/api/test_statements_router.py) |
 | **UC-17** | Contextual In-Page AI Assistant & Recovery<br>*(页内伴随式 AI 问答与容错)* | `/statements/{id}` | `StatementDetailPage` | `POST /chat` | `Metadata-preserving navigation: Chat prompt carries immutable statement metadata and gracefully recovers from SSE disconnects` | `L1_PARTIAL (#2965)` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) |
 | **UC-18** | Manual Category Correction & AI Feedback Logging<br>*(人工修改交易分类并沉淀纠偏样本)* | `/audit?tab=needs-you` | `AiSuggestionsQueue` | `POST /statements/classification-feedback` | `User category overrides persist CorrectionLog and AiFeedback entries for downstream confidence improvement` | `L2_SURFACE` | [`apps/backend/tests/extraction/test_classification_feedback_router.py`](../../apps/backend/tests/extraction/test_classification_feedback_router.py) |
@@ -112,7 +112,7 @@ Governs Stage-2 economic intent allocation, on-the-fly counter accounts, batch r
 | **UC-21** | Stage-2 Interactive Economic Intent Allocation<br>*(未归类意图交互分配)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /reconciliation/unmatched/{txn_id}/reviewed-dispositions` | `Each transaction disposition assigns counter account and posts debit/credit` | `L1_PARTIAL (#3055)` | [`apps/backend/tests/api/test_reconciliation_router.py`](../../apps/backend/tests/api/test_reconciliation_router.py) |
 | **UC-22** | On-the-Fly Counter Account Creation During Review<br>*(审核中即时新建会计科目)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /accounts` | `Created account is added to choices but requires explicit reviewer confirmation` | `L3_BENCH` | [`apps/backend/tests/accounting/test_accounts_endpoints.py`](../../apps/backend/tests/accounting/test_accounts_endpoints.py) |
 | **UC-23** | Batch Rule Commit & Clearing<br>*(规则批量自动回填与提交)* | `/reconciliation?tab=review-queue` | `Stage2ReviewQueue` | `POST /reconciliation/matches` | `Batch approve commits all matching rules atomically when checks resolved` | `L3_BENCH` | [`apps/backend/tests/api/test_reconciliation_router.py`](../../apps/backend/tests/api/test_reconciliation_router.py) |
-| **UC-24** | Payroll Gross-to-Net & Tax/CPF Deductions Split<br>*(薪资净额与税费/公积金拆分)* | `/journal` | `JournalEntryForm` | `POST /journal-entries` | `Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions` | `L4_FULL` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
+| **UC-24** | Payroll Gross-to-Net & Tax/CPF Deductions Split<br>*(薪资净额与税费/公积金拆分)* | `/journal` | `JournalEntryForm` | `POST /journal-entries` | `Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions` | `L1_PARTIAL (#3105)` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
 | **UC-25** | Mortgage Principal Amortization and Interest Split<br>*(房贷月供本息摊销拆解)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /journal-entries` | `Total Mortgage Payment == Principal Reduction (Liability) + Interest Expense` | `L3_BENCH` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
 | **UC-26** | Journal Entry Lifecycle (List, Post & Void Reversal)<br>*(日记账分录生命周期（过账与冲销）)* | `/journal` | `JournalPage` | `POST /journal-entries/{entry_id}/postings` | `Posting requires balanced debits and credits; voiding an entry creates an immutable offsetting reversal without deleting posted history` | `L3_E2E` | [`apps/backend/tests/ledger/test_journal_endpoints.py`](../../apps/backend/tests/ledger/test_journal_endpoints.py) |
 
@@ -174,7 +174,7 @@ Governs recurring subscription tracking, anomaly detection, and read-only natura
 | UC ID | User Case (EN / 中文) | UI Surface | Frontend Component | Backend Endpoint | Invariant / Accounting Rule | Proof Tier | Test Reference |
 |---|---|---|---|---|---|---|---|
 | **UC-49** | Recurring Subscriptions & Anomaly Alerts<br>*(周期扣费/重复扣款异常告警)* | `/reconciliation` | `Workbench` | `GET /reconciliation/transactions/{txn_id}/anomalies` | `Identifies recurring cadence and flags unexpected amount increases or duplicate runs` | `L3_BENCH` | [`apps/backend/tests/reconciliation/test_anomaly_detection.py`](../../apps/backend/tests/reconciliation/test_anomaly_detection.py) |
-| **UC-50** | Natural Language Financial AI Assistant with Tool Calling<br>*(自然语言财务 AI 顾问)* | `/chat` | `ChatPageClient` | `POST /chat` | `AI operates in read-only sandbox calling accounting queries with streaming response; no keyword list refuses a message before the model reads it, and the rules (secrets, read-only, finance scope, data limits) stand in the system prompt in priority order` | `L4_FULL` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) |
+| **UC-50** | Natural Language Financial AI Assistant with Tool Calling<br>*(自然语言财务 AI 顾问)* | `/chat` | `ChatPageClient` | `POST /chat` | `AI operates in read-only sandbox calling accounting queries with streaming response; no keyword list refuses a message before the model reads it, and the rules (secrets, read-only, finance scope, data limits) stand in the system prompt in priority order` | `L3_E2E` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) |
 
 ---
 

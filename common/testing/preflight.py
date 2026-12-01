@@ -62,6 +62,12 @@ OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/routers/*.py",
     "apps/backend/src/*/extension/api/*.py",
     "apps/backend/src/schemas/*.py",
+    "apps/backend/src/*/base/*.py",
+    "apps/backend/src/*/base/types/*.py",
+    "apps/backend/src/*/orm/*.py",
+    "apps/backend/src/audit/source_type_priority.py",
+    "apps/backend/src/extraction/extension/transaction_classification.py",
+    "apps/backend/src/ledger/splits.py",
     "apps/backend/src/main.py",
 )
 
@@ -287,6 +293,40 @@ CHECKS: tuple[Check, ...] = (
         why="frontend changed: eslint + tsc typecheck",
         cwd="apps/frontend",
     ),
+    _py_check(
+        "api-operations-live-callers",
+        (
+            "apps/frontend/src/lib/api-operations.ts",
+            "apps/frontend/src/*.ts",
+            "apps/frontend/src/*.tsx",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "api-operations-live-callers",
+        why="frontend operations or sources changed: non-probe endpoints require live callers or allowlist",
+    ),
+    _py_check(
+        "frontend-csp-guard",
+        (
+            "apps/frontend/next.config.mjs",
+            "apps/frontend/src/components/RootClients.tsx",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "frontend-csp-guard",
+        why="next.config.mjs or RootClients.tsx changed: CSP script-src must allow OpenPanel host and block unsafe-eval",
+    ),
+    _py_check(
+        "banned-models-guard",
+        (
+            "apps/backend/src/*.py",
+            "common/*.py",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "banned-models-guard",
+        why="backend or common Python changed: banned model must not appear in live tracked files",
+    ),
 )
 
 
@@ -344,10 +384,35 @@ def _default_git(args: Sequence[str]) -> str:
     ).stdout
 
 
-def changed_files(base: str | None = None, *, git: Git = _default_git) -> list[str]:
+def _strict_git(args: Sequence[str]) -> str:
+    proc = subprocess.run(
+        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
+    return proc.stdout
+
+
+def changed_files(
+    base: str | None = None,
+    *,
+    git: Git = _default_git,
+    fail_closed: bool = False,
+) -> list[str]:
     """Union of committed-vs-base, staged, unstaged, and untracked paths."""
+    run_git = _strict_git if (fail_closed and git is _default_git) else git
     if base is None:
-        base = git(["merge-base", "HEAD", "origin/main"]).strip() or "HEAD"
+        resolved = run_git(["merge-base", "HEAD", "origin/main"]).strip()
+        if not resolved:
+            if fail_closed:
+                raise RuntimeError(
+                    "Could not resolve merge-base against origin/main in --ci mode; pass --base <ref>"
+                )
+            resolved = "HEAD"
+        base = resolved
+    elif fail_closed and not base.strip():
+        raise RuntimeError("Base ref must be non-empty in --ci mode")
     out: set[str] = set()
     for args in (
         ["diff", "--name-only", base],
@@ -355,7 +420,7 @@ def changed_files(base: str | None = None, *, git: Git = _default_git) -> list[s
         ["diff", "--name-only", "--cached"],
         ["ls-files", "--others", "--exclude-standard"],
     ):
-        out.update(line for line in git(args).splitlines() if line.strip())
+        out.update(line for line in run_git(args).splitlines() if line.strip())
     return sorted(out)
 
 
@@ -949,12 +1014,256 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
     return 0
 
 
+PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/health"),
+        ("GET", "/livez"),
+        ("GET", "/readyz"),
+    }
+)
+
+# Verified backend endpoints with zero non-test frontend callers (bounded <= 10).
+NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
+    ("POST", "/pricing/fx/syncs"): "Manual replay trigger for scheduled FX sync",
+    ("POST", "/pricing/stocks/syncs"): "Manual replay trigger for scheduled stock sync",
+    ("POST", "/reconciliation/adjustments"): "Financial scenario benchmark caller",
+    (
+        "GET",
+        "/reports/balance-sheet/diagnostics",
+    ): "Financial scenario benchmark caller",
+    ("GET", "/journal-entries/{entry_id}"): "API and ledger single-entry lookup route",
+    ("GET", "/reconciliation/matches"): "E2E transfer journey and benchmark caller",
+    ("GET", "/pricing/valuation-components"): "E2E net worth and benchmark caller",
+    ("GET", "/pricing/market-data/status"): "E2E market data price path caller",
+    (
+        "POST",
+        "/reconciliation/consistency-checks/runs",
+    ): "E2E transfer and benchmark caller",
+    ("POST", "/portfolio/{ticker}/dividends"): "E2E personal report package caller",
+}
+
+_JS_COMMENT_OR_STRING_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/'
+)
+
+
+def strip_js_comments(text: str) -> str:
+    """Remove JS/TS line and block comments while preserving string/template literals."""
+    return _JS_COMMENT_OR_STRING_RE.sub(
+        lambda m: " " if m.group(0).startswith(("//", "/*")) else m.group(0),
+        text,
+    )
+
+
+def find_api_operation_caller_issues(
+    repo_root: Path = REPO_ROOT,
+) -> tuple[list[str], list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return `(unexpected, stale_unknown, now_used)` for live frontend callers."""
+    ops_text = (repo_root / "apps/frontend/src/lib/api-operations.ts").read_text(
+        encoding="utf-8"
+    )
+    operations = re.findall(
+        r'"([^"]+)":\s*\{\s*method:\s*"([^"]+)",\s*path:\s*"([^"]+)"\s*\}',
+        ops_text,
+    )
+    if not operations:
+        raise ValueError("failed to parse API_OPERATIONS")
+
+    fe_src = repo_root / "apps/frontend/src"
+    live_texts = [
+        strip_js_comments(p.read_text(encoding="utf-8"))
+        for p in fe_src.rglob("*")
+        if p.suffix in {".ts", ".tsx"}
+        and "__tests__" not in p.parts
+        and not p.name.endswith((".test.ts", ".test.tsx"))
+        and p.name not in {"api-operations.ts", "api-types.ts"}
+    ]
+
+    unreferenced: dict[tuple[str, str], str] = {}
+    all_non_probe: set[tuple[str, str]] = set()
+    for op_id, method, full_path in operations:
+        endpoint = (method, full_path.removeprefix("/api"))
+        if endpoint in PROBE_OPERATIONS:
+            continue
+        all_non_probe.add(endpoint)
+        if not any(op_id in text for text in live_texts):
+            unreferenced[endpoint] = op_id
+
+    unexpected = sorted(
+        f"{m} {p} ({op_id})"
+        for (m, p), op_id in unreferenced.items()
+        if (m, p) not in NON_UI_OPERATION_ALLOWLIST
+    )
+    stale_unknown = sorted(set(NON_UI_OPERATION_ALLOWLIST) - all_non_probe)
+    now_used = sorted(set(NON_UI_OPERATION_ALLOWLIST) - set(unreferenced))
+    return unexpected, stale_unknown, now_used
+
+
+def _gate_api_operations_live_callers(repo_root: Path) -> int:
+    if len(NON_UI_OPERATION_ALLOWLIST) > 10:
+        print(
+            f"ERROR: NON_UI_OPERATION_ALLOWLIST exceeds bound ({len(NON_UI_OPERATION_ALLOWLIST)} > 10)",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        unexpected, stale_unknown, now_used = find_api_operation_caller_issues(
+            repo_root
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if unexpected or stale_unknown or now_used:
+        if unexpected:
+            print(
+                f"ERROR: Non-probe API operations lack live frontend callers and allowlist entries: {unexpected}",
+                file=sys.stderr,
+            )
+        if stale_unknown:
+            print(
+                f"ERROR: Allowlist contains unknown or probe endpoints: {stale_unknown}",
+                file=sys.stderr,
+            )
+        if now_used:
+            print(
+                f"ERROR: Allowlist endpoints now have frontend callers; remove them: {now_used}",
+                file=sys.stderr,
+            )
+        return 1
+    print("[API-OPERATIONS-LIVE-CALLERS] PASSED.")
+    return 0
+
+
+def check_frontend_csp(repo_root: Path = REPO_ROOT) -> tuple[str, str]:
+    """Validate next.config.mjs script-src allows OpenPanel host and blocks 'unsafe-eval'."""
+    next_cfg = repo_root / "apps" / "frontend" / "next.config.mjs"
+    root_clients = repo_root / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
+    match = re.search('"script-src ([^"]+)"', next_cfg.read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError("no script-src directive found in next.config.mjs CSP")
+    directive = match.group(1)
+
+    analytics_match = re.search(
+        r'DEFAULT_OPENPANEL_API_URL\s*=\s*"https://([^/"]+)',
+        root_clients.read_text(encoding="utf-8"),
+    )
+    if not analytics_match:
+        raise ValueError("expected OpenPanel script host in RootClients.tsx")
+    host = analytics_match.group(1)
+    if not (
+        f"https://{host}" in directive
+        or f"https://*.{host.split('.', 1)[1]}" in directive
+    ):
+        raise ValueError(
+            f"next.config.mjs CSP script-src must allow OpenPanel host {host}"
+        )
+    if "'unsafe-eval'" in directive:
+        raise ValueError("next.config.mjs CSP script-src must block 'unsafe-eval'")
+    return directive, host
+
+
+def _gate_frontend_csp(repo_root: Path) -> int:
+    try:
+        check_frontend_csp(repo_root)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print("[FRONTEND-CSP-GUARD] PASSED.")
+    return 0
+
+
+BANNED_MODEL_RE = re.compile(r"glm-?4\.?6v", re.IGNORECASE)
+RECORDED_DATA_PREFIX = "tests/fixtures/readings/ground_truth/"
+BANNED_MODEL_TEXT_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".py",
+        ".md",
+        ".yml",
+        ".yaml",
+        ".json",
+        ".toml",
+        ".txt",
+        ".sh",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".mjs",
+        ".example",
+        ".ctmpl",
+        ".hcl",
+    }
+)
+
+
+def tracked_text_files(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Return tracked text file paths eligible for banned-model scanning."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [
+        p
+        for p in out.split("\x00")
+        if p and (Path(p).suffix in BANNED_MODEL_TEXT_SUFFIXES or p.endswith(".env.example"))
+    ]
+
+
+def find_banned_model_hits(
+    repo_root: Path = REPO_ROOT,
+) -> tuple[list[str], dict[str, list[int]], set[str]]:
+    """Scan tracked text files for banned model references, returning `(tracked, live_hits, exempt)`."""
+    tracked = tracked_text_files(repo_root)
+    hits: dict[str, list[int]] = {}
+    for rel in tracked:
+        try:
+            lines = (repo_root / rel).read_text(encoding="utf-8").splitlines()
+        except (UnicodeDecodeError, OSError):
+            continue
+        numbers = [n for n, line in enumerate(lines, 1) if BANNED_MODEL_RE.search(line)]
+        if numbers:
+            hits[rel] = numbers
+    live_hits = {p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA_PREFIX)}
+    exempt = {p for p in hits if p.startswith(RECORDED_DATA_PREFIX)}
+    return tracked, live_hits, exempt
+
+
+def _gate_banned_models(repo_root: Path) -> int:
+    tracked, live_hits, exempt = find_banned_model_hits(repo_root)
+    if len(tracked) <= 500:
+        print(
+            f"ERROR: banned-models scan tracked count too small ({len(tracked)} <= 500)",
+            file=sys.stderr,
+        )
+        return 1
+    bad_exempt = sorted(p for p in exempt if not p.endswith(".truth.json"))
+    if live_hits or bad_exempt:
+        if live_hits:
+            print(
+                f"ERROR: banned model reference found in live files: {live_hits}",
+                file=sys.stderr,
+            )
+        if bad_exempt:
+            print(
+                f"ERROR: non-truth recorded file names banned model: {bad_exempt}",
+                file=sys.stderr,
+            )
+        return 1
+    print(f"[BANNED-MODELS-GUARD] PASSED ({len(tracked)} tracked file(s) scanned).")
+    return 0
+
+
 _BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
     "backend-duration-seed": _gate_backend_duration_seed,
     "skills-mirror": _gate_skills_mirror,
     "model-entry-boundary": _gate_model_entry_boundary,
     "owner-reservation-pin": _gate_owner_reservation_pin,
     "runtime-hooks-manifest": _gate_runtime_hooks_manifest,
+    "api-operations-live-callers": _gate_api_operations_live_callers,
+    "frontend-csp-guard": _gate_frontend_csp,
+    "banned-models-guard": _gate_banned_models,
 }
 
 
@@ -1006,7 +1315,7 @@ def run(
         files = (
             args.changed
             if args.changed is not None
-            else changed_files(args.base, git=git)
+            else changed_files(args.base, git=git, fail_closed=args.ci)
         )
         selected = select_checks(files, tier=args.tier)
 

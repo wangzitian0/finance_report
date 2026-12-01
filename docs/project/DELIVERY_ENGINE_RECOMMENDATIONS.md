@@ -1,6 +1,6 @@
 # Delivery Engine Recommendations
 
-> Owner: EPIC-008 testing strategy | See: [common/testing/ci-cd.md](../../common/testing/ci-cd.md)
+> Owner: Testing governance | See: [common/testing/ci-cd.md](../../common/testing/ci-cd.md)
 
 CI and post-merge optimization baseline outside routine SSOT edits.
 

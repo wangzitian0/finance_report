@@ -357,3 +357,101 @@ def test_each_user_case_has_valid_contracts_and_test_evidence(uc: dict) -> None:
         assert bench_file.exists(), (
             f"{uc['id']} benchmark case file missing: {bench_file}"
         )
+
+
+def _runner_method_endpoints(repo_root: Path) -> dict[str, set[str]]:
+    runner_txt = (
+        repo_root / "tests/benchmarks/run_financial_scenario_benchmark.py"
+    ).read_text(encoding="utf-8")
+    methods: dict[str, set[str]] = {}
+    current: str | None = None
+    for line in runner_txt.splitlines():
+        m = re.match(r"    def (\w+)\(", line)
+        if m:
+            current = m.group(1)
+            methods[current] = set()
+        elif current:
+            for ep in re.findall(r'[f]?"(/api/[^"?{]*(?:\{[^}]+\}[^"?]*)*)', line):
+                norm = _normalize_openapi_path(ep.removeprefix("/api").split("{_qs")[0])
+                methods[current].add(norm)
+    return methods
+
+
+def _case_endpoints(
+    repo_root: Path, case_id: str, runner_endpoints: dict[str, set[str]]
+) -> set[str]:
+    ctext = (repo_root / "tests/benchmarks/cases" / f"case_{case_id}.py").read_text(
+        encoding="utf-8"
+    )
+    eps: set[str] = set()
+    for mname in re.findall(r"runner\.(\w+)\(", ctext):
+        eps |= runner_endpoints.get(mname, set())
+    for ep in re.findall(r'[f]?"(/api/[^"?]+)', ctext):
+        eps.add(_normalize_openapi_path(ep.removeprefix("/api")))
+    return eps
+
+
+def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
+    """Ban vi.mock of a proven UC's own declared component and verify audited UC semantic/endpoint bindings."""
+    repo_root = _repo_root()
+    cases = _all_user_cases()
+    by_id = {c["id"]: c for c in cases}
+
+    for uc in cases:
+        if uc.get("gap_kind") in {"gap", "partial"}:
+            continue
+        comp = uc["component"].strip()
+        fe_ref = repo_root / uc["frontend_test_ref"]
+        fe_text = fe_ref.read_text(encoding="utf-8")
+        mock_pattern = re.compile(
+            rf"""vi\.mock\(\s*["'][^"']*/{re.escape(comp)}["']"""
+        )
+        assert not mock_pattern.search(fe_text), (
+            f"{uc['id']} frontend_test_ref {uc['frontend_test_ref']} mocks its own declared component {comp}"
+        )
+
+    assert by_id["UC-50"]["benchmark_cases"] == []
+    assert (
+        by_id["UC-50"]["frontend_test_ref"]
+        == "apps/frontend/src/__tests__/chatPanelComponent.test.tsx"
+    )
+    assert derive_proof_tier(by_id["UC-50"]) == ProofTier.L3_E2E_PROVEN
+    chat_panel_test = (
+        repo_root / by_id["UC-50"]["frontend_test_ref"]
+    ).read_text(encoding="utf-8")
+    assert "ChatPanel" in chat_panel_test and "ChatPageClient" not in chat_panel_test
+
+    assert by_id["UC-17"]["benchmark_cases"] == []
+    assert by_id["UC-15"]["benchmark_cases"] == []
+
+    assert (
+        by_id["UC-09"]["frontend_test_ref"]
+        == "apps/frontend/src/__tests__/StatementUploader.test.tsx"
+    )
+    uploader_test = (repo_root / by_id["UC-09"]["frontend_test_ref"]).read_text(
+        encoding="utf-8"
+    )
+    assert "StatementUploader" in uploader_test
+
+    assert (
+        by_id["UC-16"]["frontend_test_ref"]
+        == "apps/frontend/src/__tests__/statementDetailReview.test.tsx"
+    )
+    assert by_id["UC-16"]["benchmark_cases"] == ["2"]
+    detail_review_test = (
+        repo_root / by_id["UC-16"]["frontend_test_ref"]
+    ).read_text(encoding="utf-8")
+    assert "reject" in detail_review_test.lower()
+
+    assert by_id["UC-24"]["benchmark_cases"] == ["5"]
+
+    runner_eps = _runner_method_endpoints(repo_root)
+    for uc_id in ("UC-07", "UC-15", "UC-16", "UC-17", "UC-24", "UC-50"):
+        uc = by_id[uc_id]
+        _, raw_path = uc["backend_endpoint"].split(" ", 1)
+        norm_path = _normalize_openapi_path(raw_path)
+        for cid in uc["benchmark_cases"]:
+            eps = _case_endpoints(repo_root, cid, runner_eps)
+            assert norm_path in eps, (
+                f"{uc_id} benchmark case {cid} does not exercise {uc['backend_endpoint']} (found: {sorted(eps)})"
+            )

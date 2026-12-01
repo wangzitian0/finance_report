@@ -1803,3 +1803,157 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
     assert ci_data["artifacts_count"] == 1
     assert ci_data["latest"]["sha"] == "abcdef1"
     assert any("page=2" in u for u in seen_urls)
+
+
+def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit(
+    tmp_path: Path,
+) -> None:
+    """render_html displays stage_records, artifact_floor_passed, 30-flows, and real invariant_core from JUnit."""
+    from common.testing import invariant_core
+
+    junit_dir = tmp_path / "junit"
+    junit_dir.mkdir()
+    (junit_dir / "backend-shard-1.xml").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="4" failures="0" errors="0" skipped="1">
+    <testcase classname="tests.ledger.test_accounting_equation" name="test_a" time="0.1" />
+    <testcase classname="tests.ledger.test_accounting_equation.Suite" name="test_b" time="0.1" />
+    <testcase classname="tests.reporting.test_report_integrity" name="test_c" time="0.1"><skipped message="skip" /></testcase>
+    <testcase classname="tests.api.test_unrelated" name="test_d" time="0.1"><failure message="boom" /></testcase>
+  </testsuite>
+</testsuites>
+""",
+        encoding="utf-8",
+    )
+    ic_json = tmp_path / "invariant-core-summary.json"
+    assert (
+        invariant_core.main(
+            ["--junit-dir", str(junit_dir), "--output", str(ic_json)]
+        )
+        == 0
+    )
+    ic_summary = json.loads(ic_json.read_text(encoding="utf-8"))
+    assert ic_summary["passed"] == 2
+    assert ic_summary["failed"] == 0
+    assert ic_summary["skipped"] == 1
+    assert ic_summary["errors"] == 0
+    assert ic_summary["files_covered"] == [
+        "tests/ledger/test_accounting_equation.py",
+        "tests/reporting/test_report_integrity.py",
+    ]
+
+    telemetry_out = tmp_path / "ci-post-telemetry.json"
+    assert (
+        ci_telemetry.main(
+            [
+                "--invariant-core-json",
+                str(ic_json),
+                "--sha",
+                "1234567",
+                "--ref",
+                "refs/heads/main",
+                "--event-name",
+                "push",
+                "--run-id",
+                "42",
+                "--run-url",
+                "https://github.example/runs/42",
+                "--output",
+                str(telemetry_out),
+            ]
+        )
+        == 0
+    )
+    telemetry_payload = json.loads(telemetry_out.read_text(encoding="utf-8"))
+    assert telemetry_payload["invariant_core"]["status"] == "pass"
+    assert telemetry_payload["invariant_core"]["ok"] is True
+
+    # _resolve_suite_ratchet must mark prior_sum with obs_total <= 0 as unmeasured.
+    zero_prior = qb._resolve_suite_ratchet(
+        runs=[
+            {
+                "created_at": "2026-11-24T12:00:00Z",
+                "oracle_summaries": {"pdf_corpus_oracle_summary": {"fixtures_total": 0, "fixtures_passed": 0}},
+            }
+        ],
+        latest={"created_at": "2026-11-25T12:00:00Z", "oracle_summaries": {}},
+        summary_key="pdf_corpus_oracle_summary",
+        passed_key="fixtures_passed",
+        total_key="fixtures_total",
+        policy={"total_expected": 20, "floor_passed": 18},
+        default_expected=20,
+        current_now=BOARD_NOW,
+    )
+    assert zero_prior["measurement_state"] == "unmeasured"
+
+    rendered = qb.render_html(
+        {
+            "generated_at_utc": "2026-11-25T12:00:00Z",
+            "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
+            "freshness": {"status": "FRESH", "reasons": []},
+            "capability_verdict": {"status": "PASS", "reasons": []},
+            "runtime_health": {"staging": {"env": "staging", "status": "healthy"}, "production": {"env": "production", "status": "healthy"}},
+            "stage_records": {
+                "staging": {
+                    "env": "staging",
+                    "subject": "tag:v0.3.16",
+                    "verdict": "pass",
+                    "finished_at": "2026-11-25T04:00:00Z",
+                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/1001",
+                },
+                "production": {
+                    "env": "production",
+                    "subject": "tag:v0.3.15",
+                    "verdict": "pass",
+                    "finished_at": "2026-11-25T03:00:00Z",
+                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/1000",
+                },
+            },
+            "scheduled_audit": {"completeness": {"completed": 4, "expected": 4}, "latest": {"status": "pass"}, "runs": []},
+            "benchmark_ratchet": {
+                "pdf_corpus_oracle": {
+                    "passed": 20,
+                    "total": 20,
+                    "floor_passed": 19,
+                    "artifact_floor_passed": 18,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
+                    "last_completed_at_utc": "2026-11-25T10:00:00Z",
+                },
+                "financial_scenario_benchmark": {
+                    "passed": 6,
+                    "total": 6,
+                    "floor_passed": 6,
+                    "hard_invariant_ok": True,
+                    "measurement_state": "measured_fresh",
+                    "thirty_flows_coverage": "30/30",
+                    "last_completed_at_utc": "2026-11-25T10:00:00Z",
+                },
+            },
+            "ci_post": {
+                "runs": [
+                    {
+                        "sha": "abc1234",
+                        "run_url": "https://github.com/wangzitian0/finance_report/actions/runs/99",
+                        "generated_at_utc": "2026-11-25T11:00:00Z",
+                        "execution_seconds": 200,
+                        "budget_seconds": 900,
+                        "budget_state": "within",
+                        "backend": {"percent_covered": 95.0},
+                        "frontend": {"lines_pct": 94.0, "branches_pct": 88.0},
+                        "invariant_core": telemetry_payload["invariant_core"],
+                    }
+                ]
+            },
+            "user_cases": {"total": 50, "domains": [], "tiers": {}, "refs": {}},
+        }
+    )
+    assert "Freshness Heartbeat: FRESH" in rendered
+    assert "Capability Verdict: PASS" in rendered
+    assert "tag:v0.3.16" in rendered and "tag:v0.3.15" in rendered
+    assert "2026-11-25 12:00:00 UTC+8" in rendered
+    assert "https://github.com/wangzitian0/infra2/actions/runs/1001" in rendered
+    assert "artifact floor: 18" in rendered
+    assert "30-flows: 30/30" in rendered
+    assert '<span class="badge badge-ok">pass</span>' in rendered

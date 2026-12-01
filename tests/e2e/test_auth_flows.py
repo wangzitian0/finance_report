@@ -60,7 +60,7 @@ async def test_registration_api_path(page: Page) -> None:
     await _assert_auth_api_path(
         page,
         register=True,
-        email=f"e2e_test_{uuid.uuid4().hex[:8]}@test.local",
+        email=f"e2e_test_{uuid.uuid4().hex[:8]}@test.example.com",
         button_name="Create Account",
         expected_path="auth/register",
     )
@@ -79,7 +79,9 @@ async def test_login_api_path(page: Page) -> None:
 async def test_full_registration_flow(page: Page) -> None:
     await page.goto(get_url("/login"))
     await page.get_by_test_id("auth-mode-toggle-register").click()
-    await page.get_by_label("Email").fill(f"e2e_full_{uuid.uuid4().hex[:8]}@test.local")
+    await page.get_by_label("Email").fill(
+        f"e2e_full_{uuid.uuid4().hex[:8]}@test.example.com"
+    )
     await page.get_by_label("Password", exact=True).fill("SecureTestPass123!")
     await page.get_by_role("button", name="Create Account").click()
     try:

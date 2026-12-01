@@ -62,7 +62,7 @@ jobs:
             base_sha="$(git rev-parse "${head_sha}^" 2>/dev/null || git rev-parse HEAD^)"
           fi
 
-          if ! git diff --name-only "$base_sha" "$head_sha" > changed-files.txt; then
+          if ! git diff --name-only "$base_sha...$head_sha" > changed-files.txt; then
             git diff --name-only HEAD^ HEAD > changed-files.txt
           fi
 
@@ -151,7 +151,7 @@ jobs:
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ "${CI_EVENT_NAME}" = "pull_request" ]; then
-            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci
+            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci --base "${{ github.event.pull_request.base.sha }}"
           else
             apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --all --ci
           fi
@@ -786,7 +786,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
-    if: github.ref_type != 'tag' && needs.changes.outputs.tooling_required == 'true'
+    if: github.ref_type != 'tag' && (github.event_name != 'pull_request' || needs.changes.outputs.tooling_required == 'true')
     steps:
       - uses: actions/checkout@v7
 
@@ -947,6 +947,23 @@ jobs:
           name: coverage-frontend
           path: telemetry-inputs/frontend
 
+      - name: Download backend JUnit XML test contexts
+        if: ${{ always() && (needs.backend.result == 'success' || needs.backend.result == 'failure' || needs.backend-integration.result == 'success' || needs.backend-integration.result == 'failure') }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: backend-*-test-context
+          path: telemetry-inputs/junit
+          merge-multiple: true
+
+      - name: Summarize invariant_core JUnit results
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          python -m common.testing.invariant_core \
+            --junit-dir telemetry-inputs/junit \
+            --output invariant-core-summary.json
+
       - name: Emit CI post telemetry
         if: ${{ always() }}
         continue-on-error: true
@@ -957,6 +974,7 @@ jobs:
             --timing-json ci-timing-summary.json \
             --backend-coverage-json telemetry-inputs/backend/coverage-backend-summary.json \
             --frontend-coverage-json telemetry-inputs/frontend/coverage-summary.json \
+            --invariant-core-json invariant-core-summary.json \
             --needs-json-env NEEDS_JSON \
             --sha "${{ github.sha }}" \
             --ref "${{ github.ref }}" \

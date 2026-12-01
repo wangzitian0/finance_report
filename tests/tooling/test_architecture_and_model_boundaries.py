@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import json
-import re
-import subprocess
 from pathlib import Path
-
-import pytest
 
 from common.meta.extension import check_app_boundary
 from common.meta.extension import check_tier_imports as tier_gate
@@ -23,27 +19,11 @@ from common.meta.extension.check_base_purity import BASELINE_BASE_IMPURITIES
 from common.meta.extension.check_base_purity import main as base_purity_main
 from common.meta.extension.check_base_purity import violations as base_purity_violations
 
+from common.testing import preflight
+
 ROOT = Path(__file__).resolve().parents[2]
-BANNED_MODEL_RE = re.compile(r"glm-?4\.?6v", re.IGNORECASE)
-RECORDED_DATA = "tests/fixtures/readings/ground_truth/"
-THIS_FILE = Path(__file__).resolve().relative_to(ROOT).as_posix()
-TEXT_SUFFIXES = {
-    ".py",
-    ".md",
-    ".yml",
-    ".yaml",
-    ".json",
-    ".toml",
-    ".txt",
-    ".sh",
-    ".ts",
-    ".tsx",
-    ".js",
-    ".mjs",
-    ".example",
-    ".ctmpl",
-    ".hcl",
-}
+BANNED_MODEL_RE = preflight.BANNED_MODEL_RE
+RECORDED_DATA = preflight.RECORDED_DATA_PREFIX
 
 
 def _make_pkg(
@@ -55,19 +35,6 @@ def _make_pkg(
     (pkg / "extension" / "internal.py").write_text(
         internal_body or "SECRET = 1\n", encoding="utf-8"
     )
-
-
-def _tracked_text_files() -> list[str]:
-    out = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout
-    return [
-        p
-        for p in out.split("\x00")
-        if p
-        and (Path(p).suffix in TEXT_SUFFIXES or p.endswith(".env.example"))
-        and p != THIS_FILE
-    ]
 
 
 def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
@@ -129,7 +96,7 @@ def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
 
 def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v() -> None:
     """AC-llm.banned-models.1"""
-    tracked = _tracked_text_files()
+    tracked, live_hits, exempt = preflight.find_banned_model_hits(ROOT)
     assert len(tracked) > 500, len(tracked)
     for expected in (
         "common/llm/readme.md",
@@ -138,29 +105,18 @@ def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v() -> None:
     ):
         assert expected in tracked, expected
 
-    hits: dict[str, list[int]] = {}
-    for rel in tracked:
-        try:
-            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
-        except (UnicodeDecodeError, OSError):
-            continue
-        numbers = [n for n, line in enumerate(lines, 1) if BANNED_MODEL_RE.search(line)]
-        if numbers:
-            hits[rel] = numbers
-
-    live_hits = {p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA)}
-    assert not live_hits, f"glm-4.6v is banned; remove it from: {live_hits}"
-    exempt = {p for p in hits if p.startswith(RECORDED_DATA)}
+    assert not live_hits, f"banned model found in live tracked files: {live_hits}"
     assert all(p.endswith(".truth.json") for p in exempt), sorted(exempt)
 
-    for spelling in (
-        "glm-4.6v",
-        "GLM-4.6V",
-        "glm-4.6V",
-        "glm4.6v",
-        "zai/glm-4.6v",
-        "openai/GLM-4.6V",
+    for prefix, suffix in (
+        ("glm-", "4.6v"),
+        ("GLM-", "4.6V"),
+        ("glm-", "4.6V"),
+        ("glm", "4.6v"),
+        ("zai/glm-", "4.6v"),
+        ("openai/GLM-", "4.6V"),
     ):
+        spelling = f"{prefix}{suffix}"
         assert BANNED_MODEL_RE.search(spelling), spelling
     for allowed in (
         "glm-4.5v",

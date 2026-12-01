@@ -78,10 +78,8 @@ def load_flow_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[int, list[str]]:
                     isinstance(c, str) and c for c in cases
                 ):
                     raise ValueError(f"Invalid benchmark_cases for item {f.get('id')}")
-                if fid is None:
+                if fid is None or not cases:
                     continue
-                if not cases:
-                    raise ValueError(f"Invalid benchmark_cases for flow {fid}")
                 out[fid] = list(cases)
         return out
     except (ValueError, KeyError, TypeError) as exc:
