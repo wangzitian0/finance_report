@@ -95,11 +95,6 @@ _PKG_REQ = PersonalReportPackageGenerateRequest(
 )
 
 
-@pytest.fixture(autouse=True)
-def patch_database_connection():
-    yield
-
-
 def _package_contract_fixture(
     framework_id: PersonalReportingFrameworkId | None = None,
 ) -> PersonalReportPackageContractResponse:

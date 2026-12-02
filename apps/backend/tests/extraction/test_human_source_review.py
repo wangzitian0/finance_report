@@ -166,8 +166,8 @@ async def test_human_confirmation_ownership_and_custody_guards(client, db, test_
         rebind.status_code,
         str(statement.account_id),
         foreign_acct.status_code,
-        foreign_stmt.status_code in (400, 404),
-    ) == (400, command["account_id"], 400, True)
+        foreign_stmt.status_code,
+    ) == (400, command["account_id"], 400, 404)
 
 
 async def test_revoked_retired_and_stale_reparse_envelope_guards(client, db, test_user):

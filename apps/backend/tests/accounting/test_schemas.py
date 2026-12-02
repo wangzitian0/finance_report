@@ -37,12 +37,8 @@ def test_journal_line_decimal_parsing(amount, expected) -> None:
 
 
 def test_journal_line_and_entry_schemas() -> None:
-    try:
-        obj = JournalLineCreate(account_id=uuid4(), direction=Direction.DEBIT, amount=0.1 + 0.2, currency="SGD")
-    except Exception:
-        pass
-    else:
-        assert obj.amount == Decimal("0.30")
+    with pytest.raises(ValidationError):
+        JournalLineCreate(account_id=uuid4(), direction=Direction.DEBIT, amount=0.1 + 0.2, currency="SGD")
     for bad_amt in (Decimal("0"), Decimal("-10.00")):
         with pytest.raises(ValidationError):
             JournalLineCreate(account_id=uuid4(), direction=Direction.CREDIT, amount=bad_amt, currency="SGD")

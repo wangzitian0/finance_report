@@ -725,3 +725,25 @@ async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_mont
     )
     assert gap.status_code == 200, gap.text
     assert gap.json()["cash_bridge"]["opening_gap_months"] == ["2025-02"]
+
+
+async def test_reports_package_policy_decisions_endpoint_returns_paginated_decisions(
+    client, seeded_report_data
+) -> None:
+    resp = await client.get(
+        "/reports/package/policy-decisions",
+        params={
+            "framework_id": "personal_us_gaap_like",
+            "start_date": date.today().isoformat(),
+            "end_date": date.today().isoformat(),
+            "as_of_date": date.today().isoformat(),
+            "limit": 10,
+            "offset": 0,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert isinstance(payload["decisions"], list)
+    assert payload["limit"] == 10 and payload["offset"] == 0
+    assert payload["total"] == len(payload["decisions"])
+    assert payload["total"] >= 0

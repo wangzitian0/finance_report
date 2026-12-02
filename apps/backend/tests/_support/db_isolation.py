@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -235,3 +236,38 @@ def unregister_namespace(
     else:
         leases.pop(namespace, None)
     _save_namespace_leases(leases, active_namespaces_file, cache_dir)
+
+
+_LEADING_SQL_COMMENT_RE = re.compile(r"^(?:\s|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)+")
+_LEADING_SQL_KEYWORD_RE = re.compile(r"^([A-Za-z]+)\b")
+_CTE_WRITE_KEYWORD_RE = re.compile(r"\b(?:INSERT|UPDATE|DELETE|MERGE)\b", re.IGNORECASE)
+_WRITE_STMT_PREFIXES = frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"})
+_TABLE_EXTRACT_RE = re.compile(
+    r"^(?:INSERT\s+INTO|UPDATE(?:\s+ONLY)?|DELETE\s+FROM(?:\s+ONLY)?|TRUNCATE(?:\s+TABLE)?(?:\s+ONLY)?)"
+    r"\s+(?:[\"'`]?[a-zA-Z0-9_]+[\"'`]?\.)?[\"'`]?([a-zA-Z0-9_]+)[\"'`]?(?P<tail>.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def extract_dirty_table(statement: str, known_tables: Collection[str] | None = None) -> str | None:
+    """Return the lowercase dirty table name, '__ALL__' when unknown/multi-table, or None for reads."""
+    cleaned = _LEADING_SQL_COMMENT_RE.sub("", statement)
+    kw_match = _LEADING_SQL_KEYWORD_RE.match(cleaned)
+    if kw_match is None:
+        return None
+    keyword = kw_match.group(1).upper()
+    if keyword == "WITH":
+        return "__ALL__" if _CTE_WRITE_KEYWORD_RE.search(cleaned) else None
+    if keyword == "MERGE":
+        return "__ALL__"
+    if keyword not in _WRITE_STMT_PREFIXES:
+        return None
+    match = _TABLE_EXTRACT_RE.match(cleaned)
+    if match is None:
+        return "__ALL__"
+    if keyword == "TRUNCATE" and re.match(r"^\s*,", match.group("tail")):
+        return "__ALL__"
+    table_name = match.group(1).lower()
+    if known_tables is not None and table_name not in known_tables:
+        return "__ALL__"
+    return table_name

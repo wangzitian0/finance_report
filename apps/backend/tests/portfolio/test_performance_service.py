@@ -1,4 +1,6 @@
+import ast
 import inspect
+import textwrap
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -263,10 +265,7 @@ async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, in
         _pos(test_user.id, investment_account.id, "MOON", start, qty=Decimal("1"), cost=Decimal("1.00")),
         _atom(test_user.id, date.today(), "MOON", Decimal("1000000.00"), "moon_snapshot", qty=Decimal("1")),
     )
-    try:
-        assert await calculate_xirr(db, test_user.id, base_currency="SGD") > Decimal("1000")
-    except (InsufficientDataError, XIRRCalculationError):
-        pass
+    assert await calculate_xirr(db, test_user.id, base_currency="SGD") > Decimal("1000")
     monkeypatch.setattr(
         "src.portfolio.extension.performance._xirr_newton",
         lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("forced failure")),
@@ -282,6 +281,15 @@ async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, in
     )
 
 
+def _float_call_nodes(fn) -> list[int]:
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "float"
+    ]
+
+
 def test_xirr_solver_helpers_and_AC17_10_5_no_float():
     with pytest.raises(ValueError, match="No root in"):
         performance_module._xirr_bisection(
@@ -293,12 +301,9 @@ def test_xirr_solver_helpers_and_AC17_10_5_no_float():
     newton_res = performance_module._xirr_newton(
         [Decimal("-10000"), Decimal("12000")], [0, 365], guess=Decimal("0.1"), max_iter=1, tolerance=Decimal("1e-15")
     )
-    solver_source = inspect.getsource(performance_module._xirr_newton) + inspect.getsource(
-        performance_module._xirr_bisection
-    )
     assert (
         isinstance(bisect_res, Decimal),
         isinstance(newton_res, Decimal),
-        "float_amounts" not in solver_source,
-        "float(a) for a in amounts" not in solver_source,
-    ) == (True, True, True, True)
+        _float_call_nodes(performance_module._xirr_newton),
+        _float_call_nodes(performance_module._xirr_bisection),
+    ) == (True, True, [], [])

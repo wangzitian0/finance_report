@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
-import importlib
-import importlib.util
 import json
 import subprocess
 import sys
-from collections.abc import AsyncGenerator
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
-import pytest_asyncio
+import fitz
+import pytest
 from pydantic import BaseModel, Field
+
+pytestmark = pytest.mark.no_db
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 OUTPUT_DIR = REPO_ROOT / "tests/fixtures/pdf/generated"
@@ -26,16 +26,6 @@ EXPECTED = {
         OUTPUT_DIR / "maribank_statement_fixture_expected.json",
     ),
 }
-
-
-@pytest_asyncio.fixture
-async def db_engine() -> AsyncGenerator[None, None]:
-    yield
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def patch_database_connection() -> AsyncGenerator[None, None]:
-    yield
 
 
 class StatementSchema(BaseModel):
@@ -89,16 +79,14 @@ def _hashes() -> dict[str, str]:
 def test_generated_pdfs_exist_valid_and_deterministic() -> None:
     _run_generator()
     assert OUTPUT_DIR.exists()
-    pypdf_reader = importlib.import_module("pypdf").PdfReader if importlib.util.find_spec("pypdf") is not None else None
     for institution, (pdf_path, json_path) in EXPECTED.items():
         assert pdf_path.exists() and json_path.exists()
         payload = pdf_path.read_bytes()
         assert payload.startswith(b"%PDF-") and b"%%EOF" in payload[-2048:]
-        if pypdf_reader is not None:
-            reader = pypdf_reader(str(pdf_path))
-            assert len(reader.pages) >= (6 if institution == "CMB" else 1)
+        with fitz.open(str(pdf_path)) as doc:
+            assert len(doc) >= (6 if institution == "CMB" else 1)
             if institution == "CMB":
-                first_text = reader.pages[0].extract_text() or ""
+                first_text = doc[0].get_text() or ""
                 assert "Opening Balance:" not in first_text and "Closing Balance:" not in first_text
         fixture = FixtureSchema.model_validate(json.loads(json_path.read_text(encoding="utf-8")))
         assert (fixture.institution, fixture.file, fixture.success) == (institution, pdf_path.name, True)

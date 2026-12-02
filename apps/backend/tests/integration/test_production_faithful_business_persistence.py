@@ -25,7 +25,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 def _db_url(name: str) -> str:
     return (
         make_url(
-            os.environ.get("DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test")
+            os.environ.get("DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report_test")
         )
         .set(database=name)
         .render_as_string(hide_password=False)

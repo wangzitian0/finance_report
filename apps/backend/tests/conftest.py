@@ -293,6 +293,7 @@ async def _schema_engine(test_database_url):
     import atexit
 
     from tests._support.db_isolation import (
+        extract_dirty_table,
         get_namespace,
         is_droppable_test_db,
         register_namespace,
@@ -312,15 +313,15 @@ async def _schema_engine(test_database_url):
     from src.database import Base, create_app_engine
 
     engine = create_app_engine(test_database_url, echo=False, poolclass=NullPool)
+    known_tables = frozenset(t.name.lower() for t in Base.metadata.sorted_tables)
 
     @event.listens_for(
         Engine, "before_cursor_execute"
     )  # Every engine, so a test that builds its own is tracked too (#3176).
     def _track_dirty_tables(conn, cursor, statement, parameters, context, executemany):
-        stripped = statement.strip()
-        if stripped[:10].upper().startswith(_WRITE_STMT_PREFIXES):
-            match = _TABLE_EXTRACT_RE.search(stripped)
-            _DIRTY_TABLES.add(match.group(1).lower()) if match else _DIRTY_TABLES.add("__ALL__")
+        dirty = extract_dirty_table(statement, known_tables)
+        if dirty is not None:
+            _DIRTY_TABLES.add(dirty)
 
     async with engine.begin() as conn:
         await conn.execute(text("DROP SCHEMA public CASCADE"))
@@ -343,11 +344,6 @@ async def _schema_engine(test_database_url):
         unregister_namespace(namespace)
 
 
-_WRITE_STMT_PREFIXES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE")
-_TABLE_EXTRACT_RE = re.compile(
-    "(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM|TRUNCATE(?:\\s+TABLE)?)\\s+[\\\"'\\`]?([a-zA-Z0-9_]+)[\\\"'\\`]?",
-    re.IGNORECASE,
-)
 _DIRTY_TABLES: set[str] = set()
 
 
@@ -452,18 +448,11 @@ async def client(db_engine, test_user, test_database_url):
 @pytest_asyncio.fixture(scope="function")
 async def public_client(db_engine, test_database_url):
     os.environ["DATABASE_URL"] = test_database_url
-    test_maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
-    from src import database
-
-    database.set_test_session_maker(test_maker)
     from src.main import app
 
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
-    finally:
-        database.set_test_session_maker(None)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
 
 
 @pytest.fixture(scope="session")
