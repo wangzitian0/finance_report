@@ -264,8 +264,8 @@ async def record_manual_valuation(
         ManualValuationRecorded.create(
             snapshot_id=snapshot.id,
             user_id=user_id,
-            component_type=component_type.value,
-            liquidity_class=liquidity_class.value,
+            component_type=component_type.value if hasattr(component_type, "value") else str(component_type),
+            liquidity_class=liquidity_class.value if hasattr(liquidity_class, "value") else str(liquidity_class),
             as_of=snapshot.as_of_date,
             value=snapshot.value,
             previous_value=previous_value,

@@ -383,6 +383,10 @@ def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin
     raise StatementIngestionConfigurationError(f"Unsupported classification rule type: {rule_type}")
 
 
+def _is_misc_counter_account(account: Account | None) -> bool:
+    return account is not None and "misc" in account.name.strip().lower()
+
+
 def _applied_proposal(
     classification: TransactionClassification,
     rule: ClassificationRule,
@@ -399,7 +403,7 @@ def _applied_proposal(
             classification_id=str(classification.id),
         )
         corrected_by_user = False
-    user_adjudicated = corrected_by_user or accepted_by_user or classification.confidence_score is None
+    user_adjudicated = corrected_by_user or accepted_by_user
     intent = EconomicIntent.TRANSFER if covered_by_match else _classification_intent(classification, counter_account)
     origin = (
         IntentProposalOrigin.MANUAL_ADJUDICATION
@@ -437,7 +441,9 @@ async def applied_rows_the_policy_accepts(
             continue
         proposal = _applied_proposal(pair[0], pair[1], counter_account)
         if proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION and (
-            proposal.confidence is None or proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE
+            pair[0].confidence_score is None
+            or proposal.confidence is None
+            or (proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE and _is_misc_counter_account(counter_account))
         ):
             continue
         decision = policy.decide(
@@ -583,12 +589,16 @@ async def orchestrate_statement_disposition(
             direction=txn.direction,
             description=txn.description,
         )
-        # Hard guard: AI proposals with confidence < 60% NEVER silently auto-book into misc expense; route to Stage 2 review.
+        # Hard guard: unscored rows and AI proposals < 60% targeting Miscellaneous NEVER auto-book; route to Stage 2 review.
         if (
             proposal is not None
             and proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
-            and (proposal.confidence is None or proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE)
             and txn.id not in transfer_txn_ids
+            and (
+                (classification is not None and classification.confidence_score is None)
+                or proposal.confidence is None
+                or (proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE and _is_misc_counter_account(counter_account))
+            )
         ):
             decision = DispositionDecision(
                 transaction_id=txn.id,

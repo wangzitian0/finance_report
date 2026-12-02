@@ -22,9 +22,12 @@ describe("ReconciliationWorkbench", () => {
 
   it("AC16.20.1/2/6 stats, anomalies, actions", async () => {
     wb(F.wbPresets.anom); const v1 = ren(<P />);
-    gt((await F.fAllTxt("Transfer")).length, 0); has(W.hdr); await see(W.anomTitle);
-    const h = Array.from(document.querySelectorAll("[style]")).map((el) => (el as HTMLElement).style.height);
-    gte(h.filter((x) => x === "0%").length, 2); gte(h.filter((x) => x.endsWith("%") && x !== "0%").length, 2); v1.unmount();
+    gt((await F.fAllTxt("Transfer")).length, 0); await see("Score 88"); has(W.hdr); await see(W.anomTitle);
+    await wFor(() => {
+      const h = Array.from(document.querySelectorAll("[style]")).map((el) => (el as HTMLElement).style.height);
+      gte(h.filter((x) => x === "0%").length, 2); gte(h.filter((x) => x.endsWith("%") && x !== "0%").length, 2);
+    });
+    v1.unmount();
 
     wb(); ren(<P />); await see("Rent");
     for (const [b, op, payload] of W.actions) { clk(b); await wCall(api, op, payload); }

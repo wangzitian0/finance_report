@@ -80,7 +80,6 @@ def test_AC18_15_1_policy_is_effective_dated_and_immutable_and_static_boundaries
         "src/extraction/__init__.py",
         "src/extraction/extension/correction_service.py",
         "src/extraction/extension/statement_classification_run.py",
-        "src/extraction/extension/statement_posting.py",
     ]
     verify_no_classify_writer_uninvoked(_BACKEND_SRC, MODULE_PATH)
     inc_src = (_BACKEND_SRC / "reporting" / "extension" / "income_statement.py").read_text(encoding="utf-8")
