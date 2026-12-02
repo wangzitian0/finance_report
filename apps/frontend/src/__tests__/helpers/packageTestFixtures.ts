@@ -5,12 +5,10 @@ import { expect, vi } from "vitest";
 import type { InvestmentPerformanceReportSchedule, PersonalDataQualityHealthResponse, PortfolioHolding, WorkflowEventListResponse, WorkflowStatusResponse } from "@/lib/types";
 import { balanceSheetVector } from "../fixtures/apiVectors";
 import { setTestUrl } from "./nextNavigation";
-import { normalizablePackageDocument } from "./packageDocumentFixture";
 import { btn, clk, dis, fAllTxt, fBtn, fLbl, fTid, fTxt, has, lnk, noTxt, see, tid, txt } from "./statementTestFixtures";
 export { btn, chg, clk, deferred, dis, en, fAllTxt, fBtn, fLbl, fLnk, fTid, fTxt, has, lnk, noTxt, qBtn, see, tid, txt } from "./statementTestFixtures";
 
 export type { PersonalDataQualityHealthResponse, PortfolioHolding };
-export { normalizablePackageDocument };
 
 const u = (n: string) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`;
 const D0 = "2025-05-20", D1 = "2026-05-20", T1 = "2026-05-20T12:00:00Z", P_ID = "personal-financial-report-package";

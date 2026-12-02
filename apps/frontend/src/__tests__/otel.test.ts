@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect as E, it, vi } from "vitest";
+import { FrontendTelemetry } from "@/components/FrontendTelemetry";
 import * as O from "@/lib/otel";
 import * as F from "./helpers/shellTestFixtures";
 
@@ -86,3 +89,38 @@ describe("otel", () => {
   it("initOtel", () => F.runOtelInitChecks(O, M));
   it("hooks", () => F.runOtelSpanAndErrorChecks(O));
 });
+
+describe("FrontendTelemetry (AC24.1.1)", () => {
+  beforeEach(() => {
+    O.resetOtelForTests();
+    vi.clearAllMocks();
+    M.url.c = undefined;
+    M.res.c = undefined;
+  });
+  afterEach(() => O.resetOtelForTests());
+
+  it("AC24.1.1 renders nothing and forwards runtime props to initOtel as the env map", () => {
+    const { container } = render(
+      createElement(FrontendTelemetry, {
+        endpoint: "https://otel.zitian.party/v1/traces",
+        environment: "staging",
+        serviceVersion: "abc1234",
+      }),
+    );
+    E(container).toBeEmptyDOMElement();
+    E(M.reg).toHaveBeenCalledTimes(1);
+    E(M.url.c).toBe("https://otel.zitian.party/v1/traces");
+    E(M.res.c).toMatchObject({
+      s: "finance-report-frontend",
+      v: "abc1234",
+      "deployment.environment": "staging",
+    });
+  });
+
+  it("AC24.1.1 stays a no-op when no endpoint prop is supplied (gated)", () => {
+    const { container } = render(createElement(FrontendTelemetry, {}));
+    E(container).toBeEmptyDOMElement();
+    E(M.reg).not.toHaveBeenCalled();
+    E(M.regI).not.toHaveBeenCalled();
+  });
+}); // AC-observability.fe-telemetry.1
