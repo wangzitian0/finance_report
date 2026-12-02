@@ -618,7 +618,7 @@ export async function wbErrRefreshLinksFlows(api: ApiMock, ui: React.ReactElemen
   for (const [op, msg, exp] of WB.qErrs) { mockWbApi(api, { [op]: () => Promise.reject(new Error(msg)) }); const v = ren(ui); await see(exp); v.unmount(); }
   wbErrApi(api); const v3 = ren(ui); await see("Rent"); for (const [b, err] of WB.mErrs) { clk(b); await see(err); } v3.unmount();
   mockWbApi(api, wbPresets.seq()); const v4 = ren(ui); await wFor(() => gt(allTxt("800.00").length, 0));
-  clk(WB.runM); await see("825.00"); clk(WB.runM); await see(WB.emptyMsgs[0]); has(WB.emptyMsgs); v4.unmount();
+  clk(WB.runM); await see("825.00"); clk(WB.runM); for (const m of WB.emptyMsgs) await see(m); v4.unmount();
   mockWbApi(api, wbPresets.links); ren(ui); const nv = await fRole("navigation", WB.navLbl);
   hasAttr(within(nv).getByRole("link", { name: "Matches" }), "aria-current", "page");
   inDoc(await within(within(nv).getByRole("link", { name: /Unmatched/i })).findByText("3"));

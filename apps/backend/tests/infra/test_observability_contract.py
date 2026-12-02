@@ -159,7 +159,7 @@ def test_AC10_8_4_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
             REPO_ROOT / "apps/backend/src/ledger/extension/fx_revaluation.py"
         )
         assert 'logger.debug(\n                "Skipping portfolio valuation without market price"' in _read(
-            REPO_ROOT / "apps/backend/src/reporting"
+            REPO_ROOT / "apps/backend/src/portfolio/extension/portfolio_market.py"
         )
 
 
