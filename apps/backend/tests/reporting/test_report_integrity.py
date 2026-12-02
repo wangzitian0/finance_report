@@ -272,7 +272,7 @@ async def test_archived_foreign_and_portfolio_accounts_keep_valuation(db, test_u
     from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
     from src.ledger import calculate_unrealized_fx_gains
     from src.pricing.orm.market_data import StockPrice
-    from src.reporting.extension.portfolio_market import _portfolio_market_basis_by_account
+    from src.portfolio import portfolio_market_basis_by_account as _portfolio_market_basis_by_account
 
     bank, equity, broker = await seed_accounts(
         db,

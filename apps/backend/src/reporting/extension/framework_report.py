@@ -17,10 +17,11 @@ from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReporti
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.reporting.extension.framework_policy import derive_user_framework_policy_result
 from src.reporting.extension.income_statement import generate_income_statement
-from src.reporting.extension.portfolio_market import (
-    _portfolio_market_basis_by_account,
-    _split_cost_basis_and_residual,
+from src.portfolio import (
+    portfolio_market_basis_by_account,
+    split_cost_basis_and_residual as _split_cost_basis_and_residual,
 )
+from src.pricing import PricingError
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -113,12 +114,15 @@ async def _split_portfolio_cost_basis_lines(
     portion must follow the portfolio line while any residual broker cash stays
     in cash.
     """
-    portfolio_basis_by_account = await _portfolio_market_basis_by_account(
-        db,
-        user_id,
-        as_of_date=as_of_date,
-        target_currency=target_currency,
-    )
+    try:
+        portfolio_basis_by_account = await portfolio_market_basis_by_account(
+            db,
+            user_id,
+            as_of_date=as_of_date,
+            target_currency=target_currency,
+        )
+    except PricingError as exc:
+        raise ReportError(str(exc)) from exc
     if not portfolio_basis_by_account:
         return asset_lines
 

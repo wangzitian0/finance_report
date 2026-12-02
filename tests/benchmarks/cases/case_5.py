@@ -102,9 +102,10 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
         details["holdings_count"] = len(items)
         details["symbols"] = ", ".join(str(s) for s in symbols if s is not None)
         symbols_ok = "AAPL" in symbols and "VT" in symbols
-        set_verdict(details, "symbols", symbols_ok)
+        snap_states_ok = all(item.get("verification_state") == "SNAPSHOT_ONLY" for item in items)
+        set_verdict(details, "symbols", symbols_ok and snap_states_ok)
         set_verdict(details, "holdings_count", len(items) >= 2 and symbols_ok)
-        assert symbols_ok
+        assert symbols_ok and snap_states_ok
 
         cash_acc = runner.create_account(
             client, name="Payroll Cash Account", type="ASSET", currency="SGD"
@@ -220,16 +221,16 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
             type="EXPENSE",
             currency="SGD",
         )
-        runner.post_manual_journal_entry(
+        runner.record_holding_dividend(
             client,
-            memo="Dividend Gross-to-Net & Withholding Tax Split",
-            entry_date="2025-05-05",
-            lines=[
-                je_line(payroll_cash_acc_id, "DEBIT", "70.00"),
-                je_line(div_tax_acc, "DEBIT", "30.00"),
-                je_line(div_inc_acc, "CREDIT", "100.00"),
-            ],
-            rationale="Gross Dividend (100.00) == Net Cash (70.00) + Withholding Tax (30.00)",
+            "AAPL",
+            payment_date="2025-05-05",
+            amount="100.00",
+            currency="SGD",
+            withholding_tax="30.00",
+            cash_account_id=payroll_cash_acc_id,
+            dividend_income_account_id=str(div_inc_acc["id"]),
+            withholding_tax_account_id=str(div_tax_acc["id"]),
         )
 
         mortgage_liab_acc = runner.create_account(

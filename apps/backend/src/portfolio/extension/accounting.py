@@ -34,6 +34,7 @@ DEFAULT_DIVIDEND_INCOME_CODE = "4210"
 DEFAULT_INVESTMENT_ASSET_CODE = "1210"
 DEFAULT_REALIZED_PNL_CODE = "4310"
 DEFAULT_SETTLEMENT_CASH_CODE = "1120"
+DEFAULT_WITHHOLDING_TAX_CODE = "5240"
 
 
 @dataclass(frozen=True)
@@ -539,6 +540,19 @@ class InvestmentAccountingService:
             ).id
         )
 
+        resolved_tax_id = withholding_tax_account_id
+        if resolved_tax_id is None and withholding_tax > Decimal("0"):
+            resolved_tax_id = (
+                await self._resolve_default_account(
+                    db,
+                    user_id=user_id,
+                    account_type=AccountType.EXPENSE,
+                    code=DEFAULT_WITHHOLDING_TAX_CODE,
+                    name=f"Dividend Withholding Tax ({ccy})",
+                    currency=ccy,
+                )
+            ).id
+
         resolved_base = require_base_currency(base_currency)
         fx_rate = (
             await get_exchange_rate(db, ccy, resolved_base, payment_date, lazy_load=True)
@@ -561,7 +575,7 @@ class InvestmentAccountingService:
                 cash=resolved_cash_id,
                 investment=position.account_id,
                 dividend_income=resolved_income_id,
-                withholding_tax=withholding_tax_account_id,
+                withholding_tax=resolved_tax_id,
             ),
         )
         assert result.dividend is not None
@@ -753,14 +767,13 @@ class InvestmentAccountingService:
                 f"cannot sell {quantity.value} {position.asset_identifier}; only {total_available.value} available"
             )
 
+        avg_unit_cost: Decimal | None = None
         if method == CostBasisMethod.AVGCOST:
             total_cost = Money.sum(
                 (UnitPrice(lot.unit_cost, currency_obj, unit_obj) * lot_qty for lot, lot_qty in lot_quantities),
                 currency=currency_obj,
             )
             avg_unit_cost = UnitPrice.from_total(total_cost, total_available).quantize().rate
-            for lot in lots:
-                lot.unit_cost = avg_unit_cost
 
         remaining_to_sell = quantity
         cost_basis = Money.zero(currency_obj)
@@ -768,7 +781,8 @@ class InvestmentAccountingService:
             if remaining_to_sell.is_zero():
                 break
             consumed_quantity = min(lot_quantity, remaining_to_sell)
-            cost_basis += UnitPrice(lot.unit_cost, currency_obj, unit_obj) * consumed_quantity
+            effective_unit_cost = avg_unit_cost if avg_unit_cost is not None else lot.unit_cost
+            cost_basis += UnitPrice(effective_unit_cost, currency_obj, unit_obj) * consumed_quantity
             lot_remaining = (lot_quantity - consumed_quantity).quantize()
             lot.remaining_quantity = lot_remaining.value
             if lot_remaining.is_zero():

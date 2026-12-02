@@ -21,12 +21,12 @@ from src.extraction import (
     UploadedDocument,
 )
 from src.extraction.extension.brokerage_positions import (
-    BrokeragePositionImportService,
     _parse_structured_positions,
     brokerage_currency_balances,
     looks_like_brokerage_document,
     parse_brokerage_positions,
 )
+from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.prompts.statement import BROKERAGE_POSITIONS_PROMPT, SYSTEM_PROMPT, get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.extension.service import ExtractionService

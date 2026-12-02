@@ -649,9 +649,9 @@
           "component": "HoldingsTable",
           "backend_endpoint": "POST /statements",
           "invariant": "Position quantity * average_cost == Book cost; synced across statement boundaries",
-          "backend_test_ref": "apps/backend/tests/extraction/test_brokerage_position_extraction_wiring.py",
+          "backend_test_ref": "apps/backend/tests/portfolio/test_position_lot_reconciler.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/holdingsTable.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_brokerage_upload_to_portfolio_value.py",
+          "e2e_test_ref": "apps/frontend/playwright/portfolio-dual-table-reconciliation.spec.ts",
           "benchmark_cases": [
             "5"
           ],
@@ -686,11 +686,11 @@
           ],
           "ui_surface": "/portfolio",
           "component": "HoldingDetail",
-          "backend_endpoint": "GET /portfolio/{ticker}/dividends",
+          "backend_endpoint": "POST /portfolio/{ticker}/dividends",
           "invariant": "Gross Dividend Income == Net Cash Received + Withholding Tax Expense",
           "backend_test_ref": "apps/backend/tests/portfolio/test_portfolio_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/holdingDetailPage.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "apps/frontend/playwright/portfolio-dual-table-reconciliation.spec.ts",
           "benchmark_cases": [
             "5"
           ],

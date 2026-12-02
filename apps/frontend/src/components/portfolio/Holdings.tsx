@@ -9,10 +9,27 @@ import { formatSignedPercentFromPercentValue } from "@/lib/audit/ratio/format";
 import { pnlColorClass } from "@/lib/statusLabels";
 import { portfolioHoldingHref } from "@/components/navigation";
 import { ProvenanceBadge } from "@/components/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiOperation } from "@/lib/api";
 import { NO_PURCHASE_RECORDED } from "@/lib/portfolioPerformance";
+
+const VERIFICATION_BADGES: Record<string, { label: string; cls: string }> = {
+  VERIFIED_DUAL_TABLE: { label: "Verified Dual-Table", cls: "badge-success" },
+  SNAPSHOT_ONLY: { label: "Snapshot Only", cls: "badge-muted" },
+  LOT_ONLY: { label: "Trade Lots", cls: "badge-primary" },
+  QUANTITY_DRIFT: { label: "Quantity Drift", cls: "badge-warning" },
+};
+
+function VerificationStateBadge({ state }: { state?: string | null }) {
+  const meta = state ? VERIFICATION_BADGES[state] : undefined;
+  if (!meta) return null;
+  return (
+    <span className={`badge ${meta.cls}`} data-testid={`verification-badge-${state}`}>
+      {meta.label}
+    </span>
+  );
+}
 
 /** A cost or a profit is null when no purchase is recorded for the position (#2920). */
 function optionalCurrency(value: string | null | undefined, currency: string): string {
@@ -121,6 +138,7 @@ export function HoldingsTable({
                           {h.asset_identifier}
                         </Link>
                         <ProvenanceBadge provenance={h.provenance} />
+                        <VerificationStateBadge state={h.verification_state} />
                       </span>
                       <div className="text-xs text-muted mt-0.5">
                         {formatDateDisplay(h.acquisition_date)}
@@ -181,8 +199,14 @@ export function HoldingsTable({
 
 // The body of the holding drawer that `/portfolio?ticker=` opens.
 export function HoldingDetail({ ticker }: { ticker: string }) {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"overview" | "dividends" | "realized">("overview");
   const [savingMethod, setSavingMethod] = useState(false);
+  const [divPayDate, setDivPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [divAmount, setDivAmount] = useState("");
+  const [divWithholdingTax, setDivWithholdingTax] = useState("0.00");
+  const [divCurrency, setDivCurrency] = useState("");
+  const [divError, setDivError] = useState<string | null>(null);
 
   const { data: allHoldings, isLoading, error, refetch } = useQuery({
     queryKey: ["portfolio-holdings-all"],
@@ -195,6 +219,29 @@ export function HoldingDetail({ ticker }: { ticker: string }) {
   const { data: realizedLots = [], refetch: refetchRealized } = useQuery({
     queryKey: ["portfolio-realized", ticker],
     queryFn: () => apiOperation("get_holding_realized_lots_portfolio__ticker__realized_get", { path: { ticker } }),
+  });
+
+  const recordDividendMutation = useMutation({
+    mutationFn: (body: { payment_date: string; amount: string; withholding_tax: string; currency: string }) =>
+      apiOperation("create_holding_dividend_portfolio__ticker__dividends_post", {
+        path: { ticker },
+        body: {
+          payment_date: body.payment_date,
+          amount: body.amount,
+          withholding_tax: body.withholding_tax,
+          currency: body.currency,
+          dividend_type: "ordinary",
+        },
+      }),
+    onSuccess: async () => {
+      setDivAmount("");
+      setDivWithholdingTax("0.00");
+      setDivError(null);
+      await queryClient.invalidateQueries({ queryKey: ["portfolio-dividends"] });
+      await queryClient.invalidateQueries({ queryKey: ["portfolio-holdings-all"] });
+      await refetchDividends();
+    },
+    onError: (err: Error) => setDivError(err.message),
   });
 
   const holdings = allHoldings?.filter((h) => h.asset_identifier === ticker) ?? [];
@@ -246,11 +293,14 @@ export function HoldingDetail({ ticker }: { ticker: string }) {
 
   return (
     <div>
-      <p className="mb-4 text-sm text-muted">
-        {primary.sector && `${primary.sector} · `}
-        {primary.geography && `${primary.geography} · `}
-        {primary.asset_type ?? "Equity"}
-      </p>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
+        <span>
+          {primary.sector && `${primary.sector} · `}
+          {primary.geography && `${primary.geography} · `}
+          {primary.asset_type ?? "Equity"}
+        </span>
+        <VerificationStateBadge state={primary.verification_state} />
+      </div>
 
       <div className="mb-6 flex flex-col gap-3 border-b border-[var(--border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2" role="tablist" aria-label="Holding detail views">
@@ -379,7 +429,83 @@ export function HoldingDetail({ ticker }: { ticker: string }) {
       )}
 
       {activeTab === "dividends" && (
-        <div className="card overflow-hidden min-w-0">
+        <div className="space-y-4">
+          <form
+            className="card p-4 space-y-3"
+            data-testid="record-dividend-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!divAmount.trim()) {
+                setDivError("Enter a gross dividend amount");
+                return;
+              }
+              recordDividendMutation.mutate({
+                payment_date: divPayDate,
+                amount: divAmount.trim(),
+                withholding_tax: divWithholdingTax.trim() || "0.00",
+                currency: (divCurrency.trim() || primary.currency || "USD").toUpperCase(),
+              });
+            }}
+          >
+            <h2 className="text-sm font-medium">Record Dividend</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                <span>Payment date</span>
+                <input
+                  type="date"
+                  className="input"
+                  data-testid="dividend-payment-date"
+                  value={divPayDate}
+                  onChange={(e) => setDivPayDate(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                <span>Gross dividend</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  data-testid="dividend-gross-amount"
+                  value={divAmount}
+                  onChange={(e) => setDivAmount(e.target.value)}
+                  placeholder="100.00"
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                <span>Withholding tax</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  data-testid="dividend-withholding-tax"
+                  value={divWithholdingTax}
+                  onChange={(e) => setDivWithholdingTax(e.target.value)}
+                  placeholder="15.00"
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                <span>Dividend currency</span>
+                <input
+                  className="input uppercase"
+                  data-testid="dividend-currency"
+                  value={divCurrency || primary.currency}
+                  onChange={(e) => setDivCurrency(e.target.value)}
+                  maxLength={3}
+                />
+              </label>
+            </div>
+            {divError && <p className="text-xs text-[var(--danger)]" role="alert">{divError}</p>}
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={recordDividendMutation.isPending}
+                className="btn-primary text-xs px-3 py-1.5"
+                data-testid="submit-dividend"
+              >
+                {recordDividendMutation.isPending ? "Recording..." : "Record Dividend"}
+              </button>
+            </div>
+          </form>
+
+          <div className="card overflow-hidden min-w-0">
           <div className="card-header"><h2 className="text-sm font-medium">Dividend Events</h2></div>
           <div className="overflow-x-auto max-w-full">
             <table className="w-full text-sm">
@@ -408,6 +534,7 @@ export function HoldingDetail({ ticker }: { ticker: string }) {
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

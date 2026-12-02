@@ -205,9 +205,6 @@ def discover_and_compute_edges(repo_root: Path) -> list[str]:
 
 BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset(
     {
-        "extraction::_brokerage_import_not_ready_reason",
-        "extraction::_brokerage_payload_from_persisted_extraction",
-        "extraction::_brokerage_payload_from_statement",
         "reconciliation::_candidate_is_better",
         "reconciliation::_find_many_to_one_candidates",
         "reconciliation::_find_normal_candidates",
@@ -230,11 +227,6 @@ BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset(
 
 BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset(
     {
-        "portfolio/extension/allocation.py::src.extraction.orm.layer2::AtomicPosition",
-        "portfolio/extension/holdings.py::src.extraction.orm.layer2::AtomicPosition",
-        "portfolio/extension/performance.py::src.extraction.orm.layer2::AtomicPosition",
-        "portfolio/extension/performance_report.py::src.extraction.orm.layer2::AtomicPosition",
-        "portfolio/extension/positions.py::src.extraction.orm.layer2::AtomicPosition",
         "reconciliation/data/stats.py::src.extraction.orm.layer2::AtomicTransaction",
         "reconciliation/extension/candidate_policy.py::src.extraction.orm.layer2::AtomicTransaction",
         "reconciliation/extension/consistency_checks.py::src.extraction.orm.layer2::AtomicTransaction",

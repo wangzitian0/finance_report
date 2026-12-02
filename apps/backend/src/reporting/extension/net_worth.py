@@ -29,14 +29,14 @@ from src.reporting.extension._core import (
     _single_source_currency,
 )
 from src.reporting.extension.balance_sheet import generate_balance_sheet
-from src.reporting.extension.portfolio_market import (
-    _held_on,
-    _load_portfolio_positions,
-    _portfolio_basis_for_positions,
-    _portfolio_eval_date,
-    _portfolio_market_adjustment_lines_from_basis,
-    _portfolio_market_basis_by_account,
-    _split_cost_basis_and_residual,
+from src.portfolio import (
+    held_on as _held_on,
+    load_portfolio_positions as _load_portfolio_positions,
+    portfolio_basis_for_positions as _portfolio_basis_for_positions,
+    portfolio_eval_date as _portfolio_eval_date,
+    portfolio_market_adjustment_lines_from_basis as _portfolio_market_adjustment_lines_from_basis,
+    portfolio_market_basis_by_account as _portfolio_market_basis_by_account,
+    split_cost_basis_and_residual as _split_cost_basis_and_residual,
 )
 from src.reporting.extension.reporting_calc import (
     MAX_NET_WORTH_DAILY_POINTS,

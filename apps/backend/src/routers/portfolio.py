@@ -11,11 +11,11 @@ from src.composition import (
     import_statement_brokerage_positions,
 )
 from src.deps import Ctx, ReadCtx
-from src.extraction import BrokeragePositionImportService
 from src.observability import get_logger
 from src.platform import PreconditionFailedError, ResourceNotFoundError
 from src.portfolio import (
     AssetNotFoundError,
+    BrokeragePositionImportService,
     InvestmentAccountingService,
     PortfolioNotFoundError,
     PositionService,

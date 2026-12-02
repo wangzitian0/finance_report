@@ -1,4 +1,4 @@
-"""Portfolio market-value adjustment lines."""
+"""Portfolio market-value adjustment calculation (portfolio-owned)."""
 
 from __future__ import annotations
 
@@ -11,38 +11,43 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit.money import Currency, Money
+from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Unit
 from src.audit.unit_price import UnitPrice
 from src.ledger import Account, AccountType
 from src.observability import get_logger
-from src.portfolio import AssetNotFoundError, ManagedPosition, PortfolioService
-from src.pricing import FxWarning, ManualValuationLiquidityClass, PricingError, convert_money
-from src.reporting.extension._core import REPORTING_QUANTITY_UNIT, _single_source_currency
-from src.reporting.extension.reporting_calc import (
-    ReportError,
-    _quantize_money,
-)
+from src.portfolio.base.errors import AssetNotFoundError
+from src.portfolio.extension.holdings import PortfolioService
+from src.portfolio.orm.portfolio import ManagedPosition
+from src.pricing import FxWarning, ManualValuationLiquidityClass, convert_money
 
 logger = get_logger(__name__)
 
+_PORTFOLIO_QUANTITY_UNIT = "units"
 
-async def _portfolio_eval_date(db: AsyncSession, user_id: UUID, as_of_date: date) -> date:
+
+def _single_source_currency(source_currencies: set[str], fallback: str) -> str:
+    if len(source_currencies) == 1:
+        return next(iter(source_currencies))
+    return fallback.upper()
+
+
+async def portfolio_eval_date(db: AsyncSession, user_id: UUID, as_of_date: date) -> date:
     """Return the date on which the portfolio is valued for ``as_of_date``."""
     if as_of_date == date.today():
         return await PortfolioService()._default_holdings_eval_date(db, user_id)
     return as_of_date
 
 
-def _held_on(position: ManagedPosition, eval_date: date) -> bool:
-    """Return True when ``position`` is held on ``eval_date`` (same rule as the SQL filter below)."""
+def held_on(position: ManagedPosition, eval_date: date) -> bool:
+    """Return True when ``position`` is held on ``eval_date``."""
     return position.acquisition_date <= eval_date and (
         position.disposal_date is None or position.disposal_date > eval_date
     )
 
 
-async def _load_portfolio_positions(db: AsyncSession, user_id: UUID) -> list[tuple[ManagedPosition, Account]]:
-    """Return every position of the user with its broker account, for a filter per date with ``_held_on``."""
+async def load_portfolio_positions(db: AsyncSession, user_id: UUID) -> list[tuple[ManagedPosition, Account]]:
+    """Return every position of the user with its broker account."""
     result = await db.execute(
         select(ManagedPosition, Account)
         .join(Account, ManagedPosition.account_id == Account.id)
@@ -52,7 +57,7 @@ async def _load_portfolio_positions(db: AsyncSession, user_id: UUID) -> list[tup
     return [(position, account) for position, account in result.all()]
 
 
-async def _portfolio_market_basis_by_account(
+async def portfolio_market_basis_by_account(
     db: AsyncSession,
     user_id: UUID,
     *,
@@ -61,37 +66,31 @@ async def _portfolio_market_basis_by_account(
     warnings: list[FxWarning] | None = None,
 ) -> dict[UUID, dict[str, Any]]:
     """Return converted portfolio market/cost-basis totals by broker account."""
-    portfolio_eval_date = await _portfolio_eval_date(db, user_id, as_of_date)
-
-    # Point-in-time (#1791 follow-up): a position's *current* status reflects
-    # today, not portfolio_eval_date -- a position bought before and disposed
-    # after this date was still held on it and must count. acquisition_date/
-    # disposal_date are ManagedPosition's own validity interval, so query that
-    # directly instead of the current status flag.
+    eval_date = await portfolio_eval_date(db, user_id, as_of_date)
     result = await db.execute(
         select(ManagedPosition, Account)
         .join(Account, ManagedPosition.account_id == Account.id)
         .where(ManagedPosition.user_id == user_id)
-        .where(ManagedPosition.acquisition_date <= portfolio_eval_date)
+        .where(ManagedPosition.acquisition_date <= eval_date)
         .where(
             or_(
                 ManagedPosition.disposal_date.is_(None),
-                ManagedPosition.disposal_date > portfolio_eval_date,
+                ManagedPosition.disposal_date > eval_date,
             )
         )
         .where(Account.user_id == user_id)
     )
-    return await _portfolio_basis_for_positions(
+    return await portfolio_basis_for_positions(
         db,
         user_id,
         [(position, account) for position, account in result.all()],
-        eval_date=portfolio_eval_date,
+        eval_date=eval_date,
         target_currency=target_currency,
         warnings=warnings,
     )
 
 
-async def _portfolio_basis_for_positions(
+async def portfolio_basis_for_positions(
     db: AsyncSession,
     user_id: UUID,
     positions: Sequence[tuple[ManagedPosition, Account]],
@@ -102,18 +101,17 @@ async def _portfolio_basis_for_positions(
 ) -> dict[UUID, dict[str, Any]]:
     """Value the held ``positions`` on ``eval_date`` and total them by broker account."""
     portfolio_service = PortfolioService()
-    portfolio_eval_date = eval_date
     basis_by_account: dict[UUID, dict[str, Any]] = {}
 
     for position, account in positions:
         try:
-            latest_price = await portfolio_service._get_latest_price(db, position, portfolio_eval_date, user_id)
+            latest_price = await portfolio_service._get_latest_price(db, position, eval_date, user_id)
         except AssetNotFoundError:
             logger.debug(
                 "Skipping portfolio valuation without market price",
                 position_id=str(position.id),
                 asset_identifier=position.asset_identifier,
-                as_of_date=portfolio_eval_date.isoformat(),
+                as_of_date=eval_date.isoformat(),
             )
             if warnings is not None:
                 warnings.append(
@@ -121,42 +119,29 @@ async def _portfolio_basis_for_positions(
                         "type": "missing_portfolio_price_as_of_date",
                         "asset_identifier": position.asset_identifier,
                         "account_id": str(position.account_id),
-                        "as_of_date": portfolio_eval_date.isoformat(),
+                        "as_of_date": eval_date.isoformat(),
                         "message": (
                             f"No price data available for {position.asset_identifier} on or "
-                            f"before {portfolio_eval_date.isoformat()}; excluded from this total."
+                            f"before {eval_date.isoformat()}; excluded from this total."
                         ),
                     }
                 )
             continue
-        except PricingError as exc:
-            # An FX miss inside the price lookup is a report-blocking condition,
-            # same as the convert_money misses below — never a silent skip.
-            raise ReportError(str(exc)) from exc
 
         source_currency = position.currency.upper()
-        # Value/cost flow as Money; convert only when source and target currencies
-        # differ (per-position values are not quantized here — accumulators are Decimal).
         position_quantity = position.quantity_qty.quantize()
         market_value = (
             UnitPrice(
                 latest_price,
                 Currency.of(source_currency),
-                Unit.of(REPORTING_QUANTITY_UNIT),
+                Unit.of(_PORTFOLIO_QUANTITY_UNIT),
             )
             * position_quantity
         )
-        # A position without a recorded purchase has no cost in the ledger: its ledger cost is zero (#2920).
         cost_basis = position.cost_basis_money or Money.zero(Currency.of(source_currency))
         if source_currency != target_currency.upper():
-            try:
-                market_value = await convert_money(
-                    db, market_value, target_currency, rate_date=portfolio_eval_date, lazy_load=True
-                )
-                # Translate ledger cost basis at the reporting valuation date matching _aggregate_balances_sql (#2962).
-                cost_basis = await convert_money(db, cost_basis, target_currency, rate_date=eval_date, lazy_load=True)
-            except PricingError as exc:
-                raise ReportError(str(exc)) from exc
+            market_value = await convert_money(db, market_value, target_currency, rate_date=eval_date, lazy_load=True)
+            cost_basis = await convert_money(db, cost_basis, target_currency, rate_date=eval_date, lazy_load=True)
 
         basis = basis_by_account.setdefault(
             position.account_id,
@@ -174,7 +159,7 @@ async def _portfolio_basis_for_positions(
     return basis_by_account
 
 
-async def _build_portfolio_market_adjustment_lines(
+async def build_portfolio_market_adjustment_lines(
     db: AsyncSession,
     user_id: UUID,
     *,
@@ -183,27 +168,20 @@ async def _build_portfolio_market_adjustment_lines(
     asset_lines: Sequence[dict[str, Any]],
     warnings: list[FxWarning] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build market-value adjustment lines for active portfolio positions.
-
-    Ledger journal lines often carry investment purchases at cost, while the
-    same brokerage account can also hold cash. Portfolio snapshots carry
-    current market value. Reporting includes market value minus the position
-    cost basis only when that cost basis is already represented in the ledger,
-    so cash balances are not accidentally netted out.
-    """
-    basis_by_account = await _portfolio_market_basis_by_account(
+    """Build market-value adjustment lines for active portfolio positions."""
+    basis_by_account = await portfolio_market_basis_by_account(
         db,
         user_id,
         as_of_date=as_of_date,
         target_currency=target_currency,
         warnings=warnings,
     )
-    return _portfolio_market_adjustment_lines_from_basis(
+    return portfolio_market_adjustment_lines_from_basis(
         basis_by_account, asset_lines=asset_lines, target_currency=target_currency
     )
 
 
-def _split_cost_basis_and_residual(
+def split_cost_basis_and_residual(
     amount: Decimal,
     line: dict[str, Any],
     basis: dict[str, Any] | None,
@@ -212,13 +190,13 @@ def _split_cost_basis_and_residual(
     source_type = str(line.get("allocation_source_type") or "ledger_account")
     if line.get("type") != AccountType.ASSET or source_type != "ledger_account" or basis is None:
         return None
-    cost_basis = _quantize_money(Decimal(str(basis["cost_basis"])))
+    cost_basis = to_money(Decimal(str(basis["cost_basis"])))
     if cost_basis <= Decimal("0.00") or amount < cost_basis:
         return None
-    return cost_basis, _quantize_money(amount - cost_basis)
+    return cost_basis, to_money(amount - cost_basis)
 
 
-def _portfolio_market_adjustment_lines_from_basis(
+def portfolio_market_adjustment_lines_from_basis(
     basis_by_account: dict[UUID, dict[str, Any]],
     *,
     asset_lines: Sequence[dict[str, Any]],
@@ -232,7 +210,7 @@ def _portfolio_market_adjustment_lines_from_basis(
         ledger_value = ledger_by_account.get(account_id, Decimal("0"))
         cost_basis = Decimal(str(basis["cost_basis"]))
         ledger_cost_basis = cost_basis if ledger_value >= cost_basis else Decimal("0")
-        adjustment = _quantize_money(market_value - ledger_cost_basis)
+        adjustment = to_money(market_value - ledger_cost_basis)
         if adjustment == Decimal("0.00"):
             continue
 

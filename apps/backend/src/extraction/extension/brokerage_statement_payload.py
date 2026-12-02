@@ -38,7 +38,7 @@ def reject_json_floats(value: object, path: str) -> None:
             stack.extend((item, f"{at}[{index}]") for index, item in enumerate(current))
 
 
-def _brokerage_payload_from_statement(
+def brokerage_payload_from_statement(
     statement: StatementSummary,
     transactions: list[AtomicTransaction],
 ) -> dict:
@@ -142,13 +142,13 @@ def _enrich_brokerage_payload_from_statement(
     statement_payload.setdefault("currency", statement.currency)
     enriched["statement"] = statement_payload
     if transactions and not enriched.get("positions") and not (enriched.get("transactions") or enriched.get("events")):
-        fallback_payload = _brokerage_payload_from_statement(statement, transactions)
+        fallback_payload = brokerage_payload_from_statement(statement, transactions)
         enriched["transactions"] = fallback_payload["transactions"]
         enriched["events"] = fallback_payload["events"]
     return enriched
 
 
-def _brokerage_payload_from_persisted_extraction(
+def brokerage_payload_from_persisted_extraction(
     *,
     statement: StatementSummary,
     uploaded_document: UploadedDocument | None = None,
@@ -167,7 +167,7 @@ def _brokerage_payload_from_persisted_extraction(
     return _enrich_brokerage_payload_from_statement(payload, statement, transactions)
 
 
-def _brokerage_import_not_ready_reason(statement: StatementSummary, transaction_count: int) -> str:
+def brokerage_import_not_ready_reason(statement: StatementSummary, transaction_count: int) -> str:
     """Explain why a brokerage statement cannot be imported yet."""
     _ = transaction_count
     status_value = statement.status.value if hasattr(statement.status, "value") else str(statement.status)
@@ -179,3 +179,8 @@ def _brokerage_import_not_ready_reason(statement: StatementSummary, transaction_
         return "Provider parsing has not completed; statement must be parsed before brokerage import"
 
     return f"Statement must be parsed before importing brokerage positions; current status={status_value}"
+
+
+_brokerage_payload_from_statement = brokerage_payload_from_statement
+_brokerage_payload_from_persisted_extraction = brokerage_payload_from_persisted_extraction
+_brokerage_import_not_ready_reason = brokerage_import_not_ready_reason

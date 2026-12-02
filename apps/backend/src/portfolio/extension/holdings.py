@@ -23,13 +23,17 @@ from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Quantity, Unit
 from src.audit.ratio import Ratio
 from src.audit.unit_price import UnitPrice
-from src.extraction.orm.layer2 import AtomicPosition
+from src.extraction import AtomicPosition
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine, active_journal_entry_filter
 from src.observability import get_logger
 from src.platform import paginate, require_base_currency
 from src.portfolio.base.errors import (
     AssetNotFoundError,
     PortfolioNotFoundError,
+)
+from src.portfolio.base.position_lot_reconciler import (
+    PortfolioVerificationState,
+    reconcile_position_and_lots,
 )
 from src.portfolio.orm.portfolio import (
     DividendIncome,
@@ -455,6 +459,7 @@ def _build_holding_response(
     status: PositionStatus,
     account_names: dict[UUID, str],
     atomic: AtomicPosition | None,
+    verification_state: PortfolioVerificationState = PortfolioVerificationState.SNAPSHOT_ONLY,
 ) -> HoldingResponse:
     """Construct a HoldingResponse from already-converted values and metadata."""
     return _portfolio_schemas().HoldingResponse(
@@ -476,6 +481,7 @@ def _build_holding_response(
         disposal_date=disposal_date,
         status=status,
         cost_basis_method=position.cost_basis_method,
+        verification_state=verification_state,
         account_name=account_names.get(position.account_id),
         asset_type=atomic.asset_type if atomic else None,
         sector=atomic.sector if atomic else None,
@@ -707,6 +713,30 @@ class PortfolioService:
                 target_currency=resolved_base,
                 fx_rates=fx_rates,
             )
+            recorded = recorded_summary.get(position.id)
+            meta = position.position_metadata or {}
+            has_snapshot = latest_atomic is not None or bool(meta.get("latest_snapshot_date"))
+            raw_snap_qty = meta.get("latest_snapshot_quantity")
+            snap_qty = (
+                latest_atomic.quantity
+                if latest_atomic is not None
+                else (
+                    Decimal(str(raw_snap_qty))
+                    if raw_snap_qty is not None
+                    else (position.quantity if has_snapshot else None)
+                )
+            )
+            snap_ccy = (
+                latest_atomic.currency if latest_atomic is not None else (position.currency if has_snapshot else None)
+            )
+            verdict = reconcile_position_and_lots(
+                snapshot_quantity=snap_qty,
+                snapshot_currency=snap_ccy,
+                lot_quantity=recorded.net_quantity if recorded is not None else Decimal("0"),
+                lot_cost_basis=cost_money.amount if cost_money is not None else None,
+                lot_currency=recorded.currency if recorded is not None else None,
+                has_snapshot=has_snapshot,
+            )
             holdings.append(
                 _build_holding_response(
                     position=position,
@@ -722,6 +752,7 @@ class PortfolioService:
                     status=position.status,
                     account_names=account_names,
                     atomic=latest_atomic,
+                    verification_state=verdict.state,
                 )
             )
 
@@ -869,6 +900,15 @@ class PortfolioService:
                     fx_rates=fx_rates,
                 )
             )
+            recorded = recorded_summary.get(position.id)
+            verdict = reconcile_position_and_lots(
+                snapshot_quantity=snapshot.quantity,
+                snapshot_currency=snapshot.currency,
+                lot_quantity=recorded.net_quantity if recorded is not None else Decimal("0"),
+                lot_cost_basis=cost_money.amount if cost_money is not None else None,
+                lot_currency=recorded.currency if recorded is not None else None,
+                has_snapshot=True,
+            )
             holdings.append(
                 _build_holding_response(
                     position=position,
@@ -884,6 +924,7 @@ class PortfolioService:
                     status=status,
                     account_names=account_names,
                     atomic=snapshot,
+                    verification_state=verdict.state,
                 )
             )
 

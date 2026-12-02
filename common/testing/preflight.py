@@ -1034,7 +1034,6 @@ NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/reconciliation/matches"): "E2E transfer journey and benchmark caller",
     ("GET", "/pricing/valuation-components"): "E2E net worth and benchmark caller",
     ("GET", "/pricing/market-data/status"): "E2E market data price path caller",
-    ("POST", "/portfolio/{ticker}/dividends"): "E2E personal report package caller",
 }
 
 _JS_COMMENT_OR_STRING_RE = re.compile(

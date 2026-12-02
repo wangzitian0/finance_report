@@ -57,7 +57,7 @@ export const makeCashFlow = (o: Record<string, unknown> = {}) => ({
 const makeHolding = (o: Partial<PortfolioHolding> = {}): PortfolioHolding => ({
   id: "h1", user_id: "u1", account_id: "acc1", asset_identifier: "AAPL", quantity: "10", cost_basis: "1500.00", market_value: "1800.00", unrealized_pnl: "300.00",
   unrealized_pnl_percent: "20.00", currency: "USD", native_cost_basis: o.cost_basis ?? "1500.00", native_currency: o.currency ?? "USD",
-  acquisition_date: "2025-01-15", status: "active", account_name: "IBKR", asset_type: "Equity", sector: "Technology", geography: "US", ...o,
+  acquisition_date: "2025-01-15", status: "active", verification_state: "SNAPSHOT_ONLY", account_name: "IBKR", asset_type: "Equity", sector: "Technology", geography: "US", ...o,
 });
 const schedHolding = (asset_identifier: string, quantity: string, cost_basis: string, market_value: string, unrealized_pnl: string, dividend_income = "0.00") => ({
   asset_identifier, quantity, cost_basis, market_value, unrealized_pnl, realized_pnl: "0.00", dividend_income, currency: "SGD",

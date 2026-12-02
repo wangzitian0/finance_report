@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.audit import DataProvenance
 from src.extraction import reject_json_floats
-from src.portfolio import CostBasisMethod, PositionStatus
+from src.portfolio import CostBasisMethod, PortfolioVerificationState, PositionStatus
 from src.schemas.base import (
     BaseResponse,
     CurrencyCode,
@@ -42,6 +42,7 @@ class HoldingResponse(BaseResponse):
     disposal_date: date | None = None
     status: PositionStatus
     cost_basis_method: CostBasisMethod | None = None
+    verification_state: PortfolioVerificationState = PortfolioVerificationState.SNAPSHOT_ONLY
     account_name: str | None = None
     asset_type: str | None = None
     sector: str | None = None

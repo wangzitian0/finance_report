@@ -1453,6 +1453,7 @@
   "tests/portfolio/test_portfolio_service.py::test_get_holdings_happy_and_provenance": 0.05,
   "tests/portfolio/test_portfolio_service.py::test_get_holdings_provenance_imported_with_source_document": 0.165,
   "tests/portfolio/test_portfolio_service.py::test_get_latest_price_and_atomic_helpers": 0.05,
+  "tests/portfolio/test_position_lot_reconciler.py": 0.6,
   "tests/portfolio/test_position_valuation_consistency.py::test_ac1_ac2_reporting_and_native_cost_basis_reconcile_on_holdings": 0.05,
   "tests/portfolio/test_pure_valuation_calculator.py::test_allocation_breakdown_aggregates_sorts_and_handles_empty": 0.05,
   "tests/pricing/market_data/test_lazy_fx.py::test_fetch_yahoo_fx_rate_http_and_parse_selection": 0.05,

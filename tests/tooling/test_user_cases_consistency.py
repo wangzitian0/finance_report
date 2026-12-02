@@ -186,6 +186,14 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
     assert by_id["UC-33"]["backend_endpoint"] == "POST /portfolio/trades"
     assert by_id["UC-33"]["gap_issue"] is None and not by_id["UC-33"].get("gap_kind")
     assert derive_proof_tier(by_id["UC-33"]) != ProofTier.L1_PARTIAL
+    assert (
+        by_id["UC-34"]["component"] == "HoldingDetail"
+        and by_id["UC-34"]["backend_endpoint"] == "POST /portfolio/{ticker}/dividends"
+        and by_id["UC-34"]["gap_issue"] is None
+        and not by_id["UC-34"].get("gap_kind")
+    )
+    assert derive_proof_tier(by_id["UC-34"]) == ProofTier.L4_FULL_PROOF
+    assert derive_proof_tier(by_id["UC-32"]) == ProofTier.L4_FULL_PROOF
     assert by_id["UC-39"]["gap_issue"] is None and not by_id["UC-39"].get("gap_kind")
     assert derive_proof_tier(by_id["UC-39"]) != ProofTier.L1_PARTIAL
     assert (
@@ -515,7 +523,7 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
     assert by_id["UC-24"]["benchmark_cases"] == ["5"]
 
     runner_eps = _runner_method_endpoints(repo_root)
-    for uc_id in ("UC-07", "UC-15", "UC-16", "UC-17", "UC-24", "UC-50"):
+    for uc_id in ("UC-07", "UC-15", "UC-16", "UC-17", "UC-24", "UC-34", "UC-50"):
         uc = by_id[uc_id]
         _, raw_path = uc["backend_endpoint"].split(" ", 1)
         norm_path = _normalize_openapi_path(raw_path)

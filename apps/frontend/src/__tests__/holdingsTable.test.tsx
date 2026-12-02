@@ -36,4 +36,19 @@ describe("HoldingsTable", () => {
     // The cost column is hidden below the md breakpoint, so the profit cell carries the reason too.
     expect(row?.querySelectorAll("td")[4]?.getAttribute("title")).toBe("No purchase recorded");
   });
+
+  it("UC-32 renders dual-table verification badges across Snapshot Only, Verified Dual-Table, and Drift states", () => {
+    render(
+      <HoldingsTable
+        holdings={[
+          { ...HT_PAIR[0], id: "v1", asset_identifier: "SNAP", verification_state: "SNAPSHOT_ONLY" },
+          { ...HT_PAIR[0], id: "v2", asset_identifier: "DUAL", verification_state: "VERIFIED_DUAL_TABLE" },
+          { ...HT_PAIR[0], id: "v3", asset_identifier: "DRFT", verification_state: "QUANTITY_DRIFT" },
+        ]}
+      />,
+    );
+    expect(txt("Snapshot Only")).toHaveClass("badge-muted");
+    expect(txt("Verified Dual-Table")).toHaveClass("badge-success");
+    expect(txt("Quantity Drift")).toHaveClass("badge-warning");
+  });
 }); // AC-portfolio.fe-ia-portfolio.1
