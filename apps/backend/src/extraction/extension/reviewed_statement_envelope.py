@@ -279,6 +279,31 @@ async def get_current_statement_extraction_result(
     return None if source_record is None else StatementExtractionResult.from_payload(source_record.payload)
 
 
+async def list_statement_caliber_results(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    statement_id: UUID,
+    limit: int = 25,
+) -> Sequence[StatementExtractionResultRecord]:
+    """Return persisted caliber and reconciled extraction result records for one tenant-owned statement."""
+    return (
+        (
+            await db.execute(
+                select(StatementExtractionResultRecord)
+                .where(
+                    StatementExtractionResultRecord.user_id == user_id,
+                    StatementExtractionResultRecord.statement_id == statement_id,
+                )
+                .order_by(desc(StatementExtractionResultRecord.created_at), desc(StatementExtractionResultRecord.id))
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 async def require_current_statement_envelope_trust(db: AsyncSession, *, statement: StatementSummary) -> None:
     if statement.current_extraction_result_id is None:
         return

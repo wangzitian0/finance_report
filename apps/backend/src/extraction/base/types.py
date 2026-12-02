@@ -11,10 +11,22 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    GetJsonSchemaHandler,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
 from src.audit import canonical_json_digest
 
@@ -206,11 +218,12 @@ class RunHints(BaseModel):
 
     keywords: list[HintKeyword] = Field(default_factory=list, max_length=HINT_MAX_KEYWORDS)
     note: str | None = Field(default=None, max_length=HINT_NOTE_MAX_LENGTH)
+    target_pages: list[Annotated[int, Field(ge=1, le=500)]] = Field(default_factory=list, max_length=25)
 
     @property
     def is_empty(self) -> bool:
-        """True when the hints hold no keyword and no note with a visible character."""
-        return not self.keywords and not (self.note or "").strip()
+        """True when the hints hold no keyword, no note with a visible character, and no target pages."""
+        return not self.keywords and not (self.note or "").strip() and not self.target_pages
 
     @field_validator("keywords")
     @classmethod
@@ -227,6 +240,21 @@ class RunHints(BaseModel):
                 "a note holds no control character except newline and tab, and no line or paragraph separator"
             )
         return note
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        if handler.mode == "serialization":
+            validation_schema = dict(core_schema)
+            validation_schema.pop("serialization", None)
+            return handler(validation_schema)
+        return handler(core_schema)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not data.get("target_pages"):
+            data.pop("target_pages", None)
+        return data
 
 
 @dataclass(frozen=True, slots=True)

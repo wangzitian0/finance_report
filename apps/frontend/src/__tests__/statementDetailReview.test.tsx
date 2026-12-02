@@ -323,4 +323,66 @@ describe("StatementReviewPage", () => {
     expect(warning).toHaveTextContent(warningMsg);
     expect(screen.queryByText("Parsing Failed")).toBeNull();
   });
+
+  it("renders MultiCaliberWorksheet and triggers targeted page re-extraction", async () => {
+    const revWithCalibers = {
+      ...stmt,
+      status: "parsed",
+      balance_validation_result: R.mismatchBal,
+      caliber_observations: [
+        {
+          caliber: "header_summary",
+          run_id: "r-1",
+          page_numbers: [1, 2],
+          currency: "SGD",
+          opening_balance: "1000.00",
+          closing_balance: "2000.00",
+          transaction_count: 0,
+          content_digest: "a".repeat(64),
+          created_at: "2026-06-30T00:00:00Z",
+        },
+        {
+          caliber: "line_items",
+          run_id: "r-1",
+          page_numbers: [1, 2],
+          currency: "SGD",
+          opening_balance: "1000.00",
+          closing_balance: "1800.00",
+          transaction_count: 4,
+          content_digest: "b".repeat(64),
+          created_at: "2026-06-30T00:00:01Z",
+        },
+      ],
+      caliber_reconciliation: {
+        agreed: false,
+        calibers_checked: ["header_summary", "line_items"],
+        discrepancy_pages: [2],
+        review_reasons: ["Page 2 balance gap of 200.00"],
+        checkpoint_breaks: [],
+      },
+    };
+    renP({
+      stmt: { ...stmt, status: "parsed" },
+      rev: revWithCalibers,
+      extra: (op) => (op === OP.RUN_POST ? Promise.resolve(F.mkUserRun({ seq: 2 })) : undefined),
+    });
+    await fTid("multicaliber-worksheet");
+    await see("Multi-Caliber Verification Worksheet (V1)");
+    await see("Discrepancy on pages 2");
+    clk("Re-extract page 2");
+    await wFor(() => {
+      const postCall = F.callsOf(api, OP.RUN_POST)[0];
+      expect(postCall?.[1]).toEqual({
+        path: { statement_id: "s1" },
+        body: {
+          kind: "extract",
+          hints: {
+            keywords: [],
+            note: "Re-extract discrepancy pages: 2",
+            target_pages: [2],
+          },
+        },
+      });
+    });
+  });
 });

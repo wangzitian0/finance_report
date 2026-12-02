@@ -89,6 +89,7 @@ export function ParsingAttempts({ runs }: { runs: readonly StatementRun[] }) {
           {newestFirst.map((run) => {
             const keywords = run.hints.keywords ?? [];
             const note = run.hints.note ?? "";
+            const targetPages = run.hints.target_pages ?? [];
             const stateKey = runStateKey(run);
             const diagnostics = run.diagnostics;
             const isExpanded = Boolean(expandedRunIds[run.id]);
@@ -108,8 +109,11 @@ export function ParsingAttempts({ runs }: { runs: readonly StatementRun[] }) {
                     ))}
                   </ul>
                 )}
+                {targetPages.length > 0 && (
+                  <p className="mt-1 text-xs text-muted">Target pages: {targetPages.join(", ")}</p>
+                )}
                 {note && <p className="mt-1.5 whitespace-pre-wrap break-words text-muted">Note: {note}</p>}
-                {keywords.length === 0 && !note && <p className="mt-1 text-xs text-muted">No hints</p>}
+                {keywords.length === 0 && !note && targetPages.length === 0 && <p className="mt-1 text-xs text-muted">No hints</p>}
                 {run.error_code && <p className="mt-1 text-xs text-[var(--error)]">Error: {run.error_code}</p>}
                 {diagnostics && (
                   <div className="mt-2">

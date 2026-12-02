@@ -1314,6 +1314,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             raise ExtractionError("Multimodal model is not configured")
 
         allow_multiple_accounts = document_kind == "brokerage"
+        forced_target_pages = tuple(
+            sorted({int(p) for p in (hints.target_pages if hints is not None else ()) if p >= 1})
+        )
         media_batches = await asyncio.to_thread(
             self._build_vision_media_payload_batches, file_content, file_url, file_type, mime_type
         )
@@ -1330,6 +1333,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 split_single_batch=split_single_batch,
                 file_type=file_type,
                 raw_pdf_bytes=file_content,
+                forced_target_pages=forced_target_pages,
             )
         finally:
             del file_content
@@ -1365,17 +1369,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         seed_override: int | None,
         user_id: UUID | None,
         call_fn: Callable[..., Awaitable[dict[str, Any]]],
+        forced_target_pages: Sequence[int] = (),
     ) -> tuple[dict[str, Any], CaliberReconciliationVerdict]:
+        valid_forced = tuple(sorted({int(p) for p in forced_target_pages if 1 <= int(p) <= total_pages}))
+        target_pages = tuple(sorted({*verdict.discrepancy_pages, *valid_forced}))
         if (
-            verdict.agreed
-            or not verdict.discrepancy_pages
+            (not valid_forced and verdict.agreed)
+            or not target_pages
             or file_type != "pdf"
             or not raw_pdf_bytes
             or not raw_pdf_bytes.lstrip().startswith(b"%PDF")
         ):
             return rows_obs.payload, verdict
 
-        target_pages = verdict.discrepancy_pages
         render_pages = list(target_pages) if 1 in target_pages else [1, *target_pages]
         try:
             rendered = await asyncio.to_thread(
@@ -1396,7 +1402,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             return rows_obs.payload, verdict
 
         has_context = 1 not in target_pages
-        reason_text = "; ".join(verdict.review_reasons[:3])
+        reason_text = "; ".join(verdict.review_reasons[:3]) or (
+            f"Targeted re-extraction requested for page(s) {', '.join(str(p) for p in target_pages)}"
+        )
         targeted_prompt = build_targeted_page_prompt(
             prompt,
             page_numbers=target_pages,
@@ -1477,6 +1485,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         split_single_batch: bool = False,
         file_type: str = "pdf",
         raw_pdf_bytes: bytes | None = None,
+        forced_target_pages: Sequence[int] = (),
     ) -> tuple[dict[str, Any], bool | None]:
         """Call Vision model across independent calibers and reconcile deterministically."""
 
@@ -1587,6 +1596,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     seed_override=seed_override,
                     user_id=user_id,
                     call_fn=_call,
+                    forced_target_pages=forced_target_pages,
                 )
                 rows_only_merged = {
                     k: v
@@ -1777,6 +1787,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             seed_override=seed_override,
             user_id=user_id,
             call_fn=_call,
+            forced_target_pages=forced_target_pages,
         )
         if final_rows_payload is not rows_obs.payload:
             merged = merge_paged_extractions(

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from src.extraction import (
     BankStatementStatus,
+    ExtractionCaliber,
     RunHints,
     Stage1Status,
     StatementIssueCode,
@@ -429,6 +430,38 @@ class ReviewedStatementEnvelopeResponse(BaseModel):
     created_at: datetime
 
 
+class CaliberObservationResponse(BaseModel):
+    caliber: ExtractionCaliber
+    run_id: UUID | None = None
+    page_numbers: list[int] = default_list()
+    currency: str | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+    opening_balance: str | None = None
+    closing_balance: str | None = None
+    transaction_count: int = 0
+    content_digest: str
+    discrepancy_reason: str | None = None
+    created_at: datetime
+
+
+class CaliberCheckpointBreakResponse(BaseModel):
+    page_numbers: list[int] = default_list()
+    reason: str
+    expected_delta: str | None = None
+
+
+class CaliberReconciliationResponse(BaseModel):
+    agreed: bool
+    calibers_checked: list[str] = default_list()
+    header_closing_match: bool | None = None
+    header_vs_rows_meta_match: bool | None = None
+    chain_break_index: int | None = None
+    discrepancy_pages: list[int] = default_list()
+    review_reasons: list[str] = default_list()
+    checkpoint_breaks: list[CaliberCheckpointBreakResponse] = default_list()
+
+
 class StatementReviewResponse(BankStatementResponse):
     stage1_status: Stage1Status | None = None
     balance_validation_result: BalanceValidationResult | None = None
@@ -438,6 +471,8 @@ class StatementReviewResponse(BankStatementResponse):
     source_missing_facts: list[str] = default_list()
     source_envelope_reviewable: bool = False
     reviewed_envelope: ReviewedStatementEnvelopeResponse | None = None
+    caliber_observations: list[CaliberObservationResponse] = default_list()
+    caliber_reconciliation: CaliberReconciliationResponse | None = None
     model_config = ConfigDict(from_attributes=True)
 
 

@@ -36,6 +36,8 @@ def hints_block(hints: RunHints | None, purpose: str) -> str:
         lines.append(f"Keywords: {json.dumps(list(hints.keywords), ensure_ascii=False)}\n")
     if (hints.note or "").strip():
         lines.append(f"Note: {json.dumps(hints.note, ensure_ascii=False)}\n")
+    if hints.target_pages:
+        lines.append(f"Target pages: {json.dumps(list(hints.target_pages))}\n")
     lines.append(_HINTS_BLOCK_END)
     return "".join(lines)
 
@@ -53,10 +55,13 @@ def run_prompt_digest(
     can recompute the digest. The final prompt also depends on the other run inputs, such as the institution,
     which the digest does not name.
     """
+    hints_dump = hints.model_dump(mode="json")
+    if not hints_dump.get("target_pages"):
+        hints_dump.pop("target_pages", None)
     payload: dict[str, object] = {
         "template_version": template_version,
         "model": model,
-        "hints": hints.model_dump(mode="json"),
+        "hints": hints_dump,
     }
     if few_shot_examples:
         payload["few_shot_examples"] = [dict(example) for example in few_shot_examples]

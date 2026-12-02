@@ -468,6 +468,35 @@ export interface components {
       reconcile_updated: number;
       skipped: number;
     };
+    CaliberCheckpointBreakResponse: {
+      expected_delta?: string | null;
+      page_numbers?: number[];
+      reason: string;
+    };
+    CaliberObservationResponse: {
+      caliber: _S["ExtractionCaliber"];
+      closing_balance?: string | null;
+      content_digest: string;
+      created_at: string;
+      currency?: string | null;
+      discrepancy_reason?: string | null;
+      opening_balance?: string | null;
+      page_numbers?: number[];
+      period_end?: string | null;
+      period_start?: string | null;
+      run_id?: string | null;
+      transaction_count: number;
+    };
+    CaliberReconciliationResponse: {
+      agreed: boolean;
+      calibers_checked?: string[];
+      chain_break_index?: number | null;
+      checkpoint_breaks?: _S["CaliberCheckpointBreakResponse"][];
+      discrepancy_pages?: number[];
+      header_closing_match?: boolean | null;
+      header_vs_rows_meta_match?: boolean | null;
+      review_reasons?: string[];
+    };
     CashFlowBridge: {
       cash_delta: string;
       classified_activity: string;
@@ -746,6 +775,7 @@ export interface components {
     };
     ExportFormat: "csv";
     ExportReportType: "balance-sheet" | "income-statement" | "cash-flow";
+    ExtractionCaliber: "header_summary" | "line_items" | "page_checkpoints" | "targeted_page" | "reconciled";
     FrameworkPolicyDecision: {
       accepted_value?: string | null;
       classification?: string | null;
@@ -1693,6 +1723,7 @@ export interface components {
     RunHints: {
       keywords?: string[];
       note?: string | null;
+      target_pages?: number[];
     };
     RunKind: "extract" | "classify";
     RunState: "requested" | "running" | "succeeded" | "failed" | "cancelled";
@@ -1741,6 +1772,8 @@ export interface components {
       balance_validation_result?: _S["BalanceValidationResult"] | null;
       brokerage_import_failed: boolean;
       brokerage_import_failure_reason?: string | null;
+      caliber_observations?: _S["CaliberObservationResponse"][];
+      caliber_reconciliation?: _S["CaliberReconciliationResponse"] | null;
       closing_balance: string | null;
       confidence_score: number | null;
       created_at: string;

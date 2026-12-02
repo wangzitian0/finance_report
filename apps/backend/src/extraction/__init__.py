@@ -155,6 +155,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     confirm_reviewed_statement_envelope,
     current_reviewed_statement_envelope,
     get_current_statement_extraction_result,
+    list_statement_caliber_results,
     persist_caliber_observation_result,
     persist_statement_extraction_result,
 )
@@ -432,6 +433,7 @@ __all__ = [
     "pending_stage1_review_filter",
     "persist_caliber_observation_result",
     "persist_statement_extraction_result",
+    "list_statement_caliber_results",
     "CaliberObservation",
     "CaliberReconciliationVerdict",
     "DiscrepancyTarget",

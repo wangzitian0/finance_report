@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import mimetypes
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -64,6 +64,7 @@ from src.extraction import (
     list_runs,
     posting_count_or_conflict,
     list_runs_page,
+    list_statement_caliber_results,
     load_evidence_lineage,
     pending_stage1_review_filter,
     record_classification_feedback,
@@ -120,6 +121,9 @@ from src.schemas.extraction import (
     AiSuggestionListResponse,
     AiSuggestionResponse,
     BalanceValidationResult,
+    CaliberCheckpointBreakResponse,
+    CaliberObservationResponse,
+    CaliberReconciliationResponse,
     CorrectionLoopReplayResponse,
     CorrectionRequest,
     CorrectionResponse,
@@ -896,6 +900,74 @@ async def delete_statement(statement_id: UUID, ctx: Ctx) -> None:
     await ctx.db.flush()
 
 
+def _parse_iso_date_or_none(raw: object) -> date | None:
+    if isinstance(raw, date):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return date.fromisoformat(raw.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _build_caliber_review_payload(
+    caliber_records: Sequence[Any],
+    current_metadata: Mapping[str, Any] | None = None,
+) -> tuple[list[CaliberObservationResponse], CaliberReconciliationResponse | None]:
+    observations: list[CaliberObservationResponse] = []
+    reconciliation: CaliberReconciliationResponse | None = None
+    reconcile_raw: Any = current_metadata.get("caliber_reconciliation") if isinstance(current_metadata, dict) else None
+    for rec in caliber_records:
+        payload = rec.payload if isinstance(rec.payload, dict) else {}
+        balances = payload.get("balances") if isinstance(payload.get("balances"), list) else []
+        first_bal = balances[0] if balances and isinstance(balances[0], dict) else {}
+        opening = first_bal.get("opening")
+        closing = first_bal.get("closing")
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if reconcile_raw is None and isinstance(metadata.get("caliber_reconciliation"), dict):
+            reconcile_raw = metadata["caliber_reconciliation"]
+        txns = payload.get("transactions")
+        discrepancy_reason = metadata.get("discrepancy_reason")
+        observations.append(
+            CaliberObservationResponse(
+                caliber=rec.caliber,
+                run_id=rec.run_id,
+                page_numbers=[int(p) for p in (rec.page_numbers or []) if isinstance(p, int)],
+                currency=payload.get("statement_currency") or first_bal.get("currency"),
+                period_start=_parse_iso_date_or_none(payload.get("period_start")),
+                period_end=_parse_iso_date_or_none(payload.get("period_end")),
+                opening_balance=str(opening) if opening is not None else None,
+                closing_balance=str(closing) if closing is not None else None,
+                transaction_count=len(txns) if isinstance(txns, list) else 0,
+                content_digest=rec.content_digest,
+                discrepancy_reason=str(discrepancy_reason) if discrepancy_reason else None,
+                created_at=rec.created_at,
+            )
+        )
+    if isinstance(reconcile_raw, dict):
+        breaks = [
+            CaliberCheckpointBreakResponse(
+                page_numbers=[int(p) for p in (item.get("page_numbers") or []) if isinstance(p, int)],
+                reason=str(item.get("reason") or ""),
+                expected_delta=str(item["expected_delta"]) if item.get("expected_delta") is not None else None,
+            )
+            for item in (reconcile_raw.get("checkpoint_breaks") or [])
+            if isinstance(item, dict)
+        ]
+        reconciliation = CaliberReconciliationResponse(
+            agreed=bool(reconcile_raw.get("agreed", True)),
+            calibers_checked=[str(c) for c in (reconcile_raw.get("calibers_checked") or [])],
+            header_closing_match=reconcile_raw.get("header_closing_match"),
+            header_vs_rows_meta_match=reconcile_raw.get("header_vs_rows_meta_match"),
+            chain_break_index=reconcile_raw.get("chain_break_index"),
+            discrepancy_pages=[int(p) for p in (reconcile_raw.get("discrepancy_pages") or []) if isinstance(p, int)],
+            review_reasons=[str(r) for r in (reconcile_raw.get("review_reasons") or [])],
+            checkpoint_breaks=breaks,
+        )
+    return observations, reconciliation
+
+
 @router.get("/{statement_id}/review", response_model=StatementReviewResponse)
 async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> StatementReviewResponse:
     """Get Stage 1 review data for a statement."""
@@ -908,6 +980,11 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
     reviewed_envelope = await current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement.id)
     source_result = await get_current_statement_extraction_result(db, user_id=user_id, statement_id=statement.id)
     source_result_digest = source_result.content_digest if source_result is not None else None
+    caliber_records = await list_statement_caliber_results(db, user_id=user_id, statement_id=statement.id)
+    caliber_observations, caliber_reconciliation = _build_caliber_review_payload(
+        caliber_records,
+        statement.extraction_metadata if isinstance(statement.extraction_metadata, dict) else None,
+    )
 
     suggestions = await classification_suggestions(db, [t.id for t in transactions])
     base_response = compose_statement_response(statement, uploaded_document, transactions, suggestions=suggestions)
@@ -934,6 +1011,8 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         if reviewed_envelope is not None
         else None,
         balance_validation_result=BalanceValidationResult.model_validate(validation_result),
+        caliber_observations=caliber_observations,
+        caliber_reconciliation=caliber_reconciliation,
     )
 
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 import { useToast } from "@/components/ui/Toast";
 import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
@@ -11,12 +11,13 @@ function getFileExtension(fileName: string): string {
   return fileName.split(".").pop()?.toLowerCase() || "";
 }
 
-type UploaderKind = "all" | "statement" | "csv";
+type UploaderKind = "all" | "statement" | "csv" | "receipt";
 
 const KIND_CONFIG: Record<UploaderKind, { extensions: string[]; acceptAttr: string; typesLabel: string }> = {
   all: { extensions: ["pdf", "csv", "png", "jpg", "jpeg"], acceptAttr: ".pdf,.csv,.png,.jpg,.jpeg", typesLabel: "PDF, CSV, PNG, or JPG" },
   statement: { extensions: ["pdf", "png", "jpg", "jpeg"], acceptAttr: ".pdf,.png,.jpg,.jpeg", typesLabel: "PDF, PNG, or JPG" },
   csv: { extensions: ["csv"], acceptAttr: ".csv", typesLabel: "CSV" },
+  receipt: { extensions: ["png", "jpg", "jpeg", "pdf"], acceptAttr: "image/*,.pdf", typesLabel: "Receipt photo, screenshot, or PDF" },
 };
 
 interface StatementUploaderProps {
@@ -29,8 +30,10 @@ export default function StatementUploader({ onUploadComplete, onError, kind = "a
   const uploaderConfig = KIND_CONFIG[kind];
   const reactId = useId().replace(/:/g, "");
   const fileInputId = `file-upload-${reactId}`;
+  const cameraInputId = `camera-upload-${reactId}`;
   const institutionId = `institution-${reactId}`;
   const banksListId = `banks-list-${reactId}`;
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const { showToast } = useToast();
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -130,6 +133,18 @@ export default function StatementUploader({ onUploadComplete, onError, kind = "a
           id={fileInputId}
           data-testid={`uploader-file-${kind}`}
         />
+        {kind !== "csv" && (
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => { if (e.target.files && e.target.files.length > 0) validateAndSetFiles(e.target.files); }}
+            className="hidden"
+            id={cameraInputId}
+            data-testid={`uploader-camera-${kind}`}
+          />
+        )}
         <label htmlFor={fileInputId} className="cursor-pointer block">
           <div className="flex flex-col items-center">
             <div className={`w-10 h-10 rounded-md flex items-center justify-center mb-3 ${files.length > 0 ? "bg-[var(--success-muted)]" : "bg-[var(--background-muted)]"}`}>
@@ -157,12 +172,30 @@ export default function StatementUploader({ onUploadComplete, onError, kind = "a
               </>
             ) : (
               <>
-                <p className="font-medium">Drop files here or click to upload</p>
+                <p className="font-medium">
+                  {kind === "receipt" ? "Capture or drop a receipt / bank screenshot" : "Drop files here or click to upload"}
+                </p>
                 <p className="text-xs text-muted mt-1">{uploaderConfig.typesLabel} (max 10MB)</p>
               </>
             )}
           </div>
         </label>
+        {kind !== "csv" && (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              data-testid="uploader-capture-receipt"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                cameraInputRef.current?.click();
+              }}
+              className="btn-secondary btn-sm text-xs"
+            >
+              Capture receipt / screenshot
+            </button>
+          </div>
+        )}
       </div>
 
       <div>

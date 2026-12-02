@@ -24,6 +24,7 @@ import {
   BalanceIndicator,
   BrokerageImportResultBanner,
   ConflictResolutionDialog,
+  MultiCaliberWorksheet,
   ReviewActionBar,
   SourceEnvelopeConfirmation,
   StatementHeader,
@@ -683,6 +684,22 @@ export default function StatementDetailPage() {
         </div>
       )}
       {review && <BalanceIndicator openingBalance={review.opening_balance} closingBalance={review.closing_balance} validationResult={validationResult} currency={review.currency || "SGD"} />}
+      {review && (
+        <MultiCaliberWorksheet
+          caliberObservations={review.caliber_observations}
+          caliberReconciliation={review.caliber_reconciliation}
+          statementStatus={statement.status}
+          activeRun={hasActiveRun}
+          reparsePending={runAgainMutation.isPending}
+          onReextractPages={(pages) =>
+            void runAgain("extract", {
+              keywords: [],
+              note: `Re-extract discrepancy pages: ${pages.join(", ")}`,
+              target_pages: pages,
+            })
+          }
+        />
+      )}
       <SourceEnvelopeConfirmation requiresEnvelopeConfirmation={requiresEnvelopeConfirmation} requiresOtherSourceReview={requiresOtherSourceReview} sourceMissingFacts={sourceMissingFacts} missingFactLabels={MISSING_FACT_LABELS} envelopeDraft={envelopeDraft} onDraftChange={setEnvelopeDraft} custodyAccounts={custodyAccountsData?.items || []} onConfirm={() => envelopeMutation.mutate()} isPending={envelopeMutation.isPending} reviewedEnvelope={review?.reviewed_envelope} onCreateAccount={(name) => createCustodyAccountMutation.mutate(name)} isCreatingAccount={createCustodyAccountMutation.isPending} defaultAccountName={statement.institution ? `${statement.institution} account` : ""} />
       {/* Only the desktop table beside a preview has a fixed height. Without a preview, and on a phone, the
           rows grow with the page. On a phone the rows come before the preview (#2647). */}

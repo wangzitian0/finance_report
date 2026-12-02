@@ -194,9 +194,12 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
     )
     assert derive_proof_tier(by_id["UC-31"]) == ProofTier.L1_PARTIAL
     assert (
-        by_id["UC-12"]["gap_kind"] == "gap" and by_id["UC-12"]["gap_issue"] == "#2964"
+        by_id["UC-12"]["ui_surface"] == "/upload?mode=receipt"
+        and by_id["UC-12"]["component"] == "StatementUploader"
+        and by_id["UC-12"]["gap_issue"] is None
+        and not by_id["UC-12"].get("gap_kind")
     )
-    assert derive_proof_tier(by_id["UC-12"]) == ProofTier.L0_GAP
+    assert derive_proof_tier(by_id["UC-12"]) == ProofTier.L4_FULL_PROOF
 
     md_path = _repo_root() / "docs/reference/user-cases.md"
     assert md_path.exists(), f"Reference doc missing at {md_path}"
@@ -275,7 +278,7 @@ def test_user_case_proof_tier_board_and_doc_sync() -> None:
     domains = data.get("domains", [])
     totals = summarize_registry_totals(domains)
     assert totals["total"] == len(_all_user_cases())
-    assert totals[ProofTier.L0_GAP.value] >= 1
+    assert totals[ProofTier.L0_GAP.value] == 0
 
     assert derive_proof_tier({"gap_issue": "#1", "gap_kind": "gap"}) == ProofTier.L0_GAP
     assert (
