@@ -10,13 +10,15 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import JournalEntrySourceType
 from src.ledger import (
     Account,
     AccountType,
+    BalancedPostingCommand,
     JournalEntry,
     account_service,
     calculate_reconciliation_adjustment,
-    submit_system_journal_entry,
+    submit_balanced_posting_command,
 )
 from src.reconciliation.base.errors import AdjustmentValidationError
 
@@ -123,17 +125,17 @@ async def apply_reconciliation_adjustment(
         }
         for sl in adj.lines
     ]
-    entry = await submit_system_journal_entry(
-        db,
-        user_id=user_id,
+    command = BalancedPostingCommand.from_mappings(
         entry_date=entry_date or date.today(),
         memo=f"Reconciliation rounding adjustment for {account.name}",
         lines_data=lines_data,
         base_currency=base_currency,
+        source_type=JournalEntrySourceType.SYSTEM,
         operation="reconciliation_adjustment",
         source_id=uuid4(),
         post_immediately=True,
     )
+    entry = await submit_balanced_posting_command(db, user_id=user_id, command=command)
     await db.refresh(entry, ["lines"])
     return ReconciliationAdjustmentResult(
         account_id=account.id,

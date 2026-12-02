@@ -108,4 +108,23 @@ describe("GuidedEvidenceForm", () => {
       SOURCE_CLASS_CONFIGS,
       VALUATION_BASIS_OPTIONS,
     ));
+
+  it("computes evidence SHA-256 preview from uploaded appraisal file and attaches digest", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    mv();
+    ren(G({ initialSourceClass: "property_statement" }));
+    evFill();
+    const input = F.tid("evidence-file-upload") as HTMLInputElement;
+    const file = new File(["appraisal-pdf-bytes"], "condo-appraisal.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [file] } });
+    const preview = await F.fTid("evidence-sha256-preview");
+    const hexMatch = preview.textContent?.match(/[0-9a-f]{64}/);
+    expect(hexMatch).toBeTruthy();
+    clk(V.save);
+    await wCall(api, OP.VAL_POST, {
+      body: E.objectContaining({
+        evidence_sha256: hexMatch![0],
+      }),
+    });
+  });
 });

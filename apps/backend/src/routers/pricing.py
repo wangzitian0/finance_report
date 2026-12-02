@@ -181,9 +181,14 @@ async def create_manual_valuation(
             liquidity_class=payload.liquidity_class,
             recurrence_days=payload.recurrence_days,
             reminder_date=payload.reminder_date,
+            evidence_sha256=payload.evidence_sha256,
+            target_account_id=payload.target_account_id,
+            base_currency=await ctx.get_base_currency(),
         )
         await db.flush()
         await db.refresh(snapshot)
+    except ValidationFailedError:
+        raise
     except Exception as e:
         logger.error("Manual valuation snapshot create failed", error=str(e), user_id=str(user_id))
         raise InternalServiceError("Manual valuation snapshot create failed") from e

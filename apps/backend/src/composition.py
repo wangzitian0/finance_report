@@ -40,7 +40,6 @@ from src.extraction import (
     _brokerage_import_not_ready_reason,
     _brokerage_payload_from_persisted_extraction,
     _brokerage_payload_from_statement,
-    applied_rows_the_policy_accepts,
     auto_create_posted_entries_for_statement,
     balance_sheet_booking,
     build_statement_ingestion_use_case,
@@ -95,6 +94,8 @@ from src.reconciliation import (
     ReviewedDispositionCommand,
     ReviewedDispositionDependencies,
     accepted_transfer_txn_ids,
+    applied_rows_the_policy_accepts,
+    orchestrate_statement_disposition,
     post_named_transfer_legs,
     posted_statement_source_ids,
     release_transaction_dispositions,
@@ -199,6 +200,7 @@ def compose_statement_posting_dependencies() -> StatementPostingDependencies:
             db, user_id=user_id, transaction_ids=transaction_ids, reason=reason
         ),
         base_currency_resolver=lambda db, user_id: get_effective_base_currency(db, user_id=user_id),
+        disposition_orchestrator=orchestrate_statement_disposition,
     )
 
 

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
@@ -16,28 +16,11 @@ from src.audit import (
     STATEMENT_SOURCE_TYPES,
     JournalEntrySourceType,
     TraceEmitter,
-    TraceRecord,
-    TraceResult,
 )
 from src.audit.money.currency import normalize_currency_code
-from src.extraction.base.disposition import (
-    DispositionContext,
-    DispositionDecision,
-    DispositionMode,
-    DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
-    StatementTransaction,
-    intent_matches_counter_account,
-)
-from src.extraction.base.source_vocabulary import (
-    BankStatementStatus,
-    ClassificationStatus,
-    RuleType,
-    Stage1Status,
-)
+from src.extraction.base.disposition import DispositionMode
+from src.extraction.base.events import StatementApproved
+from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.base.types import (
     StatementIngestionConfigurationError,
     StatementPostingOutcome,
@@ -45,41 +28,24 @@ from src.extraction.base.types import (
     extract_source_document_ids,
 )
 from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-from src.extraction.extension.ai_settings import auto_accept_enabled
 from src.extraction.extension.custody_binding import (
     custody_account_type_for_statement,
     is_bank_custody_source,
     resolve_bank_custody_account,
     statement_balance_to_ledger_amount,
 )
-from src.extraction.extension.disposition_policy import (
-    AUTO_ACCEPT_POLICY_VERSION,
-    current_statement_disposition_policy_snapshot,
-    statement_disposition_policy_for_user,
-)
-from src.extraction.extension.disposition_trace import DispositionTraceInput, emit_disposition_trace_records_many
-from src.extraction.extension.review_queue import (
-    StatementEntryRequest,
-    create_entries_from_txns,
-    resolve_secondary_currency_custody_account,
-)
+from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
 from src.extraction.extension.reviewed_statement_envelope import get_current_statement_extraction_result
-from src.extraction.extension.uploaded_document_reads import resolve_uploaded_document
+from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     approve_statement_with_transactions,
     resolve_statement_transactions,
 )
-from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.platform import ConflictError, ValidationFailedError, require_base_currency
-from src.extraction.extension.transaction_classification import (
-    classification_suggestions,
-    promote_drafts_for_auto_accept,
-)
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
+from src.extraction.extension.uploaded_document_reads import resolve_uploaded_document
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     Account,
@@ -100,6 +66,7 @@ from src.ledger import (
     void_journal_entry,
 )
 from src.observability import get_logger
+from src.platform import ConflictError, OutboxEventBus, ValidationFailedError, require_base_currency
 from src.pricing import ExchangeRateLookup
 
 logger = get_logger(__name__)
@@ -109,13 +76,14 @@ TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 NamedTransferPoster = Callable[[AsyncSession, UUID, Sequence[AtomicTransaction]], Awaitable[int]]
 ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
+DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
 
 ECONOMIC_REVIEW_NOTICE = "Economic review required:"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StatementPostingDependencies:
-    """Cross-domain reads required to turn approved statement facts into entries."""
+    """Cross-domain ports wired by composition to hand off approved statement facts."""
 
     transfer_exclusions: TransferExclusionsProvider
     fx_rate_provider: ExchangeRateLookup
@@ -125,6 +93,7 @@ class StatementPostingDependencies:
     post_named_transfers: NamedTransferPoster | None = None
     release_reconciliation: ReconciliationRelease | None = None
     base_currency_resolver: BaseCurrencyResolver | None = None
+    disposition_orchestrator: DispositionOrchestrator | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -221,355 +190,43 @@ async def auto_create_posted_entries_for_statement(
     preloaded_bank_account: Account | None = None,
     base_currency: str | None = None,
 ) -> StatementPostingOutcome:
-    """Evaluate then apply one statement posting plan after Stage 1 source confirmation."""
+    """Publish ``StatementApproved`` after Stage 1 validation and delegate economic disposition."""
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
-    txn_ids = [txn.id for txn in transactions]
-    if not txn_ids:
+    if not transactions:
         _clear_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-
-    existing_entry_txn_ids = await posted_entry_txn_ids(db, user_id, txn_ids)
-    if await legacy_entry_txn_ids(db, user_id, txn_ids):
-        statement.status = BankStatementStatus.PARSED
-        statement.stage1_status = Stage1Status.PENDING_REVIEW
-        statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} legacy_unanchored_source_entry"
-        await db.flush()
-        return StatementPostingOutcome(
-            status=StatementPostingStatus.REVIEW_REQUIRED,
-            created_count=0,
-            review_reasons=("legacy_unanchored_source_entry",),
-        )
-
-    transfer_txn_ids = await dependencies.transfer_exclusions(db, txn_ids)
-    txns_to_post = [txn for txn in transactions if txn.id not in existing_entry_txn_ids]
-    if not txns_to_post:
-        _clear_economic_review_notice(statement)
-        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-
-    if (
-        preloaded_bank_account is None
-        or preloaded_bank_account.user_id != user_id
-        or (statement.account_id is not None and preloaded_bank_account.id != statement.account_id)
-    ):
-        preloaded_bank_account = await resolve_statement_posting_account(db, statement, user_id)
-    await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
-
-    legs_posted = 0
-    unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
-    if (
-        unmatched_to_post
-        and dependencies.post_named_transfers is not None
-        and dependencies.disposition_mode is DispositionMode.ENFORCE
-    ):
-        if await auto_accept_enabled(db, user_id):
-            legs_posted = await dependencies.post_named_transfers(db, user_id, unmatched_to_post)
-            transfer_txn_ids = await dependencies.transfer_exclusions(db, txn_ids)
-        else:
-            suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_to_post])
-            user_transfer_txns = [
-                txn
-                for txn in unmatched_to_post
-                if (s := suggestions.get(txn.id)) is not None and s.corrected and s.booking == "processing_leg"
-            ]
-            if user_transfer_txns:
-                legs_posted = await dependencies.post_named_transfers(db, user_id, user_transfer_txns)
-                transfer_txn_ids = await dependencies.transfer_exclusions(db, txn_ids)
 
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
     )
-    base_currency = resolved_base_currency
-    policy = await statement_disposition_policy_for_user(db, user_id)
-    policy_snapshot = current_statement_disposition_policy_snapshot(mode=dependencies.disposition_mode, policy=policy)
-    planned: list[
-        tuple[AtomicTransaction, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
-    ] = []
-
-    include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
-    classification_by_txn_id, accounts_by_id = await _applied_classifications(
-        db, [txn.id for txn in txns_to_post], include_drafts=include_drafts
+    OutboxEventBus(db, source_pkg="extraction").publish(
+        StatementApproved.create(
+            statement_id=statement.id,
+            user_id=user_id,
+            account_id=statement.account_id,
+            currency=statement.currency,
+            period_start=statement.period_start,
+            period_end=statement.period_end,
+            transaction_ids=tuple(txn.id for txn in transactions),
+        )
     )
-    if include_drafts:
-        draft_txn_ids = {
-            txn_id for txn_id, (cl, _) in classification_by_txn_id.items() if cl.status == ClassificationStatus.DRAFT
-        }
-        if draft_txn_ids:
-            await promote_drafts_for_auto_accept(
-                db, user_id, [t for t in txns_to_post if t.id in draft_txn_ids], check_setting=False
-            )
-            classification_by_txn_id, accounts_by_id = await _applied_classifications(
-                db, [txn.id for txn in txns_to_post]
-            )
-    for txn in txns_to_post:
-        pair = classification_by_txn_id.get(txn.id)
-        classification, classification_rule = pair if pair is not None else (None, None)
-        counter_account = None
-        proposal = None
-        if classification is not None and classification.account_id is not None and classification_rule is not None:
-            counter_account = accounts_by_id.get(classification.account_id)
-            if counter_account is None:
-                raise ValidationFailedError("Applied classification references a missing account")
-            proposal = _applied_proposal(
-                classification, classification_rule, counter_account, covered_by_match=txn.id in transfer_txn_ids
-            )
-        elif txn.id in transfer_txn_ids:
-            proposal = IntentProposal(
-                schema_version="1",
-                policy_version="reconciliation-match-v1",
-                origin=IntentProposalOrigin.RECONCILIATION_FACT,
-                intent=EconomicIntent.TRANSFER,
-                category=None,
-                confidence=Decimal("1"),
-                evidence=("accepted-transfer-match",),
-            )
-
-        transaction = StatementTransaction(
-            transaction_id=txn.id,
-            transaction_date=txn.txn_date,
-            amount=txn.amount,
-            currency=txn.currency,
-            direction=txn.direction,
-            description=txn.description,
-        )
-        decision = policy.decide(
-            transaction,
-            proposal=proposal,
-            context=DispositionContext(
-                accepted_transfer_match=txn.id in transfer_txn_ids,
-                counter_account_id=counter_account.id if counter_account else None,
-                counter_account_type=counter_account.type.value if counter_account else None,
-            ),
-            mode=dependencies.disposition_mode,
-        )
-        planned.append((txn, proposal, decision, counter_account, transaction))
-
-    current_result = (
-        await get_current_statement_extraction_result(
-            db, user_id=user_id, statement_id=statement.id, statement=statement
-        )
-        if statement.current_extraction_result_id is not None
-        else None
-    )
-    result_id: str | None = str(current_result.result_id) if current_result is not None else None
-    occurred_at = statement.created_at or datetime.now(UTC)
-    if occurred_at.tzinfo is None:
-        occurred_at = occurred_at.replace(tzinfo=UTC)
-    emitter = dependencies.trace_emitter_factory(db)
-    source_decisions: dict[UUID, TraceRecord] = {}
-    disposition_records = await emit_disposition_trace_records_many(
-        emitter=emitter,
-        user_id=user_id,
-        execution_id=f"statement:{statement.id}:result:{result_id or statement.file_hash}",
-        occurred_at=occurred_at,
-        inputs=[
-            DispositionTraceInput(transaction=transaction, proposal=proposal, decision=decision)
-            for _txn, proposal, decision, _counter_account, transaction in planned
-        ],
-        policy_snapshot=policy_snapshot,
-    )
-    for (txn, *_rest), records in zip(planned, disposition_records, strict=True):
-        if records and records[-1].result is TraceResult.AUTHORITATIVE:
-            source_decisions[txn.id] = records[-1]
-
-    review_reasons = [
-        decision.reason_code
-        for _txn, _proposal, decision, _counter_account, _transaction in planned
-        if decision.status is DispositionStatus.REVIEW
-    ]
-    review_reasons.extend(
-        "source_authority_missing"
-        for txn, _proposal, decision, _counter_account, _transaction in planned
-        if decision.should_apply and txn.id not in source_decisions
-    )
-    if dependencies.disposition_mode is not DispositionMode.ENFORCE:
-        review_reasons.extend(
-            f"authoritative_command_not_applied_in_{dependencies.disposition_mode.value}"
-            for _txn, _proposal, decision, _counter_account, _transaction in planned
-            if decision.status is DispositionStatus.AUTHORITATIVE
-        )
-    if review_reasons:
-        statement.status = BankStatementStatus.PARSED
-        statement.stage1_status = Stage1Status.PENDING_REVIEW
-        normalized_reasons = tuple(sorted(set(review_reasons)))
-        statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} {', '.join(normalized_reasons)}"[:500]
-        await db.flush()
-        return StatementPostingOutcome(
-            status=StatementPostingStatus.REVIEW_REQUIRED,
-            created_count=legs_posted,
-            review_reasons=normalized_reasons,
-        )
-
-    requests: list[StatementEntryRequest] = []
-    for txn, proposal, decision, counter_account, _transaction in planned:
-        if decision.status is DispositionStatus.ALREADY_COVERED:
-            continue
-        if not decision.should_apply:
-            raise RuntimeError("Disposition command reached application without enforce authority")
-        source_decision = source_decisions.get(txn.id)
-        if source_decision is None:
-            raise RuntimeError("authoritative disposition is missing its source decision")
-        requests.append(
-            StatementEntryRequest(
-                txn=txn,
-                disposition=decision,
-                counter_account=counter_account,
-                source_decision=source_decision,
-                source_type=(
-                    JournalEntrySourceType.USER_CONFIRMED
-                    if proposal is not None and proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION
-                    else JournalEntrySourceType.AUTO_PARSED
-                ),
-            )
-        )
-    entries = await create_entries_from_txns(
+    if dependencies.disposition_orchestrator is None:
+        raise StatementIngestionConfigurationError("Missing statement disposition_orchestrator dependency")
+    return await dependencies.disposition_orchestrator(
         db,
-        requests,
+        statement=statement,
         user_id=user_id,
-        base_currency=base_currency,
-        auto_post=True,
-        preloaded_statement=statement,
+        disposition_mode=dependencies.disposition_mode,
+        trace_emitter=dependencies.trace_emitter_factory(db),
+        transactions=transactions,
         preloaded_bank_account=preloaded_bank_account,
+        base_currency=resolved_base_currency,
+        transfer_exclusions=dependencies.transfer_exclusions,
+        post_named_transfers=dependencies.post_named_transfers,
         fx_rate_provider=dependencies.fx_rate_provider,
         fx_rate_error=dependencies.fx_rate_error,
-        trace_emitter=emitter,
     )
-    postings = [(entry, request.txn) for entry, request in zip(entries, requests, strict=True)]
-    if postings:
-        from src.extraction.extension.deduplication import ensure_txn_source_document_links
-
-        await ensure_txn_source_document_links(db, user_id=user_id, transactions=[txn for _, txn in postings])
-
-    _clear_economic_review_notice(statement)
-    return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=legs_posted + len(postings))
-
-
-async def _applied_classifications(
-    db: AsyncSession, txn_ids: Sequence[UUID], *, include_drafts: bool = False
-) -> tuple[dict[UUID, tuple[TransactionClassification, ClassificationRule]], dict[UUID, Account]]:
-    classification_by_txn_id: dict[UUID, tuple[TransactionClassification, ClassificationRule]] = {}
-    accounts_by_id: dict[UUID, Account] = {}
-    if not txn_ids:
-        return classification_by_txn_id, accounts_by_id
-    allowed_statuses = (
-        (ClassificationStatus.APPLIED, ClassificationStatus.DRAFT)
-        if include_drafts
-        else (ClassificationStatus.APPLIED,)
-    )
-    rows = (
-        await db.execute(
-            select(TransactionClassification, ClassificationRule)
-            .join(ClassificationRule, TransactionClassification.rule_version_id == ClassificationRule.id)
-            .where(
-                TransactionClassification.atomic_txn_id.in_(list(txn_ids)),
-                TransactionClassification.status.in_(allowed_statuses),
-            )
-            .order_by(
-                case((TransactionClassification.status == ClassificationStatus.APPLIED, 0), else_=1),
-                TransactionClassification.created_at.desc(),
-            )
-        )
-    ).all()
-    for cl, rule in rows:
-        classification_by_txn_id.setdefault(cl.atomic_txn_id, (cl, rule))
-
-    needed_account_ids = {cl.account_id for cl, _ in classification_by_txn_id.values() if cl.account_id is not None}
-    if needed_account_ids:
-        accounts_res = await db.execute(select(Account).where(Account.id.in_(needed_account_ids)))
-        accounts_by_id = {acc.id: acc for acc in accounts_res.scalars().all()}
-    return classification_by_txn_id, accounts_by_id
-
-
-def _applied_proposal(
-    classification: TransactionClassification,
-    classification_rule: ClassificationRule,
-    counter_account: Account,
-    *,
-    covered_by_match: bool = False,
-) -> IntentProposal:
-    tags = classification.tags if isinstance(classification.tags, dict) else {}
-    corrected_by_user = tags.get("corrected_by_user") is True
-    accepted_by_user = tags.get("accepted_by_user") is True
-    if corrected_by_user and covered_by_match:
-        logger.warning(
-            "A correction of the user conflicts with an accepted match; the match stays",
-            classification_id=str(classification.id),
-        )
-        corrected_by_user = False
-    user_adjudicated = corrected_by_user or accepted_by_user
-    return IntentProposal(
-        schema_version="1",
-        policy_version=str(classification.rule_version_id),
-        origin=(
-            IntentProposalOrigin.MANUAL_ADJUDICATION
-            if user_adjudicated
-            else _classification_proposal_origin(classification_rule.rule_type)
-        ),
-        intent=_classification_intent(classification, counter_account),
-        category=str(tags.get("category") or "") or None,
-        confidence=None if user_adjudicated else Decimal(classification.confidence_score or 0) / Decimal("100"),
-        evidence=(str(classification.id),),
-    )
-
-
-async def applied_rows_the_policy_accepts(
-    db: AsyncSession,
-    transactions: Sequence[AtomicTransaction],
-    *,
-    mode: DispositionMode,
-    policy: DispositionPolicy | None = None,
-) -> set[UUID]:
-    classification_by_txn_id, accounts_by_id = await _applied_classifications(db, [txn.id for txn in transactions])
-    policy = policy or DispositionPolicy()
-    accepted: set[UUID] = set()
-    for txn in transactions:
-        pair = classification_by_txn_id.get(txn.id)
-        if pair is None or pair[0].account_id is None:
-            continue
-        counter_account = accounts_by_id.get(pair[0].account_id)
-        if counter_account is None:
-            continue
-        decision = policy.decide(
-            StatementTransaction(
-                transaction_id=txn.id,
-                transaction_date=txn.txn_date,
-                amount=txn.amount,
-                currency=txn.currency,
-                direction=txn.direction,
-                description=txn.description,
-            ),
-            proposal=_applied_proposal(pair[0], pair[1], counter_account),
-            context=DispositionContext(
-                counter_account_id=counter_account.id,
-                counter_account_type=counter_account.type.value,
-            ),
-            mode=mode,
-        )
-        if decision.status is DispositionStatus.AUTHORITATIVE and decision.should_apply:
-            accepted.add(txn.id)
-    return accepted
-
-
-def _classification_intent(classification: TransactionClassification, counter_account: Account) -> EconomicIntent:
-    tags = classification.tags if isinstance(classification.tags, dict) else {}
-    tagged_intent = tags.get("intent")
-    if tagged_intent is not None:
-        try:
-            intent = EconomicIntent(str(tagged_intent))
-        except ValueError:
-            return EconomicIntent.UNKNOWN
-        return intent if intent_matches_counter_account(intent, counter_account.type.value) else EconomicIntent.UNKNOWN
-    if counter_account.type is AccountType.INCOME:
-        return EconomicIntent.INCOME
-    if counter_account.type is AccountType.EXPENSE:
-        return EconomicIntent.EXPENSE
-    return EconomicIntent.UNKNOWN
-
-
-def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin:
-    if rule_type is RuleType.ML_MODEL:
-        return IntentProposalOrigin.LIVE_LLM
-    raise StatementIngestionConfigurationError(f"Unsupported classification rule type: {rule_type}")
 
 
 async def resolve_statement_posting_account(db: AsyncSession, statement: StatementSummary, user_id: UUID) -> Account:

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { useToast } from "@/components/ui/Toast";
+import { ReconciliationAdjustmentPanel } from "@/components/reconciliation/ReconciliationAdjustmentPanel";
 import { apiOperation } from "@/lib/api";
 import type { Schemas } from "@/lib/api-schema";
 import { formatAmount } from "@/lib/audit/money";
@@ -226,6 +227,7 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
   const [selectedMatches, setSelectedMatches] = useState<Set<string>>(new Set());
   const [actionLoading, setActionLoading] = useState(false);
   const [resolveDialogOpen, setResolveDialogOpen] = useState(false);
+  const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [selectedCheck, setSelectedCheck] = useState<ConsistencyCheck | null>(null);
   const [processingSummary, setProcessingSummary] = useState<ProcessingSummaryResponse | null>(null);
 
@@ -401,10 +403,45 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
     }
   };
 
+  const handleRunConsistencyChecks = async () => {
+    setActionLoading(true);
+    try {
+      let targetStatementId = searchParams.get("statement_id");
+      if (!targetStatementId) {
+        const listRes = await apiOperation("list_statements_statements_get", { query: { limit: 1 } });
+        targetStatementId = listRes.items?.[0]?.id ?? null;
+      }
+      if (!targetStatementId) {
+        showToast("No statements available to run consistency checks", "error");
+        return;
+      }
+      await apiOperation("run_stage2_checks_reconciliation_consistency_checks_runs_post", {
+        body: { statement_id: targetStatementId },
+      });
+      showToast("Consistency checks completed", "success");
+      loadQueue();
+      fetchFilteredChecks();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to run consistency checks", "error");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const pageHeader = !embedded && (
-    <div className="mb-6">
-      <h1 className="page-title">Review queue</h1>
-      <p className="page-description">{isRunReview ? "Matches and checks from this reconciliation run that need a human check before they post." : "Matches and checks that need a human check before they post to your books."}</p>
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="page-title">Review queue</h1>
+        <p className="page-description">{isRunReview ? "Matches and checks from this reconciliation run that need a human check before they post." : "Matches and checks that need a human check before they post to your books."}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={handleRunConsistencyChecks} disabled={actionLoading} className="btn-secondary" data-testid="run-consistency-checks">
+          Run Consistency Checks
+        </button>
+        <button type="button" onClick={() => setAdjustmentOpen(true)} className="btn-secondary" data-testid="stage2-open-adjustment">
+          Micro-Delta Adjustment
+        </button>
+      </div>
     </div>
   );
 
@@ -484,6 +521,14 @@ export function Stage2ReviewQueue({ embedded = false, runId = null }: { embedded
       {resolveDialogOpen && selectedCheck && (
         <ResolveCheckDialog check={selectedCheck} actionLoading={actionLoading} onClose={() => { setResolveDialogOpen(false); setSelectedCheck(null); }} onResolve={handleResolveCheck} />
       )}
+      <ReconciliationAdjustmentPanel
+        open={adjustmentOpen}
+        onClose={() => setAdjustmentOpen(false)}
+        onSuccess={() => {
+          showToast("Adjustment posted", "success");
+          loadQueue();
+        }}
+      />
     </div>
   );
 }

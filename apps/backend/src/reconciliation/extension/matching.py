@@ -128,25 +128,25 @@ async def _calculate_candidate_score(
     total = candidate.score
     scores = candidate.breakdown
 
-    # EPIC-018 Phase 3: Hybrid scoring for ambiguous matches (60-84 range)
-    if config.enable_ai_reconciliation and 60 <= total <= 84:
+    # Semantic adjudication for candidates below auto-accept whose hard amount invariant matches.
+    if (
+        config.enable_ai_reconciliation
+        and total < config.auto_accept
+        and (60 <= total or scores.get("amount", 0.0) >= 80.0)
+    ):
         prompt = _build_candidate_semantic_prompt(transaction, entries, scores)
         if prompt is not None:
-            # llm's ai_semantic_score is generic (prompt in, score out); the
-            # reconciliation-specific prompt is built here, package-side.
             if semantic_scores is not None:
                 semantic = semantic_scores.get(prompt)
                 unavailable = prompt in semantic_scores and semantic is None
             else:
                 semantic, unavailable = await _score_or_none(prompt)
             if semantic is not None:
-                # Hybrid formula: 70% algorithmic + 30% AI semantic
-                total = int(round(Decimal("0.7") * total + Decimal("0.3") * semantic, 0))
+                total = max(0, min(100, int(semantic)))
                 scores["ai_semantic"] = float(semantic)
                 scores["hybrid_applied"] = 1.0
             elif unavailable:
-                # The model gave no score. The algorithmic total stays and the breakdown says why: no neutral
-                # score is blended in, so a failed call cannot change a decision as if the model had judged.
+                # Preserve algorithmic total untouched when the model call fails.
                 scores["ai_semantic_unavailable"] = 1.0
 
     candidate.score = total
@@ -219,7 +219,10 @@ def _collect_ambiguous_semantic_prompts(
         entries: Sequence[JournalEntry],
         candidate: MatchCandidate,
     ) -> None:
-        if not (60 <= candidate.score <= 84):
+        if not (
+            candidate.score < config.auto_accept
+            and (60 <= candidate.score or candidate.breakdown.get("amount", 0.0) >= 80.0)
+        ):
             return
         prompt = _build_candidate_semantic_prompt(transaction, entries, candidate.breakdown)
         if prompt is not None and prompt not in seen:

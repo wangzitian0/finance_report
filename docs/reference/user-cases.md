@@ -38,16 +38,16 @@ Link each open business bug to its user case in `gap_issue` (`#N` or `#N, #M`).
 | **D1: Setup, Identity & Chart of Accounts** | 4 | 0 | 2 | 0 | 1 | 1 | 0 |
 | **D2: Ingestion & Multimodal Extraction** | 8 | 3 | 0 | 0 | 4 | 1 | 0 |
 | **D3: Fact Review & Human-in-the-Loop** | 8 | 2 | 2 | 1 | 2 | 1 | 0 |
-| **D4: Economic Intent & Categorization** | 6 | 1 | 1 | 3 | 0 | 1 | 0 |
-| **D5: Cross-Source Reconciliation & Transfers** | 5 | 1 | 1 | 2 | 0 | 1 | 0 |
+| **D4: Economic Intent & Categorization** | 6 | 2 | 1 | 3 | 0 | 0 | 0 |
+| **D5: Cross-Source Reconciliation & Transfers** | 5 | 2 | 1 | 2 | 0 | 0 | 0 |
 | **D6: Investments & Multi-Asset Valuation** | 8 | 3 | 0 | 1 | 4 | 0 | 0 |
 | **D7: Financial Reporting & Accounting Equation Governance** | 9 | 2 | 1 | 3 | 2 | 1 | 0 |
 | **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **Total** | **50** | **12** | **8** | **11** | **13** | **6** | **0** |
+| **Total** | **50** | **14** | **8** | **11** | **13** | **4** | **0** |
 
 ### Incremental Proof Upgrade Queue
 
-- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-02 (#3156), UC-05 (#2987, #3039), UC-17 (#2965), UC-24 (#3105), UC-31 (#2966), UC-43 (#3302)
+- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-02 (#3156), UC-05 (#2987, #3039), UC-17 (#2965), UC-43 (#3302)
 - **Surface-only (`L2_SURFACE` — add E2E or benchmark)**: UC-03, UC-08, UC-09, UC-10, UC-11, UC-15, UC-18, UC-33, UC-37, UC-38, UC-39, UC-40, UC-41
 - **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-34, UC-44, UC-45, UC-47, UC-49
 - **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-01, UC-04, UC-19, UC-20, UC-26, UC-28, UC-46, UC-50
@@ -112,7 +112,7 @@ Governs Stage-2 economic intent allocation, on-the-fly counter accounts, batch r
 | **UC-21** | Stage-2 Interactive Economic Intent Allocation<br>*(未归类意图交互分配)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /reconciliation/unmatched/{txn_id}/reviewed-dispositions` | `Each transaction disposition assigns counter account and posts debit/credit` | `L4_FULL` | [`apps/backend/tests/api/test_reconciliation_router.py`](../../apps/backend/tests/api/test_reconciliation_router.py) |
 | **UC-22** | On-the-Fly Counter Account Creation During Review<br>*(审核中即时新建会计科目)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /accounts` | `Created account is added to choices but requires explicit reviewer confirmation` | `L3_BENCH` | [`apps/backend/tests/accounting/test_accounts_endpoints.py`](../../apps/backend/tests/accounting/test_accounts_endpoints.py) |
 | **UC-23** | Batch Rule Commit & Clearing<br>*(规则批量自动回填与提交)* | `/reconciliation?tab=review-queue` | `Stage2ReviewQueue` | `POST /reconciliation/matches` | `Batch approve commits all matching rules atomically when checks resolved` | `L3_BENCH` | [`apps/backend/tests/api/test_reconciliation_router.py`](../../apps/backend/tests/api/test_reconciliation_router.py) |
-| **UC-24** | Payroll Gross-to-Net & Tax/CPF Deductions Split<br>*(薪资净额与税费/公积金拆分)* | `/journal` | `JournalEntryForm` | `POST /journal-entries` | `Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions` | `L1_PARTIAL (#3105)` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
+| **UC-24** | Payroll Gross-to-Net & Tax/CPF Deductions Split<br>*(薪资净额与税费/公积金拆分)* | `/journal` | `JournalEntryForm` | `POST /journal-entries` | `Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions` | `L4_FULL` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
 | **UC-25** | Mortgage Principal Amortization and Interest Split<br>*(房贷月供本息摊销拆解)* | `/reconciliation?tab=unmatched` | `UnmatchedBoard` | `POST /journal-entries` | `Total Mortgage Payment == Principal Reduction (Liability) + Interest Expense` | `L3_BENCH` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
 | **UC-26** | Journal Entry Lifecycle (List, Post & Void Reversal)<br>*(日记账分录生命周期（过账与冲销）)* | `/journal` | `JournalPage` | `POST /journal-entries/{entry_id}/postings` | `Posting requires balanced debits and credits; voiding an entry creates an immutable offsetting reversal without deleting posted history` | `L3_E2E` | [`apps/backend/tests/ledger/test_journal_endpoints.py`](../../apps/backend/tests/ledger/test_journal_endpoints.py) |
 
@@ -128,7 +128,7 @@ Governs internal transfer pairing, cross-period in-transit clearing, credit card
 | **UC-28** | Cross-Period In-Transit Processing Funds Visibility<br>*(跨期在途资金追踪与核销)* | `/upload` | `ProcessingTransfers` | `GET /reconciliation/transfers/pending` | `Unpaired in-transit transfers remain visible on the balance sheet as Processing assets until cleared` | `L3_E2E` | [`apps/backend/tests/ledger/test_processing_read_only.py`](../../apps/backend/tests/ledger/test_processing_read_only.py) |
 | **UC-29** | Credit Card Repayment & Refund Clearing<br>*(信用卡还款勾稽)* | `/reconciliation` | `Workbench` | `PATCH /reconciliation/matches/{match_id}` | `Bank cash outflow Dr CreditCardLiability == Credit card statement payment Inflow` | `L3_BENCH` | [`apps/backend/tests/reconciliation/test_reconciliation_endpoints.py`](../../apps/backend/tests/reconciliation/test_reconciliation_endpoints.py) |
 | **UC-30** | Multi-Currency Transfer Realized FX Gain/Loss Decomposition<br>*(跨币种电汇汇兑损益分解)* | `/journal` | `JournalPage` | `POST /journal-entries` | `OutflowValueInBase + RealizedGain == InflowValueInBase + RealizedLoss` | `L3_BENCH` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) |
-| **UC-31** | Reconciliation Immaterial Adjustment & Penny Rounding Write-Off<br>*(悬空微小差额平账)* | `/reconciliation` | `ReconciliationPage` | `POST /reconciliation/adjustments` | `Immaterial discrepancy (|delta| <= 0.05) balances to BankRoundingDifference` | `L1_PARTIAL (#2966)` | [`apps/backend/tests/api/test_reconciliation_adjustment_api.py`](../../apps/backend/tests/api/test_reconciliation_adjustment_api.py) |
+| **UC-31** | Reconciliation Immaterial Adjustment & Penny Rounding Write-Off<br>*(悬空微小差额平账)* | `/reconciliation` | `Workbench` | `POST /reconciliation/adjustments` | `Immaterial discrepancy (|delta| <= 0.05) balances to BankRoundingDifference` | `L4_FULL` | [`apps/backend/tests/api/test_reconciliation_adjustment_api.py`](../../apps/backend/tests/api/test_reconciliation_adjustment_api.py) |
 
 ---
 

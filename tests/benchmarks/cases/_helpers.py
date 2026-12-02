@@ -30,14 +30,18 @@ def je_line(
     direction: str,
     amount: str,
     currency: str = "SGD",
+    fx_rate: str | None = None,
 ) -> dict[str, Any]:
     acc_id = account["id"] if isinstance(account, dict) else account
-    return {
+    payload: dict[str, Any] = {
         "account_id": acc_id,
         "direction": direction,
         "amount": amount,
         "currency": currency,
     }
+    if fx_rate is not None:
+        payload["fx_rate"] = fx_rate
+    return payload
 
 
 def articulate(

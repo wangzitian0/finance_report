@@ -1,10 +1,14 @@
 """Pydantic schemas for pricing, market data, and manual valuation endpoints."""
 
 from datetime import date, datetime
+import re
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+EvidenceSha256Str = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]
+_EVIDENCE_SHA256_TAG_RE = re.compile(r"\[evidence_sha256:([0-9a-f]{64})\]")
 
 from src.audit import DataProvenance
 from src.pricing import (
@@ -107,6 +111,8 @@ class ManualValuationSnapshotCreate(BaseModel):
     liquidity_class: ManualValuationLiquidityClass | None = None
     recurrence_days: RecurrenceDays | None = None
     reminder_date: date | None = None
+    evidence_sha256: EvidenceSha256Str | None = None
+    target_account_id: UUID | None = None
 
 
 class ManualValuationSnapshotResponse(BaseResponse):
@@ -122,9 +128,18 @@ class ManualValuationSnapshotResponse(BaseResponse):
     notes: str | None = None
     recurrence_days: int | None = None
     reminder_date: date | None = None
+    evidence_sha256: str | None = None
     provenance: DataProvenance = "manual"
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def _populate_evidence_sha256(self) -> "ManualValuationSnapshotResponse":
+        if self.evidence_sha256 is None and self.notes:
+            match = _EVIDENCE_SHA256_TAG_RE.search(self.notes)
+            if match:
+                self.evidence_sha256 = match.group(1)
+        return self
 
 
 class ValuationComponentResponse(BaseModel):

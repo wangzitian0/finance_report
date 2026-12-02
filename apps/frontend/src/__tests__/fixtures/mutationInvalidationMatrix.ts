@@ -63,6 +63,11 @@ export const MUTATION_INVALIDATION_MATRIX: readonly MutationInvalidationRule[] =
       invalidates: [["reconciliation"]],
     },
     {
+      flow: "reconciliation.post-adjustment",
+      file: "components/reconciliation/Workbench.tsx",
+      invalidates: [["reconciliation"]],
+    },
+    {
       flow: "portfolio.price-update",
       file: "components/pricing/PriceUpdateForm.tsx",
       invalidates: [],

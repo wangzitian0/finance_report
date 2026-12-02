@@ -119,7 +119,7 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
         articulate(bs_usd, None, details, "equation_delta_usd")
 
         fx_src = runner.create_account(
-            client, name="USD Wire Outflow Clearing", type="ASSET", currency="SGD"
+            client, name="USD Wire Outflow Clearing", type="ASSET", currency="USD"
         )
         fx_tgt = runner.create_account(
             client, name="SGD Wire Receiving Account", type="ASSET", currency="SGD"
@@ -132,11 +132,11 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
             memo="Multi-Currency Wire Transfer with Realized FX Gain",
             entry_date="2025-05-05",
             lines=[
-                je_line(fx_tgt, "DEBIT", "1350.00"),
-                je_line(fx_src, "CREDIT", "1340.00"),
-                je_line(fx_gain, "CREDIT", "10.00"),
+                je_line(fx_tgt, "DEBIT", "1350.00", currency="SGD"),
+                je_line(fx_src, "CREDIT", "1000.00", currency="USD", fx_rate="1.34"),
+                je_line(fx_gain, "CREDIT", "10.00", currency="SGD"),
             ],
-            rationale="OutflowValueInBase (1340.00) + RealizedGain (10.00) == InflowValueInBase (1350.00)",
+            rationale="USD 1000 @ 1.34 (1340.00 SGD) + RealizedGain (10.00 SGD) == SGD Inflow (1350.00 SGD)",
         )
         bs_post = runner.get_balance_sheet(
             client, as_of_date="2025-05-31", currency="SGD"
