@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -10,12 +12,19 @@ from playwright.async_api import Page, expect
 from tests.e2e.conftest import TestConfig
 
 
+def _allow_insecure_tls(app_url: str) -> bool:
+    host = (urlparse(app_url).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1"} or os.getenv("E2E_INSECURE_TLS") == "1"
+
+
 @pytest.mark.e2e
 @pytest.mark.smoke
 @pytest.mark.prod_safe
 async def test_AC8_13_9_production_public_runtime_contract() -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
-    async with httpx.AsyncClient(verify=False, timeout=15.0) as client:
+    async with httpx.AsyncClient(
+        verify=not _allow_insecure_tls(app_url), timeout=15.0
+    ) as client:
         health = await client.get(f"{app_url}/api/health?full=1")
         assert health.status_code == 200, health.text
         payload = health.json()
@@ -25,11 +34,17 @@ async def test_AC8_13_9_production_public_runtime_contract() -> None:
         failing = {
             name: entry
             for name, entry in checks.items()
-            if isinstance(entry, dict) and entry.get("required") is True and entry.get("status") != "present"
+            if isinstance(entry, dict)
+            and entry.get("required") is True
+            and entry.get("status") != "present"
         }
         assert failing == {}, f"Required health checks failed: {failing}"
         protected = await client.get(f"{app_url}/api/statements")
-        assert protected.status_code in {401, 429}, (
+        if protected.status_code == 429:
+            retry_after = min(float(protected.headers.get("Retry-After", "1")), 5.0)
+            await asyncio.sleep(max(retry_after, 0.5))
+            protected = await client.get(f"{app_url}/api/statements")
+        assert protected.status_code == 401, (
             f"Protected API returned {protected.status_code}: {protected.text}"
         )
 
@@ -65,5 +80,9 @@ async def test_AC8_13_9_production_authenticated_readonly_when_configured(
         "button", name=re.compile("login|log in|sign in", re.I)
     ).click()
     await expect(page).to_have_url(re.compile(r"^https?://[^/]+/?$"), timeout=15000)
-    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
-    await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
+    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(
+        timeout=15000
+    )
+    await expect(
+        page.get_by_role("region", name="Three-statement cockpit")
+    ).to_be_visible(timeout=15000)

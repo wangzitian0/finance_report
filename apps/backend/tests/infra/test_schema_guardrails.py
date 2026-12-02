@@ -30,8 +30,7 @@ def test_enums_have_explicit_names():
 def test_migration_filenames_length():
     backend_root = Path(__file__).resolve().parents[2]
     migrations_dir = backend_root / "migrations" / "versions"
-    if not migrations_dir.exists():
-        return
+    assert migrations_dir.is_dir(), f"Missing migrations dir: {migrations_dir}"
     violations = []
     [violations.append(file.name) if len(file.name) > 120 else None for file in migrations_dir.glob("*.py")]
     assert not violations, (
@@ -45,3 +44,21 @@ def test_no_db_marker_skips_database_session_patch(request):
     assert "db_engine" not in request.fixturenames
     assert "_schema_engine" not in request.fixturenames
     assert get_test_session_maker() is None
+
+
+@pytest.mark.no_db
+def test_extract_dirty_table_handles_comments_schemas_ctes_and_merges():
+    from tests._support.db_isolation import extract_dirty_table
+
+    known = frozenset({"users", "accounts"})
+    assert extract_dirty_table("SELECT * FROM users", known) is None
+    assert extract_dirty_table("WITH x AS (SELECT 1) SELECT * FROM x", known) is None
+    assert extract_dirty_table('INSERT INTO "public"."users" (id) VALUES (1)', known) == "users"
+    assert (
+        extract_dirty_table("-- leading comment\n/* block */\nUPDATE public.accounts SET name = 'a'", known)
+        == "accounts"
+    )
+    assert extract_dirty_table("WITH d AS (DELETE FROM users RETURNING id) SELECT * FROM d", known) == "__ALL__"
+    assert extract_dirty_table("MERGE INTO users USING src ON ...", known) == "__ALL__"
+    assert extract_dirty_table("TRUNCATE TABLE users, accounts", known) == "__ALL__"
+    assert extract_dirty_table("INSERT INTO unknown_table VALUES (1)", known) == "__ALL__"

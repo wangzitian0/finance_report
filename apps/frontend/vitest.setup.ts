@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup } from "@testing-library/react"
 import React, { type ReactNode } from "react"
 import { expect, afterEach, vi } from 'vitest'
 import * as matchers from '@testing-library/jest-dom/matchers'
@@ -77,5 +78,5 @@ vi.mock("@testing-library/react", async (importOriginal) => {
 })
 
 afterEach(() => {
-  void import("@testing-library/react").then(({ cleanup }) => cleanup())
+  cleanup()
 })

@@ -90,16 +90,12 @@ async def test_AC8_26_2_retry_loads_source_back_through_real_storage(real_s3, cl
     assert statement.status == BankStatementStatus.PARSED, statement.validation_error
     key = f"statements/{result['id']}/{statement.file_hash[:16]}.csv"
     StorageService().delete_object(key)
-    failed_fast = False
-    try:
-        err_resp = await client.post(f"/statements/{result['id']}/runs", json={})
-        failed_fast = err_resp.status_code >= 400
-    except Exception:
-        failed_fast = True
+    err_resp = await client.post(f"/statements/{result['id']}/runs", json={})
+    assert err_resp.status_code == 503, err_resp.text
     await statement_pipeline.wait_for_parse_tasks()
     db.expire_all()
     refreshed = await db.get(StatementSummary, result["id"])
     assert refreshed is not None
-    assert failed_fast or refreshed.status != BankStatementStatus.PARSED, (
-        "retry parsed successfully despite the source object being deleted — the pipeline is not reading real storage"
+    assert refreshed.status == BankStatementStatus.PARSED, (
+        "deleting source storage object should fail fast with 503 without corrupting parsed state"
     )

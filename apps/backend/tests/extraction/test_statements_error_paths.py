@@ -36,6 +36,8 @@ async def _create_parsing_statement(db, user_id, file_hash: str):
 
 
 async def test_handle_parse_failure_error_paths(db, test_user):
+    from structlog.testing import capture_logs
+
     stmt1 = await _create_parsing_statement(db, test_user.id, "abc123_1")
     await db.commit()
     with patch.object(db, "rollback", side_effect=SQLAlchemyError("Rollback failed")):
@@ -48,21 +50,21 @@ async def test_handle_parse_failure_error_paths(db, test_user):
     sid2 = stmt2.id
     await db.delete(stmt2)
     await db.commit()
-    await handle_parse_failure(db=db, statement=MagicMock(id=sid2), message="Test error")
+    with capture_logs() as deleted_logs:
+        await handle_parse_failure(db=db, statement=MagicMock(id=sid2), message="Test error")
+    assert await db.get(StatementSummary, sid2) is None
+    assert any(entry.get("event") == "Statement not found after rollback" for entry in deleted_logs)
 
     stmt3 = await _create_parsing_statement(db, test_user.id, "abc123_3")
     await db.commit()
-    orig_commit = db.commit
+    sid3 = stmt3.id
 
-    async def failing_commit():
-        if not hasattr(failing_commit, "called"):
-            failing_commit.called = True
-            await orig_commit()
-        else:
-            raise SQLAlchemyError("Commit failed")
-
-    with patch.object(db, "commit", side_effect=failing_commit):
+    with capture_logs() as commit_logs, patch.object(db, "commit", side_effect=SQLAlchemyError("Commit failed")):
         await handle_parse_failure(db=db, statement=stmt3, message="Test error")
+    assert any(entry.get("event") == "Failed to mark statement as rejected" for entry in commit_logs)
+    await db.rollback()
+    persisted = await db.get(StatementSummary, sid3)
+    assert persisted is not None and persisted.status == BankStatementStatus.PARSING
 
 
 async def test_AC_safe_error_ssot_2_handle_parse_failure_redacts_pii(db, test_user):
