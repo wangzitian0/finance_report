@@ -12,6 +12,8 @@ from src.llm.extension.agent import CallSite, complete_text
 from src.llm.extension.semantic_scoring import ai_semantic_score
 from src.reconciliation.base.prompts import build_reconciliation_prompt
 
+pytestmark = pytest.mark.no_db
+
 SAME_PAYMENT = build_reconciliation_prompt("GIRO SALARY ACME PTE LTD", "Monthly salary from Acme", 0, 100.0)
 CASSETTE = (
     Path(__file__).parent

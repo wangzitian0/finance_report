@@ -14,7 +14,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfgen import canvas
 
-from tests.fixtures.statement_fixture_data import (
+from .statement_fixture_data import (
     STATEMENT_FIXTURES,
     StatementFixture,
     Transaction,
@@ -33,9 +33,9 @@ def money_with_commas(value: Decimal) -> str:
     return f"{value.quantize(PENNY, rounding=ROUND_HALF_UP):,.2f}"
 
 
-def ensure_output_dir() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    gitkeep = OUTPUT_DIR / ".gitkeep"
+def ensure_output_dir(output_dir: Path = OUTPUT_DIR) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    gitkeep = output_dir / ".gitkeep"
     if not gitkeep.exists():
         gitkeep.write_text("", encoding="utf-8")
 
@@ -365,10 +365,12 @@ _TABLE_SPECS: dict[
 _TABLE_SPECS["HSBC HK"] = _TABLE_SPECS["GXS"]
 
 
-def write_fixture_pdf_and_json(fixture: StatementFixture) -> None:
+def write_fixture_pdf_and_json(
+    fixture: StatementFixture, output_dir: Path = OUTPUT_DIR
+) -> None:
     balances = compute_balances(fixture.opening_balance, fixture.transactions)
-    pdf_path = OUTPUT_DIR / fixture.pdf_name
-    json_path = OUTPUT_DIR / fixture.json_name
+    pdf_path = output_dir / fixture.pdf_name
+    json_path = output_dir / fixture.json_name
 
     pdf = canvas.Canvas(str(pdf_path), pagesize=A4, pageCompression=0, invariant=1)
     pdf.setTitle(f"{fixture.institution} Statement Fixture")
@@ -422,16 +424,20 @@ def get_fixtures() -> tuple[StatementFixture, ...]:
     return STATEMENT_FIXTURES
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def generate_all(output_dir: Path = OUTPUT_DIR) -> int:
     try:
         pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     except Exception as exc:
         print(f"Failed to register Chinese font: {exc}")
         return 1
-    ensure_output_dir()
+    ensure_output_dir(output_dir)
     for fixture in get_fixtures():
-        write_fixture_pdf_and_json(fixture)
+        write_fixture_pdf_and_json(fixture, output_dir=output_dir)
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return generate_all(OUTPUT_DIR)
 
 
 if __name__ == "__main__":

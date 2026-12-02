@@ -14,6 +14,8 @@ from src.audit import (
 )
 from tests.audit.trace.conftest import authority, decision_policy, observation
 
+pytestmark = pytest.mark.no_db
+
 
 def test_AC_audit_trace_record_1_and_2_codec_junit_and_authority_matrix() -> None:
     record = observation()

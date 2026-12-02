@@ -10,6 +10,8 @@ from src.reconciliation import (
     verify_split_conservation,
 )
 
+pytestmark = pytest.mark.no_db
+
 
 def test_verify_same_currency_transfer_conserves_exact_amount():
     verdict = verify_same_currency_transfer(Decimal("1500.00"), Decimal("1500.00"))

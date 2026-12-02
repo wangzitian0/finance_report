@@ -8,6 +8,8 @@ from botocore.exceptions import ClientError
 from src.runtime import StorageError, StorageService, redact_presigned_url
 from src.runtime.extension import storage as storage_module
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.fixture
 def mock_boto_client():

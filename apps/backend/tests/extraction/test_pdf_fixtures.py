@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
+import importlib.util
 import json
-import subprocess
 import sys
+import types
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -16,15 +16,31 @@ from pydantic import BaseModel, Field
 pytestmark = pytest.mark.no_db
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-OUTPUT_DIR = REPO_ROOT / "tests/fixtures/pdf/generated"
-EXPECTED = {
-    "DBS": (OUTPUT_DIR / "dbs_statement_fixture.pdf", OUTPUT_DIR / "dbs_statement_fixture_expected.json"),
-    "CMB": (OUTPUT_DIR / "cmb_statement_fixture.pdf", OUTPUT_DIR / "cmb_statement_fixture_expected.json"),
-    "GXS": (OUTPUT_DIR / "gxs_statement_fixture.pdf", OUTPUT_DIR / "gxs_statement_fixture_expected.json"),
-    "MariBank": (
-        OUTPUT_DIR / "maribank_statement_fixture.pdf",
-        OUTPUT_DIR / "maribank_statement_fixture_expected.json",
-    ),
+
+
+def _load_generate_all():
+    pkg_name = "_repo_pdf_fixtures"
+    fixtures_dir = REPO_ROOT / "tests" / "fixtures"
+    if pkg_name not in sys.modules:
+        pkg = types.ModuleType(pkg_name)
+        pkg.__path__ = [str(fixtures_dir)]
+        sys.modules[pkg_name] = pkg
+    mod_name = f"{pkg_name}.generate_test_pdfs"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name].generate_all
+    spec = importlib.util.spec_from_file_location(mod_name, fixtures_dir / "generate_test_pdfs.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod.generate_all
+
+
+EXPECTED_FIXTURES = {
+    "DBS": ("dbs_statement_fixture.pdf", "dbs_statement_fixture_expected.json"),
+    "CMB": ("cmb_statement_fixture.pdf", "cmb_statement_fixture_expected.json"),
+    "GXS": ("gxs_statement_fixture.pdf", "gxs_statement_fixture_expected.json"),
+    "MariBank": ("maribank_statement_fixture.pdf", "maribank_statement_fixture_expected.json"),
 }
 
 
@@ -61,25 +77,23 @@ class FixtureSchema(BaseModel):
     events: list[EventSchema] = Field(min_length=5, max_length=150)
 
 
-def _run_generator() -> None:
-    OUTPUT_DIR.parent.mkdir(parents=True, exist_ok=True)
-    with (OUTPUT_DIR.parent / ".generate_test_pdfs.lock").open("w", encoding="utf-8") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        subprocess.run(
-            [sys.executable, "-m", "tests.fixtures.generate_test_pdfs"],
-            cwd=REPO_ROOT,
-            check=True,
-        )
+def _hashes(output_dir: Path) -> dict[str, str]:
+    return {
+        filename: hashlib.sha256((output_dir / filename).read_bytes()).hexdigest()
+        for pair in EXPECTED_FIXTURES.values()
+        for filename in pair
+    }
 
 
-def _hashes() -> dict[str, str]:
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for paths in EXPECTED.values() for p in paths}
+def test_generated_pdfs_exist_valid_and_deterministic(tmp_path: Path) -> None:
+    generate_all = _load_generate_all()
+    run1 = tmp_path / "run1"
+    run2 = tmp_path / "run2"
+    assert generate_all(run1) == 0
 
-
-def test_generated_pdfs_exist_valid_and_deterministic() -> None:
-    _run_generator()
-    assert OUTPUT_DIR.exists()
-    for institution, (pdf_path, json_path) in EXPECTED.items():
+    for institution, (pdf_name, json_name) in EXPECTED_FIXTURES.items():
+        pdf_path = run1 / pdf_name
+        json_path = run1 / json_name
         assert pdf_path.exists() and json_path.exists()
         payload = pdf_path.read_bytes()
         assert payload.startswith(b"%PDF-") and b"%%EOF" in payload[-2048:]
@@ -91,6 +105,5 @@ def test_generated_pdfs_exist_valid_and_deterministic() -> None:
         fixture = FixtureSchema.model_validate(json.loads(json_path.read_text(encoding="utf-8")))
         assert (fixture.institution, fixture.file, fixture.success) == (institution, pdf_path.name, True)
 
-    first_hashes = _hashes()
-    _run_generator()
-    assert _hashes() == first_hashes
+    assert generate_all(run2) == 0
+    assert _hashes(run1) == _hashes(run2)

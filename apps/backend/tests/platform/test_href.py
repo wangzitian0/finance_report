@@ -4,6 +4,8 @@ import src.schemas.reporting as reporting_schemas
 import src.workflow.base.types as workflow_types
 from src.platform import validate_internal_action_href
 
+pytestmark = pytest.mark.no_db
+
 MESSAGE = "action_href must be an internal relative path"
 EXTERNAL = ["https://external.example.com", "//protocol-relative.com", "relative/path", "javascript://alert(1)"]
 

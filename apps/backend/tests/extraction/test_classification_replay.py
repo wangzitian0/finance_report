@@ -19,6 +19,8 @@ from src.extraction.extension.transaction_classification import (
 )
 from src.extraction.orm.layer2 import AtomicTransaction
 
+pytestmark = pytest.mark.no_db
+
 ROWS = (
     ("ACME PTE LTD SALARY JAN", TransactionDirection.IN, "4200.00"),
     ("NTUC FAIRPRICE 0412 SINGAPORE", TransactionDirection.OUT, "63.40"),

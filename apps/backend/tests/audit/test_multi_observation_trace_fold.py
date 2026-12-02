@@ -25,6 +25,8 @@ from src.extraction.extension.extraction_trace import (
     ExtractionPromotionTracePolicy,
 )
 
+pytestmark = pytest.mark.no_db
+
 
 def _obs(*, score: str | None, reason_code: str, assertion_id: str) -> TraceRecord:
     user_id = uuid4()

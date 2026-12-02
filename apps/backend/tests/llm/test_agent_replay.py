@@ -8,6 +8,8 @@ import pytest
 from infra2_sdk.llm import DecodingSpec
 from src.llm.extension.agent import CallSite, complete_text
 
+pytestmark = pytest.mark.no_db
+
 PROMPT = "Write a 400-word essay about the sea."
 
 

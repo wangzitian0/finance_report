@@ -9,6 +9,8 @@ import pytest
 
 from src.audit import canonical_json_digest, text_digest
 
+pytestmark = pytest.mark.no_db
+
 
 def test_AC_audit_44_1_canonical_json_digest_keeps_the_old_bytes() -> None:
     flat, text_input = (

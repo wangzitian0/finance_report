@@ -26,6 +26,8 @@ from src.audit import (
     VersionedTraceRef,
 )
 
+pytestmark = pytest.mark.no_db
+
 COMMIT = "a" * 40
 OCCURRED_AT = datetime(2026, 7, 20, tzinfo=UTC)
 REPOSITORY_ROOT = Path(__file__).resolve().parents[5]

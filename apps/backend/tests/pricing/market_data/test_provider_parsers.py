@@ -7,6 +7,8 @@ from sqlalchemy.exc import IntegrityError
 
 from src.pricing.extension import market_data
 
+pytestmark = pytest.mark.no_db
+
 _epoch = lambda value: int(datetime(value.year, value.month, value.day, tzinfo=UTC).timestamp())
 
 

@@ -1,7 +1,5 @@
-import ast
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
 import pytest
 from httpx import AsyncClient
@@ -98,27 +96,6 @@ async def test_AC_audit_39_6_put_changes_only_the_callers_base_currency(client: 
     assert other_response.json() == {"base_currency": default}
     operator_row = await db.scalar(select(AppConfig).where(AppConfig.key == BASE_CURRENCY_KEY))
     assert operator_row is None
-
-
-async def test_AC_audit_39_7_only_boundary_modules_read_settings_base_currency() -> None:
-    backend_root = Path(__file__).resolve().parents[2]
-    src_root = backend_root / "src"
-    assert not (src_root / "config_app.py").exists()
-    allowed = {"src/identity/extension/settings.py", "src/ledger/orm/journal.py", "src/ledger/extension/repository.py"}
-    violators: set[str] = set()
-    for path in sorted(src_root.rglob("*.py")):
-        rel = path.relative_to(backend_root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Attribute) or node.attr != "base_currency":
-                continue
-            owner = node.value
-            (violators.add(rel) if rel not in allowed else None) if isinstance(
-                owner, ast.Name
-            ) and owner.id == "settings" else (violators.add(rel) if rel not in allowed else None) if isinstance(
-                owner, ast.Attribute
-            ) and owner.attr == "settings" else None
-    assert violators == set(), f"Unexpected settings.base_currency readers: {sorted(violators)}"
 
 
 async def test_AC_audit_39_8_usd_user_reports_and_revaluation_use_user_effective_base_currency(

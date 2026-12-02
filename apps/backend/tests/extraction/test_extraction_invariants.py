@@ -7,6 +7,9 @@ from uuid import UUID
 from src.extraction import TransactionDirection
 from src.extraction.base.validation import BALANCE_TOLERANCE, evaluate_statement_balance
 from src.extraction.extension.deduplication import DeduplicationService
+import pytest
+
+pytestmark = pytest.mark.no_db
 
 _BALANCED_CASES = [
     (Decimal("0.00"), [Decimal("100.00")], []),

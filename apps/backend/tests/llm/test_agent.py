@@ -18,6 +18,8 @@ from src.llm.extension.agent import (
     to_user_content,
 )
 
+pytestmark = pytest.mark.no_db
+
 DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
 SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
 

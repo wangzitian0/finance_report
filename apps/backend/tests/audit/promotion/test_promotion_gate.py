@@ -13,6 +13,9 @@ from src.audit import (
 from src.extraction.base import validation as extraction_validation
 from src.extraction.data import account_coverage
 from src.extraction.extension import statement_validation
+import pytest
+
+pytestmark = pytest.mark.no_db
 
 
 def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:

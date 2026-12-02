@@ -13,6 +13,8 @@ from src.extraction.extension.brokerage_positions import (
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
+pytestmark = pytest.mark.no_db
+
 BROKERAGE_POSITIONS_CSV = b"Symbol,Quantity,Current Price,Market Value,Currency,P&L\nAAA,10,100.00,1000.00,USD,50.00\nBBB,5,20.00,100.00,USD,-10.00\n"
 BROKERAGE_TRADE_HISTORY_CSV = b"Side,Symbol,Fill Quantity,Fill Price,Fill Amount,Fill Time,Fees,Total\nBUY,AAA,10,100.00,1000.00,2026-01-02 09:30:00,1.00,1001.00\nSELL,BBB,5,20.00,100.00,2026-01-03 10:00:00,1.00,99.00\n"
 BANK_TRANSACTION_CSV = b"Transaction Date,Reference,Debit Amount,Credit Amount,Transaction Ref1\n15 Jan 2025,REF001,,500.00,SALARY\n16 Jan 2025,REF002,100.00,,GROCERIES\n"

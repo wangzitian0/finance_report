@@ -9,6 +9,8 @@ import pytest
 from src.config import Settings
 from src.runtime.extension.adapters import LlmCheck
 
+pytestmark = pytest.mark.no_db
+
 
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
     for name in ("LLM_API_KEY", "AI_API_KEY", "ZAI_API_KEY"):

@@ -28,6 +28,8 @@ from src.config import settings
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.llm.extension.agent import CallSite, complete_text, stream_text
 
+pytestmark = pytest.mark.no_db
+
 SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
 DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
 CHUNK = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.3-flash"}

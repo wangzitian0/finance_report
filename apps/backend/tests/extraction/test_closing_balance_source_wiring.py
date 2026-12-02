@@ -13,6 +13,8 @@ from src.extraction import DocumentSource
 from src.extraction.extension.service import ExtractionService
 from src.observability import telemetry_metrics
 
+pytestmark = pytest.mark.no_db
+
 ROWS = [
     ("2026-05-02", "Salary Acme Pte Ltd", "3000.00", "IN"),
     ("2026-05-03", "Interest", "1.50", "IN"),

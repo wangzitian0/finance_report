@@ -12,6 +12,8 @@ from src.extraction.base.validation import (
     validate_completeness,
 )
 
+pytestmark = pytest.mark.no_db
+
 
 def _eval_payload(d: dict) -> dict:
     return evaluate_statement_balance(

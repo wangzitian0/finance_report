@@ -9,6 +9,8 @@ import pytest
 from pydantic import ValidationError
 from common.platform.api_response_vectors import ROOT_DIR, build_vector_files
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize("pkg", ["reporting", "ledger", "extraction"])
 def test_api_response_matches_committed_vector(pkg: str):

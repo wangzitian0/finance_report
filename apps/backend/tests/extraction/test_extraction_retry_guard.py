@@ -13,6 +13,8 @@ from src.extraction.base.paged_extraction import merge_paged_extractions
 from src.extraction.base.validation import balance_is_evaluable
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
+pytestmark = pytest.mark.no_db
+
 
 def _bank(diff: str = "0") -> dict:
     amount = Decimal("100.00") - Decimal(diff)

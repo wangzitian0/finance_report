@@ -20,6 +20,8 @@ from src.extraction.extension.result_contract import statement_evidence_type
 from src.reporting.extension.package_document import _is_bank_statement_contribution
 from src.schemas.extraction import BalanceValidationResult
 
+pytestmark = pytest.mark.no_db
+
 
 def _validate_normalized(payload: dict) -> dict:
     return evaluate_statement_balance(

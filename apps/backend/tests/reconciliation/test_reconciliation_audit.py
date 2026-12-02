@@ -7,6 +7,8 @@ import pytest
 from src.ledger import AccountType
 from tests.reconciliation import _reconciliation_audit_harness as audit
 
+pytestmark = pytest.mark.no_db
+
 
 def test_AC4_10_1_backend_reconciliation_audit_writes_reports(tmp_path) -> None:
     report = audit.build_report(benchmark_size=3)

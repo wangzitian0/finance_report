@@ -10,6 +10,8 @@ from src.pricing.base.observation import Authority, ObservationSource, PriceObse
 from src.pricing.base.policy import ResolutionPolicy
 from src.pricing.base.subject import PriceableSubject, SubjectKind
 
+pytestmark = pytest.mark.no_db
+
 
 def test_subject_policy_and_observation_contracts():
     pair = PriceableSubject.currency_pair("usd", "sgd")

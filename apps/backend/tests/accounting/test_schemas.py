@@ -11,6 +11,8 @@ from src.portfolio import InvestmentAccountingService, InvestmentAccountingValid
 from src.reporting.extension.reporting_calc import _provenance_from_source_type, _quantize_money, income_bucket
 from src.schemas import AccountCreate, AccountUpdate, JournalEntryCreate, JournalLineCreate, VoidJournalEntryRequest
 
+pytestmark = pytest.mark.no_db
+
 
 def test_account_and_void_schemas() -> None:
     full = AccountCreate(name="Full", code="1100", type=AccountType.LIABILITY, currency="USD", description="Desc")
