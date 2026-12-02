@@ -601,3 +601,23 @@ async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(cl
             )
         )
     assert conflict_exc.value.error_id == "economic_disposition_required"
+
+
+async def test_run_hints_target_pages_persists_without_altering_empty_digest(
+    client, db, test_user, monkeypatch, storage_stub
+) -> None:
+    stmt = await _statement(db, test_user, name="multi.pdf")
+    _capture_dispatch(monkeypatch)
+
+    assert run_prompt_digest(PARSING_PROMPT_TEMPLATE_VERSION, None, RunHints()) == run_prompt_digest(
+        PARSING_PROMPT_TEMPLATE_VERSION, None, RunHints(keywords=[], note=None, target_pages=[])
+    )
+
+    resp = await client.post(
+        f"/statements/{stmt.id}/runs",
+        json={"kind": "extract", "hints": {"keywords": [], "note": "Page 2", "target_pages": [2]}},
+    )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["hints"]["target_pages"] == [2]
+    assert body["hints"]["note"] == "Page 2"

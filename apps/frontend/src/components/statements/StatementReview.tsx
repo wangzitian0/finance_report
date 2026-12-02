@@ -6,6 +6,8 @@ import type {
   BankStatement,
   BalanceValidationResult,
   BrokerageImportResponse,
+  CaliberObservation,
+  CaliberReconciliation,
   MoneyValue,
 } from "@/lib/types";
 import { useState, useEffect, useRef } from "react";
@@ -98,6 +100,118 @@ export function BalanceIndicator({ openingBalance, closingBalance, validationRes
         </div>
       )}
     </div>
+  );
+}
+
+const CALIBER_LABELS: Record<string, string> = {
+  header_summary: "Header Summary",
+  line_items: "Line Items",
+  page_checkpoints: "Page Checkpoints",
+  targeted_page: "Targeted Page",
+  reconciled: "Reconciled",
+};
+
+export function MultiCaliberWorksheet({
+  caliberObservations = [],
+  caliberReconciliation = null,
+  statementStatus = "parsed",
+  activeRun = false,
+  reparsePending = false,
+  onReextractPages,
+}: {
+  caliberObservations?: readonly CaliberObservation[];
+  caliberReconciliation?: CaliberReconciliation | null;
+  statementStatus?: string;
+  activeRun?: boolean;
+  reparsePending?: boolean;
+  onReextractPages?: (pages: number[]) => void;
+}) {
+  if (caliberObservations.length === 0 && !caliberReconciliation) return null;
+  const discrepancyPages = caliberReconciliation?.discrepancy_pages ?? [];
+  const agreed = caliberReconciliation?.agreed ?? true;
+  const canReextract =
+    Boolean(onReextractPages) &&
+    discrepancyPages.length > 0 &&
+    !activeRun &&
+    !reparsePending &&
+    statementStatus !== "parsing" &&
+    statementStatus !== "approved";
+
+  return (
+    <section data-testid="multicaliber-worksheet" className="mb-4 card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 className="text-sm font-semibold text-[var(--foreground)]">Multi-Caliber Verification Worksheet (V1)</h3>
+          <p className="text-xs text-muted">Independent extraction calibers persisted before ledger approval.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {caliberReconciliation && (
+            <span
+              data-testid="multicaliber-verdict-badge"
+              className={`badge ${agreed ? "badge-success" : "badge-warning"}`}
+            >
+              {agreed
+                ? "Calibers Agreed"
+                : discrepancyPages.length > 0
+                  ? `Discrepancy on pages ${discrepancyPages.join(", ")}`
+                  : "Needs Review"}
+            </span>
+          )}
+          {onReextractPages && discrepancyPages.length > 0 && (
+            <button
+              type="button"
+              data-testid="reextract-discrepancy-pages"
+              onClick={() => onReextractPages(discrepancyPages)}
+              disabled={!canReextract}
+              className="btn-secondary btn-sm disabled:opacity-50"
+            >
+              {reparsePending ? "Re-extracting…" : `Re-extract page${discrepancyPages.length > 1 ? "s" : ""} ${discrepancyPages.join(", ")}`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {caliberReconciliation && (caliberReconciliation.review_reasons?.length ?? 0) > 0 && (
+        <ul className="mb-3 space-y-1 rounded border border-[var(--warning)]/30 bg-[var(--warning-muted)]/40 px-3 py-2 text-xs text-[var(--foreground)]">
+          {(caliberReconciliation.review_reasons ?? []).map((reason, idx) => (
+            <li key={`${reason}-${idx}`}>{reason}</li>
+          ))}
+        </ul>
+      )}
+
+      {caliberObservations.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="border-b border-[var(--border)] text-left text-muted">
+              <tr>
+                <th className="py-1.5 pr-3">Caliber</th>
+                <th className="py-1.5 pr-3">Pages</th>
+                <th className="py-1.5 pr-3">Opening</th>
+                <th className="py-1.5 pr-3">Closing</th>
+                <th className="py-1.5 pr-3 text-right">Rows</th>
+                <th className="py-1.5">Digest</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {caliberObservations.map((obs) => (
+                <tr key={obs.content_digest} data-testid={`caliber-row-${obs.caliber}`}>
+                  <td className="py-2 pr-3 font-medium whitespace-nowrap">
+                    {CALIBER_LABELS[obs.caliber] ?? obs.caliber}
+                  </td>
+                  <td className="py-2 pr-3 text-muted whitespace-nowrap">
+                    {(obs.page_numbers?.length ?? 0) > 0 ? obs.page_numbers?.join(", ") : "—"}
+                  </td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{obs.opening_balance ?? "—"}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{obs.closing_balance ?? "—"}</td>
+                  <td className="py-2 pr-3 text-right">{obs.transaction_count ?? 0}</td>
+                  <td className="py-2 font-mono text-muted">{obs.content_digest.slice(0, 12)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 

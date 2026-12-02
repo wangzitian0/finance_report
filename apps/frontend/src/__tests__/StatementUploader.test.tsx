@@ -44,4 +44,19 @@ describe("AC3.5.3 StatementUploader", () => {
     ren(<StatementUploader kind="csv" />); noLbl(U.aiLbl);
     fireEvent.change(inp("csv"), { target: { files: [U.csv("d.csv", "x")] } }); await see("d.csv");
   });
+
+  it("UC-12 receipt mode supports camera/screenshot upload without model field", async () => {
+    up.mockResolvedValueOnce(statementUploadAcceptedVector());
+    ren(<StatementUploader kind="receipt" />);
+    noLbl(U.aiLbl);
+    const camInput = F.tid("uploader-camera-receipt") as HTMLInputElement;
+    expect(camInput.getAttribute("capture")).toBe("environment");
+    await userEvent.upload(camInput, F.mkFile("receipt.png", "image/png", 128));
+    await see("receipt.png");
+    clk(/upload & parse/i);
+    await F.wFor(() => cN(up, 1));
+    const fd = up.mock.calls[0]?.[1].body as FormData;
+    expect((fd.get("file") as File).name).toBe("receipt.png");
+    expect(fd.get("model")).toBeNull();
+  });
 });

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Trash2 } from "lucide-react";
 
 import StatementUploader from "@/components/statements/StatementUploader";
@@ -55,6 +55,8 @@ function balanceCheckDisplay(statement: BankStatement): { label: string; variant
 export default function UploadPage() {
   const { showToast } = useToast();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isReceiptMode = searchParams.get("mode") === "receipt";
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -130,8 +132,31 @@ export default function UploadPage() {
 
       <div className="mb-6"><FlowStepBanner current="upload" /></div>
 
+      <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Upload mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!isReceiptMode}
+          data-testid="upload-mode-statement"
+          onClick={() => router.replace("/upload")}
+          className={`btn-sm rounded-md border px-3 py-1.5 text-xs font-medium ${!isReceiptMode ? "border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--accent)]" : "border-[var(--border)] text-muted"}`}
+        >
+          Statements (PDF / Image)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isReceiptMode}
+          data-testid="upload-mode-receipt"
+          onClick={() => router.replace("/upload?mode=receipt")}
+          className={`btn-sm rounded-md border px-3 py-1.5 text-xs font-medium ${isReceiptMode ? "border-[var(--accent)] bg-[var(--accent-muted)] text-[var(--accent)]" : "border-[var(--border)] text-muted"}`}
+        >
+          Receipt / Mobile Screenshot
+        </button>
+      </div>
+
       <div className="mb-3">
-        <StatementUploader kind="statement" onUploadComplete={refreshStatements} onError={setActionError} />
+        <StatementUploader kind={isReceiptMode ? "receipt" : "statement"} onUploadComplete={refreshStatements} onError={setActionError} />
       </div>
 
       {/* #2648: one workflow line under the upload control; the details fold under it. */}

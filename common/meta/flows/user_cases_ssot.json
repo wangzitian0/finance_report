@@ -225,21 +225,19 @@
           "name": "Physical Receipt & Screenshot Mobile Capture",
           "title": "纸质小票/手机银行截图拍照识别",
           "owning_packages": [
-            "extraction",
-            "pricing"
+            "extraction"
           ],
-          "ui_surface": "/upload",
-          "component": "GuidedEvidenceForm",
-          "backend_endpoint": "POST /pricing/manual-valuations",
-          "invariant": "Evidence file anchored to transaction or asset with SHA-256 digest",
-          "backend_test_ref": "apps/backend/tests/pricing/test_manual_valuations_api.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/guidedEvidenceForm.test.tsx",
-          "e2e_test_ref": null,
+          "ui_surface": "/upload?mode=receipt",
+          "component": "StatementUploader",
+          "backend_endpoint": "POST /statements",
+          "invariant": "Uploaded receipt or screenshot persists SHA-256 UploadedDocument and routes multimodal extraction to Stage-1 review",
+          "backend_test_ref": "apps/backend/tests/api/test_statements_router.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/StatementUploader.test.tsx",
+          "e2e_test_ref": "apps/frontend/playwright/statement-review-multicaliber.spec.ts",
           "benchmark_cases": [
             "5"
           ],
-          "gap_kind": "gap",
-          "gap_issue": "#2964"
+          "gap_issue": null
         }
       ]
     },

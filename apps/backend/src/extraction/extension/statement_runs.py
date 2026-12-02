@@ -352,7 +352,13 @@ def _to_run_record(run: StatementRun) -> StatementRunRecord:
         outcome=outcome if isinstance(outcome, str) else None,
         diagnostics=diagnostics,
         # A stored row that the current rules reject must not break the audit list: no validation here.
-        hints=RunHints.model_construct(keywords=list(run.hints.get("keywords", [])), note=run.hints.get("note")),
+        hints=RunHints.model_construct(
+            keywords=list(run.hints.get("keywords", [])),
+            note=run.hints.get("note"),
+            target_pages=[
+                int(p) for p in (run.hints.get("target_pages") or []) if isinstance(p, int) and not isinstance(p, bool)
+            ],
+        ),
     )
 
 

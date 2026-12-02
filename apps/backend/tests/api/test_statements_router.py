@@ -761,3 +761,117 @@ async def test_upload_statement_releases_db_transaction_during_s3_and_handles_co
         assert len(uploaded_keys) == 2 and deleted_keys == [uploaded_keys[1]]
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliation(
+    client: AsyncClient, db, test_user
+) -> None:
+    from uuid import uuid4
+
+    from src.extraction.base.result import (
+        ExtractionMethod,
+        SourceProvenance,
+        StatementBalanceFact,
+        StatementEvidenceType,
+        StatementExtractionResult,
+        StatementSourceType,
+    )
+    from src.extraction.base.run_vocabulary import ExtractionCaliber
+    from src.extraction.extension.reviewed_statement_envelope import (
+        persist_caliber_observation_result,
+        persist_statement_extraction_result,
+    )
+
+    stmt = await add_statement(db, test_user.id, "c" * 64, confidence=88)
+    stmt.extraction_metadata = {
+        "is_brokerage": False,
+        "caliber_reconciliation": {
+            "agreed": False,
+            "calibers_checked": ["header_summary", "line_items"],
+            "header_closing_match": False,
+            "header_vs_rows_meta_match": True,
+            "chain_break_index": 1,
+            "discrepancy_pages": [2],
+            "review_reasons": ["Page 2 carry-forward mismatch of 100.00"],
+            "checkpoint_breaks": [
+                {"page_numbers": [2], "reason": "carry_forward_mismatch", "expected_delta": "100.00"}
+            ],
+        },
+    }
+    prov = SourceProvenance(
+        intake_mode="pdf_vision",
+        method=ExtractionMethod.LIVE_LLM,
+        provider="zai",
+        model="glm-5.3-flash",
+    )
+    header_res = StatementExtractionResult.create(
+        producer_version="test-phase2c",
+        source_content_digest="d" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="DBS",
+        account_last4="1234",
+        period_start=date(2026, 6, 1),
+        period_end=date(2026, 6, 30),
+        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("1000.00"), closing=Decimal("2000.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.90"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=prov,
+        statement_currency="SGD",
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        page_numbers=(1, 2),
+    )
+    reconciled_res = StatementExtractionResult.create(
+        producer_version="test-phase2c",
+        source_content_digest="e" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="DBS",
+        account_last4="1234",
+        period_start=date(2026, 6, 1),
+        period_end=date(2026, 6, 30),
+        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("1000.00"), closing=Decimal("1900.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.88"),
+        balance_validated=False,
+        warnings=(),
+        review_reasons=("Page 2 carry-forward mismatch of 100.00",),
+        provenance=prov,
+        statement_currency="SGD",
+        caliber=ExtractionCaliber.RECONCILED,
+        page_numbers=(1, 2),
+    )
+    await persist_caliber_observation_result(db, statement=stmt, result=header_res, source_trace_record_id=uuid4())
+    await persist_statement_extraction_result(db, statement=stmt, result=reconciled_res, source_trace_record_id=uuid4())
+    await db.commit()
+
+    resp = await client.get(f"/statements/{stmt.id}/review")
+    assert resp.status_code == status.HTTP_200_OK, resp.text
+    body = resp.json()
+    calibers = {obs["caliber"]: obs for obs in body["caliber_observations"]}
+    assert {"header_summary", "reconciled"} <= set(calibers)
+    assert calibers["header_summary"]["closing_balance"] == "2000.00"
+    assert calibers["reconciled"]["page_numbers"] == [1, 2]
+    assert body["caliber_reconciliation"]["agreed"] is False
+    assert body["caliber_reconciliation"]["discrepancy_pages"] == [2]
+
+
+async def test_upload_receipt_image_persists_uploaded_document(
+    client: AsyncClient, db, monkeypatch, storage_stub, test_user
+) -> None:
+    _patch_parse_document(monkeypatch, test_user.id)
+    resp = await client.post(
+        "/statements",
+        files={"file": ("receipt-capture.png", b"\x89PNG\r\n\x1a\nreceipt", "image/png")},
+    )
+    assert resp.status_code == status.HTTP_202_ACCEPTED, resp.text
+    stmt_id = resp.json()["id"]
+    await statement_pipeline.wait_for_parse_tasks()
+    doc = (await db.execute(select(UploadedDocument))).scalar_one()
+    assert doc.original_filename == "receipt-capture.png"
+    assert stmt_id
