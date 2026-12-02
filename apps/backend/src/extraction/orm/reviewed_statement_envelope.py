@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Enum as SQLEnum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -19,11 +20,13 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database import Base
+from src.extraction.base.run_vocabulary import ExtractionCaliber
 from src.platform.orm.base import UserOwnedMixin, UUIDMixin
 
 
@@ -75,6 +78,33 @@ class StatementExtractionResultRecord(Base, UUIDMixin, UserOwnedMixin):
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
     producer_version: Mapped[str] = mapped_column(String(200), nullable=False)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    caliber: Mapped[ExtractionCaliber] = mapped_column(
+        SQLEnum(
+            ExtractionCaliber,
+            name="extraction_caliber_enum",
+            values_callable=lambda obj: [member.value for member in obj],
+        ),
+        nullable=False,
+        default=ExtractionCaliber.RECONCILED,
+        server_default=text("'reconciled'::extraction_caliber_enum"),
+    )
+    run_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "statement_runs.id",
+            name="fk_statement_extraction_results_run",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    page_numbers: Mapped[list[int]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
     source_trace_record_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

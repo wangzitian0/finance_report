@@ -375,9 +375,9 @@ def test_public_us_brokerages_route_through_brokerage_prompt(filename, instituti
     assert looks_like_brokerage_document(filename=filename, institution=institution)
 
 
-async def test_text_layer_positions_short_circuit_without_vision_fallback(monkeypatch):
+async def test_brokerage_pdf_uses_vision_without_text_layer_bypass(monkeypatch):
     from io import BytesIO
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from reportlab.pdfgen import canvas
 
@@ -403,12 +403,18 @@ async def test_text_layer_positions_short_circuit_without_vision_fallback(monkey
         }
     )
     monkeypatch.setattr(service, "_extract_json_with_model", mock_extract)
-    vision_spy = MagicMock(side_effect=AssertionError("should not invoke vision fallback when text positions exist"))
-    monkeypatch.setattr(service, "_build_vision_media_payload_batches", vision_spy)
+    vision_calls: list[tuple[str, str]] = []
+    orig_build = service._build_vision_media_payload_batches
+
+    def _spy_build(file_content: bytes, model_name: str | None, file_type: str, mime_type: str):
+        vision_calls.append((file_type, mime_type))
+        return orig_build(file_content, model_name, file_type, mime_type)
+
+    monkeypatch.setattr(service, "_build_vision_media_payload_batches", _spy_build)
 
     result = await service.extract_financial_data(
         pdf_bytes, institution="Fidelity", file_type="pdf", filename="fidelity_brokerage_sample.pdf"
     )
     assert len(result["positions"]) == 1
-    assert mock_extract.await_count == 1
-    vision_spy.assert_not_called()
+    assert mock_extract.await_count >= 1
+    assert len(vision_calls) >= 1

@@ -93,6 +93,6 @@ async def test_AC26_8_1_balance_invalid_parse_quarantines_and_emits_metric(monke
     assert (
         result.balance_validated is False
         and bool(result.review_reasons)
-        and len(result.transactions) == 0
-        and {("balance_mismatch", "bank"), ("llm_led_gate_quarantine_balance", "bank")} <= set(recorded)
+        and len(result.transactions) == 1
+        and ("balance_mismatch", "bank") in set(recorded)
     )

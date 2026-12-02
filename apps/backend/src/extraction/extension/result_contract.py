@@ -6,9 +6,13 @@ from datetime import date
 from decimal import Decimal
 
 from src.audit import canonical_json_digest
+from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.caliber_reconciler import CaliberObservation
+from src.extraction.base.normalization_engine import sanitize_account_last4
 from src.extraction.base.result import (
     ExtractedPositionFact,
     ExtractedTransactionFact,
+    ExtractionCaliber,
     ExtractionMethod,
     SourceProvenance,
     StatementBalanceFact,
@@ -17,6 +21,8 @@ from src.extraction.base.result import (
     StatementSourceType,
 )
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow
+from src.extraction.base.validation import normalize_amount_direction
+from src.extraction.extension._base import _tolerant_parse_date
 from src.extraction.extension.brokerage_positions import BrokeragePositionSnapshot
 from src.extraction.orm.statement_summary import StatementSummary
 
@@ -170,4 +176,175 @@ def build_statement_extraction_result(
             model=model,
         ),
         statement_currency=statement.currency,
+        caliber=ExtractionCaliber.RECONCILED,
+        page_numbers=(),
+    )
+
+
+def _caliber_balances(payload: dict, fallback_currency: str | None) -> tuple[StatementBalanceFact, ...]:
+    raw_balances = payload.get("balances")
+    facts: dict[str, StatementBalanceFact] = {}
+    if isinstance(raw_balances, list):
+        for item in raw_balances:
+            if not isinstance(item, dict):
+                continue
+            ccy = normalize_currency_code(item.get("currency"))
+            if not ccy or item.get("opening") is None or item.get("closing") is None:
+                continue
+            try:
+                facts[ccy] = StatementBalanceFact(
+                    currency=ccy,
+                    opening=Decimal(str(item["opening"])),
+                    closing=Decimal(str(item["closing"])),
+                )
+            except (ArithmeticError, ValueError, TypeError):
+                continue
+    if facts:
+        return tuple(facts.values())
+    ccy = normalize_currency_code(payload.get("currency")) or fallback_currency
+    if not ccy or payload.get("opening_balance") is None or payload.get("closing_balance") is None:
+        return ()
+    try:
+        return (
+            StatementBalanceFact(
+                currency=ccy,
+                opening=Decimal(str(payload["opening_balance"])),
+                closing=Decimal(str(payload["closing_balance"])),
+            ),
+        )
+    except (ArithmeticError, ValueError, TypeError):
+        return ()
+
+
+def _caliber_transactions(
+    observation: CaliberObservation,
+    fallback_currency: str | None,
+) -> tuple[ExtractedTransactionFact, ...]:
+    raw = observation.payload.get("transactions")
+    if not isinstance(raw, list):
+        return ()
+    items: list[ExtractedTransactionFact] = []
+    for idx, row in enumerate(raw):
+        if not isinstance(row, dict):
+            continue
+        desc = str(row.get("description") or "").strip()
+        if not desc:
+            continue
+        txn_date = _tolerant_parse_date(row.get("date"))
+        if txn_date is None:
+            continue
+        try:
+            raw_amt = Decimal(str(row.get("amount")))
+        except (ArithmeticError, ValueError, TypeError):
+            continue
+        norm_amt, direction = normalize_amount_direction(raw_amt, row.get("direction"))
+        if norm_amt <= 0:
+            continue
+        bal_after: Decimal | None = None
+        if row.get("balance_after") is not None:
+            try:
+                bal_after = Decimal(str(row.get("balance_after")))
+            except (ArithmeticError, ValueError, TypeError):
+                bal_after = None
+        ccy = normalize_currency_code(row.get("currency")) or fallback_currency
+        fact_digest = canonical_json_digest(
+            {
+                "caliber": observation.caliber.value,
+                "idx": idx,
+                "date": txn_date.isoformat(),
+                "description": desc,
+                "amount": str(norm_amt),
+                "direction": direction,
+                "balance_after": str(bal_after) if bal_after is not None else None,
+            }
+        )
+        items.append(
+            ExtractedTransactionFact(
+                fact_id=fact_digest,
+                transaction_date=txn_date,
+                description=desc,
+                amount=norm_amt,
+                direction=direction,
+                currency=ccy,
+                balance_after=bal_after,
+                confidence=None,
+            )
+        )
+    return tuple(items)
+
+
+def build_caliber_observation_result(
+    *,
+    source: DocumentSource,
+    file_type: str,
+    observation: CaliberObservation,
+    statement: StatementSummary,
+    model: str,
+    provider: str,
+    method: ExtractionMethod,
+    is_brokerage: bool,
+    evidence_type: StatementEvidenceType,
+    positions: list[BrokeragePositionSnapshot] = (),
+) -> StatementExtractionResult:
+    """Build a typed, digest-addressed StatementExtractionResult for a single raw caliber."""
+    payload = observation.payload
+    raw_inst = str(payload.get("institution") or "").strip() or statement.institution
+    raw_last4 = sanitize_account_last4(payload.get("account_last4")) or statement.account_last4
+    statement_ccy = normalize_currency_code(payload.get("currency")) or statement.currency
+    p_start = _tolerant_parse_date(payload.get("period_start"))
+    p_end = _tolerant_parse_date(payload.get("period_end"))
+    if (p_start is None) != (p_end is None) or (p_start is not None and p_end is not None and p_start > p_end):
+        p_start, p_end = statement.period_start, statement.period_end
+    if (p_start is None) != (p_end is None) or (p_start is not None and p_end is not None and p_start > p_end):
+        p_start = p_end = None
+
+    warnings: list[str] = []
+    if observation.caliber is ExtractionCaliber.PAGE_CHECKPOINTS:
+        checkpoints = payload.get("page_checkpoints") or []
+        warnings.append(f"page_checkpoints:{canonical_json_digest(checkpoints)}")
+
+    obs_positions: tuple[ExtractedPositionFact, ...] = ()
+    if observation.caliber in (ExtractionCaliber.LINE_ITEMS, ExtractionCaliber.TARGETED_PAGE) and positions:
+        obs_positions = tuple(
+            ExtractedPositionFact(
+                fact_id=_position_id(position),
+                symbol=position.asset_identifier,
+                quantity=position.quantity,
+                market_value=position.market_value,
+                currency=position.currency,
+                confidence=None,
+                asset_type=position.asset_type.value if position.asset_type else None,
+                sector=position.sector,
+                geography=position.geography,
+                cost_basis=position.cost_basis,
+                unit_cost=position.unit_cost,
+            )
+            for position in positions
+        )
+
+    return StatementExtractionResult.create(
+        producer_version=f"extractor:{model}:{observation.caliber.value}",
+        source_content_digest=source.content_hash,
+        source_type=StatementSourceType.BROKERAGE if is_brokerage else StatementSourceType.BANK,
+        evidence_type=evidence_type,
+        institution=raw_inst,
+        account_last4=raw_last4,
+        period_start=p_start,
+        period_end=p_end,
+        balances=_caliber_balances(payload, statement_ccy),
+        transactions=_caliber_transactions(observation, statement_ccy),
+        positions=obs_positions,
+        confidence=Decimal(statement.confidence_score or 0) / Decimal("100"),
+        balance_validated=statement.balance_validated,
+        warnings=tuple(warnings),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode=file_type,
+            method=method,
+            provider=provider,
+            model=model,
+        ),
+        statement_currency=statement_ccy,
+        caliber=observation.caliber,
+        page_numbers=observation.page_numbers,
     )

@@ -1,3 +1,5 @@
+"""Multi-caliber closing/opening verification wiring tests (#3302)."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -8,7 +10,6 @@ import fitz
 import pytest
 
 from src.extraction import DocumentSource
-from src.extraction.extension.pdf_text_layer import read_pdf_text_layer, read_pdf_text_result
 from src.extraction.extension.service import ExtractionService
 from src.observability import telemetry_metrics
 
@@ -22,14 +23,26 @@ ROWS = [
 COMPUTED_CLOSING = "4837.50"
 
 
-def _payload(closing: str) -> dict:
+def _header_payload(opening: str, closing: str) -> dict:
     return {
         "institution": "Stage One Routing Bank",
         "account_last4": "7702",
         "currency": "SGD",
         "period_start": "2026-05-01",
         "period_end": "2026-05-31",
-        "opening_balance": "2000.00",
+        "opening_balance": opening,
+        "closing_balance": closing,
+    }
+
+
+def _rows_payload(opening: str | None = "2000.00", closing: str | None = COMPUTED_CLOSING) -> dict:
+    return {
+        "institution": "Stage One Routing Bank",
+        "account_last4": "7702",
+        "currency": "SGD",
+        "period_start": "2026-05-01",
+        "period_end": "2026-05-31",
+        "opening_balance": opening,
         "closing_balance": closing,
         "transactions": [
             {"date": d, "description": desc, "amount": amt, "direction": dir_} for d, desc, amt, dir_ in ROWS
@@ -37,37 +50,45 @@ def _payload(closing: str) -> dict:
     }
 
 
-def _pdf(lines: list[str]) -> bytes:
+def _statement_pdf() -> bytes:
     doc = fitz.open()
     page = doc.new_page()
-    for i, line in enumerate(lines):
-        page.insert_text((72, 72 + 16 * i), line)
+    page.insert_text((72, 72), "Stage One Routing Bank Statement")
     data = doc.tobytes()
     doc.close()
     return data
 
 
-def _statement_pdf(printed_closing: str) -> bytes:
-    return _pdf(
-        [
-            "Stage One Routing Bank",
-            "Account 5551-234-7702",
-            "Statement period 2026-05-01 to 2026-05-31",
-            "Opening Balance 2000.00",
-            *(f"{d} {desc} {amt}" for d, desc, amt, _ in ROWS),
-            f"Closing Balance {printed_closing}",
-            f"Closing Balance {printed_closing}",
-        ]
-    )
-
-
-async def _parse(tmp_path, *, content: bytes, payload: dict, file_type: str = "pdf"):
+async def _parse_multicaliber(
+    tmp_path,
+    *,
+    header: dict,
+    rows: dict,
+    targeted_rows: dict | None = None,
+    file_type: str = "pdf",
+    content: bytes | None = None,
+):
     svc = ExtractionService()
+    svc.api_key = "test-key"
+    svc.multimodal_model = "test-vision-model"
+    raw = content if content is not None else _statement_pdf()
     path = tmp_path / f"statement.{file_type}"
-    path.write_bytes(content)
-    with patch.object(svc, "extract_financial_data", new=AsyncMock(return_value=payload)):
+    path.write_bytes(raw)
+
+    async def fake_model(*, messages, model, **kwargs):
+        prompt_text = messages[0]["content"][0]["text"]
+        if "HEADER & BALANCES CHECK ONLY" in prompt_text:
+            return dict(header)
+        if "TARGETED PAGE VERIFICATION" in prompt_text and targeted_rows is not None:
+            return dict(targeted_rows)
+        return dict(rows)
+
+    with (
+        patch.object(svc, "_extract_json_with_model", new=AsyncMock(side_effect=fake_model)),
+        patch("src.extraction.extension.service.settings.ai_extract_max_attempts", 1),
+    ):
         return await svc.parse_document(
-            DocumentSource.resolve(path=path, content=content),
+            DocumentSource.resolve(path=path, content=raw),
             institution="Stage One Routing Bank",
             user_id=uuid4(),
             file_type=file_type,
@@ -75,88 +96,68 @@ async def _parse(tmp_path, *, content: bytes, payload: dict, file_type: str = "p
 
 
 @pytest.mark.parametrize(
-    ("content_fn", "file_type", "review_expected"),
+    ("header_closing", "review_expected"),
     [
-        (lambda: _statement_pdf("4837.55"), "pdf", True),
-        (lambda: _statement_pdf(COMPUTED_CLOSING), "pdf", False),
+        ("4837.55", True),
+        (COMPUTED_CLOSING, False),
     ],
-    ids=["mismatch-goes-review", "matched-keeps-high"],
+    ids=["caliber-mismatch-goes-review", "caliber-matched-keeps-high"],
 )
-async def test_AC_extraction_closing_balance_source_2_routing(tmp_path, content_fn, file_type, review_expected):
-    res = await _parse(tmp_path, content=content_fn(), payload=_payload(COMPUTED_CLOSING), file_type=file_type)
-    if review_expected:
-        assert (
-            res.balance_validated is False
-            and res.confidence <= Decimal("0.59")
-            and "Closing balance 4837.50 is not in the document text" in res.review_reasons
-        )
-    else:
-        assert res.confidence >= Decimal("0.85") and res.review_reasons == ()
-
-
-async def test_AC_extraction_3112_fabricated_opening_balance_not_in_text_blocks_validation(tmp_path):
-    pdf_without_opening = _pdf(
-        [
-            "Stage One Routing Bank",
-            "Account 5551-234-7702",
-            "Statement period 2026-05-01 to 2026-05-31",
-            *(f"{d} {desc} {amt}" for d, desc, amt, _ in ROWS),
-            f"Closing Balance {COMPUTED_CLOSING}",
-        ]
+async def test_AC_extraction_closing_balance_source_2_routing(tmp_path, header_closing, review_expected):
+    res = await _parse_multicaliber(
+        tmp_path,
+        header=_header_payload("2000.00", header_closing),
+        rows=_rows_payload(),
     )
+    if review_expected:
+        assert res.balance_validated is False
+        assert res.confidence <= Decimal("0.80")
+        assert len(res.transactions) == len(ROWS)
+        assert res.review_reasons
+    else:
+        assert res.balance_validated is True
+        assert res.confidence >= Decimal("0.85")
+        assert res.review_reasons == ()
+
+
+async def test_AC_extraction_3112_header_rows_discrepancy_emits_caliber_discrepancy_metric(tmp_path):
     with patch("src.extraction.extension.service.record_financial_invariant_violation") as record:
-        res = await _parse(tmp_path, content=pdf_without_opening, payload=_payload(COMPUTED_CLOSING), file_type="pdf")
+        res = await _parse_multicaliber(
+            tmp_path,
+            header=_header_payload("2000.00", "4999.00"),
+            rows=_rows_payload(),
+        )
     assert res.balance_validated is False
-    assert res.confidence <= Decimal("0.59")
-    assert "Opening balance 2000.00 is not in the document text" in res.review_reasons
-    assert [c.kwargs["kind"] for c in record.call_args_list] == ["opening_balance_not_in_source"]
-    assert "opening_balance_not_in_source" in telemetry_metrics.INVARIANT_VIOLATION_KINDS
+    assert res.confidence <= Decimal("0.80")
+    assert len(res.transactions) == len(ROWS)
+    recorded_kinds = [c.kwargs["kind"] for c in record.call_args_list]
+    assert "caliber_discrepancy" in recorded_kinds
+    assert "caliber_discrepancy" in telemetry_metrics.INVARIANT_VIOLATION_KINDS
 
 
-async def test_AC_extraction_2918_unreadable_text_layer_blocks_auto_approve(tmp_path):
-    res = await _parse(tmp_path, content=b"dummy", payload=_payload(COMPUTED_CLOSING), file_type="pdf")
-    assert res.confidence < Decimal("0.85")
-    assert any("text layer" in reason.lower() or "source" in reason.lower() for reason in res.review_reasons)
+async def test_AC_extraction_2918_image_upload_uses_multicaliber_verification(tmp_path):
+    res = await _parse_multicaliber(
+        tmp_path,
+        header=_header_payload("2000.00", COMPUTED_CLOSING),
+        rows=_rows_payload(opening=None, closing=None),
+        file_type="png",
+        content=b"\x89PNG\r\n\x1a\n",
+    )
+    assert res.balance_validated is True
+    assert res.confidence >= Decimal("0.85")
+    assert len(res.transactions) == len(ROWS)
 
 
-async def test_AC_extraction_2918_image_upload_blocks_auto_approve(tmp_path):
-    res = await _parse(tmp_path, content=_statement_pdf("4837.55"), payload=_payload(COMPUTED_CLOSING), file_type="png")
-    assert res.confidence < Decimal("0.85")
-    assert any("image" in reason.lower() or "source" in reason.lower() for reason in res.review_reasons)
-
-
-async def test_AC_extraction_closing_balance_source_2_metric_and_text_layer_reader(tmp_path):
-    with patch("src.extraction.extension.service.record_financial_invariant_violation") as record:
-        await _parse(tmp_path, content=_statement_pdf("4837.55"), payload=_payload(COMPUTED_CLOSING))
-    assert [c.kwargs["kind"] for c in record.call_args_list] == [
-        "closing_balance_not_in_source"
-    ] and "closing_balance_not_in_source" in telemetry_metrics.INVARIANT_VIOLATION_KINDS
-
-    doc = fitz.open()
-    for text in ("first page 100.00", "second page 200.00"):
-        doc.new_page().insert_text((72, 72), text)
-    content = doc.tobytes()
-    doc.close()
-    uncapped = read_pdf_text_layer(content)
-    assert uncapped is not None and "100.00" in uncapped and "200.00" in uncapped
-    assert (
-        read_pdf_text_layer(content, max_pages=2),
-        read_pdf_text_layer(content, max_pages=1),
-        read_pdf_text_layer(None),
-        read_pdf_text_layer(b"not a pdf"),
-    ) == (uncapped, None, None, None)
-
-    blank_doc = fitz.open()
-    blank_doc.new_page()
-    blank_bytes = blank_doc.tobytes()
-    blank_doc.close()
-    assert (
-        read_pdf_text_result(content).status,
-        read_pdf_text_result(blank_bytes).status,
-        read_pdf_text_result(None).status,
-        read_pdf_text_result(b"not a pdf").status,
-        read_pdf_text_result(b"not a pdf").error_type,
-    ) == ("ok", "no_text", "no_text", "read_error", "FileDataError")
-
-    corrupt_parse = await _parse(tmp_path, content=b"not a pdf", payload=_payload(COMPUTED_CLOSING), file_type="pdf")
-    assert any("could not be read (FileDataError)" in reason for reason in corrupt_parse.review_reasons)
+async def test_AC_extraction_closing_balance_source_2_corrupt_pdf_fails_cleanly(tmp_path):
+    svc = ExtractionService()
+    svc.api_key = "test-key"
+    svc.multimodal_model = "test-vision-model"
+    path = tmp_path / "broken.pdf"
+    path.write_bytes(b"not a pdf")
+    with pytest.raises(Exception, match="could not open PDF"):
+        await svc.parse_document(
+            DocumentSource.resolve(path=path, content=b"not a pdf"),
+            institution="Stage One Routing Bank",
+            user_id=uuid4(),
+            file_type="pdf",
+        )

@@ -17,6 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.config
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.caliber_reconciler import (
+    CaliberObservation,
+    CaliberReconciliationVerdict,
+    reconcile_caliber_observations,
+    splice_targeted_page_rows,
+)
 from src.extraction.base.decoding import EXTRACTION_TIMEOUT_SECONDS, JSON_MAX_TOKENS
 from src.extraction.base.issue_codes import (
     build_redacted_diagnostics,
@@ -36,24 +42,25 @@ from src.extraction.base.normalization_engine import sanitize_account_last4
 from src.extraction.base.paged_extraction import (
     MultipleAccountsError,
     build_meta_prompt,
+    build_page_checkpoints_prompt,
     build_paged_meta_prompt,
     build_paged_prompt,
     build_rows_prompt,
+    build_targeted_page_prompt,
     merge_paged_extractions,
     split_paged_extractions_by_account,
 )
-from src.extraction.base.result import ExtractionMethod, StatementEvidenceType, StatementExtractionResult
-from src.extraction.base.source_balance_check import (
-    SourceBalanceVerdict,
-    check_closing_balance_against_text,
-    check_currency_balances_against_text,
-    rows_missing_from_text,
+from src.extraction.base.result import (
+    ExtractionCaliber,
+    ExtractionMethod,
+    StatementEvidenceType,
+    StatementExtractionResult,
 )
-from src.extraction.base.source_capability import SOURCE_CAPABILITIES
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
     HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
+    UNVERIFIED_SOURCE_SCORE_CAP,
     AccountExtractionSlice,
     DuplicateCurrencyError,
     balance_gap_suspect_rows,
@@ -74,7 +81,6 @@ from src.extraction.extension._base import (
 )
 from src.extraction.extension._coerce import _CoerceMixin
 from src.extraction.extension._csv import _CsvMixin
-from src.extraction.extension._llm_led_gate import evaluate_llm_led_extraction_gate
 from src.extraction.extension._media import _MediaMixin
 from src.extraction.extension.brokerage_positions import (
     brokerage_currency_balances,
@@ -85,13 +91,13 @@ from src.extraction.extension.brokerage_positions import (
 from src.extraction.extension.currency_resolution import resolve_ingest_currency
 from src.extraction.extension.custody_binding import (
     BankCustodyAllocation,
+    CustodyBindingNotEstablishedError,
     custody_account_type_for_statement,
     release_rejected_custody,
     resolve_bank_custody,
     validate_custody_account,
 )
 from src.extraction.extension.deduplication import DeduplicationService, _decimal_key, dual_write_layer2
-from src.extraction.extension.pdf_text_layer import read_pdf_text_layer, read_pdf_text_result
 from src.extraction.extension.prompts.statement import PROMPT_FILE_TYPES, get_parsing_prompt, parsing_hints_block
 from src.extraction.extension.result_contract import build_statement_extraction_result, statement_evidence_type
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
@@ -102,7 +108,6 @@ from src.llm.extension.agent import CallSite, complete_text
 from src.observability import record_financial_invariant_violation
 
 settings = src.config.settings
-_ORIGINAL_READ_PDF_TEXT_LAYER = read_pdf_text_layer
 
 # What a failed pass raises when the model failed (`ExtractionError`) or its reading has the wrong shape: a field of
 # the wrong type, a missing key, a number that does not parse. The loop keeps the earlier pass for these. Any other
@@ -126,17 +131,6 @@ _PASSTHROUGH_ERRORS = (
     KeyError,
     AttributeError,
 )
-
-
-# A review reason names at most this many rows; the log line holds every row number.
-MAX_ROWS_NAMED_IN_REVIEW_REASON = 20
-
-
-def rows_not_in_text_review_reason(rows: list[int]) -> str:
-    """Return the review reason that names the rows whose numbers the PDF text does not print."""
-    named = ", ".join(str(number) for number in rows[:MAX_ROWS_NAMED_IN_REVIEW_REASON])
-    more = len(rows) - MAX_ROWS_NAMED_IN_REVIEW_REASON
-    return f"Rows not found in the document text: {named}" + (f" and {more} more" if more > 0 else "")
 
 
 def _institution_class(*, is_brokerage: bool) -> str:
@@ -166,9 +160,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_page_count: int | None = None
         self._active_batch_count: int | None = None
         self._active_pass_durations_ms: list[int] = []
-        self._text_covers_all_pages: bool = False
         self._active_balance_gap: Decimal | str | None = None
         self._diagnostics_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+        self.last_caliber_observations: list[CaliberObservation] = []
+        self.last_caliber_verdict: CaliberReconciliationVerdict | None = None
 
     async def _emit_diagnostics(
         self,
@@ -257,15 +252,16 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         model = self.multimodal_model
         self.last_run_diagnostics = None
         self.last_slice_diagnostics = []
+        self.last_caliber_observations = []
+        self.last_caliber_verdict = None
         self._active_modality = (
             file_type
             if file_type == "csv"
-            else ("image" if file_type in {"png", "jpg", "jpeg", "image"} else "pdf_text")
+            else ("image" if file_type in {"png", "jpg", "jpeg", "image"} else "pdf_vision")
         )
         self._active_page_count = None
         self._active_batch_count = None
         self._active_pass_durations_ms = []
-        self._text_covers_all_pages = False
         self._active_balance_gap = None
         self._diagnostics_sink = on_diagnostics
         logger.info(
@@ -455,17 +451,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 closing_balance=closing_balance_dec,
             )
             sanitized_account_last4 = sanitize_account_last4(extracted.get("account_last4"))
-            account_id, sanitized_account_last4, bank_allocation = await self._resolve_bank_account_binding(
-                db=db,
-                user_id=user_id,
-                account_id=account_id,
-                institution=final_institution,
-                statement_currency=statement_currency,
-                sanitized_account_last4=sanitized_account_last4,
-                is_brokerage_payload=is_position_snapshot,
-                account_type=custody_account_type,
-            )
-
             statement = StatementSummary(
                 user_id=user_id,
                 account_id=account_id,
@@ -490,47 +475,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
             if currency_balances_value is not None:
                 statement.currency_balances = currency_balances_value
-
-            transactions: list[ExtractedTransactionRow] = []
-            net_transactions = Decimal("0.00")
-            occurrence_counts: dict[tuple, int] = {}
-            custody_scope = f"account:{account_id}" if account_id is not None else f"source:{source.content_hash}"
-            for txn in extracted.get("transactions", []):
-                built = self._build_transaction_row(
-                    txn=txn,
-                    evidence_type=evidence_type,
-                    filename=display_filename or "unknown",
-                    raw_statement_currency=raw_statement_currency,
-                    user_id=user_id,
-                    occurrence_counts=occurrence_counts,
-                    custody_scope=custody_scope,
-                )
-                if built is not None:
-                    transaction, signed_delta = built
-                    net_transactions += signed_delta
-                    transactions.append(transaction)
-
-            institution_class = _institution_class(is_brokerage=is_brokerage_payload)
-            within_doc_collapse = count_within_document_dedup_collapse([t.dedup_hash for t in transactions])
-            if within_doc_collapse > 0:
-                logger.warning(
-                    "Within-document dedup collapse detected (defense-in-depth, #1254 class)",
-                    extracted_rows=len(transactions),
-                    distinct_hashes=len(transactions) - within_doc_collapse,
-                    collapsed_rows=within_doc_collapse,
-                    is_brokerage=is_brokerage_payload,
-                    statement_file=display_filename or "unknown",
-                )
-                record_financial_invariant_violation(
-                    kind="dedup_within_doc_collapse", institution_class=institution_class
-                )
-
-            capability_id = (
-                "csv_export"
-                if file_type == "csv"
-                else ("brokerage_statement" if is_brokerage_payload else "bank_statement")
-            )
-            source_capability = next((c for c in SOURCE_CAPABILITIES if c.capability_id == capability_id), None)
 
             balance_result = evaluate_statement_balance(
                 opening=statement.opening_balance,
@@ -557,7 +501,73 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             balance_evaluable = balance_is_evaluable(
                 statement.opening_balance, statement.closing_balance, bank_balances
             )
-            declared_balance_absent = not balance_evaluable
+
+            caliber_verdict = self.last_caliber_verdict if not sub_account_key else None
+            allow_auto_create_custody = is_position_snapshot or (
+                (not balance_evaluable or (is_valid and per_currency_invalid_note is None))
+                and (caliber_verdict is None or caliber_verdict.agreed)
+            )
+            account_id, sanitized_account_last4, bank_allocation = await self._resolve_bank_account_binding(
+                db=db,
+                user_id=user_id,
+                account_id=account_id,
+                institution=final_institution,
+                statement_currency=statement_currency,
+                sanitized_account_last4=sanitized_account_last4,
+                is_brokerage_payload=is_position_snapshot,
+                account_type=custody_account_type,
+                allow_create=allow_auto_create_custody,
+            )
+            statement.account_id = account_id
+            statement.account_last4 = sanitized_account_last4
+
+            def _build_rows(resolved_account_id: UUID | None) -> tuple[list[ExtractedTransactionRow], Decimal]:
+                rows: list[ExtractedTransactionRow] = []
+                total_net = Decimal("0.00")
+                counts: dict[tuple, int] = {}
+                scope = (
+                    f"account:{resolved_account_id}"
+                    if resolved_account_id is not None
+                    else f"source:{source.content_hash}"
+                )
+                for txn in extracted.get("transactions", []):
+                    built = self._build_transaction_row(
+                        txn=txn,
+                        evidence_type=evidence_type,
+                        filename=display_filename or "unknown",
+                        raw_statement_currency=raw_statement_currency,
+                        user_id=user_id,
+                        occurrence_counts=counts,
+                        custody_scope=scope,
+                    )
+                    if built is not None:
+                        transaction, signed_delta = built
+                        total_net += signed_delta
+                        rows.append(transaction)
+                return rows, total_net
+
+            transactions, net_transactions = _build_rows(account_id)
+
+            institution_class = _institution_class(is_brokerage=is_brokerage_payload)
+            within_doc_collapse = count_within_document_dedup_collapse([t.dedup_hash for t in transactions])
+            if within_doc_collapse > 0:
+                logger.warning(
+                    "Within-document dedup collapse detected (defense-in-depth, #1254 class)",
+                    extracted_rows=len(transactions),
+                    distinct_hashes=len(transactions) - within_doc_collapse,
+                    collapsed_rows=within_doc_collapse,
+                    is_brokerage=is_brokerage_payload,
+                    statement_file=display_filename or "unknown",
+                )
+                record_financial_invariant_violation(
+                    kind="dedup_within_doc_collapse", institution_class=institution_class
+                )
+                if bank_allocation is not None and bank_allocation.binding_created and db is not None:
+                    await release_rejected_custody(db, bank_allocation)
+                    if bank_allocation.account_created:
+                        account_id = None
+                        statement.account_id = None
+                        transactions, net_transactions = _build_rows(None)
 
             source_fact_gaps = StatementExtractionResult.required_fact_kinds(
                 evidence_type=evidence_type,
@@ -577,97 +587,21 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
 
             source_verified: bool | None = None
-            rows_not_in_text: list[int] | None = None
-            rows_not_in_text_reason: str | None = None
-            closing_not_in_source = False
-            opening_not_in_source = False
             if file_type == "csv":
                 source_verified = csv_balance_declared and not csv_balance_missing
-            elif file_type == "pdf" and not is_position_snapshot:
-                if read_pdf_text_layer is _ORIGINAL_READ_PDF_TEXT_LAYER:
-                    text_result = await asyncio.to_thread(
-                        read_pdf_text_result, source.content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES
-                    )
-                    pdf_text = text_result.text
-                else:
-                    text_result = None
-                    pdf_text = await asyncio.to_thread(
-                        read_pdf_text_layer, source.content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES
-                    )
-                if text_result is not None and text_result.status == "read_error":
-                    source_verified = False
-                    if source_review_reason is None:
-                        source_review_reason = (
-                            f"PDF text layer could not be read ({text_result.error_type or 'read_error'}); "
-                            "source review required before approval"
-                        )
-                if bank_balances is None:
-                    closing_source_verdict = check_closing_balance_against_text(
-                        pdf_text,
-                        opening=statement.opening_balance,
-                        closing=statement.closing_balance,
-                        amounts=[transaction.amount for transaction in transactions],
-                    )
-                else:
-                    closing_source_verdict = check_currency_balances_against_text(
-                        pdf_text,
-                        bank_balances=bank_balances,
-                        amounts=[transaction.amount for transaction in transactions],
-                    )
-                if closing_source_verdict is SourceBalanceVerdict.CLOSING_NOT_IN_TEXT:
-                    closing_not_in_source = True
-                    source_verified = False
+            elif not is_position_snapshot and caliber_verdict is not None:
+                source_verified = caliber_verdict.agreed
+                if not caliber_verdict.agreed:
                     record_financial_invariant_violation(
-                        kind="closing_balance_not_in_source", institution_class=institution_class
+                        kind="caliber_discrepancy", institution_class=institution_class
                     )
-                    if source_review_reason is None:
+                    caliber_reason = "; ".join(caliber_verdict.review_reasons)
+                    if caliber_reason:
                         source_review_reason = (
-                            f"Closing balance {statement.closing_balance} is not in the document text"
+                            f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
                         )
-                elif closing_source_verdict is SourceBalanceVerdict.OPENING_NOT_IN_TEXT:
-                    opening_not_in_source = True
-                    source_verified = False
-                    record_financial_invariant_violation(
-                        kind="opening_balance_not_in_source", institution_class=institution_class
-                    )
-                    if source_review_reason is None:
-                        source_review_reason = (
-                            f"Opening balance {statement.opening_balance} is not in the document text"
-                        )
-                elif closing_source_verdict is SourceBalanceVerdict.TEXT_UNUSABLE:
-                    source_verified = False
-                    if source_review_reason is None:
-                        source_review_reason = (
-                            source_capability.review_semantics
-                            if source_capability and "text" in source_capability.review_semantics.lower()
-                            else "PDF text layer is unusable; source review required before approval"
-                        )
-                else:
-                    source_verified = True
-                rows_not_in_text = rows_missing_from_text(pdf_text, [(t.amount, t.balance_after) for t in transactions])
-                if rows_not_in_text:
-                    source_verified = False
-                    rows_not_in_text_reason = rows_not_in_text_review_reason(rows_not_in_text)
-                    source_review_reason = (
-                        f"{source_review_reason}; {rows_not_in_text_reason}"
-                        if source_review_reason
-                        else rows_not_in_text_reason
-                    )
-                    logger.warning(
-                        "statement.extraction.rows_not_in_text",
-                        row_count=len(transactions),
-                        missing_count=len(rows_not_in_text),
-                        rows=rows_not_in_text,
-                    )
-            elif file_type in {"png", "jpg", "jpeg"} and not is_position_snapshot:
-                source_verified = False
-                if source_review_reason is None:
-                    source_review_reason = (
-                        "Image upload has no verifiable text layer; source review required before approval"
-                    )
 
-            balance_not_in_source = closing_not_in_source or opening_not_in_source
-            effective_balance_valid = is_valid and not balance_not_in_source
+            effective_balance_valid = is_valid and (caliber_verdict.agreed if caliber_verdict is not None else True)
             breakdown = compute_confidence_breakdown(
                 extracted,
                 {
@@ -681,8 +615,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 source_verified=source_verified,
                 split_meta_agreed=split_meta_agreed,
                 has_source_fact_gaps=bool(source_fact_gaps) or csv_balance_missing,
-                closing_not_in_source=closing_not_in_source,
-                opening_not_in_source=opening_not_in_source,
                 has_source_review_reason=source_review_reason is not None,
             )
 
@@ -691,10 +623,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 BankStatementStatus.APPROVED
                 if (
                     not is_position_snapshot
-                    and is_valid
+                    and effective_balance_valid
+                    and within_doc_collapse == 0
                     and not csv_balance_missing
                     and not source_fact_gaps
-                    and not balance_not_in_source
                     and source_review_reason is None
                     and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
                     and account_id is not None
@@ -718,6 +650,18 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 statement.validation_error = source_review_reason
             elif csv_balance_missing:
                 statement.validation_error = "Source CSV does not declare opening and closing balances"
+
+            if within_doc_collapse > 0:
+                status = BankStatementStatus.PARSED
+                statement.balance_validated = False
+                confidence = min(confidence, UNVERIFIED_SOURCE_SCORE_CAP)
+                collapse_msg = (
+                    "Within-document duplicate row identity collision detected; human review required before approval."
+                )
+                statement.validation_error = (
+                    f"{collapse_msg} ({statement.validation_error})" if statement.validation_error else collapse_msg
+                )
+
             statement.confidence_score = confidence
             statement.status = status
 
@@ -735,41 +679,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     )
                     record_financial_invariant_violation(kind="chain_break", institution_class=institution_class)
 
-            llm_led_gate = evaluate_llm_led_extraction_gate(
-                is_brokerage=is_brokerage_payload,
-                balance_valid=is_valid,
-                within_doc_collapse=within_doc_collapse,
-                balance_gate_exempt=csv_balance_missing or csv_balance_declared or declared_balance_absent,
-            )
-            if llm_led_gate.quarantined:
-                reason, metric_kind = llm_led_gate.reason, llm_led_gate.metric_kind
-                if reason is None or metric_kind is None:
-                    raise ExtractionError("quarantined extraction gate requires a typed reason and metric")
-                status = BankStatementStatus.REJECTED
-                statement.status = status
-                statement.balance_validated = False
-                statement.stage1_status = Stage1Status.REJECTED
-                statement.validation_error = f"{reason.value}: {llm_led_gate.message}" + (
-                    f"; {rows_not_in_text_reason}" if rows_not_in_text_reason else ""
-                )
-                record_financial_invariant_violation(kind=metric_kind, institution_class=institution_class)
-                balance_gap = balance_result["difference"]
-                logger.warning(
-                    "LLM-LED invariant gate quarantined extraction (blocked from trusted truth)",
-                    reason=reason.value,
-                    is_brokerage=is_brokerage_payload,
-                    file_hash=resolved_file_hash,
-                    row_count=len(transactions),
-                    balance_gap=balance_gap,
-                    in_count=sum(1 for t in transactions if t.direction == TransactionDirection.IN.value),
-                    out_count=sum(1 for t in transactions if t.direction == TransactionDirection.OUT.value),
-                    suspect_rows=balance_gap_suspect_rows([t.amount for t in transactions], Decimal(balance_gap)),
-                )
-                if bank_allocation is not None and db is not None:
-                    await release_rejected_custody(db, bank_allocation)
-                    if bank_allocation.account_created:
-                        statement.account_id = None
-
             if status == BankStatementStatus.PARSED:
                 statement.stage1_status = Stage1Status.PENDING_REVIEW
 
@@ -778,7 +687,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     source=source,
                     file_type=file_type,
                     statement=statement,
-                    transactions=[] if llm_led_gate.quarantined else transactions,
+                    transactions=transactions,
                     provider_payload=extracted,
                     model=model,
                     provider=settings.ai_provider,
@@ -797,19 +706,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 "is_brokerage": bool(is_brokerage_payload),
                 "result_id": str(extraction_result.result_id),
             }
-            if llm_led_gate.quarantined and transactions:
-                result_metadata["quarantined_transactions"] = [
-                    {
-                        "source_row": idx + 1,
-                        "txn_date": txn.txn_date.isoformat(),
-                        "description": txn.description,
-                        "amount": str(txn.amount),
-                        "direction": txn.direction,
-                        "currency": None if txn.currency_unresolved else txn.currency,
-                        "balance_after": str(txn.balance_after) if txn.balance_after is not None else None,
-                    }
-                    for idx, txn in enumerate(transactions[:500])
-                ]
+            if caliber_verdict is not None:
+                result_metadata["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()
             statement.extraction_metadata = result_metadata
             diag_gap = balance_result.get("difference")
             suspect_row_indices: list[int] = []
@@ -827,15 +725,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 balance_validated=statement.balance_validated,
                 has_account=statement.account_id is not None,
                 validation_error=statement.validation_error,
-                rows_not_in_text=rows_not_in_text or (),
-                closing_not_in_text=closing_not_in_source,
-                opening_not_in_text=opening_not_in_source,
-                unverifiable_text_layer=bool(
-                    source_verified is False
-                    and not closing_not_in_source
-                    and not opening_not_in_source
-                    and not rows_not_in_text
-                ),
+                rows_not_in_text=(),
+                closing_not_in_text=False,
+                opening_not_in_text=False,
+                unverifiable_text_layer=source_verified is False,
             )
             self.last_slice_diagnostics.append(
                 build_redacted_diagnostics(
@@ -847,7 +740,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     calculated_closing=balance_result.get("expected_closing"),
                     balance_gap=diag_gap,
                     suspect_row_indices=suspect_row_indices,
-                    rows_not_in_text_indices=rows_not_in_text or (),
+                    rows_not_in_text_indices=(),
                     issue_codes=slice_issue_codes,
                     failure_code=None,
                 )
@@ -866,14 +759,14 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     db=db,
                     user_id=user_id,
                     statement=statement,
-                    transactions=[] if llm_led_gate.quarantined else transactions,
+                    transactions=transactions,
                     file_path=file_path,
                     original_filename=display_filename or "unknown",
                     document_type=(
                         DocumentType.BROKERAGE_STATEMENT if is_brokerage_payload else DocumentType.BANK_STATEMENT
                     ),
                     extraction_metadata=result_metadata,
-                    envelope_only=llm_led_gate.quarantined,
+                    envelope_only=False,
                     new_result_payload=extraction_result.to_payload(),
                 )
 
@@ -896,22 +789,29 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         sanitized_account_last4: str | None,
         is_brokerage_payload: bool,
         account_type: AccountType = AccountType.ASSET,
+        allow_create: bool = True,
     ) -> tuple[UUID | None, str | None, BankCustodyAllocation | None]:
         bank_allocation = None
         if db is not None and account_id is not None and not is_brokerage_payload:
             await validate_custody_account(db, user_id=user_id, account_id=account_id, currency=statement_currency)
         if db is not None and not is_brokerage_payload and institution and statement_currency:
             if sanitized_account_last4:
-                bank_allocation = await resolve_bank_custody(
-                    db,
-                    user_id=user_id,
-                    institution=institution,
-                    account_last4=sanitized_account_last4,
-                    currency=statement_currency,
-                    account_id=account_id,
-                    account_type=account_type,
-                )
-                account_id = bank_allocation.account.id
+                try:
+                    bank_allocation = await resolve_bank_custody(
+                        db,
+                        user_id=user_id,
+                        institution=institution,
+                        account_last4=sanitized_account_last4,
+                        currency=statement_currency,
+                        account_id=account_id,
+                        create_if_missing=allow_create,
+                        account_type=account_type,
+                    )
+                    account_id = bank_allocation.account.id
+                except CustodyBindingNotEstablishedError:
+                    if not allow_create:
+                        return account_id, sanitized_account_last4, None
+                    raise
             elif account_id is None:
                 bindings = (
                     (
@@ -1098,21 +998,14 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             type(self).extract_financial_data is not _ORIGINAL_EXTRACT_FINANCIAL_DATA
             or "extract_financial_data" in self.__dict__
         )
-        source_text = (
-            await asyncio.to_thread(read_pdf_text_layer, file_content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES)
-            if file_type == "pdf" and file_content
-            else None
-        )
         # The check results of the last pass. The next pass sends them to the model.
         feedback = ""
-        read_text_layer = True
         retry_started = time.monotonic()
 
         for attempt in range(max_attempts):
             if attempt > 0 and best is not None and (time.monotonic() - retry_started) >= 110.0:
                 break
             seed_override = base_seed + attempt if base_seed is not None and attempt > 0 else None
-            used_text_layer = read_text_layer
             with bind_log_context(extract_attempt=attempt + 1):
                 try:
                     if extract_overridden:
@@ -1124,7 +1017,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                             seed_override=seed_override,
                             filename=filename,
                             user_id=user_id,
-                            read_text_layer=read_text_layer,
                             hints=hints,
                             feedback=feedback,
                         )
@@ -1138,21 +1030,18 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                             seed_override=seed_override,
                             filename=filename,
                             user_id=user_id,
-                            read_text_layer=read_text_layer,
-                            split_single_batch=attempt == 0,
+                            split_single_batch=True,
                             hints=hints,
                             feedback=feedback,
                         )
                     slices = split_multi_account_extraction(raw_extracted)
                     readings = [s.payload for s in slices]
-                    findings = document_findings(readings, source_text=source_text, institution_given=bool(institution))
-                    score = score_pass(readings, findings, source_text=source_text)
+                    findings = document_findings(readings, source_text=None, institution_given=bool(institution))
+                    score = score_pass(readings, findings, source_text=None)
                     is_brokerage = looks_like_brokerage_payload(
                         readings[0], filename=filename, institution=institution or readings[0].get("institution")
                     )
                 except _PASS_FAILURES as exc:
-                    # A later pass that fails this way never discards the kept pass. Without a kept pass, two
-                    # balances in one currency retry once with top-level "accounts" guidance before failing.
                     if best is None and isinstance(exc, DuplicateCurrencyError):
                         if attempt + 1 < max_attempts:
                             last_error = last_pass_error = exc
@@ -1168,7 +1057,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                                     )
                                 ]
                             )
-                            read_text_layer = used_text_layer
                             await self._emit_diagnostics()
                             continue
                         raise ExtractionError(
@@ -1188,15 +1076,11 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     )
                     last_error = last_pass_error = exc
                     await self._emit_diagnostics()
-                    # A pass that gave no reading has no check result. The next pass reads the pages another way.
-                    read_text_layer = False
                     continue
             current_parse = (slices, split_meta_agreed)
             last_pass_error = None
 
             if is_brokerage and (best_score is None or best_score.balance_fails or best_score.unusable):
-                # A brokerage reading is judged by its positions, not by the checks of a bank account. It
-                # does not replace a kept bank reading that is usable and has no balance gap.
                 return current_parse
 
             logger.info(
@@ -1212,44 +1096,11 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             await self._emit_diagnostics(balance_gap=best_score.gap if best_score.evaluable else None)
             if not best_findings:
                 return best
-            text_complete_and_verified = bool(
-                used_text_layer
-                and self._text_covers_all_pages
-                and best_score.rows > 0
-                and not (
-                    best_score.codes
-                    & {
-                        FindingCode.OPENING_NOT_IN_TEXT,
-                        FindingCode.CLOSING_NOT_IN_TEXT,
-                        FindingCode.ROWS_NOT_IN_TEXT,
-                    }
-                )
-            )
-            if (
-                (text_complete_and_verified and self._active_batch_count is not None and self._active_batch_count >= 2)
-                or (text_complete_and_verified and attempt >= 1)
-                or (best is not None and (time.monotonic() - retry_started) >= 110.0)
-                or (
-                    not improved
-                    and (
-                        not best_score.balance_fails
-                        or text_complete_and_verified
-                        or (not extract_overridden and not used_text_layer)
-                    )
-                )
+            if (best is not None and (time.monotonic() - retry_started) >= 110.0) or (
+                not improved and (not best_score.balance_fails or not extract_overridden)
             ):
-                # Stop retries when a multi-batch digital PDF already verified text numbers in Pass 1, a
-                # single-batch digital PDF reached Pass 2, elapsed time approaches the worker wall-clock cap, or
-                # the pass did not improve the kept pass.
                 break
-            # The next pass gets the check results of the kept pass. The text checks judge the text, so the
-            # next pass reads the text again. A balance gap sends the last pass to the page images, except when
-            # all pages already carry verified digital text.
             feedback = check_feedback_block(best_findings)
-            last_pass_is_next = attempt + 2 >= max_attempts
-            read_text_layer = (
-                text_complete_and_verified or not best_score.balance_fails or (attempt == 0 and not last_pass_is_next)
-            )
 
         if best is not None and best_score is not None:
             if max_attempts > 1:
@@ -1390,15 +1241,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         seed_override: int | None = None,
         filename: str | None = None,
         user_id: UUID | None = None,
-        read_text_layer: bool = True,
         hints: RunHints | None = None,
         feedback: str = "",
     ) -> dict[str, Any]:
-        """Extract structured statement data from the PDF text layer, or from page images when it is unusable.
-
-        ``read_text_layer=False`` skips the text layer, so a later pass reads the pages another way.
-        ``feedback`` is the block of check results of an earlier pass (``check_feedback_block``).
-        """
+        """Extract structured statement data via Vision multimodal calibers."""
         extracted, _ = await self._extract_financial_data_with_meta(
             file_content=file_content,
             institution=institution,
@@ -1407,7 +1253,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             seed_override=seed_override,
             filename=filename,
             user_id=user_id,
-            read_text_layer=read_text_layer,
             split_single_batch=True,
             hints=hints,
             feedback=feedback,
@@ -1424,7 +1269,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         seed_override: int | None = None,
         filename: str | None = None,
         user_id: UUID | None = None,
-        read_text_layer: bool = True,
         split_single_batch: bool = True,
         hints: RunHints | None = None,
         feedback: str = "",
@@ -1464,59 +1308,161 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 file_type=file_type,
             )
         prompt = get_parsing_prompt(institution, document_kind=document_kind)
-        # The check results come before the reviewer guidance, which is always the last block of a prompt.
         guidance = feedback + parsing_hints_block(hints)
         model = self.multimodal_model
         if not model:
             raise ExtractionError("Multimodal model is not configured")
 
         allow_multiple_accounts = document_kind == "brokerage"
-        text_batches = (
-            await asyncio.to_thread(self._build_text_page_batches, file_content)
-            if read_text_layer and file_type == "pdf"
-            else None
+        media_batches = await asyncio.to_thread(
+            self._build_vision_media_payload_batches, file_content, file_url, file_type, mime_type
         )
-        if text_batches is not None:
-            self._active_modality = "pdf_text"
-            from_text, text_split_agreed = await self._extract_json_from_media_batches(
-                media_batches=text_batches,
+        self._active_modality = "pdf_vision" if file_type == "pdf" else "image"
+        try:
+            return await self._extract_json_from_media_batches(
+                media_batches=media_batches,
                 model=model,
                 prompt=prompt,
                 hints_block=guidance,
                 seed_override=seed_override,
                 user_id=user_id,
                 allow_multiple_accounts=allow_multiple_accounts,
-                split_single_batch=False,
+                split_single_batch=split_single_batch,
+                file_type=file_type,
+                raw_pdf_bytes=file_content,
             )
-            # A reply with ``accounts`` holds the rows of several accounts, read from the text (#2983).
-            accounts = from_text.get("accounts")
-            has_rows = from_text.get("transactions") or any(
-                isinstance(account, dict)
-                and isinstance(account.get("transactions"), list)
-                and any(isinstance(row, dict) for row in account["transactions"])
-                for account in (accounts if isinstance(accounts, list) else [])
+        finally:
+            del file_content
+
+    @staticmethod
+    def _row_page_number(row: Any, *, default_page: int, min_page: int, max_page: int) -> int:
+        if isinstance(row, dict):
+            raw = row.get("page")
+            if raw is not None and not isinstance(raw, bool):
+                try:
+                    num = int(raw)
+                except (TypeError, ValueError):
+                    num = default_page
+                if min_page <= num <= max_page:
+                    return num
+        return default_page
+
+    async def _maybe_run_targeted_verification(
+        self,
+        *,
+        verdict: CaliberReconciliationVerdict,
+        observations: list[CaliberObservation],
+        header_obs: CaliberObservation,
+        rows_obs: CaliberObservation,
+        checkpoint_obs: CaliberObservation | None,
+        total_pages: int,
+        allow_multiple_accounts: bool,
+        file_type: str,
+        raw_pdf_bytes: bytes | None,
+        prompt: str,
+        hints_block: str,
+        model: str,
+        seed_override: int | None,
+        user_id: UUID | None,
+        call_fn: Callable[..., Awaitable[dict[str, Any]]],
+    ) -> tuple[dict[str, Any], CaliberReconciliationVerdict]:
+        if (
+            verdict.agreed
+            or not verdict.discrepancy_pages
+            or file_type != "pdf"
+            or not raw_pdf_bytes
+            or not raw_pdf_bytes.lstrip().startswith(b"%PDF")
+        ):
+            return rows_obs.payload, verdict
+
+        target_pages = verdict.discrepancy_pages
+        render_pages = list(target_pages) if 1 in target_pages else [1, *target_pages]
+        try:
+            rendered = await asyncio.to_thread(
+                self._render_pdf_targeted_pages,
+                raw_pdf_bytes,
+                render_pages,
+                scale=self.PDF_VISION_TARGETED_RENDER_SCALE,
             )
-            if has_rows or (document_kind == "brokerage" and from_text.get("positions")):
-                return from_text, text_split_agreed
+        except ExtractionError as exc:
             logger.warning(
-                "PDF text layer gave no transactions or positions; reading the page images",
-                page_batches=len(text_batches),
+                "statement.extraction.targeted_render_skipped",
+                target_pages=list(target_pages),
+                error=str(exc),
             )
-        media_batches = await asyncio.to_thread(
-            self._build_vision_media_payload_batches, file_content, file_url, file_type, mime_type
+            return rows_obs.payload, verdict
+
+        if not rendered:
+            return rows_obs.payload, verdict
+
+        has_context = 1 not in target_pages
+        reason_text = "; ".join(verdict.review_reasons[:3])
+        targeted_prompt = build_targeted_page_prompt(
+            prompt,
+            page_numbers=target_pages,
+            total_pages=total_pages,
+            discrepancy_reason=reason_text,
+            has_context_page=has_context,
+            hints_block=hints_block,
         )
-        self._active_modality = "pdf_vision" if file_type == "pdf" else "image"
-        del file_content
-        return await self._extract_json_from_media_batches(
-            media_batches=media_batches,
-            model=model,
-            prompt=prompt,
-            hints_block=guidance,
-            seed_override=seed_override,
-            user_id=user_id,
-            allow_multiple_accounts=allow_multiple_accounts,
-            split_single_batch=split_single_batch,
+        messages = [{"role": "user", "content": [{"type": "text", "text": targeted_prompt}, *rendered]}]
+        targeted_part = await call_fn(messages, batch_index=99, pages=len(render_pages))
+        targeted_obs = CaliberObservation(
+            caliber=ExtractionCaliber.TARGETED_PAGE,
+            payload=targeted_part,
+            page_numbers=target_pages,
         )
+
+        spliced_payload, spliced_row_pages = splice_targeted_page_rows(
+            rows_obs.payload,
+            rows_obs.row_page_numbers,
+            targeted_payload=targeted_part,
+            targeted_pages=target_pages,
+        )
+        updated_rows_obs = CaliberObservation(
+            caliber=ExtractionCaliber.LINE_ITEMS,
+            payload=spliced_payload,
+            page_numbers=rows_obs.page_numbers,
+            row_page_numbers=spliced_row_pages,
+        )
+        candidate_observations = [
+            header_obs,
+            updated_rows_obs,
+            *([checkpoint_obs] if checkpoint_obs is not None else []),
+            targeted_obs,
+        ]
+        candidate_verdict = reconcile_caliber_observations(
+            candidate_observations,
+            total_pages=total_pages,
+            is_brokerage=allow_multiple_accounts,
+        )
+        if candidate_verdict.agreed or (
+            candidate_verdict.chain_break_index is None and verdict.chain_break_index is not None
+        ):
+            observations[:] = candidate_observations
+            return spliced_payload, candidate_verdict
+
+        orig_eval = evaluate_statement_balance(
+            opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
+            closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
+            currency=header_obs.payload.get("currency"),
+            currency_balances=None,
+            transactions=rows_obs.payload.get("transactions") or [],
+        )
+        cand_eval = evaluate_statement_balance(
+            opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
+            closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
+            currency=header_obs.payload.get("currency"),
+            currency_balances=None,
+            transactions=spliced_payload.get("transactions") or [],
+        )
+        orig_gap = self._safe_decimal(orig_eval.get("raw_difference") or orig_eval.get("difference"))
+        cand_gap = self._safe_decimal(cand_eval.get("raw_difference") or cand_eval.get("difference"))
+        if orig_gap is not None and cand_gap is not None and abs(cand_gap) < abs(orig_gap):
+            observations[:] = candidate_observations
+            return spliced_payload, candidate_verdict
+        observations.append(targeted_obs)
+        return rows_obs.payload, verdict
 
     async def _extract_json_from_media_batches(
         self,
@@ -1529,8 +1475,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         hints_block: str = "",
         allow_multiple_accounts: bool = False,
         split_single_batch: bool = False,
+        file_type: str = "pdf",
+        raw_pdf_bytes: bytes | None = None,
     ) -> tuple[dict[str, Any], bool | None]:
-        """Call the model once per page batch. ``hints_block`` is the last part of every prompt."""
+        """Call Vision model across independent calibers and reconcile deterministically."""
 
         def _messages(part_prompt: str, media: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return [{"role": "user", "content": [{"type": "text", "text": part_prompt}, *media]}]
@@ -1544,9 +1492,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         part_count = len(media_batches)
         self._active_batch_count = part_count
         total_pages_attr = getattr(media_batches, "total_pages", None)
-        self._active_page_count = (
+        total_pages = (
             int(total_pages_attr) if isinstance(total_pages_attr, int) else sum(len(batch) for batch in media_batches)
         )
+        self._active_page_count = total_pages
         await self._emit_diagnostics()
 
         async def _call(messages: list[dict[str, Any]], *, batch_index: int, pages: int) -> dict[str, Any]:
@@ -1568,38 +1517,104 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
 
         if part_count == 1:
             single_batch = await _load_batch(0)
-            pages = len(single_batch)
+            pages = max(1, len(single_batch))
+            page_nums = tuple(range(1, pages + 1))
             if split_single_batch:
                 meta_messages = _messages(build_meta_prompt(prompt, hints_block=hints_block), single_batch)
                 rows_messages = _messages(build_rows_prompt(prompt, hints_block=hints_block), single_batch)
-                del single_batch
-                meta_part, rows_part = await asyncio.gather(
+                tasks: list[Awaitable[dict[str, Any]]] = [
                     _call(meta_messages, batch_index=0, pages=pages),
                     _call(rows_messages, batch_index=1, pages=pages),
-                )
+                ]
+                run_checkpoints = pages > 3 and not allow_multiple_accounts and file_type == "pdf"
+                if run_checkpoints:
+                    cp_messages = _messages(
+                        build_page_checkpoints_prompt(
+                            prompt, page_numbers=list(page_nums), total_pages=pages, hints_block=hints_block
+                        ),
+                        single_batch,
+                    )
+                    tasks.append(_call(cp_messages, batch_index=2, pages=pages))
+                del single_batch
+                results = await asyncio.gather(*tasks)
+                meta_part, rows_part = results[0], results[1]
+                cp_part = results[2] if run_checkpoints else None
+
                 clean_meta = {k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}
-                rows_only = {
-                    k: v for k, v in rows_part.items() if k not in ("opening_balance", "closing_balance", "balances")
+                row_pages = tuple(
+                    self._row_page_number(r, default_page=1, min_page=1, max_page=pages)
+                    for r in (rows_part.get("transactions") or [])
+                )
+                header_obs = CaliberObservation(
+                    caliber=ExtractionCaliber.HEADER_SUMMARY,
+                    payload=clean_meta,
+                    page_numbers=page_nums,
+                )
+                rows_obs = CaliberObservation(
+                    caliber=ExtractionCaliber.LINE_ITEMS,
+                    payload=rows_part,
+                    page_numbers=page_nums,
+                    row_page_numbers=row_pages,
+                )
+                cp_obs = (
+                    CaliberObservation(
+                        caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+                        payload=cp_part,
+                        page_numbers=page_nums,
+                    )
+                    if cp_part is not None
+                    else None
+                )
+                observations = [header_obs, rows_obs, *([cp_obs] if cp_obs is not None else [])]
+                verdict = reconcile_caliber_observations(
+                    observations,
+                    total_pages=pages,
+                    is_brokerage=allow_multiple_accounts,
+                )
+                final_rows_payload, verdict = await self._maybe_run_targeted_verification(
+                    verdict=verdict,
+                    observations=observations,
+                    header_obs=header_obs,
+                    rows_obs=rows_obs,
+                    checkpoint_obs=cp_obs,
+                    total_pages=pages,
+                    allow_multiple_accounts=allow_multiple_accounts,
+                    file_type=file_type,
+                    raw_pdf_bytes=raw_pdf_bytes,
+                    prompt=prompt,
+                    hints_block=hints_block,
+                    model=model,
+                    seed_override=seed_override,
+                    user_id=user_id,
+                    call_fn=_call,
+                )
+                rows_only_merged = {
+                    k: v
+                    for k, v in final_rows_payload.items()
+                    if k not in ("opening_balance", "closing_balance", "balances")
                 }
-                merged = merge_paged_extractions([clean_meta, rows_only])
-                meta_open = self._safe_decimal(meta_part.get("opening_balance"))
-                meta_close = self._safe_decimal(meta_part.get("closing_balance"))
-                rows_open = self._safe_decimal(rows_part.get("opening_balance"))
-                rows_close = self._safe_decimal(rows_part.get("closing_balance"))
-                agreed = bool((meta_open is not None and meta_close is not None) or meta_part.get("balances"))
-                if agreed and rows_open is not None and meta_open is not None and rows_open != meta_open:
-                    agreed = False
-                if agreed and rows_close is not None and meta_close is not None and rows_close != meta_close:
-                    agreed = False
-                return merged, agreed
+                merged = merge_paged_extractions(
+                    [clean_meta, rows_only_merged], allow_multiple_accounts=allow_multiple_accounts
+                )
+                self.last_caliber_observations = observations
+                self.last_caliber_verdict = verdict
+                return merged, verdict.agreed
+
             messages = _messages(f"{prompt}{hints_block}", single_batch)
             del single_batch
-            return await _call(messages, batch_index=1, pages=pages), None
+            single_part = await _call(messages, batch_index=1, pages=pages)
+            self.last_caliber_observations = [
+                CaliberObservation(
+                    caliber=ExtractionCaliber.LINE_ITEMS,
+                    payload=single_part,
+                    page_numbers=page_nums,
+                )
+            ]
+            self.last_caliber_verdict = None
+            return single_part, None
 
         pages_per_call = getattr(media_batches, "batch_size", None) or self.PDF_VISION_MAX_PAGES
-        total_pages_attr = getattr(media_batches, "total_pages", None)
         if isinstance(total_pages_attr, int) and hasattr(media_batches, "batch_size"):
-            total_pages = total_pages_attr
             page_ranges = [
                 (idx * pages_per_call + 1, min(total_pages, (idx + 1) * pages_per_call)) for idx in range(part_count)
             ]
@@ -1612,7 +1627,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 cursor += batch_len
             total_pages = cursor - 1
 
-        parts: list[dict[str, Any]] = []
         pop_meta = getattr(media_batches, "pop_head_tail_meta_pages", None)
         if callable(pop_meta):
             meta_media, meta_page_numbers = await asyncio.to_thread(pop_meta)
@@ -1631,18 +1645,16 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         )
         meta_pages = len(meta_media)
         del meta_media
-        meta_part = await _call(meta_messages, batch_index=0, pages=meta_pages)
-        del meta_messages
-        parts.append(
-            {"_is_paged_meta": True, **{k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}}
-        )
 
         first_media = await _load_batch(0)
         context_page: dict[str, Any] | None = first_media[0] if first_media else None
         sem = asyncio.Semaphore(3)
         load_lock = asyncio.Lock()
+        run_checkpoints = total_pages > 3 and not allow_multiple_accounts
 
-        async def _run_part(part_index: int, preloaded: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        async def _run_part_and_checkpoints(
+            part_index: int, preloaded: list[dict[str, Any]] | None = None
+        ) -> tuple[dict[str, Any], dict[str, Any] | None]:
             async with sem:
                 if preloaded is not None:
                     media = preloaded
@@ -1664,41 +1676,122 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 part_media = [context_page, *media] if has_context_page and context_page is not None else list(media)
                 messages = _messages(part_prompt, part_media)
                 pages = len(media)
+                if run_checkpoints:
+                    cp_prompt = build_page_checkpoints_prompt(
+                        prompt,
+                        page_numbers=list(range(page_start, page_end + 1)),
+                        total_pages=total_pages,
+                        hints_block=hints_block,
+                    )
+                    cp_messages = _messages(cp_prompt, list(media))
+                    del media, part_media, preloaded
+                    part_res, cp_res = await asyncio.gather(
+                        _call(messages, batch_index=part_index, pages=pages),
+                        _call(cp_messages, batch_index=part_index + 50, pages=pages),
+                    )
+                    return part_res, cp_res
                 del media, part_media, preloaded
-                part = await _call(messages, batch_index=part_index, pages=pages)
-                del messages
-                return part
+                part_res = await _call(messages, batch_index=part_index, pages=pages)
+                return part_res, None
 
-        part_tasks = [
-            _run_part(part_index, first_media if part_index == 1 else None) for part_index in range(1, part_count + 1)
-        ]
-        del first_media
-        parts.extend(await asyncio.gather(*part_tasks))
+        meta_part, *part_outputs = await asyncio.gather(
+            _call(meta_messages, batch_index=0, pages=meta_pages),
+            *(
+                _run_part_and_checkpoints(part_index, first_media if part_index == 1 else None)
+                for part_index in range(1, part_count + 1)
+            ),
+        )
+        del meta_messages, first_media
 
-        meta_agreed: bool | None = (
-            True
-            if (meta_part.get("opening_balance") is not None and meta_part.get("closing_balance") is not None)
-            or bool(meta_part.get("balances"))
+        clean_meta = {k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}
+        parts: list[dict[str, Any]] = [{"_is_paged_meta": True, **clean_meta}]
+        raw_line_parts: list[dict[str, Any]] = []
+        all_row_pages: list[int] = []
+        merged_checkpoints: list[dict[str, Any]] = []
+        for idx, (part_data, cp_data) in enumerate(part_outputs):
+            p_start, p_end = page_ranges[idx]
+            raw_line_parts.append(part_data)
+            parts.append(part_data)
+            for row in part_data.get("transactions") or []:
+                all_row_pages.append(self._row_page_number(row, default_page=p_start, min_page=p_start, max_page=p_end))
+            if isinstance(cp_data, dict) and isinstance(cp_data.get("page_checkpoints"), list):
+                merged_checkpoints.extend(c for c in cp_data["page_checkpoints"] if isinstance(c, dict))
+
+        header_obs = CaliberObservation(
+            caliber=ExtractionCaliber.HEADER_SUMMARY,
+            payload=clean_meta,
+            page_numbers=tuple(meta_page_numbers),
+        )
+        cp_obs = (
+            CaliberObservation(
+                caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+                payload={"page_checkpoints": merged_checkpoints},
+                page_numbers=tuple(range(1, total_pages + 1)),
+            )
+            if run_checkpoints
             else None
         )
+
         try:
             merged = merge_paged_extractions(parts, allow_multiple_accounts=allow_multiple_accounts)
         except MultipleAccountsError as exc:
             logger.info("Multiple accounts in paged extraction", parts_by_account=exc.parts_by_account)
             account_parts = split_paged_extractions_by_account(parts)
-            # Each account takes the institution and the period of the document.
             shared = {
                 key: next((p.get(key) for p in parts if p.get(key)), None)
                 for key in ("institution", "period_start", "period_end")
             }
-            return {**shared, "accounts": account_parts}, meta_agreed
+            self.last_caliber_observations = [
+                header_obs,
+                *([cp_obs] if cp_obs is not None else []),
+            ]
+            self.last_caliber_verdict = None
+            return {**shared, "accounts": account_parts}, None
+
+        rows_only_merged = merge_paged_extractions(raw_line_parts, allow_multiple_accounts=allow_multiple_accounts)
+        rows_obs = CaliberObservation(
+            caliber=ExtractionCaliber.LINE_ITEMS,
+            payload=rows_only_merged,
+            page_numbers=tuple(range(1, total_pages + 1)),
+            row_page_numbers=tuple(all_row_pages),
+        )
+        observations: list[CaliberObservation] = [header_obs, rows_obs, *([cp_obs] if cp_obs is not None else [])]
+        verdict = reconcile_caliber_observations(
+            observations,
+            total_pages=total_pages,
+            is_brokerage=allow_multiple_accounts,
+        )
+        final_rows_payload, verdict = await self._maybe_run_targeted_verification(
+            verdict=verdict,
+            observations=observations,
+            header_obs=header_obs,
+            rows_obs=rows_obs,
+            checkpoint_obs=cp_obs,
+            total_pages=total_pages,
+            allow_multiple_accounts=allow_multiple_accounts,
+            file_type=file_type,
+            raw_pdf_bytes=raw_pdf_bytes,
+            prompt=prompt,
+            hints_block=hints_block,
+            model=model,
+            seed_override=seed_override,
+            user_id=user_id,
+            call_fn=_call,
+        )
+        if final_rows_payload is not rows_obs.payload:
+            merged = merge_paged_extractions(
+                [clean_meta, final_rows_payload], allow_multiple_accounts=allow_multiple_accounts
+            )
+        self.last_caliber_observations = observations
+        self.last_caliber_verdict = verdict
         logger.info(
             "Merged paged vision extraction",
             part_count=part_count,
             transactions=len(merged.get("transactions") or []),
             positions=len(merged.get("positions") or []),
+            caliber_agreed=verdict.agreed,
         )
-        return merged, meta_agreed
+        return merged, verdict.agreed
 
 
 _ORIGINAL_EXTRACT_FINANCIAL_DATA = ExtractionService.extract_financial_data

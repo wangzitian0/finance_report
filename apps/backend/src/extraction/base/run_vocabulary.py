@@ -45,4 +45,14 @@ class RunTrigger(StrEnum):
     BACKFILL = "backfill"
 
 
+class ExtractionCaliber(StrEnum):
+    """Independent observation caliber captured during statement extraction."""
+
+    HEADER_SUMMARY = "header_summary"
+    LINE_ITEMS = "line_items"
+    PAGE_CHECKPOINTS = "page_checkpoints"
+    TARGETED_PAGE = "targeted_page"
+    RECONCILED = "reconciled"
+
+
 ACTIVE_RUN_STATES: frozenset[RunState] = frozenset({RunState.REQUESTED, RunState.RUNNING})
