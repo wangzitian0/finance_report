@@ -402,12 +402,6 @@ async def register_statement_source(
     if document is None:
         raise RuntimeError("Failed to register uploaded document")
     statement.uploaded_document_id = document.id
-
-    from src.extraction.extension.evidence_graph_integration import EvidenceGraphIntegrationService
-
-    await EvidenceGraphIntegrationService().record_statement_source(
-        db, user_id=statement.user_id, statement=statement, uploaded_document=document
-    )
     return document
 
 

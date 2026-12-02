@@ -243,3 +243,28 @@ async def list_statement_contributions(
         for sid in statement_ids
     ]
     return tuple(c for c in contributions if c.effective_period_end is not None and c.effective_period_end <= as_of)
+
+
+async def load_evidence_lineage(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    entity_type: str,
+    entity_id: UUID,
+    node_kind: str | None = None,
+    direction: str = "both",
+    max_depth: int = 6,
+):
+    """Resolve bounded relational lineage with live statement-contribution authority checks."""
+    from src.extraction.data.relational_lineage import load_relational_lineage
+
+    return await load_relational_lineage(
+        db,
+        user_id=user_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        node_kind=node_kind,
+        direction=direction,
+        max_depth=max_depth,
+        contribution_resolver=resolve_statement_contribution,
+    )

@@ -11,7 +11,7 @@ from sqlalchemy import select
 pytestmark = pytest.mark.integration
 from src.audit.orm.trace_record import TraceRecordRow
 from src.config import settings
-from src.extraction import DocumentSource, RuleType, StatementPostingStatus
+from src.extraction import ClassificationStatus, DocumentSource, RuleType, StatementPostingStatus
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
 from src.extraction.extension.statement_validation import approve_statement_with_transactions
@@ -152,25 +152,22 @@ async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_u
     db.add(bank)
     await db.flush()
     accounts: dict[str, Account] = {}
-    for desc, _d, _c, acc_name, acc_type, tags, *_ in _CASES:
+    policy_rule = ClassificationRule(
+        user_id=test_user.id,
+        created_by=test_user.id,
+        version_number=1,
+        effective_date=date(2026, 6, 1),
+        rule_name="llm-category-policy",
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
+        is_active=False,
+    )
+    db.add(policy_rule)
+    for _desc, _d, _c, acc_name, acc_type, _tags, *_ in _CASES:
         acc = accounts.get(acc_name) or Account(user_id=test_user.id, name=acc_name, type=acc_type, currency="SGD")
         if acc_name not in accounts:
             db.add(acc)
             accounts[acc_name] = acc
-            await db.flush()
-        db.add(
-            ClassificationRule(
-                user_id=test_user.id,
-                created_by=test_user.id,
-                version_number=1,
-                effective_date=date(2026, 6, 1),
-                rule_name=f"Reviewed: {desc}",
-                rule_type=RuleType.KEYWORD_MATCH,
-                rule_config={"keywords": [desc]},
-                tag_mappings=tags,
-                default_account_id=acc.id,
-            )
-        )
     await db.flush()
 
     csv_bytes = (
@@ -194,12 +191,24 @@ async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_u
         statement.opening_balance,
         statement.closing_balance,
     ) = bank.id, bank.currency, date(2026, 6, 1), date(2026, 6, 30), Decimal("0.00"), Decimal("1235.00")
+    case_by_desc = {desc: (acc_name, tags) for desc, _d, _c, acc_name, _acc_type, tags, *_ in _CASES}
     for t in txns:
         t.currency, t.currency_unresolved, t.currency_resolved_by, t.currency_resolved_at = (
             bank.currency,
             False,
             test_user.id,
             datetime.now(UTC),
+        )
+        acc_name, tags = case_by_desc[t.description]
+        db.add(
+            TransactionClassification(
+                atomic_txn_id=t.id,
+                rule_version_id=policy_rule.id,
+                account_id=accounts[acc_name].id,
+                tags={**tags, "accepted_by_user": True},
+                confidence_score=100,
+                status=ClassificationStatus.APPLIED,
+            )
         )
     await db.flush()
     transfer_ids = {t.id for t in txns if t.description == "Own account transfer"}
@@ -225,7 +234,7 @@ async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_u
     )
     assert all(c.confidence_score == 100 for c in classifications)
     assert {desc_by_id[str(c.atomic_txn_id)]: c.tags for c in classifications} == {
-        d: tags for d, _, _, _, _, tags, *_ in _CASES
+        d: {**tags, "accepted_by_user": True} for d, _, _, _, _, tags, *_ in _CASES
     }
 
     report = await generate_income_statement(
@@ -268,7 +277,7 @@ async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_u
             cand.provenance,
             dec.reason_code,
             dec.result.value,
-        ) == (intent, "CODE-ONLY", "exact", "deterministic", outcome_code, "authoritative")
+        ) == (intent, "CODE-ONLY", "exact", "manual", outcome_code, "authoritative")
     assert {c.assertion_version for c in cands.values()} == {
         "v1|disposition-v1|enforce|machine:0.85|pnl:0.85|unknown:review|ambiguous:review|llm:0|git:" + _SHA
     }

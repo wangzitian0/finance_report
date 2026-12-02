@@ -26,7 +26,6 @@ from src.extraction.extension.reviewed_statement_envelope import (
 )
 from src.extraction.extension.statement_posting import try_auto_post_statement_opening_balance
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
 from src.ledger import (
     JournalEntry,
     JournalLine,
@@ -129,16 +128,14 @@ async def test_sourced_opening_reaches_pdf(db, test_user, amount):
             assert record is not None
             pending.extend(record.parent_ids)
     response = await _lineage(db, test_user.id, "opening_position", account.id)
-    before_edges = len((await db.execute(select(EvidenceEdge))).scalars().all())
     await _lineage(db, test_user.id, "opening_position", account.id)
     lines = (await db.execute(select(JournalLine).where(JournalLine.account_id == account.id))).scalars().all()
     assert (
         position.source_decision.decision_id in visited,
         response.anchor is not None,
         document.id in {n.entity_id for n in response.nodes if n.entity_type == "uploaded_document"},
-        len((await db.execute(select(EvidenceEdge))).scalars().all()),
         bool(lines),
-    ) == (True, True, True, before_edges, bool(amount))
+    ) == (True, True, True, bool(amount))
     assert all(
         [
             document.id
@@ -161,12 +158,11 @@ async def test_cached_opening_lineage_rejects_retired_void_and_revoked_and_isola
         (await _lineage(db, other.id, "opening_position", uuid4())).anchor,
     ) == (None, None)
 
-    before_nodes = (await db.execute(select(EvidenceNode.id))).scalars().all()
     statement.status = BankStatementStatus.RETIRED
     await db.flush()
     with pytest.raises(DomainError) as err1:
         await _lineage(db, test_user.id, "opening_position", account.id)
-    assert (err1.value.status_code, (await db.execute(select(EvidenceNode.id))).scalars().all()) == (409, before_nodes)
+    assert err1.value.status_code == 409
 
     u2 = await UserFactory.create_async(db, email=f"opening-lineage-2-{uuid4()}@example.invalid")
     account2, _, _ = await _opening(db, u2.id, Decimal("1000"))

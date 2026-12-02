@@ -27,7 +27,6 @@ from src.extraction import (
     UploadedDocument,
 )
 from src.extraction.extension.deduplication import DeduplicationService, dual_write_layer2
-from src.extraction.extension.evidence_graph_integration import EvidenceGraphIntegrationService
 from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
@@ -1234,9 +1233,6 @@ async def test_AC18_8_4_AC18_8_7_and_AC19_10_1_ledger_decision_boundary(db: Asyn
     db.add(unk_entry)
     await db.flush()
     await db.refresh(entry, ["lines"])
-    await EvidenceGraphIntegrationService().record_journal_posting(
-        db, user_id=test_user.id, atomic_transaction=atomic_txn, journal_entry=entry
-    )
     await db.commit()
     doc = (await db.execute(select(UploadedDocument).where(UploadedDocument.user_id == test_user.id))).scalar_one()
     ti = {

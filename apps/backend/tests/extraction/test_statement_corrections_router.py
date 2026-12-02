@@ -51,7 +51,7 @@ async def test_post_create_and_invalid_category(client: AsyncClient, db, test_us
     assert (ok.status_code, ok.json()["transaction_id"], ok.json()["corrected_category"], bad.status_code) == (
         201,
         str(txn.id),
-        "Shopping",
+        "SHOPPING",
         400,
     )
     assert "not a category" in bad.json()["detail"]

@@ -110,8 +110,8 @@ async def attach_reviewed_corpus_semantics(db, user_id, transactions: list[Atomi
             effective_date=base_date,
             is_active=False,
             rule_name=f"corpus-{direction.value}-{suffix}",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": []},
+            rule_type=RuleType.ML_MODEL,
+            rule_config={},
             tag_mappings={"category": cat, "rationale": "corpus reviewer confirmation"},
             default_account_id=acc.id,
         )
@@ -128,6 +128,7 @@ async def attach_reviewed_corpus_semantics(db, user_id, transactions: list[Atomi
                     if t.direction is TransactionDirection.IN
                     else "CORPUS_REVIEWED_EXPENSE",
                     "rationale": "corpus reviewer confirmation",
+                    "accepted_by_user": True,
                 },
                 confidence_score=100,
                 status=ClassificationStatus.APPLIED,

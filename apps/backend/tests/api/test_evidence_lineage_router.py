@@ -2,20 +2,17 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 from httpx import AsyncClient
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import DocumentStatus, DocumentType, TransactionDirection, UploadedDocument
+from src.extraction.data.relational_lineage import (
+    failure_status,
+    should_resolve_entity_lineage,
+)
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.extension.evidence_lineage import EvidenceLineageService
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.identity import User
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
-from src.extraction.extension.evidence_graph_materialization import (
-    _materialization_failure_status,
-    _should_attempt_lazy_materialization,
-)
 from src.schemas.evidence import (
     EvidenceLineageBlocker,
     LedgerLineProperties,
@@ -29,46 +26,68 @@ from tests.factories import UserFactory
 async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_directions(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
-    service = EvidenceLineageService()
-    source_id = uuid4()
-    atomic_id = uuid4()
-    entry_id = uuid4()
-    line_id = uuid4()
-    report_line_id = uuid4()
-    source = await service.upsert_node(
-        db,
+    bank = Account(user_id=test_user.id, name="Lineage Bank", type=AccountType.ASSET, currency="SGD")
+    income = Account(user_id=test_user.id, name="Lineage Income", type=AccountType.INCOME, currency="SGD")
+    db.add_all([bank, income])
+    await db.flush()
+    document = UploadedDocument(
         user_id=test_user.id,
-        node_kind="source_document",
-        entity_type="uploaded_document",
-        entity_id=source_id,
-        properties={"original_filename": "may.csv"},
+        file_path="s3://lineage/may.csv",
+        file_hash=f"lineage-may-{uuid4().hex}",
+        original_filename="may.csv",
+        document_type=DocumentType.BANK_STATEMENT,
+        status=DocumentStatus.COMPLETED,
     )
-    atomic = await service.upsert_node(
-        db, user_id=test_user.id, node_kind="atomic_fact", entity_type="atomic_transaction", entity_id=atomic_id
-    )
-    entry = await service.upsert_node(
-        db, user_id=test_user.id, node_kind="ledger_entry", entity_type="journal_entry", entity_id=entry_id
-    )
-    line = await service.upsert_node(
-        db, user_id=test_user.id, node_kind="ledger_line", entity_type="journal_line", entity_id=line_id
-    )
-    report_line = await service.upsert_node(
-        db,
+    db.add(document)
+    await db.flush()
+    txn_date = date(2026, 5, 1)
+    amount = Decimal("150.00")
+    atomic = AtomicTransaction(
         user_id=test_user.id,
-        node_kind="report_line",
-        entity_type="package_traceability_line",
-        entity_id=report_line_id,
+        txn_date=txn_date,
+        amount=amount,
+        direction=TransactionDirection.IN,
+        description="Lineage Salary",
+        reference="LIN-1",
+        currency="SGD",
+        dedup_hash=DeduplicationService.calculate_transaction_hash(
+            test_user.id, txn_date, amount, TransactionDirection.IN, "Lineage Salary", "LIN-1"
+        ),
+        source_documents=[{"doc_id": str(document.id), "doc_type": DocumentType.BANK_STATEMENT.value}],
     )
-    await service.upsert_edge(
-        db, user_id=test_user.id, from_node_id=source.id, to_node_id=atomic.id, relation="deduped_into"
+    db.add(atomic)
+    await db.flush()
+    db.add(
+        AtomicTransactionSourceDocument(
+            atomic_txn_id=atomic.id,
+            uploaded_document_id=document.id,
+            doc_type=DocumentType.BANK_STATEMENT.value,
+            ordinal=0,
+        )
     )
-    await service.upsert_edge(
-        db, user_id=test_user.id, from_node_id=atomic.id, to_node_id=entry.id, relation="posted_as"
+    entry = JournalEntry(
+        user_id=test_user.id,
+        entry_date=txn_date,
+        memo="Lineage Posted Salary",
+        source_type=JournalEntrySourceType.AUTO_PARSED,
+        source_id=atomic.id,
+        status=JournalEntryStatus.POSTED,
     )
-    await service.upsert_edge(db, user_id=test_user.id, from_node_id=entry.id, to_node_id=line.id, relation="contains")
-    await service.upsert_edge(
-        db, user_id=test_user.id, from_node_id=line.id, to_node_id=report_line.id, relation="aggregated_into"
+    db.add(entry)
+    await db.flush()
+    line = JournalLine(
+        journal_entry_id=entry.id, account_id=income.id, direction=Direction.CREDIT, amount=amount, currency="SGD"
     )
+    db.add_all(
+        [
+            JournalLine(
+                journal_entry_id=entry.id, account_id=bank.id, direction=Direction.DEBIT, amount=amount, currency="SGD"
+            ),
+            line,
+        ]
+    )
+    await db.flush()
+    source_id, atomic_id, entry_id, line_id = document.id, atomic.id, entry.id, line.id
     await db.commit()
     response = await client.get(
         "/statements/evidence-lineage",
@@ -91,12 +110,10 @@ async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_dire
     assert ("atomic_fact", "atomic_transaction", str(atomic_id)) in node_keys
     assert ("ledger_entry", "journal_entry", str(entry_id)) in node_keys
     assert ("ledger_line", "journal_line", str(line_id)) in node_keys
-    assert ("report_line", "package_traceability_line", str(report_line_id)) in node_keys
     edge_keys = {(edge["relation"], edge["direction"], edge["depth"]) for edge in payload["edges"]}
     assert ("deduped_into", "upstream", 3) in edge_keys
     assert ("posted_as", "upstream", 2) in edge_keys
     assert ("contains", "upstream", 1) in edge_keys
-    assert ("aggregated_into", "downstream", 1) in edge_keys
     source_response = await client.get(
         "/statements/evidence-lineage",
         params={
@@ -113,8 +130,7 @@ async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_dire
         (node["node_kind"], node["entity_type"], node["entity_id"]) for node in source_payload["nodes"]
     }
     assert ("ledger_line", "journal_line", str(line_id)) in source_downstream_nodes
-    assert ("report_line", "package_traceability_line", str(report_line_id)) in source_downstream_nodes
-    assert ("aggregated_into", "downstream", 4) in {
+    assert ("contains", "downstream", 3) in {
         (edge["relation"], edge["direction"], edge["depth"]) for edge in source_payload["edges"]
     }
 
@@ -122,16 +138,18 @@ async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_dire
 async def test_AC18_9_3_lineage_api_returns_blocker_for_missing_or_cross_user_anchor(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
-    service = EvidenceLineageService()
     other_user_id = (await UserFactory.create_async(db)).id
-    other_entity_id = uuid4()
-    await service.upsert_node(
-        db,
+    other_doc = UploadedDocument(
         user_id=other_user_id,
-        node_kind="source_document",
-        entity_type="uploaded_document",
-        entity_id=other_entity_id,
+        file_path="s3://lineage/other.csv",
+        file_hash=f"lineage-other-{uuid4().hex}",
+        original_filename="other.csv",
+        document_type=DocumentType.BANK_STATEMENT,
+        status=DocumentStatus.COMPLETED,
     )
+    db.add(other_doc)
+    await db.flush()
+    other_entity_id = other_doc.id
     await db.commit()
     response = await client.get(
         "/statements/evidence-lineage",
@@ -220,11 +238,6 @@ async def test_AC18_10_3_AC18_10_4_lineage_api_lazily_materializes_historical_jo
     assert ("ledger_entry", "journal_entry", str(entry.id)) in node_keys
     assert ("ledger_line", "journal_line", str(line.id)) in node_keys
     assert {edge["relation"] for edge in payload["edges"]} >= {"deduped_into", "posted_as", "contains"}
-    counts_after_first = (
-        (await db.execute(select(func.count(EvidenceNode.id)))).scalar_one(),
-        (await db.execute(select(func.count(EvidenceEdge.id)))).scalar_one(),
-    )
-    assert counts_after_first == (0, 0)
     second = await client.get(
         "/statements/evidence-lineage",
         params={
@@ -235,27 +248,15 @@ async def test_AC18_10_3_AC18_10_4_lineage_api_lazily_materializes_historical_jo
             "max_depth": "5",
         },
     )
-    counts_after_second = (
-        (await db.execute(select(func.count(EvidenceNode.id)))).scalar_one(),
-        (await db.execute(select(func.count(EvidenceEdge.id)))).scalar_one(),
-    )
     assert second.status_code == 200
     assert {(n["node_kind"], n["entity_type"], n["entity_id"]) for n in second.json()["nodes"]} == node_keys
-    assert counts_after_second == (0, 0)
 
 
 def test_AC18_10_7_lazy_materialization_requires_supported_entity_type_and_matching_node_kind() -> None:
-    assert (
-        _should_attempt_lazy_materialization(entity_type="journal_line", node_kind="ledger_line", anchor=None) is True
-    )
-    assert _should_attempt_lazy_materialization(entity_type="journal_line", node_kind=None, anchor=None) is True
-    assert (
-        _should_attempt_lazy_materialization(entity_type="future_table", node_kind="ledger_line", anchor=None) is False
-    )
-    assert (
-        _should_attempt_lazy_materialization(entity_type="journal_line", node_kind="source_document", anchor=None)
-        is False
-    )
+    assert should_resolve_entity_lineage(entity_type="journal_line", node_kind="ledger_line") is True
+    assert should_resolve_entity_lineage(entity_type="journal_line", node_kind=None) is True
+    assert should_resolve_entity_lineage(entity_type="future_table", node_kind="ledger_line") is False
+    assert should_resolve_entity_lineage(entity_type="journal_line", node_kind="source_document") is False
 
 
 def test_AC18_31_1_node_properties_are_typed_and_round_trip() -> None:
@@ -285,19 +286,14 @@ def test_AC18_31_1_node_properties_are_typed_and_round_trip() -> None:
 
 
 def test_AC18_31_2_failure_status_distinguishes_genuine_failure_from_empty() -> None:
-    assert _materialization_failure_status([]) is None
-    assert _materialization_failure_status([EvidenceLineageBlocker(code="graph_node_missing", message="x")]) is None
-    assert _materialization_failure_status([EvidenceLineageBlocker(code="entity_missing", message="x")]) is None
+    assert failure_status([]) is None
+    assert failure_status([EvidenceLineageBlocker(code="graph_node_missing", message="x")]) is None
+    assert failure_status([EvidenceLineageBlocker(code="entity_missing", message="x")]) is None
+    assert failure_status([EvidenceLineageBlocker(code="cross_user_lineage_blocked", message="x")]) == 409
+    assert failure_status([EvidenceLineageBlocker(code="unsupported_provenance", message="x")]) == 422
+    assert failure_status([EvidenceLineageBlocker(code="materialization_write_cap_reached", message="x")]) == 503
     assert (
-        _materialization_failure_status([EvidenceLineageBlocker(code="cross_user_lineage_blocked", message="x")]) == 409
-    )
-    assert _materialization_failure_status([EvidenceLineageBlocker(code="unsupported_provenance", message="x")]) == 422
-    assert (
-        _materialization_failure_status([EvidenceLineageBlocker(code="materialization_write_cap_reached", message="x")])
-        == 503
-    )
-    assert (
-        _materialization_failure_status(
+        failure_status(
             [
                 EvidenceLineageBlocker(code="cross_user_lineage_blocked", message="x"),
                 EvidenceLineageBlocker(code="materialization_write_cap_reached", message="y"),

@@ -15,10 +15,10 @@ from src.extraction import (
     Stage1Status,
     TransactionDirection,
     UploadedDocument,
+    load_evidence_lineage,
     register_statement_source,
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
-from src.extraction.orm.evidence import EvidenceNode
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from tests.statement_ingestion import parse_and_load_statement_projection
@@ -153,13 +153,11 @@ async def test_dual_write_persists_brokerage_extraction_metadata(db, test_user):
         )
     await db.commit()
     doc = (await db.execute(select(UploadedDocument).where(UploadedDocument.user_id == test_user.id))).scalar_one()
-    node = (
-        await db.execute(
-            select(EvidenceNode).where(
-                EvidenceNode.entity_type == "uploaded_document", EvidenceNode.entity_id == src_doc.id
-            )
-        )
-    ).scalar_one()
+    bundle = await load_evidence_lineage(
+        db, user_id=test_user.id, entity_type="uploaded_document", entity_id=src_doc.id
+    )
+    assert bundle.anchor is not None
+    node = bundle.anchor
     expected_meta = {"is_brokerage": True, "result_id": str(res.result_id)}
     assert (
         txns,

@@ -24,6 +24,7 @@ from src.extraction import (
     TransactionDirection,
     UploadedDocument,
     get_current_statement_extraction_result,
+    load_evidence_lineage,
 )
 from src.extraction.extension import (
     statement_parsing as statement_parsing_mod,
@@ -31,7 +32,6 @@ from src.extraction.extension import (
     statement_validation as statement_validation_mod,
 )
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.orm.evidence import EvidenceNode
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import JournalEntry, JournalEntryStatus, JournalLine
 from src.runtime import StorageError
@@ -180,19 +180,16 @@ async def test_upload_ocr_pipeline_source_and_audit_logs(client: AsyncClient, db
     assert (resp := await _post_upload(client, "staging-audit.pdf", content)).status_code == status.HTTP_202_ACCEPTED
     created = resp.json()
     document = await db.get(UploadedDocument, (await db.get(StatementSummary, created["id"])).uploaded_document_id)
-    source_node = (
-        await db.execute(
-            select(EvidenceNode).where(
-                EvidenceNode.entity_type == "uploaded_document", EvidenceNode.entity_id == document.id
-            )
-        )
-    ).scalar_one()
+    bundle = await load_evidence_lineage(
+        db, user_id=document.user_id, entity_type="uploaded_document", entity_id=document.id
+    )
+    assert bundle.anchor is not None
     assert (
         created["status"],
         document.original_filename,
         document.file_path,
         document.status,
-        source_node.properties["original_filename"],
+        bundle.anchor.properties["original_filename"],
     ) == (
         BankStatementStatus.PARSING.value,
         "staging-audit.pdf",

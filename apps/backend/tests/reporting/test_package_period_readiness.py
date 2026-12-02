@@ -33,7 +33,11 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
     db, test_user, monkeypatch, prior_date
 ) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    cats = {"Salary credit": TransactionCategory.SALARY, "Rent debit": TransactionCategory.HOUSING}
+    cats = {
+        "Salary credit": TransactionCategory.SALARY,
+        "Rent debit": TransactionCategory.HOUSING,
+        "Buy security": TransactionCategory.TRANSFER,
+    }
 
     async def proposer(txns, _p):
         return [
@@ -48,19 +52,6 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
         ("Securities", AccountType.ASSET),
         ("Prior income", AccountType.INCOME),
         ("Prior expense", AccountType.EXPENSE),
-    )
-    db.add(
-        ClassificationRule(
-            user_id=test_user.id,
-            created_by=test_user.id,
-            version_number=1,
-            effective_date=date(2026, 1, 1),
-            rule_name="Reviewed investment",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": ["Buy security"]},
-            tag_mappings={"intent": "transfer"},
-            default_account_id=securities.id,
-        )
     )
     await initialize_opening_positions(
         db,

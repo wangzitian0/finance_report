@@ -294,8 +294,8 @@ async def test_AC19_2_2_workflow_status_consumes_package_readiness_fact_source(
         version_number=1,
         effective_date=date(2026, 1, 1),
         rule_name=f"workflow-{uuid4()}",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["workflow"]},
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         created_by=test_user.id,
     )
     db.add(rule)

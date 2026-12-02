@@ -29,7 +29,7 @@ from src.ledger.extension.anchored_posting import (
 from src.ledger.extension.contribution import list_journal_contributions
 from src.ledger.extension.currencies import used_currencies
 from src.ledger.extension.fx_revaluation import RevaluationError, calculate_unrealized_fx_gains
-from src.ledger.extension.opening_positions import list_opening_positions
+from src.ledger.extension.opening_positions import has_opening_position_journal, list_opening_positions
 from src.ledger.extension.post import post_entry
 from src.ledger.extension.processing import (
     create_transfer_in_entry,
@@ -51,6 +51,7 @@ from src.ledger.extension.repository import (
 
 __all__ = [
     "active_journal_entry_filter",
+    "has_opening_position_journal",
     "list_opening_positions",
     "AccountNotFoundError",
     "AnchoredJournalCommand",

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.extraction.base.source_vocabulary import ClassificationStatus
+from src.extraction.orm.ai_feedback import AiFeedback
 from src.extraction.orm.correction import CorrectionLog
 from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.layer3 import TransactionClassification
 from src.ledger import Account
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
@@ -130,13 +134,17 @@ async def record_correction(
         .with_for_update(key_share=True)
     )
 
-    from src.extraction.extension.transaction_classification import apply_user_transaction_correction
+    from src.extraction.extension.transaction_classification import (
+        apply_user_transaction_correction,
+        parse_corrected_category,
+    )
 
+    canonical_category = parse_corrected_category({"category": corrected_category}).value
     original_category, resolved_account_id = await apply_user_transaction_correction(
         db,
         user_id=user_id,
         txn=txn,
-        corrected_category=corrected_category,
+        corrected_category=canonical_category,
         corrected_account_id=corrected_account_id,
     )
 
@@ -152,7 +160,7 @@ async def record_correction(
         user_id=user_id,
         transaction_id=transaction_id,
         original_category=original_category,
-        corrected_category=corrected_category,
+        corrected_category=canonical_category,
         corrected_account_id=resolved_account_id,
         transaction_description=txn.description,
     )
@@ -215,58 +223,155 @@ async def record_correction(
     return correction
 
 
+def _normalize_desc(text: str | None) -> str:
+    return " ".join((text or "").strip().casefold().split())
+
+
+def _desc_tokens(text: str | None) -> set[str]:
+    return {tok for tok in _normalize_desc(text).split() if len(tok) >= 3}
+
+
 async def get_few_shot_examples(
     db: AsyncSession,
     *,
     user_id: UUID,
     limit: int = 10,
+    current_descriptions: Sequence[str] = (),
 ) -> list[dict]:
-    """Get few-shot correction examples directly from the database for prompt injection.
-
-    Returns the most common correction patterns formatted for the AI prompt.
-    """
-    # Query recent corrections grouped by pattern
-    query = (
-        select(
-            CorrectionLog.original_category,
-            CorrectionLog.corrected_category,
-            CorrectionLog.transaction_description,
-            func.count(CorrectionLog.id).label("count"),
+    """Return latest confirmed user decisions and explicit rejections, prioritizing matching merchants."""
+    corr_rows = (
+        await db.execute(
+            select(
+                CorrectionLog.original_category,
+                CorrectionLog.corrected_category,
+                CorrectionLog.transaction_description,
+                CorrectionLog.created_at,
+                AtomicTransaction.direction,
+            )
+            .outerjoin(AtomicTransaction, CorrectionLog.transaction_id == AtomicTransaction.id)
+            .where(CorrectionLog.user_id == user_id)
+            .order_by(desc(CorrectionLog.created_at), desc(CorrectionLog.id))
+            .limit(100)
         )
-        .where(CorrectionLog.user_id == user_id)
-        .group_by(
-            CorrectionLog.original_category,
-            CorrectionLog.corrected_category,
-            CorrectionLog.transaction_description,
-        )
-        .order_by(func.count(CorrectionLog.id).desc())
-        .limit(50)
-    )
-    result = await db.execute(query)
-    rows = result.all()
+    ).all()
 
-    if not rows:
+    confirmed_rows = (
+        await db.execute(
+            select(
+                AtomicTransaction.description,
+                AtomicTransaction.direction,
+                TransactionClassification.tags,
+                TransactionClassification.updated_at,
+            )
+            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
+            .where(
+                AtomicTransaction.user_id == user_id,
+                TransactionClassification.status == ClassificationStatus.APPLIED,
+                or_(
+                    TransactionClassification.tags["accepted_by_user"].astext == "true",
+                    TransactionClassification.tags["corrected_by_user"].astext == "true",
+                ),
+            )
+            .order_by(desc(TransactionClassification.updated_at), desc(TransactionClassification.id))
+            .limit(100)
+        )
+    ).all()
+
+    rejected_rows = (
+        await db.execute(
+            select(
+                AtomicTransaction.description,
+                AtomicTransaction.direction,
+                TransactionClassification.tags,
+                AiFeedback.created_at,
+            )
+            .join(TransactionClassification, AiFeedback.suggestion_id == TransactionClassification.id)
+            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
+            .where(AiFeedback.user_id == user_id, AiFeedback.action == "reject")
+            .order_by(desc(AiFeedback.created_at), desc(AiFeedback.id))
+            .limit(50)
+        )
+    ).all()
+
+    candidates: list[tuple[datetime | None, int, dict[str, object]]] = []
+    for row in corr_rows:
+        direction = row.direction.value if row.direction is not None and hasattr(row.direction, "value") else None
+        candidates.append(
+            (
+                row.created_at,
+                3,
+                {
+                    "description": row.transaction_description or "",
+                    **({"direction": direction} if direction else {}),
+                    "original_category": row.original_category or "Other",
+                    "corrected_category": str(row.corrected_category).strip(),
+                },
+            )
+        )
+    for row in confirmed_rows:
+        tags = row.tags if isinstance(row.tags, dict) else {}
+        cat = str(tags.get("category") or "").strip()
+        if not cat:
+            continue
+        direction = row.direction.value if hasattr(row.direction, "value") else str(row.direction)
+        candidates.append(
+            (
+                row.updated_at,
+                2,
+                {
+                    "description": row.description or "",
+                    "direction": direction,
+                    "original_category": "AI_SUGGESTION",
+                    "corrected_category": cat,
+                },
+            )
+        )
+    for row in rejected_rows:
+        tags = row.tags if isinstance(row.tags, dict) else {}
+        rejected_cat = str(tags.get("category") or "").strip()
+        if not rejected_cat:
+            continue
+        direction = row.direction.value if hasattr(row.direction, "value") else str(row.direction)
+        candidates.append(
+            (
+                row.created_at,
+                1,
+                {
+                    "description": row.description or "",
+                    "direction": direction,
+                    "original_category": rejected_cat,
+                    "rejected_category": rejected_cat,
+                },
+            )
+        )
+
+    if not candidates:
         return []
 
-    # Deduplicate by normalized merchant/description + corrected category so distinct merchants
-    # never collapse into one example when original_category is None (#3279).
+    def _ts_key(entry: tuple[datetime | None, int, dict[str, object]]) -> tuple[float, int]:
+        ts, prio, _ = entry
+        return (ts.timestamp() if ts is not None else 0.0, prio)
+
+    candidates.sort(key=_ts_key, reverse=True)
+
+    # Keep only the latest decision per normalized description + direction so newer corrections supersede old ones.
     seen_patterns: set[tuple[str, str]] = set()
-    examples: list[dict] = []
-
-    for row in rows:
-        normalized_desc = " ".join((row.transaction_description or "").strip().casefold().split())
-        pattern = (normalized_desc, row.corrected_category)
-        if pattern in seen_patterns:
+    unique_examples: list[dict[str, object]] = []
+    for _, _, example in candidates:
+        norm_desc = _normalize_desc(str(example.get("description") or ""))
+        if not norm_desc:
             continue
-        seen_patterns.add(pattern)
+        dir_key = str(example.get("direction") or "")
+        key = (norm_desc, dir_key)
+        if key in seen_patterns:
+            continue
+        seen_patterns.add(key)
+        unique_examples.append(example)
 
-        example = {
-            "description": row.transaction_description or "",
-            "original_category": row.original_category or "Other",
-            "corrected_category": row.corrected_category,
-        }
-        examples.append(example)
-        if len(examples) >= limit:
-            break
+    if current_descriptions:
+        target_tokens = {tok for desc_text in current_descriptions for tok in _desc_tokens(desc_text)}
+        unique_examples.sort(
+            key=lambda ex: 0 if (_desc_tokens(str(ex.get("description") or "")) & target_tokens) else 1
+        )
 
-    return examples
+    return unique_examples[:limit]

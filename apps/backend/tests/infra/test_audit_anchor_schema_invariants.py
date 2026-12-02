@@ -12,9 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
-from src.extraction import BankStatementStatus, ClassificationStatus, DocumentStatus, DocumentType, RuleType
-from src.extraction.extension.evidence_graph_materialization import EvidenceGraphMaterializationService
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
+from src.extraction import (
+    BankStatementStatus,
+    ClassificationStatus,
+    DocumentStatus,
+    DocumentType,
+    RuleType,
+    load_evidence_lineage,
+)
 from src.extraction.orm.layer2 import AtomicPosition, AtomicPositionSourceDocument, AtomicTransactionSourceDocument
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
@@ -125,50 +130,6 @@ async def test_AC18_11_2_atomic_source_links_reject_missing_and_cross_user_docum
     )
 
 
-async def test_AC18_11_3_evidence_edges_reject_cross_user_endpoints_and_preserve_tenant_scope(
-    db: AsyncSession, test_user: User
-) -> None:
-    other = await UserFactory.create_async(db)
-    uid = test_user.id
-    src, tgt = (
-        EvidenceNode(
-            user_id=uid, node_kind="source_document", entity_type="uploaded_document", entity_id=uuid4(), properties={}
-        ),
-        EvidenceNode(
-            user_id=uid, node_kind="atomic_fact", entity_type="atomic_transaction", entity_id=uuid4(), properties={}
-        ),
-    )
-    otgt = EvidenceNode(
-        user_id=other.id, node_kind="atomic_fact", entity_type="atomic_transaction", entity_id=uuid4(), properties={}
-    )
-    db.add_all([src, tgt, otgt])
-    await db.flush()
-    sid, otgt_id = src.id, otgt.id
-    db.add(EvidenceEdge(user_id=uid, from_node_id=sid, to_node_id=tgt.id, relation="deduped_into", properties={}))
-    await db.commit()
-    await _reject_integrity(
-        db, EvidenceEdge(user_id=uid, from_node_id=sid, to_node_id=otgt_id, relation="deduped_into", properties={})
-    )
-
-    edge = EvidenceEdge(user_id=uid, from_node_id=sid, to_node_id=otgt_id, relation="deduped_into", properties={})
-    await db.execute(text("SET LOCAL session_replication_role = replica"))
-    try:
-        db.add(edge)
-        await db.flush()
-    finally:
-        await db.execute(text("SET LOCAL session_replication_role = DEFAULT"))
-    eid = edge.id
-    db.expunge_all()
-    reloaded = (
-        await db.execute(
-            select(EvidenceEdge)
-            .options(selectinload(EvidenceEdge.from_node), selectinload(EvidenceEdge.to_node))
-            .where(EvidenceEdge.id == eid)
-        )
-    ).scalar_one()
-    assert reloaded.from_node.id == sid and reloaded.to_node is None
-
-
 async def test_AC18_11_4_and_5_account_refs_and_legacy_source_ids(db: AsyncSession, test_user: User) -> None:
     other = await UserFactory.create_async(db)
     uid = test_user.id
@@ -237,19 +198,11 @@ async def test_AC18_11_4_and_5_account_refs_and_legacy_source_ids(db: AsyncSessi
     await db.flush()
     lid = own_line.id
     await db.commit()
-    mat = await EvidenceGraphMaterializationService().materialize_for_entity(
+    bundle = await load_evidence_lineage(
         db, user_id=uid, entity_type="journal_line", entity_id=lid, node_kind="ledger_line"
     )
-    assert (
-        "entity_missing" in {b.code for b in mat.blockers}
-        and list(
-            (
-                await db.execute(
-                    select(EvidenceNode).where(EvidenceNode.user_id == uid, EvidenceNode.node_kind == "source_document")
-                )
-            ).scalars()
-        )
-        == []
+    assert "entity_missing" in {b.code for b in bundle.blockers} and not any(
+        n.node_kind == "source_document" for n in bundle.nodes
     )
 
 

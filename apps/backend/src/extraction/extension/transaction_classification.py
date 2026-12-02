@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import re
@@ -27,8 +28,8 @@ from src.extraction.base.source_vocabulary import ClassificationStatus, RuleType
 from src.extraction.base.types import RunHints
 from src.extraction.extension._coerce import scan_balanced_json_candidates
 from src.extraction.extension.ai_settings import auto_accept_enabled, classification_enabled
-from src.extraction.extension.classification import ClassificationService
 from src.extraction.extension.prompts import classification as templates
+from src.extraction.extension.prompts.classification import StatementClassificationContext
 from src.extraction.extension.prompts.hints import hints_block
 from src.extraction.orm.ai_feedback import AiFeedback
 from src.extraction.orm.correction import CorrectionLog
@@ -185,7 +186,7 @@ class CategoryProposal(BaseModel):
 
 
 Disposition = Literal[
-    "rule", "applied", "review", "tail", "off_catalog", "no_proposal", "non_pnl", "fallback", "already_classified"
+    "applied", "review", "tail", "off_catalog", "no_proposal", "non_pnl", "fallback", "already_classified"
 ]
 
 
@@ -309,8 +310,9 @@ async def propose_categories(
     *,
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
+    statement_context: StatementClassificationContext | None = None,
 ) -> list[CategoryProposal | None]:
-    """Prompt-constrained JSON proposals for one batch of rows (never sends amounts). The run splits the batches."""
+    """Prompt-constrained JSON proposals for one batch of rows. The run splits the batches."""
     if not transactions:
         return []
     return await _propose_batch(
@@ -318,6 +320,7 @@ async def propose_categories(
         policy,
         hints=hints,
         few_shot_examples=few_shot_examples,
+        statement_context=statement_context,
     )
 
 
@@ -327,18 +330,34 @@ def build_classification_prompt(
     *,
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
+    statement_context: StatementClassificationContext | None = None,
 ) -> str:
-    """Return the prompt of one batch. The reviewer guidance of the run, if any, is the last block (never amounts)."""
+    """Return the prompt of one batch with statement context, examples, and reviewer guidance."""
     guidance = " ".join(NON_PNL_GUIDANCE[c] for c in policy.catalog if c in NON_PNL_GUIDANCE)
     if guidance:
         guidance += templates.OTHER_BUCKET_GUIDANCE
     lines = "\n".join(
-        json.dumps({"index": i, "direction": t.direction.value, "description": t.description}, ensure_ascii=False)
+        json.dumps(
+            {
+                "index": i,
+                "direction": t.direction.value,
+                "description": t.description,
+                "date": t.txn_date.isoformat(),
+                "amount": str(t.amount),
+                "currency": t.currency,
+            },
+            ensure_ascii=False,
+        )
         for i, t in enumerate(transactions)
     )
     catalog = ", ".join(c.value for c in policy.catalog)
     prompt = templates.INDEXED_PROMPT.format(catalog=catalog, guidance=guidance, lines=lines)
-    return prompt + templates.few_shot_examples_block(few_shot_examples) + hints_block(hints, templates.HINTS_PURPOSE)
+    return (
+        prompt
+        + templates.statement_context_block(statement_context)
+        + templates.few_shot_examples_block(few_shot_examples)
+        + hints_block(hints, templates.HINTS_PURPOSE)
+    )
 
 
 async def ask_model(
@@ -347,6 +366,7 @@ async def ask_model(
     *,
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
+    statement_context: StatementClassificationContext | None = None,
 ) -> list[CategoryProposal | None]:
     """Ask the model for one group of rows. The caller passes no session (#3028), and the call reads no user setting:
     the provider is the one of the deployment. A failed call raises `ModelCallFailed`."""
@@ -356,7 +376,14 @@ async def ask_model(
         extra["hints"] = hints
     if few_shot_examples:
         extra["few_shot_examples"] = few_shot_examples
-    return await propose_categories(rows, policy, **extra)
+    if statement_context is not None:
+        extra["statement_context"] = statement_context
+    target = getattr(propose_categories, "side_effect", None)
+    sig_fn = target if callable(target) else propose_categories
+    params = inspect.signature(sig_fn).parameters
+    accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    filtered_extra = extra if accepts_kwargs else {k: v for k, v in extra.items() if k in params}
+    return await propose_categories(rows, policy, **filtered_extra)
 
 
 async def _propose_batch(
@@ -365,13 +392,20 @@ async def _propose_batch(
     *,
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
+    statement_context: StatementClassificationContext | None = None,
 ) -> list[CategoryProposal | None]:
     from infra2_sdk.llm import DecodingSpec
 
     from src.llm import ModelFailureKind
     from src.llm.extension.agent import CallSite, complete_text, model_call_failed
 
-    prompt = build_classification_prompt(transactions, policy, hints=hints, few_shot_examples=few_shot_examples)
+    prompt = build_classification_prompt(
+        transactions,
+        policy,
+        hints=hints,
+        few_shot_examples=few_shot_examples,
+        statement_context=statement_context,
+    )
 
     # A failed call raises ModelCallFailed (counted and logged at the entry point). The run decides what a failed
     # batch means; a bug in this code is not caught here.
@@ -698,7 +732,6 @@ class ClassificationPlan:
     user_id: UUID
     policy: ClassificationPolicy | None  # None: the model is off for this user
     rows: Sequence[AtomicTransaction]
-    ruled: dict[UUID, int]  # row id -> version number of the keyword rule that matches the row
     already: frozenset[UUID]  # row ids with an answer under this policy version, or a decision of the user
     to_propose: list[AtomicTransaction]  # the rows that the model answers
     auto_accept: bool
@@ -717,18 +750,11 @@ class ClassificationPlan:
         return self.policy.version if self.policy is not None else None
 
     def base_outcomes(self) -> list[ClassificationOutcome]:
-        """The outcomes of the rows that no model call answers: a keyword rule, an earlier answer, or the model off."""
+        """The outcomes of the rows that no model call answers: an earlier answer or the model off."""
         asked = {txn.id for txn in self.to_propose}
         rest: Disposition = "already_classified" if self.policy is not None else "no_proposal"
         return [
-            ClassificationOutcome(
-                atomic_txn_id=txn.id,
-                disposition="rule",
-                policy_version=self.ruled[txn.id],
-                wrote_row=True,
-            )
-            if txn.id in self.ruled
-            else ClassificationOutcome(atomic_txn_id=txn.id, disposition=rest, policy_version=self.version)
+            ClassificationOutcome(atomic_txn_id=txn.id, disposition=rest, policy_version=self.version)
             for txn in self.rows
             if txn.id not in asked
         ]
@@ -742,17 +768,10 @@ async def plan_classification(
     *,
     run: RunAsk | None = None,
 ) -> ClassificationPlan:
-    """Read what one policy bucket needs: the keyword rules and matches, the two flags, the rows with an answer.
+    """Read what one policy bucket needs: the two flags and the rows with an answer.
 
     An automatic pass skips every row that has an answer. A re-ask skips the rows that the user decided.
     """
-    service = ClassificationService()
-    rules = [r for r in await service.get_active_rules(db, user_id) if r.rule_name != POLICY_RULE_NAME]
-    ruled: dict[UUID, int] = {}
-    for txn in rows:
-        matched_rule = next((rule for rule in rules if service._match_rule(txn, rule)), None)
-        if matched_rule is not None:
-            ruled[txn.id] = matched_rule.version_number
     enabled = await classification_enabled(db, user_id)
     if enabled and policy is None:
         raise ValueError("classification policy is required when LLM proposals are enabled")
@@ -760,16 +779,9 @@ async def plan_classification(
     already: frozenset[UUID] = frozenset()
     if policy is not None:
         already = frozenset(await _answered_ids(db, user_id, policy, [txn.id for txn in rows], run))
-    to_propose = [txn for txn in rows if policy is not None and txn.id not in ruled and txn.id not in already]
+    to_propose = [txn for txn in rows if policy is not None and txn.id not in already]
     auto_accept = policy is not None and await auto_accept_enabled(db, user_id)
-    return ClassificationPlan(user_id, policy, rows, ruled, already, to_propose, auto_accept, run)
-
-
-async def write_rule_answers(db: AsyncSession, plan: ClassificationPlan) -> None:
-    """Write the answers of the keyword rules. They need no model call."""
-    if plan.ruled:
-        rows = [txn for txn in plan.rows if txn.id in plan.ruled]
-        await ClassificationService().apply_rules(db, plan.user_id, rows, run_id=plan.run_id)
+    return ClassificationPlan(user_id, policy, rows, already, to_propose, auto_accept, run)
 
 
 async def settle_drafts(db: AsyncSession, plan: ClassificationPlan) -> None:

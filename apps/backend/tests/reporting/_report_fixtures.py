@@ -268,7 +268,11 @@ async def seed_ready_package_state(
     from src.extraction import BankStatementStatus, StatementSummary
 
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    cats = {"Salary credit": TransactionCategory.SALARY, "Rent debit": TransactionCategory.HOUSING}
+    cats = {
+        "Salary credit": TransactionCategory.SALARY,
+        "Rent debit": TransactionCategory.HOUSING,
+        "Buy security": TransactionCategory.TRANSFER,
+    }
 
     async def proposer(txns, _policy):
         return [
@@ -304,19 +308,6 @@ async def seed_ready_package_state(
                 status=BankStatementStatus.APPROVED,
             )
         )
-    db.add(
-        ClassificationRule(
-            user_id=user_id,
-            created_by=user_id,
-            version_number=1,
-            effective_date=date(2026, 1, 1),
-            rule_name="Reviewed investment",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": ["Buy security"]},
-            tag_mappings={"intent": "transfer"},
-            default_account_id=securities.id,
-        )
-    )
     await _ingest_reviewed_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
     await db.commit()
     return bank, securities, income

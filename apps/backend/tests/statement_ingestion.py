@@ -41,7 +41,6 @@ from src.extraction.extension.transaction_classification import (
     policy_buckets,
     settle_drafts,
     write_answers,
-    write_rule_answers,
 )
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, AccountType
@@ -225,7 +224,6 @@ async def classify_transactions(
     if not transactions:
         return []
     plan = await plan_classification(db, user_id, transactions, policy)
-    await write_rule_answers(db, plan)
     answered: list[ClassificationOutcome] = []
     if plan.to_propose:
         with patch.object(transaction_classification, "propose_categories", proposer) if proposer else nullcontext():

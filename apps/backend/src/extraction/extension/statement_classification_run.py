@@ -28,6 +28,7 @@ from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import RunHints
 from src.extraction.extension import transaction_classification
 from src.extraction.extension.correction_service import get_few_shot_examples
+from src.extraction.extension.prompts.classification import StatementClassificationContext
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     auto_approve_parsed_candidate,
@@ -47,10 +48,11 @@ from src.extraction.extension.transaction_classification import (
     settle_drafts,
     summarize_outcomes,
     write_answers,
-    write_rule_answers,
 )
+from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
+from src.ledger import Account, AccountType
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.observability import (
     get_logger,
@@ -62,7 +64,7 @@ logger = get_logger(__name__)
 
 #: The key in the `result_summary` of an extract run: the parse marked the statement as an auto-approve candidate.
 AUTO_APPROVE_CANDIDATE = "auto_approve_candidate"
-_NOT_ASKED = frozenset({"already_classified", "rule"})
+_NOT_ASKED = frozenset({"already_classified"})
 
 
 class ClassifyOutcome(StrEnum):
@@ -205,28 +207,87 @@ async def _beat(session: AsyncSession, run_id: UUID, progress: dict | None = Non
         raise StaleRun(run_id, RunState.RUNNING)
 
 
+async def _build_statement_context(
+    session: AsyncSession, statement: StatementSummary, user_id: UUID
+) -> StatementClassificationContext:
+    custody = await session.get(Account, statement.account_id) if statement.account_id is not None else None
+    custody_accounts = (
+        (
+            await session.execute(
+                select(Account)
+                .where(
+                    Account.user_id == user_id,
+                    Account.is_active.is_(True),
+                    Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
+                )
+                .order_by(Account.name)
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    bindings = (
+        (await session.execute(select(BankCustodyBinding).where(BankCustodyBinding.user_id == user_id).limit(20)))
+        .scalars()
+        .all()
+    )
+    by_account_id = {b.account_id: b for b in bindings}
+    own_labels: list[str] = []
+    for acc in custody_accounts:
+        b = by_account_id.get(acc.id)
+        if b is not None:
+            own_labels.append(f"{b.institution} *{b.account_last4} ({acc.type.value}, {acc.currency})")
+        else:
+            own_labels.append(f"{acc.name} ({acc.type.value}, {acc.currency})")
+    return StatementClassificationContext(
+        institution=statement.institution,
+        currency=statement.currency,
+        account_last4=statement.account_last4,
+        period_start=statement.period_start.isoformat() if statement.period_start else None,
+        period_end=statement.period_end.isoformat() if statement.period_end else None,
+        custody_account_name=custody.name if custody is not None else None,
+        custody_account_type=custody.type.value if custody is not None else None,
+        own_accounts=tuple(own_labels),
+    )
+
+
 async def _plan(
     session: AsyncSession, statement_id: UUID, user_id: UUID, ask: RunAsk
-) -> tuple[ClassifyOutcome | None, list[ClassificationPlan], tuple[Mapping[str, object], ...]]:
+) -> tuple[
+    ClassifyOutcome | None,
+    list[ClassificationPlan],
+    tuple[Mapping[str, object], ...],
+    StatementClassificationContext | None,
+]:
     """Phase a, reads only: the plan of each policy bucket. The outcome is set when there is nothing to plan."""
     statement = await session.get(StatementSummary, statement_id)
     if statement is None or statement.user_id != user_id or statement.status is not BankStatementStatus.PARSED:
-        return ClassifyOutcome.SKIPPED_STATE, [], ()
+        return ClassifyOutcome.SKIPPED_STATE, [], (), None
     try:
         transactions = await resolve_statement_transactions(session, statement)
     except ValueError:  # the approval raises the same error, and the user sees it there
-        return ClassifyOutcome.SKIPPED_STATE, [], ()
+        return ClassifyOutcome.SKIPPED_STATE, [], (), None
     covered = await ask.covered_by(session, [txn.id for txn in transactions])
     # A row with an unresolved currency waits: the account of an answer follows the currency.
     rows = [txn for txn in transactions if txn.id not in covered and not txn.currency_unresolved]
     if not rows:
-        return ClassifyOutcome.NOTHING_TO_CLASSIFY, [], ()
+        return ClassifyOutcome.NOTHING_TO_CLASSIFY, [], (), None
     buckets = await policy_buckets(session, user_id, rows)
     plans = [await plan_classification(session, user_id, rows_, policy, run=ask) for policy, rows_ in buckets]
     examples: tuple[Mapping[str, object], ...] = ()
+    statement_context: StatementClassificationContext | None = None
     if any(plan.policy is not None and plan.to_propose for plan in plans):
-        examples = tuple(await get_few_shot_examples(session, user_id=user_id, limit=10))
-    return None, plans, examples
+        examples = tuple(
+            await get_few_shot_examples(
+                session,
+                user_id=user_id,
+                limit=15,
+                current_descriptions=[txn.description for txn in rows],
+            )
+        )
+        statement_context = await _build_statement_context(session, statement, user_id)
+    return None, plans, examples, statement_context
 
 
 class _PhaseDeadlineExceeded(TimeoutError):
@@ -246,7 +307,7 @@ async def _classify_in_phases(
     """Run the phases. Return the outcome and the summary, which holds counts only. The run itself is still running."""
     started = time.perf_counter()
     async with session_maker() as session:
-        skipped, plans, few_shot_examples = await _plan(session, statement_id, user_id, ask)
+        skipped, plans, few_shot_examples, statement_context = await _plan(session, statement_id, user_id, ask)
     batches = [(plan, batch) for plan in plans for batch in model_batches(plan.to_propose)]
     _log(
         "plan",
@@ -258,14 +319,13 @@ async def _classify_in_phases(
     )
     progress = {"batches_done": 0, "batches_total": len(batches), "answers_written": 0}
     started = time.perf_counter()
-    async with session_maker() as session:  # phase b: the answers of the keyword rules, committed before any model call
+    async with session_maker() as session:  # phase b: promote existing drafts before asking the model
         await _beat(session, run_id, progress)
         for plan in plans:
-            await write_rule_answers(session, plan)
             await settle_drafts(session, plan)
         await session.commit()
     outcomes = [outcome for plan in plans for outcome in plan.base_outcomes()]
-    _log("rule_answers", run_id, started, rule_answers=sum(o.disposition == "rule" for o in outcomes))
+    _log("settle_drafts", run_id, started, already_classified=len(outcomes))
 
     slots = asyncio.Semaphore(transaction_classification.CLASSIFICATION_PARALLEL_BATCHES)
 
@@ -273,7 +333,13 @@ async def _classify_in_phases(
         async with slots:
             began = time.perf_counter()
             try:
-                proposals = await ask_model(batch, plan.policy, hints=hints, few_shot_examples=few_shot_examples)
+                proposals = await ask_model(
+                    batch,
+                    plan.policy,
+                    hints=hints,
+                    few_shot_examples=few_shot_examples,
+                    statement_context=statement_context,
+                )
                 failure = None
             except ModelCallFailed as exc:
                 # The entry point counted and logged the failure. The rows of this batch get no answer, and the
@@ -339,9 +405,7 @@ async def _classify_in_phases(
         outcome = ClassifyOutcome.PARTIAL if any(not o.wrote_row for o in asked) else ClassifyOutcome.CLASSIFIED
     summary_stats = summarize_outcomes(outcomes)
     by_disp = summary_stats.get("by_disposition", {})
-    record_confidence_tier(
-        tier="high", stage="classification", count=by_disp.get("applied", 0) + by_disp.get("rule", 0)
-    )
+    record_confidence_tier(tier="high", stage="classification", count=by_disp.get("applied", 0))
     record_confidence_tier(tier="medium", stage="classification", count=by_disp.get("review", 0))
     record_confidence_tier(
         tier="low", stage="classification", count=by_disp.get("tail", 0) + by_disp.get("fallback", 0)

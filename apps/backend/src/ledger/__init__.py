@@ -68,6 +68,7 @@ if TYPE_CHECKING:
         get_or_create_processing_account,
         get_processing_balance,
         get_unpaired_transfers,
+        has_opening_position_journal,
         initialize_opening_positions,
         ledger_trace_policy_registry,
         list_journal_contributions,
@@ -115,6 +116,7 @@ __all__ = [
     "OpeningPosition",
     "REALIZED_FX_GAIN_CODE",
     "REALIZED_FX_LOSS_CODE",
+    "has_opening_position_journal",
     "list_opening_positions",
     "Account",
     "AccountNotFoundError",
@@ -240,6 +242,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "src.ledger.extension": (
         "active_journal_entry_filter",
+        "has_opening_position_journal",
         "list_opening_positions",
         "AccountNotFoundError",
         "AnchoredJournalCommand",
