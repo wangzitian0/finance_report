@@ -1143,9 +1143,11 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
         )
         for dec in browser_fn.decorator_list
     )
-    e2e_ini = (ROOT / "tests/e2e/pytest.ini").read_text(encoding="utf-8")
-    assert "asyncio_default_fixture_loop_scope = session" in e2e_ini
-    assert "asyncio_default_test_loop_scope = session" in e2e_ini
+    assert not (ROOT / "tests/e2e/pytest.ini").exists()
+    root_ini = (ROOT / "pytest.ini").read_text(encoding="utf-8")
+    assert "asyncio_mode = auto" in root_ini
+    assert "asyncio_default_fixture_loop_scope = session" in root_ini
+    assert "asyncio_default_test_loop_scope = session" in root_ini
 
     from common.testing import test_selection
 
@@ -1317,8 +1319,12 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         "https://report-staging.example/api/livez",
     ]
 
-    # 2. Neither conftest.py nor _journey_helpers.py imports playwright at top level.
-    for rel in ("tests/e2e/conftest.py", "tests/e2e/_journey_helpers.py"):
+    # 2. Neither conftest.py nor _journey_helpers.py nor brokerage canary imports playwright at top level.
+    for rel in (
+        "tests/e2e/conftest.py",
+        "tests/e2e/_journey_helpers.py",
+        "tests/e2e/test_brokerage_upload_to_portfolio_value.py",
+    ):
         tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
         top_imports = [
             n

@@ -1264,15 +1264,27 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
 ) -> None:
     """AC-testing.deploy-gates.37"""
     manifest = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")
-    for cell, corpus in (
-        ("staging.post", "canary"),
-        ("scheduled_audit", "audit_replay"),
-    ):
-        cmd = hook_text(manifest, cell)
+    audit_cmd = hook_text(manifest, "scheduled_audit")
+    for corpus in ("canary", "audit_replay"):
         assert (
             f"common.testing.test_selection --stage staging_ai_ocr --corpus {corpus} --run"
-            in cmd
+            in audit_cmd
         )
+    staging_cmd = hook_text(manifest, "staging.post")
+    assert "common.testing.test_selection --stage staging_core_e2e --run" in staging_cmd
+    assert "staging_ai_ocr" not in staging_cmd
+    assert "test_ai_provider_connectivity.py" not in staging_cmd
+
+    core_selection = set(matrix.staging_core_e2e_selection())
+    assert matrix.preview_minimum_e2e_selection() == matrix.staging_core_e2e_selection()
+    assert core_selection.isdisjoint(
+        {
+            "tests/e2e/test_market_data_price_paths.py",
+            "tests/e2e/test_version_check.py",
+            "tests/e2e/test_production_readonly_smoke.py",
+            "tests/e2e/test_frontend_observability_epic024.py",
+        }
+    )
 
     replay_files = set(matrix.audit_replay_files())
     core_files = {node.split("::", 1)[0] for node in matrix.core_journey_tests()}
@@ -1312,7 +1324,6 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         )
         assert matrix.gate_files() == [
             "tests/e2e/test_statement_full_journey.py",
-            "tests/e2e/test_statement_upload_e2e.py",
         ]
         with pytest.raises(
             SystemExit, match="Canary files are not in the derived AI/OCR corpus"
@@ -2224,7 +2235,7 @@ def test_moon_ci_compose_addopts_and_corpus_contracts() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose.get("services") or {}
     assert "postgres" in services and services["postgres"]["image"].startswith(
-        "postgres:15"
+        "postgres:16."
     )
     assert (
         services["backend"]["environment"]["S3_ENDPOINT"]

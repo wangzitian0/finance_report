@@ -929,6 +929,9 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
             ).encode("utf-8")
         }
     )
+    expected_audit_checks = qb.expected_scheduled_audit_checks(
+        ROOT / "runtime-hooks.manifest.json"
+    )
     audit_zip = _zip_bytes(
         {
             "scheduled-audit-result.json": json.dumps(
@@ -938,21 +941,11 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             "service": "finance_report/app",
                             "version_ref": "v0.2.98",
                             "status": "pass",
-                            "summary": "all 4 passed",
+                            "summary": f"all {len(expected_audit_checks)} passed",
                             "duration_seconds": 320.0,
                             "checks": [
-                                {"name": "audit_replay", "ok": True, "seconds": 80},
-                                {"name": "core_journey", "ok": True, "seconds": 90},
-                                {
-                                    "name": "pdf_corpus_oracle",
-                                    "ok": True,
-                                    "seconds": 75,
-                                },
-                                {
-                                    "name": "financial_scenario_benchmark",
-                                    "ok": True,
-                                    "seconds": 75,
-                                },
+                                {"name": name, "ok": True, "seconds": 45}
+                                for name in expected_audit_checks
                             ],
                             "oracle_summaries": {
                                 "pdf_corpus_oracle_summary": {
@@ -1087,7 +1080,10 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     )
     assert data["freshness"]["status"] == "FRESH"
     assert data["capability_verdict"]["status"] == "PASS"
-    assert data["freshness"]["completeness"] == {"completed": 4, "expected": 4}
+    assert data["freshness"]["completeness"] == {
+        "completed": len(expected_audit_checks),
+        "expected": len(expected_audit_checks),
+    }
     # Current ratchet_policy.json floors override stale artifact floors (12 -> 16, 3 -> 5)
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 16
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["artifact_floor_passed"] == 12
@@ -1118,7 +1114,10 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     assert "84.50%" in html_text
     assert "2026-11-25 20:00:00 UTC+8" in html_text
     assert "2026-11-25T12:00:00Z" in html_text
-    assert "Nightly Completeness: <strong>4/4</strong>" in html_text
+    assert (
+        f"Nightly Completeness: <strong>{len(expected_audit_checks)}/{len(expected_audit_checks)}</strong>"
+        in html_text
+    )
     assert "<script>alert(1)</script>" not in html_text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_text
 
@@ -1828,9 +1827,7 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
     )
     ic_json = tmp_path / "invariant-core-summary.json"
     assert (
-        invariant_core.main(
-            ["--junit-dir", str(junit_dir), "--output", str(ic_json)]
-        )
+        invariant_core.main(["--junit-dir", str(junit_dir), "--output", str(ic_json)])
         == 0
     )
     ic_summary = json.loads(ic_json.read_text(encoding="utf-8"))
@@ -1874,7 +1871,12 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
         runs=[
             {
                 "created_at": "2026-11-24T12:00:00Z",
-                "oracle_summaries": {"pdf_corpus_oracle_summary": {"fixtures_total": 0, "fixtures_passed": 0}},
+                "oracle_summaries": {
+                    "pdf_corpus_oracle_summary": {
+                        "fixtures_total": 0,
+                        "fixtures_passed": 0,
+                    }
+                },
             }
         ],
         latest={"created_at": "2026-11-25T12:00:00Z", "oracle_summaries": {}},
@@ -1893,7 +1895,10 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
             "generated_at_utc8": "2026-11-25 20:00:00 UTC+8",
             "freshness": {"status": "FRESH", "reasons": []},
             "capability_verdict": {"status": "PASS", "reasons": []},
-            "runtime_health": {"staging": {"env": "staging", "status": "healthy"}, "production": {"env": "production", "status": "healthy"}},
+            "runtime_health": {
+                "staging": {"env": "staging", "status": "healthy"},
+                "production": {"env": "production", "status": "healthy"},
+            },
             "stage_records": {
                 "staging": {
                     "env": "staging",
@@ -1910,7 +1915,11 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
                     "run_url": "https://github.com/wangzitian0/infra2/actions/runs/1000",
                 },
             },
-            "scheduled_audit": {"completeness": {"completed": 4, "expected": 4}, "latest": {"status": "pass"}, "runs": []},
+            "scheduled_audit": {
+                "completeness": {"completed": 4, "expected": 4},
+                "latest": {"status": "pass"},
+                "runs": [],
+            },
             "benchmark_ratchet": {
                 "pdf_corpus_oracle": {
                     "passed": 20,

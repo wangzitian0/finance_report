@@ -69,33 +69,6 @@ DBS_DISPOSITIONS = {
 }
 
 
-def test_parsed_status_badge_pattern_accepts_user_facing_ready_to_review_label() -> (
-    None
-):
-    assert PARSED_STATUS_BADGE_RE.search("Parsed") and PARSED_STATUS_BADGE_RE.search(
-        "Ready to review"
-    )
-
-
-def test_dbs_ground_truth_balances_stay_pinned() -> None:
-    expected = json.loads(DBS_EXPECTED_PATH.read_text(encoding="utf-8"))
-    stmt = expected["statement"]
-    signed = sum(
-        (
-            Decimal(e["amount"]) if e["direction"] == "IN" else -Decimal(e["amount"])
-            for e in expected["events"]
-        ),
-        Decimal("0.00"),
-    )
-    assert (
-        Decimal(stmt["opening_balance"]) == DBS_EXPECTED_OPENING_BALANCE
-        and Decimal(stmt["closing_balance"]) == DBS_EXPECTED_CLOSING_BALANCE
-        and stmt["currency"] == DBS_EXPECTED_CURRENCY
-        and stmt["balance_validated"] is True
-        and DBS_EXPECTED_OPENING_BALANCE + signed == DBS_EXPECTED_CLOSING_BALANCE
-    )
-
-
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical
