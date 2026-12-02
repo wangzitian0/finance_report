@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
     def _body(details: dict[str, Any]) -> None:
         client, _, _ = runner.create_ephemeral_client("case3_card_liability")
+        runner.set_auto_accept_ai_suggestions(client, enabled=False)
         cc_acc = runner.create_account(
             client, name="Citi Rewards Visa Card", type="LIABILITY", currency="SGD"
         )

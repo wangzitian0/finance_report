@@ -595,18 +595,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     record_financial_invariant_violation(
                         kind="caliber_discrepancy", institution_class=institution_class
                     )
-                    caliber_reason = "; ".join(caliber_verdict.review_reasons)
-                    if caliber_reason:
-                        source_review_reason = (
-                            f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
-                        )
+                    caliber_reason = "; ".join(caliber_verdict.review_reasons) or (
+                        "Multi-caliber reconciliation disagreement requires human review"
+                    )
+                    source_review_reason = (
+                        f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
+                    )
 
             effective_balance_valid = is_valid and (caliber_verdict.agreed if caliber_verdict is not None else True)
             breakdown = compute_confidence_breakdown(
                 extracted,
                 {
                     **effective_balance_result,
-                    "balance_valid": effective_balance_valid if balance_evaluable else False,
+                    "balance_valid": is_valid if balance_evaluable else False,
                     "balance_proof_available": balance_evaluable,
                     "notes": source_review_reason or effective_balance_result.get("notes"),
                 },
@@ -635,7 +636,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
 
             statement.balance_validated = (
-                None if (not balance_evaluable and per_currency_invalid_note is None) else effective_balance_valid
+                None if (not balance_evaluable and per_currency_invalid_note is None) else is_valid
             )
 
             if not transactions and not brokerage_positions:
@@ -926,6 +927,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             raise ExtractionError(f"Invalid transaction amount: {txn.get('amount')}") from exc
 
         amount, direction = normalize_amount_direction(amount, txn.get("direction"))
+        if amount == Decimal("0"):
+            logger.info("Skipping zero-amount informational statement row", filename=filename)
+            return None
         resolved_currency = resolve_ingest_currency(txn.get("currency"), raw_statement_currency)
         txn_currency = resolved_currency.code
         txn_balance_after = self._safe_decimal(txn.get("balance_after"))
@@ -1791,7 +1795,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         )
         if final_rows_payload is not rows_obs.payload:
             merged = merge_paged_extractions(
-                [clean_meta, final_rows_payload], allow_multiple_accounts=allow_multiple_accounts
+                [{"_is_paged_meta": True, **clean_meta}, final_rows_payload],
+                allow_multiple_accounts=allow_multiple_accounts,
             )
         self.last_caliber_observations = observations
         self.last_caliber_verdict = verdict

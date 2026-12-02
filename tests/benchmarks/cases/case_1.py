@@ -20,6 +20,7 @@ from tests.benchmarks.statement_generators import (
     generate_consecutive_month3_csv,
     generate_consecutive_month4_csv,
 )
+from tests.fixtures.provider_review import wait_for_statement_runs_sync
 
 if TYPE_CHECKING:
     from tests.benchmarks.run_financial_scenario_benchmark import (
@@ -146,6 +147,7 @@ def _verify_flow_7_and_24_mismatch_and_diagnostics(
         raise RuntimeError(
             f"Expected balance_validated=False for tampered statement {bad_id}, got: {bad_stmt}"
         )
+    wait_for_statement_runs_sync(client, f"/api/statements/{bad_id}/runs")
     runner.assert_approval_blocked_by_balance_mismatch(client, bad_id)
     dq_pending = runner.get_data_quality_health(
         client, as_of_date="2025-04-30", currency="SGD"

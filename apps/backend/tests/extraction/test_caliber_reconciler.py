@@ -27,6 +27,7 @@ from src.extraction import (
     StatementSourceType,
     reconcile_caliber_observations,
     splice_targeted_page_rows,
+    supports_reviewed_statement_envelope,
 )
 from src.composition import compose_statement_ingestion_use_case
 from src.database import create_session_maker_from_db
@@ -427,3 +428,50 @@ def test_multi_caliber_trace_fold_is_strictly_monotonic() -> None:
         if k >= 2:
             assert decision.result is TraceResult.AUTHORITATIVE
     assert scores[0] < scores[1] < scores[2] < scores[3]
+
+
+@pytest.mark.no_db
+def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
+    """Balanced results with non-empty review_reasons remain REVIEW and eligible for envelope review."""
+    kwargs = dict(
+        producer_version="extractor:glm-5.3-flash",
+        source_content_digest="c" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="Liberty National Bank",
+        account_last4="9999",
+        period_start=date(2026, 2, 1),
+        period_end=date(2026, 2, 28),
+        balances=(StatementBalanceFact("USD", Decimal("100.00"), Decimal("100.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.80"),
+        balance_validated=True,
+        warnings=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.LIVE_LLM,
+            provider="zai",
+            model="glm-5.3-flash",
+        ),
+        statement_currency="USD",
+    )
+    reconciled = StatementExtractionResult.create(**kwargs, review_reasons=("Page 2 carry-forward mismatch",))
+    calibers = [
+        StatementExtractionResult.create(
+            **kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 2), review_reasons=()
+        ),
+        StatementExtractionResult.create(
+            **kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2), review_reasons=()
+        ),
+    ]
+    records, _, _ = build_multi_caliber_extraction_traces(
+        reconciled,
+        user_id=uuid4(),
+        execution_id="disagreement:review",
+        occurred_at=datetime.now(UTC),
+        caliber_results=calibers,
+    )
+    decision = records[-1]
+    assert decision.result is TraceResult.REVIEW
+    assert supports_reviewed_statement_envelope(reconciled, promoted_authoritative=False) is True

@@ -619,3 +619,34 @@ def test_benchmark_enables_ai_by_default_and_oracle_never_backfills_spec() -> No
     assert envelope["period_start"] is None
     assert envelope["period_end"] is None
     assert envelope["account_id"] == "acc-1"
+
+
+def test_query_ai_advisor_parses_sse_delta_text_frames() -> None:
+    """UC-50 benchmark helper extracts `data: {\"text\": ...}` SSE chunks across meta/done frames."""
+    from types import SimpleNamespace
+
+    import httpx
+
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        ScenarioBenchmarkRunner,
+    )
+
+    sse_body = (
+        'event: meta\ndata: {"session_id": "s-1", "model_name": "glm-5.3-flash"}\n\n'
+        'event: delta\ndata: {"text": "Net worth is "}\n\n'
+        'event: delta\ndata: {"text": "SGD 24,200.00."}\n\n'
+        "event: done\ndata: {}\n\n"
+    )
+    fake_resp = httpx.Response(
+        200,
+        text=sse_body,
+        headers={"X-Session-Id": "s-1", "X-Model-Name": "glm-5.3-flash"},
+    )
+    fake_client = SimpleNamespace(post=lambda *_a, **_kw: fake_resp)
+    reply = ScenarioBenchmarkRunner("http://api.test").query_ai_advisor(
+        fake_client,  # type: ignore[arg-type]
+        "What is my net worth?",
+    )
+    assert reply["reply_text"] == "Net worth is SGD 24,200.00."
+    assert reply["session_id"] == "s-1"
+    assert reply["model_name"] == "glm-5.3-flash"

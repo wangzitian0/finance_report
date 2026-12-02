@@ -19,6 +19,7 @@ from src.audit import (
     TraceCausality,
     TraceDecisionOutcome,
     TraceEmitter,
+    TraceLineage,
     TraceRecord,
     TraceResult,
     TraceScope,
@@ -304,6 +305,32 @@ async def list_statement_caliber_results(
     )
 
 
+async def is_source_result_promoted_authoritative(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    source_result: StatementExtractionResult,
+) -> bool | None:
+    """Return whether extraction promotion policy marked this result authoritative, or None if absent."""
+    from src.audit import SqlTraceRecordRepository
+    from src.extraction.extension.extraction_trace import (
+        ExtractionPromotionTracePolicy,
+        extraction_trace_policy_registry,
+    )
+
+    repository = SqlTraceRecordRepository(db, extraction_trace_policy_registry())
+    target = VersionedTraceRef(
+        "statement_extraction_result", str(source_result.result_id), source_result.content_digest
+    )
+    decision = await repository.current_decision(
+        TraceScope.tenant(user_id),
+        TraceLineage.from_refs(target, ExtractionPromotionTracePolicy().assertion),
+    )
+    if decision is None:
+        return None
+    return decision.result is TraceResult.AUTHORITATIVE
+
+
 async def require_current_statement_envelope_trust(db: AsyncSession, *, statement: StatementSummary) -> None:
     if statement.current_extraction_result_id is None:
         return
@@ -312,16 +339,18 @@ async def require_current_statement_envelope_trust(db: AsyncSession, *, statemen
         raise ValidationFailedError("Statement current source result is unavailable")
     source_result = StatementExtractionResult.from_payload(source_record.payload)
     envelope = await current_reviewed_statement_envelope(db, user_id=statement.user_id, statement_id=statement.id)
+    promoted = await is_source_result_promoted_authoritative(db, user_id=statement.user_id, source_result=source_result)
+    reviewable = supports_reviewed_statement_envelope(source_result, promoted_authoritative=promoted)
 
     if not source_result.requires_review and envelope is None:
         _require_projection_matches_source(statement, source_result)
-        if supports_reviewed_statement_envelope(source_result):
+        if reviewable:
             raise ValidationFailedError(
                 "Current source requires explicit human confirmation before posting",
                 error_id="envelope_confirmation_required",
             )
         return
-    if not supports_reviewed_statement_envelope(source_result):
+    if not reviewable:
         raise ValidationFailedError(
             "Current source result has facts that this statement-envelope review cannot confirm: "
             + ", ".join(source_result.missing_required_facts)
@@ -481,7 +510,8 @@ async def confirm_reviewed_statement_envelope(
     source_result = StatementExtractionResult.from_payload(source_record.payload)
     if source_result.content_digest != command.source_result_digest:
         raise ValidationFailedError("Current source result identity is invalid")
-    if not supports_reviewed_statement_envelope(source_result):
+    promoted = await is_source_result_promoted_authoritative(db, user_id=user_id, source_result=source_result)
+    if not supports_reviewed_statement_envelope(source_result, promoted_authoritative=promoted):
         raise ValidationFailedError("Current source result cannot be confirmed with a cash statement envelope")
     _validate_command_against_source(command, source_result)
     institution = source_result.institution or command.institution

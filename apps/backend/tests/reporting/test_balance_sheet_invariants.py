@@ -11,7 +11,7 @@ from src.reporting import generate_balance_sheet
 from src.reporting.extension._core import _aggregate_equity_translation_variance_sql
 from src.reporting.extension.net_worth import get_net_worth_allocation_schedule
 from src.schemas.reporting import BalanceSheetResponse, ReportLine
-from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
+from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_fx_rates
 
 AS_OF = date(2026, 4, 30)
 _INTERNAL_ALLOC_KEYS = {"allocation_asset_class", "allocation_liquidity_class"}
@@ -180,3 +180,39 @@ async def test_balance_sheet_provenance_and_allocation_metadata(db: AsyncSession
         assert (
             ReportLine.model_validate({**mixed["assets"][0], "allocation_source_type": st}).allocation_source_type == st
         )
+
+
+async def test_balance_sheet_mixed_currency_wire_realized_fx_balances(db: AsyncSession, test_user) -> None:
+    """Mixed-currency wire + P&L entries preserve BS equation across spot changes (case_4 regression)."""
+    uid = test_user.id
+    usd_cash, sgd_cash, fx_gain = await seed_accounts(
+        db,
+        uid,
+        ("USD Wire Clearing", AccountType.ASSET, "USD"),
+        ("SGD Wire Receiving", AccountType.ASSET, "SGD"),
+        ("Realized FX Gain", AccountType.INCOME, "SGD"),
+    )
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.3450", date(2025, 3, 3)),
+        ("USD", "SGD", "1.34", date(2025, 5, 5)),
+        ("USD", "SGD", "1.29", date(2025, 5, 31)),
+    )
+    await post_lines(
+        db,
+        uid,
+        date(2025, 5, 5),
+        "Multi-Currency Wire Transfer with Realized FX Gain",
+        [
+            (sgd_cash, Direction.DEBIT, "1350.00", "SGD"),
+            (usd_cash, Direction.CREDIT, "1000.00", "USD", Decimal("1.34")),
+            (fx_gain, Direction.CREDIT, "10.00", "SGD"),
+        ],
+        commit=True,
+    )
+    bs = await generate_balance_sheet(db, uid, as_of_date=date(2025, 5, 31), currency="SGD")
+    assert (bs["net_income"], bs["equation_delta"], bs["is_balanced"]) == (
+        Decimal("10.00"),
+        Decimal("0.00"),
+        True,
+    )

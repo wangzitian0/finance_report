@@ -20,17 +20,26 @@ _ENVELOPE_REVIEWABLE_FACTS = frozenset(
 _INSTITUTION_MAX_LENGTH = 100
 
 
-def supports_reviewed_statement_envelope(result: StatementExtractionResult) -> bool:
+def supports_reviewed_statement_envelope(
+    result: StatementExtractionResult,
+    *,
+    promoted_authoritative: bool | None = None,
+) -> bool:
     """Whether typed human confirmation can resolve this source's review state."""
     if result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER:
         return False
     if result.missing_required_facts:
         return set(result.missing_required_facts) <= _ENVELOPE_REVIEWABLE_FACTS
+    requires_promotion_review = (
+        not promoted_authoritative
+        if promoted_authoritative is not None
+        else result.confidence * 100 < HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+    )
     return (
         result.source_type is StatementSourceType.BANK
         and result.balance_validated is True
         and len(result.balances) == 1
-        and result.confidence * 100 < HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+        and requires_promotion_review
     )
 
 

@@ -492,18 +492,8 @@ async def _aggregate_equity_translation_variance_sql(
     """Compute translation variance on equity contributions and non-P&L foreign-currency lines (#2664)."""
     target = target_currency.upper()
     effective_base = require_base_currency(base_currency)
-    equity_entries_stmt = _base_ledger_lines_filter(
-        select(JournalLine.journal_entry_id).distinct().join(Account, JournalLine.account_id == Account.id),
-        user_id,
-        (AccountType.EQUITY,),
-        as_of_date,
-    )
-    equity_entry_ids = {row[0] for row in (await db.execute(equity_entries_stmt)).all()}
-    pnl_entries_subq = (
-        select(JournalLine.journal_entry_id)
-        .join(Account, JournalLine.account_id == Account.id)
-        .where(Account.user_id == user_id, Account.type.in_((AccountType.INCOME, AccountType.EXPENSE)))
-    )
+    transfer_adjustment = await _internal_transfer_adjustment(db, user_id, target_currency, as_of_date)
+    excluded_entry_ids = transfer_adjustment.excluded_entry_ids
 
     stmt = _base_ledger_lines_filter(
         select(
@@ -515,18 +505,16 @@ async def _aggregate_equity_translation_variance_sql(
             JournalEntry.entry_date,
             JournalEntry.base_currency,
             Account.type,
-            Account.currency.label("account_currency"),
         ).join(Account, JournalLine.account_id == Account.id),
         user_id,
-        (AccountType.ASSET, AccountType.LIABILITY),
+        (AccountType.ASSET, AccountType.LIABILITY, AccountType.INCOME, AccountType.EXPENSE),
         as_of_date,
-    ).where(JournalEntry.id.not_in(pnl_entries_subq), JournalLine.currency != target)
+    ).where(JournalLine.currency != target)
 
     rows = [
         row
         for row in (await db.execute(stmt)).all()
-        if row.journal_entry_id in equity_entry_ids
-        or not (row.account_currency.upper() != effective_base and row.currency.upper() == row.account_currency.upper())
+        if not (row.type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids)
     ]
     if not rows:
         return Decimal("0.00")

@@ -167,6 +167,15 @@ class ScenarioBenchmarkRunner:
         ):
             raise RuntimeError(f"Explicit review path not in effect: {settings}")
 
+    def set_auto_accept_ai_suggestions(
+        self, client: httpx.Client, *, enabled: bool
+    ) -> dict[str, Any]:
+        resp = client.patch(
+            "/api/users/me/settings",
+            json={"auto_accept_ai_suggestions": enabled},
+        )
+        return _check_resp(resp, "Failed to update user AI settings").json()
+
     def upload_statement(
         self,
         client: httpx.Client,
@@ -272,6 +281,7 @@ class ScenarioBenchmarkRunner:
         non_pnl_counter_account_id: str | None = None,
         currency: str | None = None,
     ) -> int:
+        wait_for_statement_runs_sync(client, f"/api/statements/{statement_id}/runs")
         items = _get_json(
             client,
             f"/api/reconciliation/unmatched?statement_id={statement_id}",
@@ -650,7 +660,11 @@ class ScenarioBenchmarkRunner:
                 chunks.append(data)
                 continue
             if isinstance(parsed, dict):
-                chunks.append(str(parsed.get("delta") or parsed.get("content") or ""))
+                piece = (
+                    parsed.get("text") or parsed.get("delta") or parsed.get("content")
+                )
+                if piece:
+                    chunks.append(str(piece))
             else:
                 chunks.append(str(parsed))
         return {
