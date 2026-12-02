@@ -82,6 +82,7 @@ JSON_KEEP_COLUMNS: frozenset[str] = _expand(
     {
         "consistency_checks": "related_txn_ids",
         "reconciliation_matches": "journal_entry_ids score_breakdown",
+        "statement_extraction_results": "page_numbers",
     }
 )
 

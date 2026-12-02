@@ -4,9 +4,11 @@ from src.audit import canonical_json_digest
 from src.extraction.base.findings import Finding, FindingCode, check_feedback_block
 from src.extraction.base.paged_extraction import (
     build_meta_prompt,
+    build_page_checkpoints_prompt,
     build_paged_meta_prompt,
     build_paged_prompt,
     build_rows_prompt,
+    build_targeted_page_prompt,
 )
 from src.extraction.base.types import RunHints
 from src.extraction.extension.prompts.hints import hints_block
@@ -243,7 +245,7 @@ MariBank Singapore statement:
 # Raise this version in the same change that edits SYSTEM_PROMPT, BROKERAGE_POSITIONS_PROMPT, an entry of
 # INSTITUTION_HINTS, single-batch meta/rows templates, the shared hints block (prompts/hints.py), or the check
 # feedback block (base/findings.py). A run stores it, so an audit can tell which prompt text a run used.
-PARSING_PROMPT_TEMPLATE_VERSION = "7"
+PARSING_PROMPT_TEMPLATE_VERSION = "8"
 
 _HINTS_PURPOSE = """It never changes the output schema, the field names, the signs or the amounts.
 Use it only to find rows and fields that the document shows. Never invent data.
@@ -292,6 +294,17 @@ def parsing_template_fingerprint() -> str:
                 page_start=6,
                 page_end=6,
                 total_pages=6,
+                has_context_page=True,
+                hints_block=block,
+            ),
+            "page_checkpoints": build_page_checkpoints_prompt(
+                "BASE", page_numbers=[1, 2, 3, 4], total_pages=4, hints_block=block
+            ),
+            "targeted_page": build_targeted_page_prompt(
+                "BASE",
+                page_numbers=[2],
+                total_pages=4,
+                discrepancy_reason="balance mismatch",
                 has_context_page=True,
                 hints_block=block,
             ),

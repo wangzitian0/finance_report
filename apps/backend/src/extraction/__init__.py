@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 from src.extraction.base import validation
+from src.extraction.base.caliber_reconciler import (
+    CaliberObservation,
+    CaliberReconciliationVerdict,
+    DiscrepancyTarget,
+    PageCheckpointFact,
+    reconcile_caliber_observations,
+    splice_targeted_page_rows,
+)
 from src.extraction.base.contribution import ResolvedStatementContribution
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
@@ -42,6 +50,7 @@ from src.extraction.base.reviewed_statement_envelope import (
     supports_reviewed_statement_envelope,
 )
 from src.extraction.base.run_vocabulary import (
+    ExtractionCaliber,
     RunActorKind,
     RunKind,
     RunState,
@@ -151,6 +160,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     confirm_reviewed_statement_envelope,
     current_reviewed_statement_envelope,
     get_current_statement_extraction_result,
+    persist_caliber_observation_result,
     persist_statement_extraction_result,
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
@@ -325,6 +335,7 @@ __all__ = [
     "RunKind",
     "RunState",
     "RunTrigger",
+    "ExtractionCaliber",
     "SourceCapability",
     "SOURCE_CAPABILITIES",
     "SourceCapabilityStatus",
@@ -425,7 +436,14 @@ __all__ = [
     "parse_brokerage_csv_payload",
     "parse_brokerage_positions",
     "pending_stage1_review_filter",
+    "persist_caliber_observation_result",
     "persist_statement_extraction_result",
+    "CaliberObservation",
+    "CaliberReconciliationVerdict",
+    "DiscrepancyTarget",
+    "PageCheckpointFact",
+    "reconcile_caliber_observations",
+    "splice_targeted_page_rows",
     "posting_count_or_conflict",
     "reap_stale_runs",
     "record_classification_feedback",

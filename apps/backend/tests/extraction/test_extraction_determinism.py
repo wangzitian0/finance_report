@@ -111,19 +111,18 @@ async def test_repeated_parse_determinism(db, test_user):
     sigs = [_outcome_signature(*(await _parse_once(db, test_user.id, _BANK_VALID, f"repro-{i}"))) for i in range(RUNS)]
     assert len(set(sigs)) == 1 and sigs[0][0] > 0
 
-    for payload, expected in [
-        (_BANK_BALANCE_INVALID, BankStatementStatus.REJECTED),
-        (_BROKERAGE, BankStatementStatus.PARSED),
+    for label, payload, expected in [
+        ("bank-invalid", _BANK_BALANCE_INVALID, BankStatementStatus.PARSED),
+        ("brokerage", _BROKERAGE, BankStatementStatus.PARSED),
     ]:
-        statuses = {
-            (await _parse_once(db, test_user.id, payload, f"route-{expected.value}-{i}"))[0].status for i in range(RUNS)
-        }
+        statuses = {(await _parse_once(db, test_user.id, payload, f"route-{label}-{i}"))[0].status for i in range(RUNS)}
         assert statuses == {expected}
 
-    stmt, _ = await _parse_once(db, test_user.id, _BANK_BALANCE_INVALID, "balance-invalid-quarantine")
-    assert (stmt.status, stmt.stage1_status, stmt.balance_validated) == (
-        BankStatementStatus.REJECTED,
-        Stage1Status.REJECTED,
+    stmt, txns = await _parse_once(db, test_user.id, _BANK_BALANCE_INVALID, "balance-invalid-draft-hold")
+    assert (stmt.status, stmt.stage1_status, stmt.balance_validated, len(txns)) == (
+        BankStatementStatus.PARSED,
+        Stage1Status.PENDING_REVIEW,
         False,
+        2,
     )
-    assert stmt.validation_error and "llm_led_balance_chain_unreconciled" in stmt.validation_error
+    assert stmt.validation_error and "Balance mismatch" in stmt.validation_error

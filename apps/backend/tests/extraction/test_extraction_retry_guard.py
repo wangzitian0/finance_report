@@ -141,15 +141,19 @@ def test_AC_extraction_3039_prefect_worker_poll_interval_is_bounded():
     assert "PREFECT_WORKER_CONCURRENCY_LIMIT:-2" in script
 
 
-def test_AC_extraction_text_page_batches_splits_by_pages_and_chars():
-    from src.extraction.base.paged_extraction import text_page_batches
+def test_AC_extraction_page_checkpoints_and_targeted_prompts_include_rules():
+    from src.extraction.base.paged_extraction import build_page_checkpoints_prompt, build_targeted_page_prompt
 
-    assert text_page_batches(["p" * 10] * 16, 15, max_chars_per_call=32_000) == [
-        [{"type": "text", "text": f"[Page {n}]\n" + "p" * 10} for n in range(1, 16)],
-        [{"type": "text", "text": "[Page 16]\n" + "p" * 10}],
-    ]
-    dense_batches = text_page_batches(["d" * 14_000] * 3, 15, max_chars_per_call=32_000)
-    assert [len(batch) for batch in dense_batches] == [2, 1]
+    cp = build_page_checkpoints_prompt("BASE", page_numbers=[1, 2, 3, 4], total_pages=4)
+    tp = build_targeted_page_prompt(
+        "BASE",
+        page_numbers=[3],
+        total_pages=4,
+        discrepancy_reason="Page 3 mismatch",
+        has_context_page=True,
+    )
+    assert "PAGE CHECKPOINTS CALIBER ONLY" in cp and "page_checkpoints" in cp
+    assert "TARGETED PAGE VERIFICATION" in tp and "Page 3 mismatch" in tp and "FIRST image is page 1" in tp
 
 
 async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_page_ranges():
@@ -171,6 +175,8 @@ async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_pa
     async def fake_extract(*, messages, model, seed_override, user_id):
         nonlocal in_flight, max_in_flight
         prompt_text = messages[0]["content"][0]["text"]
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            return {"page_checkpoints": []}
         if "PARTIAL DOCUMENT" in prompt_text:
             in_flight += 1
             max_in_flight = max(max_in_flight, in_flight)
@@ -201,21 +207,19 @@ async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_pa
     assert sorted(seen_ranges) == [(1, 15), (16, 16), (17, 17), (18, 18), (19, 19)]
 
 
-async def test_AC_extraction_complete_digital_pdf_stops_without_vision_escalation():
-    """Full-page digital PDFs with verified numbers stop after Pass 2 when unimproved instead of escalating to PNG vision."""
+async def test_AC_extraction_vision_stops_when_second_pass_does_not_improve():
+    """Vision retries stop once a subsequent pass no longer improves over the best kept reading."""
     service = ExtractionService()
     tampered_payload = _bank("12.50")
-    calls: list[bool] = []
+    calls: list[str] = []
 
     async def fake_with_meta(**kwargs):
-        read_text = bool(kwargs.get("read_text_layer", True))
-        calls.append(read_text)
-        service._active_modality = "pdf_text" if read_text else "pdf_vision"
+        calls.append(str(kwargs.get("feedback") or ""))
+        service._active_modality = "pdf_vision"
         service._active_page_count = 6
         service._active_batch_count = 1
-        service._text_covers_all_pages = True
         service._active_pass_durations_ms.append(120)
-        return dict(tampered_payload), None
+        return dict(tampered_payload), False
 
     with (
         patch.object(settings, "ai_extract_max_attempts", 3),
@@ -223,10 +227,6 @@ async def test_AC_extraction_complete_digital_pdf_stops_without_vision_escalatio
             service,
             "_extract_financial_data_with_meta",
             side_effect=fake_with_meta,
-        ),
-        patch(
-            "src.extraction.extension.service.read_pdf_text_layer",
-            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
         ),
     ):
         slices, _ = await service.extract_document_slices(
@@ -236,46 +236,7 @@ async def test_AC_extraction_complete_digital_pdf_stops_without_vision_escalatio
             file_type="pdf",
         )
     assert len(slices) == 1
-    assert calls == [True, True]
-    assert service._active_modality == "pdf_text"
-
-
-async def test_AC_extraction_hybrid_pdf_with_blank_page_still_escalates_to_vision():
-    """Hybrid PDFs where text layer misses image-only pages still escalate Pass 3 to vision OCR."""
-    service = ExtractionService()
-    tampered_payload = _bank("12.50")
-    calls: list[bool] = []
-
-    async def fake_with_meta(**kwargs):
-        read_text = bool(kwargs.get("read_text_layer", True))
-        calls.append(read_text)
-        service._active_modality = "pdf_text" if read_text else "pdf_vision"
-        service._active_page_count = 6
-        service._active_batch_count = 1
-        service._text_covers_all_pages = False
-        service._active_pass_durations_ms.append(120)
-        return _bank("0") if not read_text else dict(tampered_payload), None
-
-    with (
-        patch.object(settings, "ai_extract_max_attempts", 3),
-        patch.object(
-            service,
-            "_extract_financial_data_with_meta",
-            side_effect=fake_with_meta,
-        ),
-        patch(
-            "src.extraction.extension.service.read_pdf_text_layer",
-            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
-        ),
-    ):
-        slices, _ = await service.extract_document_slices(
-            DocumentSource.resolve(path=None, content=b"%PDF-1.4 hybrid", filename="hybrid.pdf"),
-            institution="DBS",
-            user_id=__import__("uuid").uuid4(),
-            file_type="pdf",
-        )
-    assert len(slices) == 1
-    assert calls == [True, True, False]
+    assert len(calls) == 2 and "opening balance" in calls[1]
     assert service._active_modality == "pdf_vision"
 
 
@@ -294,7 +255,11 @@ async def test_AC_extraction_pre_model_diagnostics_flushed_even_when_cancelled()
         raise asyncio.CancelledError
 
     with (
-        patch.object(service, "_build_text_page_batches", return_value=[[{"type": "text", "text": "[Page 1]\n10.00"}]]),
+        patch.object(
+            service,
+            "_build_vision_media_payload_batches",
+            return_value=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]],
+        ),
         patch.object(service, "_extract_json_with_model", side_effect=stall_and_cancel),
     ):
         with pytest.raises(asyncio.CancelledError):
@@ -306,7 +271,7 @@ async def test_AC_extraction_pre_model_diagnostics_flushed_even_when_cancelled()
                 on_diagnostics=record_diag,
             )
     assert len(flushed) >= 1
-    assert flushed[0]["modality"] == "pdf_text"
+    assert flushed[0]["modality"] == "pdf_vision"
     assert flushed[0]["page_count"] == 1
     assert flushed[0]["batch_count"] == 1
 
@@ -352,13 +317,11 @@ async def test_AC_extraction_duplicate_currency_triggers_pass2_accounts_feedback
 
     async def fake_with_meta(**kwargs):
         seen_feedback.append(str(kwargs.get("feedback") or ""))
-        service._text_covers_all_pages = True
         return (pass1_dup if len(seen_feedback) == 1 else pass2_split), None
 
     with (
         patch.object(settings, "ai_extract_max_attempts", 3),
         patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
-        patch("src.extraction.extension.service.read_pdf_text_layer", return_value=None),
     ):
         slices, _ = await service.extract_document_slices(
             DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="carson.pdf"),
@@ -412,76 +375,6 @@ def test_AC_extraction_paged_merge_unnests_nested_accounts_across_batches():
     assert len(by_last4["3216"]["transactions"]) == 1
 
 
-async def test_AC_extraction_multi_batch_complete_digital_stops_after_pass1():
-    """Multi-batch complete digital PDFs verified in text stop after Pass 1 (<150s budget)."""
-    service = ExtractionService()
-    tampered_payload = _bank("12.50")
-    calls: list[bool] = []
-
-    async def fake_with_meta(**kwargs):
-        read_text = bool(kwargs.get("read_text_layer", True))
-        calls.append(read_text)
-        service._active_modality = "pdf_text" if read_text else "pdf_vision"
-        service._active_page_count = 6
-        service._active_batch_count = 2
-        service._text_covers_all_pages = True
-        service._active_pass_durations_ms.append(120)
-        return dict(tampered_payload), None
-
-    with (
-        patch.object(settings, "ai_extract_max_attempts", 3),
-        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
-        patch(
-            "src.extraction.extension.service.read_pdf_text_layer",
-            return_value="Opening balance 0.00 Closing balance 100.00 Amount 87.50",
-        ),
-    ):
-        slices, _ = await service.extract_document_slices(
-            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="tampered-2batch.pdf"),
-            institution="DBS",
-            user_id=__import__("uuid").uuid4(),
-            file_type="pdf",
-        )
-    assert len(slices) == 1
-    assert calls == [True]
-    assert service._active_modality == "pdf_text"
-
-
-async def test_AC_extraction_complete_digital_caps_at_two_passes_even_when_pass2_improves():
-    """Single-batch complete digital PDFs cap at two passes even when Pass 2 reduces balance gap."""
-    service = ExtractionService()
-    calls: list[bool] = []
-
-    async def fake_with_meta(**kwargs):
-        read_text = bool(kwargs.get("read_text_layer", True))
-        calls.append(read_text)
-        service._active_modality = "pdf_text" if read_text else "pdf_vision"
-        service._active_page_count = 6
-        service._active_batch_count = 1
-        service._text_covers_all_pages = True
-        service._active_pass_durations_ms.append(100)
-        gap = "20.00" if len(calls) == 1 else "12.50"
-        return _bank(gap), None
-
-    with (
-        patch.object(settings, "ai_extract_max_attempts", 3),
-        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
-        patch(
-            "src.extraction.extension.service.read_pdf_text_layer",
-            return_value="Opening balance 0.00 Closing balance 100.00 Amount 80.00 Amount 87.50",
-        ),
-    ):
-        slices, _ = await service.extract_document_slices(
-            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="improved-gap.pdf"),
-            institution="DBS",
-            user_id=__import__("uuid").uuid4(),
-            file_type="pdf",
-        )
-    assert len(slices) == 1
-    assert calls == [True, True]
-    assert service._active_modality == "pdf_text"
-
-
 async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
     """Wall-clock CancelledError preserves partial modality, pass durations, and balance_gap."""
     import asyncio
@@ -493,11 +386,10 @@ async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
     async def pass1_then_cancel(**kwargs):
         nonlocal attempt_num
         attempt_num += 1
-        service._active_modality = "pdf_text"
+        service._active_modality = "pdf_vision"
         service._active_page_count = 6
         service._active_batch_count = 1
         if attempt_num == 1:
-            service._text_covers_all_pages = False
             service._active_pass_durations_ms.append(42000)
             return _bank("12.50"), None
         raise asyncio.CancelledError
@@ -505,7 +397,6 @@ async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
     with (
         patch.object(settings, "ai_extract_max_attempts", 3),
         patch.object(service, "_extract_financial_data_with_meta", side_effect=pass1_then_cancel),
-        patch("src.extraction.extension.service.read_pdf_text_layer", return_value=None),
     ):
         with pytest.raises(asyncio.CancelledError):
             await service.extract_document_slices(
@@ -515,7 +406,7 @@ async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
                 file_type="pdf",
             )
     assert service.last_run_diagnostics is not None
-    assert service.last_run_diagnostics["modality"] == "pdf_text"
+    assert service.last_run_diagnostics["modality"] == "pdf_vision"
     assert service.last_run_diagnostics["page_count"] == 6
     assert service.last_run_diagnostics["batch_count"] == 1
     assert service.last_run_diagnostics["pass_durations_ms"] == [42000]

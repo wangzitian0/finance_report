@@ -40,8 +40,15 @@ from src.extraction.extension.prompts.statement import (
 )
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
 from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+from src.extraction.extension.extraction_trace import (
+    build_extraction_trace_records,
+    build_multi_caliber_extraction_traces,
+)
+from src.extraction.extension.result_contract import build_caliber_observation_result
+from src.extraction.extension.reviewed_statement_envelope import (
+    persist_caliber_observation_result,
+    persist_statement_extraction_result,
+)
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.statement_parsing_supervisor import parsing_heartbeat
 from src.extraction.extension.statement_classification_run import AUTO_APPROVE_CANDIDATE, execute_classify_run
@@ -762,24 +769,55 @@ async def _persist_statement_ingestion_phase(
             occurred_at = statement.created_at or datetime.now(UTC)
             if occurred_at.tzinfo is None:
                 occurred_at = occurred_at.replace(tzinfo=UTC)
-            trace_records = build_extraction_trace_records(
+            caliber_results: list[StatementExtractionResult] = []
+            raw_observations = (
+                list(getattr(service_instance, "last_caliber_observations", ()) or ())
+                if len(extraction_results) == 1
+                else []
+            )
+            if raw_observations:
+                for obs in raw_observations:
+                    caliber_results.append(
+                        build_caliber_observation_result(
+                            source=source_doc,
+                            file_type=file_type,
+                            observation=obs,
+                            statement=statement,
+                            model=extraction_result.provenance.model,
+                            provider=extraction_result.provenance.provider,
+                            method=extraction_result.provenance.method,
+                            is_brokerage=extraction_result.source_type.value == "brokerage_statement",
+                            evidence_type=extraction_result.evidence_type,
+                        )
+                    )
+            trace_records, primary_obs, caliber_obs_map = build_multi_caliber_extraction_traces(
                 extraction_result,
                 user_id=job.user_id,
                 execution_id=f"statement:{statement.id}:result:{extraction_result.result_id}",
                 occurred_at=occurred_at,
+                caliber_results=caliber_results,
             )
             await trace_emitter_factory(session).emit_many(trace_records)
+            for cal_res in caliber_results:
+                await persist_caliber_observation_result(
+                    session,
+                    statement=statement,
+                    result=cal_res,
+                    source_trace_record_id=caliber_obs_map[cal_res.result_id].record_id,
+                    run_id=job.run_id,
+                )
             await persist_statement_extraction_result(
                 session,
                 statement=statement,
                 result=extraction_result,
-                source_trace_record_id=trace_records[0].record_id,
+                source_trace_record_id=primary_obs.record_id,
+                run_id=job.run_id,
             )
             prompt_fp = parsing_template_fingerprint() if file_type in PROMPT_FILE_TYPES else f"non-prompt:{file_type}"
             resolved_model_id = extraction_result.provenance.model or settings.multimodal_model
             artifact_digest = extraction_artifact_dependency_digest(
                 source_hash=job.file_hash,
-                preprocess_version="pdf-text-vision@1" if file_type in PROMPT_FILE_TYPES else f"{file_type}@1",
+                preprocess_version="pdf-vision-multicaliber@1" if file_type in PROMPT_FILE_TYPES else f"{file_type}@1",
                 prompt_template_fingerprint=prompt_fp,
                 schema_version=SCHEMA_VERSION,
                 normalizer_version="1",
@@ -799,6 +837,11 @@ async def _persist_statement_ingestion_phase(
                 statement.status = BankStatementStatus.PARSED
                 statement.stage1_status = Stage1Status.PENDING_REVIEW
             primary_summary: dict[str, Any] = {AUTO_APPROVE_CANDIDATE: candidate}
+            caliber_verdict = (
+                getattr(service_instance, "last_caliber_verdict", None) if len(extraction_results) == 1 else None
+            )
+            if caliber_verdict is not None:
+                primary_summary["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()
             primary_diag = _service_diagnostics(service_instance, slice_index=0)
             if primary_diag is not None:
                 primary_summary["diagnostics"] = primary_diag

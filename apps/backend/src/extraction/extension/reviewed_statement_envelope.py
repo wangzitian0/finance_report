@@ -125,12 +125,13 @@ async def _load_owned_source_record(
     return rec
 
 
-async def persist_statement_extraction_result(
+async def _insert_or_load_result_record(
     db: AsyncSession,
     *,
     statement: StatementSummary,
     result: StatementExtractionResult,
     source_trace_record_id: UUID,
+    run_id: UUID | None = None,
 ) -> StatementExtractionResultRecord:
     payload = result.to_payload()
     if StatementExtractionResult.from_payload(payload) != result:
@@ -144,6 +145,9 @@ async def persist_statement_extraction_result(
         schema_version=result.schema_version,
         producer_version=result.producer_version,
         payload=payload,
+        caliber=result.caliber,
+        run_id=run_id,
+        page_numbers=list(result.page_numbers),
         source_trace_record_id=source_trace_record_id,
         created_at=datetime.now(UTC),
     )
@@ -167,6 +171,42 @@ async def persist_statement_extraction_result(
         source_record = found
     if source_record.payload != payload:
         raise ValidationFailedError("statement extraction result digest collision")
+    return source_record
+
+
+async def persist_caliber_observation_result(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    result: StatementExtractionResult,
+    source_trace_record_id: UUID,
+    run_id: UUID | None = None,
+) -> StatementExtractionResultRecord:
+    """Persist an immutable non-reconciled caliber observation without mutating statement.current_extraction_result_id."""
+    return await _insert_or_load_result_record(
+        db,
+        statement=statement,
+        result=result,
+        source_trace_record_id=source_trace_record_id,
+        run_id=run_id,
+    )
+
+
+async def persist_statement_extraction_result(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    result: StatementExtractionResult,
+    source_trace_record_id: UUID,
+    run_id: UUID | None = None,
+) -> StatementExtractionResultRecord:
+    source_record = await _insert_or_load_result_record(
+        db,
+        statement=statement,
+        result=result,
+        source_trace_record_id=source_trace_record_id,
+        run_id=run_id,
+    )
 
     previous_id = statement.current_extraction_result_id
     if previous_id != source_record.id:

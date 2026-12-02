@@ -21,6 +21,7 @@ unit-testable in isolation:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -53,6 +54,7 @@ def build_rows_prompt(base_prompt: str, *, hints_block: str = "") -> str:
         f"{base_prompt}\n\n"
         "IMPORTANT — TRANSACTION ROWS EXTRACTION:\n"
         "- Focus on extracting EVERY visible transaction (or position) row accurately with its printed amount, direction, and balance_after.\n"
+        '- When multiple page images are provided, include optional integer "page" (1-based index of the image/page) on each transaction row.\n'
         "- NEVER derive, invent, or adjust opening_balance or closing_balance to force rows to balance; return null if not explicitly printed."
         f"{hints_block}"
     )
@@ -151,6 +153,7 @@ def build_paged_prompt(
         f"{header}"
         f"{context_rule}"
         "- Extract EVERY transaction visible on these pages, in order.\n"
+        f'- For every transaction on pages {page_start}-{page_end}, include integer "page" (1-based document page number).\n'
         "- opening_balance: report it only if the statement-level opening balance is "
         "explicitly stated on these pages; otherwise use null.\n"
         "- closing_balance: report it only if the statement-level closing/ending balance "
@@ -171,28 +174,56 @@ class MultipleAccountsError(ValueError):
         self.parts_by_account = parts_by_account
 
 
-def text_page_batches(
-    pages: list[str],
-    pages_per_call: int,
+def build_page_checkpoints_prompt(
+    base_prompt: str,
     *,
-    max_chars_per_call: int = 32_000,
-) -> list[list[dict[str, Any]]]:
-    """Return PDF page texts as batches bounded by page count and character budget."""
-    batches: list[list[dict[str, Any]]] = []
-    current: list[dict[str, Any]] = []
-    current_chars = 0
-    for number, text in enumerate(pages, start=1):
-        part_text = f"[Page {number}]\n{text}"
-        part_chars = len(part_text)
-        if current and (len(current) >= pages_per_call or current_chars + part_chars > max_chars_per_call):
-            batches.append(current)
-            current = []
-            current_chars = 0
-        current.append({"type": "text", "text": part_text})
-        current_chars += part_chars
-    if current:
-        batches.append(current)
-    return batches
+    page_numbers: Sequence[int],
+    total_pages: int,
+    hints_block: str = "",
+) -> str:
+    """Build the PAGE_CHECKPOINTS caliber prompt for multi-page documents (>3 pages)."""
+    pages_label = ", ".join(str(p) for p in page_numbers)
+    return (
+        f"{base_prompt}\n\n"
+        f"IMPORTANT — PAGE CHECKPOINTS CALIBER ONLY (pages {pages_label} of a {total_pages}-page statement):\n"
+        "- Do NOT list full transactions; return empty array [] for transactions and positions.\n"
+        '- Return a top-level "page_checkpoints" array with one JSON object per visible page:\n'
+        '  {"page": <1-based page integer>, "opening_balance": "<printed or null>", '
+        '"carried_forward_balance": "<printed page end/carried-forward balance or null>", '
+        '"row_count": <integer count of transaction rows on that page>}\n'
+        "- Report only balances explicitly printed on that page; return null when omitted."
+        f"{hints_block}"
+    )
+
+
+def build_targeted_page_prompt(
+    base_prompt: str,
+    *,
+    page_numbers: Sequence[int],
+    total_pages: int,
+    discrepancy_reason: str = "",
+    has_context_page: bool = False,
+    hints_block: str = "",
+) -> str:
+    """Build the high-DPI TARGETED_PAGE re-extraction prompt for discrepant pages."""
+    pages_label = ", ".join(str(p) for p in page_numbers)
+    context_rule = (
+        "- The FIRST image is page 1 for column/currency context ONLY. Extract transactions exclusively from the "
+        f"discrepant high-resolution pages ({pages_label}).\n"
+        if has_context_page
+        else ""
+    )
+    reason_line = f"- V1 verifier detected a discrepancy: {discrepancy_reason}\n" if discrepancy_reason else ""
+    return (
+        f"{base_prompt}\n\n"
+        f"IMPORTANT — HIGH-RESOLUTION TARGETED PAGE VERIFICATION (pages {pages_label} of {total_pages}):\n"
+        f"{reason_line}"
+        f"{context_rule}"
+        "- Re-read EVERY transaction on the target page(s) carefully from the high-DPI image.\n"
+        '- Include integer "page" (the 1-based page number) on each extracted transaction row.\n'
+        "- Verify digit accuracy, sign/direction column placement, and printed balance_after on every row."
+        f"{hints_block}"
+    )
 
 
 def _expand_nested_account_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:

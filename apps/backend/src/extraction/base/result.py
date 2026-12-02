@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from src.audit import canonical_json_digest
+from src.extraction.base.run_vocabulary import ExtractionCaliber
 from src.extraction.base.source_capability import (
     SOURCE_CAPABILITIES as SOURCE_CAPABILITIES,
     SourceCapability as SourceCapability,
@@ -165,6 +166,8 @@ class StatementExtractionResult:
     review_reasons: tuple[str, ...]
     provenance: SourceProvenance
     statement_currency: str | None = None
+    caliber: ExtractionCaliber = ExtractionCaliber.RECONCILED
+    page_numbers: tuple[int, ...] = ()
     schema_version: str = SCHEMA_VERSION
     content_digest: str = field(init=False)
     result_id: UUID = field(init=False)
@@ -172,6 +175,14 @@ class StatementExtractionResult:
     def __post_init__(self) -> None:
         if self.schema_version not in _SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError(f"unsupported statement extraction schema version: {self.schema_version}")
+        if not isinstance(self.caliber, ExtractionCaliber):
+            raise TypeError("caliber must be ExtractionCaliber")
+        normalized_pages: list[int] = []
+        for page in self.page_numbers:
+            if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+                raise ValueError("page_numbers must contain 1-based positive integers")
+            normalized_pages.append(page)
+        object.__setattr__(self, "page_numbers", tuple(normalized_pages))
         object.__setattr__(self, "producer_version", required_text(self.producer_version, "producer_version"))
         if not _SHA256.fullmatch(self.source_content_digest):
             raise ValueError("source_content_digest must be lowercase sha256")
@@ -322,6 +333,10 @@ class StatementExtractionResult:
         if self.schema_version != _LEGACY_SCHEMA_VERSION:
             payload["evidence_type"] = self.evidence_type.value
             payload["statement_currency"] = self.statement_currency
+        if self.caliber is not ExtractionCaliber.RECONCILED:
+            payload["caliber"] = self.caliber.value
+        if self.page_numbers:
+            payload["page_numbers"] = list(self.page_numbers)
         return payload
 
     def to_payload(self) -> dict[str, Any]:
@@ -406,6 +421,12 @@ class StatementExtractionResult:
                 model=payload["provenance"]["model"],
             ),
             statement_currency=statement_currency,
+            caliber=(
+                ExtractionCaliber(payload["caliber"])
+                if payload.get("caliber") is not None
+                else ExtractionCaliber.RECONCILED
+            ),
+            page_numbers=tuple(int(page) for page in payload.get("page_numbers", ())),
         )
         if payload.get("content_digest") != result.content_digest or payload.get("result_id") != str(result.result_id):
             raise ValueError("statement extraction identity mismatch")

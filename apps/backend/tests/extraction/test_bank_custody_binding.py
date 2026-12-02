@@ -98,7 +98,7 @@ async def test_archived_binding_rejected_parse_and_rollback_safety(db, test_user
         rejected.account_id,
         await db.scalar(select(func.count()).select_from(Account).where(Account.user_id == test_user.id)),
         await db.scalar(text("SELECT count(*) FROM bank_custody_bindings")),
-    ) == (BankStatementStatus.REJECTED, None, 0, 0)
+    ) == (BankStatementStatus.PARSED, None, 0, 0)
 
     with pytest.raises(RuntimeError, match="synthetic downstream failure"):
         async with db.begin_nested():
@@ -116,7 +116,7 @@ async def test_archived_binding_rejected_parse_and_rollback_safety(db, test_user
         (await parse(db, test_user.id, closing_balance="9999")).status,
         await db.get(Account, accepted.account_id) is not None,
         await db.scalar(text("SELECT count(*) FROM bank_custody_bindings")),
-    ) == (BankStatementStatus.REJECTED, True, 1)
+    ) == (BankStatementStatus.PARSED, True, 1)
 
     (await db.get(Account, accepted.account_id)).is_active = False
     await db.commit()

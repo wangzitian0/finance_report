@@ -7,13 +7,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 import src.config
-from src.extraction.base.paged_extraction import text_page_batches
-from src.extraction.base.source_balance_check import text_prints_money
 from src.extraction.extension._base import (
     ExtractionError,
     logger,
 )
-from src.extraction.extension.pdf_text_layer import read_pdf_text_pages
 
 # Bound from the bare published root (config publishes no named symbols).
 settings = src.config.settings
@@ -47,7 +44,13 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
     def __len__(self) -> int:
         return self.batch_count
 
-    def _render_pages(self, page_indices: Sequence[int]) -> list[dict[str, Any]]:
+    def _render_pages(
+        self,
+        page_indices: Sequence[int],
+        *,
+        render_scale: float | None = None,
+        max_page_bytes_override: int | None = None,
+    ) -> list[dict[str, Any]]:
         """Render the specified 0-based PDF ``page_indices`` in one open/close cycle while enforcing the byte ceiling."""
         fitz = self._owner._import_fitz()
         document = self._owner._open_pdf_document(fitz, self._file_content)
@@ -63,6 +66,8 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
                     document,
                     fitz,
                     page_index,
+                    render_scale=render_scale,
+                    max_page_bytes_override=max_page_bytes_override,
                 )
                 self.total_image_bytes += page_bytes
                 if max_total_bytes > 0 and self.total_image_bytes > max_total_bytes:
@@ -75,6 +80,34 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
         finally:
             document.close()
             fitz.TOOLS.store_shrink(100)
+
+    def render_targeted_pages(
+        self,
+        page_numbers: Sequence[int],
+        *,
+        scale: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Render specific 1-based PDF pages at high DPI for targeted discrepancy verification."""
+        resolved_scale = (
+            scale
+            if scale is not None
+            else getattr(
+                self._owner,
+                "PDF_VISION_TARGETED_RENDER_SCALE",
+                _MediaMixin.PDF_VISION_TARGETED_RENDER_SCALE,
+            )
+        )
+        resolved_cap = getattr(
+            self._owner,
+            "PDF_VISION_TARGETED_MAX_PAGE_IMAGE_BYTES",
+            _MediaMixin.PDF_VISION_TARGETED_MAX_PAGE_IMAGE_BYTES,
+        )
+        indices = [p - 1 for p in page_numbers if 1 <= p <= self.total_pages]
+        return self._render_pages(
+            indices,
+            render_scale=resolved_scale,
+            max_page_bytes_override=resolved_cap,
+        )
 
     def pop_head_tail_meta_pages(self) -> tuple[list[dict[str, Any]], list[int]]:
         """Render the deduplicated first ``batch_size`` and last ``batch_size`` pages for Stage 1 metadata (#2813).
@@ -142,12 +175,12 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
 
 class _MediaMixin:
     PDF_VISION_MAX_PAGES = 5
-    PDF_TEXT_MAX_PAGES = 15
-    PDF_TEXT_MAX_CHARS = 32_000
     PDF_VISION_MAX_TOTAL_PAGES = 30
     PDF_VISION_RENDER_SCALE = 1.6
+    PDF_VISION_TARGETED_RENDER_SCALE = 2.5
     PDF_VISION_FALLBACK_RENDER_SCALE = 1.0
     PDF_VISION_MAX_PAGE_IMAGE_BYTES = 1_500_000
+    PDF_VISION_TARGETED_MAX_PAGE_IMAGE_BYTES = 4_500_000
     PDF_VISION_MAX_TOTAL_IMAGE_BYTES = 32 * 1024 * 1024
 
     def _is_zai_provider(self) -> bool:
@@ -210,18 +243,29 @@ class _MediaMixin:
         document: Any,
         fitz: Any,
         page_index: int,
+        *,
+        render_scale: float | None = None,
+        max_page_bytes_override: int | None = None,
     ) -> tuple[dict[str, Any], int]:
         """Render a single PDF page to a PNG data-URI payload and shrink MuPDF's store (#2595)."""
-        scale = getattr(self, "PDF_VISION_RENDER_SCALE", _MediaMixin.PDF_VISION_RENDER_SCALE)
+        scale = (
+            render_scale
+            if render_scale is not None
+            else getattr(self, "PDF_VISION_RENDER_SCALE", _MediaMixin.PDF_VISION_RENDER_SCALE)
+        )
         fallback_scale = getattr(
             self,
             "PDF_VISION_FALLBACK_RENDER_SCALE",
             _MediaMixin.PDF_VISION_FALLBACK_RENDER_SCALE,
         )
-        max_page_bytes = getattr(
-            self,
-            "PDF_VISION_MAX_PAGE_IMAGE_BYTES",
-            _MediaMixin.PDF_VISION_MAX_PAGE_IMAGE_BYTES,
+        max_page_bytes = (
+            max_page_bytes_override
+            if max_page_bytes_override is not None
+            else getattr(
+                self,
+                "PDF_VISION_MAX_PAGE_IMAGE_BYTES",
+                _MediaMixin.PDF_VISION_MAX_PAGE_IMAGE_BYTES,
+            )
         )
 
         try:
@@ -322,22 +366,18 @@ class _MediaMixin:
             batch_size=self.PDF_VISION_MAX_PAGES,
         )
 
-    def _build_text_page_batches(self, file_content: bytes | None) -> list[list[dict[str, Any]]] | None:
-        """Return the PDF text layer as batches of page text, or None when the PDF has no usable text.
-
-        A usable text layer prints at least one amount with a fraction.
-        """
-        pages = read_pdf_text_pages(file_content, max_pages=self.PDF_VISION_MAX_TOTAL_PAGES)
-        if not pages or not text_prints_money("\n".join(pages)):
-            self._text_covers_all_pages = False
-            return None
-        self._active_page_count = len(pages)
-        self._text_covers_all_pages = all(len(page.strip()) >= 20 for page in pages)
-        return text_page_batches(
-            pages,
-            self.PDF_TEXT_MAX_PAGES,
-            max_chars_per_call=self.PDF_TEXT_MAX_CHARS,
-        )
+    def _render_pdf_targeted_pages(
+        self,
+        file_content: bytes,
+        page_numbers: Sequence[int],
+        *,
+        scale: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Render selected 1-based pages of a PDF at high DPI for targeted discrepancy verification."""
+        batches = self._render_pdf_pages_as_image_payload_batches(file_content)
+        if not isinstance(batches, _PdfVisionBatchSequence):
+            raise ExtractionError("Targeted page rendering requires a PDF vision batch sequence")
+        return batches.render_targeted_pages(page_numbers, scale=scale)
 
     def _build_vision_media_payload_batches(
         self,

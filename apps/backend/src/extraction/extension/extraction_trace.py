@@ -12,6 +12,7 @@ from src.audit import (
     DeclarativeTracePolicy,
     Ratio,
     TraceAuthorityProfile,
+    TraceCausality,
     TraceDecisionOutcome,
     TraceDecisionPolicyRegistry,
     TraceRecord,
@@ -22,8 +23,12 @@ from src.audit import (
     combine_independent_observation_scores,
     text_digest,
 )
-from src.extraction.base.result import ExtractionMethod, StatementExtractionResult
-from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+from src.extraction.base.result import ExtractionCaliber, ExtractionMethod, StatementExtractionResult
+from src.extraction.base.validation import (
+    CHANNEL_RELIABILITY_BALANCE_EQUATION,
+    CHANNEL_RELIABILITY_SPLIT_META,
+    HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
+)
 from src.extraction.extension.disposition_trace import (
     DispositionDecisionTracePolicy,
     DispositionInvariantTracePolicy,
@@ -65,6 +70,7 @@ class ExtractionPromotionTracePolicy(DeclarativeTracePolicy):
         default_factory=lambda: VersionedTraceRef(kind="promotion", id="statement-extraction-promotion", version="1")
     )
     authority: TraceAuthorityProfile = field(default_factory=lambda: _CODE_AUTH)
+    causality: TraceCausality = TraceCausality.MANIFEST
 
     def fold(self, parents: Sequence[TraceRecord]) -> TraceDecisionOutcome:
         observations = [item for item in parents if item.reason_code.startswith("extraction_")]
@@ -107,33 +113,81 @@ def extraction_trace_policy_registry() -> TraceDecisionPolicyRegistry:
     )
 
 
-def build_extraction_trace_records(
-    result: StatementExtractionResult, *, user_id: UUID, execution_id: str, occurred_at: datetime
-) -> tuple[TraceRecord, ...]:
-    scope = TraceScope.tenant(user_id)
-    target = VersionedTraceRef("statement_extraction_result", str(result.result_id), result.content_digest)
+_CALIBER_CHANNEL_WEIGHTS: dict[ExtractionCaliber, Decimal] = {
+    ExtractionCaliber.HEADER_SUMMARY: CHANNEL_RELIABILITY_SPLIT_META,
+    ExtractionCaliber.LINE_ITEMS: CHANNEL_RELIABILITY_BALANCE_EQUATION,
+    ExtractionCaliber.PAGE_CHECKPOINTS: Decimal("0.55"),
+    ExtractionCaliber.TARGETED_PAGE: Decimal("0.70"),
+}
+
+
+def _observation_for_result(
+    res: StatementExtractionResult,
+    *,
+    scope: TraceScope,
+    execution_id: str,
+    occurred_at: datetime,
+    score: Decimal,
+    reason_code: str,
+) -> TraceRecord:
+    target = VersionedTraceRef("statement_extraction_result", str(res.result_id), res.content_digest)
     tier, proof, prov = {
         ExtractionMethod.DETERMINISTIC: ("CODE-ONLY", "exact", "deterministic"),
         ExtractionMethod.LIVE_LLM: ("LLM-LED", "invariant", "live_llm"),
         ExtractionMethod.GOLDEN_FIXTURE: ("CODE-LED", "property", "golden_fixture@extraction"),
-    }[result.provenance.method]
-    result_obs = TraceRecord.observation(
+    }[res.provenance.method]
+    return TraceRecord.observation(
         scope=scope,
         target=target,
         target_class=TraceTargetClass.FINANCIAL,
-        assertion=VersionedTraceRef("extraction", result.source_type.value, result.producer_version),
-        authority=_authority(tier=tier, proof_kind=proof, provenance=prov, producer_version=result.producer_version),
+        assertion=VersionedTraceRef("extraction", f"{res.source_type.value}:{res.caliber.value}", res.producer_version),
+        authority=_authority(tier=tier, proof_kind=proof, provenance=prov, producer_version=res.producer_version),
         result=TraceResult.PASS,
         execution_id=execution_id,
-        evidence_manifest_digest=result.source_content_digest,
+        evidence_manifest_digest=res.source_content_digest,
         occurred_at=occurred_at,
-        score=Ratio(result.confidence),
-        reason_code=(
-            "extraction_balance_validated"
-            if result.balance_validated is True and not result.missing_required_facts
-            else "extraction_review_required"
-        ),
+        score=Ratio(score),
+        reason_code=reason_code,
     )
+
+
+def build_multi_caliber_extraction_traces(
+    result: StatementExtractionResult,
+    *,
+    user_id: UUID,
+    execution_id: str,
+    occurred_at: datetime,
+    caliber_results: Sequence[StatementExtractionResult] = (),
+) -> tuple[tuple[TraceRecord, ...], TraceRecord, dict[UUID, TraceRecord]]:
+    """Build TraceRecords for multi-caliber observations folded monotonically into one promotion decision."""
+    scope = TraceScope.tenant(user_id)
+    target = VersionedTraceRef("statement_extraction_result", str(result.result_id), result.content_digest)
+    validated = result.balance_validated is True and not result.missing_required_facts
+    obs_reason = "extraction_balance_validated" if validated else "extraction_review_required"
+
+    result_obs = _observation_for_result(
+        result,
+        scope=scope,
+        execution_id=execution_id,
+        occurred_at=occurred_at,
+        score=result.confidence,
+        reason_code="reconciled_extraction_snapshot" if caliber_results else obs_reason,
+    )
+    caliber_obs_by_result_id: dict[UUID, TraceRecord] = {}
+    caliber_observations: list[TraceRecord] = []
+    for cal_res in caliber_results:
+        weight = _CALIBER_CHANNEL_WEIGHTS.get(cal_res.caliber, Decimal("0.50"))
+        cal_obs = _observation_for_result(
+            cal_res,
+            scope=scope,
+            execution_id=execution_id,
+            occurred_at=occurred_at,
+            score=weight if validated else min(weight, cal_res.confidence),
+            reason_code=obs_reason,
+        )
+        caliber_obs_by_result_id[cal_res.result_id] = cal_obs
+        caliber_observations.append(cal_obs)
+
     integrity_obs = TraceRecord.observation(
         scope=scope,
         target=target,
@@ -155,12 +209,26 @@ def build_extraction_trace_records(
         occurred_at=occurred_at,
         parents=(integrity_obs,),
     )
+    promotion_parents = (*caliber_observations, integrity_dec) if caliber_observations else (result_obs, integrity_dec)
     promotion_dec = TraceRecord.decision(
         scope=scope,
         target=target,
         policy=ExtractionPromotionTracePolicy(),
         execution_id=execution_id,
         occurred_at=occurred_at,
-        parents=(result_obs, integrity_dec),
+        parents=promotion_parents,
     )
-    return result_obs, integrity_obs, integrity_dec, promotion_dec
+    all_records = (*caliber_observations, result_obs, integrity_obs, integrity_dec, promotion_dec)
+    return all_records, result_obs, caliber_obs_by_result_id
+
+
+def build_extraction_trace_records(
+    result: StatementExtractionResult, *, user_id: UUID, execution_id: str, occurred_at: datetime
+) -> tuple[TraceRecord, ...]:
+    records, _, _ = build_multi_caliber_extraction_traces(
+        result,
+        user_id=user_id,
+        execution_id=execution_id,
+        occurred_at=occurred_at,
+    )
+    return records

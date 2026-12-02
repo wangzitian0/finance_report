@@ -77,7 +77,6 @@ _HISTOGRAM_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 
 CORE_LOOP_DEGRADED_STAGES = (
-    "pdf_text_layer",
     "advisor_report_readiness",
     "advisor_workflow_status",
     "advisor_market_data_status",
@@ -96,10 +95,9 @@ INVARIANT_VIOLATION_KINDS = (
     "per_currency_balance",
     "chain_break",
     "dedup_within_doc_collapse",
+    "caliber_discrepancy",
     "closing_balance_not_in_source",
     "opening_balance_not_in_source",
-    "llm_led_gate_quarantine_balance",
-    "llm_led_gate_quarantine_dedup",
 )
 INVARIANT_INSTITUTION_CLASSES = ("bank", "brokerage", "unknown")
 

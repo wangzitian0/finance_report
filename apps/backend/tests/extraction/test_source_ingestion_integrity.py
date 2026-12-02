@@ -444,7 +444,21 @@ async def test_AC_extraction_2983_paged_multiple_accounts_splits_without_rejecti
     }
     service = ExtractionService()
     service.api_key = "synthetic-provider-key"
-    service._extract_json_with_model = AsyncMock(side_effect=[meta, part1, part2])
+
+    async def _dispatch_caliber(*args, **kwargs):
+        messages = kwargs.get("messages") or (args[0] if args else [])
+        prompt_text = " ".join(
+            part.get("text", "") for msg in messages for part in (msg.get("content") or []) if isinstance(part, dict)
+        )
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            return {"page_checkpoints": []}
+        if "PARTIAL DOCUMENT (1/" in prompt_text:
+            return part1
+        if "PARTIAL DOCUMENT (2/" in prompt_text:
+            return part2
+        return meta
+
+    service._extract_json_with_model = AsyncMock(side_effect=_dispatch_caliber)
     source = DocumentSource.resolve(path=Path("synthetic/paged_multi.pdf"), content=pdf_bytes)
     results = await service.parse_documents(source, user_id=test_user.id, db=db)
     assert len(results) == 2

@@ -1,0 +1,451 @@
+"""Pure deterministic V1 verifier reconciling multi-caliber extraction observations (#3302)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE
+from src.extraction.base.run_vocabulary import ExtractionCaliber
+from src.extraction.base.validation import (
+    _safe_parse_decimal,
+    balance_gap_suspect_rows,
+    balance_is_evaluable,
+    bank_currency_balances,
+    detect_balance_chain_break,
+    evaluate_statement_balance,
+    normalize_amount_direction,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PageCheckpointFact:
+    """Printed carry-forward checkpoint observed on a single statement page."""
+
+    page_number: int
+    opening_balance: Decimal | None = None
+    carried_forward_balance: Decimal | None = None
+    row_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.page_number, bool) or not isinstance(self.page_number, int) or self.page_number < 1:
+            raise ValueError("page_number must be a 1-based positive integer")
+
+
+@dataclass(frozen=True, slots=True)
+class CaliberObservation:
+    """One independent caliber output with page provenance."""
+
+    caliber: ExtractionCaliber
+    payload: dict[str, Any]
+    page_numbers: tuple[int, ...] = ()
+    row_page_numbers: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DiscrepancyTarget:
+    """Pinpointed page set requiring high-DPI re-extraction or human review."""
+
+    page_numbers: tuple[int, ...]
+    reason: str
+    expected_delta: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CaliberReconciliationVerdict:
+    """Deterministic V1 reconciliation outcome across all captured calibers."""
+
+    agreed: bool
+    calibers_checked: tuple[ExtractionCaliber, ...]
+    header_closing_match: bool | None
+    header_vs_rows_meta_match: bool | None
+    checkpoint_breaks: tuple[DiscrepancyTarget, ...]
+    chain_break_index: int | None
+    discrepancy_pages: tuple[int, ...]
+    review_reasons: tuple[str, ...]
+
+    def to_metadata_dict(self) -> dict[str, Any]:
+        """Serialize verdict into JSON-safe storage metadata."""
+        return {
+            "agreed": self.agreed,
+            "calibers_checked": [c.value for c in self.calibers_checked],
+            "header_closing_match": self.header_closing_match,
+            "header_vs_rows_meta_match": self.header_vs_rows_meta_match,
+            "chain_break_index": self.chain_break_index,
+            "discrepancy_pages": list(self.discrepancy_pages),
+            "review_reasons": list(self.review_reasons),
+            "checkpoint_breaks": [
+                {
+                    "page_numbers": list(item.page_numbers),
+                    "reason": item.reason,
+                    "expected_delta": str(item.expected_delta) if item.expected_delta is not None else None,
+                }
+                for item in self.checkpoint_breaks
+            ],
+        }
+
+
+def _dict_rows(payload: dict[str, Any], key: str = "transactions") -> list[dict[str, Any]]:
+    raw = payload.get(key)
+    return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+
+
+def _parse_optional_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 1 else None
+
+
+def _parse_optional_count(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _resolve_row_pages(
+    rows: Sequence[dict[str, Any]],
+    explicit_row_pages: Sequence[int],
+    *,
+    fallback_pages: Sequence[int],
+    total_pages: int,
+) -> list[int]:
+    resolved: list[int] = []
+    default_page = fallback_pages[0] if fallback_pages else 1
+    for idx, row in enumerate(rows):
+        page_num = explicit_row_pages[idx] if idx < len(explicit_row_pages) else _parse_optional_int(row.get("page"))
+        if page_num is None or page_num > max(1, total_pages):
+            page_num = default_page
+        resolved.append(page_num)
+    return resolved
+
+
+def parse_page_checkpoints(payload: dict[str, Any]) -> list[PageCheckpointFact]:
+    """Parse printed per-page checkpoint objects from a PAGE_CHECKPOINTS payload."""
+    raw = payload.get("page_checkpoints")
+    if not isinstance(raw, list):
+        return []
+    facts: list[PageCheckpointFact] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        page_num = _parse_optional_int(item.get("page") or item.get("page_number"))
+        if page_num is None:
+            continue
+        carried = item.get("carried_forward_balance")
+        if carried is None:
+            carried = item.get("closing_balance")
+        facts.append(
+            PageCheckpointFact(
+                page_number=page_num,
+                opening_balance=_safe_parse_decimal(item.get("opening_balance")),
+                carried_forward_balance=_safe_parse_decimal(carried),
+                row_count=_parse_optional_count(item.get("row_count")),
+            )
+        )
+    facts.sort(key=lambda f: f.page_number)
+    return facts
+
+
+def _signed_delta(row: dict[str, Any]) -> Decimal | None:
+    amt = _safe_parse_decimal(row.get("amount"))
+    if amt is None or not amt.is_finite():
+        return None
+    norm_amt, direction = normalize_amount_direction(amt, row.get("direction"))
+    return norm_amt if direction == "IN" else -norm_amt
+
+
+def _check_header_vs_rows_meta(header: dict[str, Any], rows_payload: dict[str, Any]) -> tuple[bool, list[str]]:
+    reasons: list[str] = []
+    for field_name, label in (("opening_balance", "opening balance"), ("closing_balance", "closing balance")):
+        h_val = _safe_parse_decimal(header.get(field_name))
+        r_val = _safe_parse_decimal(rows_payload.get(field_name))
+        if h_val is not None and r_val is not None and abs(h_val - r_val) > STATEMENT_BALANCE_TOLERANCE:
+            reasons.append(f"Header caliber {label} ({h_val}) disagrees with line-item caliber ({r_val})")
+    h_ccy = str(header.get("currency") or "").strip().upper()
+    r_ccy = str(rows_payload.get("currency") or "").strip().upper()
+    if h_ccy and r_ccy and h_ccy != r_ccy:
+        reasons.append(f"Header caliber currency ({h_ccy}) disagrees with line-item caliber ({r_ccy})")
+    return not reasons, reasons
+
+
+def _check_checkpoints(
+    *,
+    checkpoints: Sequence[PageCheckpointFact],
+    rows: Sequence[dict[str, Any]],
+    row_pages: Sequence[int],
+    opening_balance: Decimal | None,
+) -> tuple[list[DiscrepancyTarget], list[int]]:
+    breaks: list[DiscrepancyTarget] = []
+    target_pages: list[int] = []
+    if not checkpoints:
+        return breaks, target_pages
+
+    by_page: dict[int, list[dict[str, Any]]] = {}
+    for row, p in zip(rows, row_pages):
+        by_page.setdefault(p, []).append(row)
+
+    running = opening_balance
+    prev_carried: Decimal | None = None
+    prev_page: int | None = None
+    max_cp_page = max(cp.page_number for cp in checkpoints)
+    cp_map = {cp.page_number: cp for cp in checkpoints}
+    has_page_attribution = (
+        not rows or all(_parse_optional_int(r.get("page")) is not None for r in rows) or max(row_pages, default=1) > 1
+    )
+
+    for page_num in range(1, max_cp_page + 1):
+        cp = cp_map.get(page_num)
+        page_rows = by_page.get(page_num, [])
+        if cp is not None and prev_carried is not None and cp.opening_balance is not None:
+            continuity_delta = cp.opening_balance - prev_carried
+            if abs(continuity_delta) > STATEMENT_BALANCE_TOLERANCE:
+                pages = tuple(sorted({prev_page or page_num, page_num}))
+                breaks.append(
+                    DiscrepancyTarget(
+                        page_numbers=pages,
+                        reason=f"Page {page_num} opening balance ({cp.opening_balance}) differs from page {prev_page} carried forward ({prev_carried})",
+                        expected_delta=continuity_delta,
+                    )
+                )
+                target_pages.extend(pages)
+
+        if running is not None:
+            for row in page_rows:
+                delta = _signed_delta(row)
+                if delta is None:
+                    running = None
+                    break
+                running += delta
+
+        if cp is not None:
+            if running is not None and cp.carried_forward_balance is not None:
+                diff = cp.carried_forward_balance - running
+                if abs(diff) > STATEMENT_BALANCE_TOLERANCE:
+                    breaks.append(
+                        DiscrepancyTarget(
+                            page_numbers=(page_num,),
+                            reason=f"Page {page_num} cumulative net ({running}) disagrees with carried-forward balance ({cp.carried_forward_balance})",
+                            expected_delta=diff,
+                        )
+                    )
+                    target_pages.append(page_num)
+                    # Re-anchor cumulative math to printed page checkpoint so downstream pages stay isolated.
+                    running = cp.carried_forward_balance
+            elif cp.carried_forward_balance is not None:
+                running = cp.carried_forward_balance
+
+            if cp.row_count is not None and has_page_attribution and len(page_rows) != cp.row_count:
+                breaks.append(
+                    DiscrepancyTarget(
+                        page_numbers=(page_num,),
+                        reason=f"Page {page_num} extracted {len(page_rows)} rows vs checkpoint {cp.row_count}",
+                    )
+                )
+                target_pages.append(page_num)
+
+            prev_carried = cp.carried_forward_balance
+            prev_page = page_num
+
+    return breaks, target_pages
+
+
+def reconcile_caliber_observations(
+    observations: Sequence[CaliberObservation],
+    *,
+    total_pages: int = 1,
+    is_brokerage: bool = False,
+    max_targeted_pages: int = 5,
+) -> CaliberReconciliationVerdict:
+    """Deterministically reconcile independent extraction calibers and pinpoint discrepant pages."""
+    if not observations:
+        return CaliberReconciliationVerdict(
+            agreed=False,
+            calibers_checked=(),
+            header_closing_match=None,
+            header_vs_rows_meta_match=None,
+            checkpoint_breaks=(),
+            chain_break_index=None,
+            discrepancy_pages=(),
+            review_reasons=("No extraction caliber observations captured",),
+        )
+
+    by_caliber: dict[ExtractionCaliber, CaliberObservation] = {}
+    for obs in observations:
+        by_caliber[obs.caliber] = obs
+
+    calibers_checked = tuple(by_caliber.keys())
+    header_obs = by_caliber.get(ExtractionCaliber.HEADER_SUMMARY)
+    rows_obs = by_caliber.get(ExtractionCaliber.LINE_ITEMS)
+    checkpoint_obs = by_caliber.get(ExtractionCaliber.PAGE_CHECKPOINTS)
+
+    header_payload = header_obs.payload if header_obs is not None else {}
+    rows_payload = rows_obs.payload if rows_obs is not None else header_payload
+    transactions = _dict_rows(rows_payload, "transactions")
+    positions = _dict_rows(rows_payload, "positions") or _dict_rows(header_payload, "positions")
+    row_pages = _resolve_row_pages(
+        transactions,
+        rows_obs.row_page_numbers if rows_obs is not None else (),
+        fallback_pages=rows_obs.page_numbers if rows_obs is not None else (),
+        total_pages=total_pages,
+    )
+
+    review_reasons: list[str] = []
+    localized_pages: list[int] = []
+    heuristic_pages: list[int] = []
+
+    meta_agreed: bool | None = None
+    if header_obs is not None and rows_obs is not None:
+        meta_agreed, meta_reasons = _check_header_vs_rows_meta(header_payload, rows_payload)
+        review_reasons.extend(meta_reasons)
+
+    per_currency = bank_currency_balances(header_payload) or bank_currency_balances(rows_payload)
+    opening_val = _safe_parse_decimal(header_payload.get("opening_balance"))
+    if opening_val is None:
+        opening_val = _safe_parse_decimal(rows_payload.get("opening_balance"))
+    closing_val = _safe_parse_decimal(header_payload.get("closing_balance"))
+    if closing_val is None:
+        closing_val = _safe_parse_decimal(rows_payload.get("closing_balance"))
+    currency = str(header_payload.get("currency") or rows_payload.get("currency") or "").strip().upper() or None
+
+    evaluable = balance_is_evaluable(opening_val, closing_val, per_currency)
+    header_closing_match: bool | None = None
+    chain_break_index: int | None = None
+
+    if is_brokerage and positions and not evaluable:
+        header_closing_match = True
+    elif evaluable:
+        bal_res = evaluate_statement_balance(
+            opening=opening_val,
+            closing=closing_val,
+            currency=currency,
+            currency_balances=per_currency,
+            transactions=transactions,
+            tolerance=STATEMENT_BALANCE_TOLERANCE,
+        )
+        header_closing_match = bool(bal_res.get("balance_valid"))
+        if not header_closing_match:
+            review_reasons.append(str(bal_res.get("notes") or "Header balances do not reconcile with line items"))
+            gap = _safe_parse_decimal(bal_res.get("raw_difference") or bal_res.get("difference"))
+            if gap is not None and gap > Decimal("0"):
+                amounts = [_safe_parse_decimal(t.get("amount")) or Decimal("0") for t in transactions]
+                for suspect_idx in balance_gap_suspect_rows(amounts, gap):
+                    if suspect_idx < len(row_pages):
+                        heuristic_pages.append(row_pages[suspect_idx])
+    elif not (is_brokerage and positions):
+        review_reasons.append("Printed opening and closing balances are missing across extraction calibers")
+
+    chain_break = detect_balance_chain_break(
+        transactions,
+        opening_balance=opening_val,
+        tolerance=STATEMENT_BALANCE_TOLERANCE,
+    )
+    if chain_break is not None:
+        chain_break_index = chain_break.index
+        break_page = row_pages[chain_break.index] if chain_break.index < len(row_pages) else 1
+        localized_pages.append(break_page)
+        review_reasons.append(
+            f"Running-balance discontinuity at row {chain_break.index + 1} (page {break_page}): "
+            f"expected {chain_break.expected_balance}, observed {chain_break.observed_balance}"
+        )
+
+    checkpoint_breaks: list[DiscrepancyTarget] = []
+    if checkpoint_obs is not None:
+        checkpoints = parse_page_checkpoints(checkpoint_obs.payload)
+        cp_breaks, cp_pages = _check_checkpoints(
+            checkpoints=checkpoints,
+            rows=transactions,
+            row_pages=row_pages,
+            opening_balance=opening_val,
+        )
+        checkpoint_breaks.extend(cp_breaks)
+        localized_pages.extend(cp_pages)
+        review_reasons.extend(item.reason for item in cp_breaks)
+
+    agreed = bool(
+        (header_closing_match is True)
+        and (meta_agreed is not False)
+        and chain_break_index is None
+        and not checkpoint_breaks
+        and not (is_brokerage and positions and len(transactions) == 0 and header_closing_match is False)
+    )
+
+    candidate_pages = localized_pages or heuristic_pages
+    if not agreed and not candidate_pages and total_pages >= 1 and not (is_brokerage and positions):
+        candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
+
+    deduped_pages = tuple(sorted({p for p in candidate_pages if 1 <= p <= max(1, total_pages)})[:max_targeted_pages])
+    deduped_reasons = tuple(dict.fromkeys(reason for reason in review_reasons if reason))
+    return CaliberReconciliationVerdict(
+        agreed=agreed,
+        calibers_checked=calibers_checked,
+        header_closing_match=header_closing_match,
+        header_vs_rows_meta_match=meta_agreed,
+        checkpoint_breaks=tuple(checkpoint_breaks),
+        chain_break_index=chain_break_index,
+        discrepancy_pages=deduped_pages,
+        review_reasons=deduped_reasons,
+    )
+
+
+def splice_targeted_page_rows(
+    base_rows_payload: dict[str, Any],
+    base_row_pages: Sequence[int],
+    *,
+    targeted_payload: dict[str, Any],
+    targeted_pages: Sequence[int],
+) -> tuple[dict[str, Any], tuple[int, ...]]:
+    """Replace rows on ``targeted_pages`` with high-DPI targeted re-extraction rows in page order."""
+    target_set = set(targeted_pages)
+    if not target_set:
+        return dict(base_rows_payload), tuple(base_row_pages)
+
+    base_txns = _dict_rows(base_rows_payload, "transactions")
+    default_target_page = min(target_set)
+    resolved_base_pages = [
+        base_row_pages[idx]
+        if idx < len(base_row_pages)
+        else (_parse_optional_int(row.get("page")) or default_target_page)
+        for idx, row in enumerate(base_txns)
+    ]
+
+    targeted_txns = _dict_rows(targeted_payload, "transactions")
+    replacement_rows: list[tuple[int, dict[str, Any]]] = []
+    for row in targeted_txns:
+        p = _parse_optional_int(row.get("page")) or default_target_page
+        if p in target_set:
+            replacement_rows.append((p, row))
+        elif len(target_set) == 1:
+            replacement_rows.append((default_target_page, {**row, "page": default_target_page}))
+
+    merged_pairs: list[tuple[int, dict[str, Any]]] = []
+    inserted = False
+    first_target_page = min(target_set)
+    for page_num, row in zip(resolved_base_pages, base_txns):
+        if page_num in target_set:
+            if not inserted:
+                merged_pairs.extend(replacement_rows)
+                inserted = True
+            continue
+        if not inserted and page_num > first_target_page:
+            merged_pairs.extend(replacement_rows)
+            inserted = True
+        merged_pairs.append((page_num, row))
+    if not inserted:
+        merged_pairs.extend(replacement_rows)
+
+    updated_payload = dict(base_rows_payload)
+    updated_payload["transactions"] = [row for _, row in merged_pairs]
+    for key in ("opening_balance", "closing_balance", "currency", "institution", "period_start", "period_end"):
+        if not updated_payload.get(key) and targeted_payload.get(key):
+            updated_payload[key] = targeted_payload[key]
+    return updated_payload, tuple(page_num for page_num, _ in merged_pairs)

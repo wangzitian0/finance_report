@@ -1427,7 +1427,21 @@ async def verify_multicurrency_pdf_batches(db, test_user) -> None:
     }
     service = ExtractionService()
     service.api_key = "synthetic-provider-key"
-    service._extract_json_with_model = AsyncMock(side_effect=[meta, first, second])
+
+    async def _dispatch_caliber(*args, **kwargs):
+        messages = kwargs.get("messages") or (args[0] if args else [])
+        prompt_text = " ".join(
+            part.get("text", "") for msg in messages for part in (msg.get("content") or []) if isinstance(part, dict)
+        )
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            return {"page_checkpoints": []}
+        if "PARTIAL DOCUMENT (1/" in prompt_text:
+            return first
+        if "PARTIAL DOCUMENT (2/" in prompt_text:
+            return second
+        return meta
+
+    service._extract_json_with_model = AsyncMock(side_effect=_dispatch_caliber)
     source = DocumentSource.resolve(path=Path("synthetic/multicurrency.pdf"), content=output.getvalue())
     result = await service.parse_document(source, user_id=test_user.id, account_id=account.id, db=db)
     summary = await db.scalar(
@@ -1440,7 +1454,7 @@ async def verify_multicurrency_pdf_batches(db, test_user) -> None:
         {b.currency for b in result.balances},
         len(await resolve_statement_transactions(db, summary)),
         service._extract_json_with_model.await_count,
-    ) == (True, {"SGD", "USD", "EUR"}, 2, 3)
+    ) == (True, {"SGD", "USD", "EUR"}, 2, 5)
 
 
 async def verify_membership_excludes_ambiguous_and_superseded(db, test_user) -> None:

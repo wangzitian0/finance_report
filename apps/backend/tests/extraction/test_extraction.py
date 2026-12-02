@@ -531,10 +531,11 @@ async def test_parse_document_activates_split_single_batch_on_vision_images():
             file_type="png",
         )
     assert len(calls) == 2
-    # One of the two calls is the header call. Before #2964 the fake matched no prompt, so both calls gave rows.
+    # Both independent calibers run concurrently even for single-image receipts and agree.
     assert sum("HEADER & BALANCES CHECK ONLY" in prompt for prompt in calls) == 1
     assert result.requires_review is False
-    assert result.confidence <= Decimal("0.80")
+    assert result.balance_validated is True
+    assert result.confidence >= Decimal("0.85")
 
 
 async def test_brokerage_position_snapshot_without_institution_persists_as_parsed(db):

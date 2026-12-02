@@ -155,4 +155,5 @@ async def test_AC_llm_14_2_3_replay_failure_paths(db, test_user, monkeypatch: py
     persisted = (
         (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))).scalars().all()
     )
-    assert (summary.status, result.balance_validated, persisted) == (BankStatementStatus.REJECTED, False, [])
+    assert (summary.status, result.balance_validated) == (BankStatementStatus.PARSED, False)
+    assert len(persisted) > 0
