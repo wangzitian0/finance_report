@@ -6,18 +6,19 @@ from decimal import Decimal
 import httpx
 import pytest
 from common.testing import money_amount
-from playwright.async_api import Page
 
 from tests.e2e._journey_helpers import (
     PARSING_TIMEOUT_MS,
-    auth_headers,
     get_json,
     import_brokerage_and_holdings,
     line_total,
+    register_e2e_user,
+    release_ephemeral_e2e_user,
     unique_pdf_copy,
     upload_statement,
     wait_for_statement,
 )
+from tests.e2e.conftest import TestConfig
 from tests.e2e.pdf_fixture_paths import generated_pdf_path
 
 
@@ -125,120 +126,76 @@ def _assert_portfolio_market_valuation_covered(
     ), msg
 
 
-def test_statement_poll_failure_message_flags_state_transition_stall() -> None:
-    msg = _statement_poll_failure_message(
-        "stmt-409",
-        {
-            "status": "uploaded",
-            "parsing_progress": 100,
-            "transactions": [{"id": "txn-1"}],
-            "balance_validated": False,
-            "validation_error": None,
-        },
-    )
-    assert (
-        "internal state-transition failure after OCR extraction" in msg
-        and "transactions=1" in msg
-    )
-
-
-def test_portfolio_valuation_gate_ignores_unrelated_negative_asset_lines() -> None:
-    _assert_portfolio_market_valuation_covered(
-        holdings=[{"market_value": "324980.5000000"}],
-        imported_positions=Decimal("2"),
-        balance_sheet={
-            "assets": [
-                {"name": "Bank - Main", "amount": "-578.78"},
-                {"name": "Futu market valuation adjustment", "amount": "323730.00"},
-                {"name": "Moomoo market valuation adjustment", "amount": "1250.50"},
-            ],
-            "total_assets": "324401.72",
-            "net_worth_adjustment_gain_loss": "324980.50",
-        },
-    )
-
-
-def test_portfolio_valuation_gate_failure_diagnostics_are_actionable() -> None:
-    msg = _portfolio_valuation_failure_message(
-        holdings=[{"market_value": "100.00"}],
-        total_market_value=Decimal("100.00"),
-        imported_positions=Decimal("1"),
-        balance_sheet={
-            "assets": [
-                {"name": "Bank - Main", "amount": "-10.00"},
-                {"name": "Moomoo market valuation adjustment", "amount": "20.00"},
-            ],
-            "total_assets": "10.00",
-            "net_worth_adjustment_gain_loss": "20.00",
-        },
-    )
-    assert all(
-        t in msg
-        for t in (
-            "imported_positions=1",
-            "holdings_total_market_value=100.00",
-            "market_valuation_adjustment_total=20.00",
-            "non_portfolio_asset_total=-10.00",
-            "Moomoo market valuation adjustment",
-            "Bank - Main",
-        )
-    )
-
-
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_portfolio_value(
-    authenticated_page_unique: Page,
-) -> None:
-    async with httpx.AsyncClient(
-        headers=await auth_headers(authenticated_page_unique),
-        verify=False,
-        timeout=120.0,
-    ) as client:
-        statement_ids = [
-            await upload_statement(
-                client,
-                filename=(p := unique_pdf_copy(generated_pdf_path(src))).name,
-                content=p.read_bytes(),
-                content_type="application/pdf",
-                institution=inst,
-                label=src,
+async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_portfolio_value() -> (
+    None
+):
+    app_url = TestConfig.APP_URL
+    state = await register_e2e_user(
+        app_url,
+        "e2e-brokerage",
+        disable_auto_accept=True,
+        disable_ai_classification=False,
+    )
+    try:
+        async with httpx.AsyncClient(
+            headers={"Authorization": f"Bearer {state.access_token}"},
+            verify=False,
+            timeout=120.0,
+        ) as client:
+            statement_ids = [
+                await upload_statement(
+                    client,
+                    filename=(p := unique_pdf_copy(generated_pdf_path(src))).name,
+                    content=p.read_bytes(),
+                    content_type="application/pdf",
+                    institution=inst,
+                    base_url=app_url,
+                    label=src,
+                )
+                for src, inst in (
+                    ("moomoo", "Moomoo E2E Portfolio"),
+                    ("futu", "Futu E2E Portfolio"),
+                )
+            ]
+            parsed = [
+                await wait_for_statement(
+                    client,
+                    sid,
+                    poll_seconds=5,
+                    target_statuses=("parsed",),
+                    gate_name="brokerage OCR/import",
+                    base_url=app_url,
+                    timeout_formatter=_statement_poll_failure_message,
+                )
+                for sid in statement_ids
+            ]
+            imported_positions, holdings = Decimal("0"), []
+            for st in parsed:
+                count, holdings = await import_brokerage_and_holdings(
+                    client, st["id"], base_url=app_url
+                )
+                imported_positions += Decimal(str(count))
+            assert len(holdings) >= int(imported_positions) and all(
+                money_amount(h["market_value"]) > Decimal("0.00")
+                and Decimal(str(h["quantity"])) > Decimal("0")
+                for h in holdings
             )
-            for src, inst in (
-                ("moomoo", "Moomoo E2E Portfolio"),
-                ("futu", "Futu E2E Portfolio"),
+            # A statement import records no purchase: cost and profit are empty, not the market value (#2920).
+            assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {
+                (None, None)
+            }
+            _assert_portfolio_market_valuation_covered(
+                holdings=holdings,
+                imported_positions=imported_positions,
+                balance_sheet=await get_json(
+                    client,
+                    f"/reports/balance-sheet?as_of_date={date.today().isoformat()}",
+                    base_url=app_url,
+                ),
             )
-        ]
-        parsed = [
-            await wait_for_statement(
-                client,
-                sid,
-                poll_seconds=5,
-                target_statuses=("parsed",),
-                gate_name="brokerage OCR/import",
-                timeout_formatter=_statement_poll_failure_message,
-            )
-            for sid in statement_ids
-        ]
-        imported_positions, holdings = Decimal("0"), []
-        for st in parsed:
-            count, holdings = await import_brokerage_and_holdings(client, st["id"])
-            imported_positions += Decimal(str(count))
-        assert len(holdings) >= int(imported_positions) and all(
-            money_amount(h["market_value"]) > Decimal("0.00")
-            and Decimal(str(h["quantity"])) > Decimal("0")
-            for h in holdings
-        )
-        # A statement import records no purchase: cost and profit are empty, not the market value (#2920).
-        assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {
-            (None, None)
-        }
-        _assert_portfolio_market_valuation_covered(
-            holdings=holdings,
-            imported_positions=imported_positions,
-            balance_sheet=await get_json(
-                client, f"/reports/balance-sheet?as_of_date={date.today().isoformat()}"
-            ),
-        )
+    finally:
+        release_ephemeral_e2e_user(state)

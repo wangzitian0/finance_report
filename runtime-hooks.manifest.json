@@ -145,8 +145,8 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 120,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
+      "timeout_seconds": 90,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
         "LLM_BASE_URL",
@@ -155,9 +155,9 @@
       ],
       "cells": {
         "remove": {
-          "scheduled_audit": {
-            "reason": "staging-only check",
-            "issue": "wangzitian0/infra2#1823"
+          "staging.post": {
+            "reason": "moved to scheduled_audit (#3304)",
+            "issue": "wangzitian0/finance_report#3304"
           }
         }
       }
@@ -183,8 +183,8 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 240,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
+      "timeout_seconds": 180,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
         "LLM_BASE_URL",
@@ -193,9 +193,9 @@
       ],
       "cells": {
         "remove": {
-          "scheduled_audit": {
-            "reason": "staging-only check",
-            "issue": "wangzitian0/infra2#1823"
+          "staging.post": {
+            "reason": "moved to scheduled_audit (#3304)",
+            "issue": "wangzitian0/finance_report#3304"
           }
         }
       }
@@ -257,7 +257,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 540,
+      "timeout_seconds": 420,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -268,6 +268,41 @@
           "staging.post": {
             "reason": "audit-only check",
             "issue": "wangzitian0/infra2#1823"
+          }
+        }
+      }
+    },
+    {
+      "id": "market_data_e2e",
+      "argv": [
+        "env",
+        "RUN_MARKET_DATA_PROVIDER_E2E=true",
+        "MARKET_DATA_E2E_DATE=2024-06-03",
+        "STRICT_E2E_GATES=1",
+        "python",
+        "-m",
+        "pytest",
+        "tests/e2e/test_market_data_price_paths.py",
+        "-v",
+        "--tb=short",
+        "-o",
+        "addopts="
+      ],
+      "needs": [
+        "code",
+        "running_service",
+        "staging_data",
+        "real_provider"
+      ],
+      "writes": true,
+      "accepts_scale": false,
+      "timeout_seconds": 120,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "cells": {
+        "remove": {
+          "staging.post": {
+            "reason": "moved to scheduled_audit (#3304)",
+            "issue": "wangzitian0/finance_report#3304"
           }
         }
       }
@@ -315,14 +350,13 @@
       "needs": [
         "code",
         "running_service",
-        "real_llm",
         "staging_data",
         "real_provider"
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 960,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
+      "timeout_seconds": 600,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
         "LLM_BASE_URL",

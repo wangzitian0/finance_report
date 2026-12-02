@@ -27,7 +27,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from common.runtime.sdk_pin import read_sdk_pin  # noqa: E402
-from common.testing.sse_chat import parse_chat_sse_stream  # noqa: E402
 from tests.benchmarks.benchmark_summary import (  # noqa: E402
     extract_summary_data,
     sanitize_for_json,
@@ -816,13 +815,6 @@ class ScenarioBenchmarkRunner:
             f"/api/pricing/valuation-components{_qs(('as_of_date', as_of_date))}",
             "Valuation components request failed",
         )
-
-    def query_ai_advisor(self, client: httpx.Client, question: str) -> str:
-        resp = _check_resp(
-            client.post("/api/chat", json={"message": question}, timeout=self.timeout),
-            "AI Advisor request failed",
-        )
-        return parse_chat_sse_stream(resp.text, resp.headers).text
 
     def verify_browser_ui_hygiene(
         self,

@@ -136,6 +136,13 @@ CORE_JOURNEY_ONLY_FILES: frozenset[str] = frozenset(
         "tests/e2e/test_confidence_metrics_journey.py",
     }
 )
+SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
+    {
+        "tests/e2e/test_version_check.py",
+        "tests/e2e/test_production_readonly_smoke.py",
+        "tests/e2e/test_frontend_observability_epic024.py",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -154,7 +161,9 @@ class E2ERow:
         return (
             self.audited
             and NEEDS_LLM_PROVIDER not in self.needs
+            and NEEDS_MARKET_DATA not in self.needs
             and self.file not in CORE_JOURNEY_ONLY_FILES
+            and self.file not in SMOKE_DUPLICATE_E2E_FILES
         )
 
 
@@ -210,11 +219,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
     _e2e("test_personal_financial_report_package.py", (NEEDS_LLM_PROVIDER,)),
     _e2e("test_statement_full_journey.py", (NEEDS_LLM_PROVIDER,)),
-    _e2e(
-        "test_statement_upload_e2e.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real AI/OCR provider (llm marker); supplemental staging corpus.",
-    ),
     _e2e(
         "test_gxs_browser_journey.py",
         (NEEDS_LLM_PROVIDER,),
@@ -350,13 +354,9 @@ PREVIEW_MINIMUM_E2E_MARKER = STAGING_CORE_E2E_MARKER
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
-_CORE_E2E_ENV = {
-    "RUN_MARKET_DATA_PROVIDER_E2E": "true",
-    "MARKET_DATA_E2E_DATE": "2024-06-03",
-}
 STAGE_ENV: dict[str, dict[str, str]] = {
-    PREVIEW_MINIMUM_E2E_STAGE: _CORE_E2E_ENV,
-    STAGING_CORE_E2E_STAGE: _CORE_E2E_ENV,
+    PREVIEW_MINIMUM_E2E_STAGE: {},
+    STAGING_CORE_E2E_STAGE: {},
     STAGING_AI_OCR_STAGE: {},
 }
 
@@ -393,7 +393,7 @@ def preview_minimum_e2e_selection() -> tuple[str, ...]:
     return staging_core_e2e_selection()
 
 
-SUPPLEMENTAL_LLM_FILES = ["tests/e2e/test_statement_upload_e2e.py"]
+SUPPLEMENTAL_LLM_FILES: list[str] = []
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
 CORE_JOURNEY_MAP_PATH = REPO_ROOT / "common/testing/data/core-journey-checkpoints.json"
 CORE_JOURNEY_LAST = (

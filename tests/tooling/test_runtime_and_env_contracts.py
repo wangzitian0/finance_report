@@ -233,7 +233,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         assert len(errors) == 1 and "schema_version" in errors[0], errors
 
     payload = _hooks_payload()
-    removed = {"staging_core_e2e", "ai_provider_connectivity", "staging_ai_ocr"}
+    removed = {"staging_core_e2e"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     assert gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'staging.post'"
@@ -265,15 +265,14 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         return [c for c in hooks.checks if cell in resolve_check_cells(c)]
 
     assert [c.id for c in checks_for("preview.post")] == ["preview_minimum_e2e"]
-    assert [c.id for c in checks_for("staging.post")] == [
-        "staging_core_e2e",
-        "ai_provider_connectivity",
-        "staging_ai_ocr",
-    ]
+    assert [c.id for c in checks_for("staging.post")] == ["staging_core_e2e"]
     assert [c.id for c in checks_for("prod.post")] == ["prod_readonly_smoke"]
     assert [c.id for c in checks_for("scheduled_audit")] == [
+        "ai_provider_connectivity",
+        "staging_ai_ocr",
         "audit_replay",
         "core_journey",
+        "market_data_e2e",
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     ]
@@ -283,6 +282,8 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "preview_minimum_e2e",
         "staging_core_e2e",
         "core_journey",
+        "market_data_e2e",
+        "financial_scenario_benchmark",
         "prod_readonly_smoke",
     ):
         assert "real_llm" not in by_id[non_llm].needs, non_llm
@@ -743,7 +744,14 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         for c in hooks["checks"]
         if "bootstrap" in c and "tests/e2e/requirements.txt" in c["bootstrap"]
     ]
-    assert len(bootstraps) == 9
+    api_only_hooks = {
+        "ai_provider_connectivity",
+        "staging_ai_ocr",
+        "market_data_e2e",
+        "pdf_corpus_oracle",
+        "financial_scenario_benchmark",
+    }
+    assert len(bootstraps) == 10
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"
@@ -751,7 +759,7 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         assert '--python "$(command -v python)"' in cmd, (
             f"{cid} missing active-python flag"
         )
-        if cid == "pdf_corpus_oracle":
+        if cid in api_only_hooks:
             assert "playwright" not in cmd, (
                 f"{cid} does not use browser; omit playwright install"
             )

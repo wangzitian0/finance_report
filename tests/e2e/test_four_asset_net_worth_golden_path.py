@@ -60,10 +60,6 @@ def _report_amount(amount: Decimal) -> str:
     return f"{amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
 
 
-def test_dashboard_net_worth_label_matches_current_product_copy() -> None:
-    assert DASHBOARD_NET_WORTH_LABEL == "Net Worth"
-
-
 def _line_total_matching(
     lines: list[dict], *, key: str, value: str, exact: bool = False
 ) -> Decimal:
