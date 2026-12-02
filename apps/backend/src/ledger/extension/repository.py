@@ -429,3 +429,34 @@ async def void_journal_entry(
     # before inspecting reversal lines, where async lazy loading is invalid.
     await db.refresh(reversal_entry, ["lines"])
     return reversal_entry
+
+
+async def list_journal_entries_page(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    status_filter: JournalEntryStatus | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[JournalEntry], int]:
+    """List paginated journal entries with eager-loaded lines for ``user_id``."""
+    from src.platform import paginate
+
+    query = select(JournalEntry).where(JournalEntry.user_id == user_id)
+    if status_filter is not None:
+        query = query.where(JournalEntry.status == status_filter)
+    if start_date is not None:
+        query = query.where(JournalEntry.entry_date >= start_date)
+    if end_date is not None:
+        query = query.where(JournalEntry.entry_date <= end_date)
+
+    return await paginate(
+        db,
+        query,
+        limit=limit,
+        offset=offset,
+        options=[selectinload(JournalEntry.lines)],
+        order_by=[JournalEntry.entry_date.desc(), JournalEntry.created_at.desc()],
+    )

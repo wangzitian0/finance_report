@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import JournalEntry, JournalEntryStatus, JournalLine, current_anchored_journal_entries
 from src.observability import get_logger
 from src.reconciliation.base.errors import (

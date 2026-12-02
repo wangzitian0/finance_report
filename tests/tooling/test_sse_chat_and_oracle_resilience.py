@@ -161,7 +161,11 @@ def test_oracle_deletes_statement_on_timeout_and_records_wall_duration() -> None
             return type(
                 "_Resp",
                 (),
-                {"status_code": 202, "text": "", "json": lambda self: {"id": "stmt-to"}},
+                {
+                    "status_code": 202,
+                    "text": "",
+                    "json": lambda self: {"id": "stmt-to"},
+                },
             )()
 
         def get(self, _path: str, **_kw: Any) -> Any:

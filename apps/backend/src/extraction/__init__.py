@@ -224,10 +224,20 @@ from src.extraction.extension.statement_runs import (
     start_user_classify_run,
     start_user_extract_run,
 )
+from src.extraction.extension.statement_brokerage import (
+    execute_statement_brokerage_import,
+    import_statement_brokerage_positions,
+)
 from src.extraction.extension.statement_summary import (
     StatementEventSource,
+    get_active_statement_by_id,
     get_statement_event_sources,
+    has_duplicate_statement_hash,
+    list_pending_classification_suggestions_page,
+    list_statements_page,
+    list_user_statement_summaries,
     resolve_custody_account_id,
+    resolve_uploaded_documents_for_statements,
 )
 from src.extraction.extension.statement_validation import (
     find_other_account_statement_matches,
@@ -443,7 +453,15 @@ __all__ = [
     "get_known_storage_paths",
     "get_parsing_prompt",
     "get_current_statement_extraction_result",
+    "get_active_statement_by_id",
     "get_statement_event_sources",
+    "has_duplicate_statement_hash",
+    "import_statement_brokerage_positions",
+    "execute_statement_brokerage_import",
+    "list_pending_classification_suggestions_page",
+    "list_statements_page",
+    "list_user_statement_summaries",
+    "resolve_uploaded_documents_for_statements",
     "get_uploaded_document_filenames",
     "heartbeat_run",
     "HintsNotApplicable",

@@ -31,11 +31,17 @@ from src.advisor.base.prompt import DISCLAIMER_EN, DISCLAIMER_ZH, get_ai_advisor
 from src.advisor.extension.app_reads import register_fx_pairs_read
 from src.advisor.extension.cache import ResponseCache
 from src.advisor.extension.service import AIAdvisorError, AIAdvisorService, ChatStream
+from src.advisor.extension.sessions import (
+    get_active_chat_session_with_messages,
+    list_chat_sessions_with_previews,
+)
+from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 
 __all__ = [
     "AIAdvisorError",
     "AIAdvisorService",
+    "AdvisorToolDeps",
     "ChatMessage",
     "ChatMessageRole",
     "ChatSession",
@@ -45,9 +51,12 @@ __all__ = [
     "DISCLAIMER_ZH",
     "ResponseCache",
     "StreamRedactor",
+    "build_advisor_tools",
     "detect_language",
     "ensure_disclaimer",
+    "get_active_chat_session_with_messages",
     "get_ai_advisor_prompt",
+    "list_chat_sessions_with_previews",
     "normalize_question",
     "redact_sensitive",
     "register_fx_pairs_read",

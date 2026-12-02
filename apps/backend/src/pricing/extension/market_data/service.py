@@ -16,9 +16,11 @@ passes them in here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -495,3 +497,59 @@ async def get_market_data_status(
         )
 
     return statuses
+
+
+def brokerage_import_end_date(payload: Mapping[str, Any] | None) -> date:
+    """Resolve the effective end date from a brokerage import payload."""
+    if isinstance(payload, Mapping):
+        statement = payload.get("statement")
+        raw = (
+            (statement.get("period_end") if isinstance(statement, Mapping) else None)
+            or payload.get("period_end")
+            or payload.get("snapshot_date")
+        )
+        if isinstance(raw, date):
+            return raw
+        if isinstance(raw, str) and raw.strip():
+            try:
+                return date.fromisoformat(raw.strip()[:10])
+            except ValueError:
+                pass
+    return date.today()
+
+
+async def refresh_market_data_for_scopes(
+    db: AsyncSession,
+    *,
+    fx_pairs: Sequence[str],
+    stock_symbols: Sequence[str],
+    payload: Mapping[str, Any] | None = None,
+    user_id: UUID | None = None,
+) -> None:
+    """Best-effort freshness sync after a brokerage import write."""
+    end_date = brokerage_import_end_date(payload)
+    try:
+        plan = await plan_market_data_freshness(
+            db,
+            fx_pairs=fx_pairs,
+            stock_symbols=stock_symbols,
+            end_date=end_date,
+        )
+        await db.rollback()
+        if not plan.has_work:
+            return
+        fetched = await fetch_planned_freshness(plan)
+        await persist_fetched_freshness(db, plan, fetched)
+        await db.commit()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if db.in_transaction():
+            await db.rollback()
+        logger.warning(
+            "Market-data freshness sync failed during brokerage import; keeping imported positions",
+            error=str(exc),
+            user_id=str(user_id) if user_id is not None else None,
+            end_date=str(end_date),
+            exc_info=True,
+        )

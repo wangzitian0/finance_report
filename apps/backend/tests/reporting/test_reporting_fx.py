@@ -10,14 +10,13 @@ from src.ledger import Account, AccountType, Direction
 from src.pricing.orm.market_data import FxRate
 from src.reporting import (
     ReportError,
-    _iter_periods,
-    _quantize_money,
     generate_balance_sheet,
     generate_cash_flow,
     generate_income_statement,
     get_category_breakdown,
 )
 from src.reporting.extension import _core
+from src.reporting.extension.reporting_calc import _iter_periods, _quantize_money
 from src.schemas.reporting import BalanceSheetResponse
 from tests.reporting._report_fixtures import (
     make_entry,

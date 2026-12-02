@@ -148,7 +148,7 @@ async def generate_annualized_income_schedule(
         else:
             converted_amount = line_money.amount
         signed_amount = converted_amount if line.direction == Direction.CREDIT else -converted_amount
-        totals.add(income_bucket(account.name), signed_amount)
+        totals.add(income_bucket(account.name, account_code=account.code), signed_amount)
 
     holdings: list[AnnualizedIncomeScheduleHolding] = []
     restricted_total = Decimal("0.00")

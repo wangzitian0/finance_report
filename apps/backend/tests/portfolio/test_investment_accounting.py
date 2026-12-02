@@ -8,7 +8,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.composition import _balance_sheet_disposition_for, _get_or_create_default_counter_account
+from src.reconciliation.extension.auto_fill import (
+    _balance_sheet_disposition_for,
+    _get_or_create_default_counter_account,
+)
 from src.extraction.base.disposition import EconomicIntent
 from src.extraction.base.source_vocabulary import TransactionDirection
 from src.extraction.extension.transaction_classification import ClassificationSuggestion, TransactionCategory

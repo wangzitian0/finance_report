@@ -3,13 +3,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from sqlalchemy import select
 
-from src.composition import account_deletion_blocker, post_guided_opening_balances
+from src.composition import post_guided_opening_balances
 from src.deps import Ctx, ReadCtx
+from src.extraction import extraction_account_deletion_blocker
 from src.ledger import (
     AccountType,
-    JournalLine,
     account_service,
     calculate_account_balance,
     calculate_account_balances,
@@ -146,10 +145,12 @@ async def delete_account(
     if account.is_system:
         raise ValidationFailedError("System accounts cannot be modified or deleted")
 
-    result = await db.execute(select(JournalLine).where(JournalLine.account_id == account_id).limit(1))
-    if result.scalar_one_or_none():
+    if await account_service.account_has_journal_lines(db, account_id):
         raise ValidationFailedError("Cannot delete account with existing transactions. Archive it instead.")
-    if blocker := await account_deletion_blocker(db, user_id, account_id):
+    blocker = await account_service.ledger_account_deletion_blocker(
+        db, user_id, account_id
+    ) or await extraction_account_deletion_blocker(db, account_id)
+    if blocker:
         raise ConflictError(blocker)
 
     await db.delete(account)

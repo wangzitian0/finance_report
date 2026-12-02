@@ -283,6 +283,13 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert len(lines) > 0
         details["flow_27_lineage_lines"] = len(lines)
 
+        advisor_reply = runner.query_ai_advisor(
+            client,
+            "What is my net worth as of 2025-04-30?",
+        )
+        assert str(advisor_reply.get("reply_text") or "").strip()
+        details["uc50_advisor_reply_length"] = len(str(advisor_reply["reply_text"]))
+
     return run_case(
         "case_1",
         "Case 1: Consecutive 4-Month Rollforward & Q1 Articulation",

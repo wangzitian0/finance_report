@@ -102,7 +102,9 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
         details["holdings_count"] = len(items)
         details["symbols"] = ", ".join(str(s) for s in symbols if s is not None)
         symbols_ok = "AAPL" in symbols and "VT" in symbols
-        snap_states_ok = all(item.get("verification_state") == "SNAPSHOT_ONLY" for item in items)
+        snap_states_ok = all(
+            item.get("verification_state") == "SNAPSHOT_ONLY" for item in items
+        )
         set_verdict(details, "symbols", symbols_ok and snap_states_ok)
         set_verdict(details, "holdings_count", len(items) >= 2 and symbols_ok)
         assert symbols_ok and snap_states_ok

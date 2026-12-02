@@ -66,7 +66,26 @@ def _signed_amount(account_type: AccountType, direction: Direction, amount: Deci
     return amount if direction == Direction.CREDIT else -amount
 
 
-def income_bucket(account_name: str) -> str | None:
+_INCOME_CODE_BUCKETS: dict[str, str] = {
+    "4100": "salary",
+    "SAL": "salary",
+    "SALARY": "salary",
+    "4110": "bonus",
+    "BON": "bonus",
+    "BONUS": "bonus",
+    "4200": "dividend",
+    "4300": "dividend",
+    "DIV": "dividend",
+    "DIVIDEND": "dividend",
+}
+
+
+def income_bucket(account_name: str, *, account_code: str | None = None) -> str | None:
+    if account_code:
+        code_upper = account_code.strip().upper()
+        for prefix, bucket in _INCOME_CODE_BUCKETS.items():
+            if code_upper == prefix or code_upper.startswith(f"{prefix}-"):
+                return bucket
     normalized = account_name.casefold()
     if "salary" in normalized or "payroll" in normalized:
         return "salary"

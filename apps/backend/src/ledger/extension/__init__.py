@@ -44,6 +44,7 @@ from src.ledger.extension.processing import (
 )
 from src.ledger.extension.repository import (
     active_journal_entry_filter,
+    list_journal_entries_page,
     post_journal_entry,
     validate_line_account_ownership,
     void_journal_entry,
@@ -60,6 +61,7 @@ __all__ = [
     "current_anchored_journal_entries",
     "ledger_trace_policy_registry",
     "list_journal_contributions",
+    "list_journal_entries_page",
     "RevaluationError",
     "account_service",
     "calculate_unrealized_fx_gains",

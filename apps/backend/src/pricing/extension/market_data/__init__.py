@@ -86,6 +86,7 @@ from src.pricing.extension.market_data._util import (
     _yahoo_stock_symbol,
 )
 from src.pricing.extension.market_data.service import (
+    brokerage_import_end_date,
     ensure_market_data_fresh,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
@@ -97,6 +98,7 @@ from src.pricing.extension.market_data.service import (
     plan_fx_sync,
     plan_market_data_freshness,
     plan_stock_sync,
+    refresh_market_data_for_scopes,
     resolve_missing_fx_rate,
     sync_fx_rates,
     sync_stock_prices,
@@ -189,6 +191,8 @@ __all__ = [
     "plan_fx_sync",
     "plan_market_data_freshness",
     "plan_stock_sync",
+    "refresh_market_data_for_scopes",
+    "brokerage_import_end_date",
     "resolve_missing_fx_rate",
     "sync_fx_rates",
     "sync_stock_prices",

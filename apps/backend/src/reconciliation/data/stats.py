@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE
 from src.audit.ratio import Ratio
 from src.extraction import effective_statement_transaction_filter
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.observability import get_logger
 from src.reconciliation.extension.repository import posted_statement_source_ids
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus

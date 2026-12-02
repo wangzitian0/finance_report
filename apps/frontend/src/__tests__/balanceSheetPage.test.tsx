@@ -106,4 +106,56 @@ describe("BalanceSheetPage", () => {
     expect(F.txt("No posted entries yet")).toBeInTheDocument();
     expect(screen.queryByText("✓ Balanced")).toBeNull();
   });
+
+  it("UC-43 fetches and renders equation imbalance diagnostics when balance sheet is out of balance", async () => {
+    api.mockImplementation(((op: string) => {
+      if (op === "balance_sheet_reports_balance_sheet_get") {
+        return Promise.resolve({
+          as_of_date: "2026-01-31",
+          currency: "SGD",
+          assets: [],
+          liabilities: [],
+          equity: [],
+          total_assets: "1000.00",
+          total_liabilities: "0.00",
+          total_equity: "850.00",
+          net_income: "0.00",
+          unrealized_fx_gain_loss: "0.00",
+          net_worth_adjustment_gain_loss: "0.00",
+          cta_adjustment: "0.00",
+          equation_delta: "150.00",
+          is_balanced: false,
+          fx_warnings: [],
+          excluded_holdings: [],
+          opening_balance_warnings: [],
+          portfolio_warnings: [],
+        });
+      }
+      if (op === "balance_sheet_diagnostics_reports_balance_sheet_diagnostics_get") {
+        return Promise.resolve({
+          is_balanced: false,
+          equation_delta: "150.00",
+          primary_category: "UNPOSTED_DRAFT",
+          confidence: 0.9,
+          suggested_action:
+            "Review 2 pending statement(s) before trusting balance sheet.",
+          details: {},
+        });
+      }
+      return Promise.resolve({
+        currency: "SGD",
+        granularity: "monthly",
+        points: [],
+        fx_warnings: [],
+      });
+    }) as never);
+    render(<ReportsPage />);
+    expect(await screen.findByTestId("balance-equation-diagnostics")).toBeInTheDocument();
+    expect(await screen.findByText("UNPOSTED_DRAFT")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Review 2 pending statement(s) before trusting balance sheet.",
+      ),
+    ).toBeInTheDocument();
+  });
 }); // AC-reporting.api-vectors.2 AC-reporting.fe-report-surfaces.10 AC-reporting.fe-report-surfaces.11 AC-reporting.fe-report-surfaces.12 AC-reporting.fe-viz-reports.10 AC-reporting.fe-viz-reports.8 AC-reporting.fe-viz-reports.9 AC-reporting.net-worth-scope.6 AC-reporting.net-worth-scope.7

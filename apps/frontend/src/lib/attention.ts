@@ -17,7 +17,8 @@ export type AttentionKind =
   | "statement_review"
   | "reconciliation_review"
   | "unmatched_transactions"
-  | "processing_stalled";
+  | "processing_stalled"
+  | "report_readiness_blocker";
 
 export interface AttentionItem {
   /** Stable id so the list can dedupe/key without re-sync churn. */
@@ -36,6 +37,16 @@ export interface AttentionItem {
   href: string;
 }
 
+export interface AttentionReadinessSource {
+  state?: string | null;
+  blockers?: Array<{
+    code: string;
+    label?: string | null;
+    reason?: string | null;
+    action_href?: string | null;
+  }> | null;
+}
+
 export interface AttentionSources {
   statements?: Array<{
     id: string;
@@ -48,6 +59,8 @@ export interface AttentionSources {
   processing?: ProcessingPendingItem[] | null;
   /** The newest unmatched row. Its description names the unmatched item (#2646). */
   firstUnmatched?: { description?: string | null } | null;
+  /** Authoritative readiness blockers published by reporting (`PackageAssembler`). */
+  readiness?: AttentionReadinessSource | null;
 }
 
 /** A processing transfer is "stuck" once it has been in transit this long. */
@@ -153,6 +166,23 @@ export function buildAttentionItems(
       confidence: 30,
       href: "/upload",
     });
+  }
+
+  if (sources.readiness?.state === "blocked") {
+    for (const blocker of sources.readiness.blockers ?? []) {
+      const reason =
+        blocker.reason?.trim() ||
+        "An authoritative reporting invariant blocks package readiness.";
+      items.push({
+        id: `readiness:${blocker.code}`,
+        kind: "report_readiness_blocker",
+        title: blocker.label?.trim() || blocker.code,
+        detail: "Report package blocker",
+        reason,
+        confidence: 0,
+        href: blocker.action_href?.trim() || "/reports?tab=package",
+      });
+    }
   }
 
   return items.sort(

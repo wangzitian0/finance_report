@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, promote_entry_source_type
 from src.extraction import reconciliation_enabled
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import (
     JournalEntry,
     JournalEntryStatus,

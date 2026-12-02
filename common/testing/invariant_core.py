@@ -174,9 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    xml_paths = (
-        sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
-    )
+    xml_paths = sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
     summary = summarize_junit_xmls(xml_paths)
     if summary is None:
         print(

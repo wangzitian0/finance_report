@@ -479,12 +479,17 @@ def _select_cash_account_ids(
     account_ids = {account.id for account in accounts}
     exact_selected_ids: set[UUID] = set()
     if cash_account_ids is None:
+        cash_code_prefixes = ("100", "101", "102", "CASH", "BANK")
         keywords = ("cash", "bank", "checking", "savings", "money market", "petty cash")
         selected_ids = {
             account.id
             for account in accounts
             if account.type == AccountType.ASSET
-            and (account.code == _AUTO_BANK_ACCOUNT_CODE or any(kw in account.name.lower() for kw in keywords))
+            and (
+                account.code == _AUTO_BANK_ACCOUNT_CODE
+                or (account.code is not None and account.code.strip().upper().startswith(cash_code_prefixes))
+                or any(kw in account.name.lower() for kw in keywords)
+            )
         }
     else:
         selected_ids = {account_id for account_id in cash_account_ids if account_id in account_ids}

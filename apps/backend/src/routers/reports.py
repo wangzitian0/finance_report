@@ -11,7 +11,6 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
 
 from src.deps import Ctx, Pagination, ReadCtx, RequestContext
 from src.extraction import resolve_cash_flow_custody_ids
@@ -28,7 +27,6 @@ from src.reporting import (
     PackageAssembler,
     ReportError,
     ReportingSnapshotService,
-    ReportSnapshot,
     ReportType as SnapshotReportType,
     cash_flow_line_events_page,
     cash_flow_period,
@@ -40,6 +38,8 @@ from src.reporting import (
     get_account_lineage,
     get_net_worth_allocation_schedule,
     get_net_worth_timeseries,
+    get_package_snapshot_by_id,
+    list_package_snapshots,
     package_currency as _package_currency,
     package_dates as _package_dates,
     package_preview,
@@ -329,18 +329,11 @@ async def list_personal_report_package_snapshots(
     ctx: ReadCtx, pagination: Pagination
 ) -> list[PersonalReportPackageSnapshotSummary]:
     """List saved personal report package snapshots for the current user."""
-    rows = (
-        (
-            await ctx.db.execute(
-                select(ReportSnapshot)
-                .where(ReportSnapshot.user_id == ctx.user_id, ReportSnapshot.report_type == SnapshotReportType.PACKAGE)
-                .order_by(ReportSnapshot.created_at.desc(), ReportSnapshot.id.desc())
-                .limit(pagination.limit)
-                .offset(pagination.offset)
-            )
-        )
-        .scalars()
-        .all()
+    rows = await list_package_snapshots(
+        ctx.db,
+        user_id=ctx.user_id,
+        limit=pagination.limit,
+        offset=pagination.offset,
     )
     default_currency = await ctx.get_base_currency()
     return [_package_snapshot_summary(s, default_currency=default_currency) for s in rows]
@@ -351,13 +344,7 @@ async def get_personal_report_package_snapshot(
     snapshot_id: UUID, ctx: ReadCtx
 ) -> PersonalReportPackageSnapshotResponse:
     """Return one saved package snapshot without recalculating live report data."""
-    snapshot = await ctx.db.scalar(
-        select(ReportSnapshot).where(
-            ReportSnapshot.id == snapshot_id,
-            ReportSnapshot.user_id == ctx.user_id,
-            ReportSnapshot.report_type == SnapshotReportType.PACKAGE,
-        )
-    )
+    snapshot = await get_package_snapshot_by_id(ctx.db, user_id=ctx.user_id, snapshot_id=snapshot_id)
     if snapshot is None:
         raise ResourceNotFoundError("Package snapshot not found")
     return _package_snapshot_response(snapshot)

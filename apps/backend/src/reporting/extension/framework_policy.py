@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import canonical_json_digest
-from src.extraction.orm.layer2 import AssetType, AtomicPosition
+from src.extraction import AssetType, AtomicPosition
 from src.ledger import (
     Account,
     AccountType,
@@ -27,9 +27,9 @@ from src.pricing import (
     ManualValuationComponentType,
     ManualValuationFact,
     MarketDataOverride,
+    StockPrice,
     list_current_manual_valuation_facts,
 )
-from src.pricing.orm.market_data import StockPrice
 from src.reporting.base.l1_registry import EXPENSE_CATEGORY_LINES, INCOME_CATEGORY_LINES, L1_REGISTRY
 from src.reporting.base.types import PersonalReportingFrameworkId, PolicyDimension
 from src.schemas.reporting import (

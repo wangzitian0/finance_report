@@ -9,8 +9,11 @@ import zipfile
 from datetime import date, timedelta
 from io import BytesIO, StringIO
 from typing import Any
+from uuid import UUID
 
 from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money.currency import normalize_currency_code
 from src.platform.base.errors import DomainError
@@ -19,7 +22,7 @@ from src.reporting.extension.report_csv import (
     render_cash_flow_csv,
     render_income_statement_csv,
 )
-from src.reporting.orm import ReportSnapshot
+from src.reporting.orm import ReportSnapshot, ReportType
 from src.schemas import (
     PersonalReportingFrameworkId,
     PersonalReportPackageDocument,
@@ -190,3 +193,42 @@ def package_snapshot_zip(snapshot: PersonalReportPackageSnapshotResponse) -> byt
         }
         zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
     return buffer.getvalue()
+
+
+async def list_package_snapshots(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    limit: int,
+    offset: int,
+) -> list[ReportSnapshot]:
+    """List saved personal report package snapshots for ``user_id`` ordered newest first."""
+    return list(
+        (
+            await db.execute(
+                select(ReportSnapshot)
+                .where(ReportSnapshot.user_id == user_id, ReportSnapshot.report_type == ReportType.PACKAGE)
+                .order_by(ReportSnapshot.created_at.desc(), ReportSnapshot.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def get_package_snapshot_by_id(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    snapshot_id: UUID,
+) -> ReportSnapshot | None:
+    """Return one saved personal report package snapshot owned by ``user_id``."""
+    return await db.scalar(
+        select(ReportSnapshot).where(
+            ReportSnapshot.id == snapshot_id,
+            ReportSnapshot.user_id == user_id,
+            ReportSnapshot.report_type == ReportType.PACKAGE,
+        )
+    )

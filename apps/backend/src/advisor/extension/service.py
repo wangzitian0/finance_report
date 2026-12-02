@@ -34,6 +34,7 @@ from src.advisor.base.guardrails import (
 from src.advisor.base.prompt import get_ai_advisor_prompt
 from src.advisor.extension import app_reads
 from src.advisor.extension.cache import _CACHE
+from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import to_money
 from src.ledger import (
@@ -73,48 +74,6 @@ logger = get_logger("src.advisor")
 
 _BALANCE_TOKENS = ("net worth", "assets", "asset", "liabilities", "liability", "balance", "equity", "worth")
 _CASH_FLOW_TOKENS = ("expense", "expenses", "spending", "income", "cash flow", "cash-flow", "cashflow", "month")
-_USER_DATA_REF_TOKENS = (
-    *_BALANCE_TOKENS,
-    *_CASH_FLOW_TOKENS,
-    "portfolio",
-    "holding",
-    "holdings",
-    "investment",
-    "investments",
-    "statement",
-    "statements",
-    "reconcil",
-    "review",
-    "pending",
-    "audit",
-    "quality",
-    "report",
-    "reports",
-    "summary",
-    "account",
-    "accounts",
-    "transaction",
-    "transactions",
-    "spend",
-    "spent",
-    "earn",
-    "earned",
-    "save",
-    "saved",
-    "savings",
-    "debt",
-    "my ",
-    "i ",
-    "我",
-    "我的",
-    "净资产",
-    "余额",
-    "收支",
-    "现金流",
-    "持仓",
-    "报表",
-    "对账",
-)
 _WRITE_INTENT_VERBS = (
     "create ",
     "add ",
@@ -128,20 +87,22 @@ _WRITE_INTENT_VERBS = (
     "edit ",
 )
 _WRITE_INTENT_NOUNS = ("journal entry", "journal_entry", "transaction", "entry", "account", "statement")
-_GENERAL_CONCEPT_PREFIXES = ("what is a ", "what is an ", "define ", "explain ")
-_PERSONAL_SCOPE_TOKENS = (" my ", " our ", " i ", " this ", " current ", " pending")
+_GENERAL_CONCEPT_PREFIXES = ("what is a ", "what is an ", "what is double-", "define ", "explain ")
+_CHITCHAT_PREFIXES = ("tell me a joke", "tell a joke")
+_PERSONAL_SCOPE_TOKENS = (" my ", " our ", " i ", " this ", " current ", " pending", "我", "我的")
 
 
 def _asks_for_user_financial_data(message: str) -> bool:
-    """Return True only when the message asks about the user's financial figures or review state."""
-    lower = f" {message.strip().lower()} "
+    """Return True for personal data/drilldown queries while skipping write prompts, definitions, and jokes."""
+    stripped = message.strip().lower()
+    lower = f" {stripped} "
     if any(v in lower for v in _WRITE_INTENT_VERBS) and any(n in lower for n in _WRITE_INTENT_NOUNS):
         return False
-    if message.strip().lower().startswith(_GENERAL_CONCEPT_PREFIXES) and not any(
-        tok in lower for tok in _PERSONAL_SCOPE_TOKENS
-    ):
+    if stripped.startswith(_CHITCHAT_PREFIXES):
         return False
-    return any(tok in lower for tok in _USER_DATA_REF_TOKENS)
+    if stripped.startswith(_GENERAL_CONCEPT_PREFIXES) and not any(tok in lower for tok in _PERSONAL_SCOPE_TOKENS):
+        return False
+    return bool(stripped)
 
 
 class AIAdvisorError(DomainError):
@@ -199,6 +160,7 @@ class AIAdvisorService:
         self.base_url = settings.ai_base_url
         self.large_model = settings.large_model
         self.small_model = settings.small_model
+        self._current_tool_deps: AdvisorToolDeps | None = None
 
     async def chat_stream(
         self,
@@ -237,7 +199,16 @@ class AIAdvisorService:
         if not self.api_key:
             raise AIAdvisorError("AI provider API key not configured", status_code=503)
 
-        stream_kwargs = {"session_maker": session_maker} if session_maker is not None else {}
+        resolved_base = require_base_currency(base_currency or context.get("currency"))
+        tool_deps = AdvisorToolDeps(
+            user_id=user_id,
+            base_currency=resolved_base,
+            session_maker=session_maker,
+            db=None if session_maker is not None else db,
+        )
+        stream_kwargs: dict[str, Any] = {"tool_deps": tool_deps}
+        if session_maker is not None:
+            stream_kwargs["session_maker"] = session_maker
         return ChatStream(
             session_id=session.id,
             stream=self._stream_and_store(
@@ -896,10 +867,13 @@ class AIAdvisorService:
         cache_key: str,
         *,
         session_maker: async_sessionmaker[AsyncSession] | None = None,
+        tool_deps: AdvisorToolDeps | None = None,
     ) -> AsyncIterator[str]:
         redactor = StreamRedactor()
         chunks: list[str] = []
         model_used: str | None = None
+        previous_tool_deps = self._current_tool_deps
+        self._current_tool_deps = tool_deps
         try:
             async for chunk, model_name in self._stream_openrouter(messages):
                 model_used = model_name
@@ -910,6 +884,8 @@ class AIAdvisorService:
             # A failed model call (`ModelCallFailed`, counted and logged at the entry point) or a bad configuration.
             # The status follows the kind of the failure; the text of the failure stays out of the answer.
             raise AIAdvisorError("AI service temporarily unavailable.", status_code=exc.status_code or 503) from exc
+        finally:
+            self._current_tool_deps = previous_tool_deps
 
         if tail := redactor.flush():
             chunks.append(tail)
@@ -998,8 +974,24 @@ class AIAdvisorService:
         # `iterate_text`, not `stream_text`: the router reads the first chunk in the task of the request and the rest in
         # the task of the response, and `stream_text` cannot be entered and left in different tasks (review of #3203).
         # `aclosing` closes it in the task that closes this generator; the close is safe from any task.
+        tool_deps = getattr(self, "_current_tool_deps", None)
+        agent_kwargs: dict[str, Any] = {}
+        if tool_deps is not None:
+            agent_kwargs = {
+                "deps_type": AdvisorToolDeps,
+                "deps": tool_deps,
+                "tools": build_advisor_tools(),
+            }
         async with aclosing(
-            iterate_text(CallSite.ADVISOR_CHAT, "large", prompt, system=system, history=history, decoding=decoding)
+            iterate_text(
+                CallSite.ADVISOR_CHAT,
+                "large",
+                prompt,
+                system=system,
+                history=history,
+                decoding=decoding,
+                **agent_kwargs,
+            )
         ) as pieces:
             async for piece in pieces:
                 yield piece

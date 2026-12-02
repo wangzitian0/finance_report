@@ -12,14 +12,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.audit import STATEMENT_SOURCE_TYPES
-from src.composition import (
-    _get_or_create_default_counter_account,
-    auto_fill_default_statement_dispositions,
-    compose_reviewed_disposition_dependencies,
-)
+from src.composition import compose_reviewed_disposition_dependencies
 from src.extraction import BankStatementStatus, EconomicIntent
 from src.ledger import AccountType, JournalEntry, JournalEntryStatus
-from src.reconciliation import ReviewedDispositionCommand, ReviewedDispositionError, submit_reviewed_disposition
+from src.reconciliation import (
+    ReviewedDispositionCommand,
+    ReviewedDispositionError,
+    auto_fill_default_statement_dispositions,
+    submit_reviewed_disposition,
+)
+from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 from tests.factories import UserFactory
 

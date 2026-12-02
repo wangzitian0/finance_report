@@ -36,21 +36,21 @@ Link each open business bug to its user case in `gap_issue` (`#N` or `#N, #M`).
 | Domain | Total | `L4_FULL` | `L3_E2E` | `L3_BENCH` | `L2_SURFACE` | `L1_PARTIAL` | `L0_GAP` |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **D1: Setup, Identity & Chart of Accounts** | 4 | 0 | 2 | 0 | 1 | 1 | 0 |
-| **D2: Ingestion & Multimodal Extraction** | 8 | 3 | 0 | 0 | 4 | 1 | 0 |
+| **D2: Ingestion & Multimodal Extraction** | 8 | 4 | 0 | 0 | 4 | 0 | 0 |
 | **D3: Fact Review & Human-in-the-Loop** | 8 | 2 | 2 | 1 | 2 | 1 | 0 |
 | **D4: Economic Intent & Categorization** | 6 | 2 | 1 | 3 | 0 | 0 | 0 |
 | **D5: Cross-Source Reconciliation & Transfers** | 5 | 2 | 1 | 2 | 0 | 0 | 0 |
 | **D6: Investments & Multi-Asset Valuation** | 8 | 4 | 0 | 0 | 4 | 0 | 0 |
-| **D7: Financial Reporting & Accounting Equation Governance** | 9 | 2 | 1 | 3 | 2 | 1 | 0 |
-| **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **Total** | **50** | **15** | **8** | **10** | **13** | **4** | **0** |
+| **D7: Financial Reporting & Accounting Equation Governance** | 9 | 3 | 1 | 3 | 2 | 0 | 0 |
+| **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 1 | 0 | 1 | 0 | 0 | 0 |
+| **Total** | **50** | **18** | **7** | **10** | **13** | **2** | **0** |
 
 ### Incremental Proof Upgrade Queue
 
-- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-02 (#3156), UC-05 (#2987, #3039), UC-17 (#2965), UC-43 (#3302)
+- **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-02 (#3156), UC-17 (#2965)
 - **Surface-only (`L2_SURFACE` — add E2E or benchmark)**: UC-03, UC-08, UC-09, UC-10, UC-11, UC-15, UC-18, UC-33, UC-37, UC-38, UC-39, UC-40, UC-41
 - **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-44, UC-45, UC-47, UC-49
-- **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-01, UC-04, UC-19, UC-20, UC-26, UC-28, UC-46, UC-50
+- **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-01, UC-04, UC-19, UC-20, UC-26, UC-28, UC-46
 
 ---
 
@@ -75,7 +75,7 @@ Focuses on multi-source ingestion (PDF statements, CSV, multi-currency balances,
 
 | UC ID | User Case (EN / 中文) | UI Surface | Frontend Component | Backend Endpoint | Invariant / Accounting Rule | Proof Tier | Test Reference |
 |---|---|---|---|---|---|---|---|
-| **UC-05** | Standard Statement Drag & Drop Upload and OCR<br>*(标准银行账单拖拽上传与解析)* | `/upload` | `StatementUploader` | `POST /statements` | `Parsed opening + sum(IN) - sum(OUT) == calculated_closing` | `L1_PARTIAL (#2987, #3039)` | [`apps/backend/tests/extraction/test_extraction_invariants.py`](../../apps/backend/tests/extraction/test_extraction_invariants.py) |
+| **UC-05** | Standard Statement Drag & Drop Upload and OCR<br>*(标准银行账单拖拽上传与解析)* | `/upload` | `StatementUploader` | `POST /statements` | `Parsed opening + sum(IN) - sum(OUT) == calculated_closing` | `L4_FULL` | [`apps/backend/tests/extraction/test_extraction_invariants.py`](../../apps/backend/tests/extraction/test_extraction_invariants.py) |
 | **UC-06** | Batch Multi-Month Ingestion & Continuity Gap Detection<br>*(多月份账单批量连续导入与断流预警)* | `/upload` | `StatementCoverageCard` | `GET /statements/coverage` | `Statement[M].closing_balance == Statement[M+1].opening_balance` | `L4_FULL` | [`apps/backend/tests/accounting/test_account_statement_coverage.py`](../../apps/backend/tests/accounting/test_account_statement_coverage.py) |
 | **UC-07** | Custom Non-Standard CSV Column Mapping<br>*(非标机构 CSV 流水导入与表头映射)* | `/upload` | `UploadPage` | `POST /statements` | `All mapped rows have valid txn_date, description, and Decimal amount` | `L4_FULL` | [`apps/backend/tests/extraction/test_csv_parsing.py`](../../apps/backend/tests/extraction/test_csv_parsing.py) |
 | **UC-08** | Multi-Currency Combined Bank Statement Extraction<br>*(多币种综合月结单拆解)* | `/statements/{id}` | `TransactionTable` | `GET /statements/{statement_id}/review` | `Each currency sub-ledger validates opening + sum(IN) - sum(OUT) == closing independently` | `L2_SURFACE` | [`apps/backend/tests/extraction/test_source_ingestion_integrity.py`](../../apps/backend/tests/extraction/test_source_ingestion_integrity.py) |
@@ -158,7 +158,7 @@ Governs balance sheet equation validation, out-of-balance triage, income stateme
 | **UC-40** | Home Three-Statement Cockpit & Period Dimension Navigation<br>*(首页三表驾驶舱与期间维度切换)* | `/` | `StatementCockpit` | `GET /reports/balance-sheet` | `Home cockpit displays period-consistent liquid/total net worth, income, and cash flow derived strictly from posted entries in the selected reporting currency` | `L2_SURFACE` | [`apps/backend/tests/reporting/test_reports_router.py`](../../apps/backend/tests/reporting/test_reports_router.py) |
 | **UC-41** | Audit Data-Quality Health Score & Invariant Readiness Gate<br>*(数据质量健康分与审计就绪门禁)* | `/audit?tab=health` | `TrustScoreHero` | `GET /reports/data-quality` | `Audit-ready grade (A_AUDIT_READY) requires equation balance, temporal continuity, zero unmatched ledger gaps, and verified source lineage anchors` | `L2_SURFACE` | [`apps/backend/tests/api/test_data_quality_router.py`](../../apps/backend/tests/api/test_data_quality_router.py) |
 | **UC-42** | Balance Sheet Accounting Equation Validation<br>*(资产负债表恒等式检验)* | `/reports?tab=balance-sheet` | `BalanceSheetPanel` | `GET /reports/balance-sheet` | `Assets == Liabilities + Equity + RetainedEarnings (Equation Delta == 0.00)` | `L4_FULL` | [`apps/backend/tests/ledger/test_accounting_equation.py`](../../apps/backend/tests/ledger/test_accounting_equation.py) |
-| **UC-43** | Accounting Equation Out-of-Balance Diagnostic Triage<br>*(会计恒等式失衡智能排错)* | `/reports?tab=balance-sheet` | `BalanceSheetPanel` | `GET /reports/balance-sheet/diagnostics` | `When Equation Delta != 0, returns classified cause: UNPOSTED_DRAFT, FX_ROUNDING_DRIFT, UNKNOWN_DISCREPANCY` | `L1_PARTIAL (#3302)` | [`apps/backend/tests/reporting/test_equation_diagnostics.py`](../../apps/backend/tests/reporting/test_equation_diagnostics.py) |
+| **UC-43** | Accounting Equation Out-of-Balance Diagnostic Triage<br>*(会计恒等式失衡智能排错)* | `/reports?tab=balance-sheet` | `BalanceSheetPanel` | `GET /reports/balance-sheet/diagnostics` | `When Equation Delta != 0, returns classified cause: UNPOSTED_DRAFT, FX_ROUNDING_DRIFT, UNKNOWN_DISCREPANCY` | `L4_FULL` | [`apps/backend/tests/reporting/test_equation_diagnostics.py`](../../apps/backend/tests/reporting/test_equation_diagnostics.py) |
 | **UC-44** | Income Statement Comparative Trend Analysis<br>*(损益表多期环比分析)* | `/reports?tab=income-statement` | `IncomeStatementPanel` | `GET /reports/income-statement` | `Comparative periodic columns display balance variations without silent drop` | `L3_BENCH` | [`apps/backend/tests/reporting/test_reports_router.py`](../../apps/backend/tests/reporting/test_reports_router.py) |
 | **UC-45** | Cash Flow Statement Multi-Activity Invariant Verification<br>*(现金流量表健康度与自洽检验)* | `/reports?tab=cash-flow` | `CashFlowPanel` | `GET /reports/cash-flow` | `Net Cash Change == Operating Cash Flow + Investing Cash Flow + Financing Cash Flow` | `L3_BENCH` | [`apps/backend/tests/reporting/test_cash_flow_invariants.py`](../../apps/backend/tests/reporting/test_cash_flow_invariants.py) |
 | **UC-46** | Frozen Personal Financial Report Package Snapshot & Export<br>*(冻结并导出个人财务报告包快照)* | `/reports?tab=package` | `PackagePanel` | `POST /reports/package/snapshots` | `Frozen report package snapshots remain immutable against subsequent ledger postings` | `L3_E2E` | [`apps/backend/tests/reporting/test_personal_report_package_contract.py`](../../apps/backend/tests/reporting/test_personal_report_package_contract.py) |
@@ -174,7 +174,7 @@ Governs recurring subscription tracking, anomaly detection, and read-only natura
 | UC ID | User Case (EN / 中文) | UI Surface | Frontend Component | Backend Endpoint | Invariant / Accounting Rule | Proof Tier | Test Reference |
 |---|---|---|---|---|---|---|---|
 | **UC-49** | Recurring Subscriptions & Anomaly Alerts<br>*(周期扣费/重复扣款异常告警)* | `/reconciliation` | `Workbench` | `GET /reconciliation/transactions/{txn_id}/anomalies` | `Identifies recurring cadence and flags unexpected amount increases or duplicate runs` | `L3_BENCH` | [`apps/backend/tests/reconciliation/test_anomaly_detection.py`](../../apps/backend/tests/reconciliation/test_anomaly_detection.py) |
-| **UC-50** | Natural Language Financial AI Assistant with Tool Calling<br>*(自然语言财务 AI 顾问)* | `/chat` | `ChatPageClient` | `POST /chat` | `AI operates in read-only sandbox calling accounting queries with streaming response; no keyword list refuses a message before the model reads it, and the rules (secrets, read-only, finance scope, data limits) stand in the system prompt in priority order` | `L3_E2E` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) |
+| **UC-50** | Natural Language Financial AI Assistant with Tool Calling<br>*(自然语言财务 AI 顾问)* | `/chat` | `ChatPageClient` | `POST /chat` | `AI operates in read-only sandbox calling accounting queries with streaming response; no keyword list refuses a message before the model reads it, and the rules (secrets, read-only, finance scope, data limits) stand in the system prompt in priority order` | `L4_FULL` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) |
 
 ---
 

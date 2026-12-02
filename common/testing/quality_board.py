@@ -1071,6 +1071,8 @@ def _resolve_suite_ratchet(
         }
     if include_coverage:
         out["thirty_flows_coverage"] = chosen_sum.get("thirty_flows_coverage") or "0/30"
+    if isinstance(chosen_sum.get("confidence_curve"), Mapping):
+        out["confidence_curve"] = dict(chosen_sum["confidence_curve"])
     return out
 
 
@@ -1203,7 +1205,7 @@ def _stage_record_card(env_label: str, rec: Any) -> str:
         return (
             '<div class="card">'
             f'<div class="card-head"><h3>{title} Release Stage</h3>'
-            f'{_badge("unrecorded", "muted")}</div>'
+            f"{_badge('unrecorded', 'muted')}</div>"
             '<p class="muted">No infra2 stage record observed.</p>'
             "</div>"
         )

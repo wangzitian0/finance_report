@@ -6,11 +6,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 from src.audit import to_money
-from src.composition import (
-    import_payload_brokerage_positions,
-    import_statement_brokerage_positions,
-)
+from src.composition import refresh_market_data_for_brokerage_import
 from src.deps import Ctx, ReadCtx
+from src.extraction import import_statement_brokerage_positions
 from src.observability import get_logger
 from src.platform import PreconditionFailedError, ResourceNotFoundError
 from src.portfolio import (
@@ -23,6 +21,7 @@ from src.portfolio import (
     get_asset_class_allocation as asset_class_allocation_breakdowns,
     get_geography_allocation as geography_allocation_breakdowns,
     get_sector_allocation as sector_allocation_breakdowns,
+    import_payload_brokerage_positions,
     portfolio_service,
 )
 from src.schemas.portfolio import (
@@ -96,6 +95,9 @@ async def import_brokerage_positions(request: BrokerageImportRequest, ctx: Ctx) 
             user_id=user_id,
             import_service=_brokerage_import_service,
             audit_logger=logger,
+            refresh_market_data=lambda session, uid, data: refresh_market_data_for_brokerage_import(
+                session, user_id=uid, payload=data
+            ),
         )
         return BrokerageImportResponse(**result_payload)
 
@@ -107,6 +109,9 @@ async def import_brokerage_positions(request: BrokerageImportRequest, ctx: Ctx) 
         filename=request.filename,
         source_document_id=request.source_document_id,
         import_service=_brokerage_import_service,
+        refresh_market_data=lambda session, uid, data: refresh_market_data_for_brokerage_import(
+            session, user_id=uid, payload=data
+        ),
     )
     return BrokerageImportResponse(**result_payload)
 

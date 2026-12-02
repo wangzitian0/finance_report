@@ -6,8 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.extension.statement_summary import resolve_custody_account_id
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import resolve_custody_account_id
+from src.extraction import AtomicTransaction
 from src.ledger import (
     JournalEntryStatus,
     ProcessingCurrencyConflictError,

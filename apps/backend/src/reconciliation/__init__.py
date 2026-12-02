@@ -51,11 +51,12 @@ from src.reconciliation.extension.adjustment import (
     apply_reconciliation_adjustment,
 )
 from src.reconciliation.extension.anomaly import detect_anomalies
+from src.reconciliation.extension.auto_fill import (
+    auto_fill_default_statement_dispositions,
+    post_and_settle_named_transfers,
+    post_named_transfers_for_user,
+)
 from src.reconciliation.extension.candidate_policy import (
-    _find_many_to_one_candidates,
-    _find_normal_candidates,
-    _find_transfer_candidates,
-    _within_combination_tolerance,
     build_many_to_one_groups,
     prune_candidates,
 )
@@ -68,7 +69,6 @@ from src.reconciliation.extension.consistency_checks import (
     run_all_consistency_checks,
 )
 from src.reconciliation.extension.entry_reads import (
-    _candidate_is_better,
     entry_bank_side_amount,
     entry_total_amount,
     is_entry_balanced,
@@ -180,17 +180,13 @@ __all__ = [
     "TransferFxVerdict",
     "TransferLeg",
     "UnresolvedConsistencyChecksError",
-    "_candidate_is_better",
-    "_find_many_to_one_candidates",
-    "_find_normal_candidates",
-    "_find_transfer_candidates",
-    "_within_combination_tolerance",
     "accept_match",
     "accept_pending_matches",
     "accepted_transfer_txn_ids",
     "applied_rows_the_policy_accepts",
     "apply_reconciliation_adjustment",
     "auto_accept",
+    "auto_fill_default_statement_dispositions",
     "batch_decide_matches",
     "build_entry_summary",
     "build_many_to_one_groups",
@@ -232,7 +228,9 @@ __all__ = [
     "pair_fx_legs",
     "paired_transfer_entry_ids",
     "parse_check_resolution_action",
+    "post_and_settle_named_transfers",
     "post_named_transfer_legs",
+    "post_named_transfers_for_user",
     "prune_candidates",
     "reject_match",
     "release_transaction_dispositions",

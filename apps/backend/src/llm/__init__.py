@@ -9,9 +9,11 @@ from src.llm.base import (
     ModelFailureKind,
     estimate_tokens,
 )
-from src.llm.extension import ai_semantic_score
+from src.llm.extension import AgentRunContext, AgentTool, ai_semantic_score
 
 __all__ = [
+    "AgentRunContext",
+    "AgentTool",
     "LLMConfigError",
     "LLMError",
     "ModelCallFailed",

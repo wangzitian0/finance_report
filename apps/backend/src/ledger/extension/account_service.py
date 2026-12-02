@@ -451,3 +451,19 @@ async def ledger_account_deletion_blocker(db: AsyncSession, user_id: UUID, accou
     if opening_exists is not None:
         return "Cannot delete account referenced by opening balance records. Archive it instead."
     return None
+
+
+async def account_has_journal_lines(db: AsyncSession, account_id: UUID) -> bool:
+    """Return True when at least one journal line references ``account_id``."""
+    from src.ledger.orm.journal import JournalLine
+
+    result = await db.execute(select(JournalLine.id).where(JournalLine.account_id == account_id).limit(1))
+    return result.scalar_one_or_none() is not None
+
+
+async def ensure_owned_account(db: AsyncSession, user_id: UUID, account_id: UUID) -> None:
+    """Verify that ``account_id`` exists and belongs to ``user_id``."""
+    try:
+        await get_account(db, user_id, account_id)
+    except AccountNotFoundError as exc:
+        raise ResourceNotFoundError("Account not found") from exc

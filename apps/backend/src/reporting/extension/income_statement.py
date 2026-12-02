@@ -385,9 +385,7 @@ async def _load_classification_breakdown(
 ) -> list[dict[str, Any]]:
     """Build classification breakdown for applied layer-3 categorizations."""
     try:
-        from src.extraction import ClassificationStatus
-        from src.extraction.orm.layer2 import AtomicTransaction
-        from src.extraction.orm.layer3 import TransactionClassification
+        from src.extraction import AtomicTransaction, ClassificationStatus, TransactionClassification
 
         user_txns = (
             select(AtomicTransaction.id.label("txn_id"))

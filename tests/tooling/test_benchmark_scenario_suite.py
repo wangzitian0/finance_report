@@ -427,6 +427,25 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
     assert report["summary"]["p50_seconds"] == 2.0
     assert report["summary"]["p95_seconds"] >= 2.0
     assert report["summary"]["error_code_counts"]["THREE_STATEMENT_MISMATCH"] == 1
+    assert report["summary"]["confidence_curve"] == {
+        "pass_at_1": 2,
+        "pass_at_2": 2,
+        "pass_at_3": 2,
+        "monotonic_non_decreasing": True,
+    }
+    curved = oracle_mod.compute_confidence_curve(
+        [
+            {"status": "PASS", "caliber_count": 1},
+            {"status": "PASS", "caliber_count": 2},
+            {"status": "PASS", "pass_attempt": 3},
+        ]
+    )
+    assert curved == {
+        "pass_at_1": 1,
+        "pass_at_2": 2,
+        "pass_at_3": 3,
+        "monotonic_non_decreasing": True,
+    }
 
     # Any fundamental_accounting_equation break hard-fails even if floor is met
     res_hard_break = [

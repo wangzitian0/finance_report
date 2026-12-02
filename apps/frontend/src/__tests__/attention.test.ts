@@ -90,5 +90,29 @@ it("AC22.6.1 AC22.11.2 AC-reconciliation.fe-ia-reconciliation.10 attention", () 
       processing: [],
     }),
   ).toEqual([]);
+  const readinessItems = buildAttentionItems({
+    readiness: {
+      state: "blocked",
+      blockers: [
+        {
+          code: "statement_continuity_gap",
+          label: "Statement continuity gap",
+          reason: "Missing intermediate statement month(s): 2025-02.",
+          action_href: "/upload?month=2025-02",
+        },
+      ],
+    },
+  });
+  E(readinessItems).toEqual([
+    {
+      id: "readiness:statement_continuity_gap",
+      kind: "report_readiness_blocker",
+      title: "Statement continuity gap",
+      detail: "Report package blocker",
+      reason: "Missing intermediate statement month(s): 2025-02.",
+      confidence: 0,
+      href: "/upload?month=2025-02",
+    },
+  ]);
 });
 // AC-reconciliation.fe-ia-reconciliation.3 AC-reconciliation.fe-ia-reconciliation.6

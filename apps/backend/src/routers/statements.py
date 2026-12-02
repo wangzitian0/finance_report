@@ -12,25 +12,23 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Body, File, Form, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.composition import (
-    auto_fill_default_statement_dispositions,
     compose_correction_callbacks,
     compose_statement_posting_dependencies,
-    ensure_owned_account,
     submit_classify_run,
     submit_parse_pipeline,
 )
+from src.ledger import account_service
+from src.reconciliation import auto_fill_default_statement_dispositions
 from src.deps import Ctx, Pagination, ReadCtx
 from src.extraction import (
     DEFAULT_MAX_DEPTH,
     DEFAULT_STALE_AFTER_DAYS,
     AtomicTransaction,
     BankStatementStatus,
-    ClassificationStatus,
     CorrectionLoopService,
     EvidenceLineageQueryError,
     EvidenceTraversalStep,
@@ -42,31 +40,30 @@ from src.extraction import (
     RunHints,
     RunKind,
     RunTrigger,
-    StatementPostingOutcome,
     StatementRunRecord,
     StatementSummary,
     active_run_kinds,
-    TransactionClassification,
-    UploadedDocument,
     approve_statement_workflow,
     classification_suggestions,
     confirm_reviewed_statement_envelope,
     create_run,
     create_statement_account_from_confirmation,
     current_reviewed_statement_envelope,
-    effective_statement_transaction_filter,
     fail_run,
     find_other_account_statement_matches,
     other_account_matches_not_confirmed,
     find_statement_review_conflicts,
     get_account_statement_coverage,
+    get_active_statement_by_id,
     get_current_statement_extraction_result,
+    has_duplicate_statement_hash,
+    list_pending_classification_suggestions_page,
     list_runs,
-    posting_count_or_conflict,
+    list_statements_page,
+    posting_count_or_conflict as _posting_count_or_conflict,
     list_runs_page,
     list_statement_caliber_results,
     load_evidence_lineage,
-    pending_stage1_review_filter,
     record_classification_feedback,
     record_correction,
     register_statement_source,
@@ -93,7 +90,6 @@ from src.platform import (
     ResourceNotFoundError,
     ServiceUnavailableError,
     ValidationFailedError,
-    paginate,
 )
 from src.runtime import StorageError, StorageService
 from src.schemas import (
@@ -187,61 +183,6 @@ def _txn_direction(txn: AtomicTransaction) -> Literal["IN", "OUT"] | None:
     return None
 
 
-async def _count_classification_suggestions(db: AsyncSession, scope_filter: Any, filters: tuple[Any, ...]) -> int:
-    stmt = (
-        select(func.count(TransactionClassification.id))
-        .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-        .where(scope_filter, *filters)
-    )
-    return int((await db.execute(stmt)).scalar_one() or 0)
-
-
-def _posting_count_or_conflict(outcome: StatementPostingOutcome) -> int:
-    return posting_count_or_conflict(outcome)
-
-
-async def _resolve_uploaded_documents(
-    db: AsyncSession, statements: Sequence[StatementSummary], user_id: UUID
-) -> dict[UUID, UploadedDocument | None]:
-    doc_ids = {s.uploaded_document_id for s in statements if s.uploaded_document_id is not None}
-    by_id = (
-        {
-            d.id: d
-            for d in (
-                await db.execute(
-                    select(UploadedDocument).where(
-                        UploadedDocument.user_id == user_id, UploadedDocument.id.in_(doc_ids)
-                    )
-                )
-            ).scalars()
-        }
-        if doc_ids
-        else {}
-    )
-    resolved: dict[UUID, UploadedDocument | None] = {}
-    missing: list[StatementSummary] = []
-    for s in statements:
-        doc = by_id.get(s.uploaded_document_id) if s.uploaded_document_id is not None else None
-        resolved[s.id] = doc
-        if doc is None:
-            missing.append(s)
-    if missing:
-        by_hash = {
-            d.file_hash: d
-            for d in (
-                await db.execute(
-                    select(UploadedDocument).where(
-                        UploadedDocument.user_id == user_id,
-                        UploadedDocument.file_hash.in_({s.file_hash for s in missing}),
-                    )
-                )
-            ).scalars()
-        }
-        for s in missing:
-            resolved[s.id] = by_hash.get(s.file_hash)
-    return resolved
-
-
 async def _compose_statement_response(
     db: AsyncSession, statement: StatementSummary, user_id: UUID
 ) -> BankStatementResponse:
@@ -262,35 +203,27 @@ def _approval_response(statement: StatementSummary, created_count: int) -> Stage
 
 
 async def _get_statement_or_404(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummary:
-    stmt = (
-        await db.execute(
-            select(StatementSummary).where(
-                StatementSummary.id == statement_id,
-                StatementSummary.user_id == user_id,
-                StatementSummary.status != BankStatementStatus.RETIRED,
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = await get_active_statement_by_id(db, statement_id, user_id)
     if stmt is None:
         raise ResourceNotFoundError("Statement not found")
     return stmt
 
 
-async def _list_statements_by_where(
+async def _list_statements_page_response(
     db: AsyncSession,
     user_id: UUID,
-    *clauses,
+    *,
+    pending_review_only: bool,
     limit: int,
     offset: int,
 ) -> BankStatementListResponse:
-    statements, total = await paginate(
+    statements, documents, total = await list_statements_page(
         db,
-        select(StatementSummary).where(*clauses),
+        user_id,
+        pending_review_only=pending_review_only,
         limit=limit,
         offset=offset,
-        order_by=(StatementSummary.created_at.desc(), StatementSummary.id.desc()),
     )
-    documents = await _resolve_uploaded_documents(db, statements, user_id)
     run_kinds = await active_run_kinds(db, [s.id for s in statements])
     items = [compose_statement_list_item_response(s, documents[s.id]) for s in statements]
     for item in items:
@@ -462,15 +395,9 @@ async def upload_statement(
     file_hash = hashlib.sha256(content).hexdigest()
 
     if account_id is not None:
-        await ensure_owned_account(db, user_id, account_id)
+        await account_service.ensure_owned_account(db, user_id, account_id)
 
-    if (
-        await db.execute(
-            select(StatementSummary.id)
-            .where(StatementSummary.user_id == user_id, StatementSummary.file_hash == file_hash)
-            .limit(1)
-        )
-    ).scalar_one_or_none():
+    if await has_duplicate_statement_hash(db, user_id, file_hash):
         raise ConflictError("Duplicate statement upload")
 
     await db.rollback()
@@ -637,11 +564,10 @@ async def list_statement_runs(statement_id: UUID, *, ctx: ReadCtx, pagination: P
 @router.get("", response_model=BankStatementListResponse)
 async def list_statements(*, ctx: ReadCtx, pagination: Pagination) -> BankStatementListResponse:
     """List non-retired statements for the current user."""
-    return await _list_statements_by_where(
+    return await _list_statements_page_response(
         ctx.db,
         ctx.user_id,
-        StatementSummary.user_id == ctx.user_id,
-        StatementSummary.status != BankStatementStatus.RETIRED,
+        pending_review_only=False,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -650,12 +576,10 @@ async def list_statements(*, ctx: ReadCtx, pagination: Pagination) -> BankStatem
 @router.get("/pending-review", response_model=BankStatementListResponse)
 async def list_pending_review(*, ctx: ReadCtx, pagination: Pagination) -> BankStatementListResponse:
     """List statements pending Stage 1 human review."""
-    return await _list_statements_by_where(
+    return await _list_statements_page_response(
         ctx.db,
         ctx.user_id,
-        StatementSummary.user_id == ctx.user_id,
-        StatementSummary.status == BankStatementStatus.PARSED,
-        pending_stage1_review_filter(),
+        pending_review_only=True,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -738,29 +662,13 @@ async def list_classification_suggestions(
     statement_id: Annotated[UUID | None, Query(description="Optional statement ID filter")] = None,
 ) -> AiSuggestionListResponse:
     """List pending AI classification suggestions in the 60-84 review band."""
-    db, user_id = ctx.db, ctx.user_id
-    scope_filter = (
-        effective_statement_transaction_filter(user_id, statement_id)
-        if statement_id is not None
-        else (AtomicTransaction.user_id == user_id)
+    rows, total = await list_pending_classification_suggestions_page(
+        ctx.db,
+        ctx.user_id,
+        statement_id=statement_id,
+        limit=limit,
+        offset=offset,
     )
-    cls_filters = (
-        TransactionClassification.status == ClassificationStatus.DRAFT,
-        TransactionClassification.confidence_score >= 60,
-        TransactionClassification.confidence_score < 85,
-        func.coalesce(TransactionClassification.tags["corrected_by_user"].astext, "false") != "true",
-    )
-    total = await _count_classification_suggestions(db, scope_filter, cls_filters)
-    rows = (
-        await db.execute(
-            select(TransactionClassification, AtomicTransaction)
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .where(scope_filter, *cls_filters)
-            .order_by(TransactionClassification.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
     items: list[AiSuggestionResponse] = []
     for cls, txn in rows:
         raw_cat = cls.tags.get("category") if isinstance(cls.tags, dict) else None

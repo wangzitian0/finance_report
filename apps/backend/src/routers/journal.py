@@ -2,19 +2,19 @@ from datetime import date as date_type
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
     JournalEntry,
     JournalEntryStatus,
+    list_journal_entries_page,
     post_journal_entry,
     submit_manual_journal_entry,
     void_journal_entry,
 )
 from src.observability import get_logger, log_financial_mutation
-from src.platform import ValidationFailedError, get_owned_or_raise, paginate
+from src.platform import ValidationFailedError, get_owned_or_raise
 from src.schemas import (
     JournalEntryCreate,
     JournalEntryListResponse,
@@ -59,22 +59,14 @@ async def list_journal_entries(
     ctx: ReadCtx,
 ) -> JournalEntryListResponse:
     """List journal entries with pagination and filters."""
-    query = select(JournalEntry).where(JournalEntry.user_id == ctx.user_id)
-
-    if status_filter:
-        query = query.where(JournalEntry.status == status_filter)
-    if start_date:
-        query = query.where(JournalEntry.entry_date >= start_date)
-    if end_date:
-        query = query.where(JournalEntry.entry_date <= end_date)
-
-    entries, total = await paginate(
+    entries, total = await list_journal_entries_page(
         ctx.db,
-        query,
+        user_id=ctx.user_id,
+        status_filter=status_filter,
+        start_date=start_date,
+        end_date=end_date,
         limit=limit,
         offset=offset,
-        options=[selectinload(JournalEntry.lines)],
-        order_by=[JournalEntry.entry_date.desc(), JournalEntry.created_at.desc()],
     )
 
     items = [JournalEntryResponse.model_validate(e) for e in entries]

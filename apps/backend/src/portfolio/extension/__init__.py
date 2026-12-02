@@ -52,6 +52,11 @@ from src.portfolio.extension.portfolio_market import (
     portfolio_market_basis_by_account,
     split_cost_basis_and_residual,
 )
+from src.portfolio.extension.trade_matching import (
+    has_matching_posted_investment_trade,
+    import_payload_brokerage_positions,
+    known_user_asset_identifiers,
+)
 
 __all__ = [
     "BrokerageImportResult",
@@ -69,7 +74,10 @@ __all__ = [
     "get_asset_class_allocation",
     "get_geography_allocation",
     "get_sector_allocation",
+    "has_matching_posted_investment_trade",
     "held_on",
+    "import_payload_brokerage_positions",
+    "known_user_asset_identifiers",
     "load_portfolio_positions",
     "portfolio_basis_for_positions",
     "portfolio_eval_date",

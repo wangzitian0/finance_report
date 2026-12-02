@@ -104,8 +104,7 @@
           "benchmark_cases": [
             "1"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#2987, #3039"
+          "gap_issue": null
         },
         {
           "id": "UC-06",
@@ -880,8 +879,7 @@
             "1",
             "6"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#3302"
+          "gap_issue": null
         },
         {
           "id": "UC-44",
@@ -1025,7 +1023,9 @@
           "backend_test_ref": "apps/backend/tests/ai/test_ai_advisor_service.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/chatPage.test.tsx",
           "e2e_test_ref": "tests/e2e/test_assistant_chat_journey.py",
-          "benchmark_cases": [],
+          "benchmark_cases": [
+            "1"
+          ],
           "gap_issue": null
         }
       ]

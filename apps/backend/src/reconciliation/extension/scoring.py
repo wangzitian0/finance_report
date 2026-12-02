@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import AccountType, JournalEntry
 from src.reconciliation.base.config import ReconciliationConfig
 from src.reconciliation.base.scoring_engine import (

@@ -173,11 +173,9 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         by_id["UC-15"]["backend_endpoint"]
         == "POST /statements/{statement_id}/conflict-resolutions"
     )
-    assert (
-        by_id["UC-43"]["gap_kind"] == "partial"
-        and by_id["UC-43"]["gap_issue"] == "#3302"
-    )
-    assert derive_proof_tier(by_id["UC-43"]) == ProofTier.L1_PARTIAL
+    assert by_id["UC-43"]["gap_issue"] is None and not by_id["UC-43"].get("gap_kind")
+    assert derive_proof_tier(by_id["UC-43"]) == ProofTier.L4_FULL_PROOF
+    assert derive_proof_tier(by_id["UC-05"]) == ProofTier.L4_FULL_PROOF
     assert "Accounting Equation" in by_id["UC-43"]["name"]
     assert (
         by_id["UC-47"]["backend_endpoint"]
@@ -475,12 +473,12 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
             f"{uc['id']} endpoint '{uc['backend_endpoint']}' is still in NON_UI_OPERATION_ALLOWLIST without gap_issue"
         )
 
-    assert by_id["UC-50"]["benchmark_cases"] == []
+    assert by_id["UC-50"]["benchmark_cases"] == ["1"]
     assert (
         by_id["UC-50"]["frontend_test_ref"]
         == "apps/frontend/src/__tests__/chatPage.test.tsx"
     )
-    assert derive_proof_tier(by_id["UC-50"]) == ProofTier.L3_E2E_PROVEN
+    assert derive_proof_tier(by_id["UC-50"]) == ProofTier.L4_FULL_PROOF
     chat_page_test = (repo_root / by_id["UC-50"]["frontend_test_ref"]).read_text(
         encoding="utf-8"
     )
