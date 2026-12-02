@@ -2,17 +2,28 @@
 
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency
 from src.database import create_session_maker_from_db
 from src.ledger.base.validators import ValidationError
-from src.ledger.orm.account import Account, AccountType
+from src.ledger.base.vocabulary import (
+    DEFAULT_BALANCE_SHEET_PREFIX_CODES,
+    REALIZED_FX_GAIN_CODE,
+    REALIZED_FX_LOSS_CODE,
+    AccountType,
+    general_account_name,
+)
+from src.ledger.orm.account import Account
+from src.observability import get_logger
 from src.platform.base.errors import DomainError, ResourceNotFoundError
 from src.schemas.account import AccountCreate, AccountUpdate
+
+logger = get_logger(__name__)
 
 #: Returns the account that a lookup names, or ``None``. It runs on the session that it gets.
 AccountFinder = Callable[[AsyncSession], Awaitable[Account | None]]
@@ -218,6 +229,119 @@ async def get_or_create_unexplained_gap_equity_account(
         code=UNEXPLAINED_GAP_EQUITY_CODE,
         description="System-managed equity account for cross-period statement balance gap calibration",
         match_currency=True,
+    )
+
+
+async def get_or_create_default_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account_type: AccountType,
+    currency: str,
+    name: str | None = None,
+    code: str | None = None,
+    duplicate_logger: Any = None,
+) -> Account:
+    """Resolve or create an active default account scoped by user, type, currency, and name/code."""
+    resolved_currency = Currency.of(currency).code
+    resolved_name = name or general_account_name(account_type, resolved_currency)
+    resolved_code = code
+    if resolved_code is None and (prefix_and_code := DEFAULT_BALANCE_SHEET_PREFIX_CODES.get(account_type)):
+        if resolved_name.startswith(prefix_and_code[0]):
+            resolved_code = prefix_and_code[1]
+
+    cache = db.info.setdefault("_default_account_cache", {})
+    cache_key = (
+        (user_id, resolved_name, account_type, resolved_currency)
+        if resolved_code is None
+        else (user_id, resolved_name, account_type, resolved_currency, resolved_code)
+    )
+    if cache_key in cache:
+        return cache[cache_key]
+
+    async def find(session: AsyncSession) -> Account | None:
+        if resolved_code is not None:
+            return (
+                await session.execute(
+                    select(Account)
+                    .where(
+                        Account.type == account_type,
+                        Account.currency == resolved_currency,
+                        Account.user_id == user_id,
+                        Account.is_active.is_(True),
+                        or_(Account.code == resolved_code, Account.name == resolved_name),
+                    )
+                    .order_by((Account.code == resolved_code).desc(), Account.created_at, Account.id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        accounts = list(
+            (
+                await session.execute(
+                    select(Account)
+                    .where(
+                        Account.name == resolved_name,
+                        Account.type == account_type,
+                        Account.currency == resolved_currency,
+                        Account.user_id == user_id,
+                        Account.is_active.is_(True),
+                    )
+                    .order_by(Account.created_at, Account.id)
+                    .limit(2)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(accounts) > 1:
+            (duplicate_logger or logger).error(
+                "A user holds more than one default account with one name; the oldest is used",
+                user_id=str(user_id),
+                account_name=resolved_name,
+                account_ids=[str(account.id) for account in accounts],
+            )
+        return accounts[0] if accounts else None
+
+    account = await find_or_create_account(
+        db,
+        user_id=user_id,
+        find=find,
+        build=lambda: Account(
+            user_id=user_id,
+            name=resolved_name,
+            code=resolved_code,
+            type=account_type,
+            currency=resolved_currency,
+        ),
+    )
+    cache[cache_key] = account
+    return account
+
+
+async def get_or_create_fx_gain_loss_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    base_currency: str,
+    is_gain: bool,
+) -> Account:
+    """Resolve or create the user's Realized FX Gain (4210) or Realized FX Loss (5310) account."""
+    if is_gain:
+        return await get_or_create_default_account(
+            db,
+            user_id=user_id,
+            account_type=AccountType.INCOME,
+            currency=base_currency,
+            name="Realized FX Gain",
+            code=REALIZED_FX_GAIN_CODE,
+        )
+    return await get_or_create_default_account(
+        db,
+        user_id=user_id,
+        account_type=AccountType.EXPENSE,
+        currency=base_currency,
+        name="Realized FX Loss",
+        code=REALIZED_FX_LOSS_CODE,
     )
 
 

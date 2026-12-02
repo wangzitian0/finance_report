@@ -243,13 +243,13 @@ async def test_consistency_checks_list_endpoint_limit_bounds(client, limit: int,
 @pytest.mark.parametrize(
     ("action", "desc_out", "desc_in", "expected_confidence"),
     [
-        (CheckResolutionAction.APPROVE, "Transfer to B", "Transfer from A", 75),
-        (CheckResolutionAction.APPROVE, "TRANSFER TO SAVINGS ACCOUNT", "TRANSFER FROM CURRENT ACCOUNT", 74),
+        (CheckResolutionAction.APPROVE, "Transfer to B", "Transfer from A", 76),
+        (CheckResolutionAction.APPROVE, "TRANSFER TO SAVINGS ACCOUNT", "TRANSFER FROM CURRENT ACCOUNT", 75),
         (
             CheckResolutionAction.APPROVE,
             "IBG TRANSFER TO B REF TRF20260310001",
             "IBG TRANSFER FROM A REF TRF20260310001",
-            80,
+            84,
         ),
         (CheckResolutionAction.REJECT, "Transfer to B", "Transfer from A", None),
     ],

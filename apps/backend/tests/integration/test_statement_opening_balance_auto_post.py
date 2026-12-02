@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 pytestmark = pytest.mark.integration
-from src.config_app import set_base_currency
+from src.identity import set_base_currency
 from src.extraction import (
     BankStatementStatus,
     ClassificationStatus,

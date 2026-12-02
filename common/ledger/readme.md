@@ -6,10 +6,11 @@
 
 | Concern | Location |
 |---|---|
-| Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py` |
-| Processing & transfer legs | `apps/backend/src/ledger/extension/processing.py` |
-| Pure processing rules | `apps/backend/src/ledger/base/processing.py` |
-| Account & equity resolution | `apps/backend/src/ledger/extension/account_service.py` |
+| Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/anchored_posting.py` |
+| Narrow-waist posting & FX splits | `BalancedPostingCommand`, `submit_balanced_posting_command`, `apps/backend/src/ledger/splits.py` (`calculate_fx_transfer_split`) |
+| Processing & transfer legs | `apps/backend/src/ledger/extension/processing.py` (`post_fx_transfer_entries`) |
+| Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`AccountSubtype`, `general_account_name`, `derive_account_subtype`) |
+| Account, FX & equity resolution | `apps/backend/src/ledger/extension/account_service.py` (`get_or_create_default_account`, `get_or_create_fx_gain_loss_account`) |
 | ORM models | `apps/backend/src/ledger/orm/account.py`, `apps/backend/src/ledger/orm/journal.py` |
 | Schemas | `apps/backend/src/schemas/journal.py`, `apps/backend/src/schemas/account.py` |
 
@@ -31,7 +32,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 - Database triggers and constraints reject posted/reconciled entries with `< 2` lines, unbalanced base totals, or missing FX rates, and forbid direct updates/deletes on posted/reconciled facts.
 - Correction uses append-only void/reversal preserving the original entry's historical base currency (`journal_entries.base_currency`), line order (`journal_lines.line_no`), and scale (2dp amounts, 6dp FX rates).
 - `JOURNAL_MEMO_MAX_LENGTH` (`500`) is enforced at input schemas and truncated cleanly by `fit_journal_memo` before anchor hashing.
-- All financial writes enter through `submit_anchored_journal_entry` (or batch port `submit_anchored_journal_entries`), which verifies tenant-scoped `TraceRecord` authority (`anchored|legacy_unproven`, joined via `current_anchored_journal_entries`).
+- All financial writes enter through `submit_balanced_posting_command` (`BalancedPostingCommand`) or `submit_anchored_journal_entry` (and batch port `submit_anchored_journal_entries`), which enforce base-currency balance (`<= 0.01`), tenant ownership, and audit `TraceRecord` authority (`anchored|legacy_unproven`, joined via `current_anchored_journal_entries`). Cross-currency transfers route through `1199 Processing` (`calculate_fx_transfer_split` / `post_fx_transfer_entries`) and book realized FX variance to `4210 Realized FX Gain` / `5310 Realized FX Loss`. `ledger` contains zero English transfer-keyword heuristics.
 - Journal lines enforce strict tenant ownership (`Account.user_id == JournalEntry.user_id == user_id`).
 - Account `parent_id` enforces tenant ownership (`get_account(db, user_id, parent_id)`) on create/update and rejects self-parenting (`parent_id == account_id`).
 

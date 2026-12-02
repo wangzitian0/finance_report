@@ -19,6 +19,7 @@ from src.identity.base.types.user import (
     BaseCurrencyUpdate,
     UserAiSettingsResponse,
     UserAiSettingsUpdate,
+    UserContext,
 )
 
 __all__ = [
@@ -30,5 +31,6 @@ __all__ = [
     "RegisterRequest",
     "UserAiSettingsResponse",
     "UserAiSettingsUpdate",
+    "UserContext",
     "normalize_email",
 ]

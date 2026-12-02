@@ -7,7 +7,7 @@ operator override app-level settings (starting with the base currency) without
 redeploying. The row of ``BASE_CURRENCY_KEY`` is the operator default for all
 users. No API writes it: a user's own value lives in ``users.base_currency``
 (#2539). The effective value is "own value, else this row, else env default" —
-see ``src.config_app.get_effective_base_currency``.
+see ``src.identity.get_effective_base_currency``.
 
 The table is a generic ``key -> value`` store (text columns) so future app-level
 settings reuse the same row shape; ``key`` is unique so each setting has exactly

@@ -1,12 +1,8 @@
-"""App-level configuration accessors (#1340, Phase D; user scope #2539).
+"""Identity-owned user settings and base reporting currency accessors."""
 
-The base reporting currency has three levels. A user may store an own value
-(``users.base_currency``). The operator may store a default for all users in the
-``app_config`` table. The env-only ``settings.base_currency`` applies when neither
-exists. ``get_effective_base_currency`` queries both levels cleanly, and HTTP
-request handlers memoize it per request via ``src.request_context.RequestContext``.
-"""
+from __future__ import annotations
 
+from collections.abc import Mapping
 from inspect import isawaitable
 from typing import Any
 from uuid import UUID
@@ -17,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from src.audit.money import Currency
 from src.config import settings
-from src.identity import User
-from src.platform.orm.app_config import BASE_CURRENCY_KEY, AppConfig
+from src.identity.base.types.user import UserContext
+from src.identity.extension.sql import User
+from src.platform import BASE_CURRENCY_KEY, AppConfig, ResourceNotFoundError
 
 
 async def _scalar_str(db: AsyncSession, stmt: Any) -> str | None:
@@ -70,16 +67,43 @@ async def get_effective_base_currency(db: AsyncSession, *, user_id: UUID) -> str
 
 
 async def set_base_currency(db: AsyncSession, code: str, *, user_id: UUID) -> str:
-    """Persist the user's own base currency and return the stored value.
-
-    ``code`` must already be a valid ISO 4217 code (the request schema validates
-    it). Only the row of ``user_id`` changes; the operator default stays as is.
-    """
+    """Persist the user's own base currency and return the stored value."""
     normalized = Currency(code).code
     user = await db.get(User, user_id)
     if user is None:
-        raise LookupError(f"user {user_id} does not exist")
+        raise ResourceNotFoundError("User not found")
     user.base_currency = normalized
-    # Service flushes; the router owns the commit (transaction-boundary policy).
     await db.flush()
     return normalized
+
+
+async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, bool]:
+    """Return raw AI setting overrides for ``user_id`` or raise ResourceNotFoundError."""
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise ResourceNotFoundError("User not found")
+    return dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
+
+
+async def update_user_ai_settings(
+    db: AsyncSession,
+    updates: Mapping[str, bool],
+    *,
+    user_id: UUID,
+) -> dict[str, bool]:
+    """Merge and flush AI setting overrides for ``user_id``; caller owns commit."""
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise ResourceNotFoundError("User not found")
+    existing = dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
+    user.ai_settings = {**existing, **updates}
+    await db.flush()
+    await db.refresh(user)
+    return dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
+
+
+async def get_user_context(db: AsyncSession, *, user_id: UUID) -> UserContext:
+    """Return read-only UserContext with effective base currency and AI overrides."""
+    base_currency = await get_effective_base_currency(db, user_id=user_id)
+    ai_settings = await get_user_ai_settings(db, user_id=user_id)
+    return UserContext(user_id=user_id, base_currency=base_currency, ai_settings=ai_settings)

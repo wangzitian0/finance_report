@@ -14,11 +14,10 @@ from src.ledger import (
     TransferAccountCurrencyMismatchError,
     create_transfer_in_entry,
     create_transfer_out_entry,
-    detect_transfer_pattern,
 )
 from src.observability import get_logger
 from src.platform import require_base_currency
-from src.reconciliation.base import ReconciliationRepository
+from src.reconciliation.base import ReconciliationRepository, detect_transfer_pattern
 from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
 
 logger = get_logger(__name__)

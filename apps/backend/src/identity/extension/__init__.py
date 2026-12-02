@@ -38,6 +38,12 @@ _LAZY = {
     "decode_access_token": "src.identity.extension.security",
     "hash_password": "src.identity.extension.security",
     "verify_password": "src.identity.extension.security",
+    "get_effective_base_currency": "src.identity.extension.settings",
+    "get_operator_base_currency": "src.identity.extension.settings",
+    "get_user_ai_settings": "src.identity.extension.settings",
+    "get_user_context": "src.identity.extension.settings",
+    "set_base_currency": "src.identity.extension.settings",
+    "update_user_ai_settings": "src.identity.extension.settings",
     "SqlUserRepository": "src.identity.extension.sql",
     "User": "src.identity.extension.sql",
     "get_user_ai_overrides": "src.identity.extension.sql",
@@ -56,7 +62,11 @@ __all__ = [
     "create_access_token",
     "decode_access_token",
     "get_current_user_id",
+    "get_effective_base_currency",
     "get_me",
+    "get_operator_base_currency",
+    "get_user_ai_settings",
+    "get_user_context",
     "hash_password",
     "is_safe_purge_environment",
     "login",
@@ -65,6 +75,8 @@ __all__ = [
     "register",
     "register_rate_limiter",
     "register_user",
+    "set_base_currency",
+    "update_user_ai_settings",
     "verify_password",
 ]
 
@@ -102,5 +114,13 @@ if TYPE_CHECKING:  # pragma: no cover - static type-checker view of the lazy exp
         decode_access_token,
         hash_password,
         verify_password,
+    )
+    from src.identity.extension.settings import (
+        get_effective_base_currency,
+        get_operator_base_currency,
+        get_user_ai_settings,
+        get_user_context,
+        set_base_currency,
+        update_user_ai_settings,
     )
     from src.identity.extension.sql import SqlUserRepository, User, get_user_ai_overrides

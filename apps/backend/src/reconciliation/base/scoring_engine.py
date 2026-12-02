@@ -11,6 +11,23 @@ from typing import Literal
 from src.reconciliation.base.config import ReconciliationConfig
 
 ReconciliationConfidenceTier = Literal["HIGH", "MEDIUM", "LOW"]
+TRANSFER_KEYWORDS: tuple[str, ...] = (
+    "transfer",
+    "payment to",
+    "fund transfer",
+    "withdrawal",
+    "paynow",
+    "fast",
+    "giro",
+)
+
+
+def detect_transfer_pattern(description: str | None) -> bool:
+    """Return True when description matches a candidate internal-transfer keyword."""
+    if not description:
+        return False
+    lower = description.lower()
+    return any(kw in lower for kw in TRANSFER_KEYWORDS)
 
 
 def derive_reconciliation_score_tier(score: int | None) -> ReconciliationConfidenceTier:

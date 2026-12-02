@@ -20,6 +20,7 @@ from src.identity.base.types import (
     RegisterRequest,
     UserAiSettingsResponse,
     UserAiSettingsUpdate,
+    UserContext,
     normalize_email,
 )
 
@@ -32,6 +33,7 @@ __all__ = [
     "RegisterRequest",
     "UserAiSettingsResponse",
     "UserAiSettingsUpdate",
+    "UserContext",
     "UserRepository",
     "normalize_email",
 ]

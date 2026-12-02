@@ -20,7 +20,7 @@ from src.advisor import (
     ChatSessionStatus,
     detect_language,
 )
-from src.config_app import get_effective_base_currency
+from src.identity import get_effective_base_currency
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
 from src.observability import get_logger, record_core_loop_degraded

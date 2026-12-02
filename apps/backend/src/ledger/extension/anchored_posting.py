@@ -33,8 +33,10 @@ from src.audit import (
 )
 from src.audit.extension.trace_emitter import TraceEmitter
 from src.audit.extension.trace_repository import SqlTraceRecordRepository
+from src.audit.money import Currency
 from src.ledger.base.decision_anchor import DecisionAnchor, DecisionAnchorError, journal_command_target
-from src.ledger.base.validators import ValidationError
+from src.ledger.base.memo import fit_journal_memo
+from src.ledger.base.validators import ValidationError, validate_fx_rates, validate_journal_balance
 from src.ledger.extension.repository import (
     AnchoredEntryDraft,
     _create_anchored_journal_entries,
@@ -53,10 +55,13 @@ from src.ledger.orm.journal import (
 
 __all__ = [
     "AnchoredJournalCommand",
+    "BalancedPostingCommand",
+    "JournalCommandLine",
     "current_anchored_journal_entries",
     "ledger_trace_policy_registry",
     "submit_anchored_journal_entries",
     "submit_anchored_journal_entry",
+    "submit_balanced_posting_command",
     "submit_manual_journal_entry",
     "submit_system_journal_entry",
     "validate_manual_journal_entry_for_post",
@@ -149,6 +154,62 @@ class AnchoredJournalCommand:
             memo=memo,
             lines=tuple(JournalCommandLine.from_mapping(line, base_currency=base_currency) for line in lines_data),
             source_type=source_type,
+            source_id=source_id,
+            source_identity=source_identity,
+            decision_anchor=decision_anchor,
+            post_immediately=post_immediately,
+        )
+
+    @property
+    def lines_data(self) -> list[dict[str, object]]:
+        return [line.as_mapping() for line in self.lines]
+
+
+@dataclass(frozen=True, slots=True)
+class BalancedPostingCommand:
+    """Cross-domain narrow-waist command for balanced double-entry ledger writes."""
+
+    entry_date: date
+    memo: str
+    lines: tuple[JournalCommandLine, ...]
+    base_currency: str
+    source_type: JournalEntrySourceType
+    operation: str
+    source_id: UUID | None = None
+    source_identity: str | None = None
+    decision_anchor: DecisionAnchor | None = None
+    post_immediately: bool = True
+
+    def __post_init__(self) -> None:
+        normalized_base = Currency.of(self.base_currency).code
+        object.__setattr__(self, "base_currency", normalized_base)
+        object.__setattr__(self, "memo", fit_journal_memo(self.memo))
+        validate_fx_rates(self.lines, base_currency=normalized_base)
+        validate_journal_balance(self.lines, base_currency=normalized_base)
+
+    @classmethod
+    def from_mappings(
+        cls,
+        *,
+        entry_date: date,
+        memo: str,
+        lines_data: Sequence[Mapping[str, object]],
+        base_currency: str,
+        source_type: JournalEntrySourceType,
+        operation: str,
+        source_id: UUID | None = None,
+        source_identity: str | None = None,
+        decision_anchor: DecisionAnchor | None = None,
+        post_immediately: bool = True,
+    ) -> BalancedPostingCommand:
+        normalized_base = Currency.of(base_currency).code
+        return cls(
+            entry_date=entry_date,
+            memo=memo,
+            lines=tuple(JournalCommandLine.from_mapping(line, base_currency=normalized_base) for line in lines_data),
+            base_currency=normalized_base,
+            source_type=source_type,
+            operation=operation,
             source_id=source_id,
             source_identity=source_identity,
             decision_anchor=decision_anchor,
@@ -747,3 +808,43 @@ async def submit_anchored_journal_entries(
     for entry, i in zip(created, fresh, strict=True):
         results[i] = entry
     return [results[i] for i in range(len(commands))]
+
+
+async def submit_balanced_posting_command(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    command: BalancedPostingCommand,
+    trace_repository: Any = None,
+) -> JournalEntry:
+    """Validate and persist a cross-domain BalancedPostingCommand through ledger's sole write waist."""
+    if command.decision_anchor is not None:
+        anchored = AnchoredJournalCommand(
+            entry_date=command.entry_date,
+            memo=command.memo,
+            lines=command.lines,
+            source_type=command.source_type,
+            source_id=command.source_id,
+            source_identity=command.source_identity or command.decision_anchor.target.id,
+            decision_anchor=command.decision_anchor,
+            post_immediately=command.post_immediately,
+        )
+        return await submit_anchored_journal_entry(
+            db,
+            user_id=user_id,
+            command=anchored,
+            base_currency=command.base_currency,
+            trace_repository=trace_repository,
+        )
+    return await submit_system_journal_entry(
+        db,
+        user_id=user_id,
+        entry_date=command.entry_date,
+        memo=command.memo,
+        lines_data=command.lines_data,
+        base_currency=command.base_currency,
+        operation=command.operation,
+        source_id=command.source_id,
+        source_type=command.source_type,
+        post_immediately=command.post_immediately,
+    )

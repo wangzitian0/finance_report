@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import src.ledger as ledger_pkg
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.ledger import (
@@ -17,7 +18,6 @@ from src.ledger import (
     calculate_account_balance,
     create_transfer_in_entry,
     create_transfer_out_entry,
-    detect_transfer_pattern,
     find_transfer_pairs,
     fit_journal_memo,
     get_or_create_processing_account,
@@ -29,7 +29,7 @@ from src.ledger.base.memo import JOURNAL_MEMO_MAX_LENGTH
 from src.ledger.base.processing import _calculate_pair_confidence, _score_amount_match, _score_date_proximity
 from src.ledger.extension.account_service import list_accounts
 from src.ledger.orm.journal import JournalEntry
-from src.reconciliation import score_description
+from src.reconciliation import detect_transfer_pattern, score_description
 from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory, UserFactory
 from tests.ledger._ledger_helpers import make_account, make_entry
 
@@ -210,7 +210,14 @@ def test_scoring_and_pair_confidence_edge_cases() -> None:
         processing_account_id=None,
         description_scorer=score_description,
     )
-    assert s1 > 0 and bd1["amount"] == 100.0 and bd2["amount"] == 100.0 and bd3["amount"] == 0.0
+    assert not hasattr(ledger_pkg, "detect_transfer_pattern")
+    assert (
+        s1 == 100
+        and "history" not in bd1
+        and bd1["amount"] == 100.0
+        and bd2["amount"] == 100.0
+        and bd3["amount"] == 0.0
+    )
 
     assert JOURNAL_MEMO_MAX_LENGTH == JournalEntry.__table__.c.memo.type.length == 500
     assert fit_journal_memo("x" * 600) == "x" * 500 and fit_journal_memo("x" * 499) == "x" * 499

@@ -58,7 +58,7 @@ def test_shift_months_calculation() -> None:
 async def test_compute_personal_data_quality_clean_and_defaults_to_base_currency(
     db: AsyncSession, test_user: User
 ) -> None:
-    from src.config_app import set_base_currency
+    from src.identity import set_base_currency
     from src.routers.reports import get_data_quality_health
 
     empty_res = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 1), currency="SGD")

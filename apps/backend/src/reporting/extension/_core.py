@@ -19,8 +19,8 @@ from src.ledger import (
     JournalEntry,
     JournalLine,
     account_service,
+    active_journal_entry_filter,
 )
-from src.ledger.orm.journal import active_journal_entry_filter
 from src.observability import ErrorIds, get_logger
 from src.platform import require_base_currency
 from src.pricing import (

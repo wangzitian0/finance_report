@@ -35,7 +35,7 @@ from src.extraction.orm.correction import CorrectionLog
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_run import StatementRun
-from src.ledger import Account, AccountType
+from src.ledger import Account, AccountType, general_account_name
 from src.observability import get_logger
 from src.platform import ConflictError, ValidationFailedError
 
@@ -121,10 +121,6 @@ CATEGORY_ACCOUNTS: dict[TransactionCategory, tuple[str, AccountType]] = {
     TransactionCategory.FEES: ("Expense - Fees", AccountType.EXPENSE),
     TransactionCategory.OTHER_EXPENSE: ("Expense - Other", AccountType.EXPENSE),
 }
-
-
-def general_account_name(account_type: AccountType, currency: str) -> str:
-    return f"General {account_type.value.capitalize()} ({currency})"
 
 
 def balance_sheet_intent(category: TransactionCategory, direction: TransactionDirection) -> EconomicIntent:

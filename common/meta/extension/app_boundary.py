@@ -230,7 +230,6 @@ BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset(
 
 BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset(
     {
-        "extraction/extension/correction_service.py::src.ledger.extension.repository::void_journal_entry",
         "portfolio/extension/allocation.py::src.extraction.orm.layer2::AtomicPosition",
         "portfolio/extension/holdings.py::src.extraction.orm.layer2::AtomicPosition",
         "portfolio/extension/performance.py::src.extraction.orm.layer2::AtomicPosition",
@@ -252,12 +251,8 @@ BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset(
         "reconciliation/extension/reviewed_disposition.py::src.extraction.orm.layer2::AtomicTransaction",
         "reconciliation/extension/scoring.py::src.extraction.orm.layer2::AtomicTransaction",
         "reconciliation/extension/transfer_pairs.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reporting/extension/_core.py::src.ledger.orm.journal::active_journal_entry_filter",
-        "reporting/extension/annualized_income.py::src.ledger.orm.journal::active_journal_entry_filter",
-        "reporting/extension/cash_flow.py::src.ledger.orm.journal::active_journal_entry_filter",
         "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AssetType",
         "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AtomicPosition",
-        "reporting/extension/framework_policy.py::src.ledger.orm.journal::active_journal_entry_filter",
         "reporting/extension/framework_policy.py::src.pricing.orm.market_data::StockPrice",
         "reporting/extension/income_statement.py::src.extraction.orm.layer2::AtomicTransaction",
         "reporting/extension/income_statement.py::src.extraction.orm.layer3::TransactionClassification",
@@ -273,7 +268,6 @@ BASELINE_L4_INLINE_SQL_IMPORTS: frozenset[str] = frozenset(
         "routers/journal.py::sqlalchemy.select",
         "routers/reports.py::sqlalchemy.select",
         "routers/statements.py::sqlalchemy.select",
-        "routers/user_settings.py::sqlalchemy.select",
     }
 )
 

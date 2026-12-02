@@ -11,13 +11,13 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
 from src.config import settings
-from src.config_app import get_effective_base_currency, get_operator_base_currency
+from src.identity import get_effective_base_currency, get_operator_base_currency
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
     BROKERAGE_IMPORTABLE_STATUSES,
@@ -48,10 +48,8 @@ from src.extraction import (
     clear_brokerage_import_failure,
     effective_statement_transaction_filter,
     extraction_trace_policy_registry,
-    general_account_name,
     get_active_run,
     get_current_statement_extraction_result,
-    get_or_create_account,
     lock_statement_for_run,
     record_brokerage_import_failure,
     resolve_statement_transactions,
@@ -106,11 +104,6 @@ from src.reconciliation import (
 from src.runtime import StorageService
 
 logger = get_logger(__name__)
-
-_DEFAULT_BALANCE_SHEET_CODES: dict[AccountType, tuple[str, str]] = {
-    AccountType.ASSET: ("Investments (", "1310"),
-    AccountType.LIABILITY: ("Loans Payable (", "2210"),
-}
 
 
 def compose_financial_trace_emitter(db: AsyncSession) -> TraceEmitter:
@@ -238,46 +231,14 @@ async def _get_or_create_default_counter_account(
     name: str | None = None,
     code: str | None = None,
 ) -> Account:
-    resolved_name = name or general_account_name(account_type, currency)
-    resolved_code = code
-    if resolved_code is None and (prefix_and_code := _DEFAULT_BALANCE_SHEET_CODES.get(account_type)):
-        if resolved_name.startswith(prefix_and_code[0]):
-            resolved_code = prefix_and_code[1]
-    if resolved_code is None:
-        return await get_or_create_account(
-            db, name=resolved_name, account_type=account_type, currency=currency, user_id=user_id
-        )
-    cache = db.info.setdefault("_default_account_cache", {})
-    cache_key = (user_id, resolved_name, account_type, currency)
-    if cache_key in cache:
-        return cache[cache_key]
-
-    async def find(session: AsyncSession) -> Account | None:
-        return (
-            await session.execute(
-                select(Account)
-                .where(
-                    Account.type == account_type,
-                    Account.currency == currency,
-                    Account.user_id == user_id,
-                    Account.is_active.is_(True),
-                    or_(Account.code == resolved_code, Account.name == resolved_name),
-                )
-                .order_by((Account.code == resolved_code).desc(), Account.created_at, Account.id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-    account = await account_service.find_or_create_account(
+    return await account_service.get_or_create_default_account(
         db,
         user_id=user_id,
-        find=find,
-        build=lambda: Account(
-            user_id=user_id, name=resolved_name, code=resolved_code, type=account_type, currency=currency
-        ),
+        account_type=account_type,
+        currency=currency,
+        name=name,
+        code=code,
     )
-    cache[cache_key] = account
-    return account
 
 
 def _statement_unmatched_txns_query(statement: StatementSummary, user_id: UUID):

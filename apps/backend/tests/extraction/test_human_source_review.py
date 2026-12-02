@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from src.audit import TraceRecord, TraceResult, TraceScope, TraceTargetClass, VersionedTraceRef
-from src.config_app import set_base_currency
+from src.identity import set_base_currency
 from src.extraction import (
     BankStatementStatus,
     DocumentSource,
