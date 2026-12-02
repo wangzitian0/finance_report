@@ -5,6 +5,8 @@ import pytest
 from pydantic import ValidationError
 from src.schemas.extraction import AiFeedbackRequest, AiFeedbackResponse, AiSuggestionListResponse, AiSuggestionResponse
 
+pytestmark = pytest.mark.no_db
+
 
 def test_ai_feedback_and_suggestion_schemas():
     accept = AiFeedbackRequest(suggestion_id=uuid4(), action="accept")

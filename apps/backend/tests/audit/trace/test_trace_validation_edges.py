@@ -31,6 +31,8 @@ from src.audit import (
 from src.audit.base.trace import current_heads
 from tests.audit.trace.conftest import authority, decision_policy, observation
 
+pytestmark = pytest.mark.no_db
+
 
 @dataclass(frozen=True, slots=True)
 class PermissivePolicy:

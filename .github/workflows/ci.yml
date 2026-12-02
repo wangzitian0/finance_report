@@ -311,6 +311,7 @@ jobs:
             --group ${{ matrix.shard }} \
             --splitting-algorithm=least_duration \
             --durations-path ci/backend-test-durations.json \
+            --exclude-subdir integration \
             > "$RUNNER_TEMP/backend-shard-tests.txt"
           BACKEND_SHARD_TESTS=()
           while IFS= read -r test_file; do
@@ -327,7 +328,7 @@ jobs:
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
           uv run --no-sync pytest -n auto -v \
-            -m "not slow and not e2e and not integration" \
+            -m "not slow and not perf and not e2e and not integration" \
             "${COV_ARGS[@]}" \
             --dist load \
             --junit-xml=test-results/backend-shard-${{ matrix.shard }}.xml \
@@ -419,7 +420,7 @@ jobs:
             export COVERAGE_FILE="cov-data-integration"
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
-          uv run --no-sync pytest -n auto -v \
+          uv run --no-sync pytest tests/integration -n auto -v \
             --override-ini addopts="" \
             -m "integration" \
             "${COV_ARGS[@]}" \

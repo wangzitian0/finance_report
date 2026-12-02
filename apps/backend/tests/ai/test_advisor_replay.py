@@ -7,6 +7,8 @@ import pytest
 
 from src.advisor.extension.service import AIAdvisorService
 
+pytestmark = pytest.mark.no_db
+
 CONVERSATION = [
     {"role": "system", "content": "You are a terse assistant. Answer each question with one lowercase word."},
     {"role": "user", "content": "Name a color."},

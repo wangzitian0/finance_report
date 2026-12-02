@@ -23,6 +23,8 @@ from src.platform import (
     ValidationFailedError,
 )
 
+pytestmark = pytest.mark.no_db
+
 
 class TestBaseAppException:
     def test_base_app_exception_fields_and_raise(self) -> None:

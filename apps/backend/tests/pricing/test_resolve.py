@@ -13,6 +13,8 @@ from src.pricing.base.policy import ResolutionPolicy
 from src.pricing.base.subject import PriceableSubject
 from src.pricing.extension.resolve import resolve, resolve_series
 
+pytestmark = pytest.mark.no_db
+
 _SUBJ, _OTHER = PriceableSubject.security("AAPL"), PriceableSubject.security("MSFT")
 
 

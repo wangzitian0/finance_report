@@ -16,6 +16,8 @@ from src.ledger import AccountType, Direction, JournalLineContribution, Resolved
 from src.pricing import ManualValuationBasis, ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
 from src.reporting import PackageSectionContribution, build_personal_report_package_traceability_payload
 
+pytestmark = pytest.mark.no_db
+
 LINEAR_CONTRIBUTIONS = 5000
 LINEAR_BUDGET_SECONDS = 0.1
 ALL_SECTIONS = (

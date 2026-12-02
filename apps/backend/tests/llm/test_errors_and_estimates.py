@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from src.llm import LLMConfigError, LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
+import pytest
+
+pytestmark = pytest.mark.no_db
 
 
 def test_the_errors_of_a_model_call_are_llm_errors_with_a_retry_flag() -> None:

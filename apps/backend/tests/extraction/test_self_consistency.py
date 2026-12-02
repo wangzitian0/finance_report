@@ -8,6 +8,8 @@ import pytest
 from src.config import settings
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
+pytestmark = pytest.mark.no_db
+
 
 def _bank(diff: str = "0"):
     txn_amount = Decimal("100.00") - Decimal(diff)

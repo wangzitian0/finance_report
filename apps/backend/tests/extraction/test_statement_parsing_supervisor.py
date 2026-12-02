@@ -91,7 +91,7 @@ async def test_parsing_heartbeat_enforces_max_wall_clock_seconds(db, test_user):
             interval_seconds=0.01,
             max_wall_clock_seconds=0.04,
         ):
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.15)
     assert (
         classify_run_failure_code(error_type=type(exc_info.value).__name__, message=str(exc_info.value))
         is RunFailureCode.PARSE_WALL_CLOCK_TIMEOUT
@@ -141,7 +141,7 @@ async def _wait_for_beat(maker, run_id, since: datetime, timeout: float = 20.0) 
     deadline = asyncio.get_running_loop().time() + timeout
     while (await _run_row(maker, run_id)).heartbeat_at <= since:
         assert asyncio.get_running_loop().time() < deadline, "no heartbeat landed"
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.01)
 
 
 async def test_AC_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_stops(db, test_user):
@@ -157,11 +157,11 @@ async def test_AC_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_sto
     before = (await _run_row(maker, run_id)).heartbeat_at
     async with maker() as s:
         statement_updated_at = (await s.get(StatementSummary, statement.id, populate_existing=True)).updated_at
-    async with parsing_heartbeat(run_id, maker, interval_seconds=0.05):
+    async with parsing_heartbeat(run_id, maker, interval_seconds=0.02):
         await _wait_for_beat(maker, run_id, before)
         count = await reap_stale_parsing_runs(maker)
     after_block = (await _run_row(maker, run_id)).heartbeat_at
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(0.1)
     await db.refresh(statement)
     assert (count, statement.status, statement.updated_at, (await _run_row(maker, run_id)).heartbeat_at) == (
         0,
@@ -185,11 +185,11 @@ async def test_AC_extraction_2960_6_the_heartbeat_does_not_touch_a_row_that_left
         (await _run_row(maker, failed_run_id)).heartbeat_at,
         (await _run_row(maker, live_run_id)).heartbeat_at,
     )
-    async with parsing_heartbeat(live_run_id, maker, interval_seconds=0.05):
+    async with parsing_heartbeat(live_run_id, maker, interval_seconds=0.02):
         await _wait_for_beat(maker, live_run_id, live_before)
     with pytest.raises(StaleRun):
-        async with parsing_heartbeat(failed_run_id, maker, interval_seconds=0.05):
-            await asyncio.sleep(5)
+        async with parsing_heartbeat(failed_run_id, maker, interval_seconds=0.02):
+            await asyncio.sleep(0.2)
     assert (await _run_row(maker, failed_run_id)).heartbeat_at == failed_before
 
 
@@ -212,7 +212,7 @@ async def test_AC_extraction_2960_9_the_use_case_beats_while_parse_document_runs
 
     service = ExtractionService()
     service.parse_documents = slow_parse
-    monkeypatch.setattr(supervisor, "PARSING_HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(supervisor, "PARSING_HEARTBEAT_INTERVAL_SECONDS", 0.02)
 
     async def no_router(**_kwargs) -> None:
         return None

@@ -28,6 +28,8 @@ from src.extraction import (
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
+pytestmark = pytest.mark.no_db
+
 
 def _complete_result() -> StatementExtractionResult:
     return StatementExtractionResult.create(

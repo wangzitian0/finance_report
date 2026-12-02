@@ -5,6 +5,9 @@ from pathlib import Path
 
 from src.database import Base
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
+import pytest
+
+pytestmark = pytest.mark.no_db
 
 
 def _dotted_name(node: ast.expr) -> str | None:

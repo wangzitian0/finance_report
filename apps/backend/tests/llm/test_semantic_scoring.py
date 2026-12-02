@@ -9,6 +9,8 @@ from pydantic_ai.exceptions import ModelHTTPError
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.llm.extension.semantic_scoring import ai_semantic_score
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize(
     ("reply", "expected"),

@@ -78,13 +78,12 @@ def _assert_no_open_app_txn(operation: str, *, inherited: bool = False) -> None:
         )
 
 
-@pytest.fixture(autouse=True)
-def _guard_external_io_during_open_transaction():
+@pytest.fixture(autouse=True, scope="session")
+def _install_external_io_guards():
     from functools import wraps
 
     import src.llm.extension.agent as llm_agent
     from src.runtime.extension.storage import StorageService
-    from tests._support.guards import acknowledge_violations, fail_on_unacknowledged_violations
 
     orig_agent = llm_agent._agent
     orig_run_s3 = StorageService._run_s3
@@ -114,8 +113,15 @@ def _guard_external_io_during_open_transaction():
         patch.object(StorageService, "_run_s3", guarded_run_s3),
         patch.object(AsyncClient, "send", guarded_httpx_send),
     ):
-        acknowledge_violations()
         yield
+
+
+@pytest.fixture(autouse=True)
+def _guard_external_io_during_open_transaction():
+    from tests._support.guards import acknowledge_violations, fail_on_unacknowledged_violations
+
+    acknowledge_violations()
+    yield
     fail_on_unacknowledged_violations()
 
 
@@ -360,11 +366,9 @@ async def _cleanup_dirty_tables(engine) -> None:
         else [t.name for t in reversed(sorted_tables) if t.name.lower() in _DIRTY_TABLES]
     )
     if to_delete:
+        quoted = ", ".join(f'"{table_name}"' for table_name in to_delete)
         async with engine.begin() as conn:
-            await conn.execute(text("SET session_replication_role = 'replica'"))
-            for table_name in to_delete:
-                await conn.execute(text(f'DELETE FROM "{table_name}"'))
-            await conn.execute(text("SET session_replication_role = 'origin'"))
+            await conn.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
     _DIRTY_TABLES.clear()
 
 

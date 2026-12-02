@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 import ast
+import functools
 from pathlib import Path
 
 import pytest
 
-_SRC_DIR = Path(__file__).resolve().parents[2] / "src"
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_SRC_DIR = _BACKEND_ROOT / "src"
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_src_trees() -> tuple[tuple[str, ast.AST], ...]:
+    return tuple(
+        (
+            path.relative_to(_BACKEND_ROOT).as_posix(),
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path)),
+        )
+        for path in sorted(_SRC_DIR.rglob("*.py"))
+    )
+
+
 ROUTER_DIR = _SRC_DIR / "routers"
 API_ROUTER_DIRS = (
     ROUTER_DIR,
@@ -173,39 +188,57 @@ _NON_DOMAIN_PACKAGE_DIRS = frozenset({"routers", "__pycache__"})
 def test_domain_packages_do_not_import_config_app() -> None:
     assert not (_SRC_DIR / "config_app.py").exists()
     violators: list[str] = []
-    discovered_dirs = tuple(
-        sorted(
-            p.name
-            for p in _SRC_DIR.iterdir()
-            if p.is_dir() and p.name not in _NON_DOMAIN_PACKAGE_DIRS and not p.name.startswith(".")
-        )
+    discovered_dirs = frozenset(
+        p.name
+        for p in _SRC_DIR.iterdir()
+        if p.is_dir() and p.name not in _NON_DOMAIN_PACKAGE_DIRS and not p.name.startswith(".")
     )
-    for pkg in discovered_dirs:
-        pkg_dir = _SRC_DIR / pkg
-        for path in sorted(pkg_dir.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    mod = node.module or ""
-                    imports_config_app = (
-                        mod.startswith("src.config_app")
-                        or (mod == "src" and any(a.name == "config_app" for a in node.names))
-                        or (
-                            node.level > 0
-                            and (
-                                mod == "config_app"
-                                or mod.startswith("config_app.")
-                                or any(a.name == "config_app" for a in node.names)
-                            )
+    for rel, tree in _parsed_src_trees():
+        parts = Path(rel).parts
+        if len(parts) < 3 or parts[1] not in discovered_dirs:
+            continue
+        src_rel = Path(*parts[1:]).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                imports_config_app = (
+                    mod.startswith("src.config_app")
+                    or (mod == "src" and any(a.name == "config_app" for a in node.names))
+                    or (
+                        node.level > 0
+                        and (
+                            mod == "config_app"
+                            or mod.startswith("config_app.")
+                            or any(a.name == "config_app" for a in node.names)
                         )
                     )
-                    if imports_config_app:
-                        violators.append(f"{path.relative_to(_SRC_DIR)}:{node.lineno}")
-                elif isinstance(node, ast.Import) and any(
-                    alias.name == "src.config_app" or alias.name.startswith("src.config_app.") for alias in node.names
-                ):
-                    violators.append(f"{path.relative_to(_SRC_DIR)}:{node.lineno}")
+                )
+                if imports_config_app:
+                    violators.append(f"{src_rel}:{node.lineno}")
+            elif isinstance(node, ast.Import) and any(
+                alias.name == "src.config_app" or alias.name.startswith("src.config_app.") for alias in node.names
+            ):
+                violators.append(f"{src_rel}:{node.lineno}")
     assert violators == [], f"Unexpected src.config_app imports in domain packages: {violators}"
+
+
+@pytest.mark.no_db
+def test_AC_audit_39_7_only_boundary_modules_read_settings_base_currency() -> None:
+    assert not (_SRC_DIR / "config_app.py").exists()
+    allowed = {"src/identity/extension/settings.py", "src/ledger/orm/journal.py", "src/ledger/extension/repository.py"}
+    violators: set[str] = set()
+    for rel, tree in _parsed_src_trees():
+        if rel in allowed:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute) or node.attr != "base_currency":
+                continue
+            owner = node.value
+            if (isinstance(owner, ast.Name) and owner.id == "settings") or (
+                isinstance(owner, ast.Attribute) and owner.attr == "settings"
+            ):
+                violators.add(rel)
+    assert violators == set(), f"Unexpected settings.base_currency readers: {sorted(violators)}"
 
 
 @pytest.mark.no_db

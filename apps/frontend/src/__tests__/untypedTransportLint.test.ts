@@ -8,7 +8,7 @@ const ROOT = process.cwd(),
       lintText(
         c: string,
         o: { filePath: string },
-      ): Promise<{ messages: { ruleId: string | null; message: string }[] }[]>;
+      ): Promise<{ messages: { ruleId: string | null; message: string; line: number }[] }[]>;
     };
   },
   eslint = new ESLint({ cwd: ROOT });
@@ -39,21 +39,25 @@ const lint = async (c: string) =>
     await eslint.lintText(c, { filePath: `${ROOT}/src/components/Probe.tsx` })
   )[0].messages
     .filter((m) => m.ruleId === "no-restricted-syntax")
-    .map((m) => m.message);
+    .map((m) => m.line);
 it("AC-meta.public-boundary.3 untyped transport lint", async () => {
-  for (const n of [
+  const bannedHelpers = [
     "apiFetch",
     "apiStream",
     "apiUpload",
     "apiDownload",
     "apiDelete",
-  ])
-    expect(
-      await lint(
-        `import { ${n} } from "@/lib/api";\nexport const d = () => ${n}<number>("/api/x");\nexport const m = (c: any) => c.${n}("/api/x");\n`,
-      ),
-      n,
-    ).toHaveLength(3);
+  ];
+  const probe = bannedHelpers
+    .flatMap((n, idx) => [
+      `import { ${n} } from "@/lib/api";`,
+      `export const d${idx} = () => ${n}<number>("/api/x");`,
+      `export const m${idx} = (c: any) => c.${n}("/api/x");`,
+    ])
+    .join("\n");
+  expect(await lint(probe)).toEqual(
+    Array.from({ length: bannedHelpers.length * 3 }, (_, i) => i + 1),
+  );
   expect(
     await lint(
       'import { apiOperation, apiOperationDownload } from "@/lib/api";\nexport const v = () => apiOperation("list_accounts_accounts_get");\nexport const f = () => apiOperationDownload("list_accounts_accounts_get", {});\n',

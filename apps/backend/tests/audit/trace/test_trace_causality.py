@@ -18,6 +18,8 @@ from src.audit import (
 )
 from tests.audit.trace.conftest import authority, decision as _decision, decision_policy, observation
 
+pytestmark = pytest.mark.no_db
+
 
 @dataclass(frozen=True, slots=True)
 class RequiredManifestPolicy:

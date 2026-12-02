@@ -6,6 +6,8 @@ from pydantic import ValidationError
 from src.ledger import AccountType, Direction
 from src.ledger.splits import SplitLine, calculate_reconciliation_adjustment
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize(
     ("bank", "book", "diff", "is_gain", "roles"),

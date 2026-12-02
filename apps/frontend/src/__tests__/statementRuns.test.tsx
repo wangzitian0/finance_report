@@ -55,7 +55,7 @@ describe("Classify again on statement page", () => {
 
   it("AC2994.136 active classify & 409/422", async () => {
     const v1 = m({ status: "parsed", runs: () => R.clsRunning }); await see(R.activeTxt);
-    fireEvent.click(clR()); clk(RA); await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    fireEvent.click(clR()); clk(RA); await act(async () => { await Promise.resolve(); });
     eq(cnt(api, OP.RUN_POST), 0); dis(RA); v1.unmount();
 
     let reply = F.err409(ApiError, R.errMsg.active, { active_run_id: "run-7" });

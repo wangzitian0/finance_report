@@ -6,6 +6,8 @@ import pytest
 
 from tests._support.llm_replay import llm_body_matches, require_vcr_marker
 
+pytestmark = pytest.mark.no_db
+
 
 def _request(body):
     return SimpleNamespace(body=body)

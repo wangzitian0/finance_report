@@ -27,13 +27,24 @@ LEAST_DURATION = "least_duration"
 TEST_FILE_GLOB = "test_*.py"
 
 
-def discover_test_files(backend_root: Path, tests_dir: str = "tests") -> list[str]:
+def discover_test_files(
+    backend_root: Path,
+    tests_dir: str = "tests",
+    exclude_subdirs: Sequence[str] = (),
+) -> list[str]:
     """Every pytest-collectable test file, as a backend-root-relative POSIX path."""
     root = backend_root / tests_dir
+    excluded = frozenset(exclude_subdirs)
     return sorted(
         path.relative_to(backend_root).as_posix()
         for path in root.rglob(TEST_FILE_GLOB)
-        if path.is_file() and "__pycache__" not in path.parts
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and not (
+            excluded
+            and len(path.relative_to(root).parts) > 1
+            and path.relative_to(root).parts[0] in excluded
+        )
     )
 
 
@@ -88,6 +99,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=Path.cwd(),
         help="Directory containing tests/ and the seed path (default: cwd).",
     )
+    parser.add_argument(
+        "--exclude-subdir",
+        action="append",
+        default=[],
+        help="Immediate subdirectory under tests/ to exclude from sharded discovery.",
+    )
     return parser.parse_args(argv)
 
 
@@ -100,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not seed_path.is_absolute():
         seed_path = args.backend_root / seed_path
     durations = json.loads(seed_path.read_text(encoding="utf-8"))
-    files = discover_test_files(args.backend_root)
+    files = discover_test_files(args.backend_root, exclude_subdirs=args.exclude_subdir)
     if not files:
         print(f"no {TEST_FILE_GLOB} files under {args.backend_root}", file=sys.stderr)
         return 1

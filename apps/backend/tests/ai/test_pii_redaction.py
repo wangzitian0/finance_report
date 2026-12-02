@@ -7,6 +7,8 @@ from src.observability import pii_redaction
 from src.observability.audit import _redact_detected_pii
 from src.observability.pii_redaction import PIIType, detect_pii
 
+pytestmark = pytest.mark.no_db
+
 
 def test_detect_pii_skips_date_like_and_zero_heavy_numbers() -> None:
     original_patterns = pii_redaction.PII_PATTERNS

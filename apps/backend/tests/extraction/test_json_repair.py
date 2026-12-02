@@ -10,6 +10,8 @@ from src.extraction.base.decoding import JSON_MAX_TOKENS
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from tests._support.fake_llm import install_fake_model
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize(
     ("raw", "expected"),

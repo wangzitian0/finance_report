@@ -5,6 +5,9 @@ from typing import Any
 
 from src.config import settings
 from src.observability import analytics
+import pytest
+
+pytestmark = pytest.mark.no_db
 
 
 def test_track_noop_posts_and_ignores_transport_errors(monkeypatch) -> None:

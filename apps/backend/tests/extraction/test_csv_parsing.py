@@ -2,6 +2,8 @@ import pytest
 
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize(
     ("csv_content", "institution", "expected_txns", "meta"),

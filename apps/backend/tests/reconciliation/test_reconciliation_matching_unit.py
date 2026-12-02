@@ -1260,19 +1260,32 @@ async def test_resolve_semantic_scores_maps_a_failed_prompt_to_none_and_stops_si
     assert await matching_mod._resolve_semantic_scores(["p1", "p2", "p3"]) == {"p1": 80, "p2": None, "p3": 80}
 
     finished: list[str] = []
+    cancelled: list[str] = []
+    started_count = 0
+    both_started = asyncio.Event()
+    never = asyncio.Event()
 
     async def bug_then_slow(prompt: str) -> int:
+        nonlocal started_count
         if prompt == "bug":
+            await both_started.wait()
             raise ZeroDivisionError("a bug")
-        await asyncio.sleep(0.5)
+        started_count += 1
+        if started_count == 2:
+            both_started.set()
+        try:
+            await never.wait()
+        except asyncio.CancelledError:
+            cancelled.append(prompt)
+            raise
         finished.append(prompt)
         return 80
 
     monkeypatch.setattr(matching_mod, "ai_semantic_score", bug_then_slow)
     with pytest.raises(ZeroDivisionError):
         await matching_mod._resolve_semantic_scores(["slow1", "bug", "slow2"])
-    await asyncio.sleep(0.6)
     assert finished == []
+    assert set(cancelled) == {"slow1", "slow2"}
 
 
 async def test_resolve_semantic_scores_keeps_the_cause_of_the_error_that_leaves(monkeypatch) -> None:

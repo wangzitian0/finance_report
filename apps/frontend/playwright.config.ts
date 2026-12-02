@@ -36,7 +36,7 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
     fullyParallel: true,
     forbidOnly: !!env.CI,
     retries: env.CI ? 2 : 0,
-    workers: env.CI ? 1 : undefined,
+    workers: env.CI ? 2 : undefined,
     reporter: 'html',
     webServer: {
       command: env.CI

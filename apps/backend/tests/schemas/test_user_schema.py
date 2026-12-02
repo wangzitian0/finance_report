@@ -2,6 +2,8 @@ import pytest
 from pydantic import ValidationError
 from src.identity import UserAiSettingsResponse, UserAiSettingsUpdate
 
+pytestmark = pytest.mark.no_db
+
 
 def test_user_ai_settings_update_partial():
     empty, partial = UserAiSettingsUpdate(), UserAiSettingsUpdate(enable_ai_reconciliation=True)

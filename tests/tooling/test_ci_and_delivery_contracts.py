@@ -1998,7 +1998,10 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
 ) -> None:
     """AC-testing.ci-structure.13"""
     shard_count = len(_backend_job()["strategy"]["matrix"]["shard"])
-    files = discover_test_files(BACKEND)
+    all_files = discover_test_files(BACKEND)
+    files = discover_test_files(BACKEND, exclude_subdirs=("integration",))
+    assert files and len(files) < len(all_files)
+    assert all(not p.startswith("tests/integration/") for p in files)
     durations = json.loads(SEED.read_text(encoding="utf-8"))
     groups = split_files(files, durations, shard_count)
     assigned = [path for group in groups for path in group]
@@ -2124,6 +2127,8 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
         str(SEED),
         "--backend-root",
         str(BACKEND),
+        "--exclude-subdir",
+        "integration",
     ]
     assert (
         backend_shard_files.main(argv) == 0
@@ -2148,6 +2153,8 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
             "--splitting-algorithm=least_duration",
             "--durations-path",
             "ci/backend-test-durations.json",
+            "--exclude-subdir",
+            "integration",
         ],
         cwd=BACKEND,
         check=True,
@@ -2215,6 +2222,31 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
             and args[-len(groups[shard - 1]) :] == groups[shard - 1]
         )
         assert not {"--splits", "--group", "--durations-path"} & set(args)
+
+    # Integration marker exclusivity: every integration test lives under tests/integration/,
+    # and ci.yml scopes backend-integration directly to tests/integration while backend excludes it.
+    integration_dir = BACKEND / "tests" / "integration"
+    outside_integration = []
+    missing_integration_mark = []
+    for path in sorted((BACKEND / "tests").rglob("test_*.py")):
+        rel = path.relative_to(BACKEND).as_posix()
+        text = path.read_text(encoding="utf-8")
+        has_mark = "mark.integration" in text
+        if path.is_relative_to(integration_dir):
+            if not has_mark:
+                missing_integration_mark.append(rel)
+        elif has_mark:
+            outside_integration.append(rel)
+    assert outside_integration == [], f"Unexpected integration markers outside tests/integration: {outside_integration}"
+    assert missing_integration_mark == [], f"Missing integration marker under tests/integration: {missing_integration_mark}"
+    assert "--exclude-subdir integration" in script
+    ci_workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    integration_script = next(
+        str(s["run"])
+        for s in ci_workflow["jobs"]["backend-integration"]["steps"]
+        if isinstance(s, dict) and "pytest" in str(s.get("run", ""))
+    )
+    assert "pytest tests/integration " in integration_script
 
 
 def test_ci_compose_addopts_and_corpus_contracts() -> None:
