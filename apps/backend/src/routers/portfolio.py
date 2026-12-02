@@ -98,6 +98,7 @@ async def import_brokerage_positions(request: BrokerageImportRequest, ctx: Ctx) 
             refresh_market_data=lambda session, uid, data: refresh_market_data_for_brokerage_import(
                 session, user_id=uid, payload=data
             ),
+            on_commit=db.commit,
         )
         return BrokerageImportResponse(**result_payload)
 

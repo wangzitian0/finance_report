@@ -37,7 +37,9 @@ from src.ledger import (
     used_currencies,
 )
 from src.portfolio import active_stock_symbols, position_currencies
-from src.pricing import MarketDataScopes, PricingError, get_exchange_rate, refresh_market_data_for_scopes
+from src.portfolio import known_user_asset_identifiers as known_user_asset_identifiers
+from src.pricing import MarketDataScopes, PricingError, fetch_planned_freshness, get_exchange_rate
+from src.pricing import refresh_market_data_for_scopes
 from src.reconciliation import (
     ReviewedDispositionDependencies,
     accepted_transfer_txn_ids,
@@ -50,10 +52,8 @@ from src.runtime import StorageService
 
 
 def compose_financial_trace_emitter(db: AsyncSession) -> TraceEmitter:
-    policies = TraceDecisionPolicyRegistry(
-        (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
-    )
-    return TraceEmitter(SqlTraceRecordRepository(db, policies))
+    policies = (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
+    return TraceEmitter(SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry(policies)))
 
 
 async def post_guided_opening_balances(
@@ -156,10 +156,16 @@ async def market_data_scopes(db: AsyncSession) -> MarketDataScopes:
 async def refresh_market_data_for_brokerage_import(
     db: AsyncSession, *, user_id: UUID, payload: Mapping[str, Any] | None = None
 ) -> None:
-    if not settings.market_data_lazy_fetch_enabled:
-        return
-    fx, syms = await observed_fx_pairs(db, user_id), await active_stock_symbols(db, user_id)
-    await refresh_market_data_for_scopes(db, fx_pairs=fx, stock_symbols=syms, payload=payload, user_id=user_id)
+    if settings.market_data_lazy_fetch_enabled:
+        await refresh_market_data_for_scopes(
+            db,
+            fx_pairs=await observed_fx_pairs(db, user_id),
+            stock_symbols=await active_stock_symbols(db, user_id),
+            payload=payload,
+            user_id=user_id,
+            fetcher=fetch_planned_freshness,
+            on_commit=db.commit,
+        )
 
 
 def compose_correction_callbacks() -> dict[str, Any]:

@@ -44,6 +44,7 @@ async def execute_statement_brokerage_import(
     import_service: Any,
     audit_logger: Any,
     refresh_market_data: Callable[[AsyncSession, UUID, Mapping[str, Any]], Awaitable[None]] | None = None,
+    on_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> Any:
     """Import brokerage holdings for a statement, rolling back and persisting failure metadata on error."""
     statement_id = statement.id
@@ -64,7 +65,8 @@ async def execute_statement_brokerage_import(
         if statement.account_id is None and import_result.account_id is not None:
             statement.account_id = import_result.account_id
         await clear_brokerage_import_failure(db, statement_id=statement_id, user_id=user_id)
-        await db.commit()
+        if on_commit is not None:
+            await on_commit()
     except Exception as exc:
         is_rejected = isinstance(exc, BrokerageImportRejectedError) or type(exc).__name__ == "PositionServiceError"
         (audit_logger.warning if is_rejected else audit_logger.exception)(
@@ -87,7 +89,8 @@ async def execute_statement_brokerage_import(
                 if isinstance(exc, BrokerageImportRejectedError)
                 else (str(exc) if is_rejected else None),
             )
-            await db.commit()
+            if on_commit is not None:
+                await on_commit()
         except Exception as record_exc:  # noqa: BLE001
             await db.rollback()
             audit_logger.warning(
@@ -112,6 +115,7 @@ async def import_statement_brokerage_positions(
     import_service: Any,
     audit_logger: Any,
     refresh_market_data: Callable[[AsyncSession, UUID, Mapping[str, Any]], Awaitable[None]] | None = None,
+    on_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Import portfolio positions from a parsed brokerage statement."""
     statement = (
@@ -182,6 +186,7 @@ async def import_statement_brokerage_positions(
         import_service=import_service,
         audit_logger=audit_logger,
         refresh_market_data=refresh_market_data,
+        on_commit=on_commit,
     )
     audit_logger.info(
         "statement.brokerage_import.completed",

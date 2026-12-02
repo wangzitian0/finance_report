@@ -16,7 +16,7 @@ passes them in here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -525,6 +525,8 @@ async def refresh_market_data_for_scopes(
     stock_symbols: Sequence[str],
     payload: Mapping[str, Any] | None = None,
     user_id: UUID | None = None,
+    fetcher: Callable[[PlannedFreshnessSync], Awaitable[FetchedFreshnessSync]] = fetch_planned_freshness,
+    on_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Best-effort freshness sync after a brokerage import write."""
     end_date = brokerage_import_end_date(payload)
@@ -538,9 +540,10 @@ async def refresh_market_data_for_scopes(
         await db.rollback()
         if not plan.has_work:
             return
-        fetched = await fetch_planned_freshness(plan)
+        fetched = await fetcher(plan)
         await persist_fetched_freshness(db, plan, fetched)
-        await db.commit()
+        if on_commit is not None:
+            await on_commit()
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
