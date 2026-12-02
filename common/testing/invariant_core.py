@@ -29,6 +29,7 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
         "apps/backend/tests/accounting/test_schemas.py",
         "apps/backend/tests/reporting/test_balance_sheet_translation_rounding.py",
         "apps/backend/tests/reporting/test_pure_reporting_calculators.py",
+        "apps/backend/tests/reporting/test_report_csv.py",
         "apps/backend/tests/portfolio/test_pure_valuation_calculator.py",
         "apps/frontend/src/lib/audit/money/money.conformance.test.ts",
         "apps/frontend/src/lib/audit/money/format.test.ts",
@@ -36,12 +37,11 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
         "apps/frontend/src/lib/audit/quantity/quantity.conformance.test.ts",
         "apps/frontend/src/lib/audit/ratio/ratio.conformance.test.ts",
         "apps/frontend/src/lib/audit/ratio/format.test.ts",
-        "apps/frontend/src/__tests__/types.test.ts",
+        "apps/frontend/src/__tests__/contractTypes.test.ts",
     ),
     "three_statement_articulation": (
         "apps/backend/tests/reporting/test_bench_articulation_matrix.py",
         "apps/backend/tests/reporting/test_cash_flow_invariants.py",
-        "apps/backend/tests/reporting/test_falsifiable_cash_flow.py",
         "apps/backend/tests/reporting/test_net_worth_one_definition.py",
         "apps/backend/tests/reporting/test_cross_endpoint_parity.py",
         "apps/backend/tests/reporting/test_financial_logic_audit.py",
@@ -55,26 +55,21 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
         "apps/backend/tests/infra/test_audit_anchor_schema_invariants.py",
         "apps/backend/tests/infra/test_trigger_function_drift.py",
         "apps/backend/tests/infra/test_schema_guardrails.py",
-        "apps/backend/tests/infra/test_schema_drift.py",
         "apps/backend/tests/platform/test_outbox_atomicity.py",
     ),
     "multi_tenant_isolation": (
         "apps/backend/tests/integration/test_cross_user_report_isolation_e2e.py",
+        "apps/backend/tests/api/test_multi_tenant_idor_matrix.py",
         "apps/backend/tests/ledger/test_account_parent_ownership.py",
-        "apps/backend/tests/portfolio/test_managed_position_ownership.py",
-        "apps/backend/tests/pricing/test_manual_valuation_ownership.py",
-        "apps/backend/tests/extraction/test_statement_release_ownership.py",
         "apps/backend/tests/identity/test_account_purge.py",
         "apps/backend/tests/api/test_evidence_lineage_router.py",
     ),
     "authz_and_route_boundaries": (
         "apps/backend/tests/identity/test_auth.py",
-        "apps/backend/tests/identity/test_auth_edge_cases.py",
         "apps/backend/tests/identity/test_auth_router.py",
+        "apps/backend/tests/infra/test_rate_limit.py",
         "apps/backend/tests/infra/test_router_contract.py",
-        "apps/backend/tests/api/test_router_boundary.py",
         "apps/frontend/src/__tests__/auth.test.ts",
-        "apps/frontend/src/__tests__/auth_ssr.test.ts",
         "apps/frontend/src/__tests__/middleware.test.ts",
     ),
     "pii_redaction_and_sanitization": (
@@ -96,6 +91,9 @@ BACKEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
 FRONTEND_INVARIANT_CORE_FILES: frozenset[str] = frozenset(
     path for path in ALL_INVARIANT_CORE_FILES if path.startswith("apps/frontend/")
 )
+FRONTEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
+    path.removeprefix("apps/frontend/") for path in FRONTEND_INVARIANT_CORE_FILES
+)
 
 _REL_FILE_TO_MODULE: dict[str, str] = {
     rel: rel.removesuffix(".py").replace("/", ".")
@@ -105,9 +103,16 @@ _REL_FILE_TO_MODULE: dict[str, str] = {
 
 def _matching_invariant_file(classname: str, file_attr: str) -> str | None:
     if file_attr:
-        normalized = file_attr.replace("\\", "/").removeprefix("apps/backend/")
-        if normalized in _REL_FILE_TO_MODULE:
-            return normalized
+        normalized = file_attr.replace("\\", "/")
+        backend_rel = normalized.removeprefix("apps/backend/")
+        if backend_rel in _REL_FILE_TO_MODULE:
+            return backend_rel
+        frontend_rel = normalized.removeprefix("apps/frontend/")
+        if frontend_rel in FRONTEND_INVARIANT_CORE_REL_FILES:
+            return frontend_rel
+    norm_cls = classname.replace("\\", "/").removeprefix("apps/frontend/")
+    if norm_cls in FRONTEND_INVARIANT_CORE_REL_FILES:
+        return norm_cls
     for rel, mod in _REL_FILE_TO_MODULE.items():
         if classname == mod or classname.startswith(mod + "."):
             return rel
@@ -115,7 +120,7 @@ def _matching_invariant_file(classname: str, file_attr: str) -> str | None:
 
 
 def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
-    """Aggregate pytest JUnit XML results filtered to `BACKEND_INVARIANT_CORE_REL_FILES`."""
+    """Aggregate pytest and Vitest JUnit XML results filtered to L3 invariant_core files."""
     passed = 0
     failed = 0
     skipped = 0
@@ -168,24 +173,31 @@ def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Summarize backend L3 invariant_core tests from pytest JUnit XML files."
+        description="Summarize backend and frontend L3 invariant_core tests from JUnit XML files."
     )
     parser.add_argument("--junit-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--fail-on-error",
+        action="store_true",
+        help="Exit non-zero when no invariant_core testcases match or any fail/error.",
+    )
     args = parser.parse_args(argv)
 
     xml_paths = sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
     summary = summarize_junit_xmls(xml_paths)
     if summary is None:
         print(
-            f"No backend invariant_core JUnit testcases found under {args.junit_dir}; skipping output."
+            f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output."
         )
-        return 0
+        return 1 if args.fail_on_error else 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     print(f"Wrote invariant_core summary to {args.output}")
+    if args.fail_on_error and not summary["ok"]:
+        return 1
     return 0
 
 

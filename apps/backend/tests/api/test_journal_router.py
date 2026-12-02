@@ -369,3 +369,28 @@ async def test_journal_wire_bounds_and_tags_validation(client: AsyncClient, db: 
             },
         )
         assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+
+async def test_void_journal_entry_truncates_memo_to_500_chars(
+    client: AsyncClient, db: AsyncSession, test_user: User, test_accounts: list[Account]
+) -> None:
+    memo = "M" * 500
+    create_resp = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": "2026-01-01",
+            "memo": memo,
+            "rationale": "At-limit memo reversal truncation check",
+            "lines": [
+                {"account_id": str(test_accounts[0].id), "direction": "DEBIT", "amount": "10.00", "currency": "SGD"},
+                {"account_id": str(test_accounts[1].id), "direction": "CREDIT", "amount": "10.00", "currency": "SGD"},
+            ],
+        },
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.text
+    entry_id = create_resp.json()["id"]
+    assert (await client.post(f"/journal-entries/{entry_id}/postings")).status_code == status.HTTP_200_OK
+    void_resp = await client.post(f"/journal-entries/{entry_id}/voidings", json={"reason": "Correction"})
+    assert void_resp.status_code == status.HTTP_200_OK
+    reversal_memo = void_resp.json()["memo"]
+    assert len(reversal_memo) == 500 and reversal_memo == ("VOID: " + memo)[:500]

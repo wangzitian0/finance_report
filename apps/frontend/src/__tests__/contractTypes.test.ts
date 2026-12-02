@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, expectTypeOf, it } from "vitest";
 import { apiOperation } from "@/lib/api";
 import type { Schemas } from "@/lib/api-schema";
-import type { ListResponse } from "@/lib/types";
+import type { DecimalValue, ListResponse } from "@/lib/types";
 
 const srcRoot = resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(resolve(srcRoot, rel), "utf8");
@@ -73,5 +73,56 @@ it("AC25.3.1 AC25.3.2 AC-meta.public-boundary.3 AC12.28.3 ListResponse SSOT, Ope
   expect(
     read("lib/api.ts").match(new RegExp(raw.source, "g")) ?? [],
   ).toHaveLength(1);
+});
+
+it("AC-ledger.8.2 keeps DecimalValue and frontend money contracts Decimal-serializable", () => {
+  expectTypeOf<DecimalValue>().toEqualTypeOf<string>();
+  const typesSource = read("lib/types.ts");
+  const forbiddenBareNumberFields = [
+    "balance?: number",
+    "amount: number",
+    "total_amount?: number",
+    "total_amount: number",
+    "opening_balance?: number",
+    "closing_balance?: number",
+  ];
+  for (const field of forbiddenBareNumberFields) {
+    expect(typesSource).not.toContain(field);
+  }
+  expect(typesSource).toContain("export type DecimalValue = string;");
+  expect(typesSource).not.toContain(
+    "export type DecimalValue = string | number;",
+  );
+
+  const moneyFieldNames = [
+    "amount",
+    "balance",
+    "cost",
+    "credit",
+    "debit",
+    "fairValue",
+    "fee",
+    "gain",
+    "income",
+    "marketValue",
+    "price",
+    "total",
+    "value",
+  ];
+  const forbiddenPattern = new RegExp(
+    `\\b(?:[A-Za-z0-9_]*_)?(?:${moneyFieldNames.join("|")})(?:_[A-Za-z0-9_]+)?\\??\\s*:\\s*(?:number\\s*\\|\\s*string|string\\s*\\|\\s*number)`,
+    "i",
+  );
+  const files: string[] = [];
+  const walk = (p: string) =>
+    statSync(p).isDirectory()
+      ? readdirSync(p).forEach((e) => walk(resolve(p, e)))
+      : /\.(ts|tsx)$/.test(p) && !/\.test\.(ts|tsx)$/.test(p) && files.push(p);
+  walk(resolve(srcRoot, "app"));
+  walk(resolve(srcRoot, "components"));
+  const offenders = files
+    .filter((file) => forbiddenPattern.test(readFileSync(file, "utf8")))
+    .map((file) => file.replace(srcRoot + "/", ""));
+  expect(offenders).toEqual([]);
 });
 // AC-meta.fe-contract-types.1 AC-meta.fe-contract-types.2 AC-meta.fe-http-client.23 AC12.28.3
