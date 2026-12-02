@@ -29,7 +29,8 @@ from tests.api._statement_router_fixtures import add_txn, build_statement
 pytestmark = pytest.mark.asyncio
 
 
-async def test_build_statement_storage_key_and_high_confidence_guards(test_user) -> None:
+@pytest.mark.no_db
+async def test_build_statement_storage_key_and_high_confidence_guards() -> None:
     sid = uuid4()
     assert (
         statements_router.build_statement_storage_key(
@@ -42,7 +43,7 @@ async def test_build_statement_storage_key_and_high_confidence_guards(test_user)
     statement_pipeline.PENDING_PARSE_TASKS.clear()
     await statement_pipeline.wait_for_parse_tasks()
 
-    stmt = build_statement(test_user.id, "hash_candidate_true", 85)
+    stmt = build_statement(uuid4(), "hash_candidate_true", 85)
     stmt.status = BankStatementStatus.APPROVED
     r1 = is_high_confidence_auto_approve_candidate(stmt)
     stmt.confidence_score = 84

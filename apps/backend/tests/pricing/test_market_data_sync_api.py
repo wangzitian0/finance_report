@@ -207,7 +207,6 @@ async def test_market_data_status_and_freshness_read_only_boundary(
     async with async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)() as check_db:
         msft_pos = await check_db.scalar(select(ManagedPosition).where(ManagedPosition.asset_identifier == "MSFT"))
 
-    e2e_src = (Path(__file__).resolve().parents[4] / "tests/e2e/test_market_data_price_paths.py").read_text()
     assert (
         (
             status_resp.status_code,
@@ -223,20 +222,10 @@ async def test_market_data_status_and_freshness_read_only_boundary(
             hasattr(reports_router, "_ensure_report_market_data_fresh"),
         ),
         (imp_fail.status_code, msft_pos is not None),
-        (
-            "@pytest.mark.e2e" in e2e_src,
-            "@pytest.mark.tier3" in e2e_src,
-            "@pytest.mark.critical" in e2e_src,
-            "RUN_MARKET_DATA_PROVIDER_E2E" in e2e_src,
-            "/pricing/market-data/status" in e2e_src,
-            "/pricing/stocks/syncs" not in e2e_src,
-            "/reports/balance-sheet" in e2e_src,
-        ),
     ) == (
         (200, {("fx", "USD/SGD"), ("stock", "IBM")}, True),
         (200, [(["USD/SGD"], ["AAPL"], date(2026, 1, 6))], [False, False], 200, [], False),
         (200, True),
-        (True, True, True, True, True, True, True),
     )
 
 

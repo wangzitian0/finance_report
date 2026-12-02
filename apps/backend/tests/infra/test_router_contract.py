@@ -23,7 +23,6 @@ _UNAUTHENTICATED_DB_ROUTES: frozenset[tuple[str, str]] = frozenset(
 )
 _STATELESS_AUTH_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
-        ("llm.py", "get_config_status"),
         # chat_message opens short sessions itself, so no request session stays open during the LLM stream (#3156).
         ("chat.py", "chat_message"),
     }

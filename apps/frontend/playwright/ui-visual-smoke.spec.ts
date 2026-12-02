@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { MOBILE_PROJECT_NAME } from "../playwright.config";
 import {
   T,
   gotoReady,
@@ -62,6 +63,7 @@ const routes = {
   }),
   "/api/reconciliation/review-queue": reviewQueue(),
 };
+
 async function checkPage(
   page: Page,
   path: string,
@@ -85,41 +87,28 @@ async function checkPage(
   if (text) await expect(page.getByText(text)).toBeVisible();
 }
 
-for (const cfg of [
-  {
-    label: "desktop",
-    mobile: false,
-    vp: { width: 1440, height: 1000 },
-    sel: "stage1-desktop-transaction-region",
-  },
-  {
-    label: "mobile",
-    mobile: true,
-    vp: { width: 390, height: 844 },
-    sel: "stage1-mobile-transaction-card-txn-visual-1",
-  },
-] as const) {
-  test.describe(`AC16.30.5 ${cfg.label} visual smoke`, () => {
-    test.use(
-      cfg.mobile
-        ? { viewport: cfg.vp, isMobile: true, hasTouch: true }
-        : { viewport: cfg.vp },
-    );
-    test.beforeEach(({ page }) => installApiMocks(page, "v", routes));
-    test("captures representative app-shell, accounts, statements, and review pages", async ({
+test.describe("AC16.30.5 visual smoke", () => {
+  test.beforeEach(({ page }) => installApiMocks(page, "v", routes));
+  test("captures representative app-shell, accounts, statements, and review pages", async ({
+    page,
+  }, testInfo) => {
+    const mobile = testInfo.project.name === MOBILE_PROJECT_NAME;
+    if (!mobile) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
+    const sel = mobile
+      ? "stage1-mobile-transaction-card-txn-visual-1"
+      : "stage1-desktop-transaction-region";
+    await checkPage(
       page,
-    }) => {
-      await checkPage(
-        page,
-        "/settings?tab=accounts",
-        "Accounts",
-        cfg.mobile,
-        "Operating Cash",
-      );
-      await checkPage(page, "/upload", "Upload", cfg.mobile, SF);
-      await checkPage(page, "/statements/stmt-visual", SF, cfg.mobile);
-      await expect(tid(page, cfg.sel).getByText(VT)).toBeVisible();
-    });
+      "/settings?tab=accounts",
+      "Accounts",
+      mobile,
+      "Operating Cash",
+    );
+    await checkPage(page, "/upload", "Upload", mobile, SF);
+    await checkPage(page, "/statements/stmt-visual", SF, mobile);
+    await expect(tid(page, sel).getByText(VT)).toBeVisible();
   });
-}
+});
 // AC-meta.fe-app-shell.34

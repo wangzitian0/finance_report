@@ -153,3 +153,55 @@ def test_get_client_ip_uses_rightmost_forwarded_ip_and_shares_helper(monkeypatch
         monkeypatch.setattr(src.config.settings, "trust_proxy", trust_proxy)
         assert get_client_ip(request, trust_proxy=trust_proxy) == expected_ip
         assert auth_router._get_client_ip(request) == expected_ip
+
+
+async def test_register_and_login_offload_bcrypt_to_worker_thread(db: AsyncSession, monkeypatch) -> None:
+    """Verify password hashing and verification run outside the event-loop thread."""
+    import threading
+
+    from src.identity import LoginRequest, RegisterRequest, login, register
+
+    main_thread_id = threading.get_ident()
+    hash_thread_ids: list[int] = []
+    verify_thread_ids: list[int] = []
+    orig_hash = auth_router.hash_password
+    orig_verify = auth_router.verify_password
+
+    def spy_hash(password: str) -> str:
+        hash_thread_ids.append(threading.get_ident())
+        return orig_hash(password)
+
+    def spy_verify(plain: str, hashed: str) -> bool:
+        verify_thread_ids.append(threading.get_ident())
+        return orig_verify(plain, hashed)
+
+    monkeypatch.setattr(auth_router, "hash_password", spy_hash)
+    monkeypatch.setattr(auth_router, "verify_password", spy_verify)
+
+    reg_req = Request(
+        {"type": "http", "method": "POST", "path": "/auth/test", "headers": [], "client": ("192.168.1.150", 12345)}
+    )
+    reg_payload = RegisterRequest(email="thread-check@example.com", password="secret123", name="Worker")
+    registered = await register(reg_req, Response(), reg_payload, db=db)
+    await db.commit()
+    login_req = Request(
+        {"type": "http", "method": "POST", "path": "/auth/test", "headers": [], "client": ("192.168.1.151", 12345)}
+    )
+    logged_in = await login(
+        login_req,
+        Response(),
+        LoginRequest(email="thread-check@example.com", password="secret123"),
+        db=db,
+    )
+    assert (registered.email, logged_in.email) == ("thread-check@example.com", "thread-check@example.com")
+    assert hash_thread_ids and all(tid != main_thread_id for tid in hash_thread_ids)
+    assert verify_thread_ids and all(tid != main_thread_id for tid in verify_thread_ids)
+
+
+@pytest.mark.parametrize(
+    ("payload", "detail_substr"),
+    [({"not_sub": "val"}, "missing subject"), ({"sub": "not-a-uuid"}, "invalid user id format")],
+)
+async def test_auth_coverage_errors(client, payload: dict, detail_substr: str) -> None:
+    resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {create_access_token(data=payload)}"})
+    assert resp.status_code == 401 and detail_substr in resp.json()["detail"].lower()

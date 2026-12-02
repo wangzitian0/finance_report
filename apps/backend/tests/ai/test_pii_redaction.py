@@ -60,3 +60,11 @@ def test_redact_sensitive_leaves_benign_financial_questions_unchanged(text: str)
     redactor = StreamRedactor()
     streamed = "".join(redactor.process(text[i : i + 3]) for i in range(0, len(text), 3)) + redactor.flush()
     assert streamed == text
+
+
+def test_stream_redactor_tail_buffer_and_empty_flush() -> None:
+    redactor = StreamRedactor(tail_size=10)
+    assert redactor.process("Hello") == ""
+    assert redactor.process(" World") == "H"
+    assert redactor.flush() == "ello World"
+    assert StreamRedactor(tail_size=10).flush() == ""

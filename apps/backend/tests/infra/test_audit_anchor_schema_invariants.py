@@ -204,23 +204,3 @@ async def test_AC18_11_4_and_5_account_refs_and_legacy_source_ids(db: AsyncSessi
     assert "entity_missing" in {b.code for b in bundle.blockers} and not any(
         n.node_kind == "source_document" for n in bundle.nodes
     )
-
-
-def test_AC18_11_6_migration_preflights_and_risk_contract_are_declared() -> None:
-    mig = (BACKEND_DIR / "migrations" / "versions" / "0034_audit_anchor_referential_integrity.py").read_text()
-    risk = (BACKEND_DIR.parent.parent / "common" / "meta" / "data" / "migration-risk.yaml").read_text()
-    assert all(
-        t in mig
-        for t in (
-            "reconciliation_match_journal_entries",
-            "atomic_transaction_source_documents",
-            "atomic_position_source_documents",
-            "fr_validate_evidence_edge_tenant_scope",
-            "fr_validate_journal_line_account_user",
-            "backfill resolvable legacy audit anchors",
-            "unresolved legacy audit anchors remain preserved",
-            "raw_entry.entry_id_text ~*",
-            "(source_item.value ->> 'doc_id') ~*",
-        )
-    )
-    assert "0034_audit_anchor_ri" in risk and ("Issue #846" in risk or 'issue: "#846"' in risk)

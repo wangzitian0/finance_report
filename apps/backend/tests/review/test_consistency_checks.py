@@ -354,3 +354,39 @@ async def test_consistency_checks_guard_same_account_refund_and_adjacent_day_spe
     ):
         await _txn(db, uid, amt, TransactionDirection.OUT, d, desc, doc_id=doc_id)
     assert await detect_duplicates(db, uid, stmt_a.id) == []
+
+
+async def test_consistency_checks_strictly_partition_by_currency(db: AsyncSession, test_user) -> None:
+    for amount, direction, currency, txn_date, description in (
+        (Decimal("100.00"), TransactionDirection.OUT, "USD", date(2026, 3, 15), "Coffee shop"),
+        (Decimal("100.00"), TransactionDirection.OUT, "JPY", date(2026, 3, 15), "Coffee shop"),
+        (Decimal("50.00"), TransactionDirection.OUT, "USD", date(2026, 4, 20), "Subscription"),
+        (Decimal("50.00"), TransactionDirection.OUT, "SGD", date(2026, 4, 20), "Subscription"),
+    ):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=amount,
+            direction=direction,
+            currency=currency,
+            txn_date=txn_date,
+            description=description,
+        )
+    assert await detect_duplicates(db, test_user.id) == []
+
+    for amount, direction, currency, txn_date, description in (
+        (Decimal("100.00"), TransactionDirection.OUT, "USD", date(2026, 5, 10), "Payment out"),
+        (Decimal("100.00"), TransactionDirection.IN, "JPY", date(2026, 5, 10), "Deposit in"),
+        (Decimal("200.00"), TransactionDirection.OUT, "USD", date(2026, 6, 15), "Wire transfer"),
+        (Decimal("200.00"), TransactionDirection.IN, "EUR", date(2026, 6, 15), "Wire transfer"),
+    ):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=amount,
+            direction=direction,
+            currency=currency,
+            txn_date=txn_date,
+            description=description,
+        )
+    assert await detect_transfer_pairs(db, test_user.id) == []

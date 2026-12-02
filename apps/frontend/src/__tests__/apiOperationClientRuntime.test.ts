@@ -1,4 +1,15 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  API_URL,
+  ApiError,
+  apiOperation,
+  apiOperationDownload,
+  apiOperationStream,
+  apiOperationUpload,
+  resetRedirectGuard,
+} from "@/lib/api";
+import * as X from "./helpers/shellTestFixtures";
+
 const res = (b: unknown, ct?: string, h?: Record<string, string>, s = 200) => {
   const hd = new Headers(h);
   if (ct) hd.set("Content-Type", ct);
@@ -7,21 +18,26 @@ const res = (b: unknown, ct?: string, h?: Record<string, string>, s = 200) => {
     status: s,
   });
 };
+
 const load = async (e: "production" | "test") => {
   vi.stubEnv("NODE_ENV", e);
   vi.resetModules();
   return import("@/lib/api");
 };
-const DEL = "delete_account_accounts__account_id__delete",
-  EXP =
-    "export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get",
-  UP = "upload_statement_statements_post",
-  E = expect;
+
+const DEL = "delete_account_accounts__account_id__delete";
+const EXP =
+  "export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get";
+const UP = "upload_statement_statements_post";
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetModules();
+  localStorage.clear();
+  resetRedirectGuard();
 });
+
 it("AC-meta.public-boundary.3 runtime", async () => {
   const fm1 = vi
     .fn()
@@ -35,18 +51,18 @@ it("AC-meta.public-boundary.3 runtime", async () => {
       res({ id: "s1", status: "pending" }, "application/json", undefined, 202),
     );
   vi.stubGlobal("fetch", fm1);
-  const t = await load("test"),
-    sig = new AbortController().signal,
-    fd = new FormData();
+  const t = await load("test");
+  const sig = new AbortController().signal;
+  const fd = new FormData();
   fd.append("file", new Blob(["x"]), "s.csv");
   await t.apiOperation("get_journal_entry_journal_entries__entry_id__get", {
     path: { entry_id: "a/b" },
   } as never);
-  E(fm1).toHaveBeenCalledWith(
+  expect(fm1).toHaveBeenCalledWith(
     expect.stringContaining("/api/journal-entries/a%2Fb"),
     expect.objectContaining({ credentials: "include" }),
   );
-  await E(t.apiOperation(DEL, {} as never)).rejects.toThrow(
+  await expect(t.apiOperation(DEL, {} as never)).rejects.toThrow(
     "Missing OpenAPI path parameter: account_id",
   );
   const dl1 = await t.apiOperationDownload(EXP, {
@@ -60,15 +76,16 @@ it("AC-meta.public-boundary.3 runtime", async () => {
     headers: { "X-P": "1" },
     signal: sig,
   });
-  E([dl1.filename, fm1.mock.calls[1]?.[0]]).toEqual([
+  expect([dl1.filename, fm1.mock.calls[1]?.[0]]).toEqual([
     "s.csv",
     expect.stringContaining(
       "/api/reports/package/snapshots/s%2F1/exports?format=csv",
     ),
   ]);
-  E(fm1.mock.calls[2]?.[1]).toEqual(
+  expect(fm1.mock.calls[2]?.[1]).toEqual(
     expect.objectContaining({ body: fd, method: "POST", signal: sig }),
   );
+
   const fm2 = vi.fn(async (u: string) =>
     u.includes("/api/chat")
       ? res("", undefined, { "X-Session-ID": "s-1" })
@@ -88,7 +105,7 @@ it("AC-meta.public-boundary.3 runtime", async () => {
   vi.stubGlobal("fetch", fm2);
   const p = await load("production");
   await p.apiOperation("health_health_get");
-  await E(p.apiOperation(DEL, {} as never)).rejects.toThrow(
+  await expect(p.apiOperation(DEL, {} as never)).rejects.toThrow(
     "Missing OpenAPI path parameter: account_id",
   );
   const st = await p.apiOperationStream("chat_message_chat_post", {
@@ -102,9 +119,119 @@ it("AC-meta.public-boundary.3 runtime", async () => {
   await p.apiOperation(
     "get_correction_loop_replay_statements_correction_loop_replay_get",
   );
-  E([st.sessionId, dl2.filename, fm2.mock.calls.length]).toEqual([
+  expect([st.sessionId, dl2.filename, fm2.mock.calls.length]).toEqual([
     "s-1",
     "s.json",
     5,
   ]);
 });
+
+describe("api client", () => {
+  const fetchMock = vi.fn();
+  const mockLoc = { href: "", pathname: "/dashboard" };
+  const origLocationDesc = Object.getOwnPropertyDescriptor(window, "location");
+
+  beforeEach(() => {
+    resetRedirectGuard();
+    fetchMock.mockReset();
+    mockLoc.href = "";
+    mockLoc.pathname = "/dashboard";
+    vi.stubGlobal("fetch", fetchMock);
+    Object.defineProperty(window, "location", {
+      value: mockLoc,
+      writable: true,
+      configurable: true,
+    });
+  });
+
+  afterAll(() => {
+    if (origLocationDesc) {
+      Object.defineProperty(window, "location", origLocationDesc);
+    }
+  });
+
+  it("serializes path/query & rejects missing path params", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    });
+    await apiOperation(X.OPS.DIV, {
+      path: { ticker: "MSFT" },
+      query: { limit: 5, offset: undefined, filter: null, tag: ["a", "b"] } as never,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_URL}/api/portfolio/MSFT/dividends?limit=5&tag=a&tag=b`,
+      expect.objectContaining({ method: "GET", credentials: "include" }),
+    );
+    await expect(
+      apiOperation(X.OPS.DIV, { path: { ticker: undefined as never } }),
+    ).rejects.toThrow("Missing OpenAPI path parameter: ticker");
+  });
+
+  it.each(X.API_STATUS_CASES)("status %i", async (status, text, msg, href) => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status,
+      text: async () => text,
+    });
+    await expect(apiOperation(X.OPS.BASE_CURR)).rejects.toThrow(msg);
+    expect(mockLoc.href).toBe(href);
+  });
+
+  it("422 ApiError, SSR guard, redirect throw", () =>
+    X.runApi422AndGuards(fetchMock, apiOperation, ApiError, mockLoc));
+
+  it("stream, upload, download", () =>
+    X.runApiClientStreamsCheck(
+      fetchMock,
+      apiOperationStream,
+      apiOperationUpload,
+      apiOperationDownload,
+    ));
+});
+
+describe("apiFunctions", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    resetRedirectGuard();
+  });
+
+  it("cookies without Auth & 204/JSON", async () => {
+    localStorage.setItem("finance_access_token", "stale-jwt");
+    const f = X.makeFetchMock(200, { id: "u1", email: "a@example.com" });
+    vi.stubGlobal("fetch", f);
+    expect(await apiOperation(X.OPS.ME)).toEqual({
+      id: "u1",
+      email: "a@example.com",
+    });
+    expect(f).toHaveBeenCalledWith(
+      expect.stringContaining("/api/auth/me"),
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(
+      (f.mock.calls[0][1].headers as Record<string, string>).Authorization,
+    ).toBeUndefined();
+    vi.stubGlobal("fetch", X.makeFetchMock(204, null));
+    expect(
+      await apiOperation(X.OPS.ACC_DEL, { path: { account_id: "test" } }),
+    ).toBeUndefined();
+  });
+
+  it.each(X.API_FN_CASES)("op %s", async (op, req, method, urlRe, body) => {
+    const f = X.makeFetchMock(200, body);
+    vi.stubGlobal("fetch", f);
+    expect(await apiOperation(op as never, req as never)).toEqual(body);
+    expect(String(f.mock.calls[0][0])).toMatch(urlRe);
+    expect(f.mock.calls[0][1]?.method ?? "GET").toBe(method);
+  });
+
+  it("stream, upload, download", () =>
+    X.runApiFnWrappersCheck(
+      apiOperationStream,
+      apiOperationUpload,
+      apiOperationDownload,
+    ));
+});
+// AC-identity.fe-auth2.1 AC-meta.fe-http-client.1-21 AC-meta.fe-ia-nav.19
