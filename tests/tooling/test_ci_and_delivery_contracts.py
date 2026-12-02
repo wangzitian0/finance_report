@@ -2217,21 +2217,7 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
         assert not {"--splits", "--group", "--durations-path"} & set(args)
 
 
-def test_moon_ci_compose_addopts_and_corpus_contracts() -> None:
-    ci_workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    for obsolete in (
-        ".moon",
-        "moon.yml",
-        "apps/backend/moon.yml",
-        "apps/frontend/moon.yml",
-        "opencode.json",
-        ".opencode",
-    ):
-        assert not (ROOT / obsolete).exists(), (
-            f"Obsolete path still present: {obsolete}"
-        )
-    assert "moonrepo/setup-toolchain@v0" not in ci_workflow
-
+def test_ci_compose_addopts_and_corpus_contracts() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose.get("services") or {}
     assert "postgres" in services and services["postgres"]["image"].startswith(

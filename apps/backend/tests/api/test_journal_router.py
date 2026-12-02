@@ -313,3 +313,59 @@ async def test_delete_journal_entry(
     non_existent_id = uuid4()
     response = await client.delete(f"/journal-entries/{non_existent_id}")
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_journal_router_error_responses(client: AsyncClient) -> None:
+    unknown = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": str(date.today()),
+            "memo": "Unknown",
+            "lines": [
+                {"account_id": str(uuid4()), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
+                {"account_id": str(uuid4()), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
+            ],
+        },
+    )
+    assert unknown.status_code == status.HTTP_400_BAD_REQUEST and "not found" in unknown.json()["detail"].lower()
+
+    bad_payload = await client.post("/journal-entries", json={"entry_date": "2024-01-01", "lines": "bad"})
+    assert bad_payload.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+
+async def test_journal_wire_bounds_and_tags_validation(client: AsyncClient, db: AsyncSession, test_user: User) -> None:
+    from pydantic import ValidationError as PydanticValidationError
+
+    from src.ledger import Direction
+    from src.schemas.journal import JournalLineCreate
+    from tests.ledger._ledger_helpers import make_account
+
+    cash = await make_account(db, test_user.id, "Wire Cash", AccountType.ASSET)
+    rev = await make_account(db, test_user.id, "Wire Rev", AccountType.INCOME, commit=True)
+    for bad_amount in ("10000000000000000.00", "1E+20", "10.123"):
+        with pytest.raises(PydanticValidationError):
+            JournalLineCreate(account_id=cash.id, direction=Direction.DEBIT, amount=bad_amount, currency="SGD")
+    for bad_fx in ("1000000000000.000000", "1E+15", "1.1234567"):
+        with pytest.raises(PydanticValidationError):
+            JournalLineCreate(
+                account_id=cash.id, direction=Direction.DEBIT, amount="100.00", currency="USD", fx_rate=bad_fx
+            )
+    for bad_tags in ({"rate": 1.25}, {"nested": [1, 1e16]}, {"bad\x00key": "ok"}, {"key": "bad\x00val"}):
+        resp = await client.post(
+            "/journal-entries",
+            json={
+                "entry_date": str(date.today()),
+                "memo": "Bad tags",
+                "lines": [
+                    {
+                        "account_id": str(cash.id),
+                        "direction": "DEBIT",
+                        "amount": "100.00",
+                        "currency": "SGD",
+                        "tags": bad_tags,
+                    },
+                    {"account_id": str(rev.id), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
+                ],
+            },
+        )
+        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY

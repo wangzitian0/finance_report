@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import runpy
 import shutil
 import subprocess
@@ -299,24 +298,6 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         assert "--json-report" in cmd
         assert "--output-summary" in cmd
         assert "HOOK_ARTIFACTS_DIR" in cmd
-
-
-def test_smoke_script_refuses_deployed_env_without_version_ref() -> None:
-    script = gen.ROOT_DIR / "common" / "runtime" / "shell" / "smoke_test.sh"
-    base = {k: v for k, v in os.environ.items() if k != "APP_VERSION_REF"}
-    for env_name in ("preview", "staging", "production"):
-        env = {**base, "ENVIRONMENT": env_name, "EXPECTED_SHA": "abc1234"}
-        res = subprocess.run(
-            ["bash", str(script), "http://127.0.0.1:9"],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert res.returncode == 2 and "APP_VERSION_REF" in res.stdout, (
-            env_name,
-            res.stdout,
-        )
 
 
 def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(

@@ -44,3 +44,24 @@ async def test_get_current_user_id_valid_binds_context_and_rejects_missing(db, t
     missing_token = create_access_token(data={"sub": str(uuid4())})
     with pytest.raises(UnauthorizedError, match="User not found"):
         await get_current_user_id(token=missing_token, db=db)
+
+
+@pytest.mark.no_db
+async def test_check_rate_limit_enforces_429_and_logs_route_path(monkeypatch) -> None:
+    from starlette.requests import Request
+
+    import src.identity.extension.api.auth as auth_module
+    from src.identity.extension.api.auth import _check_rate_limit
+    from src.platform import RateLimitConfig, RateLimiter, TooManyRequestsError
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(auth_module, "log_security_warning", lambda *args, **kwargs: calls.append(kwargs))
+    limiter = RateLimiter(RateLimitConfig(max_requests=1, window_seconds=60, block_seconds=300))
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/auth/test", "headers": [], "client": ("10.0.0.100", 12345)}
+    )
+    await _check_rate_limit(request, limiter, "Rate limited")
+    with pytest.raises(TooManyRequestsError) as exc_info:
+        await _check_rate_limit(request, limiter, "Rate limited")
+    assert exc_info.value.status_code == 429 and "Rate limited" in str(exc_info.value.detail)
+    assert "Retry-After" in exc_info.value.headers and calls[-1]["path"] == "/auth/test"
