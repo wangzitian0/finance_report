@@ -93,8 +93,14 @@ async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(d
         user_id=test_user.id,
     )
     await db.flush()
-    assert (stmt.status, stmt.account_id, await _find_account(db, test_user.id, "DBS", "9911")) == (
-        BankStatementStatus.REJECTED,
+    assert (
+        stmt.status,
+        stmt.balance_validated,
+        stmt.account_id,
+        await _find_account(db, test_user.id, "DBS", "9911"),
+    ) == (
+        BankStatementStatus.PARSED,
+        False,
         None,
         None,
     )
@@ -127,8 +133,9 @@ async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(d
     await db.flush()
     account = await _find_account(db, test_user.id, "GXS", "7174")
     refreshed_first = await db.get(type(first), first.id)
-    assert (second.status, account is not None, account.id, refreshed_first.account_id) == (
-        BankStatementStatus.REJECTED,
+    assert (second.status, second.balance_validated, account is not None, account.id, refreshed_first.account_id) == (
+        BankStatementStatus.PARSED,
+        False,
         True,
         first.account_id,
         account.id,

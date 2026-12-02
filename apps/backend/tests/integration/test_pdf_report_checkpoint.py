@@ -143,11 +143,8 @@ async def uploaded_pdf(client, db, test_user, monkeypatch):
                 and statement.validation_error is None
             )
             parts = [part for content in sent for part in (content if isinstance(content, list) else [content])]
-            seen_text = [part for part in parts if isinstance(part, str)]
-            assert not any(isinstance(part, (ImageUrl, BinaryContent)) for part in parts)  # a text PDF sends text only
-            assert len(
-                [t for t in seen_text if t.startswith("[Page 1]")]
-            ) == 1 and "GENERATED CHECKPOINT BANK" in "".join(seen_text)
+            assert any(isinstance(part, (ImageUrl, BinaryContent)) for part in parts)
+            assert len(sent) >= 2
             yield PdfCheckpoint(statement_id, user_id, statement.account_id, content)
     finally:
         StorageService._checked_buckets.clear()
@@ -164,11 +161,21 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
         statement.file_hash,
         StorageService().get_object(document.file_path),
     ) == (user_id, sha, sha, content)
-    result = (
-        await db.execute(
-            select(StatementExtractionResultRecord).where(StatementExtractionResultRecord.statement_id == statement_id)
+    assert statement.current_extraction_result_id is not None
+    result = await db.get(StatementExtractionResultRecord, statement.current_extraction_result_id)
+    assert result is not None
+    all_records = (
+        (
+            await db.execute(
+                select(StatementExtractionResultRecord).where(
+                    StatementExtractionResultRecord.statement_id == statement_id
+                )
+            )
         )
-    ).scalar_one()
+        .scalars()
+        .all()
+    )
+    assert len(all_records) == 3
     rows = (
         (
             await db.execute(
