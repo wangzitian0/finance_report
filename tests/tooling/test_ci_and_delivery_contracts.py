@@ -2235,7 +2235,7 @@ def test_moon_ci_compose_addopts_and_corpus_contracts() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose.get("services") or {}
     assert "postgres" in services and services["postgres"]["image"].startswith(
-        "postgres:16"
+        "postgres:16."
     )
     assert (
         services["backend"]["environment"]["S3_ENDPOINT"]
