@@ -947,7 +947,7 @@ async def confirm_statement_review_envelope(
         command=ReviewedStatementEnvelopeCommand(**request.model_dump()),
         trace_emitter=compose_statement_posting_dependencies().trace_emitter_factory(db),
     )
-    await db.commit()
+    await db.flush()
     return _envelope_response(envelope, request.source_result_digest)
 
 

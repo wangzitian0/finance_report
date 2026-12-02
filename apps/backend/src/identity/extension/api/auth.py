@@ -115,7 +115,6 @@ async def register(
         password=data.password,
         password_hasher=hash_password,
     )
-    await db.commit()
 
     # Reset registration rate limit on success
     await register_rate_limiter.reset_async(_get_client_ip(request))
