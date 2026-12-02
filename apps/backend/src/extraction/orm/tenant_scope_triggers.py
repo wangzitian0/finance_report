@@ -1,104 +1,12 @@
-"""Evidence graph models for audit lineage."""
+"""PostgreSQL tenant-scope triggers for cross-table financial anchors."""
+
+from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
 
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, and_, event
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
-from sqlalchemy.orm import Mapped, foreign, mapped_column, relationship
+from sqlalchemy import event
 
 from src.database import Base, split_postgresql_ddl
-from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-
-def _edge_join(attr: str):
-    return lambda: and_(
-        EvidenceNode.user_id == foreign(EvidenceEdge.user_id),
-        EvidenceNode.id == foreign(getattr(EvidenceEdge, attr)),
-    )
-
-
-def _edge_fks(attr: str):
-    return lambda: [EvidenceEdge.user_id, getattr(EvidenceEdge, attr)]
-
-
-class EvidenceNode(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
-    """Auditable state node in the evidence graph."""
-
-    __tablename__ = "evidence_nodes"
-    __table_args__ = (
-        UniqueConstraint("user_id", "node_kind", "entity_type", "entity_id", name="uq_evidence_nodes_user_entity"),
-        UniqueConstraint("user_id", "id", name="uq_evidence_nodes_user_id"),
-        Index("idx_evidence_nodes_user_entity", "user_id", "entity_type", "entity_id"),
-        Index("idx_evidence_nodes_user_kind", "user_id", "node_kind"),
-    )
-
-    user_id: Mapped[UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    node_kind: Mapped[str] = mapped_column(String(50), nullable=False)
-    entity_type: Mapped[str] = mapped_column(String(100), nullable=False)
-    entity_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
-    properties: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-
-    outgoing_edges: Mapped[list["EvidenceEdge"]] = relationship(
-        back_populates="from_node",
-        primaryjoin=_edge_join("from_node_id"),
-        foreign_keys=_edge_fks("from_node_id"),
-        cascade="all, delete-orphan",
-    )
-    incoming_edges: Mapped[list["EvidenceEdge"]] = relationship(
-        back_populates="to_node",
-        primaryjoin=_edge_join("to_node_id"),
-        foreign_keys=_edge_fks("to_node_id"),
-        cascade="all, delete-orphan",
-        overlaps="from_node,outgoing_edges",
-    )
-
-
-class EvidenceEdge(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
-    """Transformation edge connecting two evidence nodes."""
-
-    __tablename__ = "evidence_edges"
-    __table_args__ = (
-        UniqueConstraint("user_id", "from_node_id", "to_node_id", "relation", name="uq_evidence_edges_user_relation"),
-        ForeignKeyConstraint(
-            ["user_id", "from_node_id"],
-            ["evidence_nodes.user_id", "evidence_nodes.id"],
-            name="fk_evidence_edges_user_from_node",
-            ondelete="CASCADE",
-        ),
-        ForeignKeyConstraint(
-            ["user_id", "to_node_id"],
-            ["evidence_nodes.user_id", "evidence_nodes.id"],
-            name="fk_evidence_edges_user_to_node",
-            ondelete="CASCADE",
-        ),
-        Index("idx_evidence_edges_user_from", "user_id", "from_node_id"),
-        Index("idx_evidence_edges_user_to", "user_id", "to_node_id"),
-        Index("idx_evidence_edges_user_relation_from", "user_id", "relation", "from_node_id"),
-        Index("idx_evidence_edges_user_relation_to", "user_id", "relation", "to_node_id"),
-    )
-
-    user_id: Mapped[UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    from_node_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
-    to_node_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
-    relation: Mapped[str] = mapped_column(String(100), nullable=False)
-    properties: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-
-    from_node: Mapped[EvidenceNode] = relationship(
-        back_populates="outgoing_edges",
-        primaryjoin=_edge_join("from_node_id"),
-        foreign_keys=_edge_fks("from_node_id"),
-    )
-    to_node: Mapped[EvidenceNode] = relationship(
-        back_populates="incoming_edges",
-        primaryjoin=_edge_join("to_node_id"),
-        foreign_keys=_edge_fks("to_node_id"),
-        overlaps="from_node,outgoing_edges",
-    )
 
 
 def _pair_trigger_fn(

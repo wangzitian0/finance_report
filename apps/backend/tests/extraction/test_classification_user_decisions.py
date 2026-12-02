@@ -213,12 +213,12 @@ async def test_AC_extraction_classification_hardening_3_sweep_repairs_and_respec
         status=ClassificationStatus.APPLIED,
         category="HOUSING",
         score=100,
-        rule_type=RuleType.KEYWORD_MATCH,
-        name="user keyword rule",
+        rule_type=RuleType.ML_MODEL,
+        name="custom classification rule",
     )
     await classify_transactions(db, test_user.id, [txn4], policy=V2, proposer=_propose("SHOPPING", 75))
     states4 = await _states(db, txn4)
-    assert (states4[tc.POLICY_RULE_NAME, 1][0], states4["user keyword rule", 1]) == (
+    assert (states4[tc.POLICY_RULE_NAME, 1][0], states4["custom classification rule", 1]) == (
         ClassificationStatus.SUPERSEDED,
         (ClassificationStatus.APPLIED, "HOUSING"),
     )

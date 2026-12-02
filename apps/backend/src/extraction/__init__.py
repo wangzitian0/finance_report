@@ -123,6 +123,14 @@ from src.extraction.extension.currency_resolution import (
     CurrencyUnresolvedError,
     resolve_ingest_currency,
 )
+from src.extraction.data.relational_lineage import (
+    DEFAULT_MAX_DEPTH,
+    EvidenceLineageBlocker,
+    EvidenceLineageBundle,
+    EvidenceLineageQueryError,
+    EvidenceTraversalStep,
+    RelationalLineageNode,
+)
 from src.extraction.extension.deduplication import (
     DeduplicationService,
     dual_write_layer2,
@@ -134,19 +142,6 @@ from src.extraction.extension.disposition_policy import (
 from src.extraction.extension.disposition_trace import (
     build_disposition_trace_records,
     emit_disposition_trace_records,
-)
-from src.extraction.extension.evidence_graph_integration import (
-    EvidenceGraphIntegrationService,
-)
-from src.extraction.extension.evidence_graph_materialization import (
-    EvidenceGraphMaterializationService,
-    EvidenceLineageQueryError,
-    load_evidence_lineage,
-)
-from src.extraction.extension.evidence_lineage import (
-    DEFAULT_MAX_DEPTH,
-    EvidenceLineageService,
-    EvidenceTraversalStep,
 )
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
@@ -167,6 +162,7 @@ from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.source_lifecycle import retire_statement
 from src.extraction.extension.statement_contribution import (
     list_statement_contributions,
+    load_evidence_lineage,
     resolve_statement_contribution,
 )
 from src.extraction.extension.statement_parsing import (
@@ -258,7 +254,7 @@ from src.extraction.extension.uploaded_document_reads import (
 # rule/report internals stay unpublished.
 from src.extraction.orm.ai_feedback import AiFeedback as _AiFeedback  # noqa: F401  (mapper registration)
 from src.extraction.orm.correction import CorrectionLog  # noqa: F401  (mapper registration)
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
+from src.extraction.orm import tenant_scope_triggers as _tenant_scope_triggers  # noqa: F401  (trigger DDL)
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.extraction.orm.layer3 import (
@@ -301,12 +297,9 @@ __all__ = [
     "DocumentSource",
     "DocumentStatus",
     "DocumentType",
-    "EvidenceEdge",
-    "EvidenceGraphIntegrationService",
-    "EvidenceGraphMaterializationService",
+    "EvidenceLineageBlocker",
+    "EvidenceLineageBundle",
     "EvidenceLineageQueryError",
-    "EvidenceLineageService",
-    "EvidenceNode",
     "EvidenceTraversalStep",
     "ExtractionError",
     "ExtractionService",
@@ -318,6 +311,7 @@ __all__ = [
     "IntentProposal",
     "IntentProposalOrigin",
     "ParseJob",
+    "RelationalLineageNode",
     "RetryableStatementIngestionError",
     "RetireStatementCommand",
     "ReviewedStatementEnvelopeCommand",

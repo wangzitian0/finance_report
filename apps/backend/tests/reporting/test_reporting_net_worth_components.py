@@ -359,9 +359,10 @@ async def test_income_statement_includes_applied_classification_breakdown(db: As
         version_number=1,
         effective_date=rep_date,
         rule_name=f"Salary rule {uuid4()}",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["salary"]},
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         default_account_id=income.id,
+        is_active=False,
         created_by=test_user.id,
     )
     db.add_all([atomic, rule])
@@ -371,6 +372,7 @@ async def test_income_statement_includes_applied_classification_breakdown(db: As
             atomic_txn_id=atomic.id,
             rule_version_id=rule.id,
             account_id=income.id,
+            tags={"accepted_by_user": True},
             confidence_score=95,
             status=ClassificationStatus.APPLIED,
         )

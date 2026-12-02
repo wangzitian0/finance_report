@@ -76,12 +76,13 @@ async def test_bank_statement_auto_creates_account_and_posts_with_reviewed_dispo
     await db.flush()
     rule = ClassificationRule(
         user_id=test_user.id,
-        version_number=1,
+        version_number=2,
         effective_date=txn.txn_date,
-        rule_name="Reviewed interest disposition",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["interest"]},
+        rule_name="llm-category-policy",
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         default_account_id=income.id,
+        is_active=False,
         created_by=test_user.id,
     )
     db.add(rule)
@@ -91,7 +92,7 @@ async def test_bank_statement_auto_creates_account_and_posts_with_reviewed_dispo
             atomic_txn_id=txn.id,
             rule_version_id=rule.id,
             account_id=income.id,
-            tags={"category": "INTEREST"},
+            tags={"category": "INTEREST", "accepted_by_user": True},
             confidence_score=100,
             status=ClassificationStatus.APPLIED,
         )

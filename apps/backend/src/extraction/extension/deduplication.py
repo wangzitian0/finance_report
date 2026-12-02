@@ -5,12 +5,11 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, text_digest
 from src.extraction.base.source_vocabulary import DocumentStatus, DocumentType, TransactionDirection
-from src.extraction.base.types import ExtractedTransactionRow
+from src.extraction.base.types import ExtractedTransactionRow, extract_source_document_ids
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity
 from src.extraction.extension.transaction_identity import (
     TransactionIdentityReviewRequired,
@@ -258,9 +257,6 @@ async def dual_write_layer2(
             uploaded_doc.original_filename = original_filename or uploaded_doc.original_filename
             uploaded_doc.document_type = doc_type
 
-        from src.extraction.extension.evidence_graph_integration import EvidenceGraphIntegrationService
-
-        evidence_graph = EvidenceGraphIntegrationService()
         canonical_statement = await _persist_conform_statement_summary(
             db=db,
             user_id=user_id,
@@ -279,27 +275,10 @@ async def dual_write_layer2(
                 doc_type=doc_type,
                 statement_account_id=canonical_statement.account_id,
                 dedup_service=dedup_service,
-                evidence_graph=evidence_graph,
             )
             if not envelope_only
             else 0
         )
-
-        try:
-            await evidence_graph.record_statement_source(
-                db,
-                user_id=user_id,
-                statement=canonical_statement,
-                uploaded_document=uploaded_doc,
-            )
-        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
-            logger.warning(
-                "Evidence-graph source artifact refresh failed (ingestion continues)",
-                error=str(evidence_exc),
-                error_type=type(evidence_exc).__name__,
-                user_id=str(user_id),
-                uploaded_document_id=str(uploaded_doc.id),
-            )
         await db.flush()
         logger.info(
             "Dual write to Layer 2 completed",
@@ -400,6 +379,69 @@ async def _check_reparse_identity_conflicts(
         )
 
 
+async def ensure_txn_source_document_links(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transactions: list[AtomicTransaction],
+) -> None:
+    """Backfill AtomicTransactionSourceDocument links from legacy JSON source_documents when missing."""
+    if not transactions:
+        return
+    doc_ids = list(
+        dict.fromkeys(did for txn in transactions for did in extract_source_document_ids(txn.source_documents))
+    )
+    if not doc_ids:
+        return
+    docs_by_id = {
+        doc.id: doc
+        for doc in (
+            await db.execute(
+                select(UploadedDocument).where(UploadedDocument.user_id == user_id, UploadedDocument.id.in_(doc_ids))
+            )
+        )
+        .scalars()
+        .all()
+    }
+    pairs = [
+        (txn.id, doc.id, doc.document_type.value)
+        for txn in transactions
+        for did in extract_source_document_ids(txn.source_documents)
+        if (doc := docs_by_id.get(did)) is not None
+    ]
+    if not pairs:
+        return
+    existing = {
+        (r[0], r[1])
+        for r in (
+            await db.execute(
+                select(
+                    AtomicTransactionSourceDocument.atomic_txn_id,
+                    AtomicTransactionSourceDocument.uploaded_document_id,
+                ).where(
+                    AtomicTransactionSourceDocument.atomic_txn_id.in_({t for t, _, _ in pairs}),
+                    AtomicTransactionSourceDocument.uploaded_document_id.in_({d for _, d, _ in pairs}),
+                )
+            )
+        ).all()
+    }
+    added = False
+    for txn_id, doc_id, doc_type_val in pairs:
+        if (txn_id, doc_id) not in existing:
+            db.add(
+                AtomicTransactionSourceDocument(
+                    atomic_txn_id=txn_id,
+                    uploaded_document_id=doc_id,
+                    doc_type=doc_type_val,
+                    ordinal=0,
+                )
+            )
+            existing.add((txn_id, doc_id))
+            added = True
+    if added:
+        await db.flush()
+
+
 async def _upsert_layer2_transactions(
     db: AsyncSession,
     *,
@@ -409,13 +451,12 @@ async def _upsert_layer2_transactions(
     doc_type: DocumentType,
     statement_account_id: UUID | None,
     dedup_service: DeduplicationService,
-    evidence_graph: Any,
 ) -> int:
-    """Upsert atomic transactions and record best-effort lineage into evidence graph."""
+    """Upsert atomic transactions and relational source document links."""
+    _ = user_id
     layer2_count = 0
-    upserted_txns: list[AtomicTransaction] = []
     for txn in transactions:
-        upserted_txn = await dedup_service.upsert_scoped_atomic_transaction(
+        await dedup_service.upsert_scoped_atomic_transaction(
             db=db,
             row=txn,
             source_doc_id=uploaded_doc.id,
@@ -423,28 +464,6 @@ async def _upsert_layer2_transactions(
             custody_account_id=statement_account_id,
         )
         layer2_count += 1
-        upserted_txns.append(upserted_txn)
-
-    # Batch evidence-graph lineage (UploadedDocument --deduped_into-->
-    # AtomicTransaction). Best-effort: provenance must never break the
-    # money/atomic write, which is the priority.
-    if upserted_txns:
-        try:
-            await evidence_graph.record_layer2_dual_writes_batch(
-                db,
-                user_id=user_id,
-                uploaded_document=uploaded_doc,
-                atomic_transactions=upserted_txns,
-                document_type=doc_type,
-            )
-        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
-            logger.warning(
-                "Evidence-graph dual-write lineage failed (ingestion continues)",
-                error=str(evidence_exc),
-                error_type=type(evidence_exc).__name__,
-                user_id=str(user_id),
-                uploaded_document_id=str(uploaded_doc.id),
-            )
     return layer2_count
 
 

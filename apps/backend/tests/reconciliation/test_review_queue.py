@@ -384,9 +384,10 @@ async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_
         version_number=1,
         effective_date=t_cls.txn_date,
         rule_name="Food",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["dinner"]},
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         default_account_id=cls_acc.id,
+        is_active=False,
         created_by=uid,
     )
     db.add(rule)
@@ -396,6 +397,7 @@ async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_
             atomic_txn_id=t_cls.id,
             rule_version_id=rule.id,
             account_id=cls_acc.id,
+            tags={"accepted_by_user": True},
             confidence_score=100,
             status=ClassificationStatus.APPLIED,
         )

@@ -12,10 +12,12 @@ from sqlalchemy import select
 from src.config import Settings, settings
 from src.extraction import ClassificationStatus, RuleType
 from src.extraction.extension import transaction_classification as tc
+from src.extraction.extension.prompts.classification import StatementClassificationContext
 from src.extraction.extension.transaction_classification import (
     POLICY_VERSIONS,
     CategoryProposal,
     TransactionCategory,
+    build_classification_prompt,
     classification_suggestions,
     policy_for,
     propose_categories,
@@ -122,8 +124,42 @@ async def test_AC18_15_5_model_never_touches_money(db, test_user, enabled_flag):
     assert txn.amount == Decimal("1234.56") and isinstance(txn.amount, Decimal)
 
 
+def test_AC18_15_statement_context_and_amount_date_in_prompt():
+    txn = AtomicTransactionFactory.build(
+        description="PAYNOW TRANSFER TO JANE",
+        amount=Decimal("250.00"),
+        txn_date=date(2026, 2, 14),
+        currency="SGD",
+    )
+    ctx = StatementClassificationContext(
+        institution="DBS",
+        currency="SGD",
+        account_last4="1234",
+        period_start="2026-02-01",
+        period_end="2026-02-28",
+        custody_account_name="DBS ••1234",
+        custody_account_type="ASSET",
+        own_accounts=("DBS *1234 (ASSET, SGD)", "OCBC *5678 (LIABILITY, SGD)"),
+    )
+    prompt = build_classification_prompt(
+        [txn],
+        policy_for(date(2026, 6, 1)),
+        statement_context=ctx,
+    )
+    assert all(
+        token in prompt
+        for token in (
+            '"date": "2026-02-14"',
+            '"amount": "250.00"',
+            '"currency": "SGD"',
+            '"institution": "DBS"',
+            "OCBC *5678",
+        )
+    )
+
+
 @pytest.mark.usefixtures("review_path")
-async def test_AC18_15_2_7_8_rule_prepass_flag_off_and_idempotent_rerun(db, test_user, monkeypatch):
+async def test_AC18_15_2_7_8_no_keyword_rule_bypass_flag_off_and_idempotent_rerun(db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     unruled = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="ACME PAYROLL")
     proposer = _stub_proposer(
@@ -151,24 +187,29 @@ async def test_AC18_15_2_7_8_rule_prepass_flag_off_and_idempotent_rerun(db, test
     )
     assert (first[0].disposition, second[0].disposition, asked, len(rows)) == ("applied", "already_classified", [1], 1)
 
+    # Even with a legacy KEYWORD_MATCH rule in DB, LLM bypass never happens when enabled, and flag_off leaves rows without proposals.
     proposer.calls.clear()
     db.add(_rule(test_user.id, name="reviewed-coffee-rule", category="DINING"))
     await db.flush()
+    coffee = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="COFFEE SHOP")
+    by_on = {
+        o.atomic_txn_id: o
+        for o in await classify_transactions(db, test_user.id, [coffee], policy=_policy(), proposer=proposer)
+    }
+    assert by_on[coffee.id].disposition == "applied" and len(proposer.calls) == 1
+
+    proposer.calls.clear()
     monkeypatch.setattr(settings, "enable_ai_classification", False)
-    ruled, unmatched = (
-        await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="COFFEE SHOP"),
-        await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="OTHER SHOP"),
-    )
+    unmatched = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="OTHER SHOP")
     by_off = {
         o.atomic_txn_id: o
-        for o in await classify_transactions(db, test_user.id, [ruled, unmatched], policy=_policy(), proposer=proposer)
+        for o in await classify_transactions(db, test_user.id, [unmatched], policy=_policy(), proposer=proposer)
     }
     assert (
-        by_off[ruled.id].disposition,
         by_off[unmatched.id].disposition,
         proposer.calls,
         await _count(db, TransactionClassification),
-    ) == ("rule", "no_proposal", [], 2)
+    ) == ("no_proposal", [], 2)
 
 
 @pytest.mark.usefixtures("review_path")

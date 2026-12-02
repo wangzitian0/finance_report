@@ -9,11 +9,9 @@ from fastapi import status
 from sqlalchemy import select
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
-from src.extraction import BankStatementStatus, EconomicIntent, Stage1Status
+from src.extraction import BankStatementStatus, EconomicIntent, Stage1Status, load_evidence_lineage
 from src.extraction.extension import statement_validation as statement_validation_mod
-from src.extraction.extension.evidence_graph_materialization import EvidenceGraphMaterializationService
 from src.extraction.extension.review_queue import create_entry_from_txn
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
 from src.platform import DomainError
 from src.reconciliation import ReconciliationMatch, ReconciliationStatus
@@ -494,18 +492,9 @@ async def test_batch_accept_reject_idempotency_errors_and_evidence_graph(db, tes
     g_txn_id, g_entry_id, g_line_ids = g_txn.id, g_entry.id, [item.id for item in g_entry.lines]
     assert (g_entry.source_type, g_entry.source_id) == (JournalEntrySourceType.AUTO_PARSED, g_txn_id)
     await db.commit()
-    await EvidenceGraphMaterializationService().materialize_for_entity(
-        db, user_id=uid, entity_type="journal_entry", entity_id=g_entry_id
-    )
-    await db.commit()
-    nodes = {
-        (n.node_kind, n.entity_type, n.entity_id): n
-        for n in (await db.execute(select(EvidenceNode).where(EvidenceNode.user_id == uid))).scalars()
-    }
-    edges = {
-        (e.from_node_id, e.to_node_id, e.relation)
-        for e in (await db.execute(select(EvidenceEdge).where(EvidenceEdge.user_id == uid))).scalars()
-    }
+    bundle = await load_evidence_lineage(db, user_id=uid, entity_type="journal_entry", entity_id=g_entry_id)
+    nodes = {(n.node_kind, n.entity_type, n.entity_id): n for n in bundle.nodes}
+    edges = {(s.edge.from_node_id, s.edge.to_node_id, s.edge.relation) for s in (*bundle.up_steps, *bundle.down_steps)}
     le_node = nodes["ledger_entry", "journal_entry", g_entry_id]
     assert (nodes["atomic_fact", "atomic_transaction", g_txn_id].id, le_node.id, "posted_as") in edges
     assert {(le_node.id, nodes["ledger_line", "journal_line", lid].id, "contains") for lid in g_line_ids} <= edges

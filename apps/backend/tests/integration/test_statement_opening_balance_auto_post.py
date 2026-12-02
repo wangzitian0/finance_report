@@ -110,10 +110,11 @@ async def _attach_dispositions(db, user_id, transactions) -> None:
             version_number=1,
             effective_date=txn.txn_date,
             rule_name=f"Reviewed {txn.id}",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": [txn.description]},
+            rule_type=RuleType.ML_MODEL,
+            rule_config={},
             tag_mappings=tags,
             default_account_id=counter.id,
+            is_active=False,
             created_by=user_id,
         )
         db.add(rule)
@@ -123,7 +124,7 @@ async def _attach_dispositions(db, user_id, transactions) -> None:
                 atomic_txn_id=txn.id,
                 rule_version_id=rule.id,
                 account_id=counter.id,
-                tags=tags,
+                tags={**tags, "accepted_by_user": True},
                 confidence_score=100,
                 status=ClassificationStatus.APPLIED,
             )

@@ -27,7 +27,7 @@ async def test_record_correction_stores_and_guards(db, test_user):
         c1.user_id,
         c2.original_category,
         c2.corrected_category,
-    ) == (None, "Transport", "Grab taxi", test_user.id, None, "Entertainment")
+    ) == (None, "TRANSPORT", "Grab taxi", test_user.id, None, "ENTERTAINMENT")
 
     with pytest.raises(ValueError, match="not found"):
         await record_correction(db, user_id=test_user.id, transaction_id=uuid4(), corrected_category="Transport")
@@ -57,7 +57,7 @@ async def test_few_shot_examples_reads_live_db_without_process_cache(db, test_us
         examples[0]["description"],
         examples[0]["original_category"],
         examples[0]["corrected_category"],
-    ) == ("Coffee at Starbucks", "Other", "Dining")
+    ) == ("Coffee at Starbucks", "Other", "DINING")
 
     categories = [
         "DINING",
@@ -96,3 +96,113 @@ async def test_few_shot_examples_keeps_distinct_merchants_when_original_category
     examples = await get_few_shot_examples(db, user_id=test_user.id)
     normalized = {" ".join(ex["description"].strip().casefold().split()) for ex in examples}
     assert len(examples) == 2 and normalized == {"grab taxi", "comfortdelgro"}
+
+
+async def test_few_shot_examples_latest_wins_and_prioritizes_current_descriptions(db, test_user):
+    from datetime import UTC, datetime, timedelta
+
+    base_ts = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    grab = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="GRAB RIDE")
+    other = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="RANDOM CAFE")
+    await db.flush()
+
+    from src.extraction.orm.correction import CorrectionLog
+
+    old_log = CorrectionLog(
+        user_id=test_user.id,
+        transaction_id=grab.id,
+        original_category="OTHER_EXPENSE",
+        corrected_category="DINING",
+        transaction_description="GRAB RIDE",
+        created_at=base_ts,
+    )
+    newer_log = CorrectionLog(
+        user_id=test_user.id,
+        transaction_id=grab.id,
+        original_category="DINING",
+        corrected_category="TRANSPORT",
+        transaction_description="GRAB RIDE",
+        created_at=base_ts + timedelta(hours=1),
+    )
+    other_log = CorrectionLog(
+        user_id=test_user.id,
+        transaction_id=other.id,
+        original_category="OTHER_EXPENSE",
+        corrected_category="DINING",
+        transaction_description="RANDOM CAFE",
+        created_at=base_ts + timedelta(hours=2),
+    )
+    db.add_all([old_log, newer_log, other_log])
+    await db.commit()
+
+    examples = await get_few_shot_examples(
+        db, user_id=test_user.id, limit=1, current_descriptions=["GRAB PAYOUT RIDE 1234"]
+    )
+    assert len(examples) == 1
+    assert examples[0]["corrected_category"] == "TRANSPORT"
+    assert "GRAB" in examples[0]["description"]
+
+
+async def test_few_shot_examples_includes_accepted_classification_and_rejected_feedback(db, test_user):
+    from datetime import UTC, datetime, timedelta
+
+    from src.extraction import ClassificationStatus, RuleType
+    from src.extraction.extension.prompts.classification import few_shot_examples_block
+    from src.extraction.orm.ai_feedback import AiFeedback
+    from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+
+    base_ts = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
+    market_txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="FAIRPRICE FINEST")
+    reject_txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="AIA INSURANCE")
+    policy_rule = ClassificationRule(
+        user_id=test_user.id,
+        version_number=1,
+        effective_date=market_txn.txn_date,
+        rule_name="llm-category-policy",
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
+        is_active=False,
+        created_by=test_user.id,
+    )
+    db.add(policy_rule)
+    await db.flush()
+
+    rejected_cls = TransactionClassification(
+        atomic_txn_id=reject_txn.id,
+        rule_version_id=policy_rule.id,
+        tags={"category": "SHOPPING"},
+        confidence_score=40,
+        status=ClassificationStatus.SUPERSEDED,
+        created_at=base_ts,
+    )
+    db.add(rejected_cls)
+    await db.flush()
+
+    db.add_all(
+        [
+            TransactionClassification(
+                atomic_txn_id=market_txn.id,
+                rule_version_id=policy_rule.id,
+                tags={"category": "GROCERIES", "accepted_by_user": True},
+                confidence_score=92,
+                status=ClassificationStatus.APPLIED,
+                created_at=base_ts,
+            ),
+            AiFeedback(
+                user_id=test_user.id,
+                suggestion_id=rejected_cls.id,
+                action="reject",
+                created_at=base_ts + timedelta(minutes=5),
+            ),
+        ]
+    )
+    await db.commit()
+
+    examples = await get_few_shot_examples(db, user_id=test_user.id)
+    by_desc = {ex["description"]: ex for ex in examples}
+    assert by_desc["FAIRPRICE FINEST"]["corrected_category"] == "GROCERIES"
+    assert by_desc["AIA INSURANCE"]["rejected_category"] == "SHOPPING"
+
+    prompt_text = few_shot_examples_block(examples)
+    assert '"corrected_category": "GROCERIES"' in prompt_text
+    assert '"rejected_category": "SHOPPING"' in prompt_text

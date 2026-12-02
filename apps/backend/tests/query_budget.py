@@ -144,8 +144,8 @@ def _tenant_waves(user_id: UUID, *, entries: int, transactions: int) -> list[lis
         effective_date=FIRST_DAY,
         is_active=False,
         rule_name=f"budget-{uuid4()}",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": []},
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         tag_mappings={"category": "BUDGET"},
         default_account_id=spending.id,
     )
@@ -171,7 +171,7 @@ def _tenant_waves(user_id: UUID, *, entries: int, transactions: int) -> list[lis
                 atomic_txn_id=transaction.id,
                 rule_version_id=rule.id,
                 account_id=spending.id,
-                tags={"category": "BUDGET"},
+                tags={"category": "BUDGET", "accepted_by_user": True},
                 confidence_score=100,
                 status=ClassificationStatus.APPLIED,
             )

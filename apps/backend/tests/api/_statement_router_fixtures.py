@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from src.extraction import (
     BankStatementStatus,
+    ClassificationStatus,
     DocumentSource,
     DocumentType,
     ExtractedTransactionRow,
@@ -20,11 +21,10 @@ from src.extraction import (
     TransactionDirection,
     UploadedDocument,
 )
-from src.extraction.extension.classification import ClassificationService
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule
+from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, JournalEntry
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
@@ -164,22 +164,54 @@ async def add_reviewed_disposition_rule(
     )
     db.add(account)
     await db.flush()
-    db.add(
-        ClassificationRule(
+    rule = (
+        await db.execute(
+            select(ClassificationRule).where(
+                ClassificationRule.user_id == user_id,
+                ClassificationRule.rule_name == "llm-category-policy",
+                ClassificationRule.version_number == 2,
+            )
+        )
+    ).scalar_one_or_none()
+    if rule is None:
+        rule = ClassificationRule(
             user_id=user_id,
-            version_number=1,
+            version_number=2,
             effective_date=date(2025, 1, 1),
-            rule_name=f"Reviewed {category} rule",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": [keyword]},
-            tag_mappings={"category": category},
-            default_account_id=account.id,
+            is_active=False,
+            rule_name="llm-category-policy",
+            rule_type=RuleType.ML_MODEL,
+            rule_config={},
             created_by=user_id,
         )
-    )
-    await db.flush()
+        db.add(rule)
+        await db.flush()
     txns = (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == user_id))).scalars().all()
-    await ClassificationService().apply_rules(db, user_id, list(txns))
+    kw = keyword.casefold()
+    for txn in txns:
+        if kw not in (txn.description or "").casefold():
+            continue
+        existing = (
+            await db.execute(
+                select(TransactionClassification).where(
+                    TransactionClassification.atomic_txn_id == txn.id,
+                    TransactionClassification.rule_version_id == rule.id,
+                    TransactionClassification.status.in_((ClassificationStatus.DRAFT, ClassificationStatus.APPLIED)),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            db.add(
+                TransactionClassification(
+                    atomic_txn_id=txn.id,
+                    rule_version_id=rule.id,
+                    account_id=account.id,
+                    tags={"category": category, "accepted_by_user": True},
+                    confidence_score=99,
+                    status=ClassificationStatus.APPLIED,
+                )
+            )
+    await db.flush()
 
 
 async def add_txn(

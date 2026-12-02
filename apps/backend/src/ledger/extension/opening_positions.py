@@ -377,3 +377,14 @@ async def list_opening_positions(db: AsyncSession, *, user_id: UUID, as_of: date
             )
             seen.add(acct.id)
     return tuple(positions)
+
+
+async def has_opening_position_journal(db: AsyncSession, *, user_id: UUID, journal_entry_id: UUID) -> bool:
+    """Return True when an OpeningPositionRecord points at the given journal entry."""
+    return (
+        await db.scalar(
+            select(OpeningPositionRecord.id)
+            .where(OpeningPositionRecord.user_id == user_id, OpeningPositionRecord.journal_entry_id == journal_entry_id)
+            .limit(1)
+        )
+    ) is not None

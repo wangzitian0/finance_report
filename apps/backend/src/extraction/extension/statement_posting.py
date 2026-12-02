@@ -9,7 +9,6 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import case, func, select, text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
@@ -257,15 +256,20 @@ async def auto_create_posted_entries_for_statement(
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
 
     legs_posted = 0
-    if dependencies.post_named_transfers is not None and dependencies.disposition_mode is DispositionMode.ENFORCE:
+    unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
+    if (
+        unmatched_to_post
+        and dependencies.post_named_transfers is not None
+        and dependencies.disposition_mode is DispositionMode.ENFORCE
+    ):
         if await auto_accept_enabled(db, user_id):
-            legs_posted = await dependencies.post_named_transfers(db, user_id, txns_to_post)
+            legs_posted = await dependencies.post_named_transfers(db, user_id, unmatched_to_post)
             transfer_txn_ids = await dependencies.transfer_exclusions(db, txn_ids)
         else:
-            suggestions = await classification_suggestions(db, [txn.id for txn in txns_to_post])
+            suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_to_post])
             user_transfer_txns = [
                 txn
-                for txn in txns_to_post
+                for txn in unmatched_to_post
                 if (s := suggestions.get(txn.id)) is not None and s.corrected and s.booking == "processing_leg"
             ]
             if user_transfer_txns:
@@ -432,23 +436,9 @@ async def auto_create_posted_entries_for_statement(
     )
     postings = [(entry, request.txn) for entry, request in zip(entries, requests, strict=True)]
     if postings:
-        try:
-            from src.extraction.extension.evidence_graph_integration import EvidenceGraphIntegrationService
+        from src.extraction.extension.deduplication import ensure_txn_source_document_links
 
-            async with db.begin_nested():
-                await EvidenceGraphIntegrationService().record_journal_postings_batch(
-                    db, user_id=user_id, postings=postings
-                )
-        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
-            logger.warning(
-                "Evidence-graph journal-posting batch lineage failed (posting continues)",
-                extra={
-                    "error": str(evidence_exc),
-                    "error_type": type(evidence_exc).__name__,
-                    "user_id": str(user_id),
-                    "statement_id": str(statement.id),
-                },
-            )
+        await ensure_txn_source_document_links(db, user_id=user_id, transactions=[txn for _, txn in postings])
 
     _clear_economic_review_notice(statement)
     return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=legs_posted + len(postings))
@@ -476,10 +466,6 @@ async def _applied_classifications(
             )
             .order_by(
                 case((TransactionClassification.status == ClassificationStatus.APPLIED, 0), else_=1),
-                case(
-                    (ClassificationRule.rule_type.in_((RuleType.KEYWORD_MATCH, RuleType.REGEX_MATCH)), 0),
-                    else_=1,
-                ),
                 TransactionClassification.created_at.desc(),
             )
         )
@@ -501,24 +487,27 @@ def _applied_proposal(
     *,
     covered_by_match: bool = False,
 ) -> IntentProposal:
-    corrected_by_user = (classification.tags or {}).get("corrected_by_user") is True
+    tags = classification.tags if isinstance(classification.tags, dict) else {}
+    corrected_by_user = tags.get("corrected_by_user") is True
+    accepted_by_user = tags.get("accepted_by_user") is True
     if corrected_by_user and covered_by_match:
         logger.warning(
             "A correction of the user conflicts with an accepted match; the match stays",
             classification_id=str(classification.id),
         )
         corrected_by_user = False
+    user_adjudicated = corrected_by_user or accepted_by_user
     return IntentProposal(
         schema_version="1",
         policy_version=str(classification.rule_version_id),
         origin=(
             IntentProposalOrigin.MANUAL_ADJUDICATION
-            if corrected_by_user
+            if user_adjudicated
             else _classification_proposal_origin(classification_rule.rule_type)
         ),
         intent=_classification_intent(classification, counter_account),
-        category=str((classification.tags or {}).get("category") or "") or None,
-        confidence=None if corrected_by_user else Decimal(classification.confidence_score or 0) / Decimal("100"),
+        category=str(tags.get("category") or "") or None,
+        confidence=None if user_adjudicated else Decimal(classification.confidence_score or 0) / Decimal("100"),
         evidence=(str(classification.id),),
     )
 
@@ -578,8 +567,6 @@ def _classification_intent(classification: TransactionClassification, counter_ac
 
 
 def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin:
-    if rule_type in {RuleType.KEYWORD_MATCH, RuleType.REGEX_MATCH}:
-        return IntentProposalOrigin.REVIEWED_RULE
     if rule_type is RuleType.ML_MODEL:
         return IntentProposalOrigin.LIVE_LLM
     raise StatementIngestionConfigurationError(f"Unsupported classification rule type: {rule_type}")

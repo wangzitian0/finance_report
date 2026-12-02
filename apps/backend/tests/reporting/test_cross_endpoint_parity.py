@@ -471,10 +471,11 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         version_number=1,
         effective_date=date(2025, 9, 12),
         rule_name="Dining rule",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["Liberty Dining"]},
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
         tag_mappings={"category": "DINING"},
         default_account_id=expense.id,
+        is_active=False,
         created_by=uid,
     )
     db.add(rule)
@@ -484,7 +485,7 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
             atomic_txn_id=txn.id,
             rule_version_id=rule.id,
             account_id=expense.id,
-            tags={"category": "DINING", "rationale": "dining"},
+            tags={"category": "DINING", "rationale": "dining", "accepted_by_user": True},
             confidence_score=95,
             status=ClassificationStatus.APPLIED,
         )

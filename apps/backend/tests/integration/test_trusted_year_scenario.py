@@ -338,7 +338,11 @@ async def _supersede_selected_authority_parents(db, *, user_id, document) -> Non
 async def test_trusted_year_deterministic_executor_proves_package_lifecycle(db, test_user, monkeypatch) -> None:
     scenario, expected = TRUSTED_YEAR_SCENARIO, TRUSTED_YEAR_SCENARIO.expected
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    categories = {"Salary credit": TransactionCategory.SALARY, "Rent debit": TransactionCategory.HOUSING}
+    categories = {
+        "Salary credit": TransactionCategory.SALARY,
+        "Rent debit": TransactionCategory.HOUSING,
+        "Buy security": TransactionCategory.TRANSFER,
+    }
     monkeypatch.setattr(
         transaction_classification,
         "propose_categories",
@@ -353,19 +357,6 @@ async def test_trusted_year_deterministic_executor_proves_package_lifecycle(db, 
     securities = Account(user_id=test_user.id, name="Asset - Securities", type=AccountType.ASSET, currency="SGD")
     db.add_all((bank, securities))
     await db.flush()
-    db.add(
-        ClassificationRule(
-            user_id=test_user.id,
-            created_by=test_user.id,
-            version_number=1,
-            effective_date=date(2026, 1, 1),
-            rule_name="Reviewed TrustedYear investment purchase",
-            rule_type=RuleType.KEYWORD_MATCH,
-            rule_config={"keywords": ["Buy security"]},
-            tag_mappings={"intent": "transfer"},
-            default_account_id=securities.id,
-        )
-    )
     await initialize_opening_positions(
         db,
         test_user.id,

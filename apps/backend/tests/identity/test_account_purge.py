@@ -9,7 +9,6 @@ from sqlalchemy import func, select
 from src.audit.base.trace import TraceCausality, TraceRecordType, TraceResult, TraceScopeKind, TraceTargetClass
 from src.audit.orm.trace_record import TraceRecordParentRow, TraceRecordRow
 from src.extraction import BankStatementStatus, Stage1Status, TransactionDirection
-from src.extraction.orm.evidence import EvidenceEdge, EvidenceNode
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
@@ -314,13 +313,6 @@ class TestStagingTenantRotation:
                 created_at=old_ts,
             )
         )
-        ev1, ev2 = (
-            EvidenceNode(user_id=victim.id, node_kind="document", entity_type="uploaded_document", entity_id=doc.id),
-            EvidenceNode(user_id=victim.id, node_kind="journal_entry", entity_type="journal_entry", entity_id=entry.id),
-        )
-        db.add_all([ev1, ev2])
-        await db.flush()
-        db.add(EvidenceEdge(user_id=victim.id, from_node_id=ev1.id, to_node_id=ev2.id, relation="POSTED_FROM"))
         victim_id, victim_email, entry_id, bystander_id = victim.id, victim.email, entry.id, bystander.id
         await db.commit()
 
@@ -346,8 +338,6 @@ class TestStagingTenantRotation:
         for model, cond in (
             (JournalEntry, JournalEntry.user_id == victim_id),
             (StatementSummary, StatementSummary.user_id == victim_id),
-            (EvidenceNode, EvidenceNode.user_id == victim_id),
-            (EvidenceEdge, EvidenceEdge.user_id == victim_id),
             (WorkflowSyncState, WorkflowSyncState.user_id == victim_id),
             (JournalLine, JournalLine.journal_entry_id == entry_id),
             (TraceRecordRow, TraceRecordRow.scope_id == str(victim_id)),

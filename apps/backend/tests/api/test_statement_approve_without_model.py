@@ -9,8 +9,15 @@ import pytest
 from sqlalchemy import func, select
 
 from src.config import settings
-from src.extraction import BankStatementStatus, RuleType, StatementSummary, TransactionDirection
+from src.extraction import (
+    BankStatementStatus,
+    ClassificationStatus,
+    RuleType,
+    StatementSummary,
+    TransactionDirection,
+)
 from src.extraction.extension import transaction_classification
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry
 from tests.factories import seed_parsed_statement
@@ -83,7 +90,7 @@ async def test_AC_extraction_2994_100_approve_of_rows_without_an_answer_goes_to_
     ) == (0, 0, 0, BankStatementStatus.PARSED)
 
 
-async def test_AC_extraction_2994_100_the_classify_run_applies_the_keyword_rules_and_approve_posts_them_without_a_model_call(
+async def test_AC_extraction_2994_100_the_classify_run_posts_user_confirmed_rows_without_a_model_call(
     client, db, test_user, model_off
 ):
     seeded = await _seed(db, test_user)
@@ -91,26 +98,37 @@ async def test_AC_extraction_2994_100_the_classify_run_applies_the_keyword_rules
     inc = Account(user_id=test_user.id, name="Income - Reviewed", type=AccountType.INCOME, currency="SGD")
     db.add_all([exp, inc])
     await db.flush()
-    db.add_all(
-        [
-            ClassificationRule(
-                user_id=test_user.id,
-                created_by=test_user.id,
-                version_number=1,
-                effective_date=date(2020, 1, 1),
-                is_active=True,
-                rule_name=f"{name} rule",
-                rule_type=RuleType.KEYWORD_MATCH,
-                rule_config={"keywords": [kw]},
-                tag_mappings={"category": name.upper()},
-                default_account_id=target.id,
-            )
-            for name, kw, target in (("expense", "Coffee", exp), ("income", "Salary", inc))
-        ]
+    policy_rule = ClassificationRule(
+        user_id=test_user.id,
+        created_by=test_user.id,
+        version_number=2,
+        effective_date=date(2020, 1, 1),
+        is_active=False,
+        rule_name="llm-category-policy",
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
     )
+    db.add(policy_rule)
+    await db.flush()
+    before = await client.post(f"/statements/{seeded.id}/approvals", json={"create_account_if_missing": True})
+
+    txns = (
+        (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))).scalars().all()
+    )
+    for txn in txns:
+        is_in = "Salary" in txn.description
+        db.add(
+            TransactionClassification(
+                atomic_txn_id=txn.id,
+                rule_version_id=policy_rule.id,
+                account_id=inc.id if is_in else exp.id,
+                tags={"category": "SALARY" if is_in else "DINING", "accepted_by_user": True},
+                confidence_score=99,
+                status=ClassificationStatus.APPLIED,
+            )
+        )
     await db.commit()
 
-    before = await client.post(f"/statements/{seeded.id}/approvals", json={"create_account_if_missing": True})
     await classify_statement(db, seeded.id)
     after = await client.post(f"/statements/{seeded.id}/approvals", json={"create_account_if_missing": True})
     assert before.status_code == 409 and before.json()["detail"].startswith("Economic review required:")

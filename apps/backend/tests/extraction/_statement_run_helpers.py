@@ -2270,7 +2270,6 @@ def verify_no_classify_writer_uninvoked(backend_src: Path, module_path: Path) ->
         "src.extraction.extension.transaction_classification",
         (
             "plan_classification",
-            "write_rule_answers",
             "ask_model",
             "write_answers",
             "settle_drafts",

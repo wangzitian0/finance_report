@@ -27,9 +27,7 @@ FUNCTION_QUERY = text(
 TRIGGER_QUERY = text(
     "SELECT c.relname || '.' || t.tgname, pg_get_triggerdef(t.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal ORDER BY c.relname, t.tgname"
 )
-MIGRATION_ONLY = frozenset(
-    {"function fr_validate_evidence_edge_tenant_scope", "trigger evidence_edges.trg_evidence_edges_same_user_endpoints"}
-)
+MIGRATION_ONLY: frozenset[str] = frozenset()
 _url = lambda async_url, database: make_url(async_url).set(database=database).render_as_string(hide_password=False)
 
 

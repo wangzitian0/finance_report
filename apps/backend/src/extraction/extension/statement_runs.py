@@ -408,7 +408,7 @@ async def create_run(
     """
     if prompt_template_version is None and prompt_digest is None:
         prompt_template_version = _TEMPLATE_VERSIONS[kind]
-        examples = tuple(await get_few_shot_examples(db, user_id=user_id, limit=10)) if kind is RunKind.CLASSIFY else ()
+        examples = tuple(await get_few_shot_examples(db, user_id=user_id, limit=15)) if kind is RunKind.CLASSIFY else ()
         prompt_digest = run_prompt_digest(prompt_template_version, model, hints, few_shot_examples=examples)
     requested_at = _now()
     last_error: IntegrityError | None = None

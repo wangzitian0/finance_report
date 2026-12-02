@@ -6,7 +6,6 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, TraceEmitter, TraceRecord
@@ -318,23 +317,7 @@ async def _create_entry_from_txn(
     except ValidationError as exc:
         raise _posting_error(plan, exc) from exc
 
-    if record_evidence:
-        try:
-            from src.extraction.extension.evidence_graph_integration import EvidenceGraphIntegrationService
-
-            await EvidenceGraphIntegrationService().record_journal_posting(
-                db, user_id=user_id, atomic_transaction=txn, journal_entry=entry
-            )
-        except (SQLAlchemyError, ValueError, TypeError, RuntimeError) as evidence_exc:
-            logger.warning(
-                "Evidence-graph journal-posting lineage failed (posting continues)",
-                extra={
-                    "error": str(evidence_exc),
-                    "error_type": type(evidence_exc).__name__,
-                    "user_id": str(user_id),
-                    "journal_entry_id": str(entry.id),
-                },
-            )
+    _ = record_evidence
     return entry
 
 

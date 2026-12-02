@@ -33,9 +33,9 @@ from src.extraction import (
     ClassificationStatus,
     CorrectionLoopService,
     EvidenceLineageQueryError,
-    EvidenceNode,
     EvidenceTraversalStep,
     ParseJob,
+    RelationalLineageNode,
     RetireStatementCommand,
     ReviewedStatementEnvelopeCommand,
     RunActorKind,
@@ -151,7 +151,7 @@ logger = get_logger(__name__)
 _CORRECTION_LOOP = CorrectionLoopService()
 
 
-def _node_dto(node: EvidenceNode) -> EvidenceLineageNode:
+def _node_dto(node: RelationalLineageNode) -> EvidenceLineageNode:
     return EvidenceLineageNode(
         id=node.id,
         node_kind=node.node_kind,
