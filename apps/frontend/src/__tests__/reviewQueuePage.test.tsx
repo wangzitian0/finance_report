@@ -49,4 +49,21 @@ describe("Stage2ReviewQueue", () => {
     mQ({ queue: S.q, extra: (op) => (op === OP.S2_BATCH ? Promise.resolve(res) : undefined) });
     await s2MatchClick("Transfer"); clk(label); await wOp(api, OP.S2_BATCH, { body: { action, match_ids: ["m1"] } });
   });
+
+  it("runs Stage 2 consistency checks and opens micro-delta adjustment dialog", async () => {
+    mQ({
+      queue: S.q,
+      extra: (op) => {
+        if (op === "list_statements_statements_get") return Promise.resolve({ items: [{ id: "stmt-99" }], total: 1 });
+        if (op === "run_stage2_checks_reconciliation_consistency_checks_runs_post") return Promise.resolve({ items: [], total: 0 });
+        if (op === "list_accounts_accounts_get") return Promise.resolve({ items: [{ id: "acc-1", name: "DBS", currency: "SGD", type: "ASSET", is_active: true }], total: 1 });
+        return undefined;
+      },
+    });
+    await see("Pending Matches");
+    clk("Run Consistency Checks");
+    await wOp(api, "run_stage2_checks_reconciliation_consistency_checks_runs_post", { body: { statement_id: "stmt-99" } });
+    clk("Micro-Delta Adjustment");
+    await see("Micro-Delta Rounding Adjustment");
+  });
 });

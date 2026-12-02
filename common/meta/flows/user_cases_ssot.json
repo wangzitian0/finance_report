@@ -478,13 +478,12 @@
           "backend_endpoint": "POST /journal-entries",
           "invariant": "Gross Salary == Net Cash Payout + Income Tax Withholding + Employee Pension Deductions",
           "backend_test_ref": "apps/backend/tests/reporting/test_bench_articulation_matrix.py",
-          "frontend_test_ref": "apps/frontend/src/__tests__/journalPage.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_journal_ui_journey.py",
+          "frontend_test_ref": "apps/frontend/src/__tests__/journalEntryForm.test.tsx",
+          "e2e_test_ref": "apps/frontend/playwright/reconciliation-and-splits.spec.ts",
           "benchmark_cases": [
             "5"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#3105"
+          "gap_issue": null
         },
         {
           "id": "UC-25",
@@ -620,17 +619,16 @@
             "reconciliation"
           ],
           "ui_surface": "/reconciliation",
-          "component": "ReconciliationPage",
+          "component": "Workbench",
           "backend_endpoint": "POST /reconciliation/adjustments",
           "invariant": "Immaterial discrepancy (|delta| <= 0.05) balances to BankRoundingDifference",
           "backend_test_ref": "apps/backend/tests/api/test_reconciliation_adjustment_api.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/reconciliationWorkbenchComponent.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "apps/frontend/playwright/reconciliation-and-splits.spec.ts",
           "benchmark_cases": [
             "3"
           ],
-          "gap_kind": "partial",
-          "gap_issue": "#2966"
+          "gap_issue": null
         }
       ]
     },

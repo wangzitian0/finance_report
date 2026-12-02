@@ -189,10 +189,14 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
     assert by_id["UC-39"]["gap_issue"] is None and not by_id["UC-39"].get("gap_kind")
     assert derive_proof_tier(by_id["UC-39"]) != ProofTier.L1_PARTIAL
     assert (
-        by_id["UC-31"]["gap_issue"] == "#2966"
-        and by_id["UC-31"]["gap_kind"] == "partial"
+        by_id["UC-31"]["component"] == "Workbench"
+        and by_id["UC-31"]["backend_endpoint"] == "POST /reconciliation/adjustments"
+        and by_id["UC-31"]["gap_issue"] is None
+        and not by_id["UC-31"].get("gap_kind")
     )
-    assert derive_proof_tier(by_id["UC-31"]) == ProofTier.L1_PARTIAL
+    assert derive_proof_tier(by_id["UC-31"]) == ProofTier.L4_FULL_PROOF
+    assert by_id["UC-24"]["gap_issue"] is None and not by_id["UC-24"].get("gap_kind")
+    assert derive_proof_tier(by_id["UC-24"]) == ProofTier.L4_FULL_PROOF
     assert (
         by_id["UC-12"]["ui_surface"] == "/upload?mode=receipt"
         and by_id["UC-12"]["component"] == "StatementUploader"

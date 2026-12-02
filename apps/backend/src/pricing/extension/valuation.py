@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance, normalize_currency_code
 from src.audit.money import to_money
+from src.ledger import JournalEntry, JournalEntryStatus
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
 from src.pricing.base.errors import NoObservationError, PricingError
@@ -34,8 +35,6 @@ _LIABILITY_CLS = ManualValuationLiquidityClass.LIABILITY.value
 _RESTRICTED_LIQUIDITY_CLASSES = frozenset(
     {ManualValuationLiquidityClass.RESTRICTED.value, ManualValuationLiquidityClass.ILLIQUID.value}
 )
-_LIABILITY_AFFIXES = ("mortgage", "loan", "balance", "liability", "payable", "debt", "financing")
-_ASSET_PREFIXES = ("property", "real estate", "home", "house", "residence")
 
 
 class ValuationServiceError(DomainError):
@@ -69,19 +68,8 @@ class ValuationComponentsResult:
     unrecorded_assets: list[ValuationComponentItem] = field(default_factory=list)
 
 
-def _stem_keys(text: str) -> set[str]:
-    norm = " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
-    if not norm:
-        return set()
-    keys = {norm}
-    words = [w for w in norm.split() if w not in _LIABILITY_AFFIXES]
-    if words:
-        stripped = " ".join(words)
-        keys.add(stripped)
-        for prefix in _ASSET_PREFIXES:
-            if stripped.startswith(f"{prefix} ") and len(stripped) > len(prefix) + 1:
-                keys.add(stripped[len(prefix) + 1 :].strip())
-    return {k for k in keys if k}
+def _identifier_tokens(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", text.lower()))
 
 
 def _financed_asset_of_liability(
@@ -90,11 +78,24 @@ def _financed_asset_of_liability(
     *,
     allow_class_fallback: bool = False,
 ) -> ValuationComponentItem | None:
-    liability_keys = _stem_keys(source)
-    if liability_keys:
-        for asset in assets:
-            if liability_keys & _stem_keys(asset.source):
-                return asset
+    liability_tokens = _identifier_tokens(source)
+    if liability_tokens and assets:
+        token_sets = [_identifier_tokens(asset.source) for asset in assets]
+        token_counts: dict[str, int] = {}
+        for tokens in token_sets:
+            for tok in tokens:
+                token_counts[tok] = token_counts.get(tok, 0) + 1
+        shared_tokens = {tok for tok, count in token_counts.items() if count > 1}
+        matches: list[tuple[int, ValuationComponentItem]] = []
+        for asset, asset_tokens in zip(assets, token_sets, strict=True):
+            discriminating = asset_tokens - shared_tokens
+            overlap = len(liability_tokens & discriminating)
+            if overlap > 0:
+                matches.append((overlap, asset))
+        if matches:
+            matches.sort(key=lambda pair: pair[0], reverse=True)
+            if len(matches) == 1 or matches[0][0] > matches[1][0]:
+                return matches[0][1]
     if allow_class_fallback:
         real_estate = [a for a in assets if _manual_valuation_allocation_asset_class(a.component_type) == "real_estate"]
         if real_estate and all(a.liquidity_class in _RESTRICTED_LIQUIDITY_CLASSES for a in real_estate):
@@ -237,6 +238,9 @@ class ValuationService:
         liquidity_class: ManualValuationLiquidityClass | None = None,
         recurrence_days: int | None = None,
         reminder_date: date | None = None,
+        evidence_sha256: str | None = None,
+        target_account_id: UUID | None = None,
+        base_currency: str | None = None,
     ) -> ManualValuationSnapshot:
         """Record through the sole decision-backed manual valuation command."""
         observation = await record_manual_valuation(
@@ -252,6 +256,9 @@ class ValuationService:
             notes=notes,
             recurrence_days=recurrence_days,
             reminder_date=reminder_date,
+            evidence_sha256=evidence_sha256,
+            target_account_id=target_account_id,
+            base_currency=base_currency,
         )
         snapshot = await self.get_valuation_snapshot(db, user_id, observation.id)
         if snapshot is None:  # pragma: no cover
@@ -338,6 +345,20 @@ class ValuationService:
                 .order_by(ManualValuationSnapshot.component_type, ManualValuationSnapshot.source)
             )
         ).all()
+        if snapshots:
+            booked_ids = set(
+                (
+                    await db.scalars(
+                        select(JournalEntry.source_id).where(
+                            JournalEntry.user_id == user_id,
+                            JournalEntry.source_id.in_([s.id for s in snapshots]),
+                            JournalEntry.status != JournalEntryStatus.VOID,
+                        )
+                    )
+                ).all()
+            )
+            if booked_ids:
+                snapshots = [s for s in snapshots if s.id not in booked_ids]
 
         latest_liquidity = aggregate_order_by(
             ManualValuationSnapshot.liquidity_class,

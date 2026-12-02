@@ -23,6 +23,12 @@ from src.reconciliation.base import (
     detect_transfer_pattern,
 )
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
+from src.reconciliation.base.transfer_fx_verifier import (
+    TransferFxVerdict,
+    verify_fx_transfer_conservation,
+    verify_same_currency_transfer,
+    verify_split_conservation,
+)
 from src.reconciliation.data import (
     ReconciliationStats,
     build_entry_summary,
@@ -74,6 +80,7 @@ from src.reconciliation.extension.fx_transfer import (
     TransferLeg,
     classify_internal_transfer,
     pair_fx_legs,
+    verify_fx_pair_conservation,
 )
 from src.reconciliation.extension.fx_transfer_discovery import discover_fx_conversions
 from src.reconciliation.extension.matching import (
@@ -85,11 +92,16 @@ from src.reconciliation.extension.matching import (
     score_single,
     sync_reconciliation_matches_journal_entry_links_batch,
 )
-from src.reconciliation.extension.named_transfers import NamedTransfer, post_named_transfer_legs
-from src.reconciliation.extension.processing_transfers import (
+from src.reconciliation.extension.disposition_orchestrator import (
+    NamedTransfer,
+    SplitDispositionLeg,
+    applied_rows_the_policy_accepts,
     get_processing_transfer_summary,
     list_pending_processing_transfers,
     list_pending_processing_transfers_page,
+    orchestrate_statement_disposition,
+    post_named_transfer_legs,
+    submit_split_disposition,
 )
 from src.reconciliation.extension.review_queue import (
     BatchMatchDecisionResult,
@@ -164,6 +176,8 @@ __all__ = [
     "ReviewedDispositionCommand",
     "ReviewedDispositionDependencies",
     "ReviewedDispositionError",
+    "SplitDispositionLeg",
+    "TransferFxVerdict",
     "TransferLeg",
     "UnresolvedConsistencyChecksError",
     "_candidate_is_better",
@@ -174,6 +188,7 @@ __all__ = [
     "accept_match",
     "accept_pending_matches",
     "accepted_transfer_txn_ids",
+    "applied_rows_the_policy_accepts",
     "apply_reconciliation_adjustment",
     "auto_accept",
     "batch_decide_matches",
@@ -213,6 +228,7 @@ __all__ = [
     "load_transactions_by_ids",
     "load_transactions_for_matches",
     "normalize_text",
+    "orchestrate_statement_disposition",
     "pair_fx_legs",
     "paired_transfer_entry_ids",
     "parse_check_resolution_action",
@@ -228,6 +244,11 @@ __all__ = [
     "score_description",
     "score_group",
     "score_single",
+    "submit_split_disposition",
+    "verify_fx_pair_conservation",
+    "verify_fx_transfer_conservation",
+    "verify_same_currency_transfer",
+    "verify_split_conservation",
     "score_pattern",
     "submit_reviewed_disposition",
     "supersede_transaction_transfer_legs",

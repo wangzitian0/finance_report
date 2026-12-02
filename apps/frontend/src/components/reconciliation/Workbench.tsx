@@ -8,6 +8,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { APP_ROUTES } from "@/components/navigation";
 import UnmatchedBoard from "@/components/reconciliation/UnmatchedBoard";
 import { Stage2ReviewQueue } from "@/components/reconciliation/Stage2ReviewQueue";
+import { ReconciliationAdjustmentPanel, type ReconciliationAdjustmentPayload } from "@/components/reconciliation/ReconciliationAdjustmentPanel";
 import { LoadingState } from "@/components/ui";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { apiOperation } from "@/lib/api";
@@ -36,6 +37,7 @@ export default function ReconciliationWorkbench() {
   const tabParam = searchParams?.get("tab");
   const runIdParam = searchParams?.get("run_id") ?? undefined;
   const [selected, setSelected] = useState<ReconciliationMatchResponse | null>(null);
+  const [showAdjustmentModal, setShowAdjustmentModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { data: stats, error: statsError, isPending: statsPending } = useQuery({
@@ -122,6 +124,13 @@ export default function ReconciliationWorkbench() {
     onError: (err: Error) => setError(`Batch accept failed: ${err.message}`),
   });
 
+  const postAdjustmentMutation = useMutation({
+    mutationFn: (body: ReconciliationAdjustmentPayload) =>
+      apiOperation("post_reconciliation_adjustment_reconciliation_adjustments_post", { body }),
+    onSuccess,
+    onError: (err: Error) => setError(`Adjustment failed: ${err.message}`),
+  });
+
   const queue = pendingData?.items ?? [];
   const highScoreIds = queue.filter((m) => m.match_score >= 85).map((m) => m.id);
   const distribution = useMemo(() => (stats ? Object.entries(stats.score_distribution) : []), [stats]);
@@ -178,8 +187,16 @@ export default function ReconciliationWorkbench() {
                 <button onClick={() => batchAcceptMutation.mutate(highScoreIds)} disabled={batchAcceptMutation.isPending || highScoreIds.length === 0} className="btn-secondary">
                   {batchAcceptMutation.isPending ? "Batching..." : "Batch Accept ≥ 85"}
                 </button>
+                <button type="button" onClick={() => setShowAdjustmentModal(true)} className="btn-secondary" data-testid="open-reconciliation-adjustment">
+                  Micro-Delta Adjustment
+                </button>
                 <Link href="/upload" className="btn-secondary">Uploaded Statements</Link>
               </div>
+              <ReconciliationAdjustmentPanel
+                open={showAdjustmentModal}
+                onClose={() => setShowAdjustmentModal(false)}
+                onSubmitAdjustment={(payload) => postAdjustmentMutation.mutateAsync(payload)}
+              />
               {error && <div className="mt-3 alert-error">{error}</div>}
             </div>
 

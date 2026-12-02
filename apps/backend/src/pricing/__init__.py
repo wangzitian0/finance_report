@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from src.pricing.base import (
     Authority,
+    ManualValuationRecorded,
     NoObservationError,
     ObservationRepository,
     ObservationSource,
@@ -145,6 +146,7 @@ __all__ = [
     "ManualValuationComponentType",
     "ManualValuationFact",
     "ManualValuationLiquidityClass",
+    "ManualValuationRecorded",
     "MarketDataSyncState",
     "MarketValuationSelection",
     "NoObservationError",

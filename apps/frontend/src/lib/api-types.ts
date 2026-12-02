@@ -1042,11 +1042,13 @@ export interface components {
       as_of_date: string;
       component_type: _S["ManualValuationComponentType"];
       currency: string;
+      evidence_sha256?: string | null;
       liquidity_class?: _S["ManualValuationLiquidityClass"] | null;
       notes?: string | null;
       recurrence_days?: number | null;
       reminder_date?: string | null;
       source: string;
+      target_account_id?: string | null;
       valuation_basis?: _S["ManualValuationBasis"] | null;
       value: number | string;
     };
@@ -1055,6 +1057,7 @@ export interface components {
       component_type: _S["ManualValuationComponentType"];
       created_at: string;
       currency: string;
+      evidence_sha256?: string | null;
       id: string;
       liquidity_class: _S["ManualValuationLiquidityClass"];
       notes?: string | null;

@@ -15,7 +15,7 @@ from src.pricing.base.errors import (
     NoObservationError,
     PricingError,
 )
-from src.pricing.base.events import PriceObserved
+from src.pricing.base.events import ManualValuationRecorded, PriceObserved
 from src.pricing.base.observation import Authority, ObservationSource, PriceObservation, pricing_valuation_lineage_id
 from src.pricing.base.policy import ResolutionPolicy
 from src.pricing.base.repository import ObservationRepository
@@ -25,6 +25,7 @@ __all__ = [
     "Authority",
     "InvalidObservationError",
     "InvalidSubjectError",
+    "ManualValuationRecorded",
     "NoObservationError",
     "ObservationRepository",
     "ObservationSource",

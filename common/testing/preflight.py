@@ -1026,7 +1026,6 @@ PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
 NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/pricing/fx/syncs"): "Manual replay trigger for scheduled FX sync",
     ("POST", "/pricing/stocks/syncs"): "Manual replay trigger for scheduled stock sync",
-    ("POST", "/reconciliation/adjustments"): "Financial scenario benchmark caller",
     (
         "GET",
         "/reports/balance-sheet/diagnostics",
@@ -1035,10 +1034,6 @@ NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/reconciliation/matches"): "E2E transfer journey and benchmark caller",
     ("GET", "/pricing/valuation-components"): "E2E net worth and benchmark caller",
     ("GET", "/pricing/market-data/status"): "E2E market data price path caller",
-    (
-        "POST",
-        "/reconciliation/consistency-checks/runs",
-    ): "E2E transfer and benchmark caller",
     ("POST", "/portfolio/{ticker}/dividends"): "E2E personal report package caller",
 }
 

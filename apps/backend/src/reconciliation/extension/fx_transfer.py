@@ -10,6 +10,7 @@ from uuid import UUID
 from src.audit import JournalEntrySourceType, normalize_currency_code
 from src.audit.money import Currency, Money, to_money
 from src.pricing import FxConversion
+from src.reconciliation.base.transfer_fx_verifier import TransferFxVerdict, verify_fx_transfer_conservation
 
 DEFAULT_RATE_TOLERANCE = Decimal("0.005")
 DEFAULT_TIME_WINDOW = timedelta(days=2)
@@ -131,6 +132,28 @@ def classify_internal_transfer(
             expense_amount=to_money(expense),
         )
     return TransferClassification(is_internal_transfer=True, fee_amount=to_money(fee))
+
+
+def verify_fx_pair_conservation(
+    pair: FxLegPair,
+    *,
+    base_currency: str,
+    out_fx_rate: Decimal,
+    in_fx_rate: Decimal,
+    rate_tolerance: Decimal = DEFAULT_RATE_TOLERANCE,
+) -> TransferFxVerdict:
+    """Verify V2 base-currency conservation and implied FX rate tolerance for a paired conversion."""
+    return verify_fx_transfer_conservation(
+        out_amount=to_money(pair.out_leg.amount),
+        out_currency=pair.out_leg.currency,
+        in_amount=to_money(pair.in_leg.amount),
+        in_currency=pair.in_leg.currency,
+        base_currency=base_currency,
+        out_fx_rate=out_fx_rate,
+        in_fx_rate=in_fx_rate,
+        reference_rate=pair.market_rate,
+        rate_tolerance=rate_tolerance,
+    )
 
 
 def round_trip_realized_pnl(

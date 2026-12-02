@@ -25,11 +25,15 @@ Boundary and tier checks run via `common.meta.extension.check_app_boundary`, `co
 
 Defaults live in `apps/backend/src/reconciliation/base/config.py` (`DEFAULT_CONFIG`), loaded from `apps/backend/config/reconciliation.yaml` with env overrides (`RECONCILIATION_AUTO_ACCEPT_THRESHOLD`, `RECONCILIATION_REVIEW_THRESHOLD`, `ENABLE_AI_RECONCILIATION`) via `load_reconciliation_config()` in `apps/backend/src/reconciliation/extension/config.py`, and executed by `execute_matching` in `apps/backend/src/reconciliation/extension/matching.py`. Scoring weights: amount `0.40`, date `0.25`, description `0.20`, business `0.10`, history `0.05`; tolerances: `0.5%` / `$0.10` / `±7 days`. `extension/candidate_policy.py` owns candidate pruning, grouping, and rule scoring; `extension/entry_reads.py` owns the ledger candidate reads; `base/config.py` stays pure.
 
+- **Semantic scoring without rule cap (`matching.py`)**: when `enable_ai_reconciliation` is active and hard amount conservation holds (`scores["amount"] >= 80.0`) below `auto_accept`, AI semantic judgment (`ai_semantic_score`, `0..100`) sets `match_score` directly without the legacy `0.7*rule + 0.3*AI` ceiling; failed model calls leave the algorithmic score intact and mark `ai_semantic_unavailable`.
+- **V2 Conservation Verifiers (`reconciliation/base/transfer_fx_verifier.py`)**: pure `Decimal`-only checks (`verify_same_currency_transfer`, `verify_fx_transfer_conservation`, `verify_split_conservation`) enforcing zero imbalance for 1:1 transfers, cross-currency FX legs + realized FX gain/loss, and multi-account splits (payroll gross-to-net + tax/CPF, mortgage principal + interest).
+- **Unified Disposition Orchestrator (`reconciliation/extension/disposition_orchestrator.py`)**: consumes `StatementApproved` (`extraction/base/events.py`) and posts approved statements via `orchestrate_statement_disposition` (`>=60` confidence only; `<60` confidence routes to Stage 2 review as `low_confidence_requires_stage2_review`, never silent Miscellaneous Expense), multi-account splits (`submit_split_disposition` -> `ledger.BalancedPostingCommand`), named Processing legs (`post_named_transfer_legs`), and pending processing transfer queries.
+
 | Score Range | Action | Transition |
 |---|---|---|
 | `>= 85` | Auto-Accept | `pending -> auto_accepted` |
 | `60-84` | Review Queue | `pending -> pending_review` |
-| `< 60` | Unmatched | stays `pending` |
+| `< 60` | Stage 2 Review Required | stays `pending`, blocks auto-posting to Misc |
 
 Amount matching compares `AtomicTransaction.currency` against the same-currency bank/cash asset side of candidate entries (`IN` -> debit asset lines, `OUT` -> credit asset lines); `score_description` owns the single normalized `SequenceMatcher` + token-overlap similarity formula (`normalize_text` includes CJK bigrams, and memos compare truncated via `fit_journal_memo`).
 
@@ -93,4 +97,4 @@ Every multi-row or single-row statement posting and correction path acquires row
 3. `ReconciliationMatch` / `ClassificationRule` / `TransactionClassification`
 4. `Account` (`FOR KEY SHARE`, allowing concurrent postings against a shared counter account)
 
-Key files: `src/reconciliation/extension/{matching,candidate_policy,entry_reads,consistency_checks,processing_transfers,review_queue,reviewed_disposition}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/{review/Stage2ReviewQueue,reconciliation/Workbench}.tsx`.
+Key files: `src/reconciliation/base/transfer_fx_verifier.py`, `src/reconciliation/extension/{disposition_orchestrator,matching,candidate_policy,entry_reads,consistency_checks,adjustment,fx_transfer,anomaly,review_queue,reviewed_disposition}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/reconciliation/{Workbench,Stage2ReviewQueue,ReconciliationAdjustmentPanel}.tsx`.

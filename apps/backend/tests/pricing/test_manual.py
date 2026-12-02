@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform.extension.sql import OutboxRecord
-from src.pricing.base.events import EVENT_TYPE
+from src.pricing.base.events import EVENT_TYPE, MANUAL_VALUATION_RECORDED_EVENT_TYPE
 from src.pricing.base.observation import Authority, ObservationSource
 from src.pricing.extension.manual import record_manual_valuation, record_override
 from src.pricing.extension.repository import SqlObservationRepository
@@ -59,22 +59,26 @@ async def test_record_manual_valuation_supersedes_and_emits_outbox(db: AsyncSess
     )
     cands = await SqlObservationRepository(db).candidates(second.subject, date(2026, 6, 15), user_id=test_user.id)
     rows = await _outbox_rows(db)
+    price_rows = [r for r in rows if r.event_type == EVENT_TYPE]
+    manual_rows = [r for r in rows if r.event_type == MANUAL_VALUATION_RECORDED_EVENT_TYPE]
     assert (
         (first.source, first.authority, first.value, first.currency),
         (second.value, len(heads), heads[0].value, {c.value for c in cands}),
         (
             len(rows),
-            rows[1].event_type,
-            rows[1].source_pkg,
-            rows[1].payload["observation_id"],
-            rows[1].payload["subject_kind"],
-            rows[1].payload["subject_key"],
-            rows[1].payload["source"],
+            len(price_rows),
+            len(manual_rows),
+            price_rows[1].event_type,
+            price_rows[1].source_pkg,
+            price_rows[1].payload["observation_id"],
+            price_rows[1].payload["subject_kind"],
+            price_rows[1].payload["subject_key"],
+            price_rows[1].payload["source"],
         ),
     ) == (
         (ObservationSource.MANUAL, Authority.MANUAL, Decimal("500000.00"), "SGD"),
         (Decimal("510000.00"), 1, Decimal("510000.00"), {Decimal("500000.00"), Decimal("510000.00")}),
-        (2, EVENT_TYPE, "pricing", str(second.id), "component", "property_value", "manual"),
+        (4, 2, 2, EVENT_TYPE, "pricing", str(second.id), "component", "property_value", "manual"),
     )
 
 

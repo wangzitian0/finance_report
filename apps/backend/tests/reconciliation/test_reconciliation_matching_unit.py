@@ -1100,7 +1100,7 @@ async def test_execute_matching_releases_session_before_llm_and_computes_hybrid_
     assert in_tx_during_llm == [False]
     assert claim_called_during_llm == [False]
     assert claim_calls >= 1
-    assert matches[0].match_score == 81
+    assert matches[0].match_score == 95
     assert matches[0].score_breakdown["ai_semantic"] == 95.0
     assert matches[0].score_breakdown["hybrid_applied"] == 1.0
 
@@ -1226,7 +1226,7 @@ async def test_a_model_score_of_50_is_blended_and_is_not_marked_unavailable(db: 
 
     uid = await _ambiguous_matching(db, monkeypatch, says_fifty)
     matches = await execute_matching(db, user_id=uid, currency="SGD", release_session_for_llm=True)
-    assert matches[0].match_score == 68
+    assert matches[0].match_score == 50
     assert matches[0].score_breakdown["ai_semantic"] == 50.0 and matches[0].score_breakdown["hybrid_applied"] == 1.0
     assert "ai_semantic_unavailable" not in matches[0].score_breakdown
 

@@ -24,7 +24,7 @@ from src.ledger import (
     get_or_create_processing_account,
 )
 from src.reconciliation import NamedTransfer, post_named_transfer_legs, score_description
-from src.reconciliation.extension import named_transfers
+from src.reconciliation.extension import disposition_orchestrator as named_transfers
 from src.reconciliation.extension.phases.transfer_detection import run_transfer_detection_phase
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reconciliation.extension.transfer_pairs import persist_transfer_pairs

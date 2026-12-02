@@ -20,6 +20,7 @@ from src.extraction.base.issue_codes import (
     classify_run_failure_code,
     classify_statement_issue_codes,
 )
+from src.extraction.base.events import StatementApproved
 from src.extraction.base.disposition import (
     DispositionCommand,
     DispositionContext,
@@ -31,6 +32,7 @@ from src.extraction.base.disposition import (
     IntentProposal,
     IntentProposalOrigin,
     StatementTransaction,
+    intent_matches_counter_account,
 )
 from src.extraction.base.result import (
     SOURCE_CAPABILITIES,
@@ -86,6 +88,7 @@ from src.extraction.base.ai_settings import (
     evaluate_auto_accept_preference as auto_accept_preference,
 )
 from src.extraction.extension.ai_settings import (
+    auto_accept_enabled,
     effective_auto_accept,
     effective_classification,
     effective_reconciliation,
@@ -134,19 +137,25 @@ from src.extraction.data.relational_lineage import (
 from src.extraction.extension.deduplication import (
     DeduplicationService,
     dual_write_layer2,
+    ensure_txn_source_document_links,
 )
 from src.extraction.extension.disposition_policy import (
+    AUTO_ACCEPT_POLICY_VERSION,
     current_statement_disposition_policy_snapshot,
     statement_disposition_policy_for_user,
 )
 from src.extraction.extension.disposition_trace import (
+    DispositionTraceInput,
     build_disposition_trace_records,
     emit_disposition_trace_records,
+    emit_disposition_trace_records_many,
 )
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
 from src.extraction.extension.prompts.statement import SYSTEM_PROMPT, get_parsing_prompt, hints_apply_to_file_type
 from src.extraction.extension.review_queue import (
+    StatementEntryRequest,
+    create_entries_from_txns,
     create_entry_from_txn,
     get_or_create_account,
 )
@@ -184,11 +193,14 @@ from src.extraction.extension.statement_pipeline import (
 )
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
-    applied_rows_the_policy_accepts,
     auto_create_posted_entries_for_statement,
     create_statement_account_from_confirmation,
+    legacy_entry_txn_ids,
+    posted_entry_txn_ids,
     posting_count_or_conflict,
+    resolve_statement_base_currency,
     resolve_statement_posting_account,
+    validate_statement_period_unique,
 )
 from src.extraction.extension.statement_runs import (
     ActiveRunExists,
@@ -239,6 +251,7 @@ from src.extraction.extension.transaction_classification import (
     balance_sheet_booking,
     classification_suggestions,
     general_account_name,
+    promote_drafts_for_auto_accept,
     record_classification_feedback,
     settle_drafts_after_posting,
 )
@@ -371,9 +384,13 @@ __all__ = [
     "reject_json_floats",
     "_brokerage_payload_from_persisted_extraction",
     "_brokerage_payload_from_statement",
+    "AUTO_ACCEPT_POLICY_VERSION",
+    "DispositionTraceInput",
+    "StatementApproved",
+    "StatementEntryRequest",
     "active_run_kinds",
-    "applied_rows_the_policy_accepts",
     "approve_statement_workflow",
+    "auto_accept_enabled",
     "auto_create_posted_entries_for_statement",
     "ClassificationSuggestion",
     "SuggestionCorrectionError",
@@ -382,13 +399,22 @@ __all__ = [
     "balance_sheet_booking",
     "claim_run",
     "classification_suggestions",
+    "create_entries_from_txns",
+    "emit_disposition_trace_records_many",
+    "ensure_txn_source_document_links",
     "effective_auto_accept",
     "effective_classification",
     "effective_reconciliation",
     "general_account_name",
+    "intent_matches_counter_account",
+    "legacy_entry_txn_ids",
+    "posted_entry_txn_ids",
+    "promote_drafts_for_auto_accept",
     "reconciliation_enabled",
+    "resolve_statement_base_currency",
     "settle_drafts_after_posting",
     "statement_disposition_policy_for_user",
+    "validate_statement_period_unique",
     "build_csv_mapping_prompt",
     "build_disposition_trace_records",
     "build_statement_ingestion_use_case",

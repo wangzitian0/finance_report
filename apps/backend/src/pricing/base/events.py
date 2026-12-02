@@ -31,7 +31,7 @@ event base.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -41,6 +41,7 @@ from src.pricing.base.subject import PriceableSubject
 
 #: The stable, namespaced routing key the bus/relay dispatch this event on.
 EVENT_TYPE = "pricing.PriceObserved"
+MANUAL_VALUATION_RECORDED_EVENT_TYPE = "pricing.ManualValuationRecorded"
 
 
 @dataclass(frozen=True)
@@ -100,4 +101,67 @@ class PriceObserved(DomainEvent):
             "value": str(self.value),
             "currency": self.currency,
             "user_id": str(self.user_id) if self.user_id is not None else None,
+        }
+
+
+@dataclass(frozen=True)
+class ManualValuationRecorded(DomainEvent):
+    """Domain event announcing a versioned manual valuation snapshot with evidence SHA-256."""
+
+    snapshot_id: UUID
+    user_id: UUID
+    component_type: str
+    liquidity_class: str
+    as_of: date
+    value: Decimal
+    previous_value: Decimal
+    currency: str
+    source: str
+    evidence_sha256: str | None = None
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        snapshot_id: UUID,
+        user_id: UUID,
+        component_type: str,
+        liquidity_class: str,
+        as_of: date,
+        value: Decimal,
+        previous_value: Decimal,
+        currency: str,
+        source: str,
+        evidence_sha256: str | None = None,
+        occurred_at: datetime | None = None,
+    ) -> ManualValuationRecorded:
+        resolved_occurred_at = occurred_at if occurred_at is not None else datetime.now(UTC)
+        return cls(
+            event_type=MANUAL_VALUATION_RECORDED_EVENT_TYPE,
+            occurred_at=resolved_occurred_at,
+            snapshot_id=snapshot_id,
+            user_id=user_id,
+            component_type=component_type,
+            liquidity_class=liquidity_class,
+            as_of=as_of,
+            value=value,
+            previous_value=previous_value,
+            currency=currency,
+            source=source,
+            evidence_sha256=evidence_sha256,
+        )
+
+    def payload(self) -> dict:
+        return {
+            "aggregate_id": str(self.snapshot_id),
+            "snapshot_id": str(self.snapshot_id),
+            "user_id": str(self.user_id),
+            "component_type": self.component_type,
+            "liquidity_class": self.liquidity_class,
+            "as_of": self.as_of.isoformat(),
+            "value": str(self.value),
+            "previous_value": str(self.previous_value),
+            "currency": self.currency,
+            "source": self.source,
+            "evidence_sha256": self.evidence_sha256,
         }
