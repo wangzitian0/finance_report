@@ -62,3 +62,16 @@ def test_extract_dirty_table_handles_comments_schemas_ctes_and_merges():
     assert extract_dirty_table("MERGE INTO users USING src ON ...", known) == "__ALL__"
     assert extract_dirty_table("TRUNCATE TABLE users, accounts", known) == "__ALL__"
     assert extract_dirty_table("INSERT INTO unknown_table VALUES (1)", known) == "__ALL__"
+
+
+_DROPPED_LLM_TABLES = ("llm_providers", "llm_scene_bindings")
+_DROPPED_EVIDENCE_TABLES = ("evidence_nodes", "evidence_edges")
+_DROPPED_LLM_ENUMS = ("llm_protocol_family_enum", "llm_scene_enum", "llm_reasoning_effort_enum")
+
+
+@pytest.mark.no_db
+def test_no_orm_model_maps_the_dropped_tables() -> None:
+    assert not (set(_DROPPED_LLM_TABLES) | set(_DROPPED_EVIDENCE_TABLES)) & set(Base.metadata.tables)
+    assert not set(_DROPPED_LLM_ENUMS) & {
+        c.type.name for t in Base.metadata.tables.values() for c in t.columns if hasattr(c.type, "name")
+    }

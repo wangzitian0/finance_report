@@ -954,6 +954,14 @@ jobs:
           path: telemetry-inputs/junit
           merge-multiple: true
 
+      - name: Download frontend Vitest JUnit XML test context
+        if: ${{ always() && (needs.frontend-vitest.result == 'success' || needs.frontend-vitest.result == 'failure') }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-vitest-test-context
+          path: telemetry-inputs/junit/frontend
+
       - name: Summarize invariant_core JUnit results
         if: ${{ always() }}
         continue-on-error: true

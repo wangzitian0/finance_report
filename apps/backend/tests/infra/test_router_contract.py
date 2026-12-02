@@ -254,3 +254,20 @@ def test_api_tests_do_not_import_src_routers() -> None:
             ):
                 violators.append(f"{path.relative_to(api_tests_dir)}:{node.lineno}")
     assert violators == [], f"Unexpected src.routers imports in tests/api: {violators}"
+
+
+@pytest.mark.no_db
+def test_AC25_5_1_no_router_imports_another_router() -> None:
+    offenders: list[str] = []
+    for path in sorted(p for p in ROUTER_DIR.glob("*.py") if p.name != "__init__.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "src.routers" or mod.startswith("src.routers.") or node.level > 0:
+                    offenders.append(f"{path.name}:{node.lineno} -> from {'.' * node.level}{mod} import ...")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "src.routers" or alias.name.startswith("src.routers."):
+                        offenders.append(f"{path.name}:{node.lineno} -> import {alias.name}")
+    assert not offenders, "router-to-router imports must not exist:\n" + "\n".join(offenders)

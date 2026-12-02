@@ -1825,20 +1825,54 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
 """,
         encoding="utf-8",
     )
+    (junit_dir / "vitest-junit.xml").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="src/__tests__/auth.test.ts" tests="2" failures="0" errors="0" skipped="0">
+    <testcase classname="src/__tests__/auth.test.ts" name="auth" time="0.01" />
+    <testcase classname="src/__tests__/unrelated.test.ts" name="other" time="0.01"><failure message="ignored" /></testcase>
+  </testsuite>
+</testsuites>
+""",
+        encoding="utf-8",
+    )
     ic_json = tmp_path / "invariant-core-summary.json"
     assert (
-        invariant_core.main(["--junit-dir", str(junit_dir), "--output", str(ic_json)])
+        invariant_core.main(["--junit-dir", str(junit_dir), "--output", str(ic_json), "--fail-on-error"])
         == 0
     )
     ic_summary = json.loads(ic_json.read_text(encoding="utf-8"))
-    assert ic_summary["passed"] == 2
+    assert ic_summary["passed"] == 3
     assert ic_summary["failed"] == 0
     assert ic_summary["skipped"] == 1
     assert ic_summary["errors"] == 0
     assert ic_summary["files_covered"] == [
+        "src/__tests__/auth.test.ts",
         "tests/ledger/test_accounting_equation.py",
         "tests/reporting/test_report_integrity.py",
     ]
+    (junit_dir / "vitest-fail.xml").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="src/lib/audit/money/money.conformance.test.ts" tests="1" failures="1">
+    <testcase classname="src/lib/audit/money/money.conformance.test.ts" name="money" time="0.01"><failure message="drift" /></testcase>
+  </testsuite>
+</testsuites>
+""",
+        encoding="utf-8",
+    )
+    assert (
+        invariant_core.main(
+            [
+                "--junit-dir",
+                str(junit_dir),
+                "--output",
+                str(tmp_path / "invariant-core-fail.json"),
+                "--fail-on-error",
+            ]
+        )
+        == 1
+    )
 
     telemetry_out = tmp_path / "ci-post-telemetry.json"
     assert (

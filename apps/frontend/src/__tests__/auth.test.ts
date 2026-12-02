@@ -71,4 +71,20 @@ describe("auth utilities", () => {
       expect(isAuthenticated()).toBe(true);
     });
   });
+});
+
+describe("auth utilities SSR", () => {
+  it("returns null for all getters when window is undefined", async () => {
+    vi.stubGlobal("window", undefined);
+    try {
+      const { getUserId, getUserEmail, isAuthenticated } =
+        await import("../lib/auth");
+      expect(getUserId()).toBeNull();
+      expect(getUserEmail()).toBeNull();
+      expect(isAuthenticated()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal("localStorage", localStorageMock);
+    }
+  });
 }); // AC-identity.fe-auth.1 AC-identity.fe-auth.2 AC-identity.fe-auth.3 AC-identity.fe-auth.4 AC-identity.fe-auth.5
