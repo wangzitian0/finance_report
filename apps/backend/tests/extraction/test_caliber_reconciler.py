@@ -100,6 +100,10 @@ def test_caliber_result_preserves_reconciled_digest_and_separates_calibers() -> 
     for rec in (reconciled_default, header, line_items, checkpoints, targeted):
         assert StatementExtractionResult.from_payload(rec.to_payload()) == rec
 
+    bad_payload = {**targeted.to_payload(), "page_numbers": [True]}
+    with pytest.raises(ValueError, match="page_numbers entries must be int"):
+        StatementExtractionResult.from_payload(bad_payload)
+
 
 @pytest.mark.no_db
 def test_reconcile_caliber_observations_pinpoints_checkpoint_break_and_splices() -> None:
@@ -359,6 +363,10 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
     refreshed_run = await db.get(StatementRun, run_id)
     assert refreshed_stmt is not None and refreshed_run is not None
     reconciled_rec = next(r for r in records if r.caliber is ExtractionCaliber.RECONCILED)
+    line_items_rec = next(r for r in records if r.caliber is ExtractionCaliber.LINE_ITEMS)
+    assert [t["direction"] for t in line_items_rec.payload["transactions"]] == [
+        t["direction"] for t in reconciled_rec.payload["transactions"]
+    ]
     assert refreshed_stmt.current_extraction_result_id == reconciled_rec.id
     assert refreshed_run.extraction_result_id == reconciled_rec.id
     assert refreshed_stmt.balance_validated is True

@@ -86,7 +86,7 @@ class StatementExtractionResultRecord(Base, UUIDMixin, UserOwnedMixin):
         ),
         nullable=False,
         default=ExtractionCaliber.RECONCILED,
-        server_default="reconciled",
+        server_default=text("'reconciled'::extraction_caliber_enum"),
     )
     run_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),

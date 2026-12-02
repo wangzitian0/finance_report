@@ -426,8 +426,14 @@ class StatementExtractionResult:
                 if payload.get("caliber") is not None
                 else ExtractionCaliber.RECONCILED
             ),
-            page_numbers=tuple(int(page) for page in payload.get("page_numbers", ())),
+            page_numbers=tuple(_strict_page_int(page) for page in payload.get("page_numbers", ())),
         )
         if payload.get("content_digest") != result.content_digest or payload.get("result_id") != str(result.result_id):
             raise ValueError("statement extraction identity mismatch")
         return result
+
+
+def _strict_page_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"page_numbers entries must be int, got {type(value).__name__}")
+    return value

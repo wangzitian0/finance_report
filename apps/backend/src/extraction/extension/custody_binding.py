@@ -21,6 +21,10 @@ from src.ledger import Account, AccountType, JournalLine
 from src.platform import ValidationFailedError
 
 
+class CustodyBindingNotEstablishedError(ExtractionError):
+    """Raised when create_if_missing=False and no established custody account exists."""
+
+
 @dataclass(frozen=True, slots=True)
 class BankCustodyAllocation:
     account: Account
@@ -451,7 +455,7 @@ async def resolve_bank_custody(
     created = account is None
     if account is None:
         if not create_if_missing:
-            raise ExtractionError(
+            raise CustodyBindingNotEstablishedError(
                 "Account mapping required before posting. No established custody matches the source identity."
             )
         account = Account(

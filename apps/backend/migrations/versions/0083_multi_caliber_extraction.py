@@ -33,7 +33,7 @@ def upgrade() -> None:
             "caliber",
             _CALIBER_ENUM,
             nullable=False,
-            server_default="reconciled",
+            server_default=sa.text("'reconciled'::extraction_caliber_enum"),
         ),
     )
     op.add_column(

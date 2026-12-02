@@ -91,6 +91,7 @@ from src.extraction.extension.brokerage_positions import (
 from src.extraction.extension.currency_resolution import resolve_ingest_currency
 from src.extraction.extension.custody_binding import (
     BankCustodyAllocation,
+    CustodyBindingNotEstablishedError,
     custody_account_type_for_statement,
     release_rejected_custody,
     resolve_bank_custody,
@@ -807,8 +808,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         account_type=account_type,
                     )
                     account_id = bank_allocation.account.id
-                except ExtractionError as exc:
-                    if not allow_create and "No established custody matches" in str(exc):
+                except CustodyBindingNotEstablishedError:
+                    if not allow_create:
                         return account_id, sanitized_account_last4, None
                     raise
             elif account_id is None:
@@ -1411,7 +1412,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             payload=targeted_part,
             page_numbers=target_pages,
         )
-        observations.append(targeted_obs)
 
         spliced_payload, spliced_row_pages = splice_targeted_page_rows(
             rows_obs.payload,
@@ -1439,6 +1439,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         if candidate_verdict.agreed or (
             candidate_verdict.chain_break_index is None and verdict.chain_break_index is not None
         ):
+            observations[:] = candidate_observations
             return spliced_payload, candidate_verdict
 
         orig_eval = evaluate_statement_balance(
@@ -1458,7 +1459,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         orig_gap = self._safe_decimal(orig_eval.get("raw_difference") or orig_eval.get("difference"))
         cand_gap = self._safe_decimal(cand_eval.get("raw_difference") or cand_eval.get("difference"))
         if orig_gap is not None and cand_gap is not None and abs(cand_gap) < abs(orig_gap):
+            observations[:] = candidate_observations
             return spliced_payload, candidate_verdict
+        observations.append(targeted_obs)
         return rows_obs.payload, verdict
 
     async def _extract_json_from_media_batches(
