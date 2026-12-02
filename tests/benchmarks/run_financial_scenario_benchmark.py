@@ -723,6 +723,40 @@ class ScenarioBenchmarkRunner:
             "Holdings request failed",
         )
 
+    def record_holding_dividend(
+        self,
+        client: httpx.Client,
+        ticker: str,
+        *,
+        payment_date: str,
+        amount: str,
+        currency: str,
+        withholding_tax: str = "0.00",
+        cash_account_id: str | None = None,
+        dividend_income_account_id: str | None = None,
+        withholding_tax_account_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "payment_date": payment_date,
+            "amount": amount,
+            "currency": currency,
+            "withholding_tax": withholding_tax,
+            "dividend_type": "ordinary",
+        }
+        if cash_account_id is not None:
+            body["cash_account_id"] = cash_account_id
+        if dividend_income_account_id is not None:
+            body["dividend_income_account_id"] = dividend_income_account_id
+        if withholding_tax_account_id is not None:
+            body["withholding_tax_account_id"] = withholding_tax_account_id
+        return _post_json(
+            client,
+            f"/api/portfolio/{ticker}/dividends",
+            f"Record dividend failed for {ticker}",
+            expected=(200, 201),
+            json=body,
+        )
+
     def update_market_prices(
         self, client: httpx.Client, updates: list[dict[str, Any]]
     ) -> dict[str, Any]:

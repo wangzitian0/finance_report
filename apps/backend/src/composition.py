@@ -26,7 +26,6 @@ from src.extraction import (
     AtomicTransaction,
     BankStatementStatus,
     BrokerageImportRejectedError,
-    BrokeragePositionImportService,
     ClassificationSuggestion,
     DispositionMode,
     DispositionPolicy,
@@ -37,11 +36,11 @@ from src.extraction import (
     StatementSummary,
     TransactionDirection,
     UploadedDocument,
-    _brokerage_import_not_ready_reason,
-    _brokerage_payload_from_persisted_extraction,
-    _brokerage_payload_from_statement,
     auto_create_posted_entries_for_statement,
     balance_sheet_booking,
+    brokerage_import_not_ready_reason,
+    brokerage_payload_from_persisted_extraction,
+    brokerage_payload_from_statement,
     build_statement_ingestion_use_case,
     classification_suggestions,
     clear_brokerage_import_failure,
@@ -72,6 +71,7 @@ from src.ledger import (
 from src.observability import ensure_request_id, get_logger, safe_error_message
 from src.platform import PreconditionFailedError, ResourceNotFoundError, ValidationFailedError
 from src.portfolio import (
+    BrokeragePositionImportService,
     InvestmentTransaction,
     InvestmentTransactionType,
     ManagedPosition,
@@ -686,7 +686,7 @@ async def import_statement_brokerage_positions(
 
     transactions = await resolve_statement_transactions(db, statement)
     if statement.status not in BROKERAGE_IMPORTABLE_STATUSES:
-        raise ValidationFailedError(_brokerage_import_not_ready_reason(statement, len(transactions)))
+        raise ValidationFailedError(brokerage_import_not_ready_reason(statement, len(transactions)))
 
     uploaded_document: UploadedDocument | None = None
     if statement.uploaded_document_id is not None:
@@ -711,11 +711,11 @@ async def import_statement_brokerage_positions(
         if statement.current_extraction_result_id is not None
         else None
     )
-    payload = _brokerage_payload_from_persisted_extraction(
+    payload = brokerage_payload_from_persisted_extraction(
         statement=statement,
         uploaded_document=uploaded_document,
         extraction_result=current_result,
-    ) or _brokerage_payload_from_statement(statement, transactions)
+    ) or brokerage_payload_from_statement(statement, transactions)
     request_id = ensure_request_id()
     captured_statement_id = statement.id
     initial_account_id = statement.account_id

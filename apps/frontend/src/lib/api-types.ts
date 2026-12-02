@@ -873,6 +873,7 @@ export interface components {
       unrealized_pnl: string | null;
       unrealized_pnl_percent: string | null;
       user_id: string;
+      verification_state: _S["PortfolioVerificationState"];
     };
     HoldingsListResponse: {
       items: _S["HoldingResponse"][];
@@ -1474,6 +1475,7 @@ export interface components {
       total_unrealized_pnl: string | null;
       total_unrealized_pnl_percent: string | null;
     };
+    PortfolioVerificationState: "SNAPSHOT_ONLY" | "LOT_ONLY" | "VERIFIED_DUAL_TABLE" | "QUANTITY_DRIFT";
     PositionStatus: "active" | "disposed";
     PriceUpdateBatchRequest: {
       updates: _S["PriceUpdateRequest"][];

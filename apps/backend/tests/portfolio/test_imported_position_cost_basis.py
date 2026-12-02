@@ -21,9 +21,9 @@ from src.portfolio import (
     build_investment_performance_report_schedule,
 )
 from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType, ManagedPosition
-from src.reporting.extension.portfolio_market import (
-    _portfolio_market_adjustment_lines_from_basis,
-    _portfolio_market_basis_by_account,
+from src.portfolio.extension.portfolio_market import (
+    portfolio_market_adjustment_lines_from_basis as _portfolio_market_adjustment_lines_from_basis,
+    portfolio_market_basis_by_account as _portfolio_market_basis_by_account,
 )
 from tests.extraction._statement_run_helpers import migration_db_url, run_alembic
 

@@ -21,7 +21,6 @@ from src.extraction import (
     parse_brokerage_csv_payload,
 )
 from src.extraction.extension.brokerage_positions import (
-    BrokeragePositionImportService,
     _asset_type,
     _clean_decimal,
     _parse_date,
@@ -30,6 +29,7 @@ from src.extraction.extension.brokerage_positions import (
     detect_broker,
     parse_brokerage_positions,
 )
+from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.brokerage_statement_payload import _brokerage_payload_from_statement
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary

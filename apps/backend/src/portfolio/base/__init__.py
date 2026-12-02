@@ -21,6 +21,11 @@ from src.portfolio.base.errors import (
     PortfolioNotFoundError,
     XIRRCalculationError,
 )
+from src.portfolio.base.position_lot_reconciler import (
+    PortfolioVerificationState,
+    PositionLotReconciliationVerdict,
+    reconcile_position_and_lots,
+)
 from src.portfolio.base.types import DividendEvent, TradeAccounts, TradeOrder
 
 __all__ = [
@@ -32,7 +37,10 @@ __all__ = [
     "PerformanceError",
     "PortfolioError",
     "PortfolioNotFoundError",
+    "PortfolioVerificationState",
+    "PositionLotReconciliationVerdict",
     "TradeAccounts",
     "TradeOrder",
     "XIRRCalculationError",
+    "reconcile_position_and_lots",
 ]

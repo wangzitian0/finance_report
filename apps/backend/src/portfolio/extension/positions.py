@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.money import Currency, InvalidCurrencyError
 from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
-from src.extraction.orm.layer2 import AtomicPosition
+from src.extraction import AtomicPosition
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.ledger import Account, AccountType, account_service
 from src.observability import get_logger
@@ -162,6 +162,7 @@ class PositionService:
                         **(position.position_metadata or {}),
                         "broker": snap.broker,
                         "latest_snapshot_date": snapshot_date,
+                        "latest_snapshot_quantity": str(quantity),
                     }
 
                 if snapshot_quantity.is_zero():
@@ -190,6 +191,7 @@ class PositionService:
                         position_metadata={
                             "broker": snap.broker,
                             "latest_snapshot_date": snap.snapshot_date.isoformat(),
+                            "latest_snapshot_quantity": str(quantity),
                         },
                     )
                     db.add(position)

@@ -30,7 +30,7 @@ from src.reporting.extension._core import (
     _line_total,
     _load_accounts,
 )
-from src.reporting.extension.portfolio_market import _build_portfolio_market_adjustment_lines
+from src.portfolio import build_portfolio_market_adjustment_lines
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -195,14 +195,17 @@ async def generate_balance_sheet(
         )
         for acct_type in account_types
     )
-    portfolio_adjustments = await _build_portfolio_market_adjustment_lines(
-        db,
-        user_id,
-        as_of_date=as_of_date,
-        target_currency=target_currency,
-        asset_lines=assets,
-        warnings=portfolio_warnings,
-    )
+    try:
+        portfolio_adjustments = await build_portfolio_market_adjustment_lines(
+            db,
+            user_id,
+            as_of_date=as_of_date,
+            target_currency=target_currency,
+            asset_lines=assets,
+            warnings=portfolio_warnings,
+        )
+    except PricingError as exc:
+        raise ReportError(str(exc)) from exc
     excluded_valuation_lines: list[dict] = []
     ledger_liabilities_before = _line_total(liabilities)
     try:

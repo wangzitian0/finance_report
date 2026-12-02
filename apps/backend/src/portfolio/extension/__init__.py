@@ -27,6 +27,10 @@ from src.portfolio.extension.allocation import (
     get_geography_allocation,
     get_sector_allocation,
 )
+from src.portfolio.extension.brokerage_import import (
+    BrokerageImportResult,
+    BrokeragePositionImportService,
+)
 from src.portfolio.extension.discovery import active_stock_symbols, position_currencies
 from src.portfolio.extension.holdings import PortfolioService, portfolio_service
 from src.portfolio.extension.performance import (
@@ -38,13 +42,26 @@ from src.portfolio.extension.performance import (
 from src.portfolio.extension.performance_report import (
     build_investment_performance_report_schedule,
 )
+from src.portfolio.extension.portfolio_market import (
+    build_portfolio_market_adjustment_lines,
+    held_on,
+    load_portfolio_positions,
+    portfolio_basis_for_positions,
+    portfolio_eval_date,
+    portfolio_market_adjustment_lines_from_basis,
+    portfolio_market_basis_by_account,
+    split_cost_basis_and_residual,
+)
 
 __all__ = [
+    "BrokerageImportResult",
+    "BrokeragePositionImportService",
     "InvestmentAccountingResult",
     "InvestmentAccountingService",
     "PortfolioService",
     "active_stock_symbols",
     "build_investment_performance_report_schedule",
+    "build_portfolio_market_adjustment_lines",
     "calculate_dividend_yield",
     "calculate_money_weighted_return",
     "calculate_time_weighted_return",
@@ -52,6 +69,13 @@ __all__ = [
     "get_asset_class_allocation",
     "get_geography_allocation",
     "get_sector_allocation",
+    "held_on",
+    "load_portfolio_positions",
+    "portfolio_basis_for_positions",
+    "portfolio_eval_date",
+    "portfolio_market_adjustment_lines_from_basis",
+    "portfolio_market_basis_by_account",
     "portfolio_service",
     "position_currencies",
+    "split_cost_basis_and_residual",
 ]

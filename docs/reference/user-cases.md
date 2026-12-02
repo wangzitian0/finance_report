@@ -40,16 +40,16 @@ Link each open business bug to its user case in `gap_issue` (`#N` or `#N, #M`).
 | **D3: Fact Review & Human-in-the-Loop** | 8 | 2 | 2 | 1 | 2 | 1 | 0 |
 | **D4: Economic Intent & Categorization** | 6 | 2 | 1 | 3 | 0 | 0 | 0 |
 | **D5: Cross-Source Reconciliation & Transfers** | 5 | 2 | 1 | 2 | 0 | 0 | 0 |
-| **D6: Investments & Multi-Asset Valuation** | 8 | 3 | 0 | 1 | 4 | 0 | 0 |
+| **D6: Investments & Multi-Asset Valuation** | 8 | 4 | 0 | 0 | 4 | 0 | 0 |
 | **D7: Financial Reporting & Accounting Equation Governance** | 9 | 2 | 1 | 3 | 2 | 1 | 0 |
 | **D8: Anomaly Monitoring & Explainable AI Financial Advisor** | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **Total** | **50** | **14** | **8** | **11** | **13** | **4** | **0** |
+| **Total** | **50** | **15** | **8** | **10** | **13** | **4** | **0** |
 
 ### Incremental Proof Upgrade Queue
 
 - **Open gaps / partial (`L0_GAP` / `L1_PARTIAL`)**: UC-02 (#3156), UC-05 (#2987, #3039), UC-17 (#2965), UC-43 (#3302)
 - **Surface-only (`L2_SURFACE` — add E2E or benchmark)**: UC-03, UC-08, UC-09, UC-10, UC-11, UC-15, UC-18, UC-33, UC-37, UC-38, UC-39, UC-40, UC-41
-- **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-34, UC-44, UC-45, UC-47, UC-49
+- **Bench without E2E (`L3_BENCH` -> `L4_FULL`)**: UC-16, UC-22, UC-23, UC-25, UC-29, UC-30, UC-44, UC-45, UC-47, UC-49
 - **E2E without Bench (`L3_E2E` -> `L4_FULL`)**: UC-01, UC-04, UC-19, UC-20, UC-26, UC-28, UC-46, UC-50
 
 ---
@@ -138,9 +138,9 @@ Governs brokerage holdings, equity trade lot accounting, dividend tax withholdin
 
 | UC ID | User Case (EN / 中文) | UI Surface | Frontend Component | Backend Endpoint | Invariant / Accounting Rule | Proof Tier | Test Reference |
 |---|---|---|---|---|---|---|---|
-| **UC-32** | Brokerage Monthly Statement Position Sync<br>*(券商月结单持仓更新)* | `/portfolio` | `HoldingsTable` | `POST /statements` | `Position quantity * average_cost == Book cost; synced across statement boundaries` | `L4_FULL` | [`apps/backend/tests/extraction/test_brokerage_position_extraction_wiring.py`](../../apps/backend/tests/extraction/test_brokerage_position_extraction_wiring.py) |
+| **UC-32** | Brokerage Monthly Statement Position Sync<br>*(券商月结单持仓更新)* | `/portfolio` | `HoldingsTable` | `POST /statements` | `Position quantity * average_cost == Book cost; synced across statement boundaries` | `L4_FULL` | [`apps/backend/tests/portfolio/test_position_lot_reconciler.py`](../../apps/backend/tests/portfolio/test_position_lot_reconciler.py) |
 | **UC-33** | Stock/Fund Trade Lots & Cost-Basis Accounting (FIFO/LIFO/AvgCost)<br>*(股票基金买卖交易与成本批次核算)* | `/portfolio?panel=trade` | `RecordTradeForm` | `POST /portfolio/trades` | `Disposals consume InvestmentLot cost basis deterministically per CostBasisMethod and post balanced realized PnL` | `L2_SURFACE` | [`apps/backend/tests/portfolio/test_investment_accounting.py`](../../apps/backend/tests/portfolio/test_investment_accounting.py) |
-| **UC-34** | Dividend Gross-to-Net & Withholding Tax Split<br>*(股票分红预扣税拆分)* | `/portfolio` | `HoldingDetail` | `GET /portfolio/{ticker}/dividends` | `Gross Dividend Income == Net Cash Received + Withholding Tax Expense` | `L3_BENCH` | [`apps/backend/tests/portfolio/test_portfolio_router.py`](../../apps/backend/tests/portfolio/test_portfolio_router.py) |
+| **UC-34** | Dividend Gross-to-Net & Withholding Tax Split<br>*(股票分红预扣税拆分)* | `/portfolio` | `HoldingDetail` | `POST /portfolio/{ticker}/dividends` | `Gross Dividend Income == Net Cash Received + Withholding Tax Expense` | `L4_FULL` | [`apps/backend/tests/portfolio/test_portfolio_router.py`](../../apps/backend/tests/portfolio/test_portfolio_router.py) |
 | **UC-35** | Real-Time Market Price Refresh & Unrealized PnL<br>*(实时市价刷新与重估)* | `/portfolio?panel=prices` | `PriceUpdateForm` | `POST /pricing/price-overrides` | `Market value == Quantity * Latest Price; Unrealized PnL == Market value - Cost` | `L4_FULL` | [`apps/backend/tests/pricing/test_valuation_lines.py`](../../apps/backend/tests/pricing/test_valuation_lines.py) |
 | **UC-36** | Alternative Asset Appraisal & Valuation Ingestion<br>*(不动产/车辆/私募等另类资产凭证录入)* | `/portfolio?panel=evidence` | `GuidedEvidenceForm` | `POST /pricing/manual-valuations` | `Valuation creates journal entry adjusting Asset and UnrealizedGain` | `L4_FULL` | [`apps/backend/tests/pricing/test_manual_valuations_api.py`](../../apps/backend/tests/pricing/test_manual_valuations_api.py) |
 | **UC-37** | ESOP & RSU Long-Term Compensation Valuation & Restricted Scope<br>*(ESOP/RSU 长期激励估值与受限资产口径控制)* | `/portfolio?panel=evidence&source_class=esop_rsu_plan` | `GuidedEvidenceForm` | `POST /pricing/manual-valuations` | `Restricted equity grants (ESOP/RSU) record manual-trusted valuations with employer_grant_document basis and remain isolated from liquid net worth unless restricted scope is enabled` | `L2_SURFACE` | [`apps/backend/tests/pricing/test_valuation_liquidity_contract.py`](../../apps/backend/tests/pricing/test_valuation_liquidity_contract.py) |

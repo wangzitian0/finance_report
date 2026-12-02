@@ -77,7 +77,7 @@
 
 ## Brokerage Position Import
 
-- Broker documents (IBKR, Moomoo, Futu, Fidelity, Charles Schwab, Pershing, Vanguard, E\*TRADE, TD Ameritrade, Saxo, Tiger Brokers) route to `BROKERAGE_POSITIONS_PROMPT` before the model call and import into `AtomicPosition` + `ManagedPosition` via `POST /api/portfolio/brokerage-imports` (`BrokeragePositionImportService`).
+- Broker documents (IBKR, Moomoo, Futu, Fidelity, Charles Schwab, Pershing, Vanguard, E\*TRADE, TD Ameritrade, Saxo, Tiger Brokers) route to `BROKERAGE_POSITIONS_PROMPT` before the model call (`extension/brokerage_positions.py`); `portfolio` owns the `AtomicPosition` + `ManagedPosition` DB import orchestrator (`BrokeragePositionImportService` in `portfolio/extension/brokerage_import.py`) via `POST /api/portfolio/brokerage-imports`.
 - Text-layer brokerage parses with `positions` return directly without vision fallback, and consolidated brokerage merges permit multiple subaccount suffixes (`allow_multiple_accounts=True`).
 - Import failures persist non-destructively in `extraction_metadata["brokerage_import_failure"]` (`record_brokerage_import_failure` / `clear_brokerage_import_failure`). Missing snapshot dates, zero extracted positions (`brokerage_positions_missing`), or out-of-range/non-ISO-4217 values return HTTP 422 (`brokerage_snapshot_date_missing`, `brokerage_positions_missing`, `brokerage_position_out_of_range`).
 

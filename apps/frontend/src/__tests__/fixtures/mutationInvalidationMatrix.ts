@@ -88,6 +88,11 @@ export const MUTATION_INVALIDATION_MATRIX: readonly MutationInvalidationRule[] =
       file: "components/pricing/GuidedEvidenceForm.tsx",
       invalidates: [["valuation-snapshots"]],
     },
+    {
+      flow: "portfolio.record-dividend",
+      file: "components/portfolio/Holdings.tsx",
+      invalidates: [["portfolio-dividends"], ["portfolio-holdings-all"]],
+    },
   ];
 export function declaredInvalidations(flow: string): readonly QueryKey[] {
   const rule = MUTATION_INVALIDATION_MATRIX.find((r) => r.flow === flow);

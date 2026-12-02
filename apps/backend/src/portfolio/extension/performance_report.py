@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, to_money
 from src.audit.ratio import Ratio
-from src.extraction.orm.layer2 import AtomicPosition
+from src.extraction import AtomicPosition
 from src.portfolio.orm.portfolio import PositionStatus
 from src.portfolio.base.errors import (
     AssetNotFoundError,
