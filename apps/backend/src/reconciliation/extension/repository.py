@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from src.audit import STATEMENT_SOURCE_TYPES
 from src.extraction import effective_statement_transaction_filter
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import JournalEntry, JournalEntryStatus, JournalLine, current_anchored_journal_entries
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (

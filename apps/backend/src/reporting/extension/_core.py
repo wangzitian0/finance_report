@@ -470,7 +470,10 @@ async def _aggregate_net_income_sql(
             raise ReportError(f"Missing FX rate for {currency_upper}/{target_currency} - data consistency error")
         sign = Decimal("1") if row.direction == Direction.CREDIT else Decimal("-1")
         net_income += sign * _restate_unrounded(row.total, fx_rate)
-        net_income_spot += sign * _restate_unrounded(row.total, spot_rate_map.get(currency_upper, Decimal("1")))
+        spot_rate = spot_rate_map.get(currency_upper)
+        if spot_rate is None:
+            raise ReportError(f"Missing spot FX rate for {currency_upper}/{target_currency} - data consistency error")
+        net_income_spot += sign * _restate_unrounded(row.total, spot_rate)
 
     net_income -= transfer_adjustment.fee_total
     net_income_spot -= transfer_adjustment.fee_total

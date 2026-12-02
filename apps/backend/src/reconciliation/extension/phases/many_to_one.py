@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import JournalEntryStatus
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import build_many_to_one_groups, prune_candidates

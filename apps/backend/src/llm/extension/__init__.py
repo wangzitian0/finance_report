@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from src.llm.extension.agent import AgentRunContext, AgentTool
 from src.llm.extension.semantic_scoring import ai_semantic_score
 
-__all__ = ["ai_semantic_score"]
+__all__ = ["AgentRunContext", "AgentTool", "ai_semantic_score"]

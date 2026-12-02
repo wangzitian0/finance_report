@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import AccountType
-from src.reporting import ReportError, _aggregate_net_income_sql
+from src.reporting import ReportError
+from src.reporting.extension._core import _aggregate_net_income_sql
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 
 

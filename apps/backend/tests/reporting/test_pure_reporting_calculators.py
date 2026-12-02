@@ -8,17 +8,7 @@ from src import reporting as reporting_service
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
 from src.ledger import Account, AccountType, Direction, JournalLine
 from src.reconciliation import RECONCILIATION_SEMANTIC_PROMPT, build_reconciliation_prompt
-from src.reporting import (
-    ReportError,
-    _add_months,
-    _iter_periods,
-    _month_end,
-    _month_start,
-    _normalize_currency,
-    _quantize_money,
-    _quarter_start,
-    _signed_amount,
-)
+from src.reporting import ReportError
 from src.reporting.base.balance_sheet_calculator import (
     calculate_balance_sheet_equation,
     calculate_currency_translation_adjustment,
@@ -28,7 +18,18 @@ from src.reporting.base.income_statement_calculator import calculate_income_stat
 from src.reporting.extension import reporting_calc
 from src.reporting.extension._core import _line_total
 from src.reporting.extension.income_statement import _fold_and_deduplicate_lines
-from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, resolve_line_currency
+from src.reporting.extension.reporting_calc import (
+    AnnualizedIncomeTotals,
+    _add_months,
+    _iter_periods,
+    _month_end,
+    _month_start,
+    _normalize_currency,
+    _quantize_money,
+    _quarter_start,
+    _signed_amount,
+    resolve_line_currency,
+)
 from src.schemas.base import normalize_currency_code
 
 pytestmark = pytest.mark.no_db
@@ -229,6 +230,13 @@ def test_income_statement_and_line_total_calculators(income: list, expenses: lis
 def test_reporting_calc_helpers_and_exports() -> None:
     for name in (
         "ReportError",
+        "AnnualizedIncomeTotals",
+        "income_bucket",
+        "resolve_line_currency",
+    ):
+        assert getattr(reporting_service, name) is getattr(reporting_calc, name)
+
+    for private_name in (
         "_signed_amount",
         "_quantize_money",
         "_combine_provenance",
@@ -237,7 +245,8 @@ def test_reporting_calc_helpers_and_exports() -> None:
         "_month_end",
         "_add_months",
     ):
-        assert getattr(reporting_service, name) is getattr(reporting_calc, name)
+        assert callable(getattr(reporting_calc, private_name))
+        assert not hasattr(reporting_service, private_name)
     assert _normalize_currency(None) and _normalize_currency(" usd ") == "USD"
     assert normalize_currency_code("  sgd ") == "SGD"
     assert _signed_amount(AccountType.ASSET, Direction.DEBIT, Decimal("10")) == Decimal("10")

@@ -506,10 +506,14 @@ async def test_concurrent_autofill_and_reviewed_disposition_no_deadlock(db, db_e
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from src.composition import auto_fill_default_statement_dispositions, compose_reviewed_disposition_dependencies
+    from src.composition import compose_reviewed_disposition_dependencies
     from src.extraction.base.disposition import EconomicIntent
     from src.extraction.orm.statement_summary import StatementSummary
-    from src.reconciliation import ReviewedDispositionCommand, submit_reviewed_disposition
+    from src.reconciliation import (
+        ReviewedDispositionCommand,
+        auto_fill_default_statement_dispositions,
+        submit_reviewed_disposition,
+    )
 
     uid = test_user.id
     bank = await create_statement_account(db, uid, "Concurrent Bank")

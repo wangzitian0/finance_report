@@ -38,9 +38,6 @@ from src.reconciliation import (
     ReconciliationMatch,
     ReconciliationStatus,
     ReviewedDispositionCommand,
-    _candidate_is_better,
-    _find_normal_candidates,
-    _within_combination_tolerance,
     build_many_to_one_groups,
     execute_matching,
     extract_merchant_tokens,
@@ -57,8 +54,16 @@ from src.reconciliation import (
     weighted_total,
 )
 from src.reconciliation.extension.anomaly import detect_anomalies
-from src.reconciliation.extension.candidate_policy import _normal_entry_combinations
-from src.reconciliation.extension.entry_reads import entry_bank_side_amount, entry_total_amount
+from src.reconciliation.extension.candidate_policy import (
+    _find_normal_candidates,
+    _normal_entry_combinations,
+    _within_combination_tolerance,
+)
+from src.reconciliation.extension.entry_reads import (
+    _candidate_is_better,
+    entry_bank_side_amount,
+    entry_total_amount,
+)
 from src.reconciliation.extension.matching import sync_reconciliation_matches_journal_entry_links_batch
 from src.reconciliation.extension.phases import transfer_detection
 from src.reconciliation.extension.repository import SqlReconciliationRepository

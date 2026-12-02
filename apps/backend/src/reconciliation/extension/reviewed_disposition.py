@@ -25,7 +25,7 @@ from src.extraction import (
     effective_statement_transaction_filter,
     emit_disposition_trace_records,
 )
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.platform import ResourceNotFoundError
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,

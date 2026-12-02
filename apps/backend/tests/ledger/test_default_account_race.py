@@ -35,7 +35,7 @@ async def _committed_user(db_engine):
 
 
 def _one_click_general_expense(session, user_id):
-    from src.composition import _get_or_create_default_counter_account
+    from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
 
     return _get_or_create_default_counter_account(session, user_id, AccountType.EXPENSE, "SGD")
 

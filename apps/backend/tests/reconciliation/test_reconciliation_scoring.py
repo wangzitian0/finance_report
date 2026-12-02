@@ -15,9 +15,6 @@ from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEnt
 from src.reconciliation import (
     DEFAULT_CONFIG,
     ReconciliationConfig,
-    _find_many_to_one_candidates,
-    _find_normal_candidates,
-    _find_transfer_candidates,
     build_many_to_one_groups,
     derive_reconciliation_score_tier,
     extract_merchant_tokens,
@@ -28,6 +25,11 @@ from src.reconciliation import (
     score_description,
     score_single,
     weighted_total,
+)
+from src.reconciliation.extension.candidate_policy import (
+    _find_many_to_one_candidates,
+    _find_normal_candidates,
+    _find_transfer_candidates,
 )
 
 

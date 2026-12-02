@@ -8,7 +8,7 @@ Balance sheet, income statement, cash flow, and net worth read posted/reconciled
 
 ## Status
 
-`status="active"`, `tier="CODE-ONLY"`. Core modules: `base/{types,l1_registry,report_package_contract}.py` and `extension/{_core,balance_sheet,income_statement,cash_flow,net_worth,lineage,internal_transfer,framework_policy,framework_report,package_document,report_traceability,report_package,reporting_snapshot,reporting_calc}.py` (portfolio market valuation basis moved to `src.portfolio`).
+`status="active"`, `tier="CODE-ONLY"`. Core modules: `base/{types,l1_registry,report_package_contract,statement_articulation_verifier}.py` and `extension/{_core,balance_sheet,income_statement,cash_flow,net_worth,lineage,internal_transfer,framework_policy,framework_report,package_document,report_traceability,report_package,reporting_snapshot,reporting_calc}.py` (portfolio market valuation basis moved to `src.portfolio`; three-statement hard articulation verifier `verify_three_statement_articulation` lives in `base/statement_articulation_verifier.py`).
 
 ## SSOT: report calculation rules
 

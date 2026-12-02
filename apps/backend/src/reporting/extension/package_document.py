@@ -32,10 +32,10 @@ from src.extraction import (
     StatementSourceType,
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
+    extraction_trace_policy_registry,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
-from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.ledger import Account, AccountType, ledger_trace_policy_registry, list_journal_contributions
 from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
@@ -58,6 +58,7 @@ from src.reporting.base.report_package_contract import (
     PERSONAL_REPORT_PACKAGE_NOTES,
     PERSONAL_REPORT_PACKAGE_TRACEABILITY,
 )
+from src.reporting.base.statement_articulation_verifier import verify_three_statement_articulation
 from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId
 from src.reporting.extension._core import _aggregate_net_income_sql, _quantize_money
 from src.reporting.extension.annualized_income import generate_annualized_income_schedule
@@ -479,9 +480,21 @@ def _section_invariant_blockers(
     cf = sections.cash_flow
     inv = sections.investment_performance
     ann = sections.annualized_income_long_term
-    cash_rollforward = cf.summary.ending_cash - cf.summary.beginning_cash
     opening_adj = cf.cash_bridge.opening_stock_adjustment if cf.cash_bridge else Decimal("0")
     proof_code = cf.proof_reasons[0] if cf.proof_reasons else "cash_flow_unproven"
+    verdict = verify_three_statement_articulation(
+        balance_sheet_is_balanced=bs.is_balanced,
+        balance_sheet_equation_delta=bs.equation_delta,
+        balance_sheet_net_income=bs.net_income,
+        cumulative_ledger_net_income=cumulative_net_income,
+        income_statement_net_income=inc.net_income,
+        period_ledger_net_income=period_net_income,
+        income_statement_line_count=len(getattr(inc, "income", ())) + len(getattr(inc, "expenses", ())),
+        cash_flow_beginning_cash=cf.summary.beginning_cash,
+        cash_flow_ending_cash=cf.summary.ending_cash,
+        cash_flow_net_cash_flow=cf.summary.net_cash_flow,
+        cash_flow_opening_adjustment=opening_adj,
+    )
     period_matches = (
         bs.as_of_date == as_of_date
         and inc.start_date == start_date
@@ -502,23 +515,7 @@ def _section_invariant_blockers(
         ann.restricted_fair_value_total_currency,
     }
     checks: tuple[tuple[bool, str, str], ...] = (
-        (
-            not bs.is_balanced or abs(bs.equation_delta) >= Decimal("0.01"),
-            "balance_sheet_equation_failed",
-            "The balance sheet does not balance.",
-        ),
-        (
-            bs.net_income != cumulative_net_income
-            or abs(inc.net_income - period_net_income)
-            > Decimal("0.005") * max(1, len(getattr(inc, "income", ())) + len(getattr(inc, "expenses", ()))),
-            "statement_net_income_mismatch",
-            "Statement net income differs from the ledger for its cumulative or selected period.",
-        ),
-        (
-            cash_rollforward != cf.summary.net_cash_flow + opening_adj,
-            "cash_flow_rollforward_failed",
-            "Beginning cash plus net cash flow and opening balance adjustment does not equal ending cash.",
-        ),
+        *((True, failure.code, failure.message) for failure in verdict.failures),
         (
             bool(contributions) and cf.proof_state != "proven",
             proof_code,

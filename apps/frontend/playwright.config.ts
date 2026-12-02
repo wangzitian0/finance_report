@@ -18,6 +18,7 @@ export const MOBILE_LANE_SPECS = [
   'statement-review-multicaliber.spec.ts',
   'reconciliation-and-splits.spec.ts',
   'portfolio-dual-table-reconciliation.spec.ts',
+  'reports-drilldown-and-advisor.spec.ts',
 ] as const;
 
 export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.env) {

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import func, select
 
-from src.composition import _get_or_create_default_counter_account
+from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
 from src.extraction.extension import review_queue
 from src.extraction.extension.review_queue import get_or_create_account
 from src.ledger import Account, AccountType, account_service

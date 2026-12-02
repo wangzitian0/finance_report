@@ -203,62 +203,11 @@ def discover_and_compute_edges(repo_root: Path) -> list[str]:
     )
 
 
-BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset(
-    {
-        "reconciliation::_candidate_is_better",
-        "reconciliation::_find_many_to_one_candidates",
-        "reconciliation::_find_normal_candidates",
-        "reconciliation::_find_transfer_candidates",
-        "reconciliation::_within_combination_tolerance",
-        "reporting::_add_months",
-        "reporting::_aggregate_balances_sql",
-        "reporting::_aggregate_net_income_sql",
-        "reporting::_combine_provenance",
-        "reporting::_iter_periods",
-        "reporting::_month_end",
-        "reporting::_month_start",
-        "reporting::_normalize_currency",
-        "reporting::_provenance_from_source_type",
-        "reporting::_quantize_money",
-        "reporting::_quarter_start",
-        "reporting::_signed_amount",
-    }
-)
+BASELINE_PRIVATE_ROOT_EXPORTS: frozenset[str] = frozenset()
 
-BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset(
-    {
-        "reconciliation/data/stats.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/candidate_policy.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/consistency_checks.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/matching.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/phases/many_to_one.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/phases/normal_matching.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/phases/transfer_detection.py::src.extraction.extension.statement_summary::resolve_custody_account_id",
-        "reconciliation/extension/phases/transfer_detection.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/repository.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/review_queue.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/reviewed_disposition.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/scoring.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reconciliation/extension/transfer_pairs.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AssetType",
-        "reporting/extension/framework_policy.py::src.extraction.orm.layer2::AtomicPosition",
-        "reporting/extension/framework_policy.py::src.pricing.orm.market_data::StockPrice",
-        "reporting/extension/income_statement.py::src.extraction.orm.layer2::AtomicTransaction",
-        "reporting/extension/income_statement.py::src.extraction.orm.layer3::TransactionClassification",
-        "reporting/extension/package_document.py::src.extraction.extension.extraction_trace::extraction_trace_policy_registry",
-    }
-)
+BASELINE_L3_PEER_INTERNAL_IMPORTS: frozenset[str] = frozenset()
 
-BASELINE_L4_INLINE_SQL_IMPORTS: frozenset[str] = frozenset(
-    {
-        "composition.py::sqlalchemy.select",
-        "routers/accounts.py::sqlalchemy.select",
-        "routers/chat.py::sqlalchemy.select",
-        "routers/journal.py::sqlalchemy.select",
-        "routers/reports.py::sqlalchemy.select",
-        "routers/statements.py::sqlalchemy.select",
-    }
-)
+BASELINE_L4_INLINE_SQL_IMPORTS: frozenset[str] = frozenset()
 
 _SQL_QUERY_NAMES: frozenset[str] = frozenset({"select", "insert", "update", "delete"})
 

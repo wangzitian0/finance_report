@@ -235,6 +235,24 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
     },
   );
   const report = reportQuery.data ?? null;
+  const diagnosticsQuery = useApiQuery(
+    [
+      "reports",
+      "balance-sheet",
+      "diagnostics",
+      { asOfDate, currency, includeRestricted },
+    ],
+    "balance_sheet_diagnostics_reports_balance_sheet_diagnostics_get",
+    {
+      query: {
+        as_of_date: asOfDate,
+        currency,
+        include_restricted: includeRestricted,
+      },
+    },
+    { enabled: Boolean(report && report.is_balanced === false) },
+  );
+  const diagnostics = diagnosticsQuery.data ?? null;
 
   useEffect(() => {
     if (!report) return;
@@ -400,13 +418,28 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
       <OpeningBalanceWarningBanner warnings={report?.opening_balance_warnings} />
 
       {report && report.is_balanced === false && (
-        <div role="alert" className="p-4 mb-6 bg-[var(--error)]/10 border border-[var(--error)] rounded-lg flex items-center justify-between text-[var(--error)]">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sm">Accounting Equation Imbalance Detected</span>
+        <div
+          role="alert"
+          data-testid="balance-equation-diagnostics"
+          className="p-4 mb-6 bg-[var(--error)]/10 border border-[var(--error)] rounded-lg flex flex-col gap-1.5 text-[var(--error)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-sm">
+              Accounting Equation Imbalance Detected
+            </span>
             <span className="text-xs">
-              Assets do not match Liabilities + Equity (Delta: {formatCurrencyLocale(report.equation_delta, report.currency)}).
+              Assets do not match Liabilities + Equity (Delta:{" "}
+              {formatCurrencyLocale(report.equation_delta, report.currency)}).
             </span>
           </div>
+          {diagnostics && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="badge badge-warning">
+                {diagnostics.primary_category}
+              </span>
+              <span>{diagnostics.suggested_action}</span>
+            </div>
+          )}
         </div>
       )}
 

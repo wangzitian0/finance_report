@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.extraction import StatementSummary, TransactionDirection, effective_statement_transaction_filter
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction import AtomicTransaction
 from src.ledger import (
     JournalEntry,
     TransferPair,

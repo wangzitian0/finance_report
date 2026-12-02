@@ -1215,6 +1215,31 @@ def _classify_oracle_error(result: Mapping[str, Any]) -> str:
     return "OTHER_ERROR"
 
 
+def compute_confidence_curve(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Compute Pass@1 -> Pass@2 -> Pass@3 cumulative convergence curve across multi-caliber runs."""
+    pass_at_1 = 0
+    pass_at_2 = 0
+    pass_at_3 = 0
+    for r in results:
+        if r.get("status") != "PASS":
+            continue
+        raw_attempt = r.get("pass_attempt") or r.get("caliber_count") or 1
+        attempt = (
+            int(raw_attempt) if isinstance(raw_attempt, int) and raw_attempt >= 1 else 1
+        )
+        if attempt <= 1:
+            pass_at_1 += 1
+        if attempt <= 2:
+            pass_at_2 += 1
+        pass_at_3 += 1
+    return {
+        "pass_at_1": pass_at_1,
+        "pass_at_2": pass_at_2,
+        "pass_at_3": pass_at_3,
+        "monotonic_non_decreasing": pass_at_1 <= pass_at_2 <= pass_at_3,
+    }
+
+
 def _build_oracle_report_data(
     results: list[dict[str, Any]],
     *,
@@ -1284,6 +1309,7 @@ def _build_oracle_report_data(
     gate_passed = hard_invariant_ok and (
         passed >= floor_passed if enforced else all_passed
     )
+    confidence_curve = compute_confidence_curve(results)
     return {
         "suite": "pdf_corpus_oracle",
         "manifest_version": manifest_version,
@@ -1300,6 +1326,7 @@ def _build_oracle_report_data(
             "p50_seconds": p50_seconds,
             "p95_seconds": p95_seconds,
             "error_code_counts": error_code_counts,
+            "confidence_curve": confidence_curve,
             "ratchet": {
                 "enforced": enforced,
                 "floor_passed": floor_passed if enforced else total,
@@ -1337,6 +1364,9 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
         "p50_seconds": float(summary.get("p50_seconds", 0.0)),
         "p95_seconds": float(summary.get("p95_seconds", 0.0)),
         "error_code_counts": dict(summary.get("error_code_counts") or {}),
+        "confidence_curve": dict(
+            summary.get("confidence_curve") or compute_confidence_curve(results)
+        ),
         "failures_by_fixture": {
             str(r["fixture_id"]): list(r.get("failures") or [])
             for r in results

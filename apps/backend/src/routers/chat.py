@@ -10,15 +10,15 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
 from infra2_sdk.service import sse_stream_response
-from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.advisor import (
     AIAdvisorService,
-    ChatMessage,
     ChatSession,
     ChatSessionStatus,
     detect_language,
+    get_active_chat_session_with_messages,
+    list_chat_sessions_with_previews,
 )
 from src.identity import get_effective_base_currency
 from src.database import get_session_maker
@@ -166,30 +166,14 @@ async def chat_history(
     """Retrieve chat session history."""
     db, user_id = ctx.db, ctx.user_id
     if session_id:
-        session = (
-            await db.execute(
-                select(ChatSession).where(
-                    ChatSession.id == session_id,
-                    ChatSession.user_id == user_id,
-                    ChatSession.status == ChatSessionStatus.ACTIVE,
-                )
-            )
-        ).scalar_one_or_none()
-        if not session:
+        found = await get_active_chat_session_with_messages(
+            db, user_id=user_id, session_id=session_id, load_messages=(offset == 0)
+        )
+        if not found:
             raise ResourceNotFoundError("Chat session not found")
+        session, messages = found
         if offset > 0:
             return ChatHistoryResponse(sessions=[])
-        messages = (
-            (
-                await db.execute(
-                    select(ChatMessage)
-                    .where(ChatMessage.session_id == session.id)
-                    .order_by(ChatMessage.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
         msg_dtos = [ChatMessageResponse.model_validate(msg) for msg in messages]
         last = msg_dtos[-1] if msg_dtos else None
         preview = ChatMessagePreview(role=last.role, content=last.content, created_at=last.created_at) if last else None
@@ -197,44 +181,12 @@ async def chat_history(
             sessions=[_session_dto(session, message_count=len(msg_dtos), last_preview=preview, messages=msg_dtos)]
         )
 
-    count_sq = (
-        select(func.count(ChatMessage.id))
-        .where(ChatMessage.session_id == ChatSession.id)
-        .correlate(ChatSession)
-        .scalar_subquery()
-    )
-    last_msg_sq = (
-        select(ChatMessage.id)
-        .where(ChatMessage.session_id == ChatSession.id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(1)
-        .correlate(ChatSession)
-        .scalar_subquery()
-    )
-    session_data = (
-        await db.execute(
-            select(ChatSession, count_sq, last_msg_sq)
-            .where(ChatSession.user_id == user_id, ChatSession.status == ChatSessionStatus.ACTIVE)
-            .order_by(ChatSession.last_active_at.desc(), ChatSession.created_at.desc(), ChatSession.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-    ).all()
-    if not session_data:
+    session_rows = await list_chat_sessions_with_previews(db, user_id=user_id, offset=offset, limit=limit)
+    if not session_rows:
         return ChatHistoryResponse(sessions=[])
 
-    last_ids = [row[2] for row in session_data if row[2] is not None]
-    last_map = (
-        {
-            msg.id: msg
-            for msg in (await db.execute(select(ChatMessage).where(ChatMessage.id.in_(last_ids)))).scalars().all()
-        }
-        if last_ids
-        else {}
-    )
     sessions = []
-    for chat_session, msg_count, last_id in session_data:
-        last_obj = last_map.get(last_id)
+    for chat_session, msg_count, last_obj in session_rows:
         preview = (
             ChatMessagePreview(
                 role=ChatMessageRoleEnum(last_obj.role.value),
@@ -244,7 +196,7 @@ async def chat_history(
             if last_obj
             else None
         )
-        sessions.append(_session_dto(chat_session, message_count=msg_count or 0, last_preview=preview, messages=[]))
+        sessions.append(_session_dto(chat_session, message_count=msg_count, last_preview=preview, messages=[]))
     return ChatHistoryResponse(sessions=sessions)
 
 

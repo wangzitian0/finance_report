@@ -624,6 +624,42 @@ class ScenarioBenchmarkRunner:
             f"Account lineage request failed for {account_id}",
         )
 
+    def query_ai_advisor(
+        self,
+        client: httpx.Client,
+        message: str,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"message": message}
+        if session_id is not None:
+            payload["session_id"] = session_id
+        resp = _check_resp(
+            client.post("/api/chat", json=payload, timeout=120.0),
+            "AI advisor chat request failed",
+        )
+        chunks: list[str] = []
+        for raw_line in resp.text.splitlines():
+            if not raw_line.startswith("data:"):
+                continue
+            data = raw_line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                parsed = json.loads(data)
+            except ValueError:
+                chunks.append(data)
+                continue
+            if isinstance(parsed, dict):
+                chunks.append(str(parsed.get("delta") or parsed.get("content") or ""))
+            else:
+                chunks.append(str(parsed))
+        return {
+            "session_id": resp.headers.get("X-Session-Id"),
+            "model_name": resp.headers.get("X-Model-Name"),
+            "metadata": resp.headers.get("X-Advisor-Metadata"),
+            "reply_text": "".join(chunks) if chunks else resp.text,
+        }
+
     def export_annual_tax_archive(
         self,
         client: httpx.Client,

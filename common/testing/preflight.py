@@ -1026,10 +1026,6 @@ PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
 NON_UI_OPERATION_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/pricing/fx/syncs"): "Manual replay trigger for scheduled FX sync",
     ("POST", "/pricing/stocks/syncs"): "Manual replay trigger for scheduled stock sync",
-    (
-        "GET",
-        "/reports/balance-sheet/diagnostics",
-    ): "Financial scenario benchmark caller",
     ("GET", "/journal-entries/{entry_id}"): "API and ledger single-entry lookup route",
     ("GET", "/reconciliation/matches"): "E2E transfer journey and benchmark caller",
     ("GET", "/pricing/valuation-components"): "E2E net worth and benchmark caller",
@@ -1131,7 +1127,9 @@ def _gate_api_operations_live_callers(repo_root: Path) -> int:
 def check_frontend_csp(repo_root: Path = REPO_ROOT) -> tuple[str, str]:
     """Validate next.config.mjs script-src allows OpenPanel host and blocks 'unsafe-eval'."""
     next_cfg = repo_root / "apps" / "frontend" / "next.config.mjs"
-    root_clients = repo_root / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
+    root_clients = (
+        repo_root / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
+    )
     match = re.search('"script-src ([^"]+)"', next_cfg.read_text(encoding="utf-8"))
     if not match:
         raise ValueError("no script-src directive found in next.config.mjs CSP")
@@ -1201,7 +1199,8 @@ def tracked_text_files(repo_root: Path = REPO_ROOT) -> list[str]:
     return [
         p
         for p in out.split("\x00")
-        if p and (Path(p).suffix in BANNED_MODEL_TEXT_SUFFIXES or p.endswith(".env.example"))
+        if p
+        and (Path(p).suffix in BANNED_MODEL_TEXT_SUFFIXES or p.endswith(".env.example"))
     ]
 
 
@@ -1219,7 +1218,9 @@ def find_banned_model_hits(
         numbers = [n for n, line in enumerate(lines, 1) if BANNED_MODEL_RE.search(line)]
         if numbers:
             hits[rel] = numbers
-    live_hits = {p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA_PREFIX)}
+    live_hits = {
+        p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA_PREFIX)
+    }
     exempt = {p for p in hits if p.startswith(RECORDED_DATA_PREFIX)}
     return tracked, live_hits, exempt
 

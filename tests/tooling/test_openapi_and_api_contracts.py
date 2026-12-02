@@ -610,8 +610,12 @@ def test_api_operations_have_live_frontend_callers_or_allowlist() -> None:
         f"Allowlist contains unknown or probe endpoints: {stale_unknown}"
     )
     assert not now_used, (
-        "Allowlist endpoints now have frontend callers; remove them: "
-        f"{now_used}"
+        f"Allowlist endpoints now have frontend callers; remove them: {now_used}"
     )
     # Comments mentioning an op_id must not count as live callers.
-    assert preflight.strip_js_comments('/* opFoo */ // opBar\nconst x = "https://x"; apiOperation("opBaz")').strip() == 'const x = "https://x"; apiOperation("opBaz")'
+    assert (
+        preflight.strip_js_comments(
+            '/* opFoo */ // opBar\nconst x = "https://x"; apiOperation("opBaz")'
+        ).strip()
+        == 'const x = "https://x"; apiOperation("opBaz")'
+    )

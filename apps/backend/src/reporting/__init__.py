@@ -28,6 +28,11 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "PERSONAL_REPORT_PACKAGE_CONTRACT",
         "PERSONAL_REPORT_PACKAGE_NOTES",
     ),
+    "src.reporting.base.statement_articulation_verifier": (
+        "ArticulationCheckFailure",
+        "ArticulationVerdict",
+        "verify_three_statement_articulation",
+    ),
     "src.reporting.base.types": (
         "DEFAULT_INCLUDE_RESTRICTED",
         "PACKAGE_INCLUDE_RESTRICTED",
@@ -35,7 +40,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "PolicyDimension",
         "ReportLineId",
     ),
-    "src.reporting.extension._core": ("_aggregate_balances_sql", "_aggregate_net_income_sql"),
     "src.reporting.extension.annualized_income": ("generate_annualized_income_schedule",),
     "src.reporting.extension.balance_sheet": ("generate_balance_sheet",),
     "src.reporting.extension.cash_flow": (
@@ -72,6 +76,8 @@ _MODULES: dict[str, tuple[str, ...]] = {
     ),
     "src.reporting.extension.report_package": (
         "PackageDocumentVersionError",
+        "get_package_snapshot_by_id",
+        "list_package_snapshots",
         "package_currency",
         "package_dates",
         "package_snapshot_csv",
@@ -85,16 +91,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "MAX_NET_WORTH_DAILY_POINTS",
         "AnnualizedIncomeTotals",
         "ReportError",
-        "_add_months",
-        "_combine_provenance",
-        "_iter_periods",
-        "_month_end",
-        "_month_start",
-        "_normalize_currency",
-        "_provenance_from_source_type",
-        "_quantize_money",
-        "_quarter_start",
-        "_signed_amount",
         "income_bucket",
         "resolve_line_currency",
     ),
@@ -107,9 +103,12 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "ArticulationCheckFailure",
+    "ArticulationVerdict",
     "MAX_NET_WORTH_DAILY_POINTS",
     "PERSONAL_REPORT_PACKAGE_CONTRACT",
     "PERSONAL_REPORT_PACKAGE_NOTES",
+    "verify_three_statement_articulation",
     "PackageAssembler",
     "PackageSectionContribution",
     "personal_report_package_target",
@@ -143,18 +142,6 @@ __all__ = [
     "ReportSnapshot",
     "ReportType",
     "ReportingSnapshotService",
-    "_add_months",
-    "_aggregate_balances_sql",
-    "_aggregate_net_income_sql",
-    "_combine_provenance",
-    "_iter_periods",
-    "_month_end",
-    "_month_start",
-    "_normalize_currency",
-    "_provenance_from_source_type",
-    "_quantize_money",
-    "_quarter_start",
-    "_signed_amount",
     "assemble_framework_balance_sheet",
     "assemble_framework_income_statement",
     "build_personal_report_package_traceability_payload",
@@ -171,8 +158,10 @@ __all__ = [
     "get_category_breakdown",
     "get_net_worth_allocation_schedule",
     "get_net_worth_timeseries",
+    "get_package_snapshot_by_id",
     "income_bucket",
     "is_valid_line_for_framework",
+    "list_package_snapshots",
     "package_currency",
     "package_dates",
     "package_snapshot_csv",
@@ -223,6 +212,11 @@ if TYPE_CHECKING:
         PERSONAL_REPORT_PACKAGE_CONTRACT,
         PERSONAL_REPORT_PACKAGE_NOTES,
     )
+    from src.reporting.base.statement_articulation_verifier import (
+        ArticulationCheckFailure,
+        ArticulationVerdict,
+        verify_three_statement_articulation,
+    )
     from src.reporting.base.types import (
         DEFAULT_INCLUDE_RESTRICTED,
         PACKAGE_INCLUDE_RESTRICTED,
@@ -230,7 +224,6 @@ if TYPE_CHECKING:
         PolicyDimension,
         ReportLineId,
     )
-    from src.reporting.extension._core import _aggregate_balances_sql, _aggregate_net_income_sql
     from src.reporting.extension.annualized_income import generate_annualized_income_schedule
     from src.reporting.extension.balance_sheet import generate_balance_sheet
     from src.reporting.extension.cash_flow import (
@@ -271,6 +264,8 @@ if TYPE_CHECKING:
     )
     from src.reporting.extension.report_package import (
         PackageDocumentVersionError,
+        get_package_snapshot_by_id,
+        list_package_snapshots,
         package_currency,
         package_dates,
         package_snapshot_csv,
@@ -284,16 +279,6 @@ if TYPE_CHECKING:
         MAX_NET_WORTH_DAILY_POINTS,
         AnnualizedIncomeTotals,
         ReportError,
-        _add_months,
-        _combine_provenance,
-        _iter_periods,
-        _month_end,
-        _month_start,
-        _normalize_currency,
-        _provenance_from_source_type,
-        _quantize_money,
-        _quarter_start,
-        _signed_amount,
         income_bucket,
         resolve_line_currency,
     )

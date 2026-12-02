@@ -122,7 +122,9 @@ def extract_invariant_core(payload: Any) -> dict[str, Any] | None:
             if isinstance(total_val, int) and not isinstance(total_val, bool)
             else 0
         )
-        status = "pass" if failed_val == 0 and errors_int == 0 and total_int > 0 else "fail"
+        status = (
+            "pass" if failed_val == 0 and errors_int == 0 and total_int > 0 else "fail"
+        )
     else:
         return None
 

@@ -40,7 +40,7 @@ from infra2_sdk.llm import (
     redact_llm_error,
     stream_text as _sdk_stream_text,
 )
-from pydantic_ai import BinaryContent, ImageUrl
+from pydantic_ai import BinaryContent, ImageUrl, RunContext, Tool
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelConnectionError,
@@ -231,6 +231,9 @@ def _agent(
     max_attempts: int,
     model: str | None = None,
     system: str | None = None,
+    deps_type: Any = object,
+    tools: Sequence[Any] = (),
+    toolsets: Sequence[Any] | None = None,
 ) -> Any:
     body = dict(extra_body or {})
     if "thinking" in body:
@@ -248,20 +251,26 @@ def _agent(
         body["max_tokens"] = decoding.max_tokens
         decoding = decoding.model_copy(update={"max_tokens": None})
     try:
-        return create_llm_agent(
-            settings_for_sdk,
-            role=role,
-            model=model,
-            instructions=system,
-            call_site=call_site.value,
-            decoding=decoding,
-            usage_limits=usage_limits,
-            max_attempts=max_attempts,
-            retry_on=is_retryable_llm_error,
+        create_kwargs: dict[str, Any] = {
+            "role": role,
+            "model": model,
+            "instructions": system,
+            "call_site": call_site.value,
+            "decoding": decoding,
+            "usage_limits": usage_limits,
+            "max_attempts": max_attempts,
+            "retry_on": is_retryable_llm_error,
             # A reply without text is an error of the call, not a reason for a second request.
-            retries=0,
-            model_settings={"extra_body": body} if body else None,
-        )
+            "retries": 0,
+            "model_settings": {"extra_body": body} if body else None,
+        }
+        if deps_type is not object:
+            create_kwargs["deps_type"] = deps_type
+        if tools:
+            create_kwargs["tools"] = tools
+        if toolsets is not None:
+            create_kwargs["toolsets"] = toolsets
+        return create_llm_agent(settings_for_sdk, **create_kwargs)
     except ValueError as exc:
         # The SDK refuses a missing key or an unsupported provider when it builds the model.
         raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(exc)) from exc
@@ -279,6 +288,10 @@ async def complete_text(
     model: str | None = None,
     system: str | None = None,
     history: Sequence[Mapping[str, Any]] = (),
+    deps_type: Any = object,
+    deps: Any = None,
+    tools: Sequence[Any] = (),
+    toolsets: Sequence[Any] | None = None,
 ) -> str:
     """Send one user message and return the text of the reply.
 
@@ -286,11 +299,26 @@ async def complete_text(
     The reply is streamed and joined, so ``decoding.timeout`` limits the wait for the next chunk. A failure of the
     call is a ``ModelCallFailed``.
     """
-    agent = _agent(call_site, role, decoding, usage_limits, extra_body, max_attempts, model, system)
+    agent = _agent(
+        call_site,
+        role,
+        decoding,
+        usage_limits,
+        extra_body,
+        max_attempts,
+        model,
+        system,
+        deps_type=deps_type,
+        tools=tools,
+        toolsets=toolsets,
+    )
     user_content = to_user_content(content)  # an error of our own argument is not a failure of the call
     earlier = to_message_history(history)
+    run_kwargs: dict[str, Any] = {"message_history": earlier or None}
+    if deps is not None:
+        run_kwargs["deps"] = deps
     try:
-        async with agent.run_stream(user_content, message_history=earlier or None) as stream:
+        async with agent.run_stream(user_content, **run_kwargs) as stream:
             return str(await stream.get_output())
     except Exception as exc:
         raise _wrap(call_site, exc) from exc
@@ -309,6 +337,10 @@ async def stream_text(
     model: str | None = None,
     system: str | None = None,
     history: Sequence[Mapping[str, Any]] = (),
+    deps_type: Any = object,
+    deps: Any = None,
+    tools: Sequence[Any] = (),
+    toolsets: Sequence[Any] | None = None,
 ) -> AsyncIterator[AsyncIterator[str]]:
     """Send one user message and give the text of the reply piece by piece.
 
@@ -319,9 +351,24 @@ async def stream_text(
     that stops where the buffer ended. A failure of the call, while the stream opens or while the consumer reads
     it, is a ``ModelCallFailed``; an error of the consumer's own code in the block passes unchanged.
     """
-    agent = _agent(call_site, role, decoding, usage_limits, extra_body, max_attempts, model, system)
+    agent = _agent(
+        call_site,
+        role,
+        decoding,
+        usage_limits,
+        extra_body,
+        max_attempts,
+        model,
+        system,
+        deps_type=deps_type,
+        tools=tools,
+        toolsets=toolsets,
+    )
     earlier = to_message_history(history)
-    stream_cm = agent.run_stream(to_user_content(content), message_history=earlier or None)
+    run_kwargs: dict[str, Any] = {"message_history": earlier or None}
+    if deps is not None:
+        run_kwargs["deps"] = deps
+    stream_cm = agent.run_stream(to_user_content(content), **run_kwargs)
     try:
         stream = await stream_cm.__aenter__()
     except Exception as exc:
@@ -388,14 +435,33 @@ async def iterate_text(
     model: str | None = None,
     system: str | None = None,
     history: Sequence[Mapping[str, Any]] = (),
+    deps_type: Any = object,
+    deps: Any = None,
+    tools: Sequence[Any] = (),
+    toolsets: Sequence[Any] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Stream reply deltas across tasks via ``infra2_sdk.llm.stream_text`` with ``ModelCallFailed`` mapping."""
-    agent = _agent(call_site, role, decoding, usage_limits, extra_body, max_attempts, model, system)
+    agent = _agent(
+        call_site,
+        role,
+        decoding,
+        usage_limits,
+        extra_body,
+        max_attempts,
+        model,
+        system,
+        deps_type=deps_type,
+        tools=tools,
+        toolsets=toolsets,
+    )
     user_content = to_user_content(content)
     earlier = to_message_history(history)
     relay = _BaseExceptionRelayAgent(agent)
+    run_kwargs: dict[str, Any] = {"message_history": earlier or None}
+    if deps is not None:
+        run_kwargs["deps"] = deps
     try:
-        async with aclosing(_sdk_stream_text(relay, user_content, message_history=earlier or None)) as pieces:
+        async with aclosing(_sdk_stream_text(relay, user_content, **run_kwargs)) as pieces:
             async for piece in pieces:
                 yield piece
     except Exception as exc:
@@ -404,7 +470,13 @@ async def iterate_text(
         raise _wrap(call_site, exc) from exc
 
 
+AgentRunContext = RunContext
+AgentTool = Tool
+
+
 __all__ = [
+    "AgentRunContext",
+    "AgentTool",
     "CallSite",
     "Content",
     "Role",
