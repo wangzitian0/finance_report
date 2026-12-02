@@ -11,6 +11,7 @@ export interface ReconciliationAdjustmentPayload {
   bank_balance: string;
   book_balance: string;
   threshold: string;
+  fx_rate?: string | null;
   entry_date?: string | null;
 }
 
@@ -30,6 +31,7 @@ export function ReconciliationAdjustmentPanel({
   const [bankBalance, setBankBalance] = useState("");
   const [bookBalance, setBookBalance] = useState("");
   const [threshold, setThreshold] = useState("0.05");
+  const [fxRate, setFxRate] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,8 +43,8 @@ export function ReconciliationAdjustmentPanel({
         if (cancelled) return;
         const items = res.items ?? [];
         setAccounts(items);
-        if (items.length > 0 && !accountId) {
-          setAccountId(items[0].id);
+        if (items.length > 0) {
+          setAccountId((prev) => prev || items[0].id);
         }
       })
       .catch((err) => {
@@ -51,7 +53,7 @@ export function ReconciliationAdjustmentPanel({
     return () => {
       cancelled = true;
     };
-  }, [open, accountId]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -73,6 +75,7 @@ export function ReconciliationAdjustmentPanel({
         bank_balance: bankBalance.trim(),
         book_balance: bookBalance.trim(),
         threshold: threshold.trim() || "0.05",
+        ...(fxRate.trim() ? { fx_rate: fxRate.trim() } : {}),
       };
       if (onSubmitAdjustment) {
         await onSubmitAdjustment(payload);
@@ -81,6 +84,7 @@ export function ReconciliationAdjustmentPanel({
       }
       setBankBalance("");
       setBookBalance("");
+      setFxRate("");
       onSuccess?.();
       onClose();
     } catch (err) {
@@ -117,7 +121,7 @@ export function ReconciliationAdjustmentPanel({
           </select>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="grid gap-1">
             <label htmlFor="adjustment-bank-balance" className="text-xs font-medium text-muted">Bank balance</label>
             <input
@@ -151,6 +155,18 @@ export function ReconciliationAdjustmentPanel({
               inputMode="decimal"
               value={threshold}
               onChange={(e) => setThreshold(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-1">
+            <label htmlFor="adjustment-fx-rate" className="text-xs font-medium text-muted">FX rate (non-base)</label>
+            <input
+              id="adjustment-fx-rate"
+              data-testid="adjustment-fx-rate"
+              className="input"
+              inputMode="decimal"
+              value={fxRate}
+              onChange={(e) => setFxRate(e.target.value)}
+              placeholder="1.35 (optional)"
             />
           </div>
         </div>
