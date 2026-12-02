@@ -283,10 +283,10 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "staging_core_e2e",
         "core_journey",
         "market_data_e2e",
-        "financial_scenario_benchmark",
         "prod_readonly_smoke",
     ):
         assert "real_llm" not in by_id[non_llm].needs, non_llm
+    assert "real_llm" in by_id["financial_scenario_benchmark"].needs
     assert "real_provider" not in by_id["core_journey"].needs
 
     audit_checks = checks_for("scheduled_audit")

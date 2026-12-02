@@ -1146,6 +1146,8 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
     assert not (ROOT / "tests/e2e/pytest.ini").exists()
     root_ini = (ROOT / "pytest.ini").read_text(encoding="utf-8")
     assert "asyncio_mode = auto" in root_ini
+    assert "asyncio_default_fixture_loop_scope = session" in root_ini
+    assert "asyncio_default_test_loop_scope = session" in root_ini
 
     from common.testing import test_selection
 

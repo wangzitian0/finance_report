@@ -414,7 +414,7 @@ def gate_files() -> list[str]:
 
 
 def canary_files() -> list[str]:
-    """Return the minimal blocking-path AI/OCR canary corpus."""
+    """Return the scheduled audit AI/OCR canary corpus."""
     derived = set(gate_files())
     canary = sorted(CANARY_FILES)
     missing_from_corpus = [path for path in canary if path not in derived]

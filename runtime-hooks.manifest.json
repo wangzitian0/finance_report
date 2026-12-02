@@ -350,6 +350,7 @@
       "needs": [
         "code",
         "running_service",
+        "real_llm",
         "staging_data",
         "real_provider"
       ],
