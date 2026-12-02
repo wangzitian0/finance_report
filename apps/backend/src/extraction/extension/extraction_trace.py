@@ -162,7 +162,7 @@ def build_multi_caliber_extraction_traces(
     """Build TraceRecords for multi-caliber observations folded monotonically into one promotion decision."""
     scope = TraceScope.tenant(user_id)
     target = VersionedTraceRef("statement_extraction_result", str(result.result_id), result.content_digest)
-    validated = result.balance_validated is True and not result.missing_required_facts
+    validated = result.balance_validated is True and not result.missing_required_facts and not result.review_reasons
     obs_reason = "extraction_balance_validated" if validated else "extraction_review_required"
 
     result_obs = _observation_for_result(

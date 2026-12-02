@@ -16,6 +16,7 @@ from tests.benchmarks.statement_generators import (
     generate_household_wife_operations_csv,
     generate_standard_operations_csv,
 )
+from tests.fixtures.provider_review import wait_for_statement_runs_sync
 
 if TYPE_CHECKING:
     from tests.benchmarks.run_financial_scenario_benchmark import (
@@ -79,6 +80,7 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
             institution="Triage Bank",
         )
         runner.wait_for_statement_parsed(client, bad_id)
+        wait_for_statement_runs_sync(client, f"/api/statements/{bad_id}/runs")
         rejected = runner.reject_statement(
             client, bad_id, notes="Corrupted scan discarded during Stage-1 triage"
         )

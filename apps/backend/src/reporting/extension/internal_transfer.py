@@ -164,7 +164,11 @@ async def _internal_transfer_adjustment(
         if not classification.is_internal_transfer:
             continue
 
-        if conversion.from_journal_entry_id is None or conversion.to_journal_entry_id is None:
+        if (
+            conversion.from_journal_entry_id is None
+            or conversion.to_journal_entry_id is None
+            or conversion.from_journal_entry_id == conversion.to_journal_entry_id
+        ):
             continue
         excluded.add(conversion.from_journal_entry_id)
         excluded.add(conversion.to_journal_entry_id)

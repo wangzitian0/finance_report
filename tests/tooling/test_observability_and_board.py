@@ -1084,11 +1084,11 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
         "completed": len(expected_audit_checks),
         "expected": len(expected_audit_checks),
     }
-    # Current ratchet_policy.json floors override stale artifact floors (12 -> 16, 3 -> 5)
-    assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 16
+    # Current ratchet_policy.json floors override stale artifact floors (12 -> 17, 3 -> 6)
+    assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 17
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["artifact_floor_passed"] == 12
     assert (
-        data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 5
+        data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 6
     )
 
     ssot = json.loads(
@@ -1500,7 +1500,7 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
     assert ratchet["pdf_corpus_oracle"]["measurement_state"] == "measured_stale"
     assert ratchet["pdf_corpus_oracle"]["passed"] == 18
     assert ratchet["pdf_corpus_oracle"]["total"] == 20
-    assert ratchet["pdf_corpus_oracle"]["floor_passed"] == 16
+    assert ratchet["pdf_corpus_oracle"]["floor_passed"] == 17
     assert ratchet["pdf_corpus_oracle"]["hard_invariant_ok"] is True
     assert ratchet["pdf_corpus_oracle"]["last_completed_at_utc"] is not None
     assert (

@@ -57,6 +57,7 @@ from src.extraction import (
     get_active_statement_by_id,
     get_current_statement_extraction_result,
     has_duplicate_statement_hash,
+    is_source_result_promoted_authoritative,
     list_pending_classification_suggestions_page,
     list_runs,
     list_statements_page,
@@ -905,6 +906,11 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
             if code not in merged_issue_codes:
                 merged_issue_codes.append(code)
 
+    promoted_authoritative = (
+        await is_source_result_promoted_authoritative(db, user_id=user_id, source_result=source_result)
+        if source_result is not None
+        else None
+    )
     return StatementReviewResponse(
         **{**base_response.model_dump(), "issue_codes": merged_issue_codes},
         stage1_status=statement.stage1_status,
@@ -912,7 +918,9 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         manual_opening_balance=statement.manual_opening_balance,
         source_result_digest=source_result_digest,
         source_missing_facts=source_missing_facts,
-        source_envelope_reviewable=supports_reviewed_statement_envelope(source_result)
+        source_envelope_reviewable=supports_reviewed_statement_envelope(
+            source_result, promoted_authoritative=promoted_authoritative
+        )
         if source_result is not None
         else False,
         reviewed_envelope=_envelope_response(reviewed_envelope, source_result_digest or "")

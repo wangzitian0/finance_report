@@ -111,7 +111,8 @@ async def discover_fx_conversions(
         for ii, in_c in enumerate(in_legs):
             out_leg, in_leg = out_c.leg, in_c.leg
             if (
-                out_leg.account_id == in_leg.account_id
+                out_c.journal_entry_id == in_c.journal_entry_id
+                or out_leg.account_id == in_leg.account_id
                 or out_leg.currency == in_leg.currency
                 or abs(out_leg.occurred_at - in_leg.occurred_at) > time_window
             ):

@@ -235,3 +235,20 @@ def test_compose_statement_list_item_preserves_is_brokerage_metadata():
     summary.extraction_metadata = {"is_brokerage": False, "result_id": str(uuid4())}
     item_non_brokerage = compose_statement_list_item_response(summary, None)
     assert StatementIssueCode.MISSING_BALANCES in item_non_brokerage.issue_codes
+
+
+async def test_build_transaction_row_skips_zero_amount_informational_rows() -> None:
+    """Zero-amount ledger note rows are skipped instead of failing statement persistence."""
+    from src.extraction import ExtractionService, StatementEvidenceType
+
+    svc = ExtractionService()
+    row = svc._build_transaction_row(
+        txn={"date": "2024-03-01", "description": "Account Memo", "amount": "0.00", "direction": "IN"},
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        filename="bsb_002_liberty_national.pdf",
+        raw_statement_currency="USD",
+        user_id=uuid4(),
+        occurrence_counts={},
+        custody_scope="bank",
+    )
+    assert row is None

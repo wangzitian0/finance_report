@@ -13,11 +13,14 @@ from src.identity import set_base_currency
 from src.extraction import (
     BankStatementStatus,
     DocumentSource,
+    ExtractionCaliber,
     StatementBalanceFact,
     StatementSourceType,
+    persist_statement_extraction_result,
     resolve_statement_contribution,
     supports_reviewed_statement_envelope,
 )
+from src.extraction.extension.extraction_trace import build_multi_caliber_extraction_traces
 from src.extraction.extension.reviewed_statement_envelope import ReviewedEnvelopeDecisionTracePolicy
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import JournalEntry, list_opening_positions
@@ -261,3 +264,120 @@ def test_complete_cash_review_eligibility_keeps_healthy_sources_automatic():
             replace(result, balances=(*result.balances, StatementBalanceFact("USD", Decimal("1"), Decimal("1")))),
         )
     )
+
+
+async def test_multi_caliber_review_promotion_allows_envelope_despite_high_raw_confidence(client, db, test_user):
+    """Single-caliber 0.75 promotion trace in REVIEW must allow envelope confirmation even if confidence >= 0.85."""
+    await set_base_currency(db, "SGD", user_id=test_user.id)
+    account = await make_account(db, test_user.id, name="Liberty Bank")
+    document, statement = await _source(db, test_user.id, account=account)
+    pdf_bytes = _pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
+    source = DocumentSource.resolve(path=Path(document.file_path), content=pdf_bytes, content_hash=document.file_hash)
+    parsed = await _parse(
+        _payload(opening_balance="1000", closing_balance="1000", transactions=[]),
+        db=db,
+        user_id=test_user.id,
+        account_id=account.id,
+        source=source,
+    )
+    high_raw = replace(parsed, confidence=Decimal("0.90"))
+    caliber = replace(high_raw, caliber=ExtractionCaliber.LINE_ITEMS)
+    records, result_obs, _ = build_multi_caliber_extraction_traces(
+        high_raw,
+        user_id=test_user.id,
+        execution_id=f"test:{statement.id}:{high_raw.result_id}",
+        occurred_at=datetime.now(UTC),
+        caliber_results=(caliber,),
+    )
+    await posting_dependencies().trace_emitter_factory(db).emit_many(records)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=high_raw, source_trace_record_id=result_obs.record_id
+    )
+    await db.commit()
+
+    review = await client.get(f"/statements/{statement.id}/review")
+    before = await approve_reviewed(client, statement.id, {})
+    confirmation = await client.post(
+        f"/statements/{statement.id}/review-envelopes",
+        json={
+            "source_result_digest": high_raw.content_digest,
+            "account_id": str(account.id),
+            "currency": "SGD",
+            "period_start": "2025-01-01",
+            "period_end": "2025-01-31",
+            "opening_balance": "1000",
+            "closing_balance": "1000",
+            "rationale": "Confirm single-caliber statement promoted for review",
+        },
+    )
+    approved = await approve_reviewed(client, statement.id, {})
+    assert (
+        review.status_code,
+        review.json()["source_envelope_reviewable"],
+        before.status_code,
+        confirmation.status_code,
+        approved.status_code,
+    ) == (200, True, 400, 200, 200)
+
+
+async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_envelope(client, db, test_user):
+    """Balanced multi-caliber disagreement keeps balance_validated=True, holds REVIEW, and approves after envelope."""
+    await set_base_currency(db, "USD", user_id=test_user.id)
+    account = await make_account(db, test_user.id, name="Liberty National Checking", currency="USD")
+    document, statement = await _source(db, test_user.id, account=account, currency="USD")
+    pdf_bytes = _pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
+    source = DocumentSource.resolve(path=Path(document.file_path), content=pdf_bytes, content_hash=document.file_hash)
+    parsed = await _parse(
+        _payload(currency="USD", opening_balance="1000", closing_balance="1000", transactions=[]),
+        db=db,
+        user_id=test_user.id,
+        account_id=account.id,
+        source=source,
+    )
+    disagreed = replace(
+        parsed,
+        balance_validated=True,
+        confidence=Decimal("0.80"),
+        review_reasons=("Page 2 carry-forward mismatch",),
+    )
+    calibers = (
+        replace(disagreed, caliber=ExtractionCaliber.HEADER_SUMMARY, review_reasons=()),
+        replace(disagreed, caliber=ExtractionCaliber.LINE_ITEMS, review_reasons=()),
+    )
+    records, result_obs, _ = build_multi_caliber_extraction_traces(
+        disagreed,
+        user_id=test_user.id,
+        execution_id=f"test:{statement.id}:{disagreed.result_id}",
+        occurred_at=datetime.now(UTC),
+        caliber_results=calibers,
+    )
+    await posting_dependencies().trace_emitter_factory(db).emit_many(records)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=disagreed, source_trace_record_id=result_obs.record_id
+    )
+    await db.commit()
+
+    review = await client.get(f"/statements/{statement.id}/review")
+    before = await approve_reviewed(client, statement.id, {})
+    confirmation = await client.post(
+        f"/statements/{statement.id}/review-envelopes",
+        json={
+            "source_result_digest": disagreed.content_digest,
+            "account_id": str(account.id),
+            "currency": "USD",
+            "period_start": "2025-01-01",
+            "period_end": "2025-01-31",
+            "opening_balance": "1000",
+            "closing_balance": "1000",
+            "rationale": "Confirm balanced statement after reviewing caliber disagreement",
+        },
+    )
+    approved = await approve_reviewed(client, statement.id, {})
+    assert (
+        review.status_code,
+        review.json()["source_envelope_reviewable"],
+        before.status_code,
+        before.json()["error_id"],
+        confirmation.status_code,
+        approved.status_code,
+    ) == (200, True, 400, "envelope_confirmation_required", 200, 200)
