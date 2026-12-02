@@ -1,4 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DELETE, GET, PATCH, POST, PUT } from "@/app/api/[...path]/route";
+import { GET as versionGET } from "@/app/frontend-version.json/route";
+
+describe("API catch-all route", () => {
+  it("AC16.17.7 returns 503 JSON for all supported methods", async () => {
+    const responses = await Promise.all([
+      GET(),
+      POST(),
+      PUT(),
+      PATCH(),
+      DELETE(),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        detail:
+          "API service temporarily unavailable. Please try again in a moment.",
+        code: "SERVICE_UNAVAILABLE",
+      });
+    }
+  });
+});
+
+describe("frontend version route", () => {
+  it("AC8.13.90 returns deployed frontend version metadata for deploy readiness", async () => {
+    const previousSha = process.env.GIT_COMMIT_SHA;
+    process.env.GIT_COMMIT_SHA = "test-sha-123";
+    try {
+      const response = versionGET();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      await expect(response.json()).resolves.toEqual({
+        git_sha: "test-sha-123",
+        version: "test-sha-123",
+      });
+    } finally {
+      if (previousSha === undefined) {
+        delete process.env.GIT_COMMIT_SHA;
+      } else {
+        process.env.GIT_COMMIT_SHA = previousSha;
+      }
+    }
+  });
+});
 
 describe("API URL and CSP configuration", () => {
   const original = process.env.NEXT_PUBLIC_API_URL;
@@ -94,4 +138,4 @@ describe("API URL and CSP configuration", () => {
     for (const re of matches) expect(csp).toMatch(re);
     for (const re of excludes) expect(csp).not.toMatch(re);
   });
-});
+}); // AC-meta.fe-http-client.20 AC-runtime.fe-deploy.1

@@ -1,6 +1,14 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StatementDetailPage from "@/app/(main)/statements/[id]/page";
+import {
+  HINT_KEYWORD_MAX_LENGTH,
+  HINT_MAX_KEYWORDS,
+  HINT_NOTE_MAX_LENGTH,
+} from "@/components/statements/StatementRuns";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { ApiError, apiOperation } from "@/lib/api";
 import * as F from "./helpers/statementTestFixtures";
@@ -90,5 +98,37 @@ describe("Classify again on statement page", () => {
     await see(/pdf_text/i);
     await see(/271\.23/);
     await see(/3, 8/);
+  });
+});
+
+type RunHintsSchemaNode = {
+  maxItems?: number;
+  maxLength?: number;
+  minLength?: number;
+  items?: RunHintsSchemaNode;
+  anyOf?: RunHintsSchemaNode[];
+  type?: string;
+};
+
+describe("the Run again limits follow the OpenAPI spec", () => {
+  const openapi = JSON.parse(
+    readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../openapi.json"),
+      "utf-8",
+    ),
+  ) as {
+    components: {
+      schemas: Record<string, { properties: Record<string, RunHintsSchemaNode> }>;
+    };
+  };
+  const hints = openapi.components.schemas.RunHints.properties;
+
+  it("AC-extraction.2994.75 the keyword count, keyword length and note length match openapi.json", () => {
+    expect(hints.keywords.maxItems).toBe(HINT_MAX_KEYWORDS);
+    expect(hints.keywords.items?.maxLength).toBe(HINT_KEYWORD_MAX_LENGTH);
+    const noteSchema = (hints.note.anyOf ?? []).find(
+      (branch) => branch.type === "string",
+    );
+    expect(noteSchema?.maxLength).toBe(HINT_NOTE_MAX_LENGTH);
   });
 });

@@ -1,13 +1,27 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import React from "react";
+import React, { type ReactNode } from "react";
 import { expect, vi } from "vitest";
+import { ToastProvider } from "@/components/ui/Toast";
 import type { apiOperation } from "@/lib/api";
 import type { Schemas } from "@/lib/api-schema";
 import { LEDGER_DERIVED_QUERY_KEYS } from "@/lib/queryClient";
 import { createInvalidationProbe } from "../fixtures/invalidationProbe";
-export { renderReviewComponent as rRev } from "./renderReviewComponent";
+export function rRev(
+  ui: ReactNode,
+  queryClient: QueryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  }),
+) {
+  return render(
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(ToastProvider, null, ui),
+    ),
+  );
+}
 import type { BankStatement, BankStatementTransaction, ConsistencyCheck, ListResponse, ManualValuationSnapshot, PendingMatch, StatementRun } from "@/lib/types";
 
 type ApiMock = ReturnType<typeof vi.mocked<typeof apiOperation>>;
