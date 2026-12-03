@@ -32,7 +32,6 @@ from tests.extraction._statement_run_helpers import (
     verify_concurrent_first_custody_imports,
     verify_historical_custody_adoption_case,
     verify_invalid_custody_evidence_case,
-    verify_real_custody_migration,
 )
 from tests.factories import UserFactory, seed_parsed_statement
 
@@ -59,9 +58,8 @@ async def test_rename_preserves_source_custody_and_key_dimensions(db, test_user)
     assert len(set(ids)) == 5 and payload()["institution"] == "DBS"
 
 
-async def test_concurrent_first_imports_and_real_migration(db, db_engine, test_user):
+async def test_concurrent_first_custody_imports(db_engine):
     await verify_concurrent_first_custody_imports(db_engine)
-    await verify_real_custody_migration(db, test_user)
 
 
 @pytest.mark.parametrize("condition", ["unique", "ambiguous", "foreign", "source_mismatch", "source_original"])

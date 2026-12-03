@@ -107,21 +107,6 @@ class JournalEntryFactory(factory.Factory, AsyncFactoryMixin):
         return (entry, debit_account, credit_account)
 
 
-class JournalLineFactory(factory.Factory, AsyncFactoryMixin):
-    class Meta:
-        model = JournalLine
-
-    id = factory.LazyFunction(uuid4)
-    direction = Direction.DEBIT
-    amount = Decimal("100.00")
-    created_at = factory.LazyFunction(lambda: datetime.now(UTC))
-    updated_at = factory.LazyFunction(lambda: datetime.now(UTC))
-
-    @classmethod
-    def _build_kwargs(cls, entry_id: UUID, account_id: UUID, **kwargs) -> dict:
-        return {"entry_id": entry_id, "account_id": account_id, **kwargs}
-
-
 class UploadedDocumentFactory(factory.Factory, AsyncFactoryMixin):
     class Meta:
         model = UploadedDocument

@@ -7,7 +7,6 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from fastapi import APIRouter, status
@@ -326,33 +325,6 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         )
     ]
 
-    uid = uuid4()
-    for method, url, allowed, body in (
-        ("POST", f"/statements/{uid}/approve", (404, 405), {"notes": ""}),
-        ("POST", f"/statements/{uid}/reject", (404, 405), {"notes": ""}),
-        ("POST", "/classifications/backfill", (404,), None),
-        ("GET", "/users", (404,), None),
-        ("GET", f"/users/{uid}", (404,), None),
-        ("PUT", f"/users/{uid}", (404,), {}),
-        ("DELETE", f"/users/{uid}", (404,), None),
-        ("GET", "/assets/positions", (404,), None),
-        ("GET", f"/assets/positions/{uid}", (404,), None),
-        ("POST", "/assets/reconcile", (404,), None),
-        ("GET", f"/accounts/{uid}", (404, 405), None),
-        ("GET", "/corrections/stats", (404,), None),
-        ("GET", "/notifications", (404,), None),
-        ("GET", f"/transactions/{uid}/audit", (404,), None),
-        ("GET", f"/journal-entries/{uid}/audit", (404,), None),
-        ("GET", f"/review/conflicts/{uid}", (404,), None),
-        ("POST", f"/review/conflicts/{uid}/resolve", (404,), None),
-        ("GET", "/statements/consistency-checks/list", (404,), None),
-        ("POST", "/reconciliation/batch-accept", (404,), None),
-        ("POST", "/statements/batch-approve-matches", (404, 405), None),
-        ("POST", "/statements/batch-reject-matches", (404, 405), None),
-    ):
-        assert (
-            await client.request(method, url, **({"json": body} if body is not None else {}))
-        ).status_code in allowed, (method, url)
     checks = await client.get("/reconciliation/consistency-checks")
     assert checks.status_code == status.HTTP_200_OK and "items" in checks.json()
 

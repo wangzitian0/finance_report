@@ -54,13 +54,18 @@ async def test_AC8_13_9_production_public_runtime_contract() -> None:
 @pytest.mark.prod_safe
 async def test_AC8_13_9_production_browser_readonly_shell(page: Page) -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
-    await page.goto(app_url, wait_until="domcontentloaded")
+    page_errors: list[str] = []
+    page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+    response = await page.goto(app_url, wait_until="domcontentloaded")
+    assert response is not None, "navigation to / returned no response"
+    assert response.status < 500, f"app root returned a server error: {response.status}"
     await expect(page).to_have_url(re.compile(r"/(login)?$"), timeout=15000)
     await page.goto(f"{app_url}/login", wait_until="domcontentloaded")
     await expect(page.locator("input[type='email']")).to_be_visible(timeout=10000)
     await expect(page.locator("input[type='password']")).to_be_visible(timeout=10000)
     await page.goto(f"{app_url}/reports", wait_until="domcontentloaded")
     await expect(page).to_have_url(re.compile(r"/login"), timeout=15000)
+    assert not page_errors, f"uncaught page error(s) during load: {page_errors}"
 
 
 @pytest.mark.e2e

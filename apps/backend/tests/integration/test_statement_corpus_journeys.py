@@ -130,7 +130,6 @@ async def _seed_and_accept_case(client, db, user_id, case: CorpusCase, prefix: s
     return approve_resp.json()["account_id"]
 
 
-@pytest.mark.e2e
 def test_corpus_manifest_is_diverse():
     assert len(CORPUS_FINGERPRINTS) == len(set(CORPUS_FINGERPRINTS)) == 10
     cases = [load_corpus_case(fp) for fp in CORPUS_FINGERPRINTS]
@@ -151,7 +150,6 @@ def test_corpus_manifest_is_diverse():
     )
 
 
-@pytest.mark.e2e
 @pytest.mark.parametrize("fingerprint", CORPUS_FINGERPRINTS, ids=lambda fp: fp[:8])
 async def test_corpus_statement_full_journey(client, db, test_user, fingerprint):
     case = load_corpus_case(fingerprint)
@@ -182,7 +180,6 @@ async def test_corpus_statement_full_journey(client, db, test_user, fingerprint)
     )
 
 
-@pytest.mark.e2e
 async def test_corpus_multi_statement_acceptance_same_user(client, db, test_user):
     cases = [load_corpus_case(fp) for fp in MULTI_STATEMENT_FINGERPRINTS]
     account_ids = [await _seed_and_accept_case(client, db, test_user.id, case, "corpus_multi") for case in cases]

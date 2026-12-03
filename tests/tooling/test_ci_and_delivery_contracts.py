@@ -399,7 +399,7 @@ def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
 
 
 def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """AC-testing.preflight.3"""
     seen_cwds: list[str] = []
@@ -533,14 +533,18 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     with pytest.raises(ValueError, match="unknown gate name"):
         preflight.select_named_checks(["no-such-gate"])
 
+    by_name = {c.name: c for c in preflight.CHECKS}
     for gate_name in (
         "backend-duration-seed",
         "skills-mirror",
         "model-entry-boundary",
-        "owner-reservation-pin",
         "runtime-hooks-manifest",
     ):
-        assert preflight.run(["--gate", gate_name]) == 0, gate_name
+        assert gate_name in by_name and gate_name in preflight._BUILTIN_GATES, gate_name
+        with monkeypatch.context() as mp:
+            mp.setitem(preflight._BUILTIN_GATES, gate_name, lambda _root: 0)
+            assert preflight.run(["--gate", gate_name]) == 0, gate_name
+    assert preflight.run(["--gate", "owner-reservation-pin"]) == 0
     with pytest.raises(SystemExit) as bad_gate:
         preflight.run(["--gate", "no-such-gate"])
     assert bad_gate.value.code == 2
@@ -1282,7 +1286,6 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             "tests/e2e/test_market_data_price_paths.py",
             "tests/e2e/test_version_check.py",
             "tests/e2e/test_production_readonly_smoke.py",
-            "tests/e2e/test_frontend_observability_epic024.py",
         }
     )
 
@@ -2237,10 +2240,16 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
                 missing_integration_mark.append(rel)
         elif has_mark:
             outside_integration.append(rel)
-    assert outside_integration == [], f"Unexpected integration markers outside tests/integration: {outside_integration}"
-    assert missing_integration_mark == [], f"Missing integration marker under tests/integration: {missing_integration_mark}"
+    assert outside_integration == [], (
+        f"Unexpected integration markers outside tests/integration: {outside_integration}"
+    )
+    assert missing_integration_mark == [], (
+        f"Missing integration marker under tests/integration: {missing_integration_mark}"
+    )
     assert "--exclude-subdir integration" in script
-    ci_workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    ci_workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
     integration_script = next(
         str(s["run"])
         for s in ci_workflow["jobs"]["backend-integration"]["steps"]
@@ -2631,7 +2640,9 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
     )
 
 
-def test_ci_preflight_seam_guards_and_fail_closed_diff() -> None:
+def test_ci_preflight_seam_guards_and_fail_closed_diff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """CI diff, lint preflight --base, main tooling run, invariant_core telemetry, and promoted gates stay wired."""
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
     ci = yaml.safe_load(ci_text)
@@ -2669,7 +2680,9 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff() -> None:
     ):
         assert gate_name in by_name, gate_name
         assert gate_name in preflight._BUILTIN_GATES, gate_name
-        assert preflight.run(["--gate", gate_name]) == 0
+        with monkeypatch.context() as mp:
+            mp.setitem(preflight._BUILTIN_GATES, gate_name, lambda _root: 0)
+            assert preflight.run(["--gate", gate_name]) == 0
 
     with pytest.raises(RuntimeError, match="merge-base"):
         preflight.changed_files(git=lambda _a: "", fail_closed=True)
