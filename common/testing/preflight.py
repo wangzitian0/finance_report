@@ -301,6 +301,7 @@ CHECKS: tuple[Check, ...] = (
             "apps/frontend/src/*",
             "apps/frontend/playwright/*",
             "apps/frontend/package.json",
+            "apps/frontend/package-lock.json",
             "apps/frontend/tsconfig.json",
             "apps/frontend/*.js",
             "apps/frontend/*.mjs",

@@ -2222,6 +2222,7 @@ def test_backend_duration_seed_refresh_and_placeholder_ratchet(
     }
     seed_path.write_text(json.dumps(good_seed), encoding="utf-8")
     assert preflight._gate_backend_duration_seed(tmp_path) == 0
+    assert any(c.name == "frontend-static" for c in preflight.select_checks(["apps/frontend/package-lock.json"]))
 
 
 def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:

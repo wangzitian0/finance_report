@@ -496,7 +496,7 @@ jobs:
     # frontend_changed gate (#1689) -- this job's proof (typecheck + prod
     # build) is not coverage-scoped, so narrowing it costs nothing unified-
     # coverage depends on.
-    if: needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true'
+    if: github.event_name == 'workflow_dispatch' || (needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true')
 
     steps:
       - uses: actions/checkout@v7
@@ -872,8 +872,8 @@ jobs:
           | schema-migrations | not included in backend coverage summary | yes (Alembic DDL/schema drift) |
           | backend (sharded) | contributes on non-PR runs (`--no-cov` on PR) | yes |
           | backend-integration | contributes on non-PR runs (`--no-cov` on PR) | yes (marker 'integration') |
-          | tooling | contributes on non-PR runs (`--no-cov` on PR) | yes (contracts & tools) |
-          | frontend-build | not included in coverage | yes (typecheck + production build) |
+          | tooling | not included in backend coverage summary (`--no-cov`) | yes (contracts & tools) |
+          | frontend-build | not included in coverage | yes (production build; typecheck runs in lint via `next typegen && tsc`) |
           | frontend-vitest | reports frontend Vitest coverage metrics | yes |
           | frontend-playwright | not included in coverage | yes (browser UI + telemetry emission) |
           EOF
@@ -1003,9 +1003,9 @@ jobs:
             echo "::error::Tooling tests failed"
             exit 1
           fi
-          # AC-testing.ci-structure.11 / #1689: frontend-playwright (including
-          # telemetry emission) runs on main pushes and workflow_dispatch even
-          # when pr_required=false, and is skipped on PRs with frontend_changed=false.
+          # AC-testing.ci-structure.11 / #1689: frontend-playwright (UI + telemetry
+          # emission on a single next start server) runs when frontend-build succeeds on
+          # frontend changes and workflow_dispatch, skipping redundant builds on backend-only commits.
           if [[ "${{ needs.frontend-playwright.result }}" != "success" && "${{ needs.frontend-playwright.result }}" != "skipped" ]]; then
             echo "::error::Frontend Playwright failed"
             exit 1
