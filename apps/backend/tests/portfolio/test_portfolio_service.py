@@ -5,8 +5,9 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.query_budget import capture_sql
 
 from src.extraction.orm.layer2 import AtomicPosition
 from src.ledger import Account, AccountType
@@ -590,16 +591,8 @@ async def test_get_holdings_sql_count_is_constant_across_portfolio_size(db, db_e
     await _flush(db, *objs)
 
     async def _count_queries(coro):
-        stmts: list[str] = []
-
-        def _capture(_conn, _cursor, statement, _params, _ctx, _many):
-            stmts.append(statement)
-
-        event.listen(db_engine.sync_engine, "before_cursor_execute", _capture)
-        try:
+        with capture_sql(db_engine) as stmts:
             result = await coro
-        finally:
-            event.remove(db_engine.sync_engine, "before_cursor_execute", _capture)
         return result, stmts
 
     current_holdings, current_stmts = await _count_queries(svc.get_holdings(db, test_user.id, base_currency="SGD"))

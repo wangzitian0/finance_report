@@ -4,8 +4,9 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.query_budget import capture_sql
 
 from src.audit import ExchangeRate, Money
 from src.pricing import FxWarning, PrefetchedFxRates, PricingError
@@ -251,17 +252,9 @@ async def test_prefetch_batches_spot_series_with_bounded_sql_and_error_semantics
     dates = [date(2026, 6, day) for day in range(1, 21)]
     pairs = [("USD", "SGD", d, None, None) for d in dates]
 
-    stmts: list[str] = []
-
-    def _capture(_conn, _cursor, statement, _params, _ctx, _many):
-        stmts.append(statement)
-
     prefetched = PrefetchedFxRates(lazy_load=True)
-    event.listen(db_engine.sync_engine, "before_cursor_execute", _capture)
-    try:
+    with capture_sql(db_engine) as stmts:
         await prefetched.prefetch(db, pairs)
-    finally:
-        event.remove(db_engine.sync_engine, "before_cursor_execute", _capture)
 
     assert len(stmts) <= 2
     for d in dates:

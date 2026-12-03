@@ -1108,7 +1108,6 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert core_selection.isdisjoint(
         {
             "tests/e2e/test_market_data_price_paths.py",
-            "tests/e2e/test_version_check.py",
             "tests/e2e/test_production_readonly_smoke.py",
         }
     )

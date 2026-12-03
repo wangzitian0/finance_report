@@ -42,9 +42,3 @@ export function statementUploadAcceptedVector(): BankStatement {
     "statement_upload_accepted",
   ) as BankStatement;
 }
-export function statementParsedVector(): BankStatement {
-  return loadEndpointResponse(
-    "extraction",
-    "statement_parsed",
-  ) as BankStatement;
-}

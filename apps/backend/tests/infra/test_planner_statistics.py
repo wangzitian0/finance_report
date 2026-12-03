@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.engine.url import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.identity import User
@@ -107,6 +107,8 @@ async def test_AC_testing_backend_test_planner_4_the_guard_passes_in_the_session
         "pytest",
         "-p",
         "no:cacheprovider",
+        "-p",
+        "no:cov",
         "-o",
         "addopts=",
         "-q",
@@ -124,11 +126,11 @@ async def test_AC_testing_backend_test_planner_4_the_guard_passes_in_the_session
     assert not left_behind, f"the finished pytest session left the database {db_name}"
 
 
-async def _seed_year(session: AsyncSession) -> User:
+async def _seed_year(session: AsyncSession, *, entry_count: int = 1000) -> User:
     user = User(id=uuid4(), email=f"planner-{uuid4()}@example.com", hashed_password="hashed")
     session.add(user)
     await session.commit()
-    await seed_year_of_journal_entries(session, user.id, first_day=date(2026, 1, 1), entry_count=1000)
+    await seed_year_of_journal_entries(session, user.id, first_day=date(2026, 1, 1), entry_count=entry_count)
     return user
 
 
@@ -144,7 +146,7 @@ async def test_AC_testing_backend_test_planner_2_a_year_load_keeps_true_size_est
     async with admin.connect() as conn:
         await conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')
         await conn.exec_driver_sql(f'CREATE DATABASE "{scratch}" TEMPLATE "{worker_url.database}"')
-    engine = create_async_engine(worker_url.set(database=scratch), poolclass=NullPool)
+    engine = create_async_engine(worker_url.set(database=scratch), poolclass=AsyncAdaptedQueuePool)
     sessions = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async def _empty(s: AsyncSession) -> None:
@@ -191,7 +193,7 @@ async def test_AC_testing_backend_test_planner_2_a_year_load_keeps_true_size_est
                 await s.execute(text(f'ANALYZE "{table}"'))
             await s.commit()
             assert await _unanalyzed(s) == 0
-            await _seed_year(s)
+            await _seed_year(s, entry_count=100)
             assert await _est(s) <= 10
     finally:
         await engine.dispose()

@@ -138,7 +138,6 @@ CORE_JOURNEY_ONLY_FILES: frozenset[str] = frozenset(
 )
 SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
     {
-        "tests/e2e/test_version_check.py",
         "tests/e2e/test_production_readonly_smoke.py",
     }
 )
@@ -298,11 +297,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/app/login/",
             "apps/frontend/src/app/frontend-version.json/",
         ),
-    ),
-    _e2e(
-        "test_version_check.py",
-        reason="API-only GET /api/health comparing git_sha with APP_VERSION_REF (#1547).",
-        frontend_paths=("apps/frontend/src/app/frontend-version.json/",),
     ),
     _e2e(
         "test_journal_ui_journey.py",

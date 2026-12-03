@@ -27,63 +27,9 @@ from src.ledger import (
 )
 from src.reconciliation import ReconciliationMatch, ReconciliationStatus, execute_matching
 from src.reconciliation.extension.repository import SqlReconciliationRepository
+from tests._support.reconciliation_fixtures import _seed_statement, _seed_txn
 from tests.factories import AccountFactory
 from tests.statement_ingestion import parse_and_load_statement_projection
-
-
-async def _seed_statement(db: AsyncSession, user_id, *, account_id, file_hash: str) -> UploadedDocument:
-    doc = UploadedDocument(
-        user_id=user_id,
-        file_path=f"/tmp/{file_hash}.pdf",
-        file_hash=file_hash,
-        original_filename="test.pdf",
-        document_type=DocumentType.BANK_STATEMENT,
-    )
-    db.add(doc)
-    await db.flush()
-    db.add(
-        StatementSummary(
-            user_id=user_id,
-            account_id=account_id,
-            uploaded_document_id=doc.id,
-            file_hash=file_hash,
-            institution="TestBank",
-            account_last4="1234",
-            currency="SGD",
-            period_start=date(2025, 1, 1),
-            period_end=date(2025, 1, 31),
-            opening_balance=Decimal("0.00"),
-            closing_balance=Decimal("0.00"),
-            status=BankStatementStatus.PARSED,
-        )
-    )
-    await db.flush()
-    return doc
-
-
-async def _seed_txn(
-    db: AsyncSession,
-    user_id,
-    doc: UploadedDocument,
-    *,
-    description: str,
-    amount: Decimal,
-    direction: str,
-    txn_date: date | None = None,
-) -> AtomicTransaction:
-    txn = AtomicTransaction(
-        user_id=user_id,
-        txn_date=txn_date or date.today(),
-        description=description,
-        amount=amount,
-        direction=TransactionDirection(direction),
-        currency="SGD",
-        dedup_hash=uuid4().hex + uuid4().hex,
-        source_documents=[{"doc_id": str(doc.id), "doc_type": DocumentType.BANK_STATEMENT.value}],
-    )
-    db.add(txn)
-    await db.flush()
-    return txn
 
 
 async def _lines_for(db: AsyncSession, account_id, entry_id=None) -> list[JournalLine]:

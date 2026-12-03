@@ -60,17 +60,12 @@ dev = [
     "pytest-recording>=0.15,<1",
     "httpx>=0.27.0",
     "ruff>=0.4.0",
-    "pdfplumber>=0.11.0",
     "reportlab>=4.0.0",
     "factory-boy>=3.3.0",
-    "faker>=33.0.0",
 ]
 e2e = [
     "playwright>=1.40.0",
     "pytest-playwright>=0.4.0",
-]
-perf = [
-    "locust>=2.20.0",
 ]
 
 [build-system]
@@ -117,8 +112,6 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 markers = [
-    "slow: Long-running tests (>1s)",
-    "perf: Performance tests",
     "integration: Backend cross-module integration tests with infrastructure and service boundaries",
     "e2e: End-to-end tests, including backend API scenarios and browser UI flows",
     "no_db: Pure tests that must not initialize the autouse database fixture",
@@ -137,12 +130,12 @@ timeout_method = "thread"
 # stderr of the worker 15 s before the timeout ends it (#2398).
 faulthandler_timeout = 45
 
-# Default: run non-slow, non-perf, non-e2e, non-integration tests in a single process without coverage.
+# Default: run non-e2e, non-integration tests in a single process without coverage.
 # Pass explicit -n auto/4 and --cov flags for CI shards and full coverage verification.
 addopts = [
     "-v",
     "-ra",
-    "-m", "not e2e and not slow and not perf and not integration",
+    "-m", "not e2e and not integration",
 ]
 
 [tool.coverage.run]

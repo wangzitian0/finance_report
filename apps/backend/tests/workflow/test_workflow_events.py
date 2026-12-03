@@ -9,8 +9,9 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import event as sqlalchemy_event, func, inspect, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests.query_budget import capture_sql
 
 import src.workflow.extension.events as workflow_events
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource, UploadedDocument
@@ -143,17 +144,8 @@ async def _make_statement(
 
 @contextmanager
 def _capture_sql(db_engine, pred) -> Iterator[list[str]]:
-    stmts: list[str] = []
-    cb = (
-        lambda _c, _cur, stmt, *_a: stmts.append(" ".join(stmt.lower().split()))
-        if pred(" ".join(stmt.lower().split()))
-        else None
-    )
-    sqlalchemy_event.listen(db_engine.sync_engine, "before_cursor_execute", cb)
-    try:
+    with capture_sql(db_engine, normalize=True, transform=str.lower, predicate=pred) as stmts:
         yield stmts
-    finally:
-        sqlalchemy_event.remove(db_engine.sync_engine, "before_cursor_execute", cb)
 
 
 async def _run_concurrent(db_engine, step1, step2):

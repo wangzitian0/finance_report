@@ -16,7 +16,7 @@ from src.routers.reports import (
     generate_personal_report_package_snapshot,
 )
 from src.schemas import PersonalReportingFrameworkId, PersonalReportPackageGenerateRequest
-from tests.reporting.test_personal_report_package_contract import _patch_package_snapshot_inputs
+from tests.reporting._report_fixtures import _patch_package_snapshot_inputs
 
 
 def _assert_zip_manifest(body: bytes, *, snapshot_id: str, label: str) -> None:

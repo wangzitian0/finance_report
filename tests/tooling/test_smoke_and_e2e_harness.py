@@ -33,9 +33,8 @@ from common.testing import db_isolation as rtd  # noqa: E402
 from src.identity.base.types.auth import LoginRequest  # noqa: E402
 from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
 from tests.e2e import pdf_fixture_paths  # noqa: E402
-from tests.e2e import test_version_check as version_check_mod  # noqa: E402
 from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
-from tests.e2e.deployment_pin import expected_version_from_env  # noqa: E402
+from tests.e2e.deployment_pin import assert_pinned_deployment, expected_version_from_env  # noqa: E402
 
 SMOKE_SCRIPT = ROOT / "common/runtime/shell/smoke_test.sh"
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
@@ -626,38 +625,23 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
 def test_version_check_pin_matches_tag_or_short_sha(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def _run_vc(payload: dict, expected: str) -> None:
-        class _Client:
-            async def __aenter__(self) -> _Client:
-                return self
-
-            async def __aexit__(self, *_exc: object) -> None:
-                return None
-
-            async def get(self, _url: str) -> SimpleNamespace:
-                return SimpleNamespace(status_code=200, json=lambda: payload)
-
-        monkeypatch.setattr(version_check_mod.httpx, "AsyncClient", lambda **_kw: _Client())
-        monkeypatch.setattr(
-            version_check_mod,
-            "resolve_expected_commit",
-            lambda _ref: VERSION_CHECK_COMMIT,
-        )
-        cfg = SimpleNamespace(
-            APP_URL="https://report-staging.example",
-            EXPECTED_VERSION=expected,
-            TEST_ENV="staging",
-        )
-        asyncio.run(version_check_mod.test_deployed_version_matches_source(cfg))
-
-    _run_vc({"git_sha": "v0.2.92", "version": "v0.2.92"}, "v0.2.92")
-    _run_vc(
+    assert_pinned_deployment(
+        {"git_sha": "v0.2.92", "version": "v0.2.92"},
+        "v0.2.92",
+        VERSION_CHECK_COMMIT,
+    )
+    assert_pinned_deployment(
         {"git_sha": VERSION_CHECK_COMMIT[:7], "version": VERSION_CHECK_COMMIT[:7]},
         "v0.2.92",
+        VERSION_CHECK_COMMIT,
     )
     for served in ("v0.2.91", "0000000"):
         with pytest.raises(AssertionError, match="does not match pinned target v0.2.92"):
-            _run_vc({"git_sha": served, "version": served}, "v0.2.92")
+            assert_pinned_deployment(
+                {"git_sha": served, "version": served},
+                "v0.2.92",
+                VERSION_CHECK_COMMIT,
+            )
 
     monkeypatch.delenv("APP_VERSION_REF", raising=False)
     monkeypatch.setenv("EXPECTED_SHA", "abc1234")

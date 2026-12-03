@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.audit import (
@@ -18,6 +18,7 @@ from src.audit import (
 )
 from src.audit.orm import TraceRecordParentRow, TraceRecordRow
 from tests.audit.trace.conftest import SqlStatements, decision as _dec, decision_policy, observation
+from tests.query_budget import capture_sql_with_params
 
 pytestmark = pytest.mark.asyncio
 
@@ -86,14 +87,8 @@ async def test_AC_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> Non
     registry = TraceDecisionPolicyRegistry((policy,))
     repository = SqlTraceRecordRepository(db, registry)
     records = _causal_set(TraceScope.tenant(uuid4()), 6, policy=policy)
-    captured: list[tuple[str, tuple]] = []
-    engine = db.bind.sync_engine
-    capture = lambda _c, _cur, stmt, params, *_a: captured.append((stmt, params))
-    event.listen(engine, "before_cursor_execute", capture)
-    try:
+    with capture_sql_with_params(db) as captured:
         await repository.append_many(records)
-    finally:
-        event.remove(engine, "before_cursor_execute", capture)
     locks = [i for i, (t, _) in enumerate(captured) if "pg_advisory_xact_lock" in t]
     reads = [i for i, (t, _) in enumerate(captured) if t.startswith("SELECT trace_records")]
     keys = captured[locks[0]][1][0]

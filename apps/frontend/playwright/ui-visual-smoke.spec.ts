@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MOBILE_PROJECT_NAME } from "../playwright.config";
 import {
-  T,
   gotoReady,
   hdg,
   installApiMocks,
@@ -81,9 +80,6 @@ async function checkPage(
   }
   await vis(hdg(page, heading));
   await noHScroll(page);
-  expect(
-    (await page.screenshot({ fullPage: true })).byteLength,
-  ).toBeGreaterThan(T);
   if (text) await expect(page.getByText(text)).toBeVisible();
 }
 

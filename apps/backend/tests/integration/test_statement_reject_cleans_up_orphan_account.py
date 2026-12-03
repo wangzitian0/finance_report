@@ -11,6 +11,7 @@ pytestmark = pytest.mark.integration
 from src.extraction import BankStatementStatus, DocumentSource
 from src.extraction.extension.service import ExtractionService
 from src.ledger import Account, AccountType
+from tests._support.statement_fixtures import pdf_with_text
 from tests.statement_ingestion import parse_and_load_statement_projection
 
 
@@ -70,18 +71,6 @@ async def _find_account(db, user_id, institution: str, last4: str) -> Account | 
     ).scalar_one_or_none()
 
 
-def _pdf_with_text(text: str) -> bytes:
-    from io import BytesIO
-    from reportlab.pdfgen import canvas
-
-    buf = BytesIO()
-    pdf = canvas.Canvas(buf)
-    pdf.drawString(72, 720, text)
-    pdf.showPage()
-    pdf.save()
-    return buf.getvalue()
-
-
 async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(db, test_user):
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(return_value=_unreconciled_payload("DBS", "9911"))
@@ -113,7 +102,7 @@ async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(d
         db=db,
         source=DocumentSource.resolve(
             path=Path("rej-b1.pdf"),
-            content=_pdf_with_text("Opening 500.00 Closing 600.00 Interest 100.00"),
+            content=pdf_with_text("Opening 500.00 Closing 600.00 Interest 100.00"),
             content_hash="rej-b1",
         ),
         institution="GXS",

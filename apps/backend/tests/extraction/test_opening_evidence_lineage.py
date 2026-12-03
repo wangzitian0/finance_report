@@ -37,22 +37,16 @@ from src.ledger import (
 from src.platform import DomainError
 from src.request_context import RequestContext
 from src.routers.statements import get_evidence_lineage
-from tests.extraction._statement_run_helpers import make_account
-from tests.extraction.test_source_ingestion_integrity import _parse, _payload, _source, _store_result
+from tests._support.statement_fixtures import pdf_with_text
+from tests.extraction._statement_run_helpers import (
+    integrity_parse as _parse,
+    integrity_payload as _payload,
+    integrity_source as _source,
+    integrity_store_result as _store_result,
+    make_account,
+)
 from tests.factories import UserFactory
 from tests.statement_ingestion import posting_dependencies
-
-
-def _pdf_with_text(text: str) -> bytes:
-    from io import BytesIO
-    from reportlab.pdfgen import canvas
-
-    buf = BytesIO()
-    pdf = canvas.Canvas(buf)
-    pdf.drawString(72, 720, text)
-    pdf.showPage()
-    pdf.save()
-    return buf.getvalue()
 
 
 async def _opening(db, user_id, amount, *, dormant=False):
@@ -65,7 +59,7 @@ async def _opening(db, user_id, amount, *, dormant=False):
         if dormant
         else _payload(opening_balance=str(amount), closing_balance=str(closing))
     )
-    pdf_bytes = b"synthetic" if dormant else _pdf_with_text(f"Opening {amount:.2f} Closing {closing:.2f} Deposit 10.00")
+    pdf_bytes = b"synthetic" if dormant else pdf_with_text(f"Opening {amount:.2f} Closing {closing:.2f} Deposit 10.00")
     result = await _parse(
         payload,
         db=db,

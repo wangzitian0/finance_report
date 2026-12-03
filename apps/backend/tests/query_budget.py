@@ -1,10 +1,14 @@
 from __future__ import annotations
+import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import (
@@ -46,17 +50,67 @@ def _add_rows_read(node: dict, totals: Counter) -> None:
     [_add_rows_read(child, totals) for child in node.get("Plans", [])]
 
 
-async def rows_read_by[T](db_engine, action: Callable[[], Awaitable[T]]) -> tuple[Counter, T]:
-    captured: list[tuple[str, tuple]] = []
+def _sync_engine(target: Any) -> Engine:
+    if hasattr(target, "sync_engine"):
+        return target.sync_engine
+    if hasattr(target, "bind") and target.bind is not None:
+        bind = target.bind
+        return bind.sync_engine if hasattr(bind, "sync_engine") else bind
+    return target
 
-    def _capture(conn, cursor, statement, parameters, context, executemany) -> None:
-        captured.append((statement, parameters)) if statement.lstrip().upper().startswith(("SELECT", "WITH")) else None
 
-    event.listen(db_engine.sync_engine, "before_cursor_execute", _capture)
+@contextmanager
+def capture_sql(
+    target: Any,
+    *,
+    normalize: bool = False,
+    transform: Callable[[str], str] | None = None,
+    predicate: Callable[[str], bool] | None = None,
+) -> Iterator[list[str]]:
+    """Capture SQL statement strings issued against ``target`` via ``before_cursor_execute``."""
+    statements: list[str] = []
+    engine = _sync_engine(target)
+
+    def _capture(_conn, _cursor, statement: str, *_args) -> None:
+        text = re.sub(r"\s+", " ", statement).strip() if normalize else statement
+        if transform is not None:
+            text = transform(text)
+        if predicate is None or predicate(text):
+            statements.append(text)
+
+    event.listen(engine, "before_cursor_execute", _capture)
     try:
-        result = await action()
+        yield statements
     finally:
-        event.remove(db_engine.sync_engine, "before_cursor_execute", _capture)
+        event.remove(engine, "before_cursor_execute", _capture)
+
+
+@contextmanager
+def capture_sql_with_params(
+    target: Any,
+    *,
+    predicate: Callable[[str], bool] | None = None,
+) -> Iterator[list[tuple[str, Any]]]:
+    """Capture ``(statement, parameters)`` pairs issued against ``target``."""
+    captured: list[tuple[str, Any]] = []
+    engine = _sync_engine(target)
+
+    def _capture(_conn, _cursor, statement: str, parameters: Any, *_args) -> None:
+        if predicate is None or predicate(statement):
+            captured.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        yield captured
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+
+async def rows_read_by[T](db_engine, action: Callable[[], Awaitable[T]]) -> tuple[Counter, T]:
+    with capture_sql_with_params(
+        db_engine, predicate=lambda s: s.lstrip().upper().startswith(("SELECT", "WITH"))
+    ) as captured:
+        result = await action()
     assert captured, "the action issued no SELECT statement"
     totals: Counter = Counter()
     async with db_engine.connect() as conn:

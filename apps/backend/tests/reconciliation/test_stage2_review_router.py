@@ -21,6 +21,10 @@ from src.request_context import RequestContext
 from src.routers import reconciliation as reconciliation_router, statements as statements_router
 from src.schemas.extraction import ResolveConflictsRequest, Stage1ApprovalRequest
 from src.schemas.reconciliation import ConsistencyCheckRunRequest, ReconciliationMatchBatchRequest, ResolveCheckRequest
+from tests._support.reconciliation_fixtures import (
+    _seed_approved_statement_with_posted_txn,
+    _seed_approved_statement_with_txn,
+)
 from tests.api._statement_router_fixtures import (
     add_reviewed_disposition_rule,
     add_txn,
@@ -29,60 +33,6 @@ from tests.api._statement_router_fixtures import (
 )
 from tests.factories import UserFactory
 from tests.statement_ingestion import anchored_reviewed_posting_inputs
-
-
-async def _seed_approved_statement_with_txn(
-    db,
-    user_id,
-    name: str = "DBS",
-    amount: Decimal = Decimal("50.00"),
-    description: str = "Payment",
-    txn_date: date = date(2025, 1, 15),
-    direction: str = "OUT",
-):
-    account = await create_statement_account(db, user_id, f"{name} Account")
-    statement = build_statement(user_id, f"hash_{uuid4().hex[:8]}", 90)
-    statement.status, statement.account_id = BankStatementStatus.APPROVED, account.id
-    db.add(statement)
-    await db.commit()
-    txn = await add_txn(db, statement, txn_date=txn_date, description=description, amount=amount, direction=direction)
-    db.add(txn)
-    await db.commit()
-    await db.refresh(txn)
-    return account, statement, txn
-
-
-async def _seed_approved_statement_with_posted_txn(
-    db,
-    user_id,
-    name: str = "DBS",
-    amount: Decimal = Decimal("50.00"),
-    description: str = "Payment",
-    txn_date: date = date(2025, 1, 15),
-    direction: str = "OUT",
-    intent: EconomicIntent = EconomicIntent.EXPENSE,
-    source_type: JournalEntrySourceType = JournalEntrySourceType.AUTO_PARSED,
-):
-    account, statement, txn = await _seed_approved_statement_with_txn(
-        db, user_id, name=name, amount=amount, description=description, txn_date=txn_date, direction=direction
-    )
-    decision, counter_account, source_decision, trace_emitter = await anchored_reviewed_posting_inputs(
-        db, user_id=user_id, transaction=txn, intent=intent
-    )
-    entry = await create_entry_from_txn(
-        db,
-        txn,
-        user_id=user_id,
-        auto_post=True,
-        source_type=source_type,
-        disposition=decision,
-        counter_account=counter_account,
-        source_decision=source_decision,
-        trace_emitter=trace_emitter,
-        base_currency="SGD",
-    )
-    await db.flush()
-    return account, statement, txn, entry
 
 
 def _chk(

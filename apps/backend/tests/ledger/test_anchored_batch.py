@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,25 +31,17 @@ from src.ledger.base.decision_anchor import journal_command_target
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import anchored_posting
 from src.ledger.extension.repository import post_journal_entries
-from tests.ledger._ledger_helpers import lines_pair, make_account
-from tests.ledger.test_decision_anchor import _Policy, _TraceRepository, _decision_records
+from tests.ledger._ledger_helpers import (
+    _Policy,
+    _TraceRepository,
+    _decision_records,
+    lines_pair,
+    make_account,
+)
+from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
 ENTRY_DATE = date(2026, 7, 18)
-
-
-from contextlib import contextmanager
-
-
-@contextmanager
-def _capture_sql(db: AsyncSession):
-    texts: list[str] = []
-    capture = lambda _c, _cur, stmt, _p, _ctx, _m: texts.append(stmt)
-    event.listen(db.bind.sync_engine, "before_cursor_execute", capture)
-    try:
-        yield texts
-    finally:
-        event.remove(db.bind.sync_engine, "before_cursor_execute", capture)
 
 
 async def _accounts(db: AsyncSession, user_id: UUID, *, debit_code: str | None = None) -> tuple[Account, Account]:
@@ -147,11 +139,11 @@ async def test_batch_matches_sequential_and_has_constant_statement_count(db, tes
 
     small, _ = await _commands(db, test_user.id, 2, accounts=accounts, repository=repository)
     large, _ = await _commands(db, test_user.id, 30, accounts=accounts, repository=repository)
-    with _capture_sql(db) as small_run:
+    with capture_sql(db) as small_run:
         await submit_anchored_journal_entries(
             db, user_id=test_user.id, commands=small, base_currency="SGD", trace_repository=repository
         )
-    with _capture_sql(db) as large_run:
+    with capture_sql(db) as large_run:
         await submit_anchored_journal_entries(
             db, user_id=test_user.id, commands=large, base_currency="SGD", trace_repository=repository
         )
@@ -257,7 +249,7 @@ async def test_batch_mixed_statuses_dedup_processing_and_chunked_reads(db, test_
         )
         for c in posted_cmds + draft_cmds + sys_cmd
     ]
-    with patch.object(anchored_posting, "_TARGET_READ_CHUNK_SIZE", 2), _capture_sql(db) as statements:
+    with patch.object(anchored_posting, "_TARGET_READ_CHUNK_SIZE", 2), capture_sql(db) as statements:
         owners = await anchored_posting._existing_for_targets(db, user_id=test_user.id, targets=targets)
     assert {o.id for o in owners.values()} == {e.id for e in entries + ok_proc} and len(statements) == 4
     duplicate = MagicMock()

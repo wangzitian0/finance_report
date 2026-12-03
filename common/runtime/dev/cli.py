@@ -115,28 +115,6 @@ def cmd_test(args, extra_args: list[str]):
             cwd=REPO_ROOT,
         )
         return
-    if args.perf:
-        run(
-            uv_run(
-                "--group",
-                "perf",
-                "python",
-                "-m",
-                "locust",
-                "-f",
-                "tests/locustfile.py",
-                "--host=http://localhost:8000",
-                "--users",
-                "10",
-                "--spawn-rate",
-                "2",
-                "--run-time",
-                "30s",
-                "--headless",
-            ),
-            cwd=BACKEND_DIR,
-        )
-        return
 
     cov_override = (
         ["--no-cov"]
@@ -263,7 +241,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Backend scenario benchmark tests from tests/tooling/test_benchmark_scenario_suite.py",
     )
-    p_test.add_argument("--perf", action="store_true", help="Performance tests")
     p_test.add_argument("--frontend", action="store_true", help="Frontend tests")
 
     # lint

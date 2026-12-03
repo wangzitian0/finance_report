@@ -9,6 +9,7 @@ from src.config import settings
 from src.extraction import DocumentType, UploadedDocument, get_known_storage_paths
 from src.runtime import StorageError
 from src.runtime.extension.storage_sweep import _list_storage_keys, sweep_orphaned_storage_objects
+from tests.query_budget import capture_sql
 
 
 def _old_ts(hours: int | None = None) -> datetime:
@@ -139,8 +140,6 @@ async def test_storage_sweep_skipped_in_preview_environment(preview_env: str):
 
 
 async def test_get_known_storage_paths_chunks_large_candidate_batches(db: AsyncSession, db_engine, test_user) -> None:
-    from sqlalchemy import event
-
     known_a = "statements/chunk/known-0001.pdf"
     known_b = "statements/chunk/known-1100.pdf"
     db.add_all(
@@ -167,18 +166,11 @@ async def test_get_known_storage_paths_chunks_large_candidate_batches(db: AsyncS
     candidates[1] = known_a
     candidates[1100] = known_b
 
-    select_count = 0
-
-    def _count_queries(_conn, _cursor, statement, *_args):
-        nonlocal select_count
-        if "uploaded_documents" in statement and statement.strip().upper().startswith("SELECT"):
-            select_count += 1
-
-    event.listen(db_engine.sync_engine, "before_cursor_execute", _count_queries)
-    try:
+    with capture_sql(
+        db_engine,
+        predicate=lambda s: "uploaded_documents" in s and s.strip().upper().startswith("SELECT"),
+    ) as stmts:
         found = await get_known_storage_paths(db, candidates)
-    finally:
-        event.remove(db_engine.sync_engine, "before_cursor_execute", _count_queries)
 
     assert found == {known_a, known_b}
-    assert select_count == 3
+    assert len(stmts) == 3

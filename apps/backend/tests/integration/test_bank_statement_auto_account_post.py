@@ -12,19 +12,8 @@ from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
+from tests._support.statement_fixtures import pdf_with_text
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
-
-
-def _pdf_with_text(text: str) -> bytes:
-    from io import BytesIO
-    from reportlab.pdfgen import canvas
-
-    buf = BytesIO()
-    pdf = canvas.Canvas(buf)
-    pdf.drawString(72, 720, text)
-    pdf.showPage()
-    pdf.save()
-    return buf.getvalue()
 
 
 async def test_bank_statement_auto_creates_account_and_posts_with_reviewed_disposition(db, test_user):
@@ -54,7 +43,7 @@ async def test_bank_statement_auto_creates_account_and_posts_with_reviewed_dispo
         service,
         db=db,
         source=DocumentSource.resolve(
-            path=Path("mari-2605.pdf"), content=_pdf_with_text("Opening 1000.00 Closing 1090.00 Interest 90.00")
+            path=Path("mari-2605.pdf"), content=pdf_with_text("Opening 1000.00 Closing 1090.00 Interest 90.00")
         ),
         institution="MariBank",
         user_id=test_user.id,

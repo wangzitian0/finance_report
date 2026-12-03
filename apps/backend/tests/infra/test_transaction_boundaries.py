@@ -259,3 +259,92 @@ async def test_external_io_inside_open_app_transaction_raises_and_ingestion_pass
 
     assert outcome.status is StatementIngestionStatus.COMPLETED
     assert observed_txns == {"content_loader": 0, "vision": 0}
+
+
+async def test_statement_upload_and_rerun_close_db_transaction_before_pipeline_dispatch(
+    client, db, test_user, monkeypatch
+) -> None:
+    """Statement upload, rerun, and classify dispatch with no open app transaction and issue no post-dispatch SQL."""
+    from uuid import UUID
+
+    from src.config import settings
+    from src.extraction import BankStatementStatus, StatementSummary, claim_run, finish_run
+    from src.extraction.orm.statement_run import StatementRun
+    from src.routers import statements as statements_router
+    from tests.conftest import active_guarded_app_transactions
+    from tests.query_budget import capture_sql
+
+    for attr, val in (
+        ("s3_endpoint", None),
+        ("s3_access_key", "testing"),
+        ("s3_secret_key", "testing"),
+        ("s3_bucket", "tx-boundary-test"),
+    ):
+        monkeypatch.setattr(settings, attr, val)
+
+    class FakeStorage:
+        def upload_bytes(self, *_args, **_kwargs) -> None:
+            return None
+
+        def get_object(self, *_args, **_kwargs) -> bytes:
+            return b"date,description,amount,direction\n2026-01-02,Salary,100.00,IN\n"
+
+    monkeypatch.setattr(statements_router, "StorageService", lambda: FakeStorage())
+    dispatched: list[tuple[str, int]] = []
+    request_stmts: list[str] = []
+    sql_counts_at_dispatch: list[int] = []
+
+    async def spy_parse_pipeline(*, job, content, db):
+        dispatched.append(("parse", active_guarded_app_transactions(task_scoped=True, inherited=True)))
+        sql_counts_at_dispatch.append(len(request_stmts))
+        return None
+
+    async def spy_classify_run(run_id, *, db):
+        dispatched.append(("classify", active_guarded_app_transactions(task_scoped=True, inherited=True)))
+        sql_counts_at_dispatch.append(len(request_stmts))
+        return None
+
+    monkeypatch.setattr(statements_router, "submit_parse_pipeline", spy_parse_pipeline)
+    monkeypatch.setattr(statements_router, "submit_classify_run", spy_classify_run)
+
+    csv_bytes = b"date,description,amount,direction\n2026-01-02,Salary,100.00,IN\n"
+    with capture_sql(db) as active_sql:
+        request_stmts = active_sql
+        upload_resp = await client.post(
+            "/statements",
+            files={"file": ("tx-boundary.csv", csv_bytes, "text/csv")},
+            data={"institution": "DBS"},
+        )
+    assert upload_resp.status_code == 202, upload_resp.text
+    assert len(sql_counts_at_dispatch) == 1 and len(request_stmts) == sql_counts_at_dispatch[0] > 0
+
+    stmt_id = UUID(upload_resp.json()["id"])
+    stmt = await db.get(StatementSummary, stmt_id)
+    assert stmt is not None
+    stmt.status = BankStatementStatus.PARSED
+    upload_run = (await db.execute(select(StatementRun).where(StatementRun.statement_id == stmt_id))).scalar_one()
+    assert upload_run.user_id == test_user.id
+    await claim_run(db, upload_run.id)
+    await finish_run(db, upload_run.id)
+    await db.commit()
+
+    with capture_sql(db) as active_sql:
+        request_stmts = active_sql
+        rerun_resp = await client.post(f"/statements/{stmt_id}/runs", json={})
+    assert rerun_resp.status_code == 202, rerun_resp.text
+    assert len(sql_counts_at_dispatch) == 2 and len(request_stmts) == sql_counts_at_dispatch[1] > 0
+
+    rerun_id = UUID(rerun_resp.json()["id"])
+    await claim_run(db, rerun_id)
+    await finish_run(db, rerun_id)
+    await db.refresh(stmt)
+    assert stmt.status is BankStatementStatus.PARSING
+    stmt.status = BankStatementStatus.PARSED
+    await db.commit()
+
+    with capture_sql(db) as active_sql:
+        request_stmts = active_sql
+        classify_resp = await client.post(f"/statements/{stmt_id}/runs", json={"kind": "classify"})
+    assert classify_resp.status_code == 202, classify_resp.text
+    assert len(sql_counts_at_dispatch) == 3 and len(request_stmts) == sql_counts_at_dispatch[2] > 0
+    assert dispatched == [("parse", 0), ("parse", 0), ("classify", 0)]
