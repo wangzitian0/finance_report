@@ -11,6 +11,7 @@ from src.ledger import AccountType, Direction, JournalEntry, initialize_opening_
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account
+from tests.query_budget import capture_sql
 
 RECORD_COUNT = 6
 ACTIVITY_COUNT = 20
@@ -71,12 +72,8 @@ async def _seed_openings_and_activity(sessions) -> tuple[UUID, list[UUID], set[U
 async def test_opening_projection_statement_and_decision_budgets(db_engine) -> None:
     sessions = async_sessionmaker(db_engine, expire_on_commit=False)
     user_id, account_ids, record_entry_ids, legacy_id, legacy_entry_id = await _seed_openings_and_activity(sessions)
-    statements = {"count": 0}
     loaded_entry_ids: set = set()
     projection_rows: list[int] = []
-
-    def _count(_conn, _cursor, _stmt, _params, _ctx, _many) -> None:
-        statements["count"] += 1
 
     def _rows(_conn, cursor, statement, _params, _ctx, _many) -> None:
         if PROJECTION_MARKER in statement:
@@ -86,13 +83,12 @@ async def test_opening_projection_statement_and_decision_budgets(db_engine) -> N
         loaded_entry_ids.add(target.id)
 
     async with sessions() as session:
-        event.listen(db_engine.sync_engine, "before_cursor_execute", _count)
         event.listen(db_engine.sync_engine, "after_cursor_execute", _rows)
         event.listen(JournalEntry, "load", _loaded)
         try:
-            positions = await list_opening_positions(session, user_id=user_id, as_of=date(2026, 1, 31))
+            with capture_sql(db_engine) as stmts:
+                positions = await list_opening_positions(session, user_id=user_id, as_of=date(2026, 1, 31))
         finally:
-            event.remove(db_engine.sync_engine, "before_cursor_execute", _count)
             event.remove(db_engine.sync_engine, "after_cursor_execute", _rows)
             event.remove(JournalEntry, "load", _loaded)
 
@@ -102,5 +98,5 @@ async def test_opening_projection_statement_and_decision_budgets(db_engine) -> N
     assert all(p.state == "authoritative" and p.decision is not None for p in positions)
     assert by_account[legacy_id].amount == Decimal("50") and by_account[legacy_id].journal_entry_id == legacy_entry_id
     assert loaded_entry_ids == record_entry_ids | {legacy_entry_id}
-    assert statements["count"] <= PROJECTION_SQL_BUDGET
+    assert len(stmts) <= PROJECTION_SQL_BUDGET
     assert projection_rows == [NEEDED_DECISION_COUNT]

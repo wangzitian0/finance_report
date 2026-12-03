@@ -153,12 +153,7 @@ def test_AC12_29_2_and_AC_platform_29_7_bounded_limits(openapi_schema: dict[str,
 
 
 async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncClient, db_engine) -> None:
-    from sqlalchemy import event
-
-    recorded: list[str] = []
-
-    def _capture(_conn, _cursor, statement: str, *_args) -> None:
-        recorded.append(statement)
+    from tests.query_budget import capture_sql
 
     endpoints = (
         "/accounts?limit=2&offset=1",
@@ -172,9 +167,8 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
         "/pricing/manual-valuations?limit=2&offset=1",
         "/chat/history?limit=2&offset=1",
     )
-    event.listen(db_engine.sync_engine, "before_cursor_execute", _capture)
-    try:
-        missing_sql_pagination: list[str] = []
+    missing_sql_pagination: list[str] = []
+    with capture_sql(db_engine) as recorded:
         for url in endpoints:
             recorded.clear()
             resp = await client.get(url)
@@ -183,8 +177,6 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
             has_offset = any(re.search(r"\bOFFSET\b", sql, re.IGNORECASE) for sql in recorded)
             if not (has_limit and has_offset):
                 missing_sql_pagination.append(f"{url}: limit={has_limit}, offset={has_offset}")
-    finally:
-        event.remove(db_engine.sync_engine, "before_cursor_execute", _capture)
 
     assert missing_sql_pagination == [], f"Collection endpoints missing SQL LIMIT/OFFSET: {missing_sql_pagination}"
 

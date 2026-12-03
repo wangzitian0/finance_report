@@ -24,6 +24,12 @@ EXPECTED_TOTAL_INCOME = Decimal("5600.00")
 EXPECTED_TOTAL_EXPENSES = Decimal("5600.00")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _aws_mock():
+    with mock_aws():
+        yield
+
+
 @pytest.fixture
 def real_s3(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "s3_endpoint", None)
@@ -33,8 +39,7 @@ def real_s3(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "ai_api_key", "test-placeholder-key")
     monkeypatch.setattr(settings, "ai_base_url", "http://127.0.0.1:9/unroutable")
     StorageService._checked_buckets.clear()
-    with mock_aws():
-        yield
+    yield
     StorageService._checked_buckets.clear()
 
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.routers.chat as chat_router
@@ -11,21 +10,9 @@ from src.advisor import AIAdvisorService
 from src.advisor.extension import service as advisor_service_module
 from src.workflow.extension.events import ensure_workflow_events_synced
 from tests.factories import seed_year_of_journal_entries
+from tests.query_budget import capture_sql
 
 SQL_BUDGET = 60
-
-
-class _StatementCounter:
-    def __init__(self, engine) -> None:
-        self.count, self._engine = 0, engine.sync_engine
-        self._cb = lambda *_a: setattr(self, "count", self.count + 1)
-
-    def __enter__(self) -> _StatementCounter:
-        event.listen(self._engine, "before_cursor_execute", self._cb)
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        event.remove(self._engine, "before_cursor_execute", self._cb)
 
 
 @pytest.fixture
@@ -60,19 +47,19 @@ async def test_AC_advisor_context_6_sql_budgets_at_year_scale(
     monkeypatch.setattr(chat_router, "SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS", 120.0)
     await _seed_and_open_home(client, db, test_user.id)
     assert (await client.get("/chat/suggestions", params={"include_structured": "true"})).status_code == 200
-    with _StatementCounter(db_engine) as sugg_counter:
+    with capture_sql(db_engine) as sugg_stmts:
         response = await client.get("/chat/suggestions", params={"include_structured": "true"})
     structured = response.json()["structured_suggestions"]
     assert (
         response.status_code == 200
         and structured
         and {i["confidence_tier"] for i in structured} >= {"blocked", "stale"}
-        and sugg_counter.count < SQL_BUDGET
+        and len(sugg_stmts) < SQL_BUDGET
     )
 
     service = AIAdvisorService()
     await service.get_financial_context(db, test_user.id, base_currency="SGD")
-    with _StatementCounter(db_engine) as ctx_counter:
+    with capture_sql(db_engine) as ctx_stmts:
         context = await service.get_financial_context(db, test_user.id, base_currency="SGD")
     assert (
         context["total_assets"],
@@ -91,5 +78,5 @@ async def test_AC_advisor_context_6_sql_budgets_at_year_scale(
         context["monthly_income"] != "SGD 0.00"
         and "[blocked]" in context["advisor_suggestions"]
         and "[stale]" in context["advisor_suggestions"]
-        and ctx_counter.count < SQL_BUDGET
+        and len(ctx_stmts) < SQL_BUDGET
     )

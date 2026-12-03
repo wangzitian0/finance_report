@@ -39,8 +39,8 @@ from tests.api._statement_router_fixtures import (
     create_statement_account,
     seed_uploaded_document,
 )
+from tests._support.reconciliation_fixtures import _seed_statement, _seed_txn
 from tests.factories import UserFactory
-from tests.reconciliation.test_transfer_integration import _seed_statement, _seed_txn
 from tests.statement_ingestion import posting_dependencies
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.audit import (
@@ -10,6 +9,7 @@ from src.audit import (
     shared_current_authority,
 )
 from tests.audit.trace.conftest import decision as _dec, decision_policy, observation
+from tests.query_budget import capture_sql
 
 
 async def test_AC_audit_trace_record_8_shared_block_reads_projection_once_and_invalidates_on_write(
@@ -23,10 +23,7 @@ async def test_AC_audit_trace_record_8_shared_block_reads_projection_once_and_in
     direct = await current_authoritative_trace_decisions(db, parent.scope, {dec.record_id, parent.record_id})
     assert set(direct) == {dec.record_id} and direct[dec.record_id].target_id == parent.target.id
 
-    stmts: list[str] = []
-    record = lambda _c, _cur, stmt, *_a: stmts.append(stmt) if "invalid_trace_records" in stmt else None
-    event.listen(db_engine.sync_engine, "before_cursor_execute", record)
-    try:
+    with capture_sql(db_engine, predicate=lambda stmt: "invalid_trace_records" in stmt) as stmts:
         async with shared_current_authority(db, parent.scope):
             assert len(stmts) == 1
             first = await current_authoritative_trace_decisions(db, parent.scope, {dec.record_id, parent.record_id})
@@ -59,8 +56,6 @@ async def test_AC_audit_trace_record_8_shared_block_reads_projection_once_and_in
                 {},
                 reads_before + 1,
             )
-    finally:
-        event.remove(db_engine.sync_engine, "before_cursor_execute", record)
 
     assert all(
         set(res) == {dec.record_id} and tuple(res[dec.record_id]) == tuple(direct[dec.record_id])

@@ -63,7 +63,7 @@ async def test_AC_reporting_net_worth_timeseries_4_six_month_daily_series_within
         "currency": "SGD",
     }
     elapsed, stmt_cnt = 999.0, 999
-    for _ in range(3):
+    for _ in range(2):
         with count_sql_statements(db_engine) as stmts:
             started = time.perf_counter()
             resp = await client.get("/reports/net-worth/timeseries", params=params)

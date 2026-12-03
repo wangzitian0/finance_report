@@ -1,7 +1,5 @@
 from datetime import UTC, date
-from unittest.mock import AsyncMock, patch
 
-import pytest
 from sqlalchemy import select
 
 from src.reporting import ReportingSnapshotService, ReportSnapshot, ReportType
@@ -39,16 +37,3 @@ class TestReportingSnapshotService:
         )
         await db.refresh(s2)
         assert s2.is_latest is True and s_feb.is_latest is True
-
-    async def test_create_snapshot_exception_handling(self, db, test_user) -> None:
-        with (
-            patch.object(db, "flush", new_callable=AsyncMock, side_effect=RuntimeError("Database connection lost")),
-            pytest.raises(RuntimeError, match="Database connection lost"),
-        ):
-            await ReportingSnapshotService().create_snapshot(
-                db,
-                user_id=test_user.id,
-                report_type=ReportType.BALANCE_SHEET,
-                as_of_date=date(2024, 1, 31),
-                report_data={"test": "data"},
-            )

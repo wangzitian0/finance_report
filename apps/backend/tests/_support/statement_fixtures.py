@@ -256,6 +256,13 @@ async def stream_body(response) -> str:
     return "".join([c.decode() if isinstance(c, bytes) else c async for c in response.body_iterator])
 
 
+def pdf_with_text(text: str) -> bytes:
+    """Render a minimal single-page synthetic PDF containing ``text``."""
+    with fitz.open() as doc:
+        doc.new_page().insert_text((72, 72), text, fontsize=11)
+        return doc.tobytes()
+
+
 def generated_bank_pdf() -> bytes:
     statement_text = "\n".join(
         [

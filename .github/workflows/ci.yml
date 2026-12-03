@@ -357,7 +357,7 @@ jobs:
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
           uv run --no-sync pytest -n auto -v \
-            -m "not slow and not perf and not e2e and not integration" \
+            -m "not e2e and not integration" \
             "${COV_ARGS[@]}" \
             --dist load \
             --junit-xml=test-results/backend-shard-${{ matrix.shard }}.xml \

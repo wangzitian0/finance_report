@@ -30,7 +30,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_statement_extraction_result,
 )
 from src.extraction.orm.statement_run import StatementRun
-from tests.extraction.test_reviewed_statement_envelope import _command, _confirm, _seed_statement_source_and_account
+from tests.extraction._envelope_helpers import _command, _confirm, _seed_statement_source_and_account
 
 pytestmark = pytest.mark.asyncio
 

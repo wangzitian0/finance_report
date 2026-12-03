@@ -25,30 +25,24 @@ from src.extraction.extension.reviewed_statement_envelope import ReviewedEnvelop
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import JournalEntry, list_opening_positions
 from tests.api._statement_router_fixtures import approve_reviewed
-from tests.extraction._statement_run_helpers import make_account
-from tests.extraction.test_reviewed_statement_envelope import _missing_source_result
-from tests.extraction.test_source_ingestion_integrity import _parse, _payload, _source, _store_result
+from tests._support.statement_fixtures import pdf_with_text
+from tests.extraction._envelope_helpers import _missing_source_result
+from tests.extraction._statement_run_helpers import (
+    integrity_parse as _parse,
+    integrity_payload as _payload,
+    integrity_source as _source,
+    integrity_store_result as _store_result,
+    make_account,
+)
 from tests.factories import UserFactory
 from tests.statement_ingestion import posting_dependencies
-
-
-def _pdf_with_text(text: str) -> bytes:
-    from io import BytesIO
-    from reportlab.pdfgen import canvas
-
-    buf = BytesIO()
-    pdf = canvas.Canvas(buf)
-    pdf.drawString(72, 720, text)
-    pdf.showPage()
-    pdf.save()
-    return buf.getvalue()
 
 
 async def _dormant(db, user_id, amount=Decimal("1000")):
     await set_base_currency(db, "SGD", user_id=user_id)
     account = await make_account(db, user_id, name="Dormant Bank")
     document, statement = await _source(db, user_id, account=account)
-    pdf_bytes = _pdf_with_text(f"Opening Balance {amount:.2f} Closing Balance {amount:.2f}")
+    pdf_bytes = pdf_with_text(f"Opening Balance {amount:.2f} Closing Balance {amount:.2f}")
     source = DocumentSource.resolve(path=Path(document.file_path), content=pdf_bytes, content_hash=document.file_hash)
     result = await _parse(
         _payload(opening_balance=str(amount), closing_balance=str(amount), transactions=[]),
@@ -271,7 +265,7 @@ async def test_multi_caliber_review_promotion_allows_envelope_despite_high_raw_c
     await set_base_currency(db, "SGD", user_id=test_user.id)
     account = await make_account(db, test_user.id, name="Liberty Bank")
     document, statement = await _source(db, test_user.id, account=account)
-    pdf_bytes = _pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
+    pdf_bytes = pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
     source = DocumentSource.resolve(path=Path(document.file_path), content=pdf_bytes, content_hash=document.file_hash)
     parsed = await _parse(
         _payload(opening_balance="1000", closing_balance="1000", transactions=[]),
@@ -325,7 +319,7 @@ async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_
     await set_base_currency(db, "USD", user_id=test_user.id)
     account = await make_account(db, test_user.id, name="Liberty National Checking", currency="USD")
     document, statement = await _source(db, test_user.id, account=account, currency="USD")
-    pdf_bytes = _pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
+    pdf_bytes = pdf_with_text("Opening Balance 1000.00 Closing Balance 1000.00")
     source = DocumentSource.resolve(path=Path(document.file_path), content=pdf_bytes, content_hash=document.file_hash)
     parsed = await _parse(
         _payload(currency="USD", opening_balance="1000", closing_balance="1000", transactions=[]),

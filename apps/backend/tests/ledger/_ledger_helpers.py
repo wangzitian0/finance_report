@@ -1,12 +1,23 @@
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType
+from src.audit import (
+    JournalEntrySourceType,
+    TraceAuthorityProfile,
+    TraceCausality,
+    TraceDecisionOutcome,
+    TraceRecord,
+    TraceResult,
+    TraceScope,
+    TraceTargetClass,
+    VersionedTraceRef,
+)
 from src.config import settings
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
 from src.ledger.extension.anchored_posting import submit_manual_journal_entry, submit_system_journal_entry
@@ -179,3 +190,85 @@ async def create_valid_void_entry(
     await db.commit()
     await db.refresh(entry)
     return entry
+
+
+@dataclass(frozen=True, slots=True)
+class _Policy:
+    assertion: VersionedTraceRef = VersionedTraceRef("ledger_policy", "test-authority", "2026-07-18")
+    authority: TraceAuthorityProfile = TraceAuthorityProfile(
+        package="ledger",
+        tier="CODE-ONLY",
+        proof_kind="exact",
+        provenance="deterministic",
+        execution_stage="product.runtime",
+        assertion_owner_digest="1" * 64,
+        producer_version="2026-07-18",
+    )
+    causality: TraceCausality = TraceCausality.DIRECT
+    target_class: TraceTargetClass = TraceTargetClass.FINANCIAL
+
+    def fold(self, parents: tuple[TraceRecord, ...]) -> TraceDecisionOutcome:
+        return TraceDecisionOutcome(TraceResult.AUTHORITATIVE, "test_authority")
+
+
+def _decision_records(
+    *,
+    user_id: UUID,
+    target: VersionedTraceRef,
+    result: TraceResult = TraceResult.AUTHORITATIVE,
+    execution_id: str = "test-decision-anchor",
+) -> tuple[TraceRecord, ...]:
+    scope = TraceScope.tenant(user_id)
+    obs = TraceRecord.observation(
+        scope=scope,
+        target=target,
+        target_class=TraceTargetClass.FINANCIAL,
+        assertion=VersionedTraceRef("ledger_observation", "test-input", "1"),
+        authority=_Policy().authority,
+        result=TraceResult.PASS,
+        execution_id=execution_id,
+        evidence_manifest_digest="2" * 64,
+        occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
+        score=None,
+        reason_code="test_input_valid",
+    )
+    if result is TraceResult.AUTHORITATIVE:
+        return (
+            obs,
+            TraceRecord.decision(
+                scope=scope,
+                target=target,
+                policy=_Policy(),
+                execution_id=execution_id,
+                occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
+                parents=(obs,),
+            ),
+        )
+    return (
+        TraceRecord.observation(
+            scope=scope,
+            target=target,
+            target_class=TraceTargetClass.FINANCIAL,
+            assertion=_Policy().assertion,
+            authority=_Policy().authority,
+            result=TraceResult.FAIL,
+            execution_id="test-decision-anchor-rejected",
+            evidence_manifest_digest="3" * 64,
+            occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
+            score=None,
+            reason_code="test_authority_rejected",
+        ),
+    )
+
+
+class _TraceRepository:
+    def __init__(self, records: tuple[TraceRecord, ...], *, current: TraceRecord | None = None) -> None:
+        self._records = {record.record_id: record for record in records}
+        self._current = current
+
+    async def get(self, scope: TraceScope, record_id: UUID) -> TraceRecord | None:
+        record = self._records.get(record_id)
+        return record if record is not None and record.scope == scope else None
+
+    async def current_decision(self, scope: TraceScope, _lineage) -> TraceRecord | None:
+        return self._current if self._current is not None and self._current.scope == scope else None

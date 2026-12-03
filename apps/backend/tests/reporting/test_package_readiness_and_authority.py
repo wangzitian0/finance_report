@@ -32,6 +32,7 @@ from src.schemas.reporting import (
     PersonalReportPackageSnapshotStatus,
 )
 from tests._support.statement_fixtures import ingest_reviewed_bank_statement, stream_body
+from tests.factories import UserFactory
 from tests.reporting._report_fixtures import (
     JUNE_PERIOD,
     seed_accounts,
@@ -177,10 +178,7 @@ async def test_AC_reporting_package_document_15_first_evaluation_sees_the_decisi
     assert first.readiness.model_dump(mode="json") == second.readiness.model_dump(mode="json")
 
 
-@pytest.mark.parametrize("prior_date", [date(2026, 5, 1), date(2025, 12, 1)])
-async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
-    db, test_user, monkeypatch, prior_date
-) -> None:
+async def _assert_prior_period_lifecycle(db, user_id: UUID, monkeypatch: pytest.MonkeyPatch, prior_date: date):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     cats = {
         "Salary credit": TransactionCategory.SALARY,
@@ -196,7 +194,7 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
     monkeypatch.setattr(transaction_classification, "propose_categories", proposer)
     bank, securities, income, expense = await seed_accounts(
         db,
-        test_user.id,
+        user_id,
         ("DBS", AccountType.ASSET),
         ("Securities", AccountType.ASSET),
         ("Prior income", AccountType.INCOME),
@@ -204,7 +202,7 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
     )
     await initialize_opening_positions(
         db,
-        test_user.id,
+        user_id,
         entry_date=date(2025, 1, 1),
         balances={bank.id: Decimal("9930"), securities.id: Decimal("0")},
         currency="SGD",
@@ -213,13 +211,13 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
     for debit, credit, amt in ((bank, income, "100"), (expense, bank, "30")):
         await post_entry(
             db,
-            user_id=test_user.id,
+            user_id=user_id,
             entry_date=prior_date,
             memo="Prior",
             entry=Entry.transfer(debit=debit.id, credit=credit.id, money=Money(Decimal(amt), "SGD")),
             base_currency="SGD",
         )
-    await ingest_reviewed_bank_statement(db, user_id=test_user.id, bank=bank, securities_id=securities.id)
+    await ingest_reviewed_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
     await db.commit()
 
     req = PersonalReportPackageGenerateRequest(
@@ -229,7 +227,7 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
         as_of_date=date(2026, 6, 30),
         currency="SGD",
     )
-    snap = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=req)
+    snap = await generate_personal_report_package_snapshot(RequestContext(db, user_id), request=req)
     doc = snap.document
     assert (
         doc.sections.balance_sheet.net_income,
@@ -245,7 +243,7 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
     exported = {}
     for fmt in (PackageSnapshotExportFormat.JSON, PackageSnapshotExportFormat.CSV):
         body = await stream_body(
-            await export_personal_report_package_snapshot(snap.id, RequestContext(db, test_user.id), fmt)
+            await export_personal_report_package_snapshot(snap.id, RequestContext(db, user_id), fmt)
         )
         exported[fmt] = body
         assert (
@@ -256,23 +254,28 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
 
     await post_entry(
         db,
-        user_id=test_user.id,
+        user_id=user_id,
         entry_date=date(2026, 7, 1),
         memo="Later",
         entry=Entry.transfer(debit=bank.id, credit=income.id, money=Money(Decimal("250"), "SGD")),
         base_currency="SGD",
     )
     await db.commit()
-    assert (await get_personal_report_package_snapshot(snap.id, RequestContext(db, test_user.id))).document.model_dump(
+    assert (await get_personal_report_package_snapshot(snap.id, RequestContext(db, user_id))).document.model_dump(
         mode="json"
     ) == frozen
     for fmt, orig in exported.items():
         assert (
-            await stream_body(
-                await export_personal_report_package_snapshot(snap.id, RequestContext(db, test_user.id), fmt)
-            )
+            await stream_body(await export_personal_report_package_snapshot(snap.id, RequestContext(db, user_id), fmt))
             == orig
         )
+    return req
+
+
+async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(db, test_user, monkeypatch) -> None:
+    await _assert_prior_period_lifecycle(db, test_user.id, monkeypatch, date(2026, 5, 1))
+    second_user = await UserFactory.create_async(db)
+    req = await _assert_prior_period_lifecycle(db, second_user.id, monkeypatch, date(2025, 12, 1))
 
     real_sections = PackageAssembler._sections
     for sec_name in ("balance_sheet", "income_statement"):
@@ -283,7 +286,7 @@ async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(
             return secs
 
         monkeypatch.setattr(PackageAssembler, "_sections", bad_sections)
-        invalid = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=req)
+        invalid = await generate_personal_report_package_snapshot(RequestContext(db, second_user.id), request=req)
         assert invalid.status is PersonalReportPackageSnapshotStatus.DRAFT and "statement_net_income_mismatch" in {
             b.code for b in invalid.document.readiness.blockers
         }

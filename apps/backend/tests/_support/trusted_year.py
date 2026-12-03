@@ -123,19 +123,6 @@ class TrustedYearScenario:
             raise TrustedYearError("expected_manifest must be non-empty and unique")
 
 
-@dataclass(frozen=True, slots=True)
-class TrustedYearProofBinding:
-    proof_id: str
-    scenario_ids: tuple[str, ...]
-    oracle_kind: str
-
-    def __post_init__(self) -> None:
-        _text(self.proof_id, "proof_id")
-        _text(self.oracle_kind, "oracle_kind")
-        if len(self.scenario_ids) != 1 or not self.scenario_ids[0].strip():
-            raise TrustedYearError("a terminal proof must bind exactly one scenario")
-
-
 TRUSTED_YEAR_SCENARIO = TrustedYearScenario(
     scenario_id="trusted-year-v0",
     currency="SGD",

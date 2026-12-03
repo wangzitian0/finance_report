@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, TraceEmitter
@@ -34,25 +34,11 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, Direction, JournalEntry, JournalEntryStatus, JournalLine, ValidationError
 from tests.extraction._statement_run_helpers import make_account
 from tests.factories import AtomicTransactionFactory, seed_parsed_statement
+from tests.query_budget import capture_sql as _capture_sql
 from tests.statement_ingestion import posting_dependencies, reviewed_posting_inputs
 
 pytestmark = pytest.mark.asyncio
 OCCURRED_AT = datetime(2026, 7, 1, tzinfo=UTC)
-
-
-class _Statements:
-    def __init__(self, db: AsyncSession) -> None:
-        self._engine, self.texts = db.bind.sync_engine, []
-
-    def _capture(self, _conn, _cursor, statement, _parameters, _context, _executemany) -> None:
-        self.texts.append(statement)
-
-    def __enter__(self) -> _Statements:
-        event.listen(self._engine, "before_cursor_execute", self._capture)
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        event.remove(self._engine, "before_cursor_execute", self._capture)
 
 
 class _SingleRepository:
@@ -147,10 +133,10 @@ async def _rollback_run(db: AsyncSession, coro, *, capture_sql: bool = False):
         res = await coro
         await nested.rollback()
         return res
-    with _Statements(db) as sql_run:
+    with _capture_sql(db) as sql_run:
         res = await coro
     await nested.rollback()
-    return res, sql_run.texts
+    return res, sql_run
 
 
 async def test_AC_extraction_statement_approve_4_batch_disposition_records_and_lineage(db, test_user):
@@ -166,14 +152,14 @@ async def test_AC_extraction_statement_approve_4_batch_disposition_records_and_l
         ),
         capture_sql=True,
     )
-    with _Statements(db) as single_run:
+    with _capture_sql(db) as single_run:
         single = await _emit_each(db, test_user.id, items)
     assert (
         len(batch) == 4
         and all(len(r) == 4 for r in batch)
         and batch == single
         and len(batch_sql) <= 8
-        and 3 * len(batch_sql) < len(single_run.texts)
+        and 3 * len(batch_sql) < len(single_run)
     )
 
     txns, txns2 = (
@@ -276,14 +262,14 @@ async def test_AC_extraction_statement_approve_5_batch_command_anchors_and_edge_
         authorize_financial_commands_many(emitter=emitter, user_id=test_user.id, requests=requests),
         capture_sql=True,
     )
-    with _Statements(db) as single_run:
+    with _capture_sql(db) as single_run:
         single = await _authorize_each(emitter, test_user.id, requests)
     assert (
         len(batch) == 4
         and len({a.decision_id for a in batch}) == 4
         and batch == single
         and len(batch_sql) <= 8
-        and 3 * len(batch_sql) < len(single_run.texts)
+        and 3 * len(batch_sql) < len(single_run)
     )
 
     req3, em3 = await _requests(db, test_user.id, await _transactions(db, test_user.id, 3))

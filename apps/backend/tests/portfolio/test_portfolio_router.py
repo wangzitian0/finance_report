@@ -19,31 +19,8 @@ from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, Positi
 from src.pricing.orm.market_data import FxRate, StockPrice
 from src.routers import portfolio as portfolio_router
 from src.schemas.portfolio import HoldingResponse
+from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
 from tests.ledger._ledger_helpers import create_valid_posted_entry
-
-
-def _make_managed_position(
-    user_id,
-    account_id,
-    asset_identifier: str = "AAPL",
-    quantity: Decimal = Decimal("100"),
-    cost_basis: Decimal = Decimal("10000.00"),
-    currency: str = "SGD",
-    acquisition_date: date | None = None,
-    status: PositionStatus = PositionStatus.ACTIVE,
-    cost_basis_method: CostBasisMethod = CostBasisMethod.FIFO,
-) -> ManagedPosition:
-    return ManagedPosition(
-        user_id=user_id,
-        account_id=account_id,
-        asset_identifier=asset_identifier,
-        quantity=quantity,
-        cost_basis=cost_basis,
-        currency=currency,
-        acquisition_date=acquisition_date or date.today() - timedelta(days=60),
-        status=status,
-        cost_basis_method=cost_basis_method,
-    )
 
 
 def _make_buy(position: ManagedPosition, *, quantity: Decimal, cost: Decimal) -> InvestmentTransaction:
@@ -62,37 +39,6 @@ def _make_buy(position: ManagedPosition, *, quantity: Decimal, cost: Decimal) ->
         cost_basis=cost,
         realized_pnl=Decimal("0.00"),
         cost_basis_method=CostBasisMethod.FIFO,
-    )
-
-
-def _make_atomic_position(
-    user_id,
-    asset_identifier: str = "AAPL",
-    broker: str = "Investment Account",
-    quantity: Decimal = Decimal("100"),
-    market_value: Decimal = Decimal("12000.00"),
-    currency: str = "SGD",
-    snapshot_date: date | None = None,
-    sector: str | None = None,
-    geography: str | None = None,
-    asset_type: str | None = None,
-    dedup_hash: str | None = None,
-    source_documents: dict | list | None = None,
-) -> AtomicPosition:
-    snap_date = snapshot_date or date.today()
-    return AtomicPosition(
-        user_id=user_id,
-        snapshot_date=snap_date,
-        asset_identifier=asset_identifier,
-        broker=broker,
-        quantity=quantity,
-        market_value=market_value,
-        currency=currency,
-        sector=sector,
-        geography=geography,
-        asset_type=asset_type,
-        dedup_hash=dedup_hash or f"{asset_identifier}_{snap_date}_{broker}",
-        source_documents={} if source_documents is None else source_documents,
     )
 
 

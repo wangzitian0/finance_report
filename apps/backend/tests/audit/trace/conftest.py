@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import event
+from tests.query_budget import capture_sql
 
 from src.audit import (
     Ratio,
@@ -128,15 +129,13 @@ def decision(
 
 class SqlStatements:
     def __init__(self, db) -> None:
-        self._engine = db.bind.sync_engine
+        self._db = db
+        self._stack = ExitStack()
         self.texts: list[str] = []
 
-    def _capture(self, _conn, _cursor, statement, *_args) -> None:
-        self.texts.append(statement)
-
     def __enter__(self) -> SqlStatements:
-        event.listen(self._engine, "before_cursor_execute", self._capture)
+        self.texts = self._stack.enter_context(capture_sql(self._db))
         return self
 
-    def __exit__(self, *_exc) -> None:
-        event.remove(self._engine, "before_cursor_execute", self._capture)
+    def __exit__(self, *exc) -> None:
+        self._stack.__exit__(*exc)

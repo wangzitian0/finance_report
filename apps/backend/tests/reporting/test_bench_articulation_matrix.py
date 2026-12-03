@@ -53,9 +53,9 @@ from src.routers.reports import (
 )
 from src.schemas import PersonalReportingFrameworkId, PersonalReportPackageGenerateRequest
 from src.schemas.extraction import AccountCoverageIssueType
-from tests.reporting.test_personal_report_package_contract import _patch_package_snapshot_inputs
 from tests.factories import AtomicTransactionFactory, StatementSummaryFactory
 from tests.reporting._report_fixtures import (
+    _patch_package_snapshot_inputs,
     make_entry,
     make_pair_entry,
     post_pair,
