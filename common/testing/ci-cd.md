@@ -13,7 +13,7 @@
   - `tests/e2e/**`, `tests/benchmarks/**`, `tests/fixtures/**`, `tests/tooling/**`, and `common/testing/**` (except `change_classifier.py`) set `tooling_required=true` (`tooling`) and skip backend/frontend runtime lanes.
   - Shared `common/<other>/**`, `runtime-hooks.manifest.json`, `.github/workflows/ci.yml`, `common/testing/change_classifier.py`, and unknown top-level paths fail closed (`backend_required=true`, `vitest_required=true`, `tooling_required=true`).
 - In `lint`, `setup-frontend-env` runs only when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'` (`preflight.OPENAPI_INPUT_GLOBS`), or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan` and `check_pr_review_threads` (PRs only).
-- `frontend-playwright` reuses the `.next` tarball artifact from `frontend-build` (and builds only when `frontend-build` skips on main push or manual dispatch).
+- `frontend-playwright` reuses the `.next` tarball artifact from `frontend-build` and runs the UI and telemetry emission suites against one `next start` server on frontend changes (`frontend_changed == 'true'`) and `workflow_dispatch`, skipping redundant frontend rebuilds on backend-only commits.
 - `main`-only `container-images -> verify-sha-image-published` verifies the `:<sha>` tag digest in GHCR.
 - `finish` aggregates all jobs, appends the `Pipeline time contract` summary (derived from `infra2_sdk.delivery.CELL_POLICIES` via `common.testing.github_workflow_timing_summary`), and uploads non-blocking `ci-post-telemetry` artifacts via `common.testing.ci_telemetry`.
 
@@ -43,7 +43,7 @@ Local verification is one command: the focused single-process test of the change
 ### Coverage & Metric Semantics
 
 - Coverage inclusion/omission lists live in `apps/backend/pyproject.toml` and `apps/frontend/vitest.config.ts`; neither enforces blocking percentage floors.
-- On PRs, `backend`, `backend-integration`, `tooling`, and `frontend-vitest` run without coverage for fast `Pipeline time contract` turnaround; on `main` pushes and manual runs, `backend-coverage-gate` combines `cov-data-*` across backend/tooling lanes and `frontend-vitest` uploads Vitest coverage, reporting metrics non-blockingly into `ci-post-telemetry` for the live `/board/` dashboard.
+- On PRs, `backend`, `backend-integration`, `tooling`, and `frontend-vitest` run without coverage for fast `Pipeline time contract` turnaround; on `main` pushes and manual runs, `backend-coverage-gate` combines `cov-data-*` across `backend` and `backend-integration` (while `tooling` runs `--no-cov`), and `frontend-vitest` uploads Vitest coverage, reporting metrics non-blockingly into `ci-post-telemetry` for the live `/board/` dashboard.
 - PR CI dry-runs staging image builds before merge; Main push CI, plus on-demand `workflow_dispatch` push immutable `:<sha>` images.
 - CI observability artifacts (JUnit XML, run context, and non-PR coverage) upload on both success and failure (`if: always()`).
 

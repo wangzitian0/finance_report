@@ -25,7 +25,7 @@ runs:
 
     - name: Cache infra2-sdk wheel
       id: cache-wheel
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: ${{ steps.sdk-pin.outputs.wheel_dir }}
         key: infra2-sdk-wheel-${{ runner.os }}-${{ steps.sdk-pin.outputs.pin_hash }}

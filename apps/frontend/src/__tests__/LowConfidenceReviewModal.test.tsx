@@ -14,7 +14,7 @@ const M = (o: Record<string, unknown> = {}) => <LowConfidenceReviewModal isOpen 
 const sel = () => F.lbl(L.cat) as HTMLSelectElement;
 
 describe("LowConfidenceReviewModal", () => {
-  beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); });
+  beforeEach(() => { vi.clearAllMocks(); api.mockReset(); sessionStorage.clear(); });
 
   it("AC27 states & badges", () => {
     const { rerender } = ren(M({ isOpen: false })); noDlg(); rerender(M({ transaction: null })); noDlg();
@@ -29,8 +29,8 @@ describe("LowConfidenceReviewModal", () => {
     clk("Dining"); valIs(sel(), "DINING"); await selOpt(sel(), "TRANSPORT"); valIs(sel(), "TRANSPORT");
     clk("Dining"); clk(L.save); await F.wCall(api, F.OP.CORR, L.corrReq);
     hasC(toast, L.ok, "success"); cN(onSuccess, 1); cN(onClose, 1);
-    clk(L.save); await F.wFor(() => txtIs(F.alrt(), L.dbErr)); hasC(toast, L.dbErr, "error");
-    await selOpt(sel(), ""); sub(sel()); txtIs(await F.fAlrt(), L.emptyErr); cN(api, 2);
+    await F.wEn(L.save); clk(L.save); await F.wFor(() => txtIs(F.alrt(), L.dbErr)); hasC(toast, L.dbErr, "error");
+    await F.wEn(L.save); await selOpt(sel(), ""); sub(sel()); txtIs(await F.fAlrt(), L.emptyErr); cN(api, 2);
   });
 
   it("in-flight, Ask AI, Escape, IN chips", () => F.lowModalCloseFlow(api as never, toast, push, M, PENDING_CHAT_PROMPT_KEY));

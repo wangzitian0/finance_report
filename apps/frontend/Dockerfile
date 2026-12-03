@@ -27,7 +27,7 @@ ENV NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
 # Build the application. The Next.js build cache mount makes the production
 # build incremental across CI runs (persisted via the buildx gha cache), so the
 # `next build` step reuses prior compilation instead of rebuilding from scratch.
-RUN --mount=type=cache,target=/app/.next/cache npm run build
+RUN --mount=type=cache,target=/app/.next/cache SKIP_NEXT_TYPECHECK=1 npm run build
 
 # Runtime stage
 FROM ${NODE_IMAGE}

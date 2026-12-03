@@ -48,7 +48,7 @@ export async function gotoReady(page: Page, path: string, viewport?: { width: nu
   if (viewport) {
     await page.setViewportSize(viewport);
   }
-  await page.goto(path, { waitUntil: "networkidle" });
+  await page.goto(path, { waitUntil: "domcontentloaded" });
 }
 
 export async function noHScroll(page: Page, checkX = true) {

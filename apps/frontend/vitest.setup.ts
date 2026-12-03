@@ -20,7 +20,7 @@ type HappyDomGlobal = Window & typeof globalThis & {
   }
 }
 
-const happyDom = (window as HappyDomGlobal).happyDOM
+const happyDom = typeof window !== "undefined" ? (window as HappyDomGlobal).happyDOM : undefined
 const existingFetchInterceptor = happyDom?.settings.fetch.interceptor
 
 if (happyDom) {
@@ -78,5 +78,7 @@ vi.mock("@testing-library/react", async (importOriginal) => {
 })
 
 afterEach(() => {
-  cleanup()
+  if (typeof document !== "undefined") {
+    cleanup()
+  }
 })

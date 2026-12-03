@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { buildAttentionItems, type AttentionSources } from "@/lib/attention";
 const E = expect;

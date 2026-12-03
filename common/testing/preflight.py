@@ -301,6 +301,7 @@ CHECKS: tuple[Check, ...] = (
             "apps/frontend/src/*",
             "apps/frontend/playwright/*",
             "apps/frontend/package.json",
+            "apps/frontend/package-lock.json",
             "apps/frontend/tsconfig.json",
             "apps/frontend/*.js",
             "apps/frontend/*.mjs",
@@ -780,6 +781,16 @@ def _gate_backend_duration_seed(repo_root: Path) -> int:
     if non_positive:
         print(
             f"ERROR: non-positive backend duration entries: {non_positive[:10]}",
+            file=sys.stderr,
+        )
+        return 1
+    placeholder_count = sum(1 for v in durations.values() if float(v) == 0.05)
+    placeholder_ratio = placeholder_count / len(durations)
+    if placeholder_ratio > 0.05:
+        print(
+            f"ERROR: backend duration seed placeholder ratio too high "
+            f"({placeholder_count}/{len(durations)} = {placeholder_ratio:.1%} > 5.0%); "
+            "refresh ci/backend-test-durations.json from CI JUnit XMLs.",
             file=sys.stderr,
         )
         return 1

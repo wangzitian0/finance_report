@@ -28,11 +28,6 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
 
   return defineConfig({
     testDir: './playwright',
-    // The #1169 telemetry-emission spec (EPIC-024 AC24.2) needs the browser-OTel
-    // and OpenPanel config injected via `webServer.env`; it runs under its own
-    // `playwright.telemetry.config.ts` and would be a no-op (telemetry disabled)
-    // under this default server, so it is excluded here.
-    testIgnore: 'telemetry-emission.spec.ts',
     fullyParallel: true,
     forbidOnly: !!env.CI,
     retries: env.CI ? 2 : 0,
@@ -45,6 +40,17 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
       url: baseUrl,
       reuseExistingServer: reuseServer,
       timeout: 120_000,
+      env: {
+        // Hermetic telemetry config consumed at request time by the force-dynamic root layout (#1169).
+        NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: `${baseUrl}/v1/traces`,
+        NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT: 'e2e-telemetry',
+        NEXT_PUBLIC_GIT_SHA: 'e2e-test-sha',
+        OPENPANEL_CLIENT_ID: 'e2e-telemetry-client',
+        OPENPANEL_API_URL: `${baseUrl}/openpanel-api`,
+        OPENPANEL_SCRIPT_URL: `${baseUrl}/openpanel-op1.js`,
+        OPENPANEL_ENVIRONMENT: 'e2e-telemetry',
+        NEXT_PUBLIC_APP_URL: baseUrl,
+      },
     },
     use: {
       baseURL: baseUrl,
@@ -54,6 +60,7 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
       {
         name: 'chromium',
         use: { ...devices['Desktop Chrome'] },
+        testIgnore: 'telemetry-emission.spec.ts',
       },
       {
         // #1827 G-mobile-lane: true mobile device profile (touch, mobile UA,
@@ -62,6 +69,11 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
         name: MOBILE_PROJECT_NAME,
         use: { ...devices['Pixel 7'] },
         testMatch: [...MOBILE_LANE_SPECS],
+      },
+      {
+        name: 'telemetry',
+        use: { ...devices['Desktop Chrome'] },
+        testMatch: 'telemetry-emission.spec.ts',
       },
     ],
   });
