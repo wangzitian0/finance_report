@@ -140,7 +140,6 @@ SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
     {
         "tests/e2e/test_version_check.py",
         "tests/e2e/test_production_readonly_smoke.py",
-        "tests/e2e/test_frontend_observability_epic024.py",
     }
 )
 
@@ -282,17 +281,10 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_production_readonly_smoke.py",
         (NEEDS_DEPLOYED_ENV,),
-        "prod_safe read-only probe of a persistent deployed environment.",
+        "prod_safe read-only probe of a persistent deployed environment and uncaught page errors.",
         frontend_paths=(
             "apps/frontend/src/app/login/",
             "apps/frontend/src/app/(main)/page.tsx",
-        ),
-    ),
-    _e2e(
-        "test_frontend_observability_epic024.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Probes deployed telemetry wiring (prod_safe smoke).",
-        frontend_paths=(
             "apps/frontend/src/components/FrontendTelemetry.tsx",
             "apps/frontend/src/components/RootClients.tsx",
             "apps/frontend/src/app/layout.tsx",

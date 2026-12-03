@@ -67,12 +67,6 @@ async def rows_read_by[T](db_engine, action: Callable[[], Awaitable[T]]) -> tupl
     return (totals, result)
 
 
-async def rows_read_by_get(db_engine, client, path: str):
-    totals, response = await rows_read_by(db_engine, lambda: client.get(path))
-    assert response.status_code == 200, (path, response.status_code, response.text[:300])
-    return (totals, response)
-
-
 def _tenant_waves(user_id: UUID, *, entries: int, transactions: int) -> list[list]:
     now = datetime.now(UTC)
     bank = Account(id=uuid4(), user_id=user_id, name="Bank", code="1001", type=AccountType.ASSET, currency="SGD")

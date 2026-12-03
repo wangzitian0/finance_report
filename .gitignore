@@ -50,3 +50,6 @@ tests/fixtures/pdf/output/
 
 # Benchmark local run report
 benchmark_run_report.json
+
+# Generated PDF fixture build lock
+.generate_test_pdfs.lock

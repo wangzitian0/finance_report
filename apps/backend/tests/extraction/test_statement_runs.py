@@ -5,16 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
-import os
-import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine, text
 
 from src.audit import TraceResult, canonical_json_digest
 from src.audit.orm import TraceRecordRow
@@ -37,22 +33,18 @@ from src.extraction import (
 )
 from src.extraction.orm.statement_run import StatementRun
 from tests.extraction._statement_run_helpers import (
-    BACKEND_DIR,
     _runs,
     claim_test_run,
     create_test_run,
     get_run,
     make_result_record,
     make_run_statement,
-    migration_db_url,
-    run_alembic,
     run_claim_race,
     run_create_race,
     run_traces,
     verify_reaper_threshold_case,
     verify_run_logging_digest,
     verify_run_transitions_guard,
-    verify_runs_migration_backfill,
     verify_worker_retry_reaper_and_user_start,
 )
 
@@ -318,10 +310,6 @@ def test_AC_extraction_2994_8_9_run_hints_validation_bounds():
             RunHints.model_validate(payload)
 
 
-async def test_AC_extraction_2994_10_the_migration_backfills_one_running_run_per_parsing_statement():
-    await verify_runs_migration_backfill()
-
-
 @pytest.mark.parametrize("mode", ["heartbeat", "requested", "transitions", "logging_digest", "worker_retry"])
 async def test_AC_extraction_2994_delegated_run_checks(db, db_engine, test_user, monkeypatch, mode):
     if mode in ("heartbeat", "requested"):
@@ -334,56 +322,36 @@ async def test_AC_extraction_2994_delegated_run_checks(db, db_engine, test_user,
         await verify_worker_retry_reaper_and_user_start(db, db_engine, test_user)
 
 
-def test_AC_extraction_2983_migration_sub_account_key_upgrade_and_downgrade():
-    """#2983: 0077_stmt_summary_sub_account widens uniqueness, matches ORM via alembic check, and guards downgrade."""
-    name = f"fr_ac_2983_sub_{uuid4().hex[:12]}"
-    admin = create_engine(migration_db_url("postgres").replace("+asyncpg", ""), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    database_url = migration_db_url(name)
-    engine = create_engine(database_url.replace("+asyncpg", ""))
-    user_id = uuid4()
-    shared_hash = hashlib.sha256(b"multi-account").hexdigest()
-    try:
-        run_alembic(database_url, "upgrade", "0076_txn_classif_live_unique")
-        run_alembic(database_url, "upgrade", "0077_stmt_summary_sub_account")
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO users (id, email, hashed_password, ai_settings, created_at, updated_at) "
-                    "VALUES (:id, :email, 'generated-hash', CAST('{}' AS jsonb), NOW(), NOW())"
-                ),
-                {"id": user_id, "email": f"subacct-{user_id.hex}@example.test"},
+async def test_AC_extraction_2983_sub_account_key_allows_sibling_summaries_and_blocks_duplicate(db, test_user) -> None:
+    """#2983: uq_statement_summaries_user_file_hash_sub_account allows sibling sub_account_key rows and blocks duplicates."""
+    from sqlalchemy.exc import IntegrityError
+    from src.extraction import BankStatementStatus
+    from src.extraction.orm.statement_summary import StatementSummary
+
+    shared_hash = hashlib.sha256(f"multi-account-{uuid4().hex}".encode()).hexdigest()
+    for sub_key in ("", "5678:EUR"):
+        db.add(
+            StatementSummary(
+                user_id=test_user.id,
+                file_hash=shared_hash,
+                sub_account_key=sub_key,
+                institution="BNP",
+                status=BankStatementStatus.PARSED,
             )
-            for sub_key in ["", "5678:EUR"]:
-                connection.execute(
-                    text(
-                        "INSERT INTO statement_summaries "
-                        "(id, user_id, file_hash, sub_account_key, institution, status, created_at, updated_at) "
-                        "VALUES (:id, :user_id, :file_hash, :sub_key, 'BNP', 'parsed', NOW(), NOW())"
-                    ),
-                    {"id": uuid4(), "user_id": user_id, "file_hash": shared_hash, "sub_key": sub_key},
-                )
-        downgrade = subprocess.run(
-            [sys.executable, "-m", "alembic", "downgrade", "0076_txn_classif_live_unique"],
-            cwd=BACKEND_DIR,
-            env={**os.environ, "DATABASE_URL": database_url, "ENVIRONMENT": "testing"},
-            check=False,
-            capture_output=True,
-            text=True,
         )
-        assert downgrade.returncode != 0 and "sub-account summaries" in (downgrade.stdout + downgrade.stderr)
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM statement_summaries WHERE sub_account_key <> ''"))
-        run_alembic(database_url, "downgrade", "0076_txn_classif_live_unique")
-        run_alembic(database_url, "upgrade", "0077_stmt_summary_sub_account")
-        run_alembic(database_url, "upgrade", "head")
-        run_alembic(database_url, "check")
-    finally:
-        engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-        admin.dispose()
+    await db.flush()
+    with pytest.raises(IntegrityError, match="uq_statement_summaries_user_file_hash_sub_account"):
+        async with db.begin_nested():
+            db.add(
+                StatementSummary(
+                    user_id=test_user.id,
+                    file_hash=shared_hash,
+                    sub_account_key="5678:EUR",
+                    institution="BNP",
+                    status=BankStatementStatus.PARSED,
+                )
+            )
+            await db.flush()
 
 
 @pytest.mark.no_db

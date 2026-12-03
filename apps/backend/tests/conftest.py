@@ -372,7 +372,7 @@ async def _cleanup_dirty_tables(engine) -> None:
     _DIRTY_TABLES.clear()
 
 
-_DB_FIXTURES = {"db", "db_engine", "client", "public_client", "test_user", "test_user_id", "db_session"}
+_DB_FIXTURES = {"db", "db_engine", "client", "public_client", "test_user", "test_user_id"}
 
 
 @pytest_asyncio.fixture(scope="function")

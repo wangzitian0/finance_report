@@ -13,7 +13,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-async def test_accounts(db: AsyncSession, test_user: User):
+async def seeded_accounts(db: AsyncSession, test_user: User):
     accounts = []
     cash_account = Account(id=uuid4(), user_id=test_user.id, name="Cash", type=AccountType.ASSET, currency="SGD")
     db.add(cash_account)
@@ -30,7 +30,7 @@ async def test_accounts(db: AsyncSession, test_user: User):
 
 
 @pytest.fixture
-async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Account]):
+async def seeded_entries(db: AsyncSession, test_user: User, seeded_accounts: list[Account]):
     entries = []
     draft_entry = JournalEntry(
         id=uuid4(),
@@ -44,7 +44,7 @@ async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Ac
     draft_line_debit = JournalLine(
         id=uuid4(),
         journal_entry_id=draft_entry.id,
-        account_id=test_accounts[0].id,
+        account_id=seeded_accounts[0].id,
         direction="DEBIT",
         amount=Decimal("100.00"),
         currency="SGD",
@@ -52,7 +52,7 @@ async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Ac
     draft_line_credit = JournalLine(
         id=uuid4(),
         journal_entry_id=draft_entry.id,
-        account_id=test_accounts[1].id,
+        account_id=seeded_accounts[1].id,
         direction="CREDIT",
         amount=Decimal("100.00"),
         currency="SGD",
@@ -72,7 +72,7 @@ async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Ac
     posted_line_debit = JournalLine(
         id=uuid4(),
         journal_entry_id=posted_entry.id,
-        account_id=test_accounts[0].id,
+        account_id=seeded_accounts[0].id,
         direction="DEBIT",
         amount=Decimal("200.00"),
         currency="SGD",
@@ -80,7 +80,7 @@ async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Ac
     posted_line_credit = JournalLine(
         id=uuid4(),
         journal_entry_id=posted_entry.id,
-        account_id=test_accounts[1].id,
+        account_id=seeded_accounts[1].id,
         direction="CREDIT",
         amount=Decimal("200.00"),
         currency="SGD",
@@ -95,14 +95,14 @@ async def test_entries(db: AsyncSession, test_user: User, test_accounts: list[Ac
 
 
 async def test_create_journal_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_accounts: list[Account]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
 ):
     entry_data = {
         "entry_date": "2023-01-15",
         "memo": "Test entry",
         "lines": [
-            {"account_id": str(test_accounts[0].id), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
-            {"account_id": str(test_accounts[1].id), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
+            {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
+            {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
         ],
     }
     response = await client.post("/journal-entries", json=entry_data)
@@ -122,14 +122,14 @@ async def test_create_journal_entry(
 
 
 async def test_create_unbalanced_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_accounts: list[Account]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
 ):
     invalid_data = {
         "entry_date": "2023-01-15",
         "memo": "Invalid entry",
         "lines": [
-            {"account_id": str(test_accounts[0].id), "direction": "DEBIT", "amount": "100.00"},
-            {"account_id": str(test_accounts[1].id), "direction": "CREDIT", "amount": "99.00"},
+            {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "100.00"},
+            {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "99.00"},
         ],
     }
     response = await client.post("/journal-entries", json=invalid_data)
@@ -166,12 +166,12 @@ async def test_effective_usd_base_defaults_line_currency_at_ledger_boundary(
 
 
 async def test_list_journal_entries(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_entries: list[JournalEntry]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
 ):
     response = await client.get("/journal-entries")
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
-    assert data["total"] >= len(test_entries)
+    assert data["total"] >= len(seeded_entries)
     assert len(data["items"]) > 0
     response = await client.get("/journal-entries?status_filter=draft")
     assert response.status_code == status.HTTP_200_OK
@@ -191,9 +191,9 @@ async def test_list_journal_entries(
 
 
 async def test_get_journal_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_entries: list[JournalEntry]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
 ):
-    entry = test_entries[0]
+    entry = seeded_entries[0]
     response = await client.get(f"/journal-entries/{entry.id}")
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
@@ -205,9 +205,9 @@ async def test_get_journal_entry(
 
 
 async def test_post_journal_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_entries: list[JournalEntry]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
 ):
-    draft_entry = next((e for e in test_entries if e.status == JournalEntryStatus.DRAFT), None)
+    draft_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.DRAFT), None)
     assert draft_entry is not None, "No draft entry found"
     legacy_response = await client.post(f"/journal-entries/{draft_entry.id}/postings")
     assert legacy_response.status_code == status.HTTP_400_BAD_REQUEST
@@ -247,9 +247,9 @@ async def test_post_journal_entry(
 
 
 async def test_void_journal_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_entries: list[JournalEntry]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
 ):
-    posted_entry = next((e for e in test_entries if e.status == JournalEntryStatus.POSTED), None)
+    posted_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.POSTED), None)
     assert posted_entry is not None, "No posted entry found"
     void_request = {"reason": "Test void reason"}
     response = await client.post(f"/journal-entries/{posted_entry.id}/voidings", json=void_request)
@@ -261,8 +261,8 @@ async def test_void_journal_entry(
     assert posted_entry.status == JournalEntryStatus.VOID
     assert posted_entry.void_reason == "Test void reason"
     assert posted_entry.void_reversal_entry_id is not None
-    draft_entry = next((e for e in test_entries if e.status == JournalEntryStatus.DRAFT), None)
-    assert draft_entry is not None, "test_entries fixture must contain a draft entry"
+    draft_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.DRAFT), None)
+    assert draft_entry is not None, "seeded_entries fixture must contain a draft entry"
     response = await client.post(f"/journal-entries/{draft_entry.id}/voidings", json=void_request)
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "posted" in response.json()["detail"].lower()
@@ -272,7 +272,7 @@ async def test_void_journal_entry(
 
 
 async def test_delete_journal_entry(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_accounts: list[Account]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
 ):
     draft_entry = JournalEntry(
         id=uuid4(),
@@ -286,7 +286,7 @@ async def test_delete_journal_entry(
     line_debit = JournalLine(
         id=uuid4(),
         journal_entry_id=draft_entry.id,
-        account_id=test_accounts[0].id,
+        account_id=seeded_accounts[0].id,
         direction="DEBIT",
         amount=Decimal("50.00"),
         currency="SGD",
@@ -294,7 +294,7 @@ async def test_delete_journal_entry(
     line_credit = JournalLine(
         id=uuid4(),
         journal_entry_id=draft_entry.id,
-        account_id=test_accounts[1].id,
+        account_id=seeded_accounts[1].id,
         direction="CREDIT",
         amount=Decimal("50.00"),
         currency="SGD",
@@ -372,7 +372,7 @@ async def test_journal_wire_bounds_and_tags_validation(client: AsyncClient, db: 
 
 
 async def test_void_journal_entry_truncates_memo_to_500_chars(
-    client: AsyncClient, db: AsyncSession, test_user: User, test_accounts: list[Account]
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
 ) -> None:
     memo = "M" * 500
     create_resp = await client.post(
@@ -382,8 +382,8 @@ async def test_void_journal_entry_truncates_memo_to_500_chars(
             "memo": memo,
             "rationale": "At-limit memo reversal truncation check",
             "lines": [
-                {"account_id": str(test_accounts[0].id), "direction": "DEBIT", "amount": "10.00", "currency": "SGD"},
-                {"account_id": str(test_accounts[1].id), "direction": "CREDIT", "amount": "10.00", "currency": "SGD"},
+                {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "10.00", "currency": "SGD"},
+                {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "10.00", "currency": "SGD"},
             ],
         },
     )

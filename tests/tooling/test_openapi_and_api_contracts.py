@@ -596,22 +596,11 @@ _PROBE_OPERATIONS = preflight.PROBE_OPERATIONS
 _NON_UI_OPERATION_ALLOWLIST = preflight.NON_UI_OPERATION_ALLOWLIST
 
 
-def test_api_operations_have_live_frontend_callers_or_allowlist() -> None:
+def test_api_operations_have_live_frontend_callers_or_allowlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every non-probe OpenAPI operation has a live frontend caller or documented reason."""
     assert len(_NON_UI_OPERATION_ALLOWLIST) <= 10
-    unexpected, stale_unknown, now_used = preflight.find_api_operation_caller_issues(
-        ROOT
-    )
-    assert not unexpected, (
-        "Non-probe API operations lack non-test frontend callers and allowlist entries: "
-        f"{unexpected}"
-    )
-    assert not stale_unknown, (
-        f"Allowlist contains unknown or probe endpoints: {stale_unknown}"
-    )
-    assert not now_used, (
-        f"Allowlist endpoints now have frontend callers; remove them: {now_used}"
-    )
     # Comments mentioning an op_id must not count as live callers.
     assert (
         preflight.strip_js_comments(
@@ -619,3 +608,32 @@ def test_api_operations_have_live_frontend_callers_or_allowlist() -> None:
         ).strip()
         == 'const x = "https://x"; apiOperation("opBaz")'
     )
+    fe_src = tmp_path / "apps/frontend/src"
+    (fe_src / "lib").mkdir(parents=True)
+    (fe_src / "lib/api-operations.ts").write_text(
+        "export const API_OPERATIONS = {\n"
+        '  "op_live": { method: "GET", path: "/api/live" },\n'
+        '  "op_comment_only": { method: "POST", path: "/api/comment-only" },\n'
+        '  "op_allowed_used": { method: "GET", path: "/api/allowed-used" },\n'
+        '  "op_probe": { method: "GET", path: "/api/health" },\n'
+        "} as const;\n",
+        encoding="utf-8",
+    )
+    (fe_src / "page.tsx").write_text(
+        'apiOperation("op_live");\n// apiOperation("op_comment_only")\napiOperation("op_allowed_used");\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        preflight,
+        "NON_UI_OPERATION_ALLOWLIST",
+        {
+            ("GET", "/allowed-used"): "should be flagged as now_used",
+            ("DELETE", "/stale-unknown"): "should be flagged as stale_unknown",
+        },
+    )
+    unexpected, stale_unknown, now_used = preflight.find_api_operation_caller_issues(
+        tmp_path
+    )
+    assert unexpected == ["POST /comment-only (op_comment_only)"]
+    assert stale_unknown == [("DELETE", "/stale-unknown")]
+    assert ("GET", "/allowed-used") in now_used

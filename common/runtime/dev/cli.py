@@ -98,6 +98,8 @@ def cmd_test(args, extra_args: list[str]):
     if args.e2e:
         run(
             uv_run(
+                "--group",
+                "e2e",
                 "python",
                 "-m",
                 "pytest",
@@ -116,6 +118,8 @@ def cmd_test(args, extra_args: list[str]):
     if args.perf:
         run(
             uv_run(
+                "--group",
+                "perf",
                 "python",
                 "-m",
                 "locust",

@@ -238,11 +238,6 @@ async def classify_transactions(
     return [by_txn[txn.id] for txn in transactions]
 
 
-def earlier_policy() -> ClassificationPolicy:
-    """A version-1 policy for the tests of the effective dates. The registry holds the live version only."""
-    return ClassificationPolicy(**{**transaction_classification.POLICY_VERSIONS[-1].model_dump(), "version": 1})
-
-
 async def classify_rows(db: AsyncSession, user_id, transactions) -> None:
     """Apply the stored rules and ask the model for the rows, as the classify run does before a test posts (#2994)."""
     for policy, rows in await policy_buckets(db, user_id, list(transactions)):

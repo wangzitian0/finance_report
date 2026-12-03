@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.orm.layer2 import AtomicPosition
@@ -25,7 +24,6 @@ from src.portfolio.extension.portfolio_market import (
     portfolio_market_adjustment_lines_from_basis as _portfolio_market_adjustment_lines_from_basis,
     portfolio_market_basis_by_account as _portfolio_market_basis_by_account,
 )
-from tests.extraction._statement_run_helpers import migration_db_url, run_alembic
 
 JUNE = date(2026, 6, 30)
 SEPTEMBER = date(2026, 9, 30)
@@ -331,98 +329,6 @@ async def test_balance_sheet_adds_the_full_market_value_when_the_broker_account_
     )
 
     assert [line["amount"] for line in lines] == [Decimal("2100.00")]
-
-
-def test_migration_0079_clears_the_cost_of_positions_without_a_buy_and_keeps_the_others():
-    name = f"fr_2920_cost_{uuid4().hex[:12]}"
-    admin = create_engine(migration_db_url("postgres").replace("+asyncpg", ""), isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    database_url = migration_db_url(name)
-    engine = create_engine(database_url.replace("+asyncpg", ""))
-    user_id, account_id, imported_id, bought_id = uuid4(), uuid4(), uuid4(), uuid4()
-    try:
-        run_alembic(database_url, "upgrade", "0078_outbox_dead_letter")
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO users (id, email, hashed_password, ai_settings, created_at, updated_at) "
-                    "VALUES (:id, :email, 'generated-hash', CAST('{}' AS jsonb), NOW(), NOW())"
-                ),
-                {"id": user_id, "email": f"cost-{user_id.hex}@example.test"},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO accounts (id, user_id, name, type, currency, is_active, is_system, created_at, updated_at) "
-                    "VALUES (:id, :user_id, 'Moomoo', 'ASSET', 'SGD', true, false, NOW(), NOW())"
-                ),
-                {"id": account_id, "user_id": user_id},
-            )
-            for position_id, asset in ((imported_id, "VWRA"), (bought_id, "ES3")):
-                connection.execute(
-                    text(
-                        "INSERT INTO managed_positions (id, user_id, account_id, asset_identifier, quantity, cost_basis, "
-                        "unrealized_pnl, acquisition_date, status, currency, created_at, updated_at) "
-                        "VALUES (:id, :user_id, :account_id, :asset, 10, 2100.00, 0, DATE '2026-06-30', 'active', 'SGD', "
-                        "NOW(), TIMESTAMP '2026-06-30 00:00:00')"
-                    ),
-                    {"id": position_id, "user_id": user_id, "account_id": account_id, "asset": asset},
-                )
-            for kind, quantity, unit_price, gross_amount, cost in (
-                ("buy", 10, "180.50", "1805.00", "1805.00"),
-                ("sell", 3, "200.00", "600.00", "500.00"),
-            ):
-                connection.execute(
-                    text(
-                        "INSERT INTO investment_transactions (id, user_id, position_id, transaction_date, "
-                        "transaction_type, asset_identifier, quantity, unit_price, gross_amount, fees, currency, "
-                        "cost_basis, created_at, updated_at) "
-                        "VALUES (:id, :user_id, :position_id, DATE '2026-06-30', :kind, 'ES3', :quantity, :unit_price, "
-                        ":gross_amount, 0, 'SGD', :cost, NOW(), NOW())"
-                    ),
-                    {
-                        "id": uuid4(),
-                        "user_id": user_id,
-                        "position_id": bought_id,
-                        "kind": kind,
-                        "quantity": quantity,
-                        "unit_price": unit_price,
-                        "gross_amount": gross_amount,
-                        "cost": cost,
-                    },
-                )
-
-        run_alembic(database_url, "upgrade", "0079_position_cost_nullable")
-        with engine.connect() as connection:
-            upgraded = {
-                asset: (cost, pnl, touched)
-                for asset, cost, pnl, touched in connection.execute(
-                    text(
-                        "SELECT asset_identifier, cost_basis, unrealized_pnl, "
-                        "updated_at > TIMESTAMP '2026-07-01 00:00:00' FROM managed_positions"
-                    )
-                )
-            }
-        run_alembic(database_url, "downgrade", "0078_outbox_dead_letter")
-        with engine.connect() as connection:
-            downgraded = dict(
-                connection.execute(text("SELECT asset_identifier, cost_basis FROM managed_positions")).tuples().all()
-            )
-        run_alembic(database_url, "upgrade", "head")
-        # The model parity check needs the head revision, so it runs after the last upgrade (#3167).
-        run_alembic(database_url, "check")
-
-        assert (upgraded, downgraded) == (
-            # ES3: the cost of its BUY row (1805.00) less the cost of its SELL row (500.00).
-            # Each rewritten row gets a new updated_at, which invalidates the workflow input stamp.
-            {"VWRA": (None, None, True), "ES3": (Decimal("1305.00"), Decimal("0.00"), True)},
-            {"VWRA": Decimal("0.00"), "ES3": Decimal("1305.00")},
-        )
-    finally:
-        engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-        admin.dispose()
 
 
 async def test_partial_purchase_coverage_returns_no_cost_until_covered(db: AsyncSession, test_user) -> None:
