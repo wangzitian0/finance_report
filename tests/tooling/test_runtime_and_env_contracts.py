@@ -93,9 +93,7 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     assert gen.main(["--check"]) == 0, capsys.readouterr().out
     assert "env manifests: ok" in capsys.readouterr().out
 
-    frontend = json.loads(
-        (gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8")
-    )
+    frontend = json.loads((gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8"))
     assert {f["env"] for f in frontend["fields"]} == {
         "NEXT_PUBLIC_API_URL",
         "NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT",
@@ -113,9 +111,7 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
 
     stale = tmp_path / ".env.example"
     stale.write_text(
-        gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8").replace(
-            "DEBUG=true", "DEBUG=false"
-        ),
+        gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8").replace("DEBUG=true", "DEBUG=false"),
         encoding="utf-8",
     )
     monkeypatch.setattr(gen, "ENV_EXAMPLE_PATH", stale)
@@ -123,29 +119,20 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     assert "+DEBUG=true" in capsys.readouterr().out
 
 
-def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> (
-    None
-):
+def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> None:
     """AC-runtime.guard-proofs.12 AC-runtime.guard-proofs.13 AC-runtime.guard-proofs.14 AC-runtime.env-empty-values.1"""
     fields = gen.collect_backend_fields()
     by_env_manifest = {entry["env"]: entry for entry in _committed_manifest()["fields"]}
-    env_example_keys = gen.env_example_documented_keys(
-        gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
-    )
+    env_example_keys = gen.env_example_documented_keys(gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8"))
     vault_fields = [f for f in fields if f["vault"]]
     assert vault_fields, "no vault-tagged fields found — the gate would be vacuous"
     for field in vault_fields:
         assert by_env_manifest[field["key"]]["injected"] is True, field["key"]
-        assert field["key"] in env_example_keys, (
-            f"vault-tagged {field['key']} missing from .env.example"
-        )
+        assert field["key"] in env_example_keys, f"vault-tagged {field['key']} missing from .env.example"
     assert _committed_manifest()["source"] == gen.MANIFEST_SOURCE
 
     by_env = _by_env()
-    assert (
-        by_env["DATABASE_URL"].provided_by
-        == "finance_report/postgres:POSTGRES_PASSWORD"
-    )
+    assert by_env["DATABASE_URL"].provided_by == "finance_report/postgres:POSTGRES_PASSWORD"
     api_key = by_env["LLM_API_KEY"]
     assert (api_key.source, api_key.empty_ok, api_key.store_key, api_key.aliases) == (
         "human",
@@ -154,9 +141,7 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
         (),
     )
     for env_name in ("GIT_COMMIT_SHA", "CONFIGURATION_SHA256"):
-        assert by_env[env_name].source == "release" and by_env[env_name].injected, (
-            env_name
-        )
+        assert by_env[env_name].source == "release" and by_env[env_name].injected, env_name
     for env_name in (
         "ENVIRONMENT",
         "CORS_ORIGINS",
@@ -168,9 +153,7 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
     ):
         assert by_env[env_name].source == "decision", env_name
         assert by_env[env_name].injected and not by_env[env_name].store_backed, env_name
-    assert (
-        by_env["OPENPANEL_CLIENT_ID"].empty_ok and by_env["S3_PUBLIC_BUCKET"].empty_ok
-    )
+    assert by_env["OPENPANEL_CLIENT_ID"].empty_ok and by_env["S3_PUBLIC_BUCKET"].empty_ok
     for model_env in (
         "LLM_LARGE_MODEL",
         "LLM_SMALL_MODEL",
@@ -191,9 +174,7 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
         assert retired not in declared, retired
 
     chains = {f.env: f.aliases for f in by_env.values() if f.aliases}
-    assert chains == {}, (
-        f"an alias chain is back; add an empty-value scan for it first: {chains}"
-    )
+    assert chains == {}, f"an alias chain is back; add an empty-value scan for it first: {chains}"
     assert by_env["DATABASE_URL"].sensitive is True
     assert by_env["REDIS_URL"].sensitive is True
 
@@ -239,9 +220,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     ]
 
     payload = _hooks_payload()
-    payload["checks"] = [
-        c for c in payload["checks"] if c["id"] != "prod_readonly_smoke"
-    ]
+    payload["checks"] = [c for c in payload["checks"] if c["id"] != "prod_readonly_smoke"]
     assert gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'prod.post'"
     ]
@@ -251,10 +230,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         *payload["checks"][1].get("optional_env", []),
         "NOT_A_REAL_KEY",
     ]
-    assert any(
-        "'NOT_A_REAL_KEY'" in err
-        for err in gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
-    )
+    assert any("'NOT_A_REAL_KEY'" in err for err in gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)))
 
     hooks = RuntimeHooksManifest.from_file(HOOKS_PATH)
     check_ids = [c.id for c in hooks.checks]
@@ -289,10 +265,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert "real_provider" not in by_id["core_journey"].needs
 
     audit_checks = checks_for("scheduled_audit")
-    assert (
-        sum(c.timeout_seconds for c in audit_checks)
-        <= CELL_POLICIES["scheduled_audit"].budget_seconds
-    )
+    assert sum(c.timeout_seconds for c in audit_checks) <= CELL_POLICIES["scheduled_audit"].budget_seconds
     for oracle_id in ("pdf_corpus_oracle", "financial_scenario_benchmark"):
         cmd = " ".join(by_id[oracle_id].argv)
         assert "--json-report" in cmd
@@ -346,14 +319,10 @@ def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(
     minio_yml.unlink()
     assert toolchain_contract.run_contract(minio_dir) == 1
 
-    monkeypatch.setattr(
-        sys, "argv", ["check_toolchain_contract.py", "--repo-root", str(ROOT)]
-    )
+    monkeypatch.setattr(sys, "argv", ["check_toolchain_contract.py", "--repo-root", str(ROOT)])
     assert toolchain_contract.main() == 0
     with pytest.raises(SystemExit) as exc_info:
-        runpy.run_path(
-            Path(toolchain_contract.__file__).as_posix(), run_name="__main__"
-        )
+        runpy.run_path(Path(toolchain_contract.__file__).as_posix(), run_name="__main__")
     assert exc_info.value.code == 0
 
 
@@ -365,9 +334,7 @@ def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(
         for image in ("minio", "minio_client")
     ],
 )
-def test_minio_image_drift_fails_in_each_environment(
-    tmp_path: Path, path: str, image_key: str
-) -> None:
+def test_minio_image_drift_fails_in_each_environment(tmp_path: Path, path: str, image_key: str) -> None:
     """AC-testing.toolchain.1"""
     _copy_contract_inputs(tmp_path)
     image = toolchain_contract.load_toolchain(tmp_path)["images"][image_key]
@@ -382,9 +349,7 @@ def test_minio_image_drift_fails_in_each_environment(
 
 
 @pytest.mark.parametrize("quote", ["", "'", '"'])
-def test_minio_image_formatting_variants_are_accepted(
-    tmp_path: Path, quote: str
-) -> None:
+def test_minio_image_formatting_variants_are_accepted(tmp_path: Path, quote: str) -> None:
     """AC-testing.toolchain.1"""
     _copy_contract_inputs(tmp_path)
     image = toolchain_contract.load_toolchain(tmp_path)["images"]["minio"]
@@ -425,12 +390,8 @@ def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
         names = {c.name for c in preflight.select_checks([path], tier="static")}
         assert "lockfile-registry" in names, f"{path} did not select lockfile-registry"
 
-    workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    )
-    lint_commands = "\n".join(
-        str(s.get("run", "")) for s in workflow["jobs"]["lint"]["steps"]
-    )
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    lint_commands = "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["lint"]["steps"])
     assert "common.testing.preflight" in lint_commands
     assert any(c.name == "lockfile-registry" for c in preflight.CHECKS)
 
@@ -518,9 +479,7 @@ def test_AC_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
             read_sdk_pin(tmp_path)
 
     (backend / "uv.lock").write_text(lock, encoding="utf-8")
-    (backend / "pyproject.toml").write_text(
-        project.replace("1.9.2", "1.9.3"), encoding="utf-8"
-    )
+    (backend / "pyproject.toml").write_text(project.replace("1.9.2", "1.9.3"), encoding="utf-8")
     with pytest.raises(ValueError, match="infra2-sdk"):
         read_sdk_pin(tmp_path)
 
@@ -568,16 +527,12 @@ def test_AC_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
         ("uv.lock", '[[package]]\nversion = "1.5.1"\n', "package"),
     ],
 )
-def test_sdk_pin_reports_malformed_field(
-    tmp_path: Path, filename: str, content: str, field: str
-) -> None:
+def test_sdk_pin_reports_malformed_field(tmp_path: Path, filename: str, content: str, field: str) -> None:
     """AC-runtime.sdk-pin.1"""
     backend = tmp_path / "apps/backend"
     backend.mkdir(parents=True)
     for name in ("pyproject.toml", "uv.lock"):
-        (backend / name).write_text(
-            (ROOT / "apps/backend" / name).read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        (backend / name).write_text((ROOT / "apps/backend" / name).read_text(encoding="utf-8"), encoding="utf-8")
     (backend / filename).write_text(content, encoding="utf-8")
     with pytest.raises(ValueError, match=f"{filename}.*{field}"):
         read_sdk_pin(tmp_path)
@@ -592,9 +547,7 @@ def test_background_jobs_dependencies_and_cli() -> None:
     cli_names = [job.cli_name for job in BACKGROUND_JOBS]
     assert len(job_names) == len(set(job_names)) >= 4
     assert len(cli_names) == len(set(cli_names))
-    in_process_names = {
-        job.name for job in BACKGROUND_JOBS if job.scheduler == "in_process"
-    }
+    in_process_names = {job.name for job in BACKGROUND_JOBS if job.scheduler == "in_process"}
     prefect_names = {job.name for job in BACKGROUND_JOBS if job.scheduler == "prefect"}
     assert in_process_names == {"outbox_relay"}
     assert prefect_names == {
@@ -617,22 +570,18 @@ def test_background_jobs_dependencies_and_cli() -> None:
     task_calls = [
         node.lineno
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "create_task"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "create_task"
     ]
     assert len(task_calls) == 1
 
-    pyproject = tomllib.loads(
-        (BACKEND_DIR / "pyproject.toml").read_text(encoding="utf-8")
-    )
+    pyproject = tomllib.loads((BACKEND_DIR / "pyproject.toml").read_text(encoding="utf-8"))
     assert "main.py" not in pyproject["tool"]["coverage"]["run"]["omit"]
 
     ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    tooling_coveragerc = ci_workflow.split("cat > /tmp/tooling.coveragerc <<'EOF'", 1)[
-        1
-    ].split("EOF", 1)[0]
-    assert "apps/backend/src/main.py" not in tooling_coveragerc
+    assert (
+        "--cov=apps/backend/src"
+        not in ci_workflow.split("Run tooling suite", 1)[1].split("backend-coverage-gate", 1)[0]
+    )
 
     py_bin = str(BACKEND_DIR / ".venv/bin/python")
     proc = subprocess.run(
@@ -666,20 +615,11 @@ def test_background_jobs_dependencies_and_cli() -> None:
     combined = "\n".join(
         path.read_text(encoding="utf-8")
         for path in sorted((BACKEND_DIR / "src").rglob("*.py"))
-        if path.relative_to(BACKEND_DIR / "src").as_posix()
-        not in {"boot.py", "config.py"}
-        and not path.relative_to(BACKEND_DIR / "src")
-        .as_posix()
-        .startswith(("runtime/", "schemas/"))
+        if path.relative_to(BACKEND_DIR / "src").as_posix() not in {"boot.py", "config.py"}
+        and not path.relative_to(BACKEND_DIR / "src").as_posix().startswith(("runtime/", "schemas/"))
     )
-    missing = [
-        dep
-        for dep, markers in expected_consumers.items()
-        if not any(m in combined for m in markers)
-    ]
-    assert missing == [], (
-        f"DEPENDENCY_MANIFEST entries with zero runtime consumers: {missing}"
-    )
+    missing = [dep for dep, markers in expected_consumers.items() if not any(m in combined for m in markers)]
+    assert missing == [], f"DEPENDENCY_MANIFEST entries with zero runtime consumers: {missing}"
 
 
 def test_AC1_10_4_csp_script_src_allows_external_hosts_and_blocks_unsafe_eval(
@@ -718,16 +658,11 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
 ) -> None:
     """Docs build must provision uv for hooks, and runtime hooks must install into active Python."""
     toolchain = toolchain_contract.load_toolchain(ROOT)
-    docs_wf = yaml.safe_load(
-        (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
-    )
+    docs_wf = yaml.safe_load((ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8"))
     assert docs_wf["env"]["UV_VERSION"] == toolchain["runtime"]["uv"]
 
     build_steps = docs_wf["jobs"]["build"]["steps"]
-    assert any(
-        step.get("uses") == "./.github/actions/setup-backend-env"
-        for step in build_steps
-    ), (
+    assert any(step.get("uses") == "./.github/actions/setup-backend-env" for step in build_steps), (
         "docs.yml must invoke ./.github/actions/setup-backend-env so mkdocs hooks can run uv"
     )
 
@@ -759,17 +694,9 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     }
     assert len(bootstraps) == 10
     for cid, cmd in bootstraps:
-        assert "--system" not in cmd, (
-            f"{cid} bootstrap must target active Python instead of --system"
-        )
-        assert '--python "$(command -v python)"' in cmd, (
-            f"{cid} missing active-python flag"
-        )
+        assert "--system" not in cmd, f"{cid} bootstrap must target active Python instead of --system"
+        assert '--python "$(command -v python)"' in cmd, f"{cid} missing active-python flag"
         if cid in api_only_hooks:
-            assert "playwright" not in cmd, (
-                f"{cid} does not use browser; omit playwright install"
-            )
+            assert "playwright" not in cmd, f"{cid} does not use browser; omit playwright install"
         else:
-            assert "python -m playwright install chromium" in cmd, (
-                f"{cid} missing python -m playwright"
-            )
+            assert "python -m playwright install chromium" in cmd, f"{cid} missing python -m playwright"

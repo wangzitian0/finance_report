@@ -20,6 +20,7 @@ import heapq
 import json
 import statistics
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -40,11 +41,7 @@ def discover_test_files(
         for path in root.rglob(TEST_FILE_GLOB)
         if path.is_file()
         and "__pycache__" not in path.parts
-        and not (
-            excluded
-            and len(path.relative_to(root).parts) > 1
-            and path.relative_to(root).parts[0] in excluded
-        )
+        and not (excluded and len(path.relative_to(root).parts) > 1 and path.relative_to(root).parts[0] in excluded)
     )
 
 
@@ -85,13 +82,64 @@ def split_files(
     return [sorted(group) for group in groups]
 
 
+def _resolve_testcase_file(classname: str, backend_root: Path) -> tuple[str, tuple[str, ...]] | None:
+    parts = [part for part in classname.split(".") if part]
+    for idx in range(len(parts), 0, -1):
+        candidate = backend_root.joinpath(*parts[: idx - 1], f"{parts[idx - 1]}.py")
+        if candidate.is_file():
+            return candidate.relative_to(backend_root).as_posix(), tuple(parts[idx:])
+    return None
+
+
+def refresh_durations_from_junit(
+    junit_dir: Path,
+    backend_root: Path,
+    *,
+    existing_durations: Mapping[str, float] | None = None,
+) -> dict[str, float]:
+    """Build sorted node-id durations from CI JUnit XML files for every discovered test file."""
+    xml_paths = sorted(junit_dir.rglob("*.xml"))
+    if not xml_paths:
+        raise ValueError(f"No JUnit XML files found under {junit_dir}")
+
+    measured: dict[str, float] = {}
+    for xml_path in xml_paths:
+        tree = ET.parse(xml_path)
+        for case in tree.getroot().iter("testcase"):
+            classname = (case.get("classname") or "").strip()
+            test_name = (case.get("name") or "").strip()
+            if not classname or not test_name:
+                continue
+            resolved = _resolve_testcase_file(classname, backend_root)
+            if resolved is None:
+                if classname.startswith("tests."):
+                    raise ValueError(f"Could not resolve JUnit classname '{classname}' under {backend_root}")
+                continue
+            rel_path, qualifiers = resolved
+            node_id = "::".join((rel_path, *qualifiers, test_name))
+            duration = max(0.001, round(float(case.get("time") or "0"), 4))
+            previous = measured.get(node_id)
+            if previous is None or duration > previous:
+                measured[node_id] = duration
+
+    represented_files = set(file_durations(measured))
+    existing = existing_durations or {}
+    for test_file in discover_test_files(backend_root):
+        if test_file in represented_files:
+            continue
+        preserved = {k: float(v) for k, v in existing.items() if k.split("::", 1)[0] == test_file and float(v) > 0}
+        if not preserved:
+            raise ValueError(f"Missing JUnit testcases and existing duration seed for {test_file}")
+        measured.update(preserved)
+
+    return dict(sorted(measured.items()))
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--splits", type=int, required=True)
-    parser.add_argument("--group", type=int, required=True)
-    parser.add_argument(
-        "--splitting-algorithm", choices=[LEAST_DURATION], default=LEAST_DURATION
-    )
+    parser.add_argument("--splits", type=int, default=None)
+    parser.add_argument("--group", type=int, default=None)
+    parser.add_argument("--splitting-algorithm", choices=[LEAST_DURATION], default=LEAST_DURATION)
     parser.add_argument("--durations-path", type=Path, required=True)
     parser.add_argument(
         "--backend-root",
@@ -105,17 +153,37 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=[],
         help="Immediate subdirectory under tests/ to exclude from sharded discovery.",
     )
+    parser.add_argument(
+        "--refresh-from-junit",
+        type=Path,
+        default=None,
+        help="Refresh --durations-path from JUnit XML files under this directory.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    if not 1 <= args.group <= args.splits:
-        print(f"--group must be within 1..{args.splits}", file=sys.stderr)
-        return 2
     seed_path = args.durations_path
     if not seed_path.is_absolute():
         seed_path = args.backend_root / seed_path
+    if args.refresh_from_junit is not None:
+        existing = json.loads(seed_path.read_text(encoding="utf-8")) if seed_path.is_file() else {}
+        refreshed = refresh_durations_from_junit(
+            args.refresh_from_junit,
+            args.backend_root,
+            existing_durations=existing,
+        )
+        seed_path.parent.mkdir(parents=True, exist_ok=True)
+        seed_path.write_text(json.dumps(refreshed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Refreshed {len(refreshed)} duration entries in {seed_path}")
+        return 0
+    if args.splits is None or args.group is None:
+        print("--splits and --group are required unless --refresh-from-junit is set", file=sys.stderr)
+        return 2
+    if not 1 <= args.group <= args.splits:
+        print(f"--group must be within 1..{args.splits}", file=sys.stderr)
+        return 2
     durations = json.loads(seed_path.read_text(encoding="utf-8"))
     files = discover_test_files(args.backend_root, exclude_subdirs=args.exclude_subdir)
     if not files:

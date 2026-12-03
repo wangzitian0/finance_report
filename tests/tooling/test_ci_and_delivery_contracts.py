@@ -1003,7 +1003,10 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     pw_with = [s.get("with", {}).get("name") for s in pw_steps if isinstance(s, dict)]
     pw_runs = "\n".join(str(s.get("run", "")) for s in pw_steps if isinstance(s, dict))
     assert any("download-artifact" in u for u in pw_uses) and "frontend-next-build" in pw_with
-    assert "npm run test:e2e" in pw_runs and "npm run test:e2e:telemetry" in pw_runs
+    assert "npm run test:e2e" in pw_runs and "npm run test:e2e:telemetry" not in pw_runs
+    pw_cfg = (ROOT / "apps/frontend/playwright.config.ts").read_text(encoding="utf-8")
+    assert "name: 'telemetry'" in pw_cfg and "testMatch: 'telemetry-emission.spec.ts'" in pw_cfg
+    assert not (ROOT / "apps/frontend/playwright.telemetry.config.ts").exists()
 
     # Ensure Vitest does not read backend paths (cross-layer isolation)
     fe_files = [f for f in (ROOT / "apps/frontend/src").rglob("*") if f.is_file()] + [
@@ -2120,7 +2123,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
     action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
     steps = action["runs"]["steps"]
     assert any(s.get("uses") == "actions/setup-node@v6" for s in steps)
-    cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v4")
+    cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v5")
     assert cache_step["with"]["path"] == "apps/frontend/node_modules"
     assert cache_step["with"]["key"].startswith("frontend-node-modules-${{ runner.os }}-node-")
     assert "hashFiles('apps/frontend/package-lock.json')" in cache_step["with"]["key"]
@@ -2161,13 +2164,64 @@ def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     action_text = (ROOT / ".github/actions/install-infra2-sdk/action.yml").read_text(encoding="utf-8")
     action = yaml.safe_load(action_text)
     steps = action["runs"]["steps"]
-    cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v4")
+    cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v5")
     assert "pin_hash" in cache_step["with"]["key"]
     assert "common/runtime/sdk_pin.py" in action_text
     assert "sha256sum --check" in action_text
     install_step = next(s for s in steps if "pip install" in str(s.get("run", "")))
     install_run = str(install_step["run"])
     assert install_run.index("sha256sum --check") < install_run.index("pip install")
+
+    pw_action = yaml.safe_load((ROOT / ".github/actions/install-playwright/action.yml").read_text(encoding="utf-8"))
+    pw_steps = pw_action["runs"]["steps"]
+    pw_cache = next(s for s in pw_steps if s.get("uses") == "actions/cache@v5")
+    assert pw_cache.get("id")
+    pw_install = next(s for s in pw_steps if s.get("name") == "Install Playwright browser")
+    assert f"steps.{pw_cache['id']}.outputs.cache-hit != 'true'" in str(pw_install.get("if", ""))
+
+
+def test_backend_duration_seed_refresh_and_placeholder_ratchet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """JUnit duration refresh covers every test file and preflight rejects > 5% 0.05s placeholders."""
+    from common.testing.backend_shard import refresh_durations_from_junit
+
+    backend_dir = tmp_path / "apps" / "backend"
+    (backend_dir / "tests" / "pkg").mkdir(parents=True)
+    (backend_dir / "tests" / "pkg" / "test_alpha.py").write_text("def test_one(): pass\n", encoding="utf-8")
+    (backend_dir / "tests" / "pkg" / "test_beta.py").write_text("def test_two(): pass\n", encoding="utf-8")
+
+    junit_dir = tmp_path / "junit"
+    junit_dir.mkdir()
+    (junit_dir / "shard1.xml").write_text(
+        '<testsuites><testsuite name="pytest" tests="2">'
+        '<testcase classname="tests.pkg.test_alpha.TestSuite" name="test_one" time="1.23456" />'
+        '<testcase classname="tests.pkg.test_beta" name="test_two" time="0.0001" />'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    refreshed = refresh_durations_from_junit(junit_dir, backend_dir)
+    assert refreshed == {
+        "tests/pkg/test_alpha.py::TestSuite::test_one": 1.2346,
+        "tests/pkg/test_beta.py::test_two": 0.001,
+    }
+
+    bad_seed = {
+        "tests/pkg/test_alpha.py::test_one": 1.0,
+        **{f"tests/pkg/test_beta.py::test_{i}": 0.05 for i in range(500)},
+    }
+    seed_path = backend_dir / "ci" / "backend-test-durations.json"
+    seed_path.parent.mkdir(parents=True)
+    seed_path.write_text(json.dumps(bad_seed), encoding="utf-8")
+    assert preflight._gate_backend_duration_seed(tmp_path) == 1
+    assert "placeholder ratio too high" in capsys.readouterr().err
+
+    good_seed = {
+        "tests/pkg/test_alpha.py::test_one": 1.0,
+        **{f"tests/pkg/test_beta.py::test_{i}": 0.021 for i in range(500)},
+    }
+    seed_path.write_text(json.dumps(good_seed), encoding="utf-8")
+    assert preflight._gate_backend_duration_seed(tmp_path) == 0
 
 
 def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:

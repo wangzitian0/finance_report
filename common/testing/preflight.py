@@ -783,6 +783,16 @@ def _gate_backend_duration_seed(repo_root: Path) -> int:
             file=sys.stderr,
         )
         return 1
+    placeholder_count = sum(1 for v in durations.values() if float(v) == 0.05)
+    placeholder_ratio = placeholder_count / len(durations)
+    if placeholder_ratio > 0.05:
+        print(
+            f"ERROR: backend duration seed placeholder ratio too high "
+            f"({placeholder_count}/{len(durations)} = {placeholder_ratio:.1%} > 5.0%); "
+            "refresh ci/backend-test-durations.json from CI JUnit XMLs.",
+            file=sys.stderr,
+        )
+        return 1
     files = discover_test_files(backend_root)
     per_file = file_durations(durations)
     missing = sorted(set(files) - set(per_file))

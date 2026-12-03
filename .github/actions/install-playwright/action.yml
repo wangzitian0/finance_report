@@ -38,6 +38,7 @@ runs:
         echo "Playwright ${version}"
 
     - name: Cache Playwright browsers
+      id: cache-playwright
       uses: actions/cache@v5
       with:
         path: ~/.cache/ms-playwright
@@ -54,6 +55,7 @@ runs:
     # downloads in seconds. If an image drops a library, chromium fails to launch with
     # "Host system is missing dependencies"; then add `playwright install-deps` here.
     - name: Install Playwright browser
+      if: steps.cache-playwright.outputs.cache-hit != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:

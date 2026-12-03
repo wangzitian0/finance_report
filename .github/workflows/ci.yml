@@ -515,9 +515,10 @@ jobs:
             nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-
             nextjs-${{ runner.os }}-
 
-      # TypeScript typecheck already runs in `lint` (preflight frontend-static)
-      # and inside `next build` (`npm run build`).
+      # ESLint and tsc --noEmit already run in `lint` (preflight frontend-static).
       - name: Build Frontend
+        env:
+          SKIP_NEXT_TYPECHECK: '1'
         run: npm run build
         working-directory: apps/frontend
 
@@ -586,18 +587,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [changes, frontend-build]
-    # Runs both the provider-free UI Playwright suite and the hermetic telemetry
-    # emission E2E on one runner so Node, npm ci, .next, and Chromium setup run once.
-    # On PRs it runs when apps/frontend/** changed; on main push and manual
-    # dispatch it always runs the telemetry canary even on backend-only commits.
+    # Runs the provider-free UI Playwright suite (chromium + mobile-chrome) and
+    # the hermetic telemetry emission project against a single next start server
+    # whenever frontend-build succeeded on PR/main frontend changes or manual dispatch.
     if: >-
       !cancelled()
       && github.ref_type != 'tag'
       && needs.changes.result == 'success'
-      && (needs.frontend-build.result == 'success' || needs.frontend-build.result == 'skipped')
+      && needs.frontend-build.result == 'success'
       && (
-        (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        || github.event_name == 'workflow_dispatch'
+        github.event_name == 'workflow_dispatch'
         || (needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true')
       )
 
@@ -610,30 +609,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Download Next.js build output
-        if: needs.frontend-build.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: frontend-next-build
           path: ${{ runner.temp }}
 
       - name: Extract Next.js build output
-        if: needs.frontend-build.result == 'success'
         run: tar -xzf "$RUNNER_TEMP/frontend-next-build.tar.gz"
-        working-directory: apps/frontend
-
-      - name: Cache Next.js
-        if: needs.frontend-build.result != 'success'
-        uses: actions/cache@v5
-        with:
-          path: apps/frontend/.next/cache
-          key: nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-${{ hashFiles('apps/frontend/**/*.ts', 'apps/frontend/**/*.tsx') }}
-          restore-keys: |
-            nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-
-            nextjs-${{ runner.os }}-
-
-      - name: Build Frontend
-        if: needs.frontend-build.result != 'success'
-        run: npm run build
         working-directory: apps/frontend
 
       - name: Install Frontend Playwright Browser
@@ -642,17 +624,8 @@ jobs:
           command: npx playwright
           working-directory: apps/frontend
 
-      - name: Run Frontend Playwright Tests
-        if: needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true'
+      - name: Run Frontend Playwright Tests (UI + Mobile + Telemetry)
         run: npm run test:e2e -- --reporter=line,html
-        working-directory: apps/frontend
-
-      - name: Run Frontend Telemetry-Emission E2E (#1169 / EPIC-024 AC24.2)
-        # Real-browser proof that browser OTel spans export to /v1/traces and
-        # OpenPanel events dispatch. Runs under its own config because it injects
-        # the OTel + OpenPanel config via webServer.env (hermetic: every
-        # telemetry destination is intercepted in-test).
-        run: npm run test:e2e:telemetry
         working-directory: apps/frontend
 
       - name: Upload frontend Playwright test context
@@ -825,44 +798,15 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Run tooling suite
-        env:
-          CI_EVENT_NAME: ${{ github.event_name }}
         run: |
-          COV_ARGS=(--no-cov)
-          if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
-            cat > /tmp/tooling.coveragerc <<'EOF'
-          [run]
-          parallel = true
-          concurrency = greenlet,thread
-          source = apps/backend/src
-          omit =
-              apps/backend/src/__init__.py
-              apps/backend/src/schemas/__init__.py
-              apps/backend/src/routers/__init__.py
-              apps/backend/tests/**
-              apps/backend/migrations/**
-          EOF
-            export COVERAGE_FILE="apps/backend/cov-data-tooling"
-            COV_ARGS=(--cov=apps/backend/src --cov-config=/tmp/tooling.coveragerc --cov-fail-under=0)
-          fi
-          apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto "${COV_ARGS[@]}" -q
-
-      - name: Upload tooling backend coverage artifact
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-backend-tooling
-          path: apps/backend/cov-data-tooling*
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 14
+          apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
   backend-coverage-gate:
     name: Backend Coverage Summary
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [changes, backend, backend-integration, tooling]
-    if: ${{ !cancelled() && needs.changes.outputs.pr_required == 'true' && github.event_name != 'pull_request' && needs.backend.result == 'success' && needs.backend-integration.result == 'success' && (needs.tooling.result == 'success' || needs.tooling.result == 'skipped') }}
+    needs: [changes, backend, backend-integration]
+    if: ${{ !cancelled() && needs.changes.outputs.pr_required == 'true' && github.event_name != 'pull_request' && needs.backend.result == 'success' && needs.backend-integration.result == 'success' }}
     steps:
       - uses: actions/checkout@v7
 

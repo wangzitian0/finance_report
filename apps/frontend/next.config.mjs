@@ -136,6 +136,12 @@ export function getSecurityHeaders() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
     output: 'standalone',
+    eslint: {
+        ignoreDuringBuilds: true,
+    },
+    typescript: {
+        ignoreBuildErrors: process.env.SKIP_NEXT_TYPECHECK === '1',
+    },
     async headers() {
         return [
             {
