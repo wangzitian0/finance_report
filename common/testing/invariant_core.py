@@ -53,7 +53,7 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
         "apps/backend/tests/ledger/test_ledger_schema_invariants.py",
         "apps/backend/tests/infra/test_financial_fact_schema_invariants.py",
         "apps/backend/tests/infra/test_audit_anchor_schema_invariants.py",
-        "apps/backend/tests/infra/test_trigger_function_drift.py",
+        "apps/backend/tests/schema_migrations/test_trigger_function_drift.py",
         "apps/backend/tests/infra/test_schema_guardrails.py",
         "apps/backend/tests/platform/test_outbox_atomicity.py",
     ),
@@ -96,8 +96,7 @@ FRONTEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
 )
 
 _REL_FILE_TO_MODULE: dict[str, str] = {
-    rel: rel.removesuffix(".py").replace("/", ".")
-    for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
+    rel: rel.removesuffix(".py").replace("/", ".") for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
 }
 
 
@@ -187,14 +186,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     xml_paths = sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
     summary = summarize_junit_xmls(xml_paths)
     if summary is None:
-        print(
-            f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output."
-        )
+        print(f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output.")
         return 1 if args.fail_on_error else 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    args.output.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote invariant_core summary to {args.output}")
     if args.fail_on_error and not summary["ok"]:
         return 1

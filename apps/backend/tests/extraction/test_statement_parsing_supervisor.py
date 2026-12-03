@@ -91,7 +91,7 @@ async def test_parsing_heartbeat_enforces_max_wall_clock_seconds(db, test_user):
             interval_seconds=0.01,
             max_wall_clock_seconds=0.04,
         ):
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(5.0)
     assert (
         classify_run_failure_code(error_type=type(exc_info.value).__name__, message=str(exc_info.value))
         is RunFailureCode.PARSE_WALL_CLOCK_TIMEOUT

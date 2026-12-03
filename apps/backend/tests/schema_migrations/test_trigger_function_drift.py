@@ -20,6 +20,8 @@ import src.orm_registry
 import src.platform.extension.sql
 from src.database import Base
 
+pytestmark = [pytest.mark.no_db]
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 FUNCTION_QUERY = text(
     "SELECT p.proname, pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname LIKE 'fr\\_%' ORDER BY p.proname"
@@ -43,18 +45,22 @@ async def _definitions(engine: AsyncEngine) -> dict[str, str]:
 
 
 @pytest_asyncio.fixture
-async def scratch_databases(test_database_url: str) -> AsyncIterator[tuple[str, str]]:
+async def scratch_databases(test_database_url: str) -> AsyncIterator[tuple[str | None, str]]:
     suffix = uuid.uuid4().hex[:8]
-    names = (f"drift_migrated_{suffix}", f"drift_orm_{suffix}")
-    admin = create_async_engine(_url(test_database_url, "postgres"), isolation_level="AUTOCOMMIT")
+    migrated_env_url = os.environ.get("MIGRATED_DATABASE_URL", "").strip()
+    base_url = migrated_env_url or test_database_url
+    orm_name = f"finance_report_test_drift_orm_{suffix}"
+    migrated_name: str | None = None if migrated_env_url else f"finance_report_test_drift_migrated_{suffix}"
+    create_names = (orm_name,) if migrated_name is None else (migrated_name, orm_name)
+    admin = create_async_engine(_url(base_url, "postgres"), isolation_level="AUTOCOMMIT")
     try:
         async with admin.connect() as conn:
-            for name in names:
+            for name in create_names:
                 await conn.execute(text(f'CREATE DATABASE "{name}"'))
-        yield names
+        yield migrated_name, orm_name
     finally:
         async with admin.connect() as conn:
-            for name in names:
+            for name in create_names:
                 await conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         await admin.dispose()
 
@@ -89,20 +95,27 @@ def _describe(migrated: dict[str, str], orm: dict[str, str], migration_only: fro
 
 
 async def test_AC_ledger_14_7_alembic_and_orm_schemas_hold_the_same_functions_and_triggers(
-    test_database_url: str, scratch_databases: tuple[str, str]
+    test_database_url: str, scratch_databases: tuple[str | None, str]
 ) -> None:
     migrated_name, orm_name = scratch_databases
-    res = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=BACKEND_DIR,
-        env={**os.environ, "DATABASE_URL": _url(test_database_url, migrated_name)},
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert res.returncode == 0, f"alembic failed:\n{res.stdout[-2000:]}\n{res.stderr[-4000:]}"
-    orm_engine = create_async_engine(_url(test_database_url, orm_name))
-    migrated_engine = create_async_engine(_url(test_database_url, migrated_name))
+    migrated_env_url = os.environ.get("MIGRATED_DATABASE_URL", "").strip()
+    base_url = migrated_env_url or test_database_url
+    if migrated_env_url:
+        migrated_url = migrated_env_url
+    else:
+        assert migrated_name is not None
+        migrated_url = _url(base_url, migrated_name)
+        res = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=BACKEND_DIR,
+            env={**os.environ, "DATABASE_URL": migrated_url},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert res.returncode == 0, f"alembic failed:\n{res.stdout[-2000:]}\n{res.stderr[-4000:]}"
+    orm_engine = create_async_engine(_url(base_url, orm_name))
+    migrated_engine = create_async_engine(migrated_url)
     try:
         async with orm_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
