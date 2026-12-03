@@ -337,6 +337,9 @@ async def test_statement_upload_and_rerun_close_db_transaction_before_pipeline_d
     rerun_id = UUID(rerun_resp.json()["id"])
     await claim_run(db, rerun_id)
     await finish_run(db, rerun_id)
+    await db.refresh(stmt)
+    assert stmt.status is BankStatementStatus.PARSING
+    stmt.status = BankStatementStatus.PARSED
     await db.commit()
 
     with capture_sql(db) as active_sql:
