@@ -200,13 +200,15 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         c.name for c in preflight.select_checks(["apps/backend/src/config.py"])
     } >= {"env-manifests", "backend-format"}
     assert [c.name for c in preflight.select_checks([".env.example"])] == [
-        "env-manifests"
+        "env-manifests",
+        "banned-models-guard",
     ]
     assert {
         c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
-    } == {"frontend-static", "api-operations-live-callers"}
+    } == {"frontend-static", "api-operations-live-callers", "banned-models-guard"}
     assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
-        "owner-reservation-pin"
+        "owner-reservation-pin",
+        "banned-models-guard",
     ]
     assert "owner-reservation-pin" in {
         c.name
@@ -216,17 +218,17 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     }
     assert {
         c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])
-    } == {"skills-mirror"}
+    } == {"skills-mirror", "banned-models-guard"}
     assert [
         c.name
         for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])
-    ] == ["user-cases-sync"]
+    ] == ["user-cases-sync", "banned-models-guard"]
     assert {
         c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
-    } == {"backend-format", "backend-duration-seed"}
+    } == {"backend-format", "backend-duration-seed", "banned-models-guard"}
     assert {
         c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
-    } == {"env-manifests", "runtime-hooks-manifest"}
+    } == {"env-manifests", "runtime-hooks-manifest", "banned-models-guard"}
     assert "migration-risk" in {
         c.name
         for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])
@@ -720,7 +722,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 1 and stamp.is_file()
+    assert len(calls) == 2 and stamp.is_file()
     capsys.readouterr()
     assert (
         preflight.run(
@@ -732,7 +734,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 1 and "static cache hit" in capsys.readouterr().out
+    assert len(calls) == 2 and "static cache hit" in capsys.readouterr().out
     assert (
         preflight.run(
             ["--tier=static", "--ci"],
@@ -743,7 +745,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 2
+    assert len(calls) == 4
     tracked.write_text('python = "3.12.14"\n', encoding="utf-8")
     assert (
         preflight.run(
@@ -755,7 +757,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 3
+    assert len(calls) == 6
 
     # Diff-scoped pytest targets & stat cache
     clear_source_caches()
@@ -865,7 +867,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
                 "--tier=static",
                 "--pytest-changed",
                 "--changed",
-                "nonexistent_dir/unmatched.txt",
+                "nonexistent_dir/unmatched.bin",
             ],
             runner=lambda _a, _c: 0,
         )

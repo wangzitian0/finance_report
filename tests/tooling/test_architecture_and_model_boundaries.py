@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from common.meta.extension import check_app_boundary
@@ -97,7 +98,7 @@ def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
 
 
 def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
     """AC-llm.banned-models.1"""
     (tmp_path / "apps/backend/src").mkdir(parents=True)
@@ -109,22 +110,35 @@ def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
     (tmp_path / "docs/bad.md").write_text(
         f"legacy {banned_model} reference\n", encoding="utf-8"
     )
+    (tmp_path / "docs/untracked.md").write_text(
+        f"untracked {banned_model} reference\n", encoding="utf-8"
+    )
+    (tmp_path / "assets").mkdir(parents=True)
+    (tmp_path / "assets/sample.png").write_bytes(b"\x89PNG\r\n")
     truth_dir = tmp_path / "tests/fixtures/readings/ground_truth"
     truth_dir.mkdir(parents=True)
     (truth_dir / "sample.truth.json").write_text(
         f'{{"model": "{banned_model}"}}\n', encoding="utf-8"
     )
-    monkeypatch.setattr(
-        preflight,
-        "tracked_text_files",
-        lambda _root: [
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "add",
             "apps/backend/src/ok.py",
             "docs/bad.md",
+            "assets/sample.png",
             "tests/fixtures/readings/ground_truth/sample.truth.json",
         ],
+        cwd=tmp_path,
+        check=True,
     )
     tracked, live_hits, exempt = preflight.find_banned_model_hits(tmp_path)
-    assert len(tracked) == 3
+    assert set(tracked) == {
+        "apps/backend/src/ok.py",
+        "docs/bad.md",
+        "tests/fixtures/readings/ground_truth/sample.truth.json",
+    }
     assert live_hits == {"docs/bad.md": [1]}
     assert exempt == {"tests/fixtures/readings/ground_truth/sample.truth.json"}
 
