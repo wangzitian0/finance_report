@@ -208,3 +208,92 @@ async def test_create_app_engine_hides_insert_parameters_on_constraint_error() -
         assert "SECRET-MERCHANT" not in str(raised.value)
     finally:
         await engine.dispose()
+
+
+async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials(monkeypatch) -> None:
+    """#3296: XIRR convergence errors, LLM failures, and structlog tracebacks must redact credentials & cash flows."""
+    from datetime import date
+    from decimal import Decimal
+    from uuid import uuid4
+
+    import pytest
+    from structlog.testing import capture_logs
+
+    from src.llm import ModelCallFailed
+    from src.llm.extension import agent as llm_agent
+    from src.portfolio import InvestmentTransaction, InvestmentTransactionType
+    from src.portfolio.extension import performance as perf_mod
+
+    sentinel_amount = Decimal("987654.32")
+    monkeypatch.setattr(
+        perf_mod,
+        "_xirr_newton",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("synthetic convergence failure")),
+    )
+    monkeypatch.setattr(perf_mod, "convert_amount", lambda *_a, **_kw: _async_ret(sentinel_amount))
+    monkeypatch.setattr(perf_mod, "_get_portfolio_value", lambda *_a, **_kw: _async_ret(Decimal("1000.00")))
+
+    uid = uuid4()
+    fake_txn = InvestmentTransaction(
+        user_id=uid,
+        position_id=uid,
+        transaction_date=date(2026, 1, 1),
+        transaction_type=InvestmentTransactionType.BUY,
+        asset_identifier="SENTINEL",
+        quantity=Decimal("1"),
+        unit_price=sentinel_amount,
+        gross_amount=sentinel_amount,
+        fees=Decimal("0.00"),
+        currency="SGD",
+    )
+
+    class _Scalars:
+        def all(self):
+            return [fake_txn]
+
+    class _Res:
+        def scalars(self):
+            return _Scalars()
+
+    class _FakeDb:
+        async def execute(self, *_a, **_kw):
+            return _Res()
+
+    with capture_logs() as xirr_logs:
+        with pytest.raises(perf_mod.XIRRCalculationError):
+            await perf_mod.calculate_xirr(
+                _FakeDb(),  # type: ignore[arg-type]
+                uid,
+                as_of_date=date(2026, 6, 1),
+                base_currency="SGD",
+            )
+    assert xirr_logs
+    assert "987654" not in str(xirr_logs)
+    assert "cash_flows" not in str(xirr_logs)
+
+    jwt_tok = "eyJhbGciOiJIUzI1NiJ9" + ".supersecret.sig"
+    api_tok = "sk-live" + "-secret987654321"
+    pwd_tok = "Hunter2" + "Secret!"
+    leaked_secrets = (
+        jwt_tok,
+        api_tok,
+        "4821",
+        "482913",
+        pwd_tok,
+    )
+    exc = RuntimeError(f"upstream failed Bearer {jwt_tok} key={api_tok} PIN is 4821 OTP 482913 password={pwd_tok}")
+    with capture_logs() as llm_logs:
+        wrapped = llm_agent._wrap(llm_agent.CallSite.EXTRACTION_STATEMENT, exc)
+        assert isinstance(wrapped, ModelCallFailed)
+        try:
+            raise exc
+        except RuntimeError:
+            get_logger("test.cred.tb").exception("provider crash")
+
+    combined = f"{wrapped} {llm_logs}"
+    for secret in leaked_secrets:
+        assert secret not in combined
+
+
+async def _async_ret(val):
+    return val

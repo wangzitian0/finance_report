@@ -10,6 +10,7 @@ for financial mutations and security warnings. Identity's request-context bindin
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,6 +18,12 @@ import structlog
 from infra2_sdk.telemetry import current_request_id as _sdk_request_id
 
 from src.observability.pii_redaction import detect_pii
+
+_CREDENTIAL_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
+_CREDENTIAL_PASSWORD_RE = re.compile(r"(?i)(\b(?:password|passcode|passphrase|passwd)\b\s*(?:is|=|:)\s*)\S+")
+_CREDENTIAL_BEARER_RE = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}")
+_CREDENTIAL_API_KEY_RE = re.compile(r"(?i)(\bapi[-_]?key\b\s*(?:=|:)\s*)\S+")
+_CREDENTIAL_SK_TOKEN_RE = re.compile(r"\bsk[-_][A-Za-z0-9_-]{8,}\b")
 
 RISKY_LOG_FIELD_NAMES = frozenset(
     {
@@ -39,6 +46,14 @@ RISKY_LOG_FIELD_NAMES = frozenset(
 MAX_SAFE_ERROR_CHARS = 300
 
 
+def _redact_credentials(text: str) -> str:
+    redacted = _CREDENTIAL_CODE_RE.sub(r"\1[REDACTED]", text)
+    redacted = _CREDENTIAL_PASSWORD_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _CREDENTIAL_BEARER_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _CREDENTIAL_API_KEY_RE.sub(r"\1[REDACTED]", redacted)
+    return _CREDENTIAL_SK_TOKEN_RE.sub("[REDACTED]", redacted)
+
+
 def _redact_detected_pii(text: str) -> str:
     matches = detect_pii(text)
     if not matches:
@@ -49,6 +64,11 @@ def _redact_detected_pii(text: str) -> str:
         label = f"[{match.pii_type.value.upper()}]"
         redacted = redacted[: match.start] + label + redacted[match.end :]
     return redacted
+
+
+def redact_log_text(text: str) -> str:
+    """Redact credentials, bearer tokens, API keys, and Singapore PII from log text."""
+    return _redact_detected_pii(_redact_credentials(text))
 
 
 def current_request_id() -> str | None:
@@ -68,7 +88,7 @@ def ensure_request_id() -> str:
 
 def safe_error_message(message: object, *, limit: int = MAX_SAFE_ERROR_CHARS) -> str:
     """Return a one-line bounded error summary that is safe for logs."""
-    text = _redact_detected_pii(" ".join(str(message).split()))
+    text = redact_log_text(" ".join(str(message).split()))
     if len(text) <= limit:
         return text
     return text[: limit - 3].rstrip() + "..."

@@ -44,6 +44,22 @@ it.each([
   [{ NODE_ENV: "development" }, ["'unsafe-eval'"], []],
   [
     {
+      NODE_ENV: "test",
+      EXTRA_CSP_SCRIPT_SRC: "'unsafe-eval' https://custom.script.test",
+    },
+    ["https://custom.script.test"],
+    ["'unsafe-eval'"],
+  ],
+  [
+    {
+      NODE_ENV: "",
+      EXTRA_CSP_SCRIPT_SRC: "'unsafe-eval' https://custom.script.test",
+    },
+    ["https://custom.script.test"],
+    ["'unsafe-eval'"],
+  ],
+  [
+    {
       NODE_ENV: "production",
       EXTRA_CSP_SCRIPT_SRC: "'unsafe-eval' https://custom.script.test",
     },

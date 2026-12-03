@@ -1,15 +1,20 @@
 import re
 
 import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.advisor import ChatMessage, ChatSession
 from src.advisor.base.guardrails import StreamRedactor, redact_sensitive
+from src.config import settings
+from src.identity import User
 from src.observability import pii_redaction
 from src.observability.audit import _redact_detected_pii
 from src.observability.pii_redaction import PIIType, detect_pii
 
-pytestmark = pytest.mark.no_db
 
-
+@pytest.mark.no_db
 def test_detect_pii_skips_date_like_and_zero_heavy_numbers() -> None:
     original_patterns = pii_redaction.PII_PATTERNS
     pii_redaction.PII_PATTERNS = [(PIIType.BANK_ACCOUNT, re.compile(r"\b\d{8,12}\b"))]
@@ -20,11 +25,13 @@ def test_detect_pii_skips_date_like_and_zero_heavy_numbers() -> None:
     assert [m.original for m in matches] == ["812345678"]
 
 
+@pytest.mark.no_db
 def test_redact_detected_pii_preserves_canonical_uuids() -> None:
     text = "run=81234567-be7e-4746-ab80-cd0dfec38d82 phone=91234567"
     assert _redact_detected_pii(text) == "run=81234567-be7e-4746-ab80-cd0dfec38d82 phone=[PHONE]"
 
 
+@pytest.mark.no_db
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
@@ -48,6 +55,7 @@ def test_redact_sensitive_and_stream_redactor_mask_labeled_credentials(text: str
         assert streamed == redacted and secret not in streamed
 
 
+@pytest.mark.no_db
 @pytest.mark.parametrize(
     "text",
     [
@@ -64,9 +72,42 @@ def test_redact_sensitive_leaves_benign_financial_questions_unchanged(text: str)
     assert streamed == text
 
 
+@pytest.mark.no_db
 def test_stream_redactor_tail_buffer_and_empty_flush() -> None:
     redactor = StreamRedactor(tail_size=10)
     assert redactor.process("Hello") == ""
     assert redactor.process(" World") == "H"
     assert redactor.flush() == "ello World"
     assert StreamRedactor(tail_size=10).flush() == ""
+
+
+async def test_chat_endpoint_redacts_credentials_before_persistence_and_llm(
+    client: AsyncClient, db: AsyncSession, test_user: User, fake_llm, monkeypatch
+) -> None:
+    """#3296: PIN/OTP/CVV/password must never hit PostgreSQL chat_messages, session title, or LLM payloads."""
+    monkeypatch.setattr(settings, "ai_api_key", "synthetic-test-key")
+    sent = fake_llm("Advisory guidance.")
+    secrets = ("4821", "482913", "789", "Hunter2Secret!")
+    prompt = "My PIN is 4821, OTP 482913, CVV 789, password=Hunter2Secret! Please advise."
+
+    resp = await client.post("/chat", json={"message": prompt})
+    assert resp.status_code == 200, resp.text
+
+    outbound_payload = str(sent.requests) + str(list(sent))
+    assert "[REDACTED]" in outbound_payload
+    for secret in secrets:
+        assert secret not in outbound_payload
+
+    user_id = test_user.id
+    db.expire_all()
+    sessions = (await db.execute(select(ChatSession).where(ChatSession.user_id == user_id))).scalars().all()
+    messages = (
+        (await db.execute(select(ChatMessage).where(ChatMessage.session_id.in_([s.id for s in sessions]))))
+        .scalars()
+        .all()
+    )
+    assert sessions and messages
+    persisted_text = " ".join([*(s.title or "" for s in sessions), *(m.content for m in messages)])
+    assert "[REDACTED]" in persisted_text
+    for secret in secrets:
+        assert secret not in persisted_text

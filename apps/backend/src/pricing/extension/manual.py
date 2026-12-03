@@ -88,10 +88,6 @@ async def _post_manual_valuation_delta(
     target_account_id: UUID,
     base_currency: str | None,
 ) -> None:
-    delta = to_money(snapshot.value) - to_money(previous_value)
-    if delta == Decimal("0.00"):
-        return
-    resolved_base = require_base_currency(base_currency or snapshot.currency)
     target = (
         await db.execute(
             select(Account)
@@ -103,6 +99,10 @@ async def _post_manual_valuation_delta(
         raise ValidationFailedError("Valuation target account not found or inactive")
     if target.currency.upper() != snapshot.currency.upper():
         raise ValidationFailedError("Valuation target account currency must match snapshot currency")
+    delta = to_money(snapshot.value) - to_money(previous_value)
+    if delta == Decimal("0.00"):
+        return
+    resolved_base = require_base_currency(base_currency or snapshot.currency)
 
     async def _find_reserve(session: AsyncSession) -> Account | None:
         return (

@@ -245,7 +245,7 @@ def _agent(
         settings_for_sdk = src.config.settings.to_llm_settings()
     except ValueError as exc:
         # An empty provider, model or base URL: the same fault as a missing key.
-        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(exc)) from exc
+        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(redact_llm_error(exc))) from exc
     if decoding.max_tokens is not None and str(settings_for_sdk.provider).strip().lower() == "zai":
         # ZaiModel maps ModelSettings.max_tokens to max_completion_tokens, so strip it for Z.AI cassettes and wire parity.
         body["max_tokens"] = decoding.max_tokens
@@ -273,7 +273,7 @@ def _agent(
         return create_llm_agent(settings_for_sdk, **create_kwargs)
     except ValueError as exc:
         # The SDK refuses a missing key or an unsupported provider when it builds the model.
-        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(exc)) from exc
+        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(redact_llm_error(exc))) from exc
 
 
 async def complete_text(

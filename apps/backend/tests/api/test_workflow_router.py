@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction import BankStatementStatus, DocumentType, RuleType, Stage1Status, UploadedDocument
 from src.extraction.orm.layer3 import ClassificationRule
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User, get_current_user_id
+from src.identity import User, create_access_token
 from src.ledger import AccountType
 from src.main import app
 from src.reporting import ReportSnapshot, ReportType, current_package_readiness
@@ -90,11 +90,9 @@ async def _create_event(
 
 
 async def _req_as_user(public_client: AsyncClient, user_id: UUID, method: str, path: str, **kwargs):
-    app.dependency_overrides[get_current_user_id] = lambda: user_id
-    try:
-        return await public_client.request(method, path, **kwargs)
-    finally:
-        app.dependency_overrides.pop(get_current_user_id, None)
+    headers = dict(kwargs.pop("headers", None) or {})
+    headers["Authorization"] = f"Bearer {create_access_token(data={'sub': str(user_id)})}"
+    return await public_client.request(method, path, headers=headers, **kwargs)
 
 
 async def _make_statement(
@@ -261,6 +259,7 @@ async def test_AC19_2_2_workflow_status_endpoint_returns_priority_summaries(
         memo="Ready report input",
         debit_account_type=AccountType.EXPENSE,
     )
+    await db.commit()
     unproven = (await _req_as_user(public_client, unproven_user.id, "GET", "/workflow/status")).json()
     assert {
         b.code: b.count

@@ -172,16 +172,15 @@ class AIAdvisorService:
         base_currency: str | None = None,
         session_maker: async_sessionmaker[AsyncSession] | None = None,
     ) -> ChatStream:
-        raw_message = message.strip()
-        message = redact_sensitive(raw_message)
-        language = detect_language(raw_message)
+        message = redact_sensitive(message.strip())
+        language = detect_language(message)
 
         session = await self._get_or_create_session(db, user_id, session_id, message)
         await self._record_message(db, session, ChatMessageRole.USER, message)
 
         context_kwargs = {"base_currency": base_currency} if base_currency is not None else {}
         context = await self.get_financial_context(db, user_id, **context_kwargs)
-        metadata = self.build_chat_grounding_metadata(context, raw_message)
+        metadata = self.build_chat_grounding_metadata(context, message)
         context_hash = hashlib.sha256(json.dumps(context, sort_keys=True, default=str).encode("utf-8")).hexdigest()
         model_key = self.large_model
         cache_key = f"{user_id}:{language}:{normalize_question(message)}:{context_hash}:{model_key}"

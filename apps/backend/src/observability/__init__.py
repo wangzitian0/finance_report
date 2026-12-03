@@ -38,11 +38,11 @@ import src.config
 from src.observability.analytics import track
 from src.observability.audit import (
     RISKY_LOG_FIELD_NAMES,
-    _redact_detected_pii,
     current_request_id,
     ensure_request_id,
     log_financial_mutation,
     log_security_warning,
+    redact_log_text,
     safe_error_message,
     safe_log_fields,
 )
@@ -62,7 +62,7 @@ def _sanitize_value(val: Any) -> Any:
     if val is None or isinstance(val, bool | int | float | bytes):
         return val
     if isinstance(val, str):
-        return _redact_detected_pii(val)
+        return redact_log_text(val)
     if isinstance(val, datetime.date | datetime.datetime):
         return val.isoformat()
     if isinstance(val, Mapping):
@@ -72,7 +72,7 @@ def _sanitize_value(val: Any) -> Any:
         }
     if isinstance(val, list | tuple | set | frozenset | Sequence) and not isinstance(val, str | bytes):
         return [_sanitize_value(x) for x in val]
-    return _redact_detected_pii(str(val))
+    return redact_log_text(str(val))
 
 
 def _sanitize_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
@@ -96,7 +96,7 @@ def _format_redacted_exc_info(exc_info: Any) -> str | None:
     if resolved[0] is None and resolved[1] is None:
         return None
     formatted = "".join(traceback.format_exception(*resolved))
-    return _redact_detected_pii(formatted)
+    return redact_log_text(formatted)
 
 
 class _StructuredLogger:
@@ -119,7 +119,7 @@ class _StructuredLogger:
         merged = {**ctx_vars, **self._bound, **(caller_extra or {}), **kwargs}
         safe = _sanitize_fields(merged)
         safe_args = tuple(_sanitize_value(arg) for arg in args)
-        msg = _redact_detected_pii(event) if isinstance(event, str) else event
+        msg = redact_log_text(event) if isinstance(event, str) else event
         if exc_info:
             redacted_tb = _format_redacted_exc_info(exc_info)
             if redacted_tb is not None:
