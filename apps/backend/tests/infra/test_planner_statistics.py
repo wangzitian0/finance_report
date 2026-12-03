@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.identity import User
 from src.reporting import generate_cash_flow
-from tests._support.db_isolation import get_test_db_name, sanitize_namespace
+from common.testing.db_isolation import get_test_db_name, sanitize_namespace
 from tests.factories import seed_year_of_journal_entries
 
 YEAR_TABLES = ("accounts", "journal_entries", "journal_lines")
@@ -134,10 +134,12 @@ async def _seed_year(session: AsyncSession) -> User:
 
 @pytest.mark.db
 async def test_AC_testing_backend_test_planner_2_a_year_load_keeps_true_size_estimates_and_a_fast_cash_flow(
+    db_engine,
     test_database_url: str,
 ) -> None:
     worker_url = make_url(test_database_url)
     scratch = f"{worker_url.database[: 63 - 8]}_planner"
+    await db_engine.dispose()
     admin = create_async_engine(worker_url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
     async with admin.connect() as conn:
         await conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')

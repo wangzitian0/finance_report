@@ -20,7 +20,7 @@ Local verification is the focused single-process test of the change (`pytest -n0
 <a id="local-test-isolation"></a>
 ### Local Test Isolation
 
-`apps/backend/tests/_support/db_isolation.py` namespaces databases (`finance_report_test_{namespace}`, `_gwN`) and MinIO buckets (`statements-{namespace}`, hash-truncated within 63 chars) on ephemeral localhost ports so parallel worktrees do not collide. A test session drops its database when it ends; `python -m common.testing.reap_test_dbs --all` drops the idle databases that interrupted runs left.
+`common/testing/db_isolation.py` namespaces databases (`finance_report_test_{namespace}`, `_gwN`) on ephemeral localhost ports so parallel worktrees do not collide, and tracks active leases with `fcntl.flock`. A test session drops its database when it ends; `python -m common.testing.db_isolation --all` drops the idle databases that interrupted runs left.
 
 ## Environment Variables
 
