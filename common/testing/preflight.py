@@ -100,9 +100,7 @@ BANNED_MODEL_TEXT_SUFFIXES: frozenset[str] = frozenset(
         ".hcl",
     }
 )
-BANNED_MODEL_WATCH_GLOBS: tuple[str, ...] = tuple(
-    f"*{suffix}" for suffix in sorted(BANNED_MODEL_TEXT_SUFFIXES)
-)
+BANNED_MODEL_WATCH_GLOBS: tuple[str, ...] = tuple(f"*{suffix}" for suffix in sorted(BANNED_MODEL_TEXT_SUFFIXES))
 
 CHECKS: tuple[Check, ...] = (
     _py_check(
@@ -377,8 +375,7 @@ def select_checks(
     return [
         check
         for check in checks
-        if (tier == "full" or check.tier == tier)
-        and any(_matches(f, g) for f in files for g in check.globs)
+        if (tier == "full" or check.tier == tier) and any(_matches(f, g) for f in files for g in check.globs)
     ]
 
 
@@ -392,22 +389,16 @@ def select_named_checks(
     known = {check.name for check in checks}
     unknown = [name for name in wanted if name not in known]
     if unknown:
-        raise ValueError(
-            f"unknown gate name(s): {', '.join(unknown)}; known: {', '.join(sorted(known))}"
-        )
+        raise ValueError(f"unknown gate name(s): {', '.join(unknown)}; known: {', '.join(sorted(known))}")
     return [check for check in checks if check.name in wanted]
 
 
 def _default_git(args: Sequence[str]) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False
-    ).stdout
+    return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False).stdout
 
 
 def _strict_git(args: Sequence[str]) -> str:
-    proc = subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False
-    )
+    proc = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
         raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
@@ -426,9 +417,7 @@ def changed_files(
         resolved = run_git(["merge-base", "HEAD", "origin/main"]).strip()
         if not resolved:
             if fail_closed:
-                raise RuntimeError(
-                    "Could not resolve merge-base against origin/main in --ci mode; pass --base <ref>"
-                )
+                raise RuntimeError("Could not resolve merge-base against origin/main in --ci mode; pass --base <ref>")
             resolved = "HEAD"
         base = resolved
     elif fail_closed and not base.strip():
@@ -452,9 +441,7 @@ def _child_env() -> dict[str, str]:
 
 def _exec_runner(argv: Sequence[str], cwd: str, *, quiet: bool = False) -> int:
     try:
-        kwargs = (
-            {"capture_output": True, "text": True, "errors": "replace"} if quiet else {}
-        )
+        kwargs = {"capture_output": True, "text": True, "errors": "replace"} if quiet else {}
         proc = subprocess.run(
             list(argv),
             cwd=cwd,
@@ -525,17 +512,11 @@ def _working_tree_snapshot(repo_root: Path = REPO_ROOT) -> dict[str, str]:
             rel_path = rel_path.split(" -> ", 1)[1]
         rel_path = _unquote_porcelain_path(rel_path)
         full_path = repo_root / rel_path
-        snapshot[rel_path] = (
-            hashlib.sha256(full_path.read_bytes()).hexdigest()
-            if full_path.is_file()
-            else "<non-file>"
-        )
+        snapshot[rel_path] = hashlib.sha256(full_path.read_bytes()).hexdigest() if full_path.is_file() else "<non-file>"
     return snapshot
 
 
-def _run_captured_commands(
-    resolved_cmds: Sequence[tuple[str, ...]], cwd: str
-) -> tuple[bool, list[tuple[str, str]]]:
+def _run_captured_commands(resolved_cmds: Sequence[tuple[str, ...]], cwd: str) -> tuple[bool, list[tuple[str, str]]]:
     """Run one check's commands sequentially, buffering stdout/stderr per command."""
     chunks: list[tuple[str, str]] = []
     for cmd in resolved_cmds:
@@ -585,22 +566,11 @@ def run_checks(
     prepared: list[tuple[Check, str, list[tuple[str, ...]]]] = []
     for check in checks:
         cwd = str(root / check.cwd)
-        matching_paths = tuple(
-            path
-            for path in changed_files
-            if any(_matches(path, glob) for glob in check.globs)
-        )
-        resolved_cmds = [
-            tuple(_resolve(command, python, matching_paths=matching_paths))
-            for command in check.commands
-        ]
+        matching_paths = tuple(path for path in changed_files if any(_matches(path, glob) for glob in check.globs))
+        resolved_cmds = [tuple(_resolve(command, python, matching_paths=matching_paths)) for command in check.commands]
         prepared.append((check, cwd, resolved_cmds))
 
-    batch_snapshot = (
-        _working_tree_snapshot(root)
-        if guard_tree and is_default_runner and len(prepared) > 1
-        else None
-    )
+    batch_snapshot = _working_tree_snapshot(root) if guard_tree and is_default_runner and len(prepared) > 1 else None
     results: list[CheckResult] = []
     if is_default_runner and len(prepared) > 1:
         max_workers = min(8, len(prepared))
@@ -635,9 +605,7 @@ def run_checks(
         for check, cwd, resolved_cmds in prepared:
             if ci and not quiet:
                 print(f"::group::Gate [{check.tier}] {check.name}", flush=True)
-            if is_default_runner and all(
-                dedup_results.get((cmd, cwd)) is True for cmd in resolved_cmds
-            ):
+            if is_default_runner and all(dedup_results.get((cmd, cwd)) is True for cmd in resolved_cmds):
                 ok = True
             else:
                 before_snapshot = (
@@ -654,11 +622,7 @@ def run_checks(
                         break
                     if is_default_runner:
                         dedup_results[(cmd, cwd)] = True
-                if (
-                    batch_snapshot is None
-                    and guard_tree
-                    and _working_tree_snapshot(root) != before_snapshot
-                ):
+                if batch_snapshot is None and guard_tree and _working_tree_snapshot(root) != before_snapshot:
                     ok = False
                     for cmd in resolved_cmds:
                         dedup_results.pop((cmd, cwd), None)
@@ -687,9 +651,7 @@ def run_checks(
     return results
 
 
-def _collect_matching_tests(
-    search_dir: Path, base_root: Path, stem: str, dest: set[str]
-) -> None:
+def _collect_matching_tests(search_dir: Path, base_root: Path, stem: str, dest: set[str]) -> None:
     if search_dir.is_dir():
         for match in search_dir.rglob(f"test_{stem}*.py"):
             if match.is_file():
@@ -724,14 +686,10 @@ def resolve_changed_pytest_targets(
         if stem == "__init__":
             continue
         if rel.startswith("apps/backend/src/"):
-            _collect_matching_tests(
-                backend_tests_dir, backend_root, stem, backend_selected
-            )
+            _collect_matching_tests(backend_tests_dir, backend_root, stem, backend_selected)
         elif rel.startswith("common/"):
             _collect_matching_tests(root_tests_dir, repo_root, stem, root_selected)
-            _collect_matching_tests(
-                backend_tests_dir, backend_root, stem, backend_selected
-            )
+            _collect_matching_tests(backend_tests_dir, backend_root, stem, backend_selected)
 
     return sorted(root_selected), sorted(backend_selected)
 
@@ -746,15 +704,9 @@ def _static_cache_path(repo_root: Path, git: Git) -> Path | None:
     return path / "preflight-static.stamp"
 
 
-def _static_fingerprint(
-    repo_root: Path, base: str | None, files: Sequence[str], git: Git
-) -> str:
+def _static_fingerprint(repo_root: Path, base: str | None, files: Sequence[str], git: Git) -> str:
     head_sha = git(["rev-parse", "HEAD"]).strip()
-    base_ref = (
-        git(["merge-base", "HEAD", "origin/main"]).strip()
-        if base is None
-        else git(["rev-parse", base]).strip()
-    )
+    base_ref = git(["merge-base", "HEAD", "origin/main"]).strip() if base is None else git(["rev-parse", base]).strip()
     snapshot = _working_tree_snapshot(repo_root)
     payload = {
         "head": head_sha,
@@ -762,9 +714,7 @@ def _static_fingerprint(
         "files": list(files),
         "snapshot": snapshot,
     }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _read_static_stamp(cache_file: Path | None) -> str:
@@ -826,9 +776,7 @@ def _gate_backend_duration_seed(repo_root: Path) -> int:
             file=sys.stderr,
         )
         return 1
-    non_positive = [
-        k for k, v in durations.items() if not isinstance(v, (int, float)) or v <= 0
-    ]
+    non_positive = [k for k, v in durations.items() if not isinstance(v, (int, float)) or v <= 0]
     if non_positive:
         print(
             f"ERROR: non-positive backend duration entries: {non_positive[:10]}",
@@ -857,20 +805,14 @@ def _gate_skills_mirror(repo_root: Path) -> int:
     agents_skills = repo_root / ".agents" / "skills"
     claude_skills = repo_root / ".claude" / "skills"
     if not agents_skills.is_dir() or not claude_skills.is_dir():
-        print(
-            "ERROR: .agents/skills or .claude/skills directory missing", file=sys.stderr
-        )
+        print("ERROR: .agents/skills or .claude/skills directory missing", file=sys.stderr)
         return 1
     agents_tree = _tree_bytes(agents_skills)
     claude_tree = _tree_bytes(claude_skills)
     if claude_tree != agents_tree:
         only_agents = sorted(set(agents_tree) - set(claude_tree))
         only_claude = sorted(set(claude_tree) - set(agents_tree))
-        differing = sorted(
-            k
-            for k in (set(agents_tree) & set(claude_tree))
-            if agents_tree[k] != claude_tree[k]
-        )
+        differing = sorted(k for k in (set(agents_tree) & set(claude_tree)) if agents_tree[k] != claude_tree[k])
         print(
             f"ERROR: .claude/skills/ drifted from .agents/skills/ "
             f"(only_agents={only_agents}, only_claude={only_claude}, differing={differing})",
@@ -914,9 +856,7 @@ def _imports_of_test_doubles_in(source: str, *, entry_point: bool = False) -> li
             module = node.module or ""
             if _matches_module_prefix(module, _MODEL_TEST_ONLY_MODULES):
                 hits.append(f"from {module} import ...")
-            if not entry_point and _matches_module_prefix(
-                module, _MODEL_PROVIDER_SDK_MODULES
-            ):
+            if not entry_point and _matches_module_prefix(module, _MODEL_PROVIDER_SDK_MODULES):
                 hits.append(f"from {module} import ...")
             for alias in node.names:
                 if alias.name in _MODEL_TEST_ONLY_NAMES or _matches_module_prefix(
@@ -931,21 +871,14 @@ def _imports_of_test_doubles_in(source: str, *, entry_point: bool = False) -> li
             dotted = _dotted_name(node)
             if dotted and _matches_module_prefix(dotted, _MODEL_TEST_ONLY_MODULES):
                 hits.append(f"attribute {dotted}")
-            if (
-                dotted
-                and not entry_point
-                and _matches_module_prefix(dotted, _MODEL_PROVIDER_SDK_MODULES)
-            ):
+            if dotted and not entry_point and _matches_module_prefix(dotted, _MODEL_PROVIDER_SDK_MODULES):
                 hits.append(f"attribute {dotted}")
             if not entry_point and node.attr in _MODEL_ENTRY_POINT_ONLY_NAMES:
                 hits.append(f"attribute {dotted or node.attr}")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if re.fullmatch(r"[A-Za-z_][\w.]*", node.value) and (
                 _matches_module_prefix(node.value, _MODEL_TEST_ONLY_MODULES)
-                or (
-                    not entry_point
-                    and _matches_module_prefix(node.value, _MODEL_PROVIDER_SDK_MODULES)
-                )
+                or (not entry_point and _matches_module_prefix(node.value, _MODEL_PROVIDER_SDK_MODULES))
             ):
                 hits.append(f"string {node.value!r}")
     return hits
@@ -953,13 +886,9 @@ def _imports_of_test_doubles_in(source: str, *, entry_point: bool = False) -> li
 
 def _gate_model_entry_boundary(repo_root: Path) -> int:
     src = repo_root / "apps" / "backend" / "src"
-    files = [
-        path for path in sorted(src.rglob("*.py")) if "__pycache__" not in path.parts
-    ]
+    files = [path for path in sorted(src.rglob("*.py")) if "__pycache__" not in path.parts]
     if len(files) <= 100 or (repo_root / _MODEL_ENTRY_POINT) not in files:
-        print(
-            "ERROR: model entry boundary scan missed backend src tree", file=sys.stderr
-        )
+        print("ERROR: model entry boundary scan missed backend src tree", file=sys.stderr)
         return 1
     hits = [
         f"{path.relative_to(repo_root).as_posix()}: {hit}"
@@ -986,8 +915,7 @@ def _gate_owner_reservation_pin(repo_root: Path) -> int:
     for sentence in _OWNER_RESERVATION_PINS:
         pattern = re.compile(r"\s+".join(re.escape(w) for w in sentence.split()))
         matched = any(
-            _LINE_START_RE.search(text[: m.start()])
-            or _AFTER_SENTENCE_END_RE.search(text[: m.start()])
+            _LINE_START_RE.search(text[: m.start()]) or _AFTER_SENTENCE_END_RE.search(text[: m.start()])
             for m in pattern.finditer(text)
         )
         if not matched:
@@ -1019,9 +947,7 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
     if by_id["prod_readonly_smoke"].writes is not False:
         print("ERROR: prod_readonly_smoke must set writes=false", file=sys.stderr)
         return 1
-    audit_checks = [
-        c for c in hooks.checks if "scheduled_audit" in resolve_check_cells(c)
-    ]
+    audit_checks = [c for c in hooks.checks if "scheduled_audit" in resolve_check_cells(c)]
     total_timeout = sum(c.timeout_seconds for c in audit_checks)
     budget = CELL_POLICIES["scheduled_audit"].budget_seconds
     if total_timeout > budget:
@@ -1069,9 +995,7 @@ def find_api_operation_caller_issues(
     repo_root: Path = REPO_ROOT,
 ) -> tuple[list[str], list[tuple[str, str]], list[tuple[str, str]]]:
     """Return `(unexpected, stale_unknown, now_used)` for live frontend callers."""
-    ops_text = (repo_root / "apps/frontend/src/lib/api-operations.ts").read_text(
-        encoding="utf-8"
-    )
+    ops_text = (repo_root / "apps/frontend/src/lib/api-operations.ts").read_text(encoding="utf-8")
     operations = re.findall(
         r'"([^"]+)":\s*\{\s*method:\s*"([^"]+)",\s*path:\s*"([^"]+)"\s*\}',
         ops_text,
@@ -1100,9 +1024,7 @@ def find_api_operation_caller_issues(
             unreferenced[endpoint] = op_id
 
     unexpected = sorted(
-        f"{m} {p} ({op_id})"
-        for (m, p), op_id in unreferenced.items()
-        if (m, p) not in NON_UI_OPERATION_ALLOWLIST
+        f"{m} {p} ({op_id})" for (m, p), op_id in unreferenced.items() if (m, p) not in NON_UI_OPERATION_ALLOWLIST
     )
     stale_unknown = sorted(set(NON_UI_OPERATION_ALLOWLIST) - all_non_probe)
     now_used = sorted(set(NON_UI_OPERATION_ALLOWLIST) - set(unreferenced))
@@ -1117,9 +1039,7 @@ def _gate_api_operations_live_callers(repo_root: Path) -> int:
         )
         return 1
     try:
-        unexpected, stale_unknown, now_used = find_api_operation_caller_issues(
-            repo_root
-        )
+        unexpected, stale_unknown, now_used = find_api_operation_caller_issues(repo_root)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -1147,9 +1067,7 @@ def _gate_api_operations_live_callers(repo_root: Path) -> int:
 def check_frontend_csp(repo_root: Path = REPO_ROOT) -> tuple[str, str]:
     """Validate next.config.mjs script-src allows OpenPanel host and blocks 'unsafe-eval'."""
     next_cfg = repo_root / "apps" / "frontend" / "next.config.mjs"
-    root_clients = (
-        repo_root / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
-    )
+    root_clients = repo_root / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
     match = re.search('"script-src ([^"]+)"', next_cfg.read_text(encoding="utf-8"))
     if not match:
         raise ValueError("no script-src directive found in next.config.mjs CSP")
@@ -1162,13 +1080,8 @@ def check_frontend_csp(repo_root: Path = REPO_ROOT) -> tuple[str, str]:
     if not analytics_match:
         raise ValueError("expected OpenPanel script host in RootClients.tsx")
     host = analytics_match.group(1)
-    if not (
-        f"https://{host}" in directive
-        or f"https://*.{host.split('.', 1)[1]}" in directive
-    ):
-        raise ValueError(
-            f"next.config.mjs CSP script-src must allow OpenPanel host {host}"
-        )
+    if not (f"https://{host}" in directive or f"https://*.{host.split('.', 1)[1]}" in directive):
+        raise ValueError(f"next.config.mjs CSP script-src must allow OpenPanel host {host}")
     if "'unsafe-eval'" in directive:
         raise ValueError("next.config.mjs CSP script-src must block 'unsafe-eval'")
     return directive, host
@@ -1200,8 +1113,7 @@ def tracked_text_files(repo_root: Path = REPO_ROOT) -> list[str]:
     return [
         p
         for p in out.split("\x00")
-        if p
-        and (Path(p).suffix in BANNED_MODEL_TEXT_SUFFIXES or p.endswith(".env.example"))
+        if p and (Path(p).suffix in BANNED_MODEL_TEXT_SUFFIXES or p.endswith(".env.example"))
     ]
 
 
@@ -1219,9 +1131,7 @@ def find_banned_model_hits(
         numbers = [n for n, line in enumerate(lines, 1) if BANNED_MODEL_RE.search(line)]
         if numbers:
             hits[rel] = numbers
-    live_hits = {
-        p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA_PREFIX)
-    }
+    live_hits = {p: n for p, n in hits.items() if not p.startswith(RECORDED_DATA_PREFIX)}
     exempt = {p for p in hits if p.startswith(RECORDED_DATA_PREFIX)}
     return tracked, live_hits, exempt
 
@@ -1271,9 +1181,7 @@ def run(
     repo_root: Path | None = None,
     cache_file: Path | None = None,
 ) -> int:
-    parser = argparse.ArgumentParser(
-        description="Run the gate checks relevant to the current diff."
-    )
+    parser = argparse.ArgumentParser(description="Run the gate checks relevant to the current diff.")
     parser.add_argument("--base", default=None)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--changed", nargs="*", default=None)
@@ -1290,9 +1198,7 @@ def run(
     if args.gate is not None:
         gate_fn = _BUILTIN_GATES.get(args.gate)
         if gate_fn is None:
-            parser.error(
-                f"unknown built-in gate {args.gate!r}; known: {', '.join(sorted(_BUILTIN_GATES))}"
-            )
+            parser.error(f"unknown built-in gate {args.gate!r}; known: {', '.join(sorted(_BUILTIN_GATES))}")
         return gate_fn(root)
     if args.only:
         if args.all or args.changed is not None:
@@ -1304,27 +1210,15 @@ def run(
         files: Sequence[str] = ()
     elif args.all:
         files = ()
-        selected = [
-            check for check in CHECKS if args.tier == "full" or check.tier == args.tier
-        ]
+        selected = [check for check in CHECKS if args.tier == "full" or check.tier == args.tier]
     else:
-        files = (
-            args.changed
-            if args.changed is not None
-            else changed_files(args.base, git=git, fail_closed=args.ci)
-        )
+        files = args.changed if args.changed is not None else changed_files(args.base, git=git, fail_closed=args.ci)
         selected = select_checks(files, tier=args.tier)
 
     if args.list:
         if not selected or args.all:
-            inventory = [
-                check
-                for check in CHECKS
-                if args.tier == "full" or check.tier == args.tier
-            ]
-            print(
-                f"Registered preflight gate inventory ({args.tier} tier, {len(inventory)} gates):"
-            )
+            inventory = [check for check in CHECKS if args.tier == "full" or check.tier == args.tier]
+            print(f"Registered preflight gate inventory ({args.tier} tier, {len(inventory)} gates):")
             for check in inventory:
                 print(f"  [{check.tier}] {check.name}: {check.why}")
             return 0
@@ -1332,13 +1226,9 @@ def run(
             print(f"  [{check.tier}] {check.name}: {check.why}")
         return 0
 
-    effective_runner = (
-        _default_quiet_runner if runner is _default_runner and args.quiet else runner
-    )
+    effective_runner = _default_quiet_runner if runner is _default_runner and args.quiet else runner
     root_targets, backend_targets = (
-        resolve_changed_pytest_targets(files, repo_root=root)
-        if args.pytest_changed
-        else ([], [])
+        resolve_changed_pytest_targets(files, repo_root=root) if args.pytest_changed else ([], [])
     )
     if not selected and not root_targets and not backend_targets:
         print("preflight: no relevant gates for the current diff.")
@@ -1352,25 +1242,14 @@ def run(
         and not args.pytest_changed
         and not args.ci
         and os.environ.get("PREFLIGHT_NO_CACHE") != "1"
-        and (
-            cache_file is not None
-            or (runner is _default_runner and git is _default_git)
-        )
+        and (cache_file is not None or (runner is _default_runner and git is _default_git))
     )
     resolved_cache_file = (
-        cache_file
-        if cache_file is not None
-        else (_static_cache_path(root, git) if use_cache else None)
+        cache_file if cache_file is not None else (_static_cache_path(root, git) if use_cache else None)
     )
     fingerprint = _static_fingerprint(root, args.base, files, git) if use_cache else ""
-    if (
-        use_cache
-        and fingerprint
-        and _read_static_stamp(resolved_cache_file) == fingerprint
-    ):
-        print(
-            f"preflight: static cache hit ({fingerprint[:12]}); skipping duplicate run."
-        )
+    if use_cache and fingerprint and _read_static_stamp(resolved_cache_file) == fingerprint:
+        print(f"preflight: static cache hit ({fingerprint[:12]}); skipping duplicate run.")
         return 0
 
     def _report_result(name: str, ok: bool) -> None:
@@ -1440,7 +1319,7 @@ def run(
         if not had_external_ns:
             os.environ.pop("TEST_NAMESPACE", None)
             if runner is _default_runner and ran_pytest:
-                from common.testing.reap_test_dbs import (
+                from common.testing.db_isolation import (
                     drop_namespace_databases,
                     reap_orphaned_test_databases,
                 )

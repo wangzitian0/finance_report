@@ -19,8 +19,7 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import NullPool
-import src.orm_registry
+from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from src.config import settings
 from src.observability import get_logger
 
@@ -125,7 +124,7 @@ def _guard_external_io_during_open_transaction():
     fail_on_unacknowledged_violations()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(autouse=True, scope="session")
 def mock_bootloader_checks():
     from src.boot import ServiceStatus
 
@@ -142,14 +141,19 @@ def mock_bootloader_checks():
         yield
 
 
+def _clear_loaded_rate_limiters() -> None:
+    if (main_mod := sys.modules.get("src.main")) is not None:
+        main_mod.api_rate_limiter.clear()
+    if (identity_mod := sys.modules.get("src.identity")) is not None:
+        identity_mod.auth_rate_limiter.clear()
+        identity_mod.register_rate_limiter.clear()
+
+
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
-    from src.identity import auth_rate_limiter, register_rate_limiter
-    from src.main import api_rate_limiter
-
-    [limiter.clear() for limiter in (api_rate_limiter, auth_rate_limiter, register_rate_limiter)]
+    _clear_loaded_rate_limiters()
     yield
-    [limiter.clear() for limiter in (api_rate_limiter, auth_rate_limiter, register_rate_limiter)]
+    _clear_loaded_rate_limiters()
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +166,7 @@ def review_path(monkeypatch):
     monkeypatch.setattr(settings, "auto_accept_ai_suggestions", False, raising=False)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(autouse=True, scope="session")
 def wire_advisor_app_reads():
     from src.advisor import register_fx_pairs_read
     from src.composition import observed_fx_pairs
@@ -184,7 +188,7 @@ def worker_id(request):
 
 
 def get_test_db_url(worker_id: str) -> str:
-    from tests._support.db_isolation import get_namespace, get_test_db_name, sanitize_namespace
+    from common.testing.db_isolation import get_namespace, get_test_db_name, sanitize_namespace
 
     raw_namespace = os.environ.get("TEST_NAMESPACE")
     namespace = sanitize_namespace(raw_namespace) if raw_namespace else get_namespace()
@@ -249,7 +253,7 @@ async def ensure_database(db_url: str):
     url = make_url(db_url)
     db_name = url.database
     default_url = url.set(database="postgres")
-    engine = create_async_engine(default_url, isolation_level="AUTOCOMMIT")
+    engine = create_async_engine(default_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     try:
         async with engine.connect() as conn:
             result = await conn.execute(text(f"SELECT 1 FROM pg_database WHERE datname = '{db_name}'"))
@@ -263,14 +267,12 @@ async def ensure_database(db_url: str):
                         f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
                     )
                 )
-    except (SQLAlchemyError, Exception) as e:
+    except Exception as e:
         logger.error(
             f"Test database setup failed: {type(e).__name__}: {e}",
             extra={"database": db_name, "error_type": type(e).__name__},
-        ) if isinstance(e, SQLAlchemyError) else None
-        print(f"Warning: Failed to ensure database exists: {e}")
-        if isinstance(e, SQLAlchemyError):
-            raise RuntimeError(f"Cannot proceed without test database: {e}") from e
+        )
+        raise RuntimeError(f"Cannot proceed without test database {db_name}: {e}") from e
     finally:
         await engine.dispose()
 
@@ -298,7 +300,7 @@ async def _drop_test_database(db_url: str, db_name: str) -> None:
 async def _schema_engine(test_database_url):
     import atexit
 
-    from tests._support.db_isolation import (
+    from common.testing.db_isolation import (
         extract_dirty_table,
         get_namespace,
         is_droppable_test_db,
@@ -318,7 +320,14 @@ async def _schema_engine(test_database_url):
     import src.platform.extension.sql
     from src.database import Base, create_app_engine
 
-    engine = create_app_engine(test_database_url, echo=False, poolclass=NullPool)
+    engine = create_app_engine(
+        test_database_url,
+        echo=False,
+        poolclass=AsyncAdaptedQueuePool,
+        pool_size=5,
+        max_overflow=10,
+        pool_pre_ping=True,
+    )
     known_tables = frozenset(t.name.lower() for t in Base.metadata.sorted_tables)
 
     @event.listens_for(
@@ -433,25 +442,22 @@ def test_user_id(test_user):
 
 
 @pytest_asyncio.fixture(scope="function")
-async def client(db_engine, test_user, test_database_url):
-    os.environ["DATABASE_URL"] = test_database_url
+async def client(db_engine, test_user, test_database_url, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
     from src.identity import create_access_token
     from src.main import app
 
     token = create_access_token(data={"sub": str(test_user.id)})
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(
-            transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {token}"}
-        ) as client:
-            yield client
-    finally:
-        pass
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {token}"}
+    ) as client:
+        yield client
 
 
 @pytest_asyncio.fixture(scope="function")
-async def public_client(db_engine, test_database_url):
-    os.environ["DATABASE_URL"] = test_database_url
+async def public_client(db_engine, test_database_url, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
     from src.main import app
 
     transport = ASGITransport(app=app)

@@ -51,7 +51,7 @@ def test_no_db_marker_skips_database_session_patch(request):
 
 @pytest.mark.no_db
 def test_extract_dirty_table_handles_comments_schemas_ctes_and_merges():
-    from tests._support.db_isolation import extract_dirty_table
+    from common.testing.db_isolation import extract_dirty_table
 
     known = frozenset({"users", "accounts"})
     assert extract_dirty_table("SELECT * FROM users", known) is None

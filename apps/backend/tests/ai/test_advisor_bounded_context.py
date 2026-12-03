@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.advisor import AIAdvisorService, register_fx_pairs_read
+from src.advisor import AIAdvisorService
 from src.advisor.base.constants import CHAT_METADATA_SAFE_HREFS
+from src.advisor.extension import app_reads
 from src.advisor.extension import service as advisor_service_module
 from tests.ai.conftest import (
     aret,
@@ -47,7 +48,7 @@ def bounded_context_fakes(test_user, monkeypatch: pytest.MonkeyPatch):
         workflow_calls.append(synced_package_readiness)
         return fake_workflow_status(blocking_count=1)
 
-    register_fx_pairs_read(lambda _db, _uid, *, include_default=True: aret([("USD", "SGD")]))
+    monkeypatch.setattr(app_reads, "_fx_pairs", lambda _db, _uid, *, include_default=True: aret([("USD", "SGD")]))
     monkeypatch.setattr(
         advisor_service_module,
         "current_package_readiness",

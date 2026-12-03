@@ -538,7 +538,8 @@ async def test_parse_document_activates_split_single_batch_on_vision_images():
     assert result.confidence >= Decimal("0.85")
 
 
-async def test_brokerage_position_snapshot_without_institution_persists_as_parsed(db):
+@pytest.mark.no_db
+async def test_brokerage_position_snapshot_without_institution_persists_as_parsed():
     """#3167: brokerage/POSITION_SNAPSHOT without an institution stays PARSED with missing fact, not ExtractionError."""
     from unittest.mock import AsyncMock
 
