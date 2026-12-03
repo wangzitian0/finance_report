@@ -21,7 +21,7 @@ from src.reconciliation import ReconciliationMatch, ReconciliationStatus
 from src.request_context import RequestContext
 from src.workflow.extension.events import ensure_workflow_events_synced
 from tests.factories import JournalEntryFactory, seed_parsed_statement
-from tests.integration.test_statement_corpus_journeys import attach_reviewed_corpus_semantics
+from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 from tests.reconciliation.test_stage2_review_router import _seed_approved_statement_with_posted_txn
 
 pytestmark = pytest.mark.asyncio

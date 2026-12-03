@@ -36,7 +36,7 @@ from src.ledger import JournalEntry
 from src.extraction.extension.statement_workflow import approve_statement_workflow as real_approve_statement_workflow
 from tests.api._statement_router_fixtures import create_statement_account
 from tests.factories import seed_parsed_statement
-from tests.integration.test_statement_corpus_journeys import attach_reviewed_corpus_semantics
+from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 
 CSV_FOR_WORKER = b"Statement Currency,Date,Description,Debit Amount,Credit Amount\nSGD,2026-01-05,Salary,,5000.00\n"
 ROWS = [
