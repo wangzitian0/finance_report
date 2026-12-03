@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
-
-from playwright.async_api import Page
+from typing import TYPE_CHECKING, Any
 
 from tests.e2e.auth_cookie import build_runner_browser_session
+
+if TYPE_CHECKING:
+    from playwright.async_api import Page
 
 
 class BenchUiBridge:
