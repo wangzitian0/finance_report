@@ -210,6 +210,16 @@ async def _get_statement_or_404(db: AsyncSession, statement_id: UUID, user_id: U
     return stmt
 
 
+async def _compose_statement_response_by_id(
+    db: AsyncSession, statement_id: UUID, user_id: UUID
+) -> BankStatementResponse:
+    return await _compose_statement_response(db, await _get_statement_or_404(db, statement_id, user_id), user_id)
+
+
+async def _get_run_record(db: AsyncSession, statement_id: UUID, user_id: UUID, run_id: UUID) -> StatementRunRecord:
+    return next(run for run in await list_runs(db, statement_id, user_id) if run.id == run_id)
+
+
 async def _list_statements_page_response(
     db: AsyncSession,
     user_id: UUID,
@@ -279,8 +289,9 @@ async def _queue_statement_reparse(
     hints: RunHints | None = None,
     strict_hints: bool = False,
     while_pending: Callable[[], Awaitable[StatementSummary]] | None = None,
-) -> UUID:
-    """Start a user rerun of the statement, commit it, dispatch its job and return the id of its run.
+    build_response: Callable[[UUID], Awaitable[Any]] | None = None,
+) -> Any:
+    """Start a user rerun of the statement, commit it, dispatch its job and return its run id or built response.
 
     `start_user_extract_run` owns the order of the steps and the rules: the CSV rule, the storage read, the row
     lock, the status check, the run insert. This function maps its errors to HTTP and dispatches the job.
@@ -315,31 +326,39 @@ async def _queue_statement_reparse(
         load_content=lambda: run_in_threadpool(StorageService().get_object, storage_key),
         while_pending=while_pending,
     )
+    stmt = started.statement
+    stmt_id, account_id, file_hash = stmt.id, stmt.account_id, stmt.file_hash
+    run_id = started.run_id
     await db.commit()
-    statement = started.statement
-    await db.refresh(statement)
+    payload = await build_response(run_id) if build_response is not None else run_id
+    if build_response is not None:
+        await db.commit()
     await _enqueue_parse_job(
         db,
         job=ParseJob(
-            statement_id=statement.id,
-            run_id=started.run_id,
+            statement_id=stmt_id,
+            run_id=run_id,
             filename=filename,
             institution=institution_hint,
             user_id=user_id,
-            account_id=statement.account_id,
-            file_hash=statement.file_hash,
+            account_id=account_id,
+            file_hash=file_hash,
             storage_key=storage_key,
             request_id=request_id,
         ),
         content=started.content,
         file_type=file_type,
     )
-    return started.run_id
+    return payload
 
 
-async def _queue_classify_run(db: AsyncSession, statement_id: UUID, user_id: UUID, hints: RunHints) -> UUID:
+async def _queue_classify_run(
+    db: AsyncSession, statement_id: UUID, user_id: UUID, hints: RunHints
+) -> StatementRunRecord:
     """Start a user classify run, commit it, then run it as a task of this process."""
     run_id = await start_user_classify_run(db, statement_id=statement_id, user_id=user_id, hints=hints)
+    await db.commit()
+    record = await _get_run_record(db, statement_id, user_id, run_id)
     await db.commit()
     try:
         task = await submit_classify_run(run_id, db=db)
@@ -349,7 +368,7 @@ async def _queue_classify_run(db: AsyncSession, statement_id: UUID, user_id: UUI
         await fail_run(db, run_id, error_code="dispatch_failed", error_message="The run could not start.")
         await db.commit()
         raise ServiceUnavailableError("The classification could not start. Try again.") from exc
-    return run_id
+    return record
 
 
 def build_statement_storage_key(*, statement_id: UUID, file_hash: str, extension: str) -> str:
@@ -476,7 +495,6 @@ async def upload_statement(
         )
         run_id = run.id
         await db.commit()
-        await db.refresh(statement)
     except Exception as exc:
         await db.rollback()
         try:
@@ -493,6 +511,8 @@ async def upload_statement(
             raise
         raise InternalServiceError("Failed to persist statement metadata") from exc
 
+    response = await _compose_statement_response_by_id(db, statement_id, user_id)
+    await db.commit()
     await _enqueue_parse_job(
         db,
         job=ParseJob(
@@ -509,7 +529,7 @@ async def upload_statement(
         content=content,
         file_type=extension,
     )
-    return await _compose_statement_response(db, await _get_statement_or_404(db, statement_id, user_id), user_id)
+    return response
 
 
 @router.post("/{statement_id}/runs", response_model=StatementRunRecord, status_code=status.HTTP_202_ACCEPTED)
@@ -529,23 +549,21 @@ async def create_statement_run(
     if request.kind == "classify":
         if statement.status is not BankStatementStatus.PARSED:
             raise ValidationFailedError("Can only classify again for a parsed statement")
-        run_id = await _queue_classify_run(db, statement_id, user_id, request.hints)
-        return next(run for run in await list_runs(db, statement_id, user_id) if run.id == run_id)
+        return await _queue_classify_run(db, statement_id, user_id, request.hints)
     if statement.status not in _RERUN_STATUSES:
         raise ValidationFailedError("Can only run again for parsed, rejected, or stuck parsing statements")
     try:
-        run_id = await _queue_statement_reparse(
+        return await _queue_statement_reparse(
             db,
             statement,
             user_id,
             hints=request.hints,
             allowed_statuses=_RERUN_STATUSES,
             strict_hints=True,
+            build_response=lambda rid: _get_run_record(db, statement_id, user_id, rid),
         )
     except StorageError as exc:
         raise ServiceUnavailableError(f"Failed to fetch file from storage: {exc}") from exc
-    runs = await list_runs(db, statement_id, user_id)
-    return next(run for run in runs if run.id == run_id)
 
 
 @router.get("/{statement_id}/runs", response_model=StatementRunListResponse)
@@ -1005,7 +1023,7 @@ async def reject_statement_stage1(
     statement = await _get_statement_or_404(db, statement_id, user_id)
     base_currency = await ctx.get_base_currency()
     try:
-        await _queue_statement_reparse(
+        return await _queue_statement_reparse(
             db,
             statement,
             user_id,
@@ -1019,10 +1037,10 @@ async def reject_statement_stage1(
                 dependencies=compose_statement_posting_dependencies(),
                 base_currency=base_currency,
             ),
+            build_response=lambda _rid: _compose_statement_response_by_id(db, statement_id, user_id),
         )
     except StorageError as exc:
         raise ServiceUnavailableError(f"Failed to fetch file from storage: {exc}") from exc
-    return await _compose_statement_response(db, await _get_statement_or_404(db, statement_id, user_id), user_id)
 
 
 @router.get("/{statement_id}/conflicts", response_model=ReviewConflictsResponse)

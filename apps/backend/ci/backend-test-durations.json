@@ -1212,6 +1212,7 @@
   "tests/infra/test_transaction_boundaries.py::test_external_io_inside_open_app_transaction_raises_and_ingestion_passes": 0.83,
   "tests/infra/test_transaction_boundaries.py::test_market_data_fx_persistence_is_rollbackable_and_router_commits": 0.126,
   "tests/infra/test_transaction_boundaries.py::test_service_commit_calls_are_documented_boundary_exceptions": 0.846,
+  "tests/infra/test_transaction_boundaries.py::test_statement_upload_and_rerun_close_db_transaction_before_pipeline_dispatch": 0.171,
   "tests/infra/test_worker_telemetry.py::test_flow_run_exports_parse_outcome_and_service_name[None-finance-report-worker]": 0.557,
   "tests/infra/test_worker_telemetry.py::test_flow_run_exports_parse_outcome_and_service_name[custom-worker-custom-worker]": 0.076,
   "tests/infra/test_worker_telemetry.py::test_flow_run_failure_missing_endpoint_and_flush": 0.147,
