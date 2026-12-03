@@ -28,7 +28,7 @@ from src.ledger import (
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
-from tests.integration.test_trusted_year_scenario import _ingest_reviewed_bank_statement
+from tests._support.statement_fixtures import ingest_reviewed_bank_statement as _ingest_reviewed_bank_statement
 
 STANDARD_CHART_SPEC: tuple[tuple[str, AccountType], ...] = (
     ("Cash", AccountType.ASSET),

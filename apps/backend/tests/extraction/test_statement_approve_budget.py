@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import TransactionDirection
 from tests.factories import seed_parsed_statement
-from tests.integration.test_statement_corpus_journeys import attach_reviewed_corpus_semantics
+from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 
 pytestmark = pytest.mark.asyncio
 ROWS, SMALL_ROWS = 80, 8

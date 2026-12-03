@@ -9,10 +9,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from src.extraction import ClassificationStatus, RuleType, TransactionDirection
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
-from src.ledger import AccountType
+from src.extraction import TransactionDirection
+from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 from tests.api._statement_router_fixtures import approve_reviewed
 from tests.factories import AccountFactory, seed_parsed_statement
 
@@ -89,54 +87,6 @@ def load_corpus_case(fingerprint: str) -> CorpusCase:
         rows=tuple(rows),
         unpostable_rows=unpostable,
     )
-
-
-async def attach_reviewed_corpus_semantics(db, user_id, transactions: list[AtomicTransaction]) -> None:
-    if not transactions:
-        return
-    currency, base_date, suffix = transactions[0].currency, min(t.txn_date for t in transactions), uuid4()
-    rules = {}
-    for direction, acc_type, cat in (
-        (TransactionDirection.IN, AccountType.INCOME, "CORPUS_REVIEWED_INCOME"),
-        (TransactionDirection.OUT, AccountType.EXPENSE, "CORPUS_REVIEWED_EXPENSE"),
-    ):
-        acc = await AccountFactory.create_async(
-            db, user_id=user_id, name=f"{acc_type.value.title()} - Corpus Reviewed", type=acc_type, currency=currency
-        )
-        rules[direction] = ClassificationRule(
-            user_id=user_id,
-            created_by=user_id,
-            version_number=1,
-            effective_date=base_date,
-            is_active=False,
-            rule_name=f"corpus-{direction.value}-{suffix}",
-            rule_type=RuleType.ML_MODEL,
-            rule_config={},
-            tag_mappings={"category": cat, "rationale": "corpus reviewer confirmation"},
-            default_account_id=acc.id,
-        )
-    db.add_all(rules.values())
-    await db.flush()
-    db.add_all(
-        [
-            TransactionClassification(
-                atomic_txn_id=t.id,
-                rule_version_id=rules[t.direction].id,
-                account_id=rules[t.direction].default_account_id,
-                tags={
-                    "category": "CORPUS_REVIEWED_INCOME"
-                    if t.direction is TransactionDirection.IN
-                    else "CORPUS_REVIEWED_EXPENSE",
-                    "rationale": "corpus reviewer confirmation",
-                    "accepted_by_user": True,
-                },
-                confidence_score=100,
-                status=ClassificationStatus.APPLIED,
-            )
-            for t in transactions
-        ]
-    )
-    await db.commit()
 
 
 async def _seed_and_accept_case(client, db, user_id, case: CorpusCase, prefix: str) -> str:

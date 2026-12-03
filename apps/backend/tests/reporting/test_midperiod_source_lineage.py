@@ -9,7 +9,7 @@ from src.extraction import resolve_statement_contribution
 from src.extraction.base.result import ExtractedPositionFact
 from src.reporting.extension.package_document import PackageAssembler, _statement_section_contribution
 from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
-from tests.integration.test_pdf_report_checkpoint import uploaded_pdf  # noqa: F401
+from tests._support.statement_fixtures import uploaded_pdf  # noqa: F401
 
 
 @pytest.mark.parametrize(("day", "ending", "expense"), [(7, "1500", "0"), (19, "1400", "100"), (31, "1400", "100")])

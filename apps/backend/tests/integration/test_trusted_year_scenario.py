@@ -91,111 +91,12 @@ from src.schemas import (
     PersonalReportPackageSnapshotStatus,
 )
 from src.schemas.portfolio import BrokerageImportRequest
+from tests._support.statement_fixtures import (
+    ingest_reviewed_bank_statement as _ingest_reviewed_bank_statement,
+    stream_body as _stream_body,
+)
 from tests._support.trusted_year import TRUSTED_YEAR_SCENARIO
 from tests.statement_ingestion import execute_statement_ingestion, posting_dependencies, run_for
-
-
-def _bank_csv() -> bytes:
-    return (
-        b"Statement Currency,Date,Description,Debit Amount,Credit Amount\n"
-        b"SGD,2026-06-05,Salary credit,,5000.00\n"
-        b"SGD,2026-06-10,Rent debit,1000.00,\n"
-        b"SGD,2026-06-15,Buy security,1000.00,\n"
-    )
-
-
-async def _ingest_reviewed_bank_statement(db, *, user_id, bank: Account, securities_id) -> None:
-    content = _bank_csv()
-    digest = hashlib.sha256(content).hexdigest()
-    statement = StatementSummary(
-        user_id=user_id, file_hash=digest, institution="DBS", status=BankStatementStatus.UPLOADED
-    )
-    db.add(statement)
-    await db.flush()
-    statement_id = statement.id
-    await db.commit()
-    await execute_statement_ingestion(
-        ParseJob(
-            statement_id=statement_id,
-            run_id=await run_for(db, statement_id),
-            filename="trusted-year-v0.csv",
-            institution="DBS",
-            user_id=user_id,
-            account_id=bank.id,
-            file_hash=digest,
-            storage_key="trusted-year/v0.csv",
-        ),
-        content=content,
-        session_maker=create_session_maker_from_db(db),
-    )
-    db.expire_all()
-    statement = await db.get(StatementSummary, statement_id)
-    transactions = await resolve_statement_transactions(db, statement)
-    inv_txn = next(t for t in transactions if t.description == "Buy security")
-    await post_entry(
-        db,
-        user_id=user_id,
-        entry_date=inv_txn.txn_date,
-        memo="TrustedYearScenario v0 investment purchase",
-        source_id=inv_txn.id,
-        operation="trusted-year-investment-purchase",
-        entry=Entry.transfer(
-            debit=securities_id,
-            credit=bank.id,
-            money=Money(inv_txn.amount, inv_txn.currency),
-            event_type="investment_buy",
-            tags={"asset_identifier": TRUSTED_YEAR_SCENARIO.position.symbol},
-        ),
-        base_currency="SGD",
-    )
-    source_record = await db.get(StatementExtractionResultRecord, statement.current_extraction_result_id)
-    (
-        statement.account_id,
-        statement.currency,
-        statement.period_start,
-        statement.period_end,
-        statement.opening_balance,
-        statement.closing_balance,
-    ) = (
-        bank.id,
-        "SGD",
-        min(t.txn_date for t in transactions),
-        max(t.txn_date for t in transactions),
-        TRUSTED_YEAR_SCENARIO.opening_cash,
-        TRUSTED_YEAR_SCENARIO.expected.ending_cash,
-    )
-    await db.flush()
-    await confirm_reviewed_statement_envelope(
-        db,
-        user_id=user_id,
-        statement_id=statement.id,
-        command=ReviewedStatementEnvelopeCommand(
-            source_result_digest=source_record.content_digest,
-            account_id=bank.id,
-            currency="SGD",
-            period_start=statement.period_start,
-            period_end=statement.period_end,
-            opening_balance=statement.opening_balance,
-            closing_balance=statement.closing_balance,
-            rationale="TrustedYearScenario v0 reviewed source envelope.",
-        ),
-        trace_emitter=TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())),
-    )
-    approved, approved_txns = await approve_statement_with_transactions(db, statement.id, user_id)
-    outcome = await auto_create_posted_entries_for_statement(
-        db,
-        approved,
-        user_id,
-        dependencies=replace(
-            posting_dependencies(), transfer_exclusions=lambda _db, ids: _async_set({inv_txn.id} & set(ids))
-        ),
-        transactions=approved_txns,
-    )
-    assert (outcome.review_reasons, outcome.created_count) == ((), 2)
-
-
-async def _async_set(val):
-    return val
 
 
 async def _import_brokerage_position(db, *, user_id) -> None:
@@ -272,10 +173,6 @@ async def _import_brokerage_position(db, *, user_id) -> None:
     assert (imported.parsed_positions, imported.created_atomic_positions) == (1, 1)
 
 
-async def _stream_body(response) -> str:
-    return "".join([c.decode() if isinstance(c, bytes) else c async for c in response.body_iterator])
-
-
 async def _supersede_selected_authority_parents(db, *, user_id, document) -> None:
     decision_ids = {entry.decision_id for entry in document.input_manifest}
     proj = current_authoritative_trace_decision_projection(TraceScope.tenant(user_id)).subquery(
@@ -333,6 +230,10 @@ async def _supersede_selected_authority_parents(db, *, user_id, document) -> Non
             await repo.append(correction(first, scope=scope, target_id=tid, suffix=suffix))
     for parent in parents:
         await repo.append(correction(parent, scope=parent.scope, target_id=parent.target.id, suffix="superseded"))
+
+
+async def _async_set(val):
+    return val
 
 
 async def test_trusted_year_deterministic_executor_proves_package_lifecycle(db, test_user, monkeypatch) -> None:

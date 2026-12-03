@@ -1,8 +1,11 @@
+import ast
 from pathlib import Path
 import pytest
 from sqlalchemy.types import Enum
 import src.orm_registry
 from src.database import Base, get_test_session_maker
+from src.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 
 get_all_models = lambda: [mapper.class_ for mapper in Base.registry.mappers]
 
@@ -75,3 +78,82 @@ def test_no_orm_model_maps_the_dropped_tables() -> None:
     assert not set(_DROPPED_LLM_ENUMS) & {
         c.type.name for t in Base.metadata.tables.values() for c in t.columns if hasattr(c.type, "name")
     }
+
+
+_MOVED_SYMBOLS = frozenset({"ManagedPosition", "PositionStatus", "CostBasisMethod"})
+
+
+@pytest.mark.no_db
+def test_AC_portfolio_managed_position_ownership() -> None:
+    """ManagedPosition, PositionStatus, and CostBasisMethod live in portfolio, not extraction."""
+    import src.extraction as extraction_pkg
+    import src.extraction.orm.layer3 as layer3_mod
+
+    assert ManagedPosition.__tablename__ == "managed_positions"
+    assert Base.metadata.tables["managed_positions"] is ManagedPosition.__table__
+    assert ManagedPosition.__module__ == "src.portfolio.orm.portfolio"
+    assert PositionStatus.__module__ == "src.portfolio.orm.portfolio"
+    assert CostBasisMethod.__module__ == "src.portfolio.orm.portfolio"
+
+    for sym in _MOVED_SYMBOLS:
+        assert not hasattr(extraction_pkg, sym), f"src.extraction still exports {sym}"
+        assert not hasattr(layer3_mod, sym), f"src.extraction.orm.layer3 still defines {sym}"
+
+    repo_root = Path(__file__).resolve().parents[4]
+    offenders: list[str] = []
+    for search_root in (repo_root / "apps/backend/src", repo_root / "apps/backend/tests"):
+        for path in sorted(search_root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            rel = path.relative_to(repo_root).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module in {
+                    "src.extraction",
+                    "src.extraction.orm.layer3",
+                }:
+                    for alias in node.names:
+                        if alias.name in _MOVED_SYMBOLS or alias.name == "*":
+                            offenders.append(f"{rel}:{node.lineno} imports {alias.name} from {node.module}")
+    assert offenders == [], f"Unexpected extraction imports of portfolio position symbols: {offenders}"
+
+
+def _dotted_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else None
+    return None
+
+
+@pytest.mark.no_db
+def test_AC_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() -> None:
+    repo_root = Path(__file__).resolve().parents[4]
+    assert (
+        ManualValuationSnapshot.__tablename__,
+        Base.metadata.tables["manual_valuation_snapshots"] is ManualValuationSnapshot.__table__,
+    ) == ("manual_valuation_snapshots", True)
+    offenders: set[str] = set()
+    for path in (repo_root / "apps/backend/src").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "layer3" not in text:
+            continue
+        tree = ast.parse(text, filename=str(path))
+        aliases: set[str] = set()
+        rel = path.relative_to(repo_root).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                aliases.update(a.asname or a.name for a in node.names if a.name == "src.extraction.orm.layer3")
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "src.extraction.orm.layer3" and any(
+                    a.name == "*" or a.name.startswith("ManualValuation") for a in node.names
+                ):
+                    offenders.add(rel)
+                if node.module == "src.extraction.orm":
+                    aliases.update(a.asname or a.name for a in node.names if a.name == "layer3")
+            elif (
+                isinstance(node, ast.Attribute)
+                and (q := _dotted_name(node))
+                and any(q.startswith(f"{b}.ManualValuation") for b in aliases)
+            ):
+                offenders.add(rel)
+    assert offenders == set()

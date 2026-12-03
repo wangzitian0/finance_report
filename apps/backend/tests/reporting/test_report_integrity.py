@@ -35,7 +35,7 @@ from src.routers.reports import (
 from src.schemas import IncomeStatementResponse
 from src.schemas.account import AccountUpdate
 from src.schemas.reporting import PersonalReportPackageGenerateRequest, PersonalReportPackageSnapshotStatus
-from tests.integration.test_trusted_year_scenario import _stream_body
+from tests._support.statement_fixtures import stream_body as _stream_body
 from tests.reporting._report_fixtures import seed_accounts, seed_ready_package_state
 
 START = date(2026, 1, 1)

@@ -26,6 +26,7 @@ from src.extraction.extension.statement_posting import (
 from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus, JournalLine
 from src.reporting import generate_income_statement
+from tests._support.statement_fixtures import attach_dispositions as _attach_dispositions
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
 
 
@@ -79,57 +80,6 @@ def _followup_payload():
             }
         ],
     }
-
-
-async def _attach_dispositions(db, user_id, transactions) -> None:
-    specs = {
-        "Loan principal payment": ("Liability - Loan Principal", AccountType.LIABILITY, "loan_principal", None),
-        "Interest": ("Income - Interest", AccountType.INCOME, None, "INTEREST"),
-        "Salary credit": ("Income - Salary", AccountType.INCOME, None, "SALARY"),
-    }
-    for txn in transactions:
-        name, acc_type, intent, cat = specs[txn.description]
-        counter = (
-            await db.execute(select(Account).where(Account.user_id == user_id, Account.name == name))
-        ).scalar_one_or_none()
-        if counter is None:
-            counter = Account(
-                user_id=user_id,
-                name=name,
-                code={AccountType.LIABILITY: "2101", AccountType.INCOME: "4102" if cat == "INTEREST" else "4101"}[
-                    acc_type
-                ],
-                type=acc_type,
-                currency=txn.currency,
-            )
-            db.add(counter)
-            await db.flush()
-        tags = {k: v for k, v in (("intent", intent), ("category", cat)) if v is not None}
-        rule = ClassificationRule(
-            user_id=user_id,
-            version_number=1,
-            effective_date=txn.txn_date,
-            rule_name=f"Reviewed {txn.id}",
-            rule_type=RuleType.ML_MODEL,
-            rule_config={},
-            tag_mappings=tags,
-            default_account_id=counter.id,
-            is_active=False,
-            created_by=user_id,
-        )
-        db.add(rule)
-        await db.flush()
-        db.add(
-            TransactionClassification(
-                atomic_txn_id=txn.id,
-                rule_version_id=rule.id,
-                account_id=counter.id,
-                tags={**tags, "accepted_by_user": True},
-                confidence_score=100,
-                status=ClassificationStatus.APPLIED,
-            )
-        )
-    await db.flush()
 
 
 def _pdf_for_payload(payload: dict, tag: str) -> bytes:

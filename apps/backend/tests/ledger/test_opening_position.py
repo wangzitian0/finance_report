@@ -51,7 +51,7 @@ from src.schemas.extraction import Stage1ApprovalRequest
 from tests.api._statement_router_fixtures import add_reviewed_disposition_rule
 from tests.api.conftest import DummyStorage
 from tests.factories import UserFactory, seed_parsed_statement
-from tests.integration.test_statement_opening_balance_auto_post import _attach_dispositions
+from tests._support.statement_fixtures import attach_dispositions as _attach_dispositions
 from tests.ledger._ledger_helpers import make_account
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
 

@@ -25,7 +25,7 @@ from pydantic_ai.usage import UsageLimits
 
 import src.llm.extension.agent as agent_module
 from src.config import settings
-from src.llm import ModelCallFailed, ModelFailureKind
+from src.llm import LLMConfigError, LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
 from src.llm.extension.agent import CallSite, complete_text, stream_text
 
 pytestmark = pytest.mark.no_db
@@ -236,7 +236,7 @@ async def test_stream_text_wraps_a_failure_of_the_call_and_not_an_error_of_the_c
 
 async def test_a_request_without_a_recording_reaches_the_test_and_is_not_a_model_failure(failures) -> None:
     """A replay for a request that has no recording is a test error: a call site must not turn it into `unavailable`."""
-    # The real class needs a cassette to be built; the replay test of `test_agent_replay.py` raises the real one.
+    # The real class needs a cassette to be built; the replay test of `test_llm_replay.py` raises the real one.
     refused = type("CannotOverwriteExistingCassetteException", (Exception,), {})("no recording")
     assert agent_module._wrap(SITE, refused) is refused and failures == []
     assert isinstance(agent_module._wrap(SITE, RuntimeError("something else")), ModelCallFailed)
@@ -415,3 +415,18 @@ def test_the_summary_of_a_failure_is_bounded(failures) -> None:
     assert error.kind is ModelFailureKind.BAD_REPLY and "SECRET" not in error.summary
     bounded = agent_module.model_call_failed(SITE, ModelFailureKind.BAD_REPLY, "x" * 2000)
     assert len(bounded.summary) == 300 and len(str(bounded)) < 400
+
+
+def test_the_errors_of_a_model_call_are_llm_errors_with_a_retry_flag() -> None:
+    failed = ModelCallFailed(ModelFailureKind.RATE_LIMIT, "ModelRateLimitError (http=429)")
+    assert (isinstance(failed, LLMError), failed.retryable, issubclass(LLMConfigError, LLMError)) == (True, True, True)
+    assert LLMConfigError("no provider is configured").retryable is False
+
+
+def test_estimate_tokens_is_four_characters_for_a_token_and_zero_for_an_empty_text() -> None:
+    assert (estimate_tokens(""), estimate_tokens("abc"), estimate_tokens("abcd"), estimate_tokens("a" * 400)) == (
+        0,
+        1,
+        1,
+        100,
+    )
