@@ -76,10 +76,14 @@ _GUARD_TRIGGERS = {
 
 @pytest.fixture(autouse=True)
 def restore_boot_checks():
+    prev_db = Bootloader.__dict__["_check_database"]
+    prev_s3 = Bootloader.__dict__["_check_s3"]
     Bootloader._check_s3 = staticmethod(_ORIG_S3) if isinstance(_ORIG_S3, types.FunctionType) else _ORIG_S3
     Bootloader._check_database = staticmethod(_ORIG_DB) if isinstance(_ORIG_DB, types.FunctionType) else _ORIG_DB
-    yield
-    Bootloader._check_s3, Bootloader._check_database = _ORIG_S3, _ORIG_DB
+    try:
+        yield
+    finally:
+        Bootloader._check_database, Bootloader._check_s3 = prev_db, prev_s3
 
 
 @pytest.fixture
