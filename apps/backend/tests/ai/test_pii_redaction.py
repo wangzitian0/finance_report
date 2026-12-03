@@ -39,6 +39,9 @@ def test_redact_detected_pii_preserves_canonical_uuids() -> None:
         ("OTP 482913", "482913"),
         ("CVV 123", "123"),
         ("my password is hunter2", "hunter2"),
+        ("Bearer eyJhbGciOiJIUzI1NiJ9" + ".supersecret.sig", "supersecret"),
+        ("api_key=" + "mysecret" + "apikey123", "mysecret" + "apikey123"),
+        ("token sk-live" + "-secret987654321", "sk-live" + "-secret987654321"),
     ],
 )
 @pytest.mark.parametrize("chunk_size", [1, 3, 5, 16, 48, 64])
@@ -87,8 +90,15 @@ async def test_chat_endpoint_redacts_credentials_before_persistence_and_llm(
     """#3296: PIN/OTP/CVV/password must never hit PostgreSQL chat_messages, session title, or LLM payloads."""
     monkeypatch.setattr(settings, "ai_api_key", "synthetic-test-key")
     sent = fake_llm("Advisory guidance.")
-    secrets = ("4821", "482913", "789", "Hunter2Secret!")
-    prompt = "My PIN is 4821, OTP 482913, CVV 789, password=Hunter2Secret! Please advise."
+    jwt_tok = "eyJhbGciOiJIUzI1NiJ9" + ".supersecret.sig"
+    sk_tok = "sk-live" + "-secret987654321"
+    api_tok = "mysecret" + "apikey123"
+    pwd_tok = "Hunter2" + "Secret!"
+    secrets = ("4821", "482913", "789", pwd_tok, jwt_tok, sk_tok, api_tok)
+    prompt = (
+        f"My PIN is 4821, OTP 482913, CVV 789, password={pwd_tok}, "
+        f"Bearer {jwt_tok}, api_key={api_tok}, key={sk_tok}. Please advise."
+    )
 
     resp = await client.post("/chat", json={"message": prompt})
     assert resp.status_code == 200, resp.text

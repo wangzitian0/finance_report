@@ -22,7 +22,7 @@ from src.observability.pii_redaction import detect_pii
 _CREDENTIAL_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
 _CREDENTIAL_PASSWORD_RE = re.compile(r"(?i)(\b(?:password|passcode|passphrase|passwd)\b\s*(?:is|=|:)\s*)\S+")
 _CREDENTIAL_BEARER_RE = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}")
-_CREDENTIAL_API_KEY_RE = re.compile(r"(?i)(\bapi[-_]?key\b\s*(?:=|:)\s*)\S+")
+_CREDENTIAL_API_KEY_RE = re.compile(r"(?i)(\bapi[-_]?key\b\s*(?:is|=|:)\s*)\S+")
 _CREDENTIAL_SK_TOKEN_RE = re.compile(r"\bsk[-_][A-Za-z0-9_-]{8,}\b")
 
 RISKY_LOG_FIELD_NAMES = frozenset(
