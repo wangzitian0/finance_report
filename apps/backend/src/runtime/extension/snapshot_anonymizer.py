@@ -102,6 +102,8 @@ STRING_KEEP_COLUMNS: frozenset[str] = _expand(
         "consistency_checks": "check_type run_id severity status",
         "counter_tally": "key",
         "dividend_income": "currency dividend_type",
+        "evidence_edges": "relation",
+        "evidence_nodes": "entity_type node_kind",
         "fx_conversions": "currency_from currency_to fee_currency",
         "fx_rates": "base_currency quote_currency source",
         "investment_lots": "currency",

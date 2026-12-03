@@ -55,6 +55,10 @@ class StatementExtractionResultRecord(Base, UUIDMixin, UserOwnedMixin):
             "length(source_content_digest) = 64",
             name="ck_statement_extraction_results_source_digest_length",
         ),
+        CheckConstraint(
+            "caliber IN ('header_summary', 'line_items', 'page_checkpoints', 'targeted_page', 'reconciled')",
+            name="ck_statement_extraction_results_caliber",
+        ),
         ForeignKeyConstraint(
             ["user_id", "statement_id"],
             ["statement_summaries.user_id", "statement_summaries.id"],
@@ -81,12 +85,15 @@ class StatementExtractionResultRecord(Base, UUIDMixin, UserOwnedMixin):
     caliber: Mapped[ExtractionCaliber] = mapped_column(
         SQLEnum(
             ExtractionCaliber,
-            name="extraction_caliber_enum",
+            name="ck_statement_extraction_results_caliber",
+            native_enum=False,
+            create_constraint=False,
+            length=32,
             values_callable=lambda obj: [member.value for member in obj],
         ),
         nullable=False,
         default=ExtractionCaliber.RECONCILED,
-        server_default=text("'reconciled'::extraction_caliber_enum"),
+        server_default=text("'reconciled'"),
     )
     run_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),

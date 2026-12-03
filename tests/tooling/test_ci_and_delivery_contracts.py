@@ -2692,3 +2692,26 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
         preflight.changed_files(base="  ", git=lambda _a: "", fail_closed=True)
     with pytest.raises(RuntimeError):
         preflight.changed_files(base="nonexistent-ref-0000000", fail_closed=True)
+
+
+def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() -> None:
+    """schema-migrations must run check-schema at N-1 before alembic upgrade head and verify ROLLBACK_CLASS: A (#3320)."""
+    ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    steps = ci["jobs"]["schema-migrations"]["steps"]
+    run_text = "\n".join(str(s.get("run", "")) for s in steps if isinstance(s, dict))
+
+    upgrade_prev_idx = run_text.find('alembic upgrade "$PREV_REV"')
+    upgrade_head_idx = run_text.find("uv run --frozen alembic upgrade head")
+    first_check_idx = run_text.find("infra2_sdk.storage check-schema")
+    second_check_idx = run_text.find("infra2_sdk.storage check-schema", upgrade_head_idx)
+
+    assert upgrade_prev_idx != -1, "Missing N-1 alembic upgrade step before head upgrade"
+    assert upgrade_head_idx != -1, "Missing alembic upgrade head step"
+    assert first_check_idx != -1 and first_check_idx < upgrade_head_idx, (
+        "infra2_sdk.storage check-schema must run at N-1 before alembic upgrade head"
+    )
+    assert second_check_idx != -1 and second_check_idx > upgrade_head_idx, (
+        "infra2_sdk.storage check-schema must run again after alembic upgrade head"
+    )
+    assert "ROLLBACK_CLASS: A" in run_text
+    assert "pre-deploy-n-minus-1-check-schema" in run_text

@@ -280,6 +280,7 @@ from src.extraction.extension.uploaded_document_reads import (
 # rule/report internals stay unpublished.
 from src.extraction.orm.ai_feedback import AiFeedback as _AiFeedback  # noqa: F401  (mapper registration)
 from src.extraction.orm.correction import CorrectionLog  # noqa: F401  (mapper registration)
+from src.extraction.orm import retired_evidence_graph as _retired_evidence_graph  # noqa: F401  (Expand/Contract Step 1 tombstone)
 from src.extraction.orm import tenant_scope_triggers as _tenant_scope_triggers  # noqa: F401  (trigger DDL)
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
