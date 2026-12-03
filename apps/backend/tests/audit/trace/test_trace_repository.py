@@ -615,6 +615,8 @@ async def test_80_row_trace_creation_and_deferred_trigger_commit_budget(db) -> N
     await db.flush()
     db.add_all(links)
     await db.flush()
+    # Refresh stats disabled by test autovacuum so the trigger uses the trace indexes (#2627).
+    await db.execute(text("ANALYZE trace_records, trace_record_parents"))
     t0 = time.perf_counter()
     await db.execute(
         text("SET CONSTRAINTS trace_records_validate_links, trace_record_parents_validate_links IMMEDIATE")
