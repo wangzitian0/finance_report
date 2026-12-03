@@ -81,10 +81,29 @@ async def parsing_heartbeat(
                     worker.cancel()
                 return
             try:
-                async with session_factory() as session:
-                    alive = await heartbeat_run(session, run_id)
-                    await session.commit()
+
+                async def _do_beat() -> bool:
+                    async with session_factory() as session:
+                        alive_flag = await heartbeat_run(session, run_id)
+                        await session.commit()
+                        return alive_flag
+
+                if wall_clock_limit > 0:
+                    remaining_now = wall_clock_limit - (time.monotonic() - started)
+                    if remaining_now <= 0:
+                        timed_out = True
+                        if worker is not None:
+                            worker.cancel()
+                        return
+                    alive = await asyncio.wait_for(_do_beat(), timeout=remaining_now)
+                else:
+                    alive = await _do_beat()
             except (SQLAlchemyError, OSError, TimeoutError):
+                if wall_clock_limit > 0 and (time.monotonic() - started) >= wall_clock_limit:
+                    timed_out = True
+                    if worker is not None:
+                        worker.cancel()
+                    return
                 logger.warning("statement.parsing.heartbeat_failed", run_id=str(run_id), exc_info=True)
                 continue
             if not alive and worker is not None:

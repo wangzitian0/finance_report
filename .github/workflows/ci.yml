@@ -216,7 +216,7 @@ jobs:
             echo "run_id=${{ github.run_id }}"
             echo "run_attempt=${{ github.run_attempt }}"
             echo "database=finance_report_test"
-            echo "proof=alembic-upgrade-head-plus-alembic-check-plus-enum-labels-plus-pre-deploy-n-minus-1-check-schema"
+            echo "proof=alembic-upgrade-head-plus-downgrade-1-plus-alembic-check-plus-enum-labels-plus-pre-deploy-n-minus-1-check-schema-plus-migrated-db-tests"
           } > ci-context/schema-migration-context.txt
           {
             PREV_REV="$(uv run --frozen python -c 'from alembic.config import Config; from alembic.script import ScriptDirectory; s = ScriptDirectory.from_config(Config("alembic.ini")); heads = s.get_heads(); assert len(heads) == 1, heads; rev = s.get_revision(heads[0]); print(rev.down_revision if rev and isinstance(rev.down_revision, str) else "")')"
@@ -231,10 +231,18 @@ jobs:
             uv run --frozen alembic upgrade head
             echo "[schema-migration] uv run --frozen alembic check"
             uv run --frozen alembic check
+            echo "[schema-migration] uv run --frozen alembic downgrade -1 && uv run --frozen alembic upgrade head"
+            uv run --frozen alembic downgrade -1
+            uv run --frozen alembic upgrade head
+            echo "[schema-migration] uv run --frozen alembic check (post downgrade/re-upgrade)"
+            uv run --frozen alembic check
             echo "[schema-migration] uv run --frozen python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini"
             post_out="$(uv run --frozen python -m infra2_sdk.storage check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini)"
             echo "$post_out"
             grep -q "ROLLBACK_CLASS: A" <<<"$post_out"
+            echo "[schema-migration] pytest tests/schema_migrations against single migrated DB"
+            MIGRATED_DATABASE_URL="$DATABASE_URL" uv run --no-sync pytest tests/schema_migrations -n0 --no-cov -o addopts= -v \
+              --junit-xml=test-results/backend-schema-migrations.xml
           } 2>&1 | tee test-results/schema-migration.log
 
       - name: Upload schema migration test context
@@ -245,6 +253,16 @@ jobs:
           path: |
             apps/backend/test-results/schema-migration.log
             apps/backend/ci-context/schema-migration-context.txt
+          overwrite: true
+          retention-days: 14
+
+      - name: Upload schema migration JUnit test context
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-schema-migrations-test-context
+          path: |
+            apps/backend/test-results/backend-schema-migrations.xml
           overwrite: true
           retention-days: 14
   backend:
@@ -322,6 +340,7 @@ jobs:
             --splitting-algorithm=least_duration \
             --durations-path ci/backend-test-durations.json \
             --exclude-subdir integration \
+            --exclude-subdir schema_migrations \
             > "$RUNNER_TEMP/backend-shard-tests.txt"
           BACKEND_SHARD_TESTS=()
           while IFS= read -r test_file; do
@@ -957,7 +976,7 @@ jobs:
           path: telemetry-inputs/frontend
 
       - name: Download backend JUnit XML test contexts
-        if: ${{ always() && (needs.backend.result == 'success' || needs.backend.result == 'failure' || needs.backend-integration.result == 'success' || needs.backend-integration.result == 'failure') }}
+        if: ${{ always() && (needs.schema-migrations.result == 'success' || needs.schema-migrations.result == 'failure' || needs.backend.result == 'success' || needs.backend.result == 'failure' || needs.backend-integration.result == 'success' || needs.backend-integration.result == 'failure') }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:

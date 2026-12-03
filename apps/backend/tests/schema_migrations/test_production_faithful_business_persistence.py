@@ -18,7 +18,7 @@ from src.identity import User
 from src.ledger import Account, AccountType, Direction, calculate_account_balance, post_journal_entry
 from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = [pytest.mark.asyncio, pytest.mark.no_db]
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -43,21 +43,24 @@ async def _admin_exec(*stmts: str) -> None:
 
 
 async def test_alembic_business_persistence_keeps_user_fk_contract() -> None:
+    migrated_env_url = os.environ.get("MIGRATED_DATABASE_URL", "").strip()
     db_name = f"finance_report_test_ac8_13_127_{uuid4().hex[:16]}"
-    db_url = _db_url(db_name)
+    db_url = migrated_env_url or _db_url(db_name)
     engine = None
-    await _admin_exec(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', f'CREATE DATABASE "{db_name}"')
+    if not migrated_env_url:
+        await _admin_exec(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', f'CREATE DATABASE "{db_name}"')
     try:
-        env = {**os.environ, "DATABASE_URL": db_url, "ENVIRONMENT": "testing"}
-        res = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=BACKEND_DIR,
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert res.returncode == 0, res.stdout + res.stderr
+        if not migrated_env_url:
+            env = {**os.environ, "DATABASE_URL": db_url, "ENVIRONMENT": "testing"}
+            res = subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=BACKEND_DIR,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            assert res.returncode == 0, res.stdout + res.stderr
         engine = create_async_engine(db_url, poolclass=NullPool)
         async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as db:
             fk_query = text(
@@ -112,4 +115,5 @@ async def test_alembic_business_persistence_keeps_user_fk_contract() -> None:
     finally:
         if engine is not None:
             await engine.dispose()
-        await _admin_exec(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
+        if not migrated_env_url:
+            await _admin_exec(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')

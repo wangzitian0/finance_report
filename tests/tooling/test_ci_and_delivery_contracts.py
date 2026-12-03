@@ -78,13 +78,7 @@ def _route_defining_backend_files() -> list[str]:
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            name = (
-                func.id
-                if isinstance(func, ast.Name)
-                else func.attr
-                if isinstance(func, ast.Attribute)
-                else None
-            )
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
             if name in {"APIRouter", "FastAPI"}:
                 found.append(path.relative_to(ROOT).as_posix())
                 break
@@ -137,12 +131,7 @@ def _tooling_read_paths() -> set[str]:
             if not parts:
                 continue
             cand = "/".join(parts).removeprefix("./")
-            if (
-                not cand
-                or cand == "."
-                or cand.startswith(("tests/tooling/", ".git/"))
-                or cand in {"tests", ".git"}
-            ):
+            if not cand or cand == "." or cand.startswith(("tests/tooling/", ".git/")) or cand in {"tests", ".git"}:
                 continue
             if (ROOT / cand).exists():
                 discovered.add(cand)
@@ -183,8 +172,7 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert all(c.tier == "static" for c in preflight.CHECKS)
 
     assert "toolchain-contract" in {
-        c.name
-        for c in preflight.select_checks([".github/workflows/ci.yml"], tier="static")
+        c.name for c in preflight.select_checks([".github/workflows/ci.yml"], tier="static")
     }
     assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} >= {
         "backend-format",
@@ -192,57 +180,49 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "api-types",
         "model-entry-boundary",
     }
-    assert "migration-risk" in {
-        c.name
-        for c in preflight.select_checks(["apps/backend/migrations/versions/0099_x.py"])
+    assert "migration-risk" in {c.name for c in preflight.select_checks(["apps/backend/migrations/versions/0099_x.py"])}
+    assert {c.name for c in preflight.select_checks(["apps/backend/src/config.py"])} >= {
+        "env-manifests",
+        "backend-format",
     }
-    assert {
-        c.name for c in preflight.select_checks(["apps/backend/src/config.py"])
-    } >= {"env-manifests", "backend-format"}
     assert [c.name for c in preflight.select_checks([".env.example"])] == [
         "env-manifests",
         "banned-models-guard",
     ]
-    assert {
-        c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
-    } == {"frontend-static", "api-operations-live-callers", "banned-models-guard"}
+    assert {c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])} == {
+        "frontend-static",
+        "api-operations-live-callers",
+        "banned-models-guard",
+    }
     assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
         "owner-reservation-pin",
         "banned-models-guard",
     ]
     assert "owner-reservation-pin" in {
-        c.name
-        for c in preflight.select_checks(
-            ["tests/tooling/test_owner_reservation_pin.py"]
-        )
+        c.name for c in preflight.select_checks(["tests/tooling/test_owner_reservation_pin.py"])
     }
-    assert {
-        c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])
-    } == {"skills-mirror", "banned-models-guard"}
-    assert [
-        c.name
-        for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])
-    ] == ["user-cases-sync", "banned-models-guard"]
-    assert {
-        c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
-    } == {"backend-format", "backend-duration-seed", "banned-models-guard"}
-    assert {
-        c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
-    } == {"env-manifests", "runtime-hooks-manifest", "banned-models-guard"}
-    assert "migration-risk" in {
-        c.name
-        for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])
+    assert {c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])} == {
+        "skills-mirror",
+        "banned-models-guard",
     }
-    assert "backend-format" in {
-        c.name for c in preflight.select_checks(["apps/backend/pyproject.toml"])
+    assert [c.name for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])] == [
+        "user-cases-sync",
+        "banned-models-guard",
+    ]
+    assert {c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])} == {
+        "backend-format",
+        "backend-duration-seed",
+        "banned-models-guard",
     }
-    assert "env-manifests" in {
-        c.name
-        for c in preflight.select_checks(["common/runtime/required-env.generated.json"])
+    assert {c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])} == {
+        "env-manifests",
+        "runtime-hooks-manifest",
+        "banned-models-guard",
     }
-    assert "toolchain-contract" in {
-        c.name for c in preflight.select_checks([".nvmrc", ".npmrc"])
-    }
+    assert "migration-risk" in {c.name for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])}
+    assert "backend-format" in {c.name for c in preflight.select_checks(["apps/backend/pyproject.toml"])}
+    assert "env-manifests" in {c.name for c in preflight.select_checks(["common/runtime/required-env.generated.json"])}
+    assert "toolchain-contract" in {c.name for c in preflight.select_checks([".nvmrc", ".npmrc"])}
     assert "frontend-static" in {
         c.name
         for c in preflight.select_checks(
@@ -253,22 +233,14 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
             ]
         )
     }
-    assert {"openapi-spec", "api-types"} <= {
-        c.name for c in preflight.select_checks(["apps/frontend/openapi.json"])
-    }
-    assert "api-types" in {
-        c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])
-    }
-    assert len(
-        preflight.select_checks(["common/testing/preflight.py"], tier="static")
-    ) == len(preflight.CHECKS)
+    assert {"openapi-spec", "api-types"} <= {c.name for c in preflight.select_checks(["apps/frontend/openapi.json"])}
+    assert "api-types" in {c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])}
+    assert len(preflight.select_checks(["common/testing/preflight.py"], tier="static")) == len(preflight.CHECKS)
     assert preflight.select_checks(["Makefile"]) == []
     assert preflight.select_checks([]) == []
 
     changed = ["apps/backend/src/main.py", "apps/frontend/src/app/layout.tsx"]
-    assert preflight.select_checks(changed, tier="static") == preflight.select_checks(
-        changed, tier="full"
-    )
+    assert preflight.select_checks(changed, tier="static") == preflight.select_checks(changed, tier="full")
     with pytest.raises(ValueError):
         preflight.select_checks(["common/x.py"], tier="bogus")
 
@@ -295,8 +267,7 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     unselected = [
         path
         for path in route_files
-        if not {"openapi-spec", "api-types"}
-        <= {c.name for c in preflight.select_checks([path], tier="static")}
+        if not {"openapi-spec", "api-types"} <= {c.name for c in preflight.select_checks([path], tier="static")}
     ]
     assert unselected == [], f"route files missing openapi-spec/api-types: {unselected}"
 
@@ -320,11 +291,7 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
         ("npm", "run", "lint"),
         ("npm", "run", "typecheck"),
     )
-    api_types_cmds = [
-        c.name
-        for c in preflight.CHECKS
-        if any("check_api_types" in " ".join(cmd) for cmd in c.commands)
-    ]
+    api_types_cmds = [c.name for c in preflight.CHECKS if any("check_api_types" in " ".join(cmd) for cmd in c.commands)]
     assert api_types_cmds == ["api-types"]
 
     ran_cmds: list[list[str]] = []
@@ -352,20 +319,14 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
 
     steps = _lint_steps()
     names = [step.get("name", "") for step in steps]
-    matching = [
-        i
-        for i, step in enumerate(steps)
-        if "common.testing.preflight" in step.get("run", "")
-    ]
+    matching = [i for i, step in enumerate(steps) if "common.testing.preflight" in step.get("run", "")]
     assert len(matching) == 1
     lint_preflight_step = steps[matching[0]]
     lint_run = str(lint_preflight_step["run"])
     assert "--tier=static --ci" in lint_run and "--tier=static --all --ci" in lint_run
     assert names.index("Set up backend environment") < matching[0]
     assert names.index("Set up frontend environment") < matching[0]
-    assert "if" not in lint_preflight_step and not lint_preflight_step.get(
-        "continue-on-error"
-    )
+    assert "if" not in lint_preflight_step and not lint_preflight_step.get("continue-on-error")
 
     referenced: set[str] = set()
     for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
@@ -386,15 +347,10 @@ def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
         (preflight.PY, "-m", "ruff", "format", "--check", "src", "tests"),
     )
     precommit = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-    assert (
-        "uv run --project apps/backend python -m common.runtime.env_manifests --check"
-        in precommit
-    )
+    assert "uv run --project apps/backend python -m common.runtime.env_manifests --check" in precommit
     assert "check_env_keys.py" not in precommit
     assert "cd apps/backend && uv run --frozen ruff check src tests" in precommit
-    assert (
-        "cd apps/backend && uv run --frozen ruff format src tests --check" in precommit
-    )
+    assert "cd apps/backend && uv run --frozen ruff format src tests --check" in precommit
     assert "ruff-pre-commit" not in precommit
     assert "validate_schemas.py" not in precommit
     assert "mirrors-mypy" not in precommit
@@ -413,14 +369,8 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     assert seen_cwds and all(c.endswith("apps/backend") for c in seen_cwds)
 
     mig = preflight.select_checks(["apps/backend/migrations/versions/0099_x.py"])
-    assert all(
-        r.ok
-        for r in preflight.run_checks(mig, runner=lambda _a, _c: 0, python="python3")
-    )
-    assert all(
-        not r.ok
-        for r in preflight.run_checks(mig, runner=lambda _a, _c: 1, python="python3")
-    )
+    assert all(r.ok for r in preflight.run_checks(mig, runner=lambda _a, _c: 0, python="python3"))
+    assert all(not r.ok for r in preflight.run_checks(mig, runner=lambda _a, _c: 1, python="python3"))
 
     fail_fast_calls: list[list[str]] = []
     preflight.run_checks(
@@ -472,46 +422,26 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     capsys.readouterr()
     assert preflight.run(["--list", "--changed"], runner=lambda _a, _c: 0) == 0
     inv_out = capsys.readouterr().out
-    assert (
-        "Registered preflight gate inventory" in inv_out
-        and "frontend-static" in inv_out
-    )
+    assert "Registered preflight gate inventory" in inv_out and "frontend-static" in inv_out
 
-    assert (
-        preflight.run(["--all", "--tier=static", "--list"], runner=lambda _a, _c: 0)
-        == 0
-    )
+    assert preflight.run(["--all", "--tier=static", "--list"], runner=lambda _a, _c: 0) == 0
     assert "toolchain-contract" in capsys.readouterr().out
 
     def _collect(args: list[str], rc_of_runner: int = 0) -> tuple[int, list[list[str]]]:
         ran: list[list[str]] = []
-        return preflight.run(
-            args, runner=lambda argv, _c: ran.append(list(argv)) or rc_of_runner
-        ), ran
+        return preflight.run(args, runner=lambda argv, _c: ran.append(list(argv)) or rc_of_runner), ran
 
     rc, ran = _collect(["--only", "openapi-spec"])
-    assert (
-        rc == 0 and "preflight: running 1 named gate(s)..." in capsys.readouterr().out
-    )
+    assert rc == 0 and "preflight: running 1 named gate(s)..." in capsys.readouterr().out
     gate = next(c for c in preflight.CHECKS if c.name == "openapi-spec")
-    assert ran == [
-        preflight._resolve(cmd, python=preflight.sys.executable)
-        for cmd in gate.commands
-    ]
+    assert ran == [preflight._resolve(cmd, python=preflight.sys.executable) for cmd in gate.commands]
 
     fail_rc, fail_ran = _collect(["--only", "openapi-spec"], rc_of_runner=1)
-    assert (
-        fail_rc == 1
-        and len(fail_ran) == 1
-        and "[FAIL] openapi-spec" in capsys.readouterr().out
-    )
+    assert fail_rc == 1 and len(fail_ran) == 1 and "[FAIL] openapi-spec" in capsys.readouterr().out
 
     with pytest.raises(SystemExit) as bad_only:
         preflight.run(["--only", "openapi-specc"], runner=lambda _a, _c: 0)
-    assert (
-        bad_only.value.code == 2
-        and "unknown gate name(s): openapi-specc" in capsys.readouterr().err
-    )
+    assert bad_only.value.code == 2 and "unknown gate name(s): openapi-specc" in capsys.readouterr().err
 
     assert (
         preflight.run(
@@ -526,9 +456,7 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
         with pytest.raises(SystemExit) as exc:
             preflight.run(["--only", "openapi-spec", *extra], runner=lambda _a, _c: 0)
         assert exc.value.code == 2
-        assert (
-            "--only cannot combine with --all or --changed" in capsys.readouterr().err
-        )
+        assert "--only cannot combine with --all or --changed" in capsys.readouterr().err
 
     picked = preflight.select_named_checks(["toolchain-contract", "openapi-spec"])
     assert [c.name for c in picked] == ["openapi-spec", "toolchain-contract"]
@@ -551,9 +479,7 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
         preflight.run(["--gate", "no-such-gate"])
     assert bad_gate.value.code == 2
 
-    gitleaks_action = yaml.safe_load(
-        (ROOT / ".github/actions/gitleaks-scan/action.yml").read_text(encoding="utf-8")
-    )
+    gitleaks_action = yaml.safe_load((ROOT / ".github/actions/gitleaks-scan/action.yml").read_text(encoding="utf-8"))
     gitleaks_steps = gitleaks_action["runs"]["steps"]
     gl_cache = next(s for s in gitleaks_steps if s.get("uses") == "actions/cache@v5")
     assert "runner.os" in gl_cache["with"]["key"]
@@ -571,16 +497,10 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         commands=(("echo", "ok"),),
         why="pass",
     )
-    res = preflight.run_checks(
-        [pass_check], changed_files=["foo.py"], runner=lambda _a, _c: 0, ci=True
-    )
+    res = preflight.run_checks([pass_check], changed_files=["foo.py"], runner=lambda _a, _c: 0, ci=True)
     assert len(res) == 1 and res[0].ok
     out = capsys.readouterr().out
-    assert (
-        "::group::Gate [static] test-pass" in out
-        and "::endgroup::" in out
-        and "::error::" not in out
-    )
+    assert "::group::Gate [static] test-pass" in out and "::endgroup::" in out and "::error::" not in out
 
     fail_check = preflight.Check(
         name="test-fail",
@@ -589,9 +509,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         commands=(("echo", "fail"),),
         why="fail why",
     )
-    fres = preflight.run_checks(
-        [fail_check], changed_files=["foo.py"], runner=lambda _a, _c: 1, ci=True
-    )
+    fres = preflight.run_checks([fail_check], changed_files=["foo.py"], runner=lambda _a, _c: 1, ci=True)
     assert not fres[0].ok
     fout = capsys.readouterr().out
     assert "::error::Gate test-fail failed: fail why" in fout
@@ -604,11 +522,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         == 0
     )
     qout = capsys.readouterr().out
-    assert (
-        "preflight: all" in qout
-        and "preflight: running" not in qout
-        and "[ok]" not in qout
-    )
+    assert "preflight: all" in qout and "preflight: running" not in qout and "[ok]" not in qout
 
     assert (
         preflight.run(
@@ -623,9 +537,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         mp.setattr(
             subprocess,
             "run",
-            lambda *a, **k: subprocess.CompletedProcess(
-                a[0], 0, stdout="clean\n", stderr=""
-            ),
+            lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="clean\n", stderr=""),
         )
         assert preflight._default_quiet_runner(["echo"], cwd="/tmp") == 0
         cap = capsys.readouterr()
@@ -634,9 +546,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         mp.setattr(
             subprocess,
             "run",
-            lambda *a, **k: subprocess.CompletedProcess(
-                a[0], 1, stdout="err line\n", stderr="warn\n"
-            ),
+            lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout="err line\n", stderr="warn\n"),
         )
         assert preflight._default_quiet_runner(["x"], cwd="/tmp") == 1
         cap2 = capsys.readouterr()
@@ -668,15 +578,9 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True)
     tracked = tmp_path / "toolchain.toml"
     tracked.write_text('python = "3.12.12"\n', encoding="utf-8")
-    subprocess.run(
-        ["git", "add", "toolchain.toml"], cwd=tmp_path, check=True, capture_output=True
-    )
-    subprocess.run(
-        ["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True
-    )
-    subprocess.run(
-        ["git", "branch", "origin/main"], cwd=tmp_path, check=True, capture_output=True
-    )
+    subprocess.run(["git", "add", "toolchain.toml"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "branch", "origin/main"], cwd=tmp_path, check=True, capture_output=True)
 
     # Mutation guard
     assert preflight._unquote_porcelain_path("plain.txt") == "plain.txt"
@@ -692,11 +596,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     res = preflight.run_checks(
         [mutating],
         changed_files=("dirty file.txt",),
-        runner=lambda _a, cwd: (Path(cwd) / "dirty file.txt").write_text(
-            "v2\n", encoding="utf-8"
-        )
-        and 0
-        or 0,
+        runner=lambda _a, cwd: (Path(cwd) / "dirty file.txt").write_text("v2\n", encoding="utf-8") and 0 or 0,
         repo_root=tmp_path,
     )
     assert not res[0].ok and "mutated the working tree" in capsys.readouterr().err
@@ -706,9 +606,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     tracked.write_text('python = "3.12.13"\n', encoding="utf-8")
 
     def _repo_git(args):
-        return subprocess.run(
-            ["git", *args], cwd=tmp_path, capture_output=True, text=True, check=False
-        ).stdout
+        return subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, text=True, check=False).stdout
 
     stamp = tmp_path / ".git" / "preflight-static.stamp"
     calls: list[list[str]] = []
@@ -772,29 +670,19 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
 
     pt_root = tmp_path / "pt"
     (pt_root / "tests" / "tooling").mkdir(parents=True)
-    (pt_root / "tests" / "tooling" / "test_preflight.py").write_text(
-        "def test_ok(): pass\n", encoding="utf-8"
-    )
-    (pt_root / "tests" / "tooling" / "test_direct_root.py").write_text(
-        "def test_ok(): pass\n", encoding="utf-8"
-    )
+    (pt_root / "tests" / "tooling" / "test_preflight.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+    (pt_root / "tests" / "tooling" / "test_direct_root.py").write_text("def test_ok(): pass\n", encoding="utf-8")
     (pt_root / "apps" / "backend" / "tests" / "unit").mkdir(parents=True)
-    (
-        pt_root / "apps" / "backend" / "tests" / "unit" / "test_journal_service.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
-    (
-        pt_root / "apps" / "backend" / "tests" / "unit" / "test_direct_backend.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
+    (pt_root / "apps" / "backend" / "tests" / "unit" / "test_journal_service.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
+    (pt_root / "apps" / "backend" / "tests" / "unit" / "test_direct_backend.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
     (pt_root / "apps" / "backend" / "tests" / "audit" / "money").mkdir(parents=True)
-    (
-        pt_root
-        / "apps"
-        / "backend"
-        / "tests"
-        / "audit"
-        / "money"
-        / "test_money_value_type.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
+    (pt_root / "apps" / "backend" / "tests" / "audit" / "money" / "test_money_value_type.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
 
     root_targets, backend_targets = preflight.resolve_changed_pytest_targets(
         [
@@ -837,10 +725,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     assert "[ok] pytest-changed:root" in out and "[ok] pytest-changed:backend" in out
     pytest_cmds = [argv for argv, _c in recorded if "pytest" in argv]
     assert len(pytest_cmds) == 2
-    assert all(
-        "-x" in cmd and "--no-cov" in cmd and cmd[cmd.index("-n") + 1] == "0"
-        for cmd in pytest_cmds
-    )
+    assert all("-x" in cmd and "--no-cov" in cmd and cmd[cmd.index("-n") + 1] == "0" for cmd in pytest_cmds)
 
     assert (
         preflight.run(
@@ -856,10 +741,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         == 1
     )
     qfail = capsys.readouterr().out
-    assert (
-        "[FAIL] pytest-changed:root" in qfail
-        and "preflight: 1 gate(s) failed: pytest-changed:root" in qfail
-    )
+    assert "[FAIL] pytest-changed:root" in qfail and "preflight: 1 gate(s) failed: pytest-changed:root" in qfail
 
     assert (
         preflight.run(
@@ -873,9 +755,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert (
-        "preflight: no relevant gates for the current diff." in capsys.readouterr().out
-    )
+    assert "preflight: no relevant gates for the current diff." in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -887,9 +767,7 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """AC-testing.classifier.2 AC8.13.20"""
-    light = classify_changed_paths(
-        ["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"]
-    )
+    light = classify_changed_paths(["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"])
     assert (light.heavy_required, light.heavy_files, light.reason) == (
         False,
         (),
@@ -901,13 +779,9 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
         light.frontend_changed,
     ) == (False, (), False)
 
-    src_only = classify_changed_paths(
-        ["apps/backend/src/main.py", "apps/frontend/src/app/page.tsx"]
-    )
+    src_only = classify_changed_paths(["apps/backend/src/main.py", "apps/frontend/src/app/page.tsx"])
     assert (
-        src_only.heavy_required is True
-        and src_only.image_build_required is False
-        and src_only.frontend_changed is True
+        src_only.heavy_required is True and src_only.image_build_required is False and src_only.frontend_changed is True
     )
 
     for path in (
@@ -922,9 +796,7 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
         "apps/backend/scripts/entrypoint.sh",
     ):
         res = classify_changed_paths([path])
-        assert res.image_build_required is True and res.image_build_files == (path,), (
-            path
-        )
+        assert res.image_build_required is True and res.image_build_files == (path,), path
 
     empty = classify_changed_paths([])
     assert (
@@ -939,25 +811,16 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
         True,
     )
     assert classify_changed_paths([".github/workflows/ci.yml"]).heavy_required is True
-    assert (
-        classify_changed_paths(["runtime-hooks.manifest.json"]).heavy_required is True
-    )
-    assert (
-        classify_changed_paths([".github/workflows/docs.yml"]).heavy_required is False
-    )
+    assert classify_changed_paths(["runtime-hooks.manifest.json"]).heavy_required is True
+    assert classify_changed_paths([".github/workflows/docs.yml"]).heavy_required is False
     assert classify_changed_paths(["apps/backend/README.md"]).heavy_required is True
 
     out_path = tmp_path / "github-output.txt"
     sum_path = tmp_path / "github-summary.md"
-    mixed = classify_changed_paths(
-        ["docs/ssot/README.md", "common/testing/change_classifier.py"]
-    )
+    mixed = classify_changed_paths(["docs/ssot/README.md", "common/testing/change_classifier.py"])
     classifier.write_github_outputs(mixed, out_path)
     classifier.write_github_summary(mixed, sum_path)
-    out_map = dict(
-        line.split("=", maxsplit=1)
-        for line in out_path.read_text(encoding="utf-8").splitlines()
-    )
+    out_map = dict(line.split("=", maxsplit=1) for line in out_path.read_text(encoding="utf-8").splitlines())
     assert set(out_map) == {
         "heavy_required",
         "image_build_required",
@@ -972,9 +835,7 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
     assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
 
     changed_file = tmp_path / "changed.txt"
-    changed_file.write_text(
-        "docs/ssot/README.md\n.github/workflows/docs.yml\n", encoding="utf-8"
-    )
+    changed_file.write_text("docs/ssot/README.md\n.github/workflows/docs.yml\n", encoding="utf-8")
     gh_out2 = tmp_path / "out2.txt"
     gh_sum2 = tmp_path / "sum2.md"
     monkeypatch.setattr(
@@ -998,26 +859,18 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
 
     for exact_set in (classifier.IMAGE_BUILD_EXACT, classifier.CI_DEFINITION_PATHS):
         for path_str in exact_set:
-            assert (ROOT / path_str).exists(), (
-                f"Exact classifier path missing: {path_str}"
-            )
+            assert (ROOT / path_str).exists(), f"Exact classifier path missing: {path_str}"
     for prefix_tuple in (
         classifier.LIGHTWEIGHT_PREFIXES,
         classifier.IMAGE_BUILD_PREFIXES,
     ):
         for prefix in prefix_tuple:
             clean_prefix = prefix.rstrip("/")
-            assert (ROOT / clean_prefix).exists(), (
-                f"Classifier prefix missing: {prefix}"
-            )
+            assert (ROOT / clean_prefix).exists(), f"Classifier prefix missing: {prefix}"
 
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    gates_step = next(
-        s for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "gates"
-    )
-    assert "steps.classify.outputs.heavy_required" in str(
-        gates_step["env"]["HEAVY_REQUIRED"]
-    )
+    gates_step = next(s for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "gates")
+    assert "steps.classify.outputs.heavy_required" in str(gates_step["env"]["HEAVY_REQUIRED"])
     assert "steps.classify.outputs.reason" in str(gates_step["env"]["REASON"])
     assert (
         workflow["jobs"]["changes"]["outputs"]["openapi_inputs_changed"]
@@ -1059,9 +912,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
             res.openapi_inputs_changed,
         ) == (False, False, False, False, False, False), path
 
-    be = classify_changed_paths(
-        ["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"]
-    )
+    be = classify_changed_paths(["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"])
     assert (
         be.heavy_required,
         be.backend_required,
@@ -1081,9 +932,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "common/runtime/dev/compact_api_types.py",
     ):
         api_cls = classify_changed_paths([openapi_path])
-        assert (
-            api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
-        )
+        assert api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
         assert api_cls.tooling_required is True
 
     fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
@@ -1153,10 +1002,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     pw_uses = [str(s.get("uses", "")) for s in pw_steps if isinstance(s, dict)]
     pw_with = [s.get("with", {}).get("name") for s in pw_steps if isinstance(s, dict)]
     pw_runs = "\n".join(str(s.get("run", "")) for s in pw_steps if isinstance(s, dict))
-    assert (
-        any("download-artifact" in u for u in pw_uses)
-        and "frontend-next-build" in pw_with
-    )
+    assert any("download-artifact" in u for u in pw_uses) and "frontend-next-build" in pw_with
     assert "npm run test:e2e" in pw_runs and "npm run test:e2e:telemetry" in pw_runs
 
     # Ensure Vitest does not read backend paths (cross-layer isolation)
@@ -1165,14 +1011,10 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         ROOT / "apps/frontend/vitest.config.ts",
         ROOT / "apps/frontend/vitest.setup.ts",
     ]
-    direct = _paths_read_by(
-        fe_files, r"(?:apps/backend|common|tools)(?:/[A-Za-z0-9_./@-]*)?"
-    )
+    direct = _paths_read_by(fe_files, r"(?:apps/backend|common|tools)(?:/[A-Za-z0-9_./@-]*)?")
     assert "common/audit/money/conformance/vectors.json" in direct
     fe_sources = "\n".join(
-        f.read_text(encoding="utf-8", errors="ignore")
-        for f in (ROOT / "apps/frontend/src").rglob("*")
-        if f.is_file()
+        f.read_text(encoding="utf-8", errors="ignore") for f in (ROOT / "apps/frontend/src").rglob("*") if f.is_file()
     )
     assert "backend_test_ref" not in fe_sources
     indirect: set[str] = set()
@@ -1182,12 +1024,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         target = ROOT / p.rstrip(".")
         if target.is_file() and target.suffix == ".json":
             indirect |= _paths_read_by([target], r"apps/backend[A-Za-z0-9_./@-]*")
-    clashes = sorted(
-        (r, p)
-        for r in (direct | indirect)
-        for p in ("apps/backend/",)
-        if _overlaps(r, p)
-    )
+    clashes = sorted((r, p) for r in (direct | indirect) for p in ("apps/backend/",) if _overlaps(r, p))
     assert clashes == [], f"Vitest reads a backend-only path: {clashes}"
 
     be_files = [
@@ -1201,15 +1038,11 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         if f.is_file()
     ]
     be_read = _paths_read_by(be_files, r"apps/frontend(?:/[A-Za-z0-9_./@-]*)?")
-    be_clashes = sorted(
-        (r, p) for r in be_read for p in ("apps/frontend/",) if _overlaps(r, p)
-    )
+    be_clashes = sorted((r, p) for r in be_read for p in ("apps/frontend/",) if _overlaps(r, p))
     assert be_clashes == [], f"Backend tests read a frontend-only path: {be_clashes}"
 
     read_paths = _tooling_read_paths()
-    assert read_paths, (
-        "expected tests/tooling/ to read repo paths outside tools/ and tests/tooling/"
-    )
+    assert read_paths, "expected tests/tooling/ to read repo paths outside tools/ and tests/tooling/"
     uncovered = sorted(
         p
         for p in read_paths
@@ -1217,9 +1050,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         and not classifier.is_lightweight(p)
         and not classify_changed_paths([p]).tooling_required
     )
-    assert uncovered == [], (
-        f"Tooling lane misses non-app/non-lightweight paths read by tests/tooling/: {uncovered}"
-    )
+    assert uncovered == [], f"Tooling lane misses non-app/non-lightweight paths read by tests/tooling/: {uncovered}"
 
     # Concrete app files governed by tests/tooling/ must be covered either by
     # tooling_required or by a static preflight gate running on every PR in lint.
@@ -1244,20 +1075,11 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     )
 
     assert "tooling" in jobs and jobs["tooling"]["needs"] == ["changes"]
-    assert "needs.changes.outputs.tooling_required == 'true'" in str(
-        jobs["tooling"].get("if", "")
-    )
-    assert "tests/tooling/" in "\n".join(
-        str(s.get("run", "")) for s in jobs["tooling"]["steps"] if isinstance(s, dict)
-    )
+    assert "needs.changes.outputs.tooling_required == 'true'" in str(jobs["tooling"].get("if", ""))
+    assert "tests/tooling/" in "\n".join(str(s.get("run", "")) for s in jobs["tooling"]["steps"] if isinstance(s, dict))
     assert "tooling" in jobs["finish"]["needs"]
-    finish_cmds = "\n".join(
-        str(s.get("run", "")) for s in jobs["finish"]["steps"] if isinstance(s, dict)
-    )
-    assert (
-        '"${{ needs.tooling.result }}" != "success" && "${{ needs.tooling.result }}" != "skipped"'
-        in finish_cmds
-    )
+    finish_cmds = "\n".join(str(s.get("run", "")) for s in jobs["finish"]["steps"] if isinstance(s, dict))
+    assert '"${{ needs.tooling.result }}" != "success" && "${{ needs.tooling.result }}" != "skipped"' in finish_cmds
 
 
 # ---------------------------------------------------------------------------
@@ -1272,10 +1094,7 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     manifest = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")
     audit_cmd = hook_text(manifest, "scheduled_audit")
     for corpus in ("canary", "audit_replay"):
-        assert (
-            f"common.testing.test_selection --stage staging_ai_ocr --corpus {corpus} --run"
-            in audit_cmd
-        )
+        assert f"common.testing.test_selection --stage staging_ai_ocr --corpus {corpus} --run" in audit_cmd
     staging_cmd = hook_text(manifest, "staging.post")
     assert "common.testing.test_selection --stage staging_core_e2e --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
@@ -1330,9 +1149,7 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         assert matrix.gate_files() == [
             "tests/e2e/test_statement_full_journey.py",
         ]
-        with pytest.raises(
-            SystemExit, match="Canary files are not in the derived AI/OCR corpus"
-        ):
+        with pytest.raises(SystemExit, match="Canary files are not in the derived AI/OCR corpus"):
             matrix.canary_files()
 
     new_heavy = "tests/e2e/test_hypothetical_new_heavy_proof.py"
@@ -1367,10 +1184,7 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         )
         == 0
     )
-    assert (
-        f"--junitxml={artifacts_dir / 'staging_ai_ocr_audit_replay.junit.xml'}"
-        in calls[-1]
-    )
+    assert f"--junitxml={artifacts_dir / 'staging_ai_ocr_audit_replay.junit.xml'}" in calls[-1]
     assert artifacts_dir.is_dir()
 
     explicit = tmp_path / "custom" / "result.xml"
@@ -1384,21 +1198,11 @@ def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert f"--junitxml={explicit}" in calls[-1] and explicit.parent.is_dir()
 
     monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
-    assert (
-        test_selection.main(
-            ["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run
-        )
-        == 0
-    )
+    assert test_selection.main(["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run) == 0
     assert not any(arg.startswith("--junitxml=") for arg in calls[-1])
 
     monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
-    assert (
-        test_selection.main(
-            ["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run
-        )
-        == 0
-    )
+    assert test_selection.main(["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run) == 0
     assert f"--junitxml={artifacts_dir / 'staging_ai_ocr.junit.xml'}" in calls[-1]
 
 
@@ -1417,9 +1221,7 @@ def test_core_e2e_stages_run_in_xdist_workers(
     for stage in (matrix.STAGING_CORE_E2E_STAGE, matrix.PREVIEW_MINIMUM_E2E_STAGE):
         assert test_selection.main(["--stage", stage, "--run"], runner=_fake_run) == 0
         argv = calls[-1]
-        assert argv[argv.index(workers_flag) + 1] == str(
-            matrix.STAGING_CORE_E2E_PARALLELISM
-        )
+        assert argv[argv.index(workers_flag) + 1] == str(matrix.STAGING_CORE_E2E_PARALLELISM)
         assert matrix.STAGING_CORE_E2E_PARALLELISM > 1
         nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
         assert nodes == matrix.staging_core_e2e_selection()
@@ -1469,44 +1271,27 @@ def test_AC8_13_109_ai_ocr_gate_e2e_hygiene() -> None:
                 offenders.append(f"{relative_path} contains {snippet}")
         tree = ast.parse(source)
         for node in ast.walk(tree):
-            if isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and node.name.startswith("test_"):
-                shared = sorted(
-                    {arg.arg for arg in node.args.args} & shared_user_fixtures
-                )
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                shared = sorted({arg.arg for arg in node.args.args} & shared_user_fixtures)
                 if shared:
-                    offenders.append(
-                        f"{relative_path}::{node.name} uses {', '.join(shared)}"
-                    )
+                    offenders.append(f"{relative_path}::{node.name} uses {', '.join(shared)}")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if node.func.attr == "get_by_label" and node.args:
                     first = node.args[0]
-                    is_home = (
-                        isinstance(first, ast.Constant) and first.value == home_landmark
-                    )
-                    exact_kw = next(
-                        (kw for kw in node.keywords if kw.arg == "exact"), None
-                    )
+                    is_home = isinstance(first, ast.Constant) and first.value == home_landmark
+                    exact_kw = next((kw for kw in node.keywords if kw.arg == "exact"), None)
                     is_exact = (
                         exact_kw is not None
                         and isinstance(exact_kw.value, ast.Constant)
                         and exact_kw.value.value is True
                     )
                     if is_home and not is_exact:
-                        offenders.append(
-                            f"{relative_path}:{node.lineno} uses inexact {home_landmark} label"
-                        )
+                        offenders.append(f"{relative_path}:{node.lineno} uses inexact {home_landmark} label")
                     landmark_calls += int(is_home)
-                if (
-                    node.func.attr in {"get", "post", "put", "patch", "delete"}
-                    and node.args
-                ):
+                if node.func.attr in {"get", "post", "put", "patch", "delete"} and node.args:
                     prefix = _rel_url_prefix(node.args[0])
                     if prefix and prefix.startswith(relative_prefixes):
-                        offenders.append(
-                            f"{relative_path}:{node.lineno} uses relative API URL {prefix!r}"
-                        )
+                        offenders.append(f"{relative_path}:{node.lineno} uses relative API URL {prefix!r}")
 
     assert landmark_calls > 0
     assert offenders == []
@@ -1528,24 +1313,16 @@ def _review_thread(
     return {
         "isResolved": is_resolved,
         "isOutdated": is_outdated,
-        "comments": {
-            "nodes": [{"author": {"login": author}, "body": body, "url": url}]
-        },
+        "comments": {"nodes": [{"author": {"login": author}, "body": body, "url": url}]},
     }
 
 
 def _review_payload(*threads: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "data": {
-            "repository": {"pullRequest": {"reviewThreads": {"nodes": list(threads)}}}
-        }
-    }
+    return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(threads)}}}}}
 
 
 def _run_review_gate(payload: dict[str, Any]) -> int:
-    return review_gate.run(
-        pr_number=1, repo="o/r", fetch_threads=lambda _pr, _repo: payload
-    )
+    return review_gate.run(pr_number=1, repo="o/r", fetch_threads=lambda _pr, _repo: payload)
 
 
 def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
@@ -1575,27 +1352,18 @@ def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
     assert review_gate.thread_weight(
         _review_thread(author="copilot-pull-request-reviewer[bot]", body="suggestion")
     ) == ("Medium (default)", 0.5)
-    assert review_gate.thread_weight(
-        _review_thread(author="github-copilot[bot]", body="severity: low")
-    ) == ("Low", 0.25)
+    assert review_gate.thread_weight(_review_thread(author="github-copilot[bot]", body="severity: low")) == (
+        "Low",
+        0.25,
+    )
     for body in ("P0 blocker", "P1 regression", "nit: rename var", "P2/P3 polish"):
         assert review_gate.thread_weight(_review_thread(body=body)) == (
             "Medium (default)",
             0.5,
         )
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="P0 blocker without severity tag"))
-        )
-        == 0
-    )
+    assert _run_review_gate(_review_payload(_review_thread(body="P0 blocker without severity tag"))) == 0
 
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="severity: high: corrupts ledger"))
-        )
-        == 1
-    )
+    assert _run_review_gate(_review_payload(_review_thread(body="severity: high: corrupts ledger"))) == 1
     assert (
         _run_review_gate(
             _review_payload(
@@ -1605,18 +1373,8 @@ def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
         )
         == 1
     )
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="first"), _review_thread(body="second"))
-        )
-        == 1
-    )
-    assert (
-        _run_review_gate(
-            _review_payload(*[_review_thread(body="severity: low") for _ in range(4)])
-        )
-        == 1
-    )
+    assert _run_review_gate(_review_payload(_review_thread(body="first"), _review_thread(body="second"))) == 1
+    assert _run_review_gate(_review_payload(*[_review_thread(body="severity: low") for _ in range(4)])) == 1
 
     url = "https://github.com/o/r/pull/1#discussion_r999"
     assert (
@@ -1629,50 +1387,18 @@ def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
         == 1
     )
     cap = capsys.readouterr()
-    assert (
-        url in cap.err
-        and "weighted score 1.25" in cap.out
-        and "unresolved review score 1.25 >= 1.00" in cap.err
-    )
+    assert url in cap.err and "weighted score 1.25" in cap.out and "unresolved review score 1.25 >= 1.00" in cap.err
 
     assert (
-        _run_review_gate(
-            _review_payload(
-                _review_thread(
-                    author="copilot-pull-request-reviewer[bot]", body="consider"
-                )
-            )
-        )
+        _run_review_gate(_review_payload(_review_thread(author="copilot-pull-request-reviewer[bot]", body="consider")))
         == 0
     )
-    assert (
-        _run_review_gate(_review_payload(_review_thread(body="severity: middle"))) == 0
-    )
-    assert (
-        _run_review_gate(
-            _review_payload(*[_review_thread(body="severity: low") for _ in range(3)])
-        )
-        == 0
-    )
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="severity: high", is_resolved=True))
-        )
-        == 0
-    )
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="severity: high", is_outdated=True))
-        )
-        == 0
-    )
+    assert _run_review_gate(_review_payload(_review_thread(body="severity: middle"))) == 0
+    assert _run_review_gate(_review_payload(*[_review_thread(body="severity: low") for _ in range(3)])) == 0
+    assert _run_review_gate(_review_payload(_review_thread(body="severity: high", is_resolved=True))) == 0
+    assert _run_review_gate(_review_payload(_review_thread(body="severity: high", is_outdated=True))) == 0
     assert _run_review_gate(_review_payload()) == 0
-    assert (
-        _run_review_gate(
-            _review_payload(_review_thread(body="severity: low: rename var"))
-        )
-        == 0
-    )
+    assert _run_review_gate(_review_payload(_review_thread(body="severity: low: rename var"))) == 0
     cap2 = capsys.readouterr()
     assert "rename var" in (cap2.out + cap2.err).lower()
 
@@ -1692,15 +1418,11 @@ def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
         mp.setattr(
             review_gate,
             "fetch_threads",
-            lambda _pr, _repo: _review_payload(
-                _review_thread(body="severity: high", is_resolved=False)
-            ),
+            lambda _pr, _repo: _review_payload(_review_thread(body="severity: high", is_resolved=False)),
         )
         assert review_gate.main(["--repo", "o/r", "--pr-number", "1"]) == 1
 
-    def _page(
-        nodes: list[dict[str, Any]], *, has_next: bool, cursor: str | None
-    ) -> Any:
+    def _page(nodes: list[dict[str, Any]], *, has_next: bool, cursor: str | None) -> Any:
         return SimpleNamespace(
             stdout=json.dumps(
                 {
@@ -1735,9 +1457,7 @@ def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
         )
         merged = review_gate.fetch_threads(1, "o/r")
         assert len(review_gate._thread_nodes(merged)) == 3 and len(calls) == 3
-        assert any("after=c1" in p for p in calls[1]) and any(
-            "after=c2" in p for p in calls[2]
-        )
+        assert any("after=c1" in p for p in calls[1]) and any("after=c2" in p for p in calls[2])
 
         mp.setattr(
             review_gate.subprocess,
@@ -1769,9 +1489,7 @@ def _write_mig(path: Path, content: str) -> None:
 
 
 def _write_mig_manifest(path: Path, migrations: dict[str, object]) -> None:
-    path.write_text(
-        yaml.safe_dump({"version": 1, "migrations": migrations}), encoding="utf-8"
-    )
+    path.write_text(yaml.safe_dump({"version": 1, "migrations": migrations}), encoding="utf-8")
 
 
 def test_AC7_11_migration_risk_contract_classification_and_ci(
@@ -1825,9 +1543,7 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
     )
     assert any(
         "0002_drop_legacy" in e and "critical" in e
-        for e in migration_risk.validate(
-            manifest_path=man_crit, migrations_dir=m_crit
-        ).errors
+        for e in migration_risk.validate(manifest_path=man_crit, migrations_dir=m_crit).errors
     )
 
     m_edge = tmp_path / "edge_dir"
@@ -1858,18 +1574,9 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
     )
     edge_res = migration_risk.validate(manifest_path=man_edge, migrations_dir=m_edge)
     assert any("bad_syntax.py: cannot parse" in e for e in edge_res.errors)
-    assert any(
-        "missing_revision.py: missing string Alembic revision" in e
-        for e in edge_res.errors
-    )
-    assert any(
-        "mutated: auto-classified high migration requires a manifest entry" in e
-        for e in edge_res.errors
-    )
-    assert any(
-        "extra_revision: manifest entry has no matching migration file" in e
-        for e in edge_res.errors
-    )
+    assert any("missing_revision.py: missing string Alembic revision" in e for e in edge_res.errors)
+    assert any("mutated: auto-classified high migration requires a manifest entry" in e for e in edge_res.errors)
+    assert any("extra_revision: manifest entry has no matching migration file" in e for e in edge_res.errors)
     assert edge_res.migrations["additive"].risk == "low"
 
     m_cli = tmp_path / "cli_dir"
@@ -1899,10 +1606,7 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
         )
         == 0
     )
-    assert (
-        "Status: pass" in capsys.readouterr().out
-        and "Status: pass" in sum_path.read_text(encoding="utf-8")
-    )
+    assert "Status: pass" in capsys.readouterr().out and "Status: pass" in sum_path.read_text(encoding="utf-8")
     assert (
         migration_risk.main(
             [
@@ -1927,9 +1631,7 @@ def test_AC_runtime_release_images_retries_and_validation() -> None:
         image_prefix="example",
         version_ref="abc1234",
         inspect_image=lambda img: (calls.append(img) or (0, _DIGEST_OUTPUT)),
-        sleep=lambda _s: (_ for _ in ()).throw(
-            AssertionError("sleep should not run on first-attempt hit")
-        ),
+        sleep=lambda _s: (_ for _ in ()).throw(AssertionError("sleep should not run on first-attempt hit")),
     )
     assert (
         digests
@@ -2004,17 +1706,14 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
     """AC-testing.ci-structure.13"""
     shard_count = len(_backend_job()["strategy"]["matrix"]["shard"])
     all_files = discover_test_files(BACKEND)
-    files = discover_test_files(BACKEND, exclude_subdirs=("integration",))
+    files = discover_test_files(BACKEND, exclude_subdirs=("integration", "schema_migrations"))
     assert files and len(files) < len(all_files)
-    assert all(not p.startswith("tests/integration/") for p in files)
+    assert all(not p.startswith(("tests/integration/", "tests/schema_migrations/")) for p in files)
     durations = json.loads(SEED.read_text(encoding="utf-8"))
     groups = split_files(files, durations, shard_count)
     assigned = [path for group in groups for path in group]
     assert (
-        len(groups) == shard_count
-        and all(groups)
-        and sorted(assigned) == files
-        and len(assigned) == len(set(assigned))
+        len(groups) == shard_count and all(groups) and sorted(assigned) == files and len(assigned) == len(set(assigned))
     )
     per_file = file_durations(durations)
     weights = [sum(per_file.get(p, 0.0) for p in group) for group in groups]
@@ -2029,9 +1728,7 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
     )
     for conftest in (BACKEND / "tests").rglob("conftest.py"):
         text = conftest.read_text(encoding="utf-8")
-        assert not any(
-            hook in text for hook in ("collect_ignore", "pytest_ignore_collect")
-        )
+        assert not any(hook in text for hook in ("collect_ignore", "pytest_ignore_collect"))
 
     synth_durs = {
         "tests/test_heavy.py::test_a": 30.0,
@@ -2134,16 +1831,13 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
         str(BACKEND),
         "--exclude-subdir",
         "integration",
+        "--exclude-subdir",
+        "schema_migrations",
     ]
-    assert (
-        backend_shard_files.main(argv) == 0
-        and capsys.readouterr().out.split() == groups[0]
-    )
+    assert backend_shard_files.main(argv) == 0 and capsys.readouterr().out.split() == groups[0]
     monkeypatch.setattr(sys, "argv", ["common.testing.backend_shard", *argv])
     with pytest.raises(SystemExit) as exc:
-        runpy.run_path(
-            str(ROOT / "common/testing/backend_shard.py"), run_name="__main__"
-        )
+        runpy.run_path(str(ROOT / "common/testing/backend_shard.py"), run_name="__main__")
     assert exc.value.code == 0 and capsys.readouterr().out.split() == groups[0]
     isolated = subprocess.run(
         [
@@ -2160,6 +1854,8 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
             "ci/backend-test-durations.json",
             "--exclude-subdir",
             "integration",
+            "--exclude-subdir",
+            "schema_migrations",
         ],
         cwd=BACKEND,
         check=True,
@@ -2169,16 +1865,12 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
     assert isolated.stdout.split() == groups[0]
 
     script = next(
-        str(s["run"])
-        for s in _backend_job()["steps"]
-        if isinstance(s, dict) and "pytest" in str(s.get("run", ""))
+        str(s["run"]) for s in _backend_job()["steps"] if isinstance(s, dict) and "pytest" in str(s.get("run", ""))
     )
     empty_shard_dir = tmp_path / "empty_shard_bin"
     empty_shard_dir.mkdir()
     uv_marker = tmp_path / "uv-should-not-run"
-    (empty_shard_dir / "uv").write_text(
-        f"#!/bin/sh\ntouch {uv_marker}\n", encoding="utf-8"
-    )
+    (empty_shard_dir / "uv").write_text(f"#!/bin/sh\ntouch {uv_marker}\n", encoding="utf-8")
     (empty_shard_dir / "uv").chmod(0o755)
     (empty_shard_dir / "python").write_text(
         f'#!/bin/sh\ncase "$*" in *common.testing.backend_shard*) exit 0;; esac\nexec "{sys.executable}" "$@"\n',
@@ -2190,9 +1882,7 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
             BASH,
             "-e",
             "-c",
-            script.replace("${{ matrix.shard }}", "1").replace(
-                "${{ strategy.job-total }}", str(shard_count)
-            ),
+            script.replace("${{ matrix.shard }}", "1").replace("${{ strategy.job-total }}", str(shard_count)),
         ],
         cwd=ROOT,
         env={"PATH": f"{empty_shard_dir}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
@@ -2222,10 +1912,7 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
             text=True,
         )
         args = json.loads(recorded.read_text(encoding="utf-8"))
-        assert (
-            args[:3] == ["run", "--no-sync", "pytest"]
-            and args[-len(groups[shard - 1]) :] == groups[shard - 1]
-        )
+        assert args[:3] == ["run", "--no-sync", "pytest"] and args[-len(groups[shard - 1]) :] == groups[shard - 1]
         assert not {"--splits", "--group", "--durations-path"} & set(args)
 
     # Integration marker exclusivity: every integration test lives under tests/integration/,
@@ -2242,16 +1929,12 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
                 missing_integration_mark.append(rel)
         elif has_mark:
             outside_integration.append(rel)
-    assert outside_integration == [], (
-        f"Unexpected integration markers outside tests/integration: {outside_integration}"
-    )
+    assert outside_integration == [], f"Unexpected integration markers outside tests/integration: {outside_integration}"
     assert missing_integration_mark == [], (
         f"Missing integration marker under tests/integration: {missing_integration_mark}"
     )
     assert "--exclude-subdir integration" in script
-    ci_workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    )
+    ci_workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     integration_script = next(
         str(s["run"])
         for s in ci_workflow["jobs"]["backend-integration"]["steps"]
@@ -2263,28 +1946,15 @@ def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
 def test_ci_compose_addopts_and_corpus_contracts() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose.get("services") or {}
-    assert "postgres" in services and services["postgres"]["image"].startswith(
-        "postgres:16."
-    )
-    assert (
-        services["backend"]["environment"]["S3_ENDPOINT"]
-        == "${S3_ENDPOINT:-http://minio:9000}"
-    )
+    assert "postgres" in services and services["postgres"]["image"].startswith("postgres:16.")
+    assert services["backend"]["environment"]["S3_ENDPOINT"] == "${S3_ENDPOINT:-http://minio:9000}"
     assert "$$(seq 1 10)" in services["minio-init"]["entrypoint"]
 
-    if (ROOT / ".github/workflows").exists() and (
-        actionlint := shutil.which("actionlint")
-    ):
-        al_res = subprocess.run(
-            [actionlint, "-color"], cwd=ROOT, capture_output=True, text=True
-        )
-        assert al_res.returncode == 0, (
-            f"GitHub Actions Lint Failed:\n{al_res.stdout}\n{al_res.stderr}"
-        )
+    if (ROOT / ".github/workflows").exists() and (actionlint := shutil.which("actionlint")):
+        al_res = subprocess.run([actionlint, "-color"], cwd=ROOT, capture_output=True, text=True)
+        assert al_res.returncode == 0, f"GitHub Actions Lint Failed:\n{al_res.stdout}\n{al_res.stderr}"
 
-    addopts = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pytest"][
-        "ini_options"
-    ]["addopts"]
+    addopts = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]["addopts"]
     joined = " ".join(addopts)
     assert (
         "-n" not in addopts
@@ -2306,22 +1976,16 @@ def test_ci_compose_addopts_and_corpus_contracts() -> None:
             }
             for m in _NESTED_XDIST_CALL_RE.finditer(text):
                 lineno = text.count("\n", 0, m.start()) + 1
-                matched.add(
-                    f"{path.relative_to(ROOT)}:{lineno}: {m.group(0).splitlines()[0].strip()}"
-                )
+                matched.add(f"{path.relative_to(ROOT)}:{lineno}: {m.group(0).splitlines()[0].strip()}")
             offenders.extend(sorted(matched))
     assert offenders == [], f"Nested pytest xdist worker calls found: {offenders}"
     assert _NESTED_XDIST_CALL_RE.search('subprocess.run(["pytest",\n "-n",\n "4"])')
     assert not _NESTED_XDIST_CALL_RE.search('subprocess.run(["pytest", "-n", "0"])')
 
-    corpus_file = (
-        ROOT / "apps/backend/tests/integration/test_statement_corpus_journeys.py"
-    )
+    corpus_file = ROOT / "apps/backend/tests/integration/test_statement_corpus_journeys.py"
     assert corpus_file.is_file()
     assert (
-        matrix.classify_stage(
-            "apps/backend/tests/integration/test_statement_corpus_journeys.py"
-        )
+        matrix.classify_stage("apps/backend/tests/integration/test_statement_corpus_journeys.py")
         in matrix.PR_EVIDENCE_STAGES
     )
 
@@ -2348,25 +2012,16 @@ def test_L3_invariant_core_pillars_and_collection() -> None:
         assert target.is_file(), f"Missing L3 invariant core file: {rel_path}"
         text = target.read_text(encoding="utf-8")
         if rel_path.endswith(".py"):
-            assert re.search(r"^\s*(?:async\s+)?def\s+test_", text, re.MULTILINE), (
-                rel_path
-            )
+            assert re.search(r"^\s*(?:async\s+)?def\s+test_", text, re.MULTILINE), rel_path
         else:
-            assert re.search(
-                r"\b(?:it|test)(?:\.(?:each|concurrent|skipIf|runIf))?\s*\(", text
-            ), rel_path
+            assert re.search(r"\b(?:it|test)(?:\.(?:each|concurrent|skipIf|runIf))?\s*\(", text), rel_path
 
-    backend_markers = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"][
-        "pytest"
-    ]["ini_options"]["markers"]
+    backend_markers = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]["markers"]
     root_markers = (ROOT / "pytest.ini").read_text(encoding="utf-8")
     assert any(m.startswith("invariant_core:") for m in backend_markers)
     assert re.search(r"^\s*invariant_core\s*:", root_markers, re.MULTILINE)
     conftest_text = (BACKEND / "tests/conftest.py").read_text(encoding="utf-8")
-    assert (
-        "from common.testing.invariant_core import BACKEND_INVARIANT_CORE_REL_FILES"
-        in conftest_text
-    )
+    assert "from common.testing.invariant_core import BACKEND_INVARIANT_CORE_REL_FILES" in conftest_text
     assert "pytest.mark.invariant_core" in conftest_text
 
 
@@ -2376,9 +2031,7 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     fmt_cfg = pyproject.get("tool", {}).get("ruff", {}).get("format", {})
     excluded = fmt_cfg.get("exclude", [])
     assert "src/**" not in excluded and "tests/**" not in excluded
-    lint_ignore = (
-        pyproject.get("tool", {}).get("ruff", {}).get("lint", {}).get("ignore", [])
-    )
+    lint_ignore = pyproject.get("tool", {}).get("ruff", {}).get("lint", {}).get("ignore", [])
     assert "E401" not in lint_ignore and "E702" not in lint_ignore
     assert any(c.name == "backend-format" for c in preflight.CHECKS)
 
@@ -2404,9 +2057,7 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
     """Lightweight main pushes must fail closed when playwright/images/verify fail."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     check_step = next(
-        s
-        for s in workflow["jobs"]["finish"]["steps"]
-        if isinstance(s, dict) and s.get("name") == "Check job status"
+        s for s in workflow["jobs"]["finish"]["steps"] if isinstance(s, dict) and s.get("name") == "Check job status"
     )
     script = str(check_step["run"])
 
@@ -2471,9 +2122,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
     assert any(s.get("uses") == "actions/setup-node@v6" for s in steps)
     cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v4")
     assert cache_step["with"]["path"] == "apps/frontend/node_modules"
-    assert cache_step["with"]["key"].startswith(
-        "frontend-node-modules-${{ runner.os }}-node-"
-    )
+    assert cache_step["with"]["key"].startswith("frontend-node-modules-${{ runner.os }}-node-")
     assert "hashFiles('apps/frontend/package-lock.json')" in cache_step["with"]["key"]
     assert "restore-keys" not in cache_step["with"]
     install_step = next(s for s in steps if "npm ci" in str(s.get("run", "")))
@@ -2488,10 +2137,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
     ):
         job_steps = workflow["jobs"][job_name]["steps"]
         setup_steps = [
-            s
-            for s in job_steps
-            if isinstance(s, dict)
-            and s.get("uses") == "./.github/actions/setup-frontend-env"
+            s for s in job_steps if isinstance(s, dict) and s.get("uses") == "./.github/actions/setup-frontend-env"
         ]
         assert len(setup_steps) == 1, f"{job_name} must use setup-frontend-env once"
         if job_name == "lint":
@@ -2502,9 +2148,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
             )
 
     with pytest.raises(FileNotFoundError, match="npm --prefix apps/frontend ci"):
-        check_api_types._openapi_typescript_cmd(
-            tmp_path, tmp_path / "openapi.json", tmp_path / "out.ts"
-        )
+        check_api_types._openapi_typescript_cmd(tmp_path, tmp_path / "openapi.json", tmp_path / "out.ts")
 
     assert "npx" not in Path(check_api_types.__file__).read_text(encoding="utf-8")
     monkeypatch.setattr(check_api_types, "FRONTEND_DIR", tmp_path)
@@ -2514,9 +2158,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
 
 def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     """install-infra2-sdk caches the wheel on common/runtime/sdk_pin.py output and enforces sha256sum."""
-    action_text = (ROOT / ".github/actions/install-infra2-sdk/action.yml").read_text(
-        encoding="utf-8"
-    )
+    action_text = (ROOT / ".github/actions/install-infra2-sdk/action.yml").read_text(encoding="utf-8")
     action = yaml.safe_load(action_text)
     steps = action["runs"]["steps"]
     cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v4")
@@ -2597,9 +2239,7 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
             mod = inspect.getmodule(ann)
             if mod and getattr(mod, "__file__", None):
                 mod_path = Path(mod.__file__).resolve()
-                if src_root in mod_path.parents and (
-                    issubclass(ann, BaseModel) or issubclass(ann, enum.Enum)
-                ):
+                if src_root in mod_path.parents and (issubclass(ann, BaseModel) or issubclass(ann, enum.Enum)):
                     referenced_modules.add(mod_path.relative_to(ROOT).as_posix())
             if issubclass(ann, BaseModel):
                 for field_info in ann.model_fields.values():
@@ -2637,9 +2277,7 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
         for mod in sorted(referenced_modules)
         if not any(fnmatch.fnmatch(mod, glob) for glob in preflight.OPENAPI_INPUT_GLOBS)
     ]
-    assert uncovered == [], (
-        f"FastAPI route BaseModel/Enum modules missed by OPENAPI_INPUT_GLOBS: {uncovered}"
-    )
+    assert uncovered == [], f"FastAPI route BaseModel/Enum modules missed by OPENAPI_INPUT_GLOBS: {uncovered}"
 
 
 def test_ci_preflight_seam_guards_and_fail_closed_diff(
@@ -2650,14 +2288,10 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     ci = yaml.safe_load(ci_text)
     jobs = ci["jobs"]
 
-    changes_run = "\n".join(
-        str(s.get("run", "")) for s in jobs["changes"]["steps"] if isinstance(s, dict)
-    )
+    changes_run = "\n".join(str(s.get("run", "")) for s in jobs["changes"]["steps"] if isinstance(s, dict))
     assert 'git diff --name-only "$base_sha...$head_sha"' in changes_run
 
-    lint_run = "\n".join(
-        str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict)
-    )
+    lint_run = "\n".join(str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict))
     assert "--tier=static --ci --base" in lint_run
 
     tooling_if = str(jobs["tooling"].get("if", ""))
@@ -2695,23 +2329,43 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
 
 
 def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() -> None:
-    """schema-migrations must run check-schema at N-1 before alembic upgrade head and verify ROLLBACK_CLASS: A (#3320)."""
+    """schema-migrations must check N-1 -> head, downgrade -1 round-trip, and run tests/schema_migrations (#3320)."""
     ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     steps = ci["jobs"]["schema-migrations"]["steps"]
-    run_text = "\n".join(str(s.get("run", "")) for s in steps if isinstance(s, dict))
+    raw_run = "\n".join(str(s.get("run", "")) for s in steps if isinstance(s, dict))
+    exec_lines = [line for line in raw_run.splitlines() if not line.lstrip().startswith("echo ")]
+    exec_text = "\n".join(exec_lines)
 
-    upgrade_prev_idx = run_text.find('alembic upgrade "$PREV_REV"')
-    upgrade_head_idx = run_text.find("uv run --frozen alembic upgrade head")
-    first_check_idx = run_text.find("infra2_sdk.storage check-schema")
-    second_check_idx = run_text.find("infra2_sdk.storage check-schema", upgrade_head_idx)
+    upgrade_prev_idx = exec_text.find('alembic upgrade "$PREV_REV"')
+    first_check_idx = exec_text.find("pre_out=")
+    upgrade_head_idx = exec_text.find("uv run --frozen alembic upgrade head")
+    downgrade_idx = exec_text.find("uv run --frozen alembic downgrade -1")
+    second_check_idx = exec_text.find("post_out=")
+    pytest_idx = exec_text.find('MIGRATED_DATABASE_URL="$DATABASE_URL" uv run --no-sync pytest tests/schema_migrations')
 
-    assert upgrade_prev_idx != -1, "Missing N-1 alembic upgrade step before head upgrade"
-    assert upgrade_head_idx != -1, "Missing alembic upgrade head step"
-    assert first_check_idx != -1 and first_check_idx < upgrade_head_idx, (
-        "infra2_sdk.storage check-schema must run at N-1 before alembic upgrade head"
+    assert -1 not in (
+        upgrade_prev_idx,
+        first_check_idx,
+        upgrade_head_idx,
+        downgrade_idx,
+        second_check_idx,
+        pytest_idx,
     )
-    assert second_check_idx != -1 and second_check_idx > upgrade_head_idx, (
-        "infra2_sdk.storage check-schema must run again after alembic upgrade head"
+    assert upgrade_prev_idx < first_check_idx < upgrade_head_idx < downgrade_idx < second_check_idx < pytest_idx
+    assert exec_text.count('grep -q "ROLLBACK_CLASS: A"') >= 2
+    assert "pre-deploy-n-minus-1-check-schema-plus-migrated-db-tests" in raw_run
+
+    upload_names = [
+        str(s.get("with", {}).get("name", "")) for s in steps if isinstance(s, dict) and isinstance(s.get("with"), dict)
+    ]
+    assert "backend-schema-migrations-test-context" in upload_names
+
+    backend_run = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["backend"]["steps"] if isinstance(s, dict))
+    assert "--exclude-subdir schema_migrations" in backend_run
+
+    finish_dl = next(
+        s
+        for s in ci["jobs"]["finish"]["steps"]
+        if isinstance(s, dict) and s.get("name") == "Download backend JUnit XML test contexts"
     )
-    assert "ROLLBACK_CLASS: A" in run_text
-    assert "pre-deploy-n-minus-1-check-schema" in run_text
+    assert "needs.schema-migrations.result" in str(finish_dl.get("if", ""))
