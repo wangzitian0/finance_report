@@ -19,22 +19,23 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _LOCK_TIMEOUT = "10s"
-_CALIBER_VALUES = ("header_summary", "line_items", "page_checkpoints", "targeted_page", "reconciled")
-_CALIBER_ENUM = postgresql.ENUM(*_CALIBER_VALUES, name="extraction_caliber_enum", create_type=False)
 
 
 def upgrade() -> None:
     op.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
-    bind = op.get_bind()
-    _CALIBER_ENUM.create(bind, checkfirst=True)
     op.add_column(
         "statement_extraction_results",
         sa.Column(
             "caliber",
-            _CALIBER_ENUM,
+            sa.String(length=32),
             nullable=False,
-            server_default=sa.text("'reconciled'::extraction_caliber_enum"),
+            server_default=sa.text("'reconciled'"),
         ),
+    )
+    op.create_check_constraint(
+        "ck_statement_extraction_results_caliber",
+        "statement_extraction_results",
+        "caliber IN ('header_summary', 'line_items', 'page_checkpoints', 'targeted_page', 'reconciled')",
     )
     op.add_column(
         "statement_extraction_results",
@@ -75,5 +76,5 @@ def downgrade() -> None:
     op.drop_constraint("fk_statement_extraction_results_run", "statement_extraction_results", type_="foreignkey")
     op.drop_column("statement_extraction_results", "page_numbers")
     op.drop_column("statement_extraction_results", "run_id")
+    op.drop_constraint("ck_statement_extraction_results_caliber", "statement_extraction_results", type_="check")
     op.drop_column("statement_extraction_results", "caliber")
-    _CALIBER_ENUM.drop(op.get_bind(), checkfirst=True)

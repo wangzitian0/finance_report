@@ -68,16 +68,48 @@ def test_extract_dirty_table_handles_comments_schemas_ctes_and_merges():
 
 
 _DROPPED_LLM_TABLES = ("llm_providers", "llm_scene_bindings")
-_DROPPED_EVIDENCE_TABLES = ("evidence_nodes", "evidence_edges")
 _DROPPED_LLM_ENUMS = ("llm_protocol_family_enum", "llm_scene_enum", "llm_reasoning_effort_enum")
 
 
 @pytest.mark.no_db
 def test_no_orm_model_maps_the_dropped_tables() -> None:
-    assert not (set(_DROPPED_LLM_TABLES) | set(_DROPPED_EVIDENCE_TABLES)) & set(Base.metadata.tables)
+    assert not set(_DROPPED_LLM_TABLES) & set(Base.metadata.tables)
     assert not set(_DROPPED_LLM_ENUMS) & {
         c.type.name for t in Base.metadata.tables.values() for c in t.columns if hasattr(c.type, "name")
     }
+
+
+@pytest.mark.no_db
+def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() -> None:
+    import src.extraction as extraction_pkg
+    from src.extraction.orm.retired_evidence_graph import _RetiredEvidenceNode, _reject_retired_write
+
+    assert {"evidence_nodes", "evidence_edges"} <= set(Base.metadata.tables)
+    assert not hasattr(extraction_pkg, "EvidenceNode")
+    assert not hasattr(extraction_pkg, "EvidenceEdge")
+
+    repo_root = Path(__file__).resolve().parents[4]
+    offenders: list[str] = []
+    for path in sorted((repo_root / "apps/backend/src").rglob("*.py")):
+        rel = path.relative_to(repo_root).as_posix()
+        if rel in {
+            "apps/backend/src/extraction/orm/retired_evidence_graph.py",
+            "apps/backend/src/extraction/__init__.py",
+        }:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (
+                node.module == "src.extraction.orm.retired_evidence_graph"
+                or any(a.name in {"EvidenceNode", "EvidenceEdge"} for a in node.names)
+            ):
+                offenders.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.Import) and any("retired_evidence_graph" in a.name for a in node.names):
+                offenders.append(f"{rel}:{node.lineno}")
+    assert offenders == [], f"Unexpected Evidence Graph imports: {offenders}"
+
+    with pytest.raises(RuntimeError, match="retired"):
+        _reject_retired_write(None, None, _RetiredEvidenceNode())
 
 
 _MOVED_SYMBOLS = frozenset({"ManagedPosition", "PositionStatus", "CostBasisMethod"})
