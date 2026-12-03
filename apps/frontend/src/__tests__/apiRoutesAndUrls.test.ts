@@ -114,9 +114,8 @@ describe("API URL and CSP configuration", () => {
       [
         /https:\/\/ok\.example\.com/,
         /https:\/\/okjs\.example\.com/,
-        /'unsafe-eval'/,
       ],
-      [/badtok/, /connect-src [^;]*data:/],
+      [/badtok/, /connect-src [^;]*data:/, /'unsafe-eval'/],
     ],
     [
       {

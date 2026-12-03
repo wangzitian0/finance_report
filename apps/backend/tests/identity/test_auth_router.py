@@ -205,3 +205,67 @@ async def test_register_and_login_offload_bcrypt_to_worker_thread(db: AsyncSessi
 async def test_auth_coverage_errors(client, payload: dict, detail_substr: str) -> None:
     resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {create_access_token(data=payload)}"})
     assert resp.status_code == 401 and detail_substr in resp.json()["detail"].lower()
+
+
+async def test_soft_deleted_user_jwt_rejected_401(db: AsyncSession, public_client) -> None:
+    deleted_user = await UserFactory.create_async(
+        db, email="deleted-jwt@example.com", hashed_password=hash_password("pass1234"), is_deleted=True
+    )
+    active_user = await UserFactory.create_async(
+        db, email="to-soft-delete@example.com", hashed_password=hash_password("pass1234"), is_deleted=False
+    )
+    await db.commit()
+
+    deleted_token = create_access_token(data={"sub": str(deleted_user.id)})
+    bearer_resp = await public_client.get("/auth/me", headers={"Authorization": f"Bearer {deleted_token}"})
+    assert bearer_resp.status_code == 401 and bearer_resp.json()["detail"] == "User not found"
+
+    public_client.cookies.set("finance_access_token", deleted_token)
+    cookie_resp = await public_client.get("/accounts")
+    public_client.cookies.clear()
+    assert cookie_resp.status_code == 401 and cookie_resp.json()["detail"] == "User not found"
+
+    active_token = create_access_token(data={"sub": str(active_user.id)})
+    assert (await public_client.get("/auth/me", headers={"Authorization": f"Bearer {active_token}"})).status_code == 200
+    active_user.is_deleted = True
+    await db.commit()
+    revoked_resp = await public_client.get("/auth/me", headers={"Authorization": f"Bearer {active_token}"})
+    assert revoked_resp.status_code == 401 and revoked_resp.json()["detail"] == "User not found"
+
+
+async def test_jwt_tampered_and_algorithm_attack_tokens_rejected(public_client, test_user: User) -> None:
+    import base64
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    import jwt
+
+    import src.config
+    from src.identity import decode_access_token
+
+    exp_ts = int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())
+    claims = {"sub": str(test_user.id), "exp": exp_ts}
+
+    def _b64(obj: dict) -> str:
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    none_alg_token = f"{_b64({'alg': 'none', 'typ': 'JWT'})}.{_b64(claims)}."
+    hs384_token = jwt.encode(claims, src.config.settings.secret_key, algorithm="HS384")
+    rs256_confused_token = f"{_b64({'alg': 'RS256', 'typ': 'JWT'})}.{_b64(claims)}.ZmFrZXNpZw"
+    wrong_secret_token = jwt.encode(claims, "wrong-secret-key-at-least-32-bytes-long", algorithm="HS256")
+    valid_parts = create_access_token(data={"sub": str(test_user.id)}).split(".")
+    tampered_payload_token = (
+        f"{valid_parts[0]}.{_b64({'sub': '00000000-0000-0000-0000-000000000001', 'exp': exp_ts})}.{valid_parts[2]}"
+    )
+
+    for attack_token in (
+        none_alg_token,
+        hs384_token,
+        rs256_confused_token,
+        wrong_secret_token,
+        tampered_payload_token,
+    ):
+        assert decode_access_token(attack_token) is None
+        resp = await public_client.get("/auth/me", headers={"Authorization": f"Bearer {attack_token}"})
+        assert resp.status_code == 401 and resp.json()["detail"] == "Could not validate credentials"

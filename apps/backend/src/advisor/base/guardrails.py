@@ -11,10 +11,13 @@ import re
 
 from src.advisor.base.constants import (
     DISCLAIMER_BY_LANG,
+    SENSITIVE_API_KEY_RE,
+    SENSITIVE_BEARER_RE,
     SENSITIVE_NUMBER_RE,
     SENSITIVE_PASSWORD_RE,
     SENSITIVE_PATTERNS,
     SENSITIVE_SECRET_CODE_RE,
+    SENSITIVE_SK_TOKEN_RE,
 )
 from src.advisor.base.prompt import DISCLAIMER_EN
 
@@ -36,8 +39,11 @@ def normalize_question(message: str) -> str:
 
 
 def redact_sensitive(text: str) -> str:
-    """Redact sensitive number sequences and labeled credentials to avoid leaks."""
-    redacted = SENSITIVE_NUMBER_RE.sub("[REDACTED]", text)
+    """Redact sensitive numbers, labeled credentials, and tokens to avoid leaks."""
+    redacted = SENSITIVE_BEARER_RE.sub(r"\1[REDACTED]", text)
+    redacted = SENSITIVE_API_KEY_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = SENSITIVE_SK_TOKEN_RE.sub("[REDACTED]", redacted)
+    redacted = SENSITIVE_NUMBER_RE.sub("[REDACTED]", redacted)
     redacted = SENSITIVE_SECRET_CODE_RE.sub(r"\1[REDACTED]", redacted)
     return SENSITIVE_PASSWORD_RE.sub(r"\1[REDACTED]", redacted)
 

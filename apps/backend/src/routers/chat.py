@@ -19,6 +19,7 @@ from src.advisor import (
     detect_language,
     get_active_chat_session_with_messages,
     list_chat_sessions_with_previews,
+    redact_sensitive,
 )
 from src.identity import get_effective_base_currency
 from src.database import get_session_maker
@@ -93,13 +94,14 @@ def _session_dto(
 async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> StreamingResponse:
     """Send a chat message and stream the AI response."""
     service = AIAdvisorService()
+    redacted_message = redact_sensitive(payload.message)
     maker = get_session_maker()
     async with maker() as setup_db:
         base_currency = await get_effective_base_currency(setup_db, user_id=user_id)
         stream = await service.chat_stream(
             setup_db,
             user_id,
-            payload.message,
+            redacted_message,
             payload.session_id,
             base_currency=base_currency,
             session_maker=maker,
