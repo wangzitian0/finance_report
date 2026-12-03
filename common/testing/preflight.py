@@ -81,6 +81,29 @@ API_TYPES_INPUT_GLOBS: tuple[str, ...] = (
     "common/runtime/dev/compact_api_types.py",
 )
 
+BANNED_MODEL_TEXT_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".py",
+        ".md",
+        ".yml",
+        ".yaml",
+        ".json",
+        ".toml",
+        ".txt",
+        ".sh",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".mjs",
+        ".example",
+        ".ctmpl",
+        ".hcl",
+    }
+)
+BANNED_MODEL_WATCH_GLOBS: tuple[str, ...] = tuple(
+    f"*{suffix}" for suffix in sorted(BANNED_MODEL_TEXT_SUFFIXES)
+)
+
 CHECKS: tuple[Check, ...] = (
     _py_check(
         "migration-risk",
@@ -318,14 +341,11 @@ CHECKS: tuple[Check, ...] = (
     ),
     _py_check(
         "banned-models-guard",
-        (
-            "apps/backend/src/*.py",
-            "common/*.py",
-        ),
+        BANNED_MODEL_WATCH_GLOBS,
         "common.testing.preflight",
         "--gate",
         "banned-models-guard",
-        why="backend or common Python changed: banned model must not appear in live tracked files",
+        why="tracked text file changed: banned model must not appear in live tracked files",
     ),
 )
 
@@ -1166,25 +1186,6 @@ def _gate_frontend_csp(repo_root: Path) -> int:
 
 BANNED_MODEL_RE = re.compile(r"glm-?4\.?6v", re.IGNORECASE)
 RECORDED_DATA_PREFIX = "tests/fixtures/readings/ground_truth/"
-BANNED_MODEL_TEXT_SUFFIXES: frozenset[str] = frozenset(
-    {
-        ".py",
-        ".md",
-        ".yml",
-        ".yaml",
-        ".json",
-        ".toml",
-        ".txt",
-        ".sh",
-        ".ts",
-        ".tsx",
-        ".js",
-        ".mjs",
-        ".example",
-        ".ctmpl",
-        ".hcl",
-    }
-)
 
 
 def tracked_text_files(repo_root: Path = REPO_ROOT) -> list[str]:
