@@ -2235,6 +2235,8 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
         "docs/**",
         "mkdocs.yml",
         "common/testing/quality_board.py",
+        "common/testing/ci_telemetry.py",
+        "common/testing/invariant_core.py",
         "common/meta/flows/user_cases_ssot.json",
         "common/meta/base/user_case_proof.py",
         "tests/fixtures/benchmarks/ratchet_policy.json",

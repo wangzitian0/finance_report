@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from tests.benchmarks.case_types import (
-    FLOW_TO_DOMAIN,
-    get_case_to_flows,
+    UC_TO_CASES,
+    UC_TO_DOMAIN,
+    get_case_to_ucs,
 )
 from decimal import Decimal
 from decimal import InvalidOperation
@@ -331,9 +332,13 @@ def extract_summary_data(report_data: Any) -> dict[str, Any]:
     version = _text_value(rd.get("version_ref"))
     total_sec = _total_seconds(results)
     passed_ids = {cid for cid, c in by_id.items() if _verdict([c]) == PASS}
-    c2f = get_case_to_flows()
-    flows = {f for cid in passed_ids for f in c2f.get(cid, ())}
-    domains = {FLOW_TO_DOMAIN[f] for f in flows if f in FLOW_TO_DOMAIN}
+    c2u = get_case_to_ucs()
+    ucs = {u for cid in passed_ids for u in c2u.get(cid, ())}
+    domains = {UC_TO_DOMAIN[u] for u in ucs if u in UC_TO_DOMAIN}
+    case_verdicts = {
+        cid.removeprefix("case_"): _verdict([c])
+        for cid, c in sorted(by_id.items())
+    }
     status = (
         UNKNOWN
         if not isinstance(report_data, dict)
@@ -357,8 +362,9 @@ def extract_summary_data(report_data: Any) -> dict[str, Any]:
         **{
             flag: _verdict([by_id.get(cid)]) == PASS for flag, cid in SUMMARY_FLAG_CASES
         },
-        "thirty_flows_coverage": f"{len(flows)}/30",
+        "uc_coverage": f"{len(ucs)}/{len(UC_TO_CASES)}",
         "domains_covered": len(domains),
+        "case_verdicts": case_verdicts,
         "report_url": None if version is None else f"{version}/report.html",
     }
     for extra_key in ("p50_seconds", "p95_seconds", "error_code_counts", "ratchet"):

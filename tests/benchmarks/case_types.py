@@ -1,4 +1,4 @@
-"""Data types and canonical domain/flow mappings for benchmark scenarios."""
+"""Data types and canonical Domain / User-Case mappings for benchmark scenarios."""
 
 from __future__ import annotations
 
@@ -30,90 +30,74 @@ def _read_registry(path: Path) -> list[dict[str, Any]]:
         return domains
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(
-            f"Cannot read the user-cases/30-flow registry {path}: {type(exc).__name__}: {exc}"
+            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
         ) from exc
 
 
-def _domain_items(domain: dict[str, Any]) -> list[dict[str, Any]]:
-    items = domain.get("user_cases")
-    if items is None:
-        items = domain["flows"]
-    return items
-
-
-def _legacy_flow_id(item: dict[str, Any]) -> int | None:
-    if "legacy_flow_id" in item:
-        val = item["legacy_flow_id"]
-        return int(val) if val is not None else None
-    fid = item["id"]
-    return int(fid) if isinstance(fid, int) else None
-
-
-def load_flow_to_domain(path: Path = FLOWS_SSOT_PATH) -> dict[int, int]:
+def load_uc_to_domain(path: Path = FLOWS_SSOT_PATH) -> dict[str, str]:
     try:
-        out: dict[int, int] = {}
+        out: dict[str, str] = {}
         for d in _read_registry(path):
-            for f in _domain_items(d):
-                fid = _legacy_flow_id(f)
-                if fid is not None:
-                    out[fid] = d["id"]
+            domain_id = str(d["id"])
+            for uc in d.get("user_cases", ()):
+                uc_id = str(uc["uc_id"])
+                out[uc_id] = str(uc.get("driving_domain") or domain_id)
         return out
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(
-            f"Cannot read the user-cases/30-flow registry {path}: {type(exc).__name__}: {exc}"
+            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
         ) from exc
 
 
-FLOW_TO_DOMAIN: dict[int, int] = load_flow_to_domain()
-
-
-def load_flow_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[int, list[str]]:
+def load_uc_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
     try:
-        out: dict[int, list[str]] = {}
+        out: dict[str, list[str]] = {}
         for d in _read_registry(path):
-            for f in _domain_items(d):
-                fid = _legacy_flow_id(f)
-                cases = f["benchmark_cases"]
+            for uc in d.get("user_cases", ()):
+                uc_id = str(uc["uc_id"])
+                cases = uc["benchmark_cases"]
                 if not isinstance(cases, list) or not all(
                     isinstance(c, str) and c for c in cases
                 ):
-                    raise ValueError(f"Invalid benchmark_cases for item {f.get('id')}")
-                if fid is None or not cases:
+                    raise ValueError(f"Invalid benchmark_cases for item {uc_id}")
+                if not cases:
                     continue
-                out[fid] = list(cases)
+                out[uc_id] = list(cases)
         return out
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(
-            f"Cannot read the user-cases/30-flow registry {path}: {type(exc).__name__}: {exc}"
+            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
         ) from exc
 
 
-def load_domain_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[int, list[str]]:
+def load_domain_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
     try:
-        out: dict[int, list[str]] = {}
+        out: dict[str, list[str]] = {}
         for d in _read_registry(path):
+            domain_id = str(d["id"])
             collected: set[str] = set()
-            for f in _domain_items(d):
-                for c in f.get("benchmark_cases", ()):
+            for uc in d.get("user_cases", ()):
+                for c in uc.get("benchmark_cases", ()):
                     if isinstance(c, str) and c:
                         collected.add(c)
-            out[int(d["id"])] = sorted(
-                collected, key=lambda c: int(c) if c.isdigit() else c
+            out[domain_id] = sorted(
+                collected, key=lambda c: (int(c), "") if c.isdigit() else (10**9, c)
             )
         return out
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(
-            f"Cannot read the user-cases/30-flow registry {path}: {type(exc).__name__}: {exc}"
+            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
         ) from exc
 
 
-FLOW_TO_CASES: dict[int, list[str]] = load_flow_to_cases()
-DOMAIN_TO_CASES: dict[int, list[str]] = load_domain_to_cases()
+UC_TO_DOMAIN: dict[str, str] = load_uc_to_domain()
+UC_TO_CASES: dict[str, list[str]] = load_uc_to_cases()
+DOMAIN_TO_CASES: dict[str, list[str]] = load_domain_to_cases()
 
 
-def get_case_to_flows() -> dict[str, set[int]]:
-    out: dict[str, set[int]] = {}
-    for fl, cases in FLOW_TO_CASES.items():
+def get_case_to_ucs() -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for uc_id, cases in UC_TO_CASES.items():
         for c in cases:
-            out.setdefault(f"case_{c}", set()).add(fl)
+            out.setdefault(f"case_{c}", set()).add(uc_id)
     return out

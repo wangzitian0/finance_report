@@ -34,7 +34,7 @@ from tests.benchmarks.benchmark_summary import (  # noqa: E402
 )
 from tests.benchmarks.case_types import (  # noqa: E402
     DOMAIN_TO_CASES,
-    FLOW_TO_CASES,
+    UC_TO_CASES,
     CaseResult,
 )
 from tests.benchmarks.cases import (  # noqa: E402
@@ -954,7 +954,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--insecure", action="store_true", default=False)
     parser.add_argument("--cassette", choices=["replay", "off"], default="off")
     parser.add_argument("--domain", type=str, default=None)
-    parser.add_argument("--flow", type=str, default=None)
+    parser.add_argument("--uc", type=str, default=None)
     parser.add_argument("--verify-ui", action="store_true", default=False)
     parser.add_argument("--allow-skip", action="store_true", default=False)
     parser.add_argument("--disable-ai", action="store_true", default=False)
@@ -973,7 +973,7 @@ def _dispatch_cases(
     runner: ScenarioBenchmarkRunner,
     case_arg: str,
     domain_arg: str | None = None,
-    flow_arg: str | None = None,
+    uc_arg: str | None = None,
     on_progress: Callable[[list[CaseResult]], None] | None = None,
 ) -> list[CaseResult]:
     executors = {
@@ -993,10 +993,11 @@ def _dispatch_cases(
 
     for ids, label, mapping in (
         (domain_arg, "domain", DOMAIN_TO_CASES),
-        (flow_arg, "flow", FLOW_TO_CASES),
+        (uc_arg, "uc", UC_TO_CASES),
     ):
         if not ids:
             continue
+        key_lookup = {str(k).lower(): k for k in mapping}
         unknown_ids: list[str] = []
         for raw in ids.split(","):
             token = raw.strip().lower()
@@ -1005,8 +1006,8 @@ def _dispatch_cases(
             if token == "all":
                 for cases in mapping.values():
                     requested.update(cases)
-            elif token.isdigit() and int(token) in mapping:
-                requested.update(mapping[int(token)])
+            elif token in key_lookup:
+                requested.update(mapping[key_lookup[token]])
             else:
                 unknown_ids.append(raw.strip())
         if unknown_ids:
@@ -1258,7 +1259,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runner,
             case_arg,
             domain_arg=args.domain,
-            flow_arg=args.flow,
+            uc_arg=args.uc,
             on_progress=_flush_partial
             if (args.json_report or args.output_summary)
             else None,
@@ -1272,7 +1273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     all_passed = _run_succeeded(results, args.allow_skip)
     is_full_suite = (
         not args.domain
-        and not args.flow
+        and not args.uc
         and core_case_ids.issubset({r.case_id for r in results})
     )
     ratchet_policy = _load_scenario_ratchet_policy() if is_full_suite else None

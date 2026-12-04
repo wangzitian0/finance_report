@@ -567,6 +567,21 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
         json.dumps({"ok": False, "passed": 10, "total": 11, "failed": 1}),
         encoding="utf-8",
     )
+    junit_dir = tmp_path / "junit"
+    junit_dir.mkdir()
+    (junit_dir / "backend-shard-1.xml").write_text(
+        (
+            "<testsuite tests='2' failures='0' errors='0' skipped='0'>"
+            "<testcase classname='tests.ledger.test_accounting_equation' name='test_eq'/>"
+            "<testcase classname='src/__tests__/routeMap.test.ts' file='src/__tests__/routeMap.test.ts' name='nav'/>"
+            "</testsuite>"
+        ),
+        encoding="utf-8",
+    )
+    (junit_dir / "playwright-junit.xml").write_text(
+        "<testsuite name='ui-visual-smoke.spec.ts' tests='1'><testcase classname='ui-visual-smoke.spec.ts' name='smoke'/></testsuite>",
+        encoding="utf-8",
+    )
     out_file = tmp_path / "out/ci-post-telemetry.json"
     monkeypatch.setenv("TEST_NEEDS", json.dumps({"lint": {"result": "success"}}))
     assert (
@@ -580,6 +595,8 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
                 str(fe_summary),
                 "--invariant-core-json",
                 str(ic_summary),
+                "--junit-dir",
+                str(junit_dir),
                 "--needs-json-env",
                 "TEST_NEEDS",
                 "--sha",
@@ -608,6 +625,32 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
         "passed": 10,
         "total": 11,
         "failed": 1,
+    }
+    assert written["test_files"] == {
+        "apps/backend/tests/ledger/test_accounting_equation.py": {
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "errors": 0,
+            "total": 1,
+            "status": "pass",
+        },
+        "apps/frontend/playwright/ui-visual-smoke.spec.ts": {
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "errors": 0,
+            "total": 1,
+            "status": "pass",
+        },
+        "apps/frontend/src/__tests__/routeMap.test.ts": {
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "errors": 0,
+            "total": 1,
+            "status": "pass",
+        },
     }
 
     ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -902,8 +945,8 @@ def test_quality_board_freshness_security_hardening_and_rendering(
 
 def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     from common.meta.base.user_case_proof import (
-        summarize_domain_tiers,
-        summarize_registry_totals,
+        summarize_domain_contracts,
+        summarize_registry_contracts,
     )
 
     ci_zip = _zip_bytes(
@@ -924,7 +967,31 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                         "frontend": {"lines_pct": 98.4, "branches_pct": 84.5},
                     },
                     "jobs": {"lint": "success"},
-                    "invariant_core": {"status": "pass", "ok": True},
+                    "invariant_core": {
+                        "status": "pass",
+                        "ok": True,
+                        "files_covered": [
+                            "apps/backend/tests/identity/test_auth.py",
+                        ],
+                    },
+                    "test_files": {
+                        "apps/backend/tests/identity/test_auth_router.py": {
+                            "passed": 5,
+                            "failed": 0,
+                            "skipped": 0,
+                            "errors": 0,
+                            "total": 5,
+                            "status": "pass",
+                        },
+                        "apps/frontend/src/__tests__/loginPage.test.tsx": {
+                            "passed": 4,
+                            "failed": 0,
+                            "skipped": 0,
+                            "errors": 0,
+                            "total": 4,
+                            "status": "pass",
+                        },
+                    },
                 }
             ).encode("utf-8")
         }
@@ -959,6 +1026,8 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                                 "financial_scenario_benchmark_summary": {
                                     "cases_passed": 6,
                                     "cases_total": 6,
+                                    "case_verdicts": {"1": "PASS", "2": "FAIL"},
+                                    "uc_coverage": "27/27",
                                     "ratchet": {
                                         "floor_passed": 3,
                                         "hard_invariant_ok": True,
@@ -968,7 +1037,13 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                         }
                     ]
                 }
-            ).encode("utf-8")
+            ).encode("utf-8"),
+            "finance_report_app/staging_ai_ocr_core_journey.junit.xml": (
+                "<testsuite tests='2' failures='0' errors='0' skipped='0'>"
+                "<testcase classname='tests.e2e.test_auth_flows' name='test_login'/>"
+                "<testcase classname='tests.e2e.test_stage1_routing_journey' name='test_stage1'/>"
+                "</testsuite>"
+            ).encode("utf-8"),
         }
     )
     stage_zip = _zip_bytes(
@@ -1094,18 +1169,34 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     ssot = json.loads(
         (ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8")
     )
-    expected_domains = summarize_domain_tiers(ssot["domains"])
-    expected_totals = summarize_registry_totals(ssot["domains"])
+    expected_domains = summarize_domain_contracts(ssot["domains"])
+    expected_totals = summarize_registry_contracts(ssot["domains"])
     assert data["user_cases"]["total"] == expected_totals["total"]
     for got_dom, exp_dom in zip(
         data["user_cases"]["domains"], expected_domains, strict=True
     ):
         for k, v in exp_dom.items():
-            assert got_dom[k] == v
+            if k in {"READY", "PARTIAL", "GAP"}:
+                assert got_dom["contract_statuses"][k] == v
+            else:
+                assert got_dom[k] == v
+
+    by_uc = {c["uc_id"]: c for c in data["user_cases"]["cases"]}
+    assert by_uc["UC-01"]["verdict"] == "PASS"
+    assert by_uc["UC-02"]["verdict"] == "GAP"
+    assert by_uc["UC-14"]["verdict"] == "FAIL"
+    assert by_uc["UC-04"]["verdict"] == "STALE"
+
+    assert data["domain_health"]["total_domains"] == 11
+    dh_ids = [d["id"] for d in data["domain_health"]["domains"]]
+    assert "security" in dh_ids and "platform" in dh_ids
 
     assert data["scheduled_audit"]["runs"][0]["stage_record_verdict"] == "pass"
 
     html_text = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert "4. Domain Health Matrix (11 Canonical Domains)" in html_text
+    assert "4b. Live User Case Truth by Domain" in html_text
+    assert "4c. Live User Case Execution Ledger (UC-01–UC-50)" in html_text
     assert 'class="banner banner-fresh"' in html_text
     assert 'data-freshness="FRESH"' in html_text
     assert 'data-capability="PASS"' in html_text
@@ -1970,7 +2061,7 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
                     "floor_passed": 6,
                     "hard_invariant_ok": True,
                     "measurement_state": "measured_fresh",
-                    "thirty_flows_coverage": "30/30",
+                    "uc_coverage": "27/27",
                     "last_completed_at_utc": "2026-11-25T10:00:00Z",
                 },
             },
@@ -1998,5 +2089,5 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
     assert "2026-11-25 12:00:00 UTC+8" in rendered
     assert "https://github.com/wangzitian0/infra2/actions/runs/1001" in rendered
     assert "artifact floor: 18" in rendered
-    assert "30-flows: 30/30" in rendered
+    assert "UC coverage: 27/27" in rendered
     assert '<span class="badge badge-ok">pass</span>' in rendered
