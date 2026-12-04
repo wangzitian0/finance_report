@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import to_money
 from src.observability import ErrorIds, get_logger
-from src.pricing import FxConversion, PricingError, get_exchange_rate
+from src.pricing import PricingError, get_exchange_rate
 from src.reconciliation import (
     DEFAULT_RATE_TOLERANCE,
     DEFAULT_TIME_WINDOW,
+    FxConversion,
     FxTransferError,
     TransferLeg,
     classify_internal_transfer,

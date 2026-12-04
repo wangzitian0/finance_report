@@ -9,8 +9,8 @@ from uuid import UUID
 
 from src.audit import JournalEntrySourceType, normalize_currency_code
 from src.audit.money import Currency, Money, to_money
-from src.pricing import FxConversion
 from src.reconciliation.base.transfer_fx_verifier import TransferFxVerdict, verify_fx_transfer_conservation
+from src.reconciliation.orm.fx_conversion import FxConversion
 
 DEFAULT_RATE_TOLERANCE = Decimal("0.005")
 DEFAULT_TIME_WINDOW = timedelta(days=2)

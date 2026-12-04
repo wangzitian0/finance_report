@@ -40,8 +40,8 @@ import src.workflow  # noqa: F401,E402
 # identity exposes its published surface lazily (PEP 562 __getattr__, so
 # importing the package doesn't eagerly pull the FastAPI transport layer);
 # accessing a published name triggers its SQL adapter's import as a side
-# effect, registering User/AiFeedback on Base.metadata the same way the
-# eager-import packages above register theirs. `import src.identity` alone
+# effect, registering User on Base.metadata the same way the eager-import
+# packages above register theirs. `import src.identity` alone
 # would NOT trigger this (the lazy root does nothing at import time), and
 # `import src.identity.extension.sql` (a deep, unpublished-internal import)
 # would cross the app-boundary gate from this app-remainder module — so the

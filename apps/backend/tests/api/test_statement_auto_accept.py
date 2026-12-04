@@ -11,15 +11,16 @@ from src.audit import JournalEntrySourceType
 from src.audit.orm.trace_record import TraceRecordRow
 from src.composition import compose_statement_posting_dependencies
 from src.config import settings
-from src.extraction import BankStatementStatus, ClassificationStatus, apply_suggestion_feedback
-from src.extraction.extension import transaction_classification as tc
+from src.extraction import BankStatementStatus
+from src.reconciliation import ClassificationStatus, apply_suggestion_feedback
+from src.reconciliation.extension import transaction_classification as tc
 from src.extraction.extension.disposition_policy import (
     current_statement_disposition_policy_snapshot,
     statement_disposition_policy_for_user,
 )
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
-from src.extraction.extension.transaction_classification import CategoryProposal
-from src.extraction.orm.layer3 import TransactionClassification
+from src.reconciliation.extension.transaction_classification import CategoryProposal
+from src.reconciliation.orm.classification import TransactionClassification
 from src.ledger import PROCESSING_ACCOUNT_CODE, Account, Direction, JournalEntry
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 from tests.api._statement_router_fixtures import (

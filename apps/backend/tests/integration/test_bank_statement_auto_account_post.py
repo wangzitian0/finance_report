@@ -7,10 +7,11 @@ import pytest
 from sqlalchemy import select
 
 pytestmark = pytest.mark.integration
-from src.extraction import BankStatementStatus, ClassificationStatus, DocumentSource, RuleType
+from src.extraction import BankStatementStatus, DocumentSource
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
 from tests._support.statement_fixtures import pdf_with_text
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies

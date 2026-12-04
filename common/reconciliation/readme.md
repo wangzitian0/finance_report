@@ -9,11 +9,13 @@
 - **`ReconciliationMatch`**: canonical disposition head for an `AtomicTransaction` (`journal_match | transfer_leg | reviewed_unmatched`), enforced to one active non-superseded head by partial unique index.
 - **`ReconciliationTransferPair` / `ReconciliationTransferPairLeg`**: pairs one `OUT` and one `IN` transfer disposition per pair; decision state survives restarts.
 - **`TransferLeg` & `pair_fx_legs` / `discover_fx_conversions`**: pairs cross-currency transfers within rate/date tolerances (`reconciliation/extension/fx_transfer.py`).
+- **`ClassificationRule` / `TransactionClassification` / `AiFeedback` / `CorrectionLog`**: own transaction categorization (`classification_rules`, `transaction_classification`), AI suggestion feedback (`ai_feedback`), and user correction priors (`correction_logs`) in `reconciliation/orm/{classification,ai_feedback,correction}.py` and `reconciliation/extension/{transaction_classification,correction_service,correction_loop}.py`.
+- **`FxConversion`**: cross-currency transfer link table (`fx_conversions`) in `reconciliation/orm/fx_conversion.py`.
 - **Consistency checks / anomaly detection**: diagnostic checks (`duplicate`, `transfer_pair`, `anomaly`) run over matched state without altering match scoring.
 
 ## Cross-package edges
 
-`extraction` (`AtomicTransaction`), `ledger` (`JournalEntry` linked by ID only, no cross-domain FK), `portfolio`, `pricing` (FX rates), `audit`, `platform` (`WorkflowEvent`).
+`extraction` (`AtomicTransaction`, statement run/approval ports), `ledger` (`JournalEntry` linked by ID only, no cross-domain FK), `portfolio`, `pricing` (FX rates), `audit`, `workflow` (read-only CQRS consumer).
 
 ## Governance
 
@@ -97,4 +99,4 @@ Every multi-row or single-row statement posting and correction path acquires row
 3. `ReconciliationMatch` / `ClassificationRule` / `TransactionClassification`
 4. `Account` (`FOR KEY SHARE`, allowing concurrent postings against a shared counter account)
 
-Key files: `src/reconciliation/base/transfer_fx_verifier.py`, `src/reconciliation/extension/{disposition_orchestrator,matching,candidate_policy,entry_reads,consistency_checks,adjustment,fx_transfer,anomaly,review_queue,reviewed_disposition}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/reconciliation/{Workbench,Stage2ReviewQueue,ReconciliationAdjustmentPanel}.tsx`.
+Key files: `src/reconciliation/base/{classification_vocabulary,transfer_fx_verifier}.py`, `src/reconciliation/orm/{classification,ai_feedback,correction,fx_conversion,consistency_check,reconciliation}.py`, `src/reconciliation/extension/{disposition_orchestrator,matching,candidate_policy,entry_reads,consistency_checks,adjustment,fx_transfer,anomaly,review_queue,reviewed_disposition,transaction_classification,correction_service,correction_loop}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/reconciliation/{Workbench,Stage2ReviewQueue,ReconciliationAdjustmentPanel}.tsx`.

@@ -11,19 +11,18 @@ pytestmark = pytest.mark.integration
 from src.identity import set_base_currency
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentSource,
-    RuleType,
     StatementPostingOutcome,
     StatementPostingStatus,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension import statement_posting as statement_posting_module
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import (
     try_auto_approve_high_confidence_statement,
     try_auto_post_statement_opening_balance,
 )
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus, JournalLine
 from src.reporting import generate_income_statement
 from tests._support.statement_fixtures import attach_dispositions as _attach_dispositions

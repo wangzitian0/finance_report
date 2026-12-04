@@ -35,22 +35,6 @@ class TransactionDirection(str, Enum):
     OUT = "OUT"
 
 
-class RuleType(str, Enum):
-    """Type of classification rule."""
-
-    KEYWORD_MATCH = "keyword_match"
-    REGEX_MATCH = "regex_match"
-    ML_MODEL = "ml_model"
-
-
-class ClassificationStatus(str, Enum):
-    """Status of transaction classification."""
-
-    DRAFT = "draft"
-    APPLIED = "applied"
-    SUPERSEDED = "superseded"
-
-
 class BankStatementStatus(str, Enum):
     """Statement processing status."""
 

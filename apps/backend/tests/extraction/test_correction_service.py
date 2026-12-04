@@ -4,9 +4,9 @@ from uuid import uuid4
 
 import pytest
 
-from src.extraction import SuggestionCorrectionError
-from src.extraction.extension import correction_service
-from src.extraction.extension.correction_service import get_few_shot_examples, record_correction
+from src.reconciliation import SuggestionCorrectionError
+from src.reconciliation.extension import correction_service
+from src.reconciliation.extension.correction_service import get_few_shot_examples, record_correction
 from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
 
 
@@ -106,7 +106,7 @@ async def test_few_shot_examples_latest_wins_and_prioritizes_current_description
     other = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="RANDOM CAFE")
     await db.flush()
 
-    from src.extraction.orm.correction import CorrectionLog
+    from src.reconciliation.orm.correction import CorrectionLog
 
     old_log = CorrectionLog(
         user_id=test_user.id,
@@ -146,10 +146,10 @@ async def test_few_shot_examples_latest_wins_and_prioritizes_current_description
 async def test_few_shot_examples_includes_accepted_classification_and_rejected_feedback(db, test_user):
     from datetime import UTC, datetime, timedelta
 
-    from src.extraction import ClassificationStatus, RuleType
-    from src.extraction.extension.prompts.classification import few_shot_examples_block
-    from src.extraction.orm.ai_feedback import AiFeedback
-    from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+    from src.reconciliation import ClassificationStatus, RuleType
+    from src.reconciliation.extension.prompts.classification import few_shot_examples_block
+    from src.reconciliation.orm.ai_feedback import AiFeedback
+    from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 
     base_ts = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
     market_txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="FAIRPRICE FINEST")

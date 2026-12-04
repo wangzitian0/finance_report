@@ -31,3 +31,5 @@ PACKAGE_LAYER: dict[str, PackageClass] = {
     "backend": "app",
     "frontend": "app",
 }
+
+CQRS_PROJECTION_PACKAGES: frozenset[str] = frozenset({"workflow"})

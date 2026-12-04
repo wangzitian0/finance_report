@@ -6,15 +6,16 @@ import pytest
 from sqlalchemy import select
 
 from src.config import settings
-from src.extraction import ClassificationStatus, RuleType, TransactionDirection
-from src.extraction.extension import transaction_classification as tc
-from src.extraction.extension.transaction_classification import (
+from src.extraction import TransactionDirection
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.extension import transaction_classification as tc
+from src.reconciliation.extension.transaction_classification import (
     CategoryProposal,
     apply_suggestion_feedback,
     classification_suggestions,
 )
-from src.extraction.orm.correction import CorrectionLog
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.correction import CorrectionLog
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.platform import ConflictError
 from tests.factories import AtomicTransactionFactory
 from tests.statement_ingestion import classify_transactions

@@ -60,13 +60,12 @@ def _py_check(
 
 OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/routers/*.py",
-    "apps/backend/src/*/extension/api/*.py",
     "apps/backend/src/schemas/*.py",
     "apps/backend/src/*/base/*.py",
     "apps/backend/src/*/base/types/*.py",
     "apps/backend/src/*/orm/*.py",
     "apps/backend/src/audit/source_type_priority.py",
-    "apps/backend/src/extraction/extension/transaction_classification.py",
+    "apps/backend/src/reconciliation/extension/transaction_classification.py",
     "apps/backend/src/ledger/splits.py",
     "apps/backend/src/main.py",
 )

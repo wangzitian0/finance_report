@@ -272,7 +272,7 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     """AC-testing.preflight.2"""
     route_files = _route_defining_backend_files()
     assert route_files, "the scan found no route-defining backend file"
-    assert "apps/backend/src/identity/extension/api/auth.py" in route_files
+    assert "apps/backend/src/routers/auth.py" in route_files
     assert "apps/backend/src/main.py" in route_files
     unselected = [
         path
@@ -937,7 +937,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "apps/backend/src/main.py",
         "apps/backend/src/routers/statements.py",
         "apps/backend/src/schemas/statement.py",
-        "apps/backend/src/identity/extension/api/auth.py",
+        "apps/backend/src/routers/auth.py",
         "common/platform/check_api_types.py",
         "common/meta/extension/generate_api_operations.py",
         "common/runtime/dev/compact_api_types.py",

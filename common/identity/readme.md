@@ -1,6 +1,6 @@
 # `identity` — Users, Authentication & Tenant Settings
 
-Owns the `User` aggregate (`uq_users_email_normalized` via `normalize_email`), tenant `base_currency` + `ai_settings` resolution (`UserContext`), and JWT authentication (`apps/backend/src/identity/`). (`AiFeedback` classification feedback lives in `extraction`.)
+Owns the `User` aggregate (`uq_users_email_normalized` via `normalize_email`), tenant `base_currency` + `ai_settings` resolution (`UserContext`), and JWT authentication services (`apps/backend/src/identity/`; the `/auth` HTTP delivery router lives in `apps/backend/src/routers/auth.py`, and `AiFeedback` classification feedback lives in `reconciliation`).
 
 ## Authentication & Security Model
 

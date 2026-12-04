@@ -14,14 +14,13 @@ from sqlalchemy.orm import selectinload
 from src.audit import JournalEntrySourceType
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentStatus,
     DocumentType,
-    RuleType,
     load_evidence_lineage,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AtomicPosition, AtomicPositionSourceDocument, AtomicTransactionSourceDocument
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import User
 from src.ledger import Direction, JournalEntryStatus, JournalLine

@@ -23,8 +23,6 @@ from src.extraction import (
     AUTO_ACCEPT_POLICY_VERSION,
     AtomicTransaction,
     BankStatementStatus,
-    ClassificationRule,
-    ClassificationStatus,
     DispositionContext,
     DispositionDecision,
     DispositionMode,
@@ -34,7 +32,6 @@ from src.extraction import (
     EconomicIntent,
     IntentProposal,
     IntentProposalOrigin,
-    RuleType,
     Stage1Status,
     StatementEntryRequest,
     StatementIngestionConfigurationError,
@@ -42,9 +39,7 @@ from src.extraction import (
     StatementPostingStatus,
     StatementSummary,
     StatementTransaction,
-    TransactionClassification,
     auto_accept_enabled,
-    classification_suggestions,
     create_entries_from_txns,
     current_statement_disposition_policy_snapshot,
     emit_disposition_trace_records_many,
@@ -53,13 +48,18 @@ from src.extraction import (
     intent_matches_counter_account,
     legacy_entry_txn_ids,
     posted_entry_txn_ids,
-    promote_drafts_for_auto_accept,
     resolve_custody_account_id,
     resolve_statement_posting_account,
     resolve_statement_transactions,
     statement_disposition_policy_for_user,
     validate_statement_period_unique,
 )
+from src.reconciliation.base.classification_vocabulary import ClassificationStatus, RuleType
+from src.reconciliation.extension.transaction_classification import (
+    classification_suggestions,
+    promote_drafts_for_auto_accept,
+)
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import (
     Account,
     BalancedPostingCommand,

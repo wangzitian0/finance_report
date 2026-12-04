@@ -4,13 +4,13 @@ from decimal import Decimal
 from uuid import uuid4
 
 from src.extraction import BankStatementStatus
-from src.extraction.extension.correction_loop import (
+from src.reconciliation.extension.correction_loop import (
     CorrectionLoopService,
     CorrectionRecord,
     build_corpus_from_corrections,
     replay_low_confidence_reduction,
 )
-from src.extraction.orm.correction import CorrectionLog
+from src.reconciliation.orm.correction import CorrectionLog
 from tests.factories import AtomicTransactionFactory, StatementSummaryFactory, UploadedDocumentFactory
 
 

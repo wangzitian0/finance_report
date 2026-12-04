@@ -33,7 +33,6 @@ from src.extraction import (
     get_known_storage_paths,
     reap_stale_parsing_runs,
 )
-from src.identity import auth_router
 from src.observability import (
     ErrorIds,
     configure_database_pool_metrics,
@@ -63,6 +62,7 @@ from src.pricing import (
 )
 from src.routers import (
     accounts,
+    auth,
     chat,
     journal,
     portfolio,
@@ -477,7 +477,7 @@ app.add_middleware(
 )
 
 for _router in (
-    auth_router,
+    auth.router,
     accounts.router,
     chat.router,
     journal.router,

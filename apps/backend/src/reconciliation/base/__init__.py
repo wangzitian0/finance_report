@@ -1,5 +1,9 @@
 """Reconciliation base layer (pure value objects and repository port)."""
 
+from src.reconciliation.base.classification_vocabulary import (
+    ClassificationStatus,
+    RuleType,
+)
 from src.reconciliation.base.config import (
     DEFAULT_CONFIG,
     MAX_COMBINATION_CANDIDATES,
@@ -30,6 +34,7 @@ __all__ = [
     "AdjustmentValidationError",
     "AmountMismatchError",
     "CheckResolutionAction",
+    "ClassificationStatus",
     "ConsistencyCheckNotFoundError",
     "DEFAULT_CONFIG",
     "EntryCreationError",
@@ -43,6 +48,7 @@ __all__ = [
     "ReviewedDispositionError",
     "ReconciliationRepository",
     "ReviewedDispositionCommand",
+    "RuleType",
     "UnresolvedConsistencyChecksError",
     "build_reconciliation_prompt",
     "detect_transfer_pattern",

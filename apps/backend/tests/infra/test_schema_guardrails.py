@@ -119,8 +119,9 @@ _MOVED_SYMBOLS = frozenset({"ManagedPosition", "PositionStatus", "CostBasisMetho
 def test_AC_portfolio_managed_position_ownership() -> None:
     """ManagedPosition, PositionStatus, and CostBasisMethod live in portfolio, not extraction."""
     import src.extraction as extraction_pkg
-    import src.extraction.orm.layer3 as layer3_mod
 
+    repo_root = Path(__file__).resolve().parents[4]
+    assert not (repo_root / "apps/backend/src/extraction/orm/layer3.py").exists()
     assert ManagedPosition.__tablename__ == "managed_positions"
     assert Base.metadata.tables["managed_positions"] is ManagedPosition.__table__
     assert ManagedPosition.__module__ == "src.portfolio.orm.portfolio"
@@ -129,9 +130,7 @@ def test_AC_portfolio_managed_position_ownership() -> None:
 
     for sym in _MOVED_SYMBOLS:
         assert not hasattr(extraction_pkg, sym), f"src.extraction still exports {sym}"
-        assert not hasattr(layer3_mod, sym), f"src.extraction.orm.layer3 still defines {sym}"
 
-    repo_root = Path(__file__).resolve().parents[4]
     offenders: list[str] = []
     for search_root in (repo_root / "apps/backend/src", repo_root / "apps/backend/tests"):
         for path in sorted(search_root.rglob("*.py")):
@@ -189,3 +188,73 @@ def test_AC_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping
             ):
                 offenders.add(rel)
     assert offenders == set()
+
+
+@pytest.mark.no_db
+def test_reconciliation_classification_correction_feedback_fx_ownership() -> None:
+    """Classification, AI feedback, correction logs, and FX conversions belong to reconciliation."""
+    import src.extraction as extraction_pkg
+    import src.pricing as pricing_pkg
+    from src.reconciliation.orm.ai_feedback import AiFeedback
+    from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
+    from src.reconciliation.orm.correction import CorrectionLog
+    from src.reconciliation.orm.fx_conversion import FxConversion
+
+    expected = (
+        (ClassificationRule, "classification_rules", "src.reconciliation.orm.classification", extraction_pkg),
+        (
+            TransactionClassification,
+            "transaction_classification",
+            "src.reconciliation.orm.classification",
+            extraction_pkg,
+        ),
+        (AiFeedback, "ai_feedback", "src.reconciliation.orm.ai_feedback", extraction_pkg),
+        (CorrectionLog, "correction_logs", "src.reconciliation.orm.correction", extraction_pkg),
+        (FxConversion, "fx_conversions", "src.reconciliation.orm.fx_conversion", pricing_pkg),
+    )
+    for model_cls, table_name, module_name, old_pkg in expected:
+        assert model_cls.__tablename__ == table_name
+        assert Base.metadata.tables[table_name] is model_cls.__table__
+        assert model_cls.__module__ == module_name
+        assert not hasattr(old_pkg, model_cls.__name__), f"{old_pkg.__name__} still exports {model_cls.__name__}"
+
+
+@pytest.mark.no_db
+def test_workflow_cqrs_read_projection_invariants() -> None:
+    """workflow is an L3 CQRS read projection owning zero FKs to write tables and zero inbound write-domain edges."""
+    from common.meta.base.layering import CQRS_PROJECTION_PACKAGES, PACKAGE_LAYER
+
+    assert CQRS_PROJECTION_PACKAGES == frozenset({"workflow"})
+    assert PACKAGE_LAYER["workflow"] == "domain"
+
+    allowed_fk_targets = frozenset({"users", "workflow_sessions", "workflow_events", "workflow_sync_states"})
+    workflow_tables = [t for name, t in Base.metadata.tables.items() if name.startswith("workflow_")]
+    assert {t.name for t in workflow_tables} == {"workflow_sessions", "workflow_events", "workflow_sync_states"}
+    fk_violations = [
+        f"{t.name}.{fk.column.table.name}"
+        for t in workflow_tables
+        for fk in t.foreign_keys
+        if fk.column.table.name not in allowed_fk_targets
+    ]
+    assert fk_violations == [], f"Unexpected CQRS FK dependencies: {fk_violations}"
+
+    repo_root = Path(__file__).resolve().parents[4]
+    write_domains = ("identity", "ledger", "extraction", "reconciliation", "portfolio", "pricing", "reporting")
+    inbound_violations: list[str] = []
+    for pkg in write_domains:
+        for path in sorted((repo_root / "apps/backend/src" / pkg).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module
+                    and (node.module == "src.workflow" or node.module.startswith("src.workflow."))
+                ):
+                    inbound_violations.append(f"{path.relative_to(repo_root).as_posix()}:{node.lineno}")
+                elif isinstance(node, ast.Import) and any(
+                    a.name == "src.workflow" or a.name.startswith("src.workflow.") for a in node.names
+                ):
+                    inbound_violations.append(f"{path.relative_to(repo_root).as_posix()}:{node.lineno}")
+    assert inbound_violations == [], (
+        f"Write-model domains must not import workflow CQRS projection: {inbound_violations}"
+    )

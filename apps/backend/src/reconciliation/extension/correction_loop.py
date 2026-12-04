@@ -24,10 +24,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.orm.correction import CorrectionLog
-from src.extraction.orm.statement_summary import StatementSummary
+from src.extraction import BankStatementStatus, StatementSummary
 from src.observability import record_confidence_tier, record_low_confidence_proportion
+from src.reconciliation.orm.correction import CorrectionLog
 
 _QUANT = Decimal("0.00001")
 

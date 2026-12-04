@@ -17,6 +17,7 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import select
@@ -26,9 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.extraction.base.run_vocabulary import RunState, RunTrigger
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import RunHints
-from src.extraction.extension import transaction_classification
-from src.extraction.extension.correction_service import get_few_shot_examples
-from src.extraction.extension.prompts.classification import StatementClassificationContext
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     auto_approve_parsed_candidate,
@@ -36,19 +34,6 @@ from src.extraction.extension.statement_posting import (
 )
 from src.extraction.extension.statement_runs import StaleRun, claim_run, fail_run, finish_run, heartbeat_run
 from src.extraction.extension.statement_validation import resolve_statement_transactions
-from src.extraction.extension.transaction_classification import (
-    CLASSIFICATION_PHASE_DEADLINE_SECONDS,
-    ClassificationOutcome,
-    ClassificationPlan,
-    RunAsk,
-    ask_model,
-    model_batches,
-    plan_classification,
-    policy_buckets,
-    settle_drafts,
-    summarize_outcomes,
-    write_answers,
-)
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
@@ -59,6 +44,14 @@ from src.observability import (
     record_confidence_tier,
     record_statement_classification_outcome,
 )
+
+if TYPE_CHECKING:
+    from src.reconciliation import (
+        ClassificationOutcome,
+        ClassificationPlan,
+        RunAsk,
+        StatementClassificationContext,
+    )
 
 logger = get_logger(__name__)
 
@@ -94,7 +87,7 @@ async def execute_classify_run(
     *,
     run_id: UUID,
     posting_dependencies: StatementPostingDependencies,
-    deadline_seconds: float = CLASSIFICATION_PHASE_DEADLINE_SECONDS,
+    deadline_seconds: float | None = None,
 ) -> int:
     """Claim and execute one classify run. Return the number of entries that the auto-approve posted.
 
@@ -102,6 +95,10 @@ async def execute_classify_run(
     while the worker ran, changes nothing more and returns 0. No heartbeat task runs: each write of the run refreshes
     `heartbeat_at`, and the deadline is shorter than the stale threshold of the reaper.
     """
+    from src.reconciliation import CLASSIFICATION_PHASE_DEADLINE_SECONDS, RunAsk
+
+    if deadline_seconds is None:
+        deadline_seconds = CLASSIFICATION_PHASE_DEADLINE_SECONDS
     started = time.perf_counter()
     try:
         async with session_maker() as session:
@@ -210,6 +207,8 @@ async def _beat(session: AsyncSession, run_id: UUID, progress: dict | None = Non
 async def _build_statement_context(
     session: AsyncSession, statement: StatementSummary, user_id: UUID
 ) -> StatementClassificationContext:
+    from src.reconciliation import StatementClassificationContext
+
     custody = await session.get(Account, statement.account_id) if statement.account_id is not None else None
     custody_accounts = (
         (
@@ -261,6 +260,8 @@ async def _plan(
     StatementClassificationContext | None,
 ]:
     """Phase a, reads only: the plan of each policy bucket. The outcome is set when there is nothing to plan."""
+    from src.reconciliation import get_few_shot_examples, plan_classification, policy_buckets
+
     statement = await session.get(StatementSummary, statement_id)
     if statement is None or statement.user_id != user_id or statement.status is not BankStatementStatus.PARSED:
         return ClassifyOutcome.SKIPPED_STATE, [], (), None
@@ -305,6 +306,9 @@ async def _classify_in_phases(
     phase_deadline_at: float | None = None,
 ) -> tuple[ClassifyOutcome, dict]:
     """Run the phases. Return the outcome and the summary, which holds counts only. The run itself is still running."""
+    import src.reconciliation as reconciliation
+    from src.reconciliation import ask_model, model_batches, settle_drafts, summarize_outcomes
+
     started = time.perf_counter()
     async with session_maker() as session:
         skipped, plans, few_shot_examples, statement_context = await _plan(session, statement_id, user_id, ask)
@@ -327,7 +331,7 @@ async def _classify_in_phases(
     outcomes = [outcome for plan in plans for outcome in plan.base_outcomes()]
     _log("settle_drafts", run_id, started, already_classified=len(outcomes))
 
-    slots = asyncio.Semaphore(transaction_classification.CLASSIFICATION_PARALLEL_BATCHES)
+    slots = asyncio.Semaphore(reconciliation.CLASSIFICATION_PARALLEL_BATCHES)
 
     async def ask_batch(index: int, plan: ClassificationPlan, batch):
         async with slots:
@@ -426,6 +430,8 @@ async def _write_batch(
 
     A unique-key collision means that a writer took a row without the policy-rule lock: the second pass skips the row.
     """
+    from src.reconciliation import write_answers
+
     retried = False
     while True:
         try:

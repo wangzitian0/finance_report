@@ -10,6 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import src.orm_registry  # noqa: F401
 from src.pricing.extension import market_data
 from src.pricing.orm.market_data import FxRate, StockPrice
 

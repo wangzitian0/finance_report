@@ -1,26 +1,22 @@
-"""EPIC-018 Phase 2: Correction Service for feedback learning loop."""
+"""Correction service for the classification feedback learning loop."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.base.source_vocabulary import ClassificationStatus
-from src.extraction.orm.ai_feedback import AiFeedback
-from src.extraction.orm.correction import CorrectionLog
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import TransactionClassification
+from src.extraction import AtomicTransaction, BankStatementStatus, StatementSummary, UploadedDocument
 from src.ledger import Account
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
-
-if TYPE_CHECKING:
-    from src.extraction.orm.statement_summary import StatementSummary
+from src.reconciliation.base.classification_vocabulary import ClassificationStatus
+from src.reconciliation.orm.ai_feedback import AiFeedback
+from src.reconciliation.orm.classification import TransactionClassification
+from src.reconciliation.orm.correction import CorrectionLog
 
 logger = get_logger(__name__)
 
@@ -33,7 +29,6 @@ async def _resolve_statement_for_transaction(
     for_update: bool = False,
 ) -> StatementSummary | None:
     """Resolve the parent StatementSummary for an AtomicTransaction."""
-    from src.extraction.orm.statement_summary import StatementSummary
 
     doc_ids: list[UUID] = []
     source_docs = txn.source_documents
@@ -66,8 +61,6 @@ async def _resolve_statement_for_transaction(
         statement = result.scalar_one_or_none()
         if statement is not None:
             return statement
-
-        from src.extraction.orm.layer1 import UploadedDocument
 
         doc_result = await db.execute(select(UploadedDocument.file_hash).where(UploadedDocument.id.in_(doc_ids)))
         file_hashes = [h for h in doc_result.scalars().all() if h]
@@ -134,7 +127,7 @@ async def record_correction(
         .with_for_update(key_share=True)
     )
 
-    from src.extraction.extension.transaction_classification import (
+    from src.reconciliation.extension.transaction_classification import (
         apply_user_transaction_correction,
         parse_corrected_category,
     )
@@ -168,8 +161,6 @@ async def record_correction(
     await db.flush()
 
     # Reclassify posted entry / supersede transfer legs and repost if statement is approved (#2423)
-    from src.extraction.base.source_vocabulary import BankStatementStatus
-
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
         from src.ledger import JournalEntry, JournalEntryStatus, current_anchored_journal_entries, void_journal_entry
 

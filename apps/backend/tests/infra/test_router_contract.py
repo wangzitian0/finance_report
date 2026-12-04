@@ -24,10 +24,7 @@ def _parsed_src_trees() -> tuple[tuple[str, ast.AST], ...]:
 
 
 ROUTER_DIR = _SRC_DIR / "routers"
-API_ROUTER_DIRS = (
-    ROUTER_DIR,
-    _SRC_DIR / "identity" / "extension" / "api",
-)
+API_ROUTER_DIRS = (ROUTER_DIR,)
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 _RW_SESSIONS = frozenset({"DbSession", "Ctx"})
 _UNAUTHENTICATED_DB_ROUTES: frozenset[tuple[str, str]] = frozenset(

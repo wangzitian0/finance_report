@@ -13,15 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentType,
-    RuleType,
     Stage1Status,
     TransactionDirection,
     UploadedDocument,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import User
 from src.ledger import (

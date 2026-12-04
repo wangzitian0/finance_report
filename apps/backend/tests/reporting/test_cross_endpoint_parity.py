@@ -365,8 +365,6 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         StatementEvidenceType,
         StatementExtractionResult,
         StatementSourceType,
-        ClassificationStatus,
-        RuleType,
         Stage1Status,
         StatementSummary,
         UploadedDocument,
@@ -374,9 +372,10 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
+    from src.reconciliation import ClassificationStatus, RuleType
     from src.extraction.extension.extraction_trace import build_extraction_trace_records
     from src.extraction.orm.layer2 import AtomicTransaction
-    from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+    from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
     from src.ledger import AccountType
 
     uid = test_user.id

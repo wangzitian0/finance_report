@@ -12,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, TraceRecordType, TraceResult
 from src.audit.orm import TraceRecordRow
-from src.extraction import BankStatementStatus, DocumentType, TransactionClassification
+from src.extraction import BankStatementStatus, DocumentType
+from src.reconciliation import TransactionClassification
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import User

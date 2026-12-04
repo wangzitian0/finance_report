@@ -23,9 +23,7 @@ from src.config import settings
 from src.database import create_session_maker_from_db
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     ParseJob,
-    RuleType,
     RunActorKind,
     RunHints,
     RunKind,
@@ -34,10 +32,11 @@ from src.extraction import (
     StatementIngestionStatus,
     create_run,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension import service as extraction_service_module
 from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine

@@ -10,15 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.composition import compose_financial_trace_emitter
 from src.extraction import (
     BankStatementStatus,
-    ClassificationRule,
-    ClassificationStatus,
     DispositionMode,
-    RuleType,
     Stage1Status,
     StatementApproved,
     StatementSummary,
-    TransactionClassification,
     TransactionDirection,
+)
+from src.reconciliation import (
+    ClassificationRule,
+    ClassificationStatus,
+    RuleType,
+    TransactionClassification,
 )
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, AccountType, Direction, JournalLine

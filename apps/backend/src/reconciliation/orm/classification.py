@@ -1,7 +1,6 @@
-"""Layer 3: Business Logic - Classification rules and results."""
+"""Reconciliation ORM models: classification rules and transaction classification results."""
 
 from datetime import date
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
@@ -19,16 +18,12 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.extraction.base.source_vocabulary import ClassificationStatus, RuleType
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-if TYPE_CHECKING:
-    from src.extraction.orm.layer2 import AtomicTransaction
+from src.reconciliation.base.classification_vocabulary import ClassificationStatus, RuleType
 
 
 class ClassificationRule(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
-    """
-    Layer 3: Versioned business logic for classifying transactions.
+    """Versioned business logic for classifying transactions.
 
     Rules map transactions to accounts/tags based on criteria.
     Rules are versioned to allow historical replay and audit trails.
@@ -73,10 +68,9 @@ class ClassificationRule(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
 
 
 class TransactionClassification(Base, UUIDMixin, TimestampMixin):
-    """
-    Layer 3: The result of applying classification rules to atomic transactions.
+    """Result of applying classification rules to atomic transactions.
 
-    Links an AtomicTransaction to an Account (and tags) via a specific Rule Version.
+    Links an atomic transaction id to a ledger account id via a rule version.
     """
 
     __tablename__ = "transaction_classification"
@@ -130,6 +124,5 @@ class TransactionClassification(Base, UUIDMixin, TimestampMixin):
         nullable=True,
     )
 
-    # Intra-family navigation stays; the ledger Account is id-only (#1675 D4).
-    atomic_transaction: Mapped["AtomicTransaction"] = relationship("AtomicTransaction")
+    # Intra-domain navigation only; cross-domain FKs stay bare id columns (#1675 D4).
     rule_version: Mapped["ClassificationRule"] = relationship("ClassificationRule")

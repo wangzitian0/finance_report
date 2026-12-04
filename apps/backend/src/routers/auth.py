@@ -1,35 +1,29 @@
-"""Authentication API router (the identity transport edge).
-
-The ``/auth`` router and its domain operations ``register``/``login``/``logout``/``get_me``.
-This is the identity package's HTTP boundary (``extension/api/``); the route
-handlers ARE the domain services (registration/login), composing the value
-objects, the security domain services, the auth rate limiters, and the
-``UserRepository`` SQL adapter. Moved verbatim (imports repointed) from the
-pre-migration ``src/routers/auth.py`` into the package's single home.
-"""
+"""Authentication API router (the identity HTTP delivery edge)."""
 
 from __future__ import annotations
 
 import asyncio
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy import select
 
 import src.config
 from src.deps import DbSession, ReadCtx, ReadDbSession
-from src.identity.base.types import (
+from src.identity import (
     AUTH_COOKIE_NAME,
     AuthResponse,
     LoginRequest,
     RegisterRequest,
+    SqlUserRepository,
+    auth_rate_limiter,
+    bind_authenticated_user_context,
+    create_access_token,
+    hash_password,
     normalize_email,
+    oauth2_scheme,
+    register_rate_limiter,
+    register_user,
+    verify_password,
 )
-from src.identity.extension.auth import oauth2_scheme
-from src.identity.extension.observability import bind_authenticated_user_context
-from src.identity.extension.rate_limit import auth_rate_limiter, register_rate_limiter
-from src.identity.extension.registration import register_user
-from src.identity.extension.security import create_access_token, hash_password, verify_password
-from src.identity.extension.sql import SqlUserRepository, User
 from src.observability import get_logger, log_security_warning, record_rate_limit_rejected
 from src.platform import (
     RateLimiter,
@@ -187,8 +181,7 @@ async def get_me(
     ctx: ReadCtx,
 ) -> AuthResponse:
     """Get current authenticated user."""
-    result = await ctx.db.execute(select(User).where(User.id == ctx.user_id))
-    user = result.scalar_one_or_none()
+    user = await SqlUserRepository(ctx.db).get_by_id(ctx.user_id)
 
     if not user:
         raise ResourceNotFoundError("User not found")

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from src.extraction.base import validation
+from src.extraction.base.decoding import JSON_MAX_TOKENS
+from src.extraction.extension._coerce import scan_balanced_json_candidates
+from src.extraction.extension.prompts.hints import hints_block
 from src.extraction.base.caliber_reconciler import (
     CaliberObservation,
     CaliberReconciliationVerdict,
@@ -60,10 +63,8 @@ from src.extraction.base.run_vocabulary import (
 )
 from src.extraction.base.source_vocabulary import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentStatus,
     DocumentType,
-    RuleType,
     Stage1Status,
     TransactionDirection,
 )
@@ -89,6 +90,7 @@ from src.extraction.base.ai_settings import (
 )
 from src.extraction.extension.ai_settings import (
     auto_accept_enabled,
+    classification_enabled,
     effective_auto_accept,
     effective_classification,
     effective_reconciliation,
@@ -117,10 +119,6 @@ from src.extraction.extension.brokerage_statement_payload import (
     brokerage_payload_from_persisted_extraction,
     brokerage_payload_from_statement,
     reject_json_floats,
-)
-from src.extraction.extension.correction_loop import CorrectionLoopService
-from src.extraction.extension.correction_service import (
-    record_correction,
 )
 from src.extraction.extension.currencies import snapshot_currencies
 from src.extraction.extension.currency_resolution import (
@@ -222,6 +220,7 @@ from src.extraction.extension.statement_runs import (
     list_runs_page,
     lock_statement_for_run,
     reap_stale_runs,
+    same_prompt_classify_run_ids,
     start_user_classify_run,
     start_user_extract_run,
 )
@@ -234,7 +233,6 @@ from src.extraction.extension.statement_summary import (
     get_active_statement_by_id,
     get_statement_event_sources,
     has_duplicate_statement_hash,
-    list_pending_classification_suggestions_page,
     list_statements_page,
     list_user_statement_summaries,
     resolve_custody_account_id,
@@ -255,18 +253,6 @@ from src.extraction.extension.statement_workflow import (
     approve_statement_workflow,
     reject_statement_workflow,
 )
-from src.extraction.extension.transaction_classification import (
-    ClassificationSuggestion,
-    SuggestionCorrectionError,
-    TransactionCategory,
-    apply_suggestion_feedback,
-    balance_sheet_booking,
-    classification_suggestions,
-    general_account_name,
-    promote_drafts_for_auto_accept,
-    record_classification_feedback,
-    settle_drafts_after_posting,
-)
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.extension.uploaded_document_reads import (
     get_known_storage_paths,
@@ -278,16 +264,10 @@ from src.extraction.extension.uploaded_document_reads import (
 # Downstream domains that read these facts import the published names below
 # (by id-column reference — Decision B); the source-document link tables and
 # rule/report internals stay unpublished.
-from src.extraction.orm.ai_feedback import AiFeedback as _AiFeedback  # noqa: F401  (mapper registration)
-from src.extraction.orm.correction import CorrectionLog  # noqa: F401  (mapper registration)
 from src.extraction.orm import retired_evidence_graph as _retired_evidence_graph  # noqa: F401  (Expand/Contract Step 1 tombstone)
 from src.extraction.orm import tenant_scope_triggers as _tenant_scope_triggers  # noqa: F401  (trigger DDL)
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.extraction.orm.layer3 import (
-    ClassificationRule,
-    TransactionClassification,
-)
 from src.extraction.orm.reviewed_statement_envelope import (  # noqa: F401  (mapper registration)
     ReviewedStatementEnvelope,
     StatementExtractionResultRecord,
@@ -308,9 +288,6 @@ __all__ = [
     "BankStatementStatus",
     "BrokerageImportRejectedError",
     "BrokeragePositionSnapshot",
-    "ClassificationRule",
-    "ClassificationStatus",
-    "CorrectionLoopService",
     "CurrencyUnresolvedError",
     "DEFAULT_MAX_DEPTH",
     "DEFAULT_STALE_AFTER_DAYS",
@@ -337,6 +314,7 @@ __all__ = [
     "ExtractedTransactionFact",
     "IntentProposal",
     "IntentProposalOrigin",
+    "JSON_MAX_TOKENS",
     "ParseJob",
     "RelationalLineageNode",
     "RetryableStatementIngestionError",
@@ -344,7 +322,6 @@ __all__ = [
     "ReviewedStatementEnvelopeCommand",
     "ReviewedStatementEnvelopeConflict",
     "ResolvedStatementContribution",
-    "RuleType",
     "RunActorKind",
     "RunDiagnosticsSnapshot",
     "RunFailureCode",
@@ -382,8 +359,6 @@ __all__ = [
     "StatementTransaction",
     "StatementEventSource",
     "StatementSummary",
-    "TransactionCategory",
-    "TransactionClassification",
     "TransactionDirection",
     "UploadedDocument",
     "BROKERAGE_IMPORT_FAILED_MESSAGE",
@@ -406,27 +381,21 @@ __all__ = [
     "approve_statement_workflow",
     "auto_accept_enabled",
     "auto_create_posted_entries_for_statement",
-    "ClassificationSuggestion",
-    "SuggestionCorrectionError",
-    "apply_suggestion_feedback",
     "auto_accept_preference",
-    "balance_sheet_booking",
     "claim_run",
-    "classification_suggestions",
+    "classification_enabled",
     "create_entries_from_txns",
     "emit_disposition_trace_records_many",
     "ensure_txn_source_document_links",
     "effective_auto_accept",
     "effective_classification",
     "effective_reconciliation",
-    "general_account_name",
+    "hints_block",
     "intent_matches_counter_account",
     "legacy_entry_txn_ids",
     "posted_entry_txn_ids",
-    "promote_drafts_for_auto_accept",
     "reconciliation_enabled",
     "resolve_statement_base_currency",
-    "settle_drafts_after_posting",
     "statement_disposition_policy_for_user",
     "validate_statement_period_unique",
     "build_csv_mapping_prompt",
@@ -461,7 +430,6 @@ __all__ = [
     "has_duplicate_statement_hash",
     "import_statement_brokerage_positions",
     "execute_statement_brokerage_import",
-    "list_pending_classification_suggestions_page",
     "list_statements_page",
     "list_user_statement_summaries",
     "resolve_uploaded_documents_for_statements",
@@ -491,8 +459,6 @@ __all__ = [
     "splice_targeted_page_rows",
     "posting_count_or_conflict",
     "reap_stale_runs",
-    "record_classification_feedback",
-    "record_correction",
     "resolve_statement_contribution",
     "list_statement_contributions",
     "load_evidence_lineage",
@@ -511,6 +477,8 @@ __all__ = [
     "resolve_statement_transactions",
     "effective_statement_transaction_filter",
     "reap_stale_parsing_runs",
+    "same_prompt_classify_run_ids",
+    "scan_balanced_json_candidates",
     "snapshot_currencies",
     "PENDING_PARSE_TASKS",
     "resolve_uploaded_document",
