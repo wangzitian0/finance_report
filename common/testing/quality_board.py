@@ -362,6 +362,7 @@ def build_domain_health_matrix(
     *,
     user_cases: Mapping[str, Any],
     ci_post: Mapping[str, Any] | None,
+    freshness: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build live Domain Health Matrix across all 11 canonical Domains."""
     raw = json.loads(ssot_path.read_text(encoding="utf-8"))
@@ -369,6 +370,12 @@ def build_domain_health_matrix(
 
     ci_latest = (ci_post or {}).get("latest")
     ci_present = isinstance(ci_latest, Mapping)
+    ci_age = (freshness or {}).get("ci_age_hours")
+    ci_fresh = (
+        isinstance(ci_age, (int, float))
+        and not isinstance(ci_age, bool)
+        and ci_age <= WARN_CI_AGE_HOURS
+    )
     ic_latest = (
         ci_latest.get("invariant_core")
         if ci_present and isinstance(ci_latest.get("invariant_core"), Mapping)
@@ -411,10 +418,18 @@ def build_domain_health_matrix(
             round(100.0 * uc_pass / uc_total, 1) if uc_total > 0 else None
         )
 
-        if uc_fail > 0 or failed_invariants or (ci_present and ic_latest and ic_latest.get("ok") is False and dom_kind == DomainKind.FOUNDATION.value and dom_id == "security" and (int(ic_latest.get("failed") or 0) + int(ic_latest.get("errors") or 0)) > 0):
+        ic_global_fail = bool(
+            ci_present
+            and ic_latest
+            and ic_latest.get("ok") is False
+            and expected_files
+            and not test_files
+        )
+        if uc_fail > 0 or failed_invariants or ic_global_fail:
             health = "FAIL"
         elif (
             not ci_present
+            or not ci_fresh
             or (expected_files and covered_n < len(expected_files))
             or uc_stale > 0
             or uc_gap > 0
@@ -1193,6 +1208,7 @@ def build_dashboard_data(
         ssot_path,
         user_cases=user_cases,
         ci_post=ci_post,
+        freshness=freshness,
     )
     return {
         "schema_version": 1,

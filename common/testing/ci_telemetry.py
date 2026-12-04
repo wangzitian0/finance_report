@@ -69,9 +69,10 @@ def normalize_junit_testcase_file(
             for idx in range(len(parts), 1, -1):
                 candidate = "/".join(parts[:idx]) + ".py"
                 if parts[1] == "e2e":
-                    if repo_root is None or (repo_root / candidate).is_file():
-                        return candidate
-                    if parts[idx - 1].startswith("test_"):
+                    if repo_root is None:
+                        if parts[idx - 1].startswith("test_"):
+                            return candidate
+                    elif (repo_root / candidate).is_file():
                         return candidate
                 else:
                     be_cand = f"apps/backend/{candidate}"

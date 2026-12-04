@@ -1191,6 +1191,46 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     dh_ids = [d["id"] for d in data["domain_health"]["domains"]]
     assert "security" in dh_ids and "platform" in dh_ids
 
+    from common.testing.invariant_core import ALL_INVARIANT_CORE_FILES
+
+    ssot_path = ROOT / "common/meta/flows/user_cases_ssot.json"
+    stale_dh = qb.build_domain_health_matrix(
+        ssot_path,
+        user_cases=data["user_cases"],
+        ci_post={
+            "latest": {
+                "invariant_core": {
+                    "ok": True,
+                    "files_covered": sorted(ALL_INVARIANT_CORE_FILES),
+                },
+                "test_files": {},
+            }
+        },
+        freshness={"ci_age_hours": 100.0},
+    )
+    stale_by_id = {d["id"]: d for d in stale_dh["domains"]}
+    assert stale_by_id["security"]["health"] == "DEGRADED"
+    assert stale_by_id["platform"]["health"] == "DEGRADED"
+
+    fail_dh = qb.build_domain_health_matrix(
+        ssot_path,
+        user_cases=data["user_cases"],
+        ci_post={
+            "latest": {
+                "invariant_core": {
+                    "ok": False,
+                    "failed": 1,
+                    "files_covered": sorted(ALL_INVARIANT_CORE_FILES),
+                },
+                "test_files": {},
+            }
+        },
+        freshness={"ci_age_hours": 1.0},
+    )
+    fail_by_id = {d["id"]: d for d in fail_dh["domains"]}
+    assert fail_by_id["security"]["health"] == "FAIL"
+    assert fail_by_id["platform"]["health"] == "FAIL"
+
     assert data["scheduled_audit"]["runs"][0]["stage_record_verdict"] == "pass"
 
     html_text = (out_dir / "index.html").read_text(encoding="utf-8")

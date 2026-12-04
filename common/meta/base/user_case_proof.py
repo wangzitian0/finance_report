@@ -139,8 +139,13 @@ def evaluate_uc_live_verdict(
     if not e2e_file:
         e2e_status, e2e_detail = ("gap", "missing unmocked e2e_test_ref")
     else:
-        e2e_rec = e2e_file_results.get(e2e_file) or ci_file_results.get(e2e_file)
-        e2e_fresh = audit_fresh if e2e_file in e2e_file_results else ci_fresh
+        audit_e2e_rec = e2e_file_results.get(e2e_file)
+        if audit_e2e_rec:
+            e2e_rec = audit_e2e_rec
+            e2e_fresh = audit_fresh
+        else:
+            e2e_rec = ci_file_results.get(e2e_file)
+            e2e_fresh = ci_fresh
         e2e_status, e2e_detail = _junit_record_status(e2e_rec, fresh=e2e_fresh)
 
     if not needs_bench:
