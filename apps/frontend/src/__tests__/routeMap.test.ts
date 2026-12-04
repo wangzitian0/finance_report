@@ -47,7 +47,7 @@ describe("route map", () => {
         ),
         "utf-8",
       ),
-    ) as { domains: { user_cases: { id: string; ui_surface: string }[] }[] };
+    ) as { domains: { user_cases: { uc_id: string; ui_surface: string }[] }[] };
     const s = flows.domains.flatMap((d) => d.user_cases);
     E(s.length).toBeGreaterThanOrEqual(45);
     const coveredBasePaths = new Set<string>();
@@ -55,8 +55,8 @@ describe("route map", () => {
       const basePath = strip(uc.ui_surface).replace(/\{(\w+)\}/g, "[$1]");
       coveredBasePaths.add(basePath);
       const e = byPath.get(basePath);
-      E(e, uc.id).toBeDefined();
-      E(e?.state, uc.id).not.toBe("redirect");
+      E(e, uc.uc_id).toBeDefined();
+      E(e?.state, uc.uc_id).not.toBe("redirect");
     }
     for (const r of routes) {
       if (r.state === "target") {

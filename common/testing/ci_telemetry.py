@@ -1,4 +1,4 @@
-"""Assemble non-blocking ci.post telemetry artifact payloads (#3215 Slice 2B)."""
+"""Assemble ci.post telemetry artifact payloads and per-file JUnit summaries (#3215, #3327)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ import argparse
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,158 @@ def _read_json_or_none(path: Path | None) -> Any:
             file=sys.stderr,
         )
         return None
+
+
+def _normalize_rel_test_path(
+    raw: str, *, repo_root: Path | None = None
+) -> str | None:
+    text = raw.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    if not text:
+        return None
+    if text.startswith(("apps/backend/", "apps/frontend/", "tests/e2e/")):
+        return text
+    if text.startswith("tests/"):
+        if repo_root is not None and (repo_root / "apps" / "backend" / text).is_file():
+            return f"apps/backend/{text}"
+        return f"apps/backend/{text}" if not text.startswith("tests/tooling/") else text
+    if text.startswith("src/"):
+        return f"apps/frontend/{text}"
+    if text.endswith(".spec.ts"):
+        if text.startswith("playwright/"):
+            return f"apps/frontend/{text}"
+        return f"apps/frontend/playwright/{text}"
+    return None
+
+
+def normalize_junit_testcase_file(
+    classname: str,
+    file_attr: str,
+    *,
+    repo_root: Path | None = None,
+) -> str | None:
+    """Resolve a JUnit `<testcase>` `file`/`classname` attribute to a repo-relative path."""
+    if file_attr:
+        resolved = _normalize_rel_test_path(file_attr, repo_root=repo_root)
+        if resolved is not None:
+            return resolved
+    if classname:
+        resolved = _normalize_rel_test_path(classname, repo_root=repo_root)
+        if resolved is not None:
+            return resolved
+        parts = [p for p in classname.split(".") if p]
+        if parts and parts[0] == "tests":
+            for idx in range(len(parts), 1, -1):
+                candidate = "/".join(parts[:idx]) + ".py"
+                if parts[1] == "e2e":
+                    if repo_root is None:
+                        if parts[idx - 1].startswith("test_"):
+                            return candidate
+                    elif (repo_root / candidate).is_file():
+                        return candidate
+                else:
+                    be_cand = f"apps/backend/{candidate}"
+                    if repo_root is None:
+                        if parts[idx - 1].startswith("test_"):
+                            return be_cand
+                    elif (repo_root / be_cand).is_file():
+                        return be_cand
+                    elif (repo_root / candidate).is_file():
+                        return candidate
+    return None
+
+
+def _accumulate_junit_root(
+    root: ET.Element,
+    counts: dict[str, dict[str, int]],
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    for case in root.iter("testcase"):
+        rel_file = normalize_junit_testcase_file(
+            case.get("classname") or "",
+            case.get("file") or "",
+            repo_root=repo_root,
+        )
+        if rel_file is None:
+            continue
+        bucket = counts.setdefault(
+            rel_file, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+        )
+        if case.find("failure") is not None:
+            bucket["failed"] += 1
+        elif case.find("error") is not None:
+            bucket["errors"] += 1
+        elif case.find("skipped") is not None:
+            bucket["skipped"] += 1
+        else:
+            bucket["passed"] += 1
+
+
+def _finalize_junit_counts(
+    counts: dict[str, dict[str, int]],
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for rel_file, bucket in sorted(counts.items()):
+        total = (
+            bucket["passed"]
+            + bucket["failed"]
+            + bucket["skipped"]
+            + bucket["errors"]
+        )
+        status = (
+            "pass"
+            if bucket["failed"] == 0
+            and bucket["errors"] == 0
+            and bucket["skipped"] == 0
+            and bucket["passed"] > 0
+            else "fail"
+        )
+        out[rel_file] = {
+            **bucket,
+            "total": total,
+            "status": status,
+        }
+    return out
+
+
+def summarize_junit_files(
+    xml_paths: Sequence[Path], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per repo-relative test file from JUnit XMLs."""
+    counts: dict[str, dict[str, int]] = {}
+    for path in sorted(xml_paths):
+        if not path.is_file():
+            continue
+        try:
+            tree = ET.parse(path)
+        except (ET.ParseError, OSError) as exc:
+            print(
+                f"::warning::ignoring unreadable JUnit XML {path}: {exc}",
+                file=sys.stderr,
+            )
+            continue
+        _accumulate_junit_root(tree.getroot(), counts, repo_root=repo_root)
+    return _finalize_junit_counts(counts)
+
+
+def summarize_junit_xml_bytes(
+    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per repo-relative test file from in-memory JUnit XMLs."""
+    counts: dict[str, dict[str, int]] = {}
+    for name, raw in sorted(xml_blobs.items()):
+        try:
+            root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+        except ET.ParseError as exc:
+            print(
+                f"::warning::ignoring unreadable JUnit XML blob {name}: {exc}",
+                file=sys.stderr,
+            )
+            continue
+        _accumulate_junit_root(root, counts, repo_root=repo_root)
+    return _finalize_junit_counts(counts)
 
 
 def extract_backend_coverage(payload: Any) -> dict[str, Any] | None:
@@ -155,6 +308,7 @@ def build_ci_telemetry_payload(
     frontend_coverage: Any = None,
     needs: Any = None,
     invariant_core: Any = None,
+    test_files: Mapping[str, Any] | None = None,
     generated_at_utc: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the non-blocking `ci.post` telemetry document."""
@@ -174,6 +328,7 @@ def build_ci_telemetry_payload(
         },
         "jobs": extract_job_results(needs),
         "invariant_core": extract_invariant_core(invariant_core),
+        "test_files": dict(test_files) if isinstance(test_files, Mapping) else {},
     }
 
 
@@ -185,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--backend-coverage-json", type=Path, default=None)
     parser.add_argument("--frontend-coverage-json", type=Path, default=None)
     parser.add_argument("--invariant-core-json", type=Path, default=None)
+    parser.add_argument("--junit-dir", type=Path, default=None)
     parser.add_argument("--needs-json", default="")
     parser.add_argument("--needs-json-env", default="")
     parser.add_argument("--sha", required=True)
@@ -199,6 +355,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not needs_raw and args.needs_json_env:
         needs_raw = os.environ.get(args.needs_json_env, "")
 
+    repo_root = Path(__file__).resolve().parents[2]
+    test_files: dict[str, dict[str, Any]] = {}
+    if args.junit_dir is not None and args.junit_dir.is_dir():
+        xml_paths = sorted(args.junit_dir.rglob("*.xml"))
+        test_files = summarize_junit_files(xml_paths, repo_root=repo_root)
+
     payload = build_ci_telemetry_payload(
         sha=args.sha,
         ref=args.ref,
@@ -210,6 +372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         frontend_coverage=_read_json_or_none(args.frontend_coverage_json),
         needs=needs_raw,
         invariant_core=_read_json_or_none(args.invariant_core_json),
+        test_files=test_files,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

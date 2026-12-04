@@ -28,9 +28,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from common.meta.base.user_case_proof import (  # noqa: E402
-    PROOF_TIER_ORDER,
-    summarize_domain_tiers,
-    summarize_registry_totals,
+    LIVE_VERDICT_ORDER,
+    DomainKind,
+    LiveVerdict,
+    evaluate_uc_live_verdict,
+    summarize_domain_contracts,
+    summarize_registry_contracts,
+)
+from common.testing.ci_telemetry import summarize_junit_xml_bytes  # noqa: E402
+from common.testing.invariant_core import (  # noqa: E402
+    ALL_INVARIANT_CORE_FILES,
+    INVARIANT_CORE_PILLARS,
 )
 
 USER_AGENT = "finance-report-quality-board/1.0"
@@ -192,22 +200,65 @@ def expected_scheduled_audit_checks(manifest_path: Path) -> tuple[str, ...]:
     return tuple(active)
 
 
-def collect_user_cases(ssot_path: Path) -> dict[str, Any]:
-    """Summarize the user-case SSOT registry using the canonical proof-tier classifier."""
+def collect_user_cases(
+    ssot_path: Path,
+    *,
+    ci_post: Mapping[str, Any] | None = None,
+    scheduled_audit: Mapping[str, Any] | None = None,
+    freshness: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate dual-axis Domain + UC contracts joined with live CI & audit JUnit truth."""
     data = json.loads(ssot_path.read_text(encoding="utf-8"))
     domains = data.get("domains", [])
-    domain_rows = summarize_domain_tiers(domains)
-    totals = summarize_registry_totals(domains)
+    contract_rows = summarize_domain_contracts(domains)
+    contract_totals = summarize_registry_contracts(domains)
+
+    ci_latest = (ci_post or {}).get("latest")
+    ci_file_results = (
+        ci_latest.get("test_files")
+        if isinstance(ci_latest, Mapping) and isinstance(ci_latest.get("test_files"), Mapping)
+        else {}
+    )
+    audit_latest = (scheduled_audit or {}).get("latest")
+    e2e_file_results = (
+        audit_latest.get("e2e_test_files")
+        if isinstance(audit_latest, Mapping)
+        and isinstance(audit_latest.get("e2e_test_files"), Mapping)
+        else {}
+    )
+    benchmark_case_verdicts = (
+        audit_latest.get("benchmark_case_verdicts")
+        if isinstance(audit_latest, Mapping)
+        and isinstance(audit_latest.get("benchmark_case_verdicts"), Mapping)
+        else {}
+    )
+    ci_age = (freshness or {}).get("ci_age_hours")
+    audit_age = (freshness or {}).get("audit_age_hours")
+    ci_fresh = (
+        isinstance(ci_age, (int, float))
+        and not isinstance(ci_age, bool)
+        and ci_age <= WARN_CI_AGE_HOURS
+    )
+    audit_fresh = (
+        isinstance(audit_age, (int, float))
+        and not isinstance(audit_age, bool)
+        and audit_age <= WARN_AUDIT_AGE_HOURS
+    )
 
     domains_out: list[dict[str, Any]] = []
+    cases_out: list[dict[str, Any]] = []
+    verdict_totals = {v.value: 0 for v in LIVE_VERDICT_ORDER}
+    core_verdicts = {v.value: 0 for v in LIVE_VERDICT_ORDER}
     ref_counts: dict[str, int] = {
         "backend_test_ref": 0,
         "frontend_test_ref": 0,
         "e2e_test_ref": 0,
         "benchmark_cases": 0,
     }
-    for domain, row in zip(domains, domain_rows, strict=True):
+    for domain, crow in zip(domains, contract_rows, strict=True):
         cases = domain.get("user_cases", [])
+        dom_verdicts = {v.value: 0 for v in LIVE_VERDICT_ORDER}
+        dom_core_pass = 0
         e2e_cnt = 0
         bench_cnt = 0
         for uc in cases:
@@ -219,19 +270,200 @@ def collect_user_cases(ssot_path: Path) -> dict[str, Any]:
             if uc.get("benchmark_cases"):
                 ref_counts["benchmark_cases"] += 1
                 bench_cnt += 1
+            evaluated = evaluate_uc_live_verdict(
+                uc,
+                ci_file_results=ci_file_results,
+                ci_fresh=ci_fresh,
+                e2e_file_results=e2e_file_results,
+                benchmark_case_verdicts=benchmark_case_verdicts,
+                audit_fresh=audit_fresh,
+            )
+            verdict = evaluated["verdict"]
+            dom_verdicts[verdict] += 1
+            verdict_totals[verdict] += 1
+            is_core = uc.get("level") == "core"
+            if is_core:
+                core_verdicts[verdict] += 1
+                if verdict == LiveVerdict.PASS.value:
+                    dom_core_pass += 1
+            cases_out.append(
+                {
+                    "uc_id": str(uc["uc_id"]),
+                    "name": str(uc.get("name") or ""),
+                    "title": str(uc.get("title") or ""),
+                    "driving_domain": str(uc.get("driving_domain") or domain["id"]),
+                    "supporting_domains": list(uc.get("supporting_domains") or ()),
+                    "level": str(uc.get("level") or "edge"),
+                    "required_proof_mode": str(
+                        uc.get("required_proof_mode") or "deterministic_e2e"
+                    ),
+                    "gap_issue": uc.get("gap_issue"),
+                    **evaluated,
+                }
+            )
         domains_out.append(
             {
-                **row,
+                **{k: v for k, v in crow.items() if k not in {"READY", "PARTIAL", "GAP"}},
+                "contract_statuses": {
+                    s: crow[s] for s in ("READY", "PARTIAL", "GAP")
+                },
+                **dom_verdicts,
+                "core_pass": dom_core_pass,
                 "e2e_linked": e2e_cnt,
                 "benchmark_linked": bench_cnt,
+                "invariant_pillars": list(domain.get("invariant_pillars") or ()),
             }
         )
     return {
         "version": str(data.get("version") or ""),
-        "total": totals["total"],
-        "tiers": {tier.value: totals[tier.value] for tier in PROOF_TIER_ORDER},
+        "total": contract_totals["total"],
+        "core_total": contract_totals["core"],
+        "edge_total": contract_totals["edge"],
+        "deterministic_e2e": contract_totals["deterministic_e2e"],
+        "llm_semantic_e2e": contract_totals["llm_semantic_e2e"],
+        "contract_statuses": {
+            "READY": contract_totals["READY"],
+            "PARTIAL": contract_totals["PARTIAL"],
+            "GAP": contract_totals["GAP"],
+        },
+        "verdicts": verdict_totals,
+        "core_verdicts": core_verdicts,
         "refs": ref_counts,
         "domains": domains_out,
+        "cases": sorted(
+            cases_out, key=lambda c: int(c["uc_id"].split("-")[1])
+        ),
+    }
+
+
+def _expected_domain_invariant_files(domain: Mapping[str, Any]) -> list[str]:
+    dom_id = str(domain.get("id") or "")
+    pillars = domain.get("invariant_pillars") or ()
+    if pillars:
+        expected = {
+            path
+            for pillar in pillars
+            for path in INVARIANT_CORE_PILLARS.get(str(pillar), ())
+        }
+        return sorted(expected)
+    prefix = f"apps/backend/tests/{dom_id}/"
+    expected = {path for path in ALL_INVARIANT_CORE_FILES if path.startswith(prefix)}
+    if dom_id == "advisor":
+        expected.update(
+            path
+            for path in ALL_INVARIANT_CORE_FILES
+            if path.startswith("apps/backend/tests/ai/")
+        )
+    return sorted(expected)
+
+
+def build_domain_health_matrix(
+    ssot_path: Path,
+    *,
+    user_cases: Mapping[str, Any],
+    ci_post: Mapping[str, Any] | None,
+    freshness: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build live Domain Health Matrix across all 11 canonical Domains."""
+    raw = json.loads(ssot_path.read_text(encoding="utf-8"))
+    dom_meta = {str(d["id"]): d for d in raw.get("domains", [])}
+
+    ci_latest = (ci_post or {}).get("latest")
+    ci_present = isinstance(ci_latest, Mapping)
+    ci_age = (freshness or {}).get("ci_age_hours")
+    ci_fresh = (
+        isinstance(ci_age, (int, float))
+        and not isinstance(ci_age, bool)
+        and ci_age <= WARN_CI_AGE_HOURS
+    )
+    ic_latest = (
+        ci_latest.get("invariant_core")
+        if ci_present and isinstance(ci_latest.get("invariant_core"), Mapping)
+        else {}
+    )
+    covered_set = {str(f) for f in (ic_latest.get("files_covered") or ())}
+    test_files = (
+        ci_latest.get("test_files")
+        if ci_present and isinstance(ci_latest.get("test_files"), Mapping)
+        else {}
+    )
+
+    domains_rows: list[dict[str, Any]] = []
+    counts = {"PASS": 0, "DEGRADED": 0, "FAIL": 0}
+    for dom_row in user_cases.get("domains") or ():
+        dom_id = str(dom_row["id"])
+        dom_kind = str(dom_row.get("kind") or DomainKind.BUSINESS.value)
+        expected_files = _expected_domain_invariant_files(dom_meta.get(dom_id, dom_row))
+        covered_n = 0
+        failed_invariants: list[str] = []
+        for path in expected_files:
+            rel_backend = path.removeprefix("apps/backend/")
+            rel_frontend = path.removeprefix("apps/frontend/")
+            if (
+                path in covered_set
+                or rel_backend in covered_set
+                or rel_frontend in covered_set
+            ):
+                covered_n += 1
+            file_rec = test_files.get(path)
+            if isinstance(file_rec, Mapping) and file_rec.get("status") == "fail":
+                failed_invariants.append(path)
+
+        uc_total = int(dom_row.get("total") or 0)
+        uc_pass = int(dom_row.get("PASS") or 0)
+        uc_fail = int(dom_row.get("FAIL") or 0)
+        uc_stale = int(dom_row.get("STALE") or 0)
+        uc_gap = int(dom_row.get("GAP") or 0)
+        truth_pct = (
+            round(100.0 * uc_pass / uc_total, 1) if uc_total > 0 else None
+        )
+
+        ic_global_fail = bool(
+            ci_present
+            and ic_latest
+            and ic_latest.get("ok") is False
+            and expected_files
+            and not test_files
+        )
+        if uc_fail > 0 or failed_invariants or ic_global_fail:
+            health = "FAIL"
+        elif (
+            not ci_present
+            or not ci_fresh
+            or (expected_files and covered_n < len(expected_files))
+            or uc_stale > 0
+            or uc_gap > 0
+        ):
+            health = "DEGRADED"
+        else:
+            health = "PASS"
+
+        counts[health] += 1
+        entry: dict[str, Any] = {
+            "id": dom_id,
+            "name": str(dom_row.get("name") or ""),
+            "kind": dom_kind,
+            "invariant_covered": covered_n,
+            "invariant_expected": len(expected_files),
+            "uc_total": uc_total,
+            "core_total": int(dom_row.get("core") or 0),
+            "uc_pass": uc_pass,
+            "uc_fail": uc_fail,
+            "uc_stale": uc_stale,
+            "uc_gap": uc_gap,
+            "truth_pct": truth_pct,
+            "health": health,
+        }
+        if dom_id == "platform" and ci_present:
+            entry["ci_execution_seconds"] = ci_latest.get("execution_seconds")
+            entry["ci_budget_seconds"] = ci_latest.get("budget_seconds")
+            entry["ci_budget_state"] = ci_latest.get("budget_state")
+        domains_rows.append(entry)
+
+    return {
+        "total_domains": len(domains_rows),
+        "counts": counts,
+        "domains": domains_rows,
     }
 
 
@@ -357,6 +589,11 @@ def collect_ci_post(
                         "frontend": cov.get("frontend"),
                         "jobs": payload.get("jobs") or {},
                         "invariant_core": payload.get("invariant_core"),
+                        "test_files": (
+                            dict(payload["test_files"])
+                            if isinstance(payload.get("test_files"), Mapping)
+                            else {}
+                        ),
                     }
                 )
             except Exception as exc:  # noqa: BLE001 - continue collecting remaining runs
@@ -455,6 +692,7 @@ def collect_scheduled_audit(
                     if isinstance(c, Mapping)
                 ]
                 oracle_summaries = dict(entry.get("oracle_summaries") or {})
+                junit_blobs: dict[str, bytes] = {}
                 for fname, raw_bytes in sorted(files.items()):
                     if (
                         "finance_report_app/" in fname
@@ -469,6 +707,36 @@ def collect_scheduled_audit(
                                 )
                             except ValueError:
                                 pass
+                    elif "finance_report_app/" in fname and fname.endswith(".xml"):
+                        junit_blobs[fname] = raw_bytes
+                e2e_test_files = (
+                    summarize_junit_xml_bytes(junit_blobs, repo_root=REPO_ROOT)
+                    if junit_blobs
+                    else {}
+                )
+                benchmark_case_verdicts: dict[str, str] = {}
+                scen_sum = oracle_summaries.get("financial_scenario_benchmark_summary")
+                if isinstance(scen_sum, Mapping) and isinstance(
+                    scen_sum.get("case_verdicts"), Mapping
+                ):
+                    benchmark_case_verdicts = {
+                        str(k).removeprefix("case_"): str(v).upper()
+                        for k, v in scen_sum["case_verdicts"].items()
+                    }
+                elif "finance_report_app/financial_scenario_benchmark.json" in files:
+                    try:
+                        raw_scen = json.loads(
+                            files["finance_report_app/financial_scenario_benchmark.json"].decode("utf-8")
+                        )
+                        for res in raw_scen.get("results") or ():
+                            if isinstance(res, Mapping) and res.get("case_id"):
+                                cid = str(res["case_id"]).removeprefix("case_")
+                                st = str(res.get("status") or "UNKNOWN").upper()
+                                benchmark_case_verdicts[cid] = (
+                                    "PASS" if st == "PASSED" else ("FAIL" if st == "FAILED" else st)
+                                )
+                    except ValueError:
+                        pass
                 stage_record_status: str | None = None
                 if run_id:
                     try:
@@ -520,6 +788,8 @@ def collect_scheduled_audit(
                         "expected_checks": len(expected_checks),
                         "checks": raw_checks,
                         "oracle_summaries": oracle_summaries,
+                        "e2e_test_files": e2e_test_files,
+                        "benchmark_case_verdicts": benchmark_case_verdicts,
                         "stage_record_verdict": stage_record_status,
                     }
                 )
@@ -882,7 +1152,6 @@ def build_dashboard_data(
     ssot_path = repo_root / "common" / "meta" / "flows" / "user_cases_ssot.json"
 
     expected_checks = expected_scheduled_audit_checks(manifest_path)
-    user_cases = collect_user_cases(ssot_path)
     ci_post = collect_ci_post(finance_repo, token=finance_token, opener=opener)
     scheduled_audit = collect_scheduled_audit(
         infra2_repo,
@@ -929,6 +1198,18 @@ def build_dashboard_data(
         scheduled_audit=scheduled_audit,
         benchmark_ratchet=benchmark_ratchet,
     )
+    user_cases = collect_user_cases(
+        ssot_path,
+        ci_post=ci_post,
+        scheduled_audit=scheduled_audit,
+        freshness=freshness,
+    )
+    domain_health = build_domain_health_matrix(
+        ssot_path,
+        user_cases=user_cases,
+        ci_post=ci_post,
+        freshness=freshness,
+    )
     return {
         "schema_version": 1,
         "generated_at_utc": format_utc(current),
@@ -940,6 +1221,7 @@ def build_dashboard_data(
         "scheduled_audit": scheduled_audit,
         "benchmark_ratchet": benchmark_ratchet,
         "ci_post": ci_post,
+        "domain_health": domain_health,
         "user_cases": user_cases,
     }
 
@@ -1070,7 +1352,7 @@ def _resolve_suite_ratchet(
             "created_at_utc": str(prior_run.get("created_at") or "") or None,
         }
     if include_coverage:
-        out["thirty_flows_coverage"] = chosen_sum.get("thirty_flows_coverage") or "0/30"
+        out["uc_coverage"] = str(chosen_sum.get("uc_coverage") or "0/0")
     if isinstance(chosen_sum.get("confidence_curve"), Mapping):
         out["confidence_curve"] = dict(chosen_sum["confidence_curve"])
     return out
@@ -1368,36 +1650,81 @@ def render_html(data: Mapping[str, Any]) -> str:
             "</tr>"
         )
 
+    domain_health = data.get("domain_health") or {}
+    domain_health_rows = []
+    for dh in domain_health.get("domains") or ():
+        h_status = str(dh.get("health") or "DEGRADED")
+        h_kind = "ok" if h_status == "PASS" else ("bad" if h_status == "FAIL" else "warn")
+        inv_exp = int(dh.get("invariant_expected") or 0)
+        inv_cov = int(dh.get("invariant_covered") or 0)
+        inv_text = f"{inv_cov}/{inv_exp}" if inv_exp > 0 else "—"
+        tp = dh.get("truth_pct")
+        tp_text = f"{tp:.1f}%" if isinstance(tp, (int, float)) else "—"
+        domain_health_rows.append(
+            "<tr>"
+            f"<td><strong><code>{html.escape(str(dh.get('id') or ''))}</code></strong> "
+            f'<span class="muted">{html.escape(str(dh.get("name") or ""))}</span></td>'
+            f"<td><code>{html.escape(str(dh.get('kind') or ''))}</code></td>"
+            f'<td class="num">{inv_text}</td>'
+            f'<td class="num">{int(dh.get("uc_total") or 0)} ({int(dh.get("core_total") or 0)} core)</td>'
+            f'<td class="num">{int(dh.get("uc_pass") or 0)}</td>'
+            f'<td class="num">{int(dh.get("uc_fail") or 0)}</td>'
+            f'<td class="num">{int(dh.get("uc_stale") or 0)}</td>'
+            f'<td class="num">{int(dh.get("uc_gap") or 0)}</td>'
+            f'<td class="num">{tp_text}</td>'
+            f"<td>{_badge(h_status, h_kind)}</td>"
+            "</tr>"
+        )
+
     uc = data.get("user_cases") or {}
     uc_rows = []
     for dom in uc.get("domains") or ():
-        tier_cells = "".join(
-            f'<td class="num">{int(dom.get(tier.value) or 0)}</td>'
-            for tier in PROOF_TIER_ORDER
+        verdict_cells = "".join(
+            f'<td class="num">{int(dom.get(v.value) or 0)}</td>'
+            for v in LIVE_VERDICT_ORDER
         )
         uc_rows.append(
             "<tr>"
-            f"<td><strong>D{html.escape(str(dom.get('id') or ''))}: {html.escape(str(dom.get('name') or ''))}</strong></td>"
+            f"<td><strong><code>{html.escape(str(dom.get('id') or ''))}</code>: {html.escape(str(dom.get('name') or ''))}</strong></td>"
             f'<td class="num">{int(dom.get("total") or 0)}</td>'
-            f"{tier_cells}"
+            f'<td class="num">{int(dom.get("core") or 0)}</td>'
+            f"{verdict_cells}"
             f'<td class="num">{int(dom.get("e2e_linked") or 0)}</td>'
             f'<td class="num">{int(dom.get("benchmark_linked") or 0)}</td>'
             "</tr>"
         )
-    uc_tiers = uc.get("tiers") or {}
+    uc_verdicts = uc.get("verdicts") or {}
     uc_refs = uc.get("refs") or {}
     if uc_rows:
-        total_tier_cells = "".join(
-            f'<td class="num"><strong>{int(uc_tiers.get(tier.value) or 0)}</strong></td>'
-            for tier in PROOF_TIER_ORDER
+        total_verdict_cells = "".join(
+            f'<td class="num"><strong>{int(uc_verdicts.get(v.value) or 0)}</strong></td>'
+            for v in LIVE_VERDICT_ORDER
         )
         uc_rows.append(
             "<tr>"
             "<td><strong>Total</strong></td>"
             f'<td class="num"><strong>{int(uc.get("total") or 0)}</strong></td>'
-            f"{total_tier_cells}"
+            f'<td class="num"><strong>{int(uc.get("core_total") or 0)}</strong></td>'
+            f"{total_verdict_cells}"
             f'<td class="num"><strong>{int(uc_refs.get("e2e_test_ref") or 0)}</strong></td>'
             f'<td class="num"><strong>{int(uc_refs.get("benchmark_cases") or 0)}</strong></td>'
+            "</tr>"
+        )
+
+    uc_detail_rows = []
+    for case in uc.get("cases") or ():
+        cv = str(case.get("verdict") or "GAP")
+        cv_kind = (
+            "ok" if cv == "PASS" else ("bad" if cv in ("FAIL", "GAP") else "warn")
+        )
+        uc_detail_rows.append(
+            "<tr>"
+            f"<td><code>{html.escape(str(case.get('uc_id') or ''))}</code></td>"
+            f"<td><code>{html.escape(str(case.get('driving_domain') or ''))}</code></td>"
+            f"<td><code>{html.escape(str(case.get('level') or ''))}</code></td>"
+            f"<td><code>{html.escape(str(case.get('required_proof_mode') or ''))}</code></td>"
+            f"<td>{_badge(cv, cv_kind)}</td>"
+            f'<td class="muted">{html.escape(str(case.get("reason") or ""))}</td>'
             "</tr>"
         )
 
@@ -1439,9 +1766,9 @@ def render_html(data: Mapping[str, Any]) -> str:
         ]
         if last_completed_ts:
             lat_parts.append(f"Last completed: {last_completed_ts}")
-        cov_30 = entry.get("thirty_flows_coverage")
-        if cov_30:
-            lat_parts.append(f"30-flows: {cov_30}")
+        cov_uc = entry.get("uc_coverage")
+        if cov_uc:
+            lat_parts.append(f"UC coverage: {cov_uc}")
         lat_line = " · ".join(lat_parts)
         raw_art_floor = entry.get("artifact_floor_passed")
         floor_text = f"Floor: {floor_n}"
@@ -1541,10 +1868,22 @@ def render_html(data: Mapping[str, Any]) -> str:
     <tbody>{"".join(ci_rows) or '<tr><td colspan="8" class="muted">No ci-post-telemetry artifacts observed yet.</td></tr>'}</tbody>
   </table>
 
-  <h2>4. User Cases SSOT ({int(uc.get("total") or 0)} total)</h2>
+  <h2>4. Domain Health Matrix ({int(domain_health.get("total_domains") or 0)} Canonical Domains)</h2>
   <table>
-    <thead><tr><th>Domain</th><th>Total</th>{"".join(f'<th class="num"><code>{html.escape(t.value)}</code></th>' for t in PROOF_TIER_ORDER)}<th class="num">E2E Linked</th><th class="num">Benchmark Linked</th></tr></thead>
+    <thead><tr><th>Domain</th><th>Kind</th><th class="num">Invariant Core</th><th class="num">UCs</th><th class="num"><code>PASS</code></th><th class="num"><code>FAIL</code></th><th class="num"><code>STALE</code></th><th class="num"><code>GAP</code></th><th class="num">Truth %</th><th>Health</th></tr></thead>
+    <tbody>{"".join(domain_health_rows) or '<tr><td colspan="10" class="muted">No domain data available.</td></tr>'}</tbody>
+  </table>
+
+  <h2>4b. Live User Case Truth by Domain ({int(uc.get("total") or 0)} total · {int(uc.get("core_total") or 0)} core)</h2>
+  <table>
+    <thead><tr><th>Domain</th><th class="num">Total</th><th class="num">Core</th>{"".join(f'<th class="num"><code>{html.escape(v.value)}</code></th>' for v in LIVE_VERDICT_ORDER)}<th class="num">E2E Linked</th><th class="num">Benchmark Linked</th></tr></thead>
     <tbody>{"".join(uc_rows)}</tbody>
+  </table>
+
+  <h2>4c. Live User Case Execution Ledger (UC-01–UC-50)</h2>
+  <table>
+    <thead><tr><th>UC ID</th><th>Driving Domain</th><th>Level</th><th>Proof Mode</th><th>Live Verdict</th><th>Reason</th></tr></thead>
+    <tbody>{"".join(uc_detail_rows) or '<tr><td colspan="6" class="muted">No user cases observed.</td></tr>'}</tbody>
   </table>
 </body>
 </html>

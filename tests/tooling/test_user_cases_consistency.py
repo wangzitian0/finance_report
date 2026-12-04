@@ -9,16 +9,33 @@ import pytest
 
 from common.meta.base.layering import PACKAGE_LAYER
 from common.meta.base.user_case_proof import (
-    ProofTier,
-    derive_evidence_tier,
-    derive_proof_tier,
-    format_proof_tier_cell,
-    summarize_registry_totals,
+    ContractStatus,
+    LiveVerdict,
+    ProofMode,
+    UCLevel,
+    derive_contract_status,
+    evaluate_uc_live_verdict,
+    format_contract_status_cell,
+    summarize_registry_contracts,
 )
 from common.meta.extension.generate_user_cases_doc import render_user_cases_doc
+from common.testing.invariant_core import INVARIANT_CORE_PILLARS
 from common.testing.preflight import NON_UI_OPERATION_ALLOWLIST
 
 GAP_ISSUE_PATTERN = re.compile(r"#\d+(?:, #\d+)*")
+EXPECTED_DOMAIN_IDS = [
+    "identity",
+    "ledger",
+    "extraction",
+    "reconciliation",
+    "portfolio",
+    "pricing",
+    "reporting",
+    "advisor",
+    "workflow",
+    "security",
+    "platform",
+]
 
 
 def _repo_root() -> Path:
@@ -124,40 +141,35 @@ def _assert_real_test_file(repo_root: Path, rel_path: str, label: str) -> None:
 def test_ssot_registry_completeness_and_doc_sync() -> None:
     data = _load_ssot_registry()
     domains = data.get("domains", [])
-    assert len(domains) == 8, f"Expected 8 domains, got {len(domains)}"
-    assert [d["id"] for d in domains] == list(range(1, 9)), (
-        "Domain IDs must be contiguous 1..8"
-    )
+    assert [d["id"] for d in domains] == EXPECTED_DOMAIN_IDS
+
+    for domain in domains:
+        kind = domain.get("kind")
+        dom_cases = domain.get("user_cases", [])
+        if kind == "foundation":
+            assert dom_cases == [], f"Foundation domain {domain['id']} must not invent UCs"
+            pillars = domain.get("invariant_pillars") or []
+            assert pillars, f"Foundation domain {domain['id']} missing invariant_pillars"
+            assert set(pillars).issubset(INVARIANT_CORE_PILLARS)
+        else:
+            assert kind in {"business", "cqrs_projection"}
+            assert dom_cases, f"Domain {domain['id']} has no user cases"
 
     cases = _all_user_cases()
-    assert len(cases) >= 45, f"Expected at least 45 user cases, got {len(cases)}"
-    assert [c["id"] for c in cases] == [f"UC-{i:02d}" for i in range(1, len(cases) + 1)]
-
-    ordered_domain_ids: list[str] = []
-    for domain in domains:
-        dom_cases = domain.get("user_cases", [])
-        assert dom_cases, f"Domain {domain['id']} has no user cases"
-        ordered_domain_ids.extend(u["id"] for u in dom_cases)
-    assert ordered_domain_ids == [c["id"] for c in cases], (
-        "Domain UC IDs must stay contiguous in order"
-    )
-
-    legacy_ids = sorted(
-        c["legacy_flow_id"] for c in cases if c.get("legacy_flow_id") is not None
-    )
-    assert legacy_ids == list(range(1, 31)), (
-        "Legacy flow IDs 1..30 must be preserved 1:1"
-    )
+    assert len(cases) == 50, f"Expected 50 user cases, got {len(cases)}"
+    ordered_by_id = sorted(cases, key=lambda c: int(c["uc_id"].split("-")[1]))
+    assert [c["uc_id"] for c in ordered_by_id] == [f"UC-{i:02d}" for i in range(1, 51)]
 
     seen_triples: dict[tuple[str, str, str], str] = {}
     for uc in cases:
+        assert "legacy_flow_id" not in uc and "owning_packages" not in uc
         triple = (uc["ui_surface"], uc["component"], uc["backend_endpoint"])
         assert triple not in seen_triples, (
-            f"{uc['id']} duplicates (ui_surface, component, backend_endpoint) triple {triple} from {seen_triples[triple]}"
+            f"{uc['uc_id']} duplicates (ui_surface, component, backend_endpoint) triple {triple} from {seen_triples[triple]}"
         )
-        seen_triples[triple] = uc["id"]
+        seen_triples[triple] = uc["uc_id"]
 
-    by_id = {c["id"]: c for c in cases}
+    by_id = {c["uc_id"]: c for c in cases}
     assert (
         by_id["UC-45"]["frontend_test_ref"]
         == "apps/frontend/src/__tests__/cashFlowPage.test.tsx"
@@ -174,8 +186,8 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         == "POST /statements/{statement_id}/conflict-resolutions"
     )
     assert by_id["UC-43"]["gap_issue"] is None and not by_id["UC-43"].get("gap_kind")
-    assert derive_proof_tier(by_id["UC-43"]) == ProofTier.L4_FULL_PROOF
-    assert derive_proof_tier(by_id["UC-05"]) == ProofTier.L4_FULL_PROOF
+    assert derive_contract_status(by_id["UC-43"]) == ContractStatus.READY
+    assert derive_contract_status(by_id["UC-05"]) == ContractStatus.READY
     assert "Accounting Equation" in by_id["UC-43"]["name"]
     assert (
         by_id["UC-47"]["backend_endpoint"]
@@ -183,33 +195,22 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
     )
     assert by_id["UC-33"]["backend_endpoint"] == "POST /portfolio/trades"
     assert by_id["UC-33"]["gap_issue"] is None and not by_id["UC-33"].get("gap_kind")
-    assert derive_proof_tier(by_id["UC-33"]) != ProofTier.L1_PARTIAL
     assert (
         by_id["UC-34"]["component"] == "HoldingDetail"
         and by_id["UC-34"]["backend_endpoint"] == "POST /portfolio/{ticker}/dividends"
         and by_id["UC-34"]["gap_issue"] is None
-        and not by_id["UC-34"].get("gap_kind")
     )
-    assert derive_proof_tier(by_id["UC-34"]) == ProofTier.L4_FULL_PROOF
-    assert derive_proof_tier(by_id["UC-32"]) == ProofTier.L4_FULL_PROOF
     assert by_id["UC-39"]["gap_issue"] is None and not by_id["UC-39"].get("gap_kind")
-    assert derive_proof_tier(by_id["UC-39"]) != ProofTier.L1_PARTIAL
     assert (
         by_id["UC-31"]["component"] == "Workbench"
         and by_id["UC-31"]["backend_endpoint"] == "POST /reconciliation/adjustments"
         and by_id["UC-31"]["gap_issue"] is None
-        and not by_id["UC-31"].get("gap_kind")
     )
-    assert derive_proof_tier(by_id["UC-31"]) == ProofTier.L4_FULL_PROOF
-    assert by_id["UC-24"]["gap_issue"] is None and not by_id["UC-24"].get("gap_kind")
-    assert derive_proof_tier(by_id["UC-24"]) == ProofTier.L4_FULL_PROOF
     assert (
         by_id["UC-12"]["ui_surface"] == "/upload?mode=receipt"
         and by_id["UC-12"]["component"] == "StatementUploader"
         and by_id["UC-12"]["gap_issue"] is None
-        and not by_id["UC-12"].get("gap_kind")
     )
-    assert derive_proof_tier(by_id["UC-12"]) == ProofTier.L4_FULL_PROOF
 
     md_path = _repo_root() / "docs/reference/user-cases.md"
     assert md_path.exists(), f"Reference doc missing at {md_path}"
@@ -218,7 +219,7 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         "docs/reference/user-cases.md is out of sync with common/meta/extension/generate_user_cases_doc.py"
     )
     row_pattern = re.compile(
-        r"^\|\s*\*\*(UC-\d{2})\*\*\s*\|\s*(.*?)\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*\[`([^`]+)`\]"
+        r"^\|\s*\*\*(UC-\d{2})\*\*\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*[^|]*\|\s*`([^`]+)`\s*·\s*`([^`]+)`\s*\|\s*\[`([^`]+)`\]\([^)]+\)\s*\|\s*`([^`]+)`\s*\|$"
     )
     parsed_rows: dict[str, dict[str, str]] = {}
     for line in md_text.splitlines():
@@ -226,39 +227,39 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
         if not match:
             continue
         uc_id = match.group(1)
-        name_match = re.match(r"^(.*?)<br>\*\((.*?)\)\*$", match.group(2))
+        name_match = re.match(r"^(.*?)<br>\*\((.*?)\)\*$", match.group(4))
         assert name_match is not None, (
-            f"{uc_id} markdown name cell malformed: {match.group(2)}"
+            f"{uc_id} markdown name cell malformed: {match.group(4)}"
         )
         parsed_rows[uc_id] = {
+            "level": match.group(2),
+            "required_proof_mode": match.group(3),
             "name": name_match.group(1),
             "title": name_match.group(2),
-            "ui_surface": match.group(3),
-            "component": match.group(4),
-            "backend_endpoint": match.group(5),
-            "invariant": match.group(6),
-            "status_cell": match.group(7),
-            "backend_test_ref": match.group(8),
+            "ui_surface": match.group(5),
+            "backend_endpoint": match.group(6),
+            "backend_test_ref": match.group(7),
+            "contract_cell": match.group(8),
         }
 
     assert set(parsed_rows.keys()) == set(by_id.keys())
     for uc_id, ssot_uc in sorted(by_id.items()):
         md_row = parsed_rows[uc_id]
         for field in (
+            "level",
+            "required_proof_mode",
             "name",
             "title",
             "ui_surface",
-            "component",
             "backend_endpoint",
-            "invariant",
             "backend_test_ref",
         ):
             assert md_row[field] == ssot_uc[field], (
                 f"{uc_id} markdown field '{field}' drifted: md={md_row[field]!r} vs ssot={ssot_uc[field]!r}"
             )
-        expected_tier_cell = format_proof_tier_cell(ssot_uc)
-        assert md_row["status_cell"] == expected_tier_cell, (
-            f"{uc_id} markdown proof tier drifted: md={md_row['status_cell']!r} vs expected={expected_tier_cell!r}"
+        expected_contract = format_contract_status_cell(ssot_uc)
+        assert md_row["contract_cell"] == expected_contract, (
+            f"{uc_id} markdown contract drifted: md={md_row['contract_cell']!r} vs expected={expected_contract!r}"
         )
 
 
@@ -268,7 +269,7 @@ def test_core_journey_checkpoints_map_to_valid_user_cases() -> None:
     )
     assert checkpoints_path.is_file(), f"Missing {checkpoints_path}"
     payload = json.loads(checkpoints_path.read_text(encoding="utf-8"))
-    by_id = {c["id"] for c in _all_user_cases()}
+    by_id = {c["uc_id"] for c in _all_user_cases()}
     checkpoints = payload.get("checkpoints") or []
     assert [c["id"] for c in checkpoints] == [f"U{i}" for i in range(1, 16)]
     for cp in checkpoints:
@@ -282,91 +283,166 @@ def test_core_journey_checkpoints_map_to_valid_user_cases() -> None:
         )
 
 
-def test_user_case_proof_tier_board_and_doc_sync() -> None:
+def test_user_case_contract_evaluator_live_verdicts_and_doc_sync() -> None:
     repo_root = _repo_root()
     data = _load_ssot_registry()
     domains = data.get("domains", [])
-    totals = summarize_registry_totals(domains)
-    assert totals["total"] == len(_all_user_cases())
-    assert totals[ProofTier.L0_GAP.value] == 0
+    totals = summarize_registry_contracts(domains)
+    assert totals["total"] == 50
+    assert 12 <= totals["core"] <= 20
 
-    assert derive_proof_tier({"gap_issue": "#1", "gap_kind": "gap"}) == ProofTier.L0_GAP
+    assert derive_contract_status({"gap_issue": "#1", "gap_kind": "gap"}) == ContractStatus.GAP
+    assert derive_contract_status({"gap_issue": "#1", "gap_kind": "partial"}) == ContractStatus.PARTIAL
     assert (
-        derive_proof_tier({"gap_issue": "#1", "gap_kind": "partial"})
-        == ProofTier.L1_PARTIAL
+        derive_contract_status(
+            {
+                "backend_test_ref": "apps/backend/tests/a.py",
+                "frontend_test_ref": "apps/frontend/src/a.test.ts",
+                "e2e_test_ref": "tests/e2e/a.py",
+                "required_proof_mode": ProofMode.DETERMINISTIC_E2E.value,
+                "benchmark_cases": [],
+            }
+        )
+        == ContractStatus.READY
     )
-    full_with_gap = {
-        "gap_issue": "#1",
-        "gap_kind": "partial",
-        "e2e_test_ref": "tests/e2e/x.py",
-        "benchmark_cases": ["1"],
+    assert (
+        derive_contract_status(
+            {
+                "backend_test_ref": "apps/backend/tests/a.py",
+                "frontend_test_ref": "apps/frontend/src/a.test.ts",
+                "e2e_test_ref": "tests/e2e/a.py",
+                "required_proof_mode": ProofMode.LLM_SEMANTIC_E2E.value,
+                "benchmark_cases": [],
+            }
+        )
+        == ContractStatus.GAP
+    )
+
+    det_uc = {
+        "backend_test_ref": "apps/backend/tests/be.py",
+        "frontend_test_ref": "apps/frontend/src/fe.test.ts",
+        "e2e_test_ref": "tests/e2e/e2e.py",
+        "required_proof_mode": ProofMode.DETERMINISTIC_E2E.value,
+        "benchmark_cases": [],
     }
-    assert derive_proof_tier(full_with_gap) == ProofTier.L1_PARTIAL
-    assert derive_evidence_tier(full_with_gap) == ProofTier.L4_FULL_PROOF
+    pass_rec = {"passed": 2, "failed": 0, "skipped": 0, "errors": 0}
+    ci_ok = {"apps/backend/tests/be.py": pass_rec, "apps/frontend/src/fe.test.ts": pass_rec}
+    e2e_ok = {"tests/e2e/e2e.py": pass_rec}
+
     assert (
-        derive_proof_tier({"e2e_test_ref": None, "benchmark_cases": []})
-        == ProofTier.L2_SURFACE_CONTRACT
+        evaluate_uc_live_verdict(
+            det_uc,
+            ci_file_results=ci_ok,
+            ci_fresh=True,
+            e2e_file_results=e2e_ok,
+            benchmark_case_verdicts={},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.PASS.value
     )
     assert (
-        derive_proof_tier({"e2e_test_ref": None, "benchmark_cases": ["1"]})
-        == ProofTier.L3_BENCH_PROVEN
+        evaluate_uc_live_verdict(
+            det_uc,
+            ci_file_results=ci_ok,
+            ci_fresh=False,
+            e2e_file_results=e2e_ok,
+            benchmark_case_verdicts={},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.STALE.value
     )
     assert (
-        derive_proof_tier({"e2e_test_ref": "tests/e2e/x.py", "benchmark_cases": []})
-        == ProofTier.L3_E2E_PROVEN
+        evaluate_uc_live_verdict(
+            det_uc,
+            ci_file_results=ci_ok,
+            ci_fresh=True,
+            e2e_file_results={"tests/e2e/e2e.py": {"passed": 1, "failed": 0, "skipped": 1, "errors": 0}},
+            benchmark_case_verdicts={},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.FAIL.value
+    )
+
+    llm_uc = {**det_uc, "required_proof_mode": ProofMode.LLM_SEMANTIC_E2E.value, "benchmark_cases": ["1"]}
+    assert (
+        evaluate_uc_live_verdict(
+            llm_uc,
+            ci_file_results=ci_ok,
+            ci_fresh=True,
+            e2e_file_results=e2e_ok,
+            benchmark_case_verdicts={"1": "PASS"},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.PASS.value
     )
     assert (
-        derive_proof_tier({"e2e_test_ref": "tests/e2e/x.py", "benchmark_cases": ["1"]})
-        == ProofTier.L4_FULL_PROOF
+        evaluate_uc_live_verdict(
+            llm_uc,
+            ci_file_results=ci_ok,
+            ci_fresh=True,
+            e2e_file_results=e2e_ok,
+            benchmark_case_verdicts={"1": "FAIL"},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.FAIL.value
+    )
+    assert (
+        evaluate_uc_live_verdict(
+            {**det_uc, "gap_issue": "#3156", "gap_kind": "partial"},
+            ci_file_results=ci_ok,
+            ci_fresh=True,
+            e2e_file_results=e2e_ok,
+            benchmark_case_verdicts={},
+            audit_fresh=True,
+        )["verdict"]
+        == LiveVerdict.GAP.value
     )
 
     md_text = (repo_root / "docs/reference/user-cases.md").read_text(encoding="utf-8")
-    assert "## 2. Derived Proof-Tier Coverage Matrix" in md_text
-    expected_total_row = (
-        f"| **Total** | **{totals['total']}** "
-        f"| **{totals[ProofTier.L4_FULL_PROOF.value]}** "
-        f"| **{totals[ProofTier.L3_E2E_PROVEN.value]}** "
-        f"| **{totals[ProofTier.L3_BENCH_PROVEN.value]}** "
-        f"| **{totals[ProofTier.L2_SURFACE_CONTRACT.value]}** "
-        f"| **{totals[ProofTier.L1_PARTIAL.value]}** "
-        f"| **{totals[ProofTier.L0_GAP.value]}** |"
+    assert "## 2. Domain & Static Contract Readiness Matrix" in md_text
+    assert (
+        f"| **Total** | **11 Domains** | **{totals['total']}** | **{totals['core']}** | **{totals['edge']}** "
+        f"| **{totals[ContractStatus.READY.value]}** | **{totals[ContractStatus.PARTIAL.value]}** | **{totals[ContractStatus.GAP.value]}** |"
+        in md_text
     )
-    assert expected_total_row in md_text
 
 
 @pytest.mark.parametrize(
-    "uc", _all_user_cases(), ids=lambda c: f"{c['id']}_{c['name'][:20]}"
+    "uc", _all_user_cases(), ids=lambda c: f"{c['uc_id']}_{c['name'][:20]}"
 )
 def test_each_user_case_has_valid_contracts_and_test_evidence(uc: dict) -> None:
     repo_root = _repo_root()
-    assert "test_ref" not in uc, f"{uc['id']} must not carry redundant test_ref key"
-    assert "status" not in uc, (
-        f"{uc['id']} must not carry hand-authored status key; tier is derived"
-    )
-    assert uc["name"].strip(), f"{uc['id']} missing name"
-    assert uc["title"].strip(), f"{uc['id']} missing title"
-    assert uc["ui_surface"].startswith("/"), f"{uc['id']} invalid ui_surface"
-    assert uc["backend_endpoint"].strip(), f"{uc['id']} missing backend_endpoint"
-    assert uc["invariant"].strip(), f"{uc['id']} missing invariant"
-    assert uc["owning_packages"], f"{uc['id']} missing owning_packages"
-    assert set(uc["owning_packages"]).issubset(PACKAGE_LAYER), (
-        f"{uc['id']} unknown owning_packages"
-    )
+    for banned in ("test_ref", "status", "legacy_flow_id", "owning_packages"):
+        assert banned not in uc, f"{uc['uc_id']} must not carry {banned}"
+    assert uc["level"] in {UCLevel.CORE.value, UCLevel.EDGE.value}
+    assert uc["required_proof_mode"] in {
+        ProofMode.DETERMINISTIC_E2E.value,
+        ProofMode.LLM_SEMANTIC_E2E.value,
+    }
+    assert uc["driving_domain"] == uc["domain_id"]
+    assert uc["driving_domain"] in PACKAGE_LAYER
+    assert isinstance(uc["supporting_domains"], list)
+    assert set(uc["supporting_domains"]).issubset(PACKAGE_LAYER)
+    assert uc["driving_domain"] not in uc["supporting_domains"]
+
+    assert uc["name"].strip(), f"{uc['uc_id']} missing name"
+    assert uc["title"].strip(), f"{uc['uc_id']} missing title"
+    assert uc["ui_surface"].startswith("/"), f"{uc['uc_id']} invalid ui_surface"
+    assert uc["backend_endpoint"].strip(), f"{uc['uc_id']} missing backend_endpoint"
+    assert uc["invariant"].strip(), f"{uc['uc_id']} missing invariant"
 
     gap_issue = uc.get("gap_issue")
     if gap_issue is not None:
         assert isinstance(gap_issue, str) and GAP_ISSUE_PATTERN.fullmatch(gap_issue), (
-            f"{uc['id']} gap_issue must read '#N' or '#N, #M': {gap_issue!r}"
+            f"{uc['uc_id']} gap_issue must read '#N' or '#N, #M': {gap_issue!r}"
         )
         assert uc.get("gap_kind") in {"partial", "gap"}, (
-            f"{uc['id']} gap_issue requires gap_kind"
+            f"{uc['uc_id']} gap_issue requires gap_kind"
         )
-        assert derive_proof_tier(uc) in {ProofTier.L0_GAP, ProofTier.L1_PARTIAL}
     else:
         assert "gap_kind" not in uc, (
-            f"{uc['id']} must not set gap_kind without gap_issue"
+            f"{uc['uc_id']} must not set gap_kind without gap_issue"
         )
-        assert derive_proof_tier(uc) not in {ProofTier.L0_GAP, ProofTier.L1_PARTIAL}
 
     method, raw_path = uc["backend_endpoint"].split(" ", 1)
     norm_path = _normalize_openapi_path(raw_path)
@@ -376,11 +452,11 @@ def test_each_user_case_has_valid_contracts_and_test_evidence(uc: dict) -> None:
         norm_api_path, set()
     )
     assert method.lower() in matched_methods, (
-        f"{uc['id']} backend_endpoint '{uc['backend_endpoint']}' not found in apps/frontend/openapi.json"
+        f"{uc['uc_id']} backend_endpoint '{uc['backend_endpoint']}' not found in apps/frontend/openapi.json"
     )
 
     comp = uc["component"].strip()
-    assert comp, f"{uc['id']} missing component"
+    assert comp, f"{uc['uc_id']} missing component"
     stems, combined_source = _load_frontend_component_index()
     has_component = (
         comp in stems
@@ -388,32 +464,37 @@ def test_each_user_case_has_valid_contracts_and_test_evidence(uc: dict) -> None:
         or f"const {comp}" in combined_source
     )
     assert has_component, (
-        f"{uc['id']} component '{comp}' not found under apps/frontend/src/"
+        f"{uc['uc_id']} component '{comp}' not found under apps/frontend/src/"
     )
 
     assert uc["backend_test_ref"].startswith("apps/backend/tests/"), (
-        f"{uc['id']} backend_test_ref must live under apps/backend/tests/: {uc['backend_test_ref']}"
+        f"{uc['uc_id']} backend_test_ref must live under apps/backend/tests/: {uc['backend_test_ref']}"
     )
     assert uc["frontend_test_ref"].startswith("apps/frontend/src/"), (
-        f"{uc['id']} frontend_test_ref must live under apps/frontend/src/: {uc['frontend_test_ref']}"
+        f"{uc['uc_id']} frontend_test_ref must live under apps/frontend/src/: {uc['frontend_test_ref']}"
     )
 
     for ref_key in ("backend_test_ref", "frontend_test_ref"):
         ref_val = uc.get(ref_key)
-        assert ref_val and ref_val.strip(), f"{uc['id']} missing {ref_key}"
-        _assert_real_test_file(repo_root, ref_val, f"{uc['id']} {ref_key}")
+        assert ref_val and ref_val.strip(), f"{uc['uc_id']} missing {ref_key}"
+        _assert_real_test_file(repo_root, ref_val, f"{uc['uc_id']} {ref_key}")
 
     e2e_ref = uc.get("e2e_test_ref")
     if e2e_ref:
-        _assert_real_test_file(repo_root, e2e_ref, f"{uc['id']} e2e_test_ref")
+        _assert_real_test_file(repo_root, e2e_ref, f"{uc['uc_id']} e2e_test_ref")
+        e2e_text = (repo_root / e2e_ref).read_text(encoding="utf-8")
+        for forbidden_mock in ("page.route(", "context.route(", "installApiMocks("):
+            assert forbidden_mock not in e2e_text, (
+                f"{uc['uc_id']} e2e_test_ref {e2e_ref} uses mocked routing ({forbidden_mock})"
+            )
 
     for bench_case in uc.get("benchmark_cases", []):
         assert isinstance(bench_case, str) and bench_case.strip(), (
-            f"{uc['id']} invalid benchmark_cases entry"
+            f"{uc['uc_id']} invalid benchmark_cases entry"
         )
         bench_file = repo_root / "tests/benchmarks/cases" / f"case_{bench_case}.py"
         assert bench_file.exists(), (
-            f"{uc['id']} benchmark case file missing: {bench_file}"
+            f"{uc['uc_id']} benchmark case file missing: {bench_file}"
         )
 
 
@@ -430,7 +511,8 @@ def _runner_method_endpoints(repo_root: Path) -> dict[str, set[str]]:
             methods[current] = set()
         elif current:
             for ep in re.findall(r'[f]?"(/api/[^"?{]*(?:\{[^}]+\}[^"?]*)*)', line):
-                norm = _normalize_openapi_path(ep.removeprefix("/api").split("{_qs")[0])
+                stripped = re.sub(r"\{(?:_qs|q)[^}]*\}", "", ep.removeprefix("/api"))
+                norm = _normalize_openapi_path(stripped)
                 methods[current].add(norm)
     return methods
 
@@ -450,10 +532,10 @@ def _case_endpoints(
 
 
 def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
-    """Ban vi.mock of a proven UC's own declared component and verify audited UC semantic/endpoint bindings."""
+    """Ban vi.mock of a proven UC's own declared component and verify all benchmark-linked UC endpoints."""
     repo_root = _repo_root()
     cases = _all_user_cases()
-    by_id = {c["id"]: c for c in cases}
+    by_id = {c["uc_id"]: c for c in cases}
 
     for uc in cases:
         if uc.get("gap_kind") in {"gap", "partial"}:
@@ -463,14 +545,14 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
         fe_text = fe_ref.read_text(encoding="utf-8")
         mock_pattern = re.compile(rf"""vi\.mock\(\s*["'][^"']*/{re.escape(comp)}["']""")
         assert not mock_pattern.search(fe_text), (
-            f"{uc['id']} frontend_test_ref {uc['frontend_test_ref']} mocks its own declared component {comp}"
+            f"{uc['uc_id']} frontend_test_ref {uc['frontend_test_ref']} mocks its own declared component {comp}"
         )
         assert comp in _frontend_transitive_source(uc["frontend_test_ref"]), (
-            f"{uc['id']} frontend_test_ref {uc['frontend_test_ref']} never reaches declared component {comp}"
+            f"{uc['uc_id']} frontend_test_ref {uc['frontend_test_ref']} never reaches declared component {comp}"
         )
         method, raw_path = uc["backend_endpoint"].split(" ", 1)
         assert (method.upper(), raw_path) not in NON_UI_OPERATION_ALLOWLIST, (
-            f"{uc['id']} endpoint '{uc['backend_endpoint']}' is still in NON_UI_OPERATION_ALLOWLIST without gap_issue"
+            f"{uc['uc_id']} endpoint '{uc['backend_endpoint']}' is still in NON_UI_OPERATION_ALLOWLIST without gap_issue"
         )
 
     assert by_id["UC-50"]["benchmark_cases"] == ["1"]
@@ -478,7 +560,7 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
         by_id["UC-50"]["frontend_test_ref"]
         == "apps/frontend/src/__tests__/chatPage.test.tsx"
     )
-    assert derive_proof_tier(by_id["UC-50"]) == ProofTier.L4_FULL_PROOF
+    assert derive_contract_status(by_id["UC-50"]) == ContractStatus.READY
     chat_page_test = (repo_root / by_id["UC-50"]["frontend_test_ref"]).read_text(
         encoding="utf-8"
     )
@@ -521,12 +603,16 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
     assert by_id["UC-24"]["benchmark_cases"] == ["5"]
 
     runner_eps = _runner_method_endpoints(repo_root)
-    for uc_id in ("UC-07", "UC-15", "UC-16", "UC-17", "UC-24", "UC-34", "UC-50"):
-        uc = by_id[uc_id]
+    checked_bench_ucs = 0
+    for uc in cases:
+        if not uc.get("benchmark_cases"):
+            continue
+        checked_bench_ucs += 1
         _, raw_path = uc["backend_endpoint"].split(" ", 1)
         norm_path = _normalize_openapi_path(raw_path)
         for cid in uc["benchmark_cases"]:
             eps = _case_endpoints(repo_root, cid, runner_eps)
             assert norm_path in eps, (
-                f"{uc_id} benchmark case {cid} does not exercise {uc['backend_endpoint']} (found: {sorted(eps)})"
+                f"{uc['uc_id']} benchmark case {cid} does not exercise {uc['backend_endpoint']} (found: {sorted(eps)})"
             )
+    assert checked_bench_ucs >= 25

@@ -625,7 +625,9 @@ jobs:
           working-directory: apps/frontend
 
       - name: Run Frontend Playwright Tests (UI + Mobile + Telemetry)
-        run: npm run test:e2e -- --reporter=line,html
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: test-results/playwright-junit.xml
+        run: npm run test:e2e -- --reporter=line,html,junit
         working-directory: apps/frontend
 
       - name: Upload frontend Playwright test context
@@ -936,6 +938,14 @@ jobs:
           name: frontend-vitest-test-context
           path: telemetry-inputs/junit/frontend
 
+      - name: Download frontend Playwright JUnit XML test context
+        if: ${{ always() && (needs.frontend-playwright.result == 'success' || needs.frontend-playwright.result == 'failure') }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-playwright-test-context
+          path: telemetry-inputs/junit/playwright
+
       - name: Summarize invariant_core JUnit results
         if: ${{ always() }}
         continue-on-error: true
@@ -955,6 +965,7 @@ jobs:
             --backend-coverage-json telemetry-inputs/backend/coverage-backend-summary.json \
             --frontend-coverage-json telemetry-inputs/frontend/coverage-summary.json \
             --invariant-core-json invariant-core-summary.json \
+            --junit-dir telemetry-inputs/junit \
             --needs-json-env NEEDS_JSON \
             --sha "${{ github.sha }}" \
             --ref "${{ github.ref }}" \

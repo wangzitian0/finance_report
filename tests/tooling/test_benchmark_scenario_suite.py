@@ -124,6 +124,12 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
         }
     )
     assert summary["cases_passed"] == 1
+    assert summary["case_verdicts"] == {"3": "PASS"}
+    assert summary["uc_coverage"].endswith("/27")
+    from tests.benchmarks.case_types import DOMAIN_TO_CASES, UC_TO_CASES, get_case_to_ucs
+
+    assert "extraction" in DOMAIN_TO_CASES and "UC-50" in UC_TO_CASES
+    assert "UC-50" in get_case_to_ucs().get("case_1", set())
 
 
 def test_brokerage_pdf_fixtures_contain_holdings_table() -> None:

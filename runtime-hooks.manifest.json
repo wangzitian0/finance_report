@@ -125,16 +125,9 @@
     {
       "id": "ai_provider_connectivity",
       "argv": [
-        "env",
-        "STRICT_E2E_GATES=1",
-        "python",
-        "-m",
-        "pytest",
-        "tests/e2e/test_ai_provider_connectivity.py",
-        "-v",
-        "--tb=short",
-        "-o",
-        "addopts="
+        "sh",
+        "-c",
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && STRICT_E2E_GATES=1 python -m pytest tests/e2e/test_ai_provider_connectivity.py -v --tb=short -o addopts= --junitxml=\"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/ai_provider_connectivity.junit.xml\""
       ],
       "needs": [
         "code",
@@ -275,18 +268,9 @@
     {
       "id": "market_data_e2e",
       "argv": [
-        "env",
-        "RUN_MARKET_DATA_PROVIDER_E2E=true",
-        "MARKET_DATA_E2E_DATE=2024-06-03",
-        "STRICT_E2E_GATES=1",
-        "python",
-        "-m",
-        "pytest",
-        "tests/e2e/test_market_data_price_paths.py",
-        "-v",
-        "--tb=short",
-        "-o",
-        "addopts="
+        "sh",
+        "-c",
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && RUN_MARKET_DATA_PROVIDER_E2E=true MARKET_DATA_E2E_DATE=2024-06-03 STRICT_E2E_GATES=1 python -m pytest tests/e2e/test_market_data_price_paths.py -v --tb=short -o addopts= --junitxml=\"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/market_data_e2e.junit.xml\""
       ],
       "needs": [
         "code",
