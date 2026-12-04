@@ -95,6 +95,25 @@ FRONTEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
     path.removeprefix("apps/frontend/") for path in FRONTEND_INVARIANT_CORE_FILES
 )
 
+SCHEMA_MIGRATION_INVARIANT_REL_FILES: frozenset[str] = frozenset(
+    path for path in BACKEND_INVARIANT_CORE_REL_FILES if path.startswith("tests/schema_migrations/")
+)
+BACKEND_INTEGRATION_INVARIANT_REL_FILES: frozenset[str] = frozenset(
+    path for path in BACKEND_INVARIANT_CORE_REL_FILES if path.startswith("tests/integration/")
+)
+BACKEND_UNIT_INVARIANT_REL_FILES: frozenset[str] = frozenset(
+    BACKEND_INVARIANT_CORE_REL_FILES
+    - SCHEMA_MIGRATION_INVARIANT_REL_FILES
+    - BACKEND_INTEGRATION_INVARIANT_REL_FILES
+)
+
+LANE_EXPECTED_FILES: dict[str, frozenset[str]] = {
+    "schema-migrations": SCHEMA_MIGRATION_INVARIANT_REL_FILES,
+    "backend": BACKEND_UNIT_INVARIANT_REL_FILES,
+    "backend-integration": BACKEND_INTEGRATION_INVARIANT_REL_FILES,
+    "frontend-vitest": FRONTEND_INVARIANT_CORE_REL_FILES,
+}
+
 _REL_FILE_TO_MODULE: dict[str, str] = {
     rel: rel.removesuffix(".py").replace("/", ".") for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
 }
@@ -118,13 +137,26 @@ def _matching_invariant_file(classname: str, file_attr: str) -> str | None:
     return None
 
 
-def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
+def summarize_junit_xmls(
+    xml_paths: Sequence[Path],
+    *,
+    expected_lanes: Sequence[str] = (),
+) -> dict[str, Any] | None:
     """Aggregate pytest and Vitest JUnit XML results filtered to L3 invariant_core files."""
     passed = 0
     failed = 0
     skipped = 0
     errors = 0
     files_covered: set[str] = set()
+    unreadable_xmls: list[str] = []
+
+    unknown_lanes = [lane for lane in expected_lanes if lane not in LANE_EXPECTED_FILES]
+    if unknown_lanes:
+        raise ValueError(f"Unknown invariant_core lane(s): {unknown_lanes}")
+
+    expected_files = sorted(
+        {f for lane in expected_lanes for f in LANE_EXPECTED_FILES[lane]}
+    )
 
     for path in sorted(xml_paths):
         if not path.is_file():
@@ -136,6 +168,7 @@ def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
                 f"::warning::ignoring unreadable JUnit XML {path}: {exc}",
                 file=sys.stderr,
             )
+            unreadable_xmls.append(path.as_posix())
             continue
         for case in tree.getroot().iter("testcase"):
             matched = _matching_invariant_file(
@@ -155,9 +188,17 @@ def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
                 passed += 1
 
     total = passed + failed + skipped + errors
-    if total == 0:
+    missing_files = sorted(set(expected_files) - files_covered)
+    if total == 0 and not expected_files and not unreadable_xmls:
         return None
-    ok = failed == 0 and errors == 0 and passed > 0
+    ok = (
+        failed == 0
+        and errors == 0
+        and skipped == 0
+        and passed > 0
+        and not unreadable_xmls
+        and not missing_files
+    )
     return {
         "ok": ok,
         "status": "pass" if ok else "fail",
@@ -167,6 +208,9 @@ def summarize_junit_xmls(xml_paths: Sequence[Path]) -> dict[str, Any] | None:
         "errors": errors,
         "total": total,
         "files_covered": sorted(files_covered),
+        "expected_lanes": list(expected_lanes),
+        "missing_files": missing_files,
+        "unreadable_xmls": unreadable_xmls,
     }
 
 
@@ -177,14 +221,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--junit-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--expect-lane",
+        action="append",
+        choices=sorted(LANE_EXPECTED_FILES),
+        default=[],
+        help="Require every invariant_core file in the given CI lane to appear with passed tests.",
+    )
+    parser.add_argument(
         "--fail-on-error",
         action="store_true",
-        help="Exit non-zero when no invariant_core testcases match or any fail/error.",
+        help="Exit non-zero when no invariant_core testcases match, files are missing, any fail/error/skip, or XML is unreadable.",
     )
     args = parser.parse_args(argv)
 
     xml_paths = sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
-    summary = summarize_junit_xmls(xml_paths)
+    summary = summarize_junit_xmls(xml_paths, expected_lanes=args.expect_lane)
     if summary is None:
         print(f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output.")
         return 1 if args.fail_on_error else 0

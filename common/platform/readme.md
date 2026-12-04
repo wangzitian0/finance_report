@@ -1,39 +1,81 @@
-# `platform` — domain EventBus via the transactional outbox (meta-layer capability #1)
+# `platform` — Foundation Infra & Transactional Outbox (`infra`, L1)
+
 > Package model: [`../meta/readme.md`](../meta/readme.md).
 >
 > This `common/platform/` directory is the **spec + review surface**; the
 > conforming implementation lives at [`apps/backend/src/platform`](../../apps/backend/src/platform).
+
 ## Why
-This is the **first runtime capability of the meta layer**: a single, reusable way for any bounded context to *publish a domain event as a fact* and for others to *react* to it — without the producer knowing its consumers, and without losing the event if the process dies. It does this with **no new infrastructure**: one Postgres table, no message broker, no Prefect, no `LISTEN/NOTIFY`.
+
+This `infra` (L1) foundation package provides shared application primitives (`AppConfig`, `BaseAppException` hierarchy, `TimestampMixin`/`UserOwnedMixin`/`UUIDMixin`, `BASE_CURRENCY_KEY`, `RateLimiter`, pagination helpers) alongside a single transactional **Outbox EventBus** so any bounded context can *publish a domain event as a fact* and react post-commit without new infrastructure (one PostgreSQL table, no broker or `LISTEN/NOTIFY`).
+
 ## The transactional outbox in one paragraph
-A producer `publish`es a **DomainEvent** through an **OutboxEventBus** built from the *same* `AsyncSession` that is making the domain state change. The bus INSERTs the event into the shared **outbox** table **in that transaction**, so the event and the state change **commit together or roll back together** — they are atomic by construction (there is no window where one persists without the other). A
-separate **OutboxRelay** later reads committed `pending` rows in id order, dispatches each to the subscribed handlers, and marks them `published`. Because the relay only ever reads already-committed rows, **dispatch is inherently post-commit**.
-``` producer ──publish(event)──▶ OutboxEventBus ──INSERT──▶ outbox(status=pending)  │  (same txn as the  │   domain write)  caller commit() ────────────┘  ▼  OutboxRelay.run_once() ──read pending, in order──▶ handler(event) ──▶ mark published ```
+
+A producer `publish`es a **DomainEvent** through an **OutboxEventBus** built from the *same* `AsyncSession` making the domain state change. The bus INSERTs the event into the shared **outbox** table **in that transaction**, so the event and state change **commit together or roll back together** — atomic by construction. A separate **OutboxRelay** later reads committed `pending` rows in id order, dispatches each to subscribed handlers, and marks them `published`. Because the relay only reads committed rows, **dispatch is inherently post-commit**.
+
+```text
+producer ──publish(event)──▶ OutboxEventBus ──INSERT──▶ outbox(status=pending)
+                                                            │
+  (same txn as domain write) ──caller commit()──────────────┘
+                                                            ▼
+                            OutboxRelay.run_once() ──read pending──▶ handler(event) ──▶ published
+```
+
 ## Ubiquitous language
-- **DomainEvent** — an immutable fact that already happened. Carries a namespaced `event_type` (`"<pkg>.<Name>"`, the routing key) and `occurred_at` (UTC); subclasses add fields and override `payload()` to expose them as the JSON body persisted to the outbox. - **outbox** — the one shared table (owned by this package) every producer enqueues into. A row is `pending` until the relay has delivered it, then
-  `published`. - **relay** — the post-commit dispatcher. Reads committed `pending` rows in order and invokes subscribed handlers. - **at-least-once + idempotent** — if a pass crashes after a handler runs but before the row is marked `published`, the row is redelivered on the next pass. So **handlers MUST be idempotent**: processing the same event twice must have
-  the same effect as once (key side effects by the event's aggregate / a dedupe key).
+
+- **DomainEvent** (`base/event.py`) — an immutable fact carrying `event_type` (`"<pkg>.<Name>"`) and `occurred_at` (UTC); subclasses override `payload()`.
+- **outbox** — shared table owned by `platform`; rows start `pending` and move to `published` or `failed`.
+- **relay** — post-commit dispatcher reading committed `pending` rows in order and invoking subscribed handlers.
+- **at-least-once + idempotent** — crash recovery can redeliver a row; handlers MUST be idempotent.
+
 ## Usage
-```python from src.platform import OutboxEventBus, OutboxRelay, SubscriberRegistry  # write side — atomic with the domain change (same session, one commit)  bus = OutboxEventBus(db, source_pkg="counter")  bus.publish(event)            # enqueues a pending outbox row in db's transaction  await db.commit()             # event + state change commit together  # read side — post-commit dispatch (run as a periodic background task; see below)  registry = SubscriberRegistry()  registry.subscribe("counter.Incremented", my_idempotent_handler)  relay = OutboxRelay(registry)  await relay.run_once(relay_session)   # drains one batch of pending rows ```
+
+```python
+from src.platform import OutboxEventBus, OutboxRelay, SubscriberRegistry
+
+# Write side — atomic with domain change (same session, one commit)
+bus = OutboxEventBus(db, source_pkg="counter")
+bus.publish(event)
+await db.commit()
+
+# Read side — post-commit dispatch
+registry = SubscriberRegistry()
+registry.subscribe("counter.Incremented", my_idempotent_handler)
+relay = OutboxRelay(registry)
+await relay.run_once(relay_session)
+```
+
 `RecordingEventBus` is an in-memory fake for unit tests that assert *what was published* without a database.
+
 ## Running the relay (wired at the app composition root, #1642)
-`run_once(session)` drains one batch. The durable worker is wired at the **app composition root** (`apps/backend/src/main.py`), which is also where subscription happens — the pattern every consumer package copies: 1. the composition root builds one shared `SubscriberRegistry`; 2. each consumer package publishes a wiring helper the root calls with that
-   registry + the app session factory (first precedent: pricing's `subscribe_price_ingest`, #1642) — registration lives at the root because platform (L1) must never import a domain package (L3); 3. an app-startup `asyncio` background task drains the outbox each poll interval via `run_once` on a fresh session; a failing pass is logged and retried next pass (at-least-once — handlers are idempotent, so retry is
-   always safe). A handler may be sync or a coroutine function; the relay awaits async handlers before marking the row published.
+
+`run_once(session)` drains one batch. Durable subscription wiring lives in `apps/backend/src/main.py`:
+
+1. The composition root builds one shared `SubscriberRegistry`.
+2. Consumer packages publish wiring helpers (`subscribe_price_ingest`, etc.) invoked at the composition root because `platform` (L1 `infra`) never imports `domain` (L3) packages.
+3. A startup background task drains the outbox each poll interval via `run_once` on a fresh session. Handlers may be sync or coroutine functions.
+
 ## Outbox Concurrency and Dead-Letter Isolation
-`SqlOutboxRepository.fetch_pending` claims pending rows with `FOR UPDATE SKIP LOCKED` across concurrent relay loops. `OutboxRelay.run_once` runs each row inside a savepoint. On handler failure, `record_failure` increments `attempt_count` and stores `last_error`. Rows that reach `max_attempts` move to `STATUS_FAILED` (`"failed"`) and emit `finance.outbox.dead_letter`. `Alembic` migration `0078_outbox_dead_letter.py` adds `attempt_count` and `last_error`. `LISTEN/NOTIFY` and a Prefect adapter remain unscheduled.
+
+`SqlOutboxRepository.fetch_pending` claims pending rows with `FOR UPDATE SKIP LOCKED` across concurrent relay loops. `OutboxRelay.run_once` runs each row inside a savepoint. On handler failure, `record_failure` increments `attempt_count` and stores `last_error`. Rows that reach `max_attempts` move to `STATUS_FAILED` (`"failed"`) and emit `finance.outbox.dead_letter` (`0078_outbox_dead_letter.py`).
+
 ## Rate Limiting (`RateLimiter`)
-`RateLimiter` provides `is_allowed_async` and `reset_async` for auth routes and global API middleware. When `REDIS_URL` is configured, requests execute an atomic Redis Lua sliding window. When Redis is absent or unreachable, `RateLimiter` falls back to a bounded in-memory sliding window (`max_keys = 10_000`) with expired-key eviction.
-## Layers (files converge by layer — `base` / `extension`)
-The package follows the building-block layering (see [`../meta/migration-standard.md`](../meta/migration-standard.md)), mirroring `counter`: | layer | what lives here |
-|------|-----------------|
-| `base/` | the pure core: `DomainEvent` (`event.py`), workflow request/response vocabulary (`workflow.py`), the `EventBus` **port** + `SubscriberRegistry` (`bus.py`), and the `OutboxRepository` **port** (`outbox.py`) — no I/O and no delivery-schema dependency | | `extension/` | the impure edges: `OutboxEventBus`/`RecordingEventBus` bus adapters (`bus.py`), the `OutboxRelay` (`relay.py`), and the private `OutboxRecord` ORM table + `SqlOutboxRepository` adapter (`sql.py`, the only role that touches the ORM/session) |
-The **headline** is the port/adapter split (dependency inversion, mechanism B): the `EventBus` and `OutboxRepository` ports live in `base` so the pure core and consumer packages depend only on abstractions, while their concrete adapters live in `extension`. Consumers reach them through the published interface — the base ports via `from src.platform.base import EventBus, DomainEvent`, the adapters via
-`from src.platform import OutboxEventBus`. Dependency rule (DAG, down only): the package imports nothing registered — only the unregistered `src.database` (Base/`AsyncSession`). That is why the central layer map places it in **`infra`** (L1, a leaf): a consumer like `counter` (`middleware`, L2) may import it as a strictly downward edge.
-## Public vs internal
-**Public** (`__all__`): `DomainEvent`, `EventBus`, `OutboxEventBus`, `RecordingEventBus`, `SubscriberRegistry`, `OutboxRelay`, `STATUS_FAILED`, the persistence-neutral `Outbox` event record, `OutboxRepository` (the port), `RateLimitConfig`, `RateLimitState`, `RateLimiter`, `get_client_ip`, `get_owned_or_raise`, `paginate`, and the `Workflow*` request/response value objects (imported directly from `src.workflow`).
-**Internal**: the `OutboxRecord` SQLAlchemy row and `SqlOutboxRepository` adapter (reached only through its port), the rehydration helper in `extension/relay.py`, and module internals.
-## Storage
-`outbox(id bigserial pk, occurred_at timestamptz, event_type text, source_pkg text, aggregate_id text null, payload jsonb, status text default 'pending', published_at timestamptz null, attempt_count integer not null default 0, last_error text null)` with an index on `(status, id)` backing the relay's "oldest pending, in order" drain. `status` is plain text (not a `sa.Enum`) so a future lifecycle state needs no enum migration. Migrations: `0049_add_outbox.py` and `0078_outbox_dead_letter.py`.
-## Governance
-Atomicity and post-commit dispatch are proven by DB-backed platform tests; `common.meta.extension.check_app_boundary` and `common.meta.extension.check_base_purity` enforce layering and purity boundaries.
+
+`RateLimiter` provides `is_allowed_async` and `reset_async` for auth routes and global API middleware, using an atomic Redis Lua sliding window when `REDIS_URL` is set and a bounded in-memory sliding window (`max_keys = 10_000`) otherwise.
+
+## Layers (`base` / `extension`)
+
+The package follows strict leaf layering ([`../meta/base/layering.py`](../meta/base/layering.py)):
+
+| layer | what lives here |
+|---|---|
+| `base/` | Pure domain-neutral primitives: `AppConfig`/`get_config` (`config.py`), `require_base_currency`/`BASE_CURRENCY_KEY` (`currency.py`), `DomainError` & HTTP error hierarchy (`errors.py`), `validate_internal_action_href` (`href.py`), `DomainEvent` (`event.py`), `EventBus`/`SubscriberRegistry` (`bus.py`), and `OutboxRepository` port (`outbox.py`). |
+| `extension/` | Imperative & SQLAlchemy adapters: mixins/pagination/tenancy helpers, `OutboxEventBus`/`RecordingEventBus` (`bus.py`), `OutboxRelay` (`relay.py`), `OutboxRecord` + `SqlOutboxRepository` (`sql.py`), and `RateLimiter` (`rate_limit.py`). |
+
+## Public interface (`__all__` in `apps/backend/src/platform/__init__.py`)
+
+Exports `AppConfig`, `BASE_CURRENCY_KEY`, `DomainEvent`, `EventBus`, `OutboxEventBus`, `RecordingEventBus`, `SubscriberRegistry`, `OutboxRelay`, `STATUS_FAILED`, `OutboxRepository`, `Outbox`, `RateLimitConfig`, `RateLimitState`, `RateLimiter`, `TimestampMixin`, `UserOwnedMixin`, `UUIDMixin`, `DomainError`, `BaseAppException`, HTTP error subclasses, `require_base_currency`, `validate_internal_action_href`, `get_client_ip`, `get_owned_or_raise`, and `paginate`.
+
+## Storage & Governance
+
+`outbox` table (`0049_add_outbox.py`, `0078_outbox_dead_letter.py`) uses plain text `status` with index `(status, id)`. Atomicity and post-commit dispatch are proven by DB-backed platform tests; `common.meta.extension.app_boundary` and `common.meta.extension.base_purity` enforce L1 layering and purity boundaries.

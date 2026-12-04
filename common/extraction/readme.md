@@ -6,7 +6,7 @@
 
 - PDF/image extraction uses the multimodal role (`LLM_MULTIMODAL_MODEL`, defaulted by `infra2_sdk.llm.LlmSettings`); CSV/text structuring uses `LLM_SMALL_MODEL`. No model names are hardcoded here, and there is no fallback model chain.
 - **Vision-first multi-caliber extraction (`#3302`):** PDFs render in lazy 5-page batches (`PDF_VISION_MAX_PAGES`) without native text-layer short-circuiting (`pdf_text_layer.py` retired). Each parse runs independent calibers concurrently (`ExtractionCaliber.HEADER_SUMMARY` + `ExtractionCaliber.LINE_ITEMS`, plus `ExtractionCaliber.PAGE_CHECKPOINTS` on >3-page non-brokerage PDFs), persists each caliber snapshot into `statement_extraction_results`, and reconciles them with V1 pure verifier [`caliber_reconciler.py`](../../apps/backend/src/extraction/base/caliber_reconciler.py). Any discrepancy targets failing pages for 2.5x high-DPI `ExtractionCaliber.TARGETED_PAGE` re-extraction (or manual rerun via `RunHints.target_pages`) and holds mismatched statements non-destructively at `PARSED`/`PENDING_REVIEW` (`_llm_led_gate.py` draft clearing retired).
-- **Check feedback loop (#2964):** each pass of a bank statement gives one reading for each account. `document_findings` (`base/findings.py`) returns one typed `Finding` for each failed check (`no_rows`, `missing_fact`, `row_invalid`, `balance_mismatch`, `opening_not_in_text`, `closing_not_in_text`, `rows_not_in_text`), feeding the bounded `check_feedback_block` across up to `AI_EXTRACT_MAX_ATTEMPTS` (default 3) passes before surfacing remaining findings in Stage-1 review.
+- **Check feedback loop (#2964):** each pass of a bank statement gives one reading for each account. `document_findings` (`base/findings.py`) returns one typed `Finding` for each failed check (`no_rows`, `missing_fact`, `row_invalid`, `balance_mismatch`), feeding the bounded `check_feedback_block` across up to `AI_EXTRACT_MAX_ATTEMPTS` (default 3) passes before surfacing remaining findings in Stage-1 review (`source_text` text-layer checks are retired under `#3302`).
 
 ## Statement ingestion application boundary
 
@@ -45,13 +45,13 @@
 | Channel | Reliability (`p_k`) | Condition |
 |---|---|---|
 | Printed balance equation (`A1 + sum(B) == A2`) | `0.75` | Printed opening and closing balances present and balanced (`#3112`: never self-derived from row 1) |
-| Source text / CSV proof | `0.85` | PDF text layer verifies printed balances and >= 80% row amounts (`check_closing_balance_against_text`), or declared CSV |
+| Multi-caliber / CSV proof | `0.85` | Multi-caliber PDF reconciliation (`caliber_verdict.agreed`) or declared CSV balances (`extension/service.py`) |
 | Split header vs rows check | `0.45` | Independent header/balance call agrees with row-extraction call |
 | Running balance progression | `0.35 * ratio` | Consecutive `balance_after` steps reconcile within tolerance |
 
 - `>= 85`: eligible for auto-accept only after printed balance validation, independent source proof (`source_verified=True`), custody mapping, and non-overlapping source period checks pass.
-- Image uploads and scanned PDFs (`TEXT_UNUSABLE`) are correlation-capped (`<= 80`) and routed to `parsed` (`pending_review`, `#2918`).
-- Missing printed opening/closing balances (`balance_proof_available=False`) or printed opening/closing balances absent from a readable PDF text layer (`OPENING_NOT_IN_TEXT` / `CLOSING_NOT_IN_TEXT`) force `balance_validated` non-`True` (`None` when unprinted, `False` when absent from text) and cap confidence at `<= 59`, requiring explicit Stage-1 confirmation or reviewed envelope without fabricating opening/closing balances (`#3112`).
+- Image uploads are correlation-capped (`<= 80`) and routed to `parsed` (`pending_review`, `#2918`).
+- Missing printed opening/closing balances (`balance_proof_available=False`) force `balance_validated=None` and cap confidence at `<= 59`, requiring explicit Stage-1 confirmation or reviewed envelope without fabricating opening/closing balances (`#3112`).
 - Brokerage under-extraction (`< 2` txns) is capped at `UNDER_EXTRACTION_SCORE_CAP` (`60`).
 
 ## API Endpoints
@@ -78,7 +78,7 @@
 ## Brokerage Position Import
 
 - Broker documents (IBKR, Moomoo, Futu, Fidelity, Charles Schwab, Pershing, Vanguard, E\*TRADE, TD Ameritrade, Saxo, Tiger Brokers) route to `BROKERAGE_POSITIONS_PROMPT` before the model call (`extension/brokerage_positions.py`); `portfolio` owns the `AtomicPosition` + `ManagedPosition` DB import orchestrator (`BrokeragePositionImportService` in `portfolio/extension/brokerage_import.py`) via `POST /api/portfolio/brokerage-imports`.
-- Text-layer brokerage parses with `positions` return directly without vision fallback, and consolidated brokerage merges permit multiple subaccount suffixes (`allow_multiple_accounts=True`).
+- Brokerage PDF parses extract vision-first via `BROKERAGE_POSITIONS_PROMPT`, and consolidated brokerage merges permit multiple subaccount suffixes (`allow_multiple_accounts=True`).
 - Import failures persist non-destructively in `extraction_metadata["brokerage_import_failure"]` (`record_brokerage_import_failure` / `clear_brokerage_import_failure`). Missing snapshot dates, zero extracted positions (`brokerage_positions_missing`), or out-of-range/non-ISO-4217 values return HTTP 422 (`brokerage_snapshot_date_missing`, `brokerage_positions_missing`, `brokerage_position_out_of_range`).
 
 ## Credit Card Liability Custody

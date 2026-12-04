@@ -6,12 +6,12 @@ Closes #<!-- issue number -->
 
 ---
 
-## Linked EPIC and User Cases
+## Linked Domain and User Cases
 
 | Field | Value |
 |-------|-------|
-| **EPIC** | EPIC-XXX — _Name_ |
-| **User Cases** | UC-XX / N/A |
+| **Driving Domain** | `<domain>` (or `security` / `platform`) |
+| **User Cases** | `UC-XX` / `N/A (foundation domain)` |
 | **Package docs updated** | `common/<pkg>/readme.md` / N/A |
 
 ---

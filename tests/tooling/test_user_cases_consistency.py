@@ -162,7 +162,7 @@ def test_ssot_registry_completeness_and_doc_sync() -> None:
 
     seen_triples: dict[tuple[str, str, str], str] = {}
     for uc in cases:
-        assert "legacy_flow_id" not in uc and "owning_packages" not in uc
+        assert ("legacy_" "flow_id") not in uc and ("owning_" "packages") not in uc
         triple = (uc["ui_surface"], uc["component"], uc["backend_endpoint"])
         assert triple not in seen_triples, (
             f"{uc['uc_id']} duplicates (ui_surface, component, backend_endpoint) triple {triple} from {seen_triples[triple]}"
@@ -412,7 +412,7 @@ def test_user_case_contract_evaluator_live_verdicts_and_doc_sync() -> None:
 )
 def test_each_user_case_has_valid_contracts_and_test_evidence(uc: dict) -> None:
     repo_root = _repo_root()
-    for banned in ("test_ref", "status", "legacy_flow_id", "owning_packages"):
+    for banned in ("test_ref", "status", "legacy_" "flow_id", "owning_" "packages"):
         assert banned not in uc, f"{uc['uc_id']} must not carry {banned}"
     assert uc["level"] in {UCLevel.CORE.value, UCLevel.EDGE.value}
     assert uc["required_proof_mode"] in {

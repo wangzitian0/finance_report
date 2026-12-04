@@ -1938,7 +1938,7 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
 def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit(
     tmp_path: Path,
 ) -> None:
-    """render_html displays stage_records, artifact_floor_passed, 30-flows, and real invariant_core from JUnit."""
+    """render_html displays stage_records, artifact_floor_passed, uc_coverage, and fail-closed invariant_core."""
     from common.testing import invariant_core
 
     junit_dir = tmp_path / "junit"
@@ -1946,10 +1946,10 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
     (junit_dir / "backend-shard-1.xml").write_text(
         """<?xml version="1.0" encoding="utf-8"?>
 <testsuites>
-  <testsuite name="pytest" tests="4" failures="0" errors="0" skipped="1">
+  <testsuite name="pytest" tests="4" failures="0" errors="0" skipped="0">
     <testcase classname="tests.ledger.test_accounting_equation" name="test_a" time="0.1" />
     <testcase classname="tests.ledger.test_accounting_equation.Suite" name="test_b" time="0.1" />
-    <testcase classname="tests.reporting.test_report_integrity" name="test_c" time="0.1"><skipped message="skip" /></testcase>
+    <testcase classname="tests.reporting.test_report_integrity" name="test_c" time="0.1" />
     <testcase classname="tests.api.test_unrelated" name="test_d" time="0.1"><failure message="boom" /></testcase>
   </testsuite>
 </testsuites>
@@ -1973,15 +1973,89 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
         == 0
     )
     ic_summary = json.loads(ic_json.read_text(encoding="utf-8"))
-    assert ic_summary["passed"] == 3
+    assert ic_summary["passed"] == 4
     assert ic_summary["failed"] == 0
-    assert ic_summary["skipped"] == 1
+    assert ic_summary["skipped"] == 0
     assert ic_summary["errors"] == 0
     assert ic_summary["files_covered"] == [
         "src/__tests__/auth.test.ts",
         "tests/ledger/test_accounting_equation.py",
         "tests/reporting/test_report_integrity.py",
     ]
+    # Missing expected lane fails closed with missing_files populated
+    assert (
+        invariant_core.main(
+            [
+                "--junit-dir",
+                str(junit_dir),
+                "--output",
+                str(tmp_path / "ic-missing-lane.json"),
+                "--expect-lane",
+                "schema-migrations",
+                "--fail-on-error",
+            ]
+        )
+        == 1
+    )
+    missing_sum = json.loads((tmp_path / "ic-missing-lane.json").read_text(encoding="utf-8"))
+    assert missing_sum["missing_files"] == ["tests/schema_migrations/test_trigger_function_drift.py"]
+
+    # Adding schema-migrations JUnit XML satisfies --expect-lane schema-migrations
+    (junit_dir / "schema-migrations.xml").write_text(
+        '<testsuite tests="1"><testcase classname="tests.schema_migrations.test_trigger_function_drift" name="test_trig"/></testsuite>',
+        encoding="utf-8",
+    )
+    assert (
+        invariant_core.main(
+            [
+                "--junit-dir",
+                str(junit_dir),
+                "--output",
+                str(tmp_path / "ic-lane-ok.json"),
+                "--expect-lane",
+                "schema-migrations",
+                "--fail-on-error",
+            ]
+        )
+        == 0
+    )
+
+    # Skipped invariant_core test fails closed
+    (junit_dir / "vitest-skip.xml").write_text(
+        '<testsuites><testsuite name="src/__tests__/middleware.test.ts" tests="1" skipped="1"><testcase classname="src/__tests__/middleware.test.ts" name="mw"><skipped message="skip"/></testcase></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    assert (
+        invariant_core.main(
+            [
+                "--junit-dir",
+                str(junit_dir),
+                "--output",
+                str(tmp_path / "ic-skip.json"),
+                "--fail-on-error",
+            ]
+        )
+        == 1
+    )
+    assert json.loads((tmp_path / "ic-skip.json").read_text(encoding="utf-8"))["ok"] is False
+
+    # Corrupt XML fails closed
+    (junit_dir / "corrupt.xml").write_text("<not-closed", encoding="utf-8")
+    assert (
+        invariant_core.main(
+            [
+                "--junit-dir",
+                str(junit_dir),
+                "--output",
+                str(tmp_path / "ic-corrupt.json"),
+                "--fail-on-error",
+            ]
+        )
+        == 1
+    )
+    (junit_dir / "vitest-skip.xml").unlink()
+    (junit_dir / "corrupt.xml").unlink()
+
     (junit_dir / "vitest-fail.xml").write_text(
         """<?xml version="1.0" encoding="utf-8"?>
 <testsuites>

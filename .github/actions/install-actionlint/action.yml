@@ -1,0 +1,39 @@
+name: 'Install actionlint'
+description: 'Install cached actionlint binary with sha256 verification and add to PATH'
+
+inputs:
+  version:
+    description: 'actionlint release version'
+    required: false
+    default: '1.7.9'
+  sha256:
+    description: 'Expected sha256 checksum of linux_amd64 tarball'
+    required: false
+    default: '233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Cache actionlint binary
+      id: cache-actionlint
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/actionlint-bin
+        key: actionlint-${{ runner.os }}-${{ inputs.version }}-${{ inputs.sha256 }}
+
+    - name: Install actionlint binary
+      if: steps.cache-actionlint.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ runner.temp }}/actionlint-bin"
+        ARCHIVE="${{ runner.temp }}/actionlint-${{ inputs.version }}.tar.gz"
+        curl -sSfL --retry 3 --retry-delay 5 --retry-connrefused -o "$ARCHIVE" \
+          "https://github.com/rhysd/actionlint/releases/download/v${{ inputs.version }}/actionlint_${{ inputs.version }}_linux_amd64.tar.gz"
+        echo "${{ inputs.sha256 }}  ${ARCHIVE}" | sha256sum -c -
+        tar -xzf "$ARCHIVE" -C "${{ runner.temp }}/actionlint-bin" actionlint
+        rm -f "$ARCHIVE"
+
+    - name: Add actionlint to PATH
+      shell: bash
+      run: echo "${{ runner.temp }}/actionlint-bin" >> "$GITHUB_PATH"
