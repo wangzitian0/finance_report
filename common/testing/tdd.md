@@ -5,8 +5,8 @@
 ## Canonical Hierarchy
 
 - **Domain invariants**: Verified directly in each package's backend/frontend test suite and enforced structurally by `common.meta.extension.check_app_boundary`, `common.meta.extension.check_base_purity`, and `common.meta.extension.check_tier_imports`. Core financial and security invariants are pinned in [`common/testing/invariant_core.py`](./invariant_core.py) (`pytest -m invariant_core`).
-- **Business user cases**: `common/meta/flows/user_cases_ssot.json` owns the 47 end-to-end `UC-01..UC-47` journeys across backend APIs, frontend routes, and test modules.
-- **Documentation boundary**: Never mirror per-test acceptance tables into `docs/project/EPIC-*.md`.
+- **User Cases & Domains**: `common/meta/flows/user_cases_ssot.json` owns the 50 end-to-end `UC-01..UC-50` journeys (`core`/`edge`) across 11 canonical Domains (`8` business + `workflow` + foundation `security`/`platform`).
+- **Documentation boundary**: Keep package specs in `common/<pkg>/readme.md`; never mirror test tables into markdown docs.
 
 ## Proof Semantics & Local Checks
 

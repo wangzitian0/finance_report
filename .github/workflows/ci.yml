@@ -109,6 +109,10 @@ jobs:
           fetch-depth: 0
       - name: Secret Scan (gitleaks)
         uses: ./.github/actions/gitleaks-scan
+      - name: Install actionlint
+        uses: ./.github/actions/install-actionlint
+      - name: Lint GitHub Actions workflows
+        run: actionlint -color
       - name: Set up backend environment
         uses: ./.github/actions/setup-backend-env
         with:
@@ -799,6 +803,9 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
 
+      - name: Install actionlint
+        uses: ./.github/actions/install-actionlint
+
       - name: Run tooling suite
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
@@ -948,11 +955,31 @@ jobs:
 
       - name: Summarize invariant_core JUnit results
         if: ${{ always() }}
-        continue-on-error: true
         run: |
-          python -m common.testing.invariant_core \
-            --junit-dir telemetry-inputs/junit \
-            --output invariant-core-summary.json
+          EXPECT_ARGS=()
+          if [ "${{ needs.schema-migrations.result }}" = "success" ]; then
+            EXPECT_ARGS+=(--expect-lane schema-migrations)
+          fi
+          if [ "${{ needs.backend.result }}" = "success" ]; then
+            EXPECT_ARGS+=(--expect-lane backend)
+          fi
+          if [ "${{ needs.backend-integration.result }}" = "success" ]; then
+            EXPECT_ARGS+=(--expect-lane backend-integration)
+          fi
+          if [ "${{ needs.frontend-vitest.result }}" = "success" ]; then
+            EXPECT_ARGS+=(--expect-lane frontend-vitest)
+          fi
+          if [ "${#EXPECT_ARGS[@]}" -gt 0 ]; then
+            python -m common.testing.invariant_core \
+              --junit-dir telemetry-inputs/junit \
+              --output invariant-core-summary.json \
+              "${EXPECT_ARGS[@]}" \
+              --fail-on-error
+          else
+            python -m common.testing.invariant_core \
+              --junit-dir telemetry-inputs/junit \
+              --output invariant-core-summary.json
+          fi
 
       - name: Emit CI post telemetry
         if: ${{ always() }}

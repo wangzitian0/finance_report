@@ -168,6 +168,8 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "api-operations-live-callers",
         "frontend-csp-guard",
         "banned-models-guard",
+        "e2e-ref-no-mock",
+        "legacy-id-ratchet",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
 
@@ -185,39 +187,47 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "env-manifests",
         "backend-format",
     }
-    assert [c.name for c in preflight.select_checks([".env.example"])] == [
+    assert {c.name for c in preflight.select_checks([".env.example"])} == {
         "env-manifests",
         "banned-models-guard",
-    ]
+        "legacy-id-ratchet",
+    }
     assert {c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])} == {
         "frontend-static",
         "api-operations-live-callers",
         "banned-models-guard",
+        "legacy-id-ratchet",
     }
-    assert [c.name for c in preflight.select_checks(["AGENTS.md"])] == [
+    assert {c.name for c in preflight.select_checks(["AGENTS.md"])} == {
         "owner-reservation-pin",
         "banned-models-guard",
-    ]
+        "legacy-id-ratchet",
+    }
     assert "owner-reservation-pin" in {
         c.name for c in preflight.select_checks(["tests/tooling/test_owner_reservation_pin.py"])
     }
-    assert {c.name for c in preflight.select_checks([".agents/skills/ac-workflow/SKILL.md"])} == {
+    assert {c.name for c in preflight.select_checks([".agents/skills/uc-workflow/SKILL.md"])} == {
         "skills-mirror",
         "banned-models-guard",
+        "legacy-id-ratchet",
     }
-    assert [c.name for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])] == [
+    assert {c.name for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])} == {
         "user-cases-sync",
         "banned-models-guard",
-    ]
+        "e2e-ref-no-mock",
+        "legacy-id-ratchet",
+    }
     assert {c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])} == {
         "backend-format",
         "backend-duration-seed",
         "banned-models-guard",
+        "legacy-id-ratchet",
     }
     assert {c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])} == {
         "env-manifests",
         "runtime-hooks-manifest",
         "banned-models-guard",
+        "legacy-id-ratchet",
     }
     assert "migration-risk" in {c.name for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])}
     assert "backend-format" in {c.name for c in preflight.select_checks(["apps/backend/pyproject.toml"])}
@@ -620,7 +630,8 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 2 and stamp.is_file()
+    expected_n = len(preflight.select_checks(["toolchain.toml"]))
+    assert len(calls) == expected_n and stamp.is_file()
     capsys.readouterr()
     assert (
         preflight.run(
@@ -632,7 +643,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 2 and "static cache hit" in capsys.readouterr().out
+    assert len(calls) == expected_n and "static cache hit" in capsys.readouterr().out
     assert (
         preflight.run(
             ["--tier=static", "--ci"],
@@ -643,7 +654,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 4
+    assert len(calls) == expected_n * 2
     tracked.write_text('python = "3.12.14"\n', encoding="utf-8")
     assert (
         preflight.run(
@@ -655,7 +666,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
         )
         == 0
     )
-    assert len(calls) == 6
+    assert len(calls) == expected_n * 3
 
     # Diff-scoped pytest targets & stat cache
     clear_source_caches()
@@ -950,7 +961,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "tests/benchmarks/pdf_corpus_oracle.py",
         "tests/fixtures/pdf/generate_pdf_fixtures.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
-        "common/testing/backend_shard.py",
+        "common/testing/quality_board.py",
     ):
         tl = classify_changed_paths([tooling_path])
         assert (
@@ -972,7 +983,9 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 
     for fail_closed_path in (
         ".github/workflows/ci.yml",
+        "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
+        "common/testing/invariant_core.py",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
         "unlisted/unrelated.txt",
@@ -1952,7 +1965,9 @@ def test_ci_compose_addopts_and_corpus_contracts() -> None:
     assert services["backend"]["environment"]["S3_ENDPOINT"] == "${S3_ENDPOINT:-http://minio:9000}"
     assert "$$(seq 1 10)" in services["minio-init"]["entrypoint"]
 
-    if (ROOT / ".github/workflows").exists() and (actionlint := shutil.which("actionlint")):
+    if (ROOT / ".github/workflows").exists():
+        actionlint = shutil.which("actionlint")
+        assert actionlint is not None, "actionlint must be installed on PATH in CI and local tooling runs"
         al_res = subprocess.run([actionlint, "-color"], cwd=ROOT, capture_output=True, text=True)
         assert al_res.returncode == 0, f"GitHub Actions Lint Failed:\n{al_res.stdout}\n{al_res.stderr}"
 
@@ -2355,6 +2370,10 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     assert "needs.changes.outputs.tooling_required == 'true'" in tooling_if
 
     finish_steps = [s for s in jobs["finish"]["steps"] if isinstance(s, dict)]
+    ic_step = next(s for s in finish_steps if s.get("name") == "Summarize invariant_core JUnit results")
+    assert not ic_step.get("continue-on-error"), "invariant_core gate in finish must fail closed"
+    assert "--expect-lane" in str(ic_step.get("run", ""))
+    assert "--fail-on-error" in str(ic_step.get("run", ""))
     finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
     assert "common.testing.invariant_core" in finish_run
     assert "--invariant-core-json invariant-core-summary.json" in finish_run
@@ -2364,11 +2383,18 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
         if isinstance(s.get("with"), dict)
     )
 
+    for job_name in ("lint", "tooling"):
+        job_uses = [str(s.get("uses", "")) for s in jobs[job_name]["steps"] if isinstance(s, dict)]
+        assert "./.github/actions/install-actionlint" in job_uses, f"{job_name} must install actionlint"
+    assert any("actionlint" in str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict))
+
     by_name = {c.name: c for c in preflight.CHECKS}
     for gate_name in (
         "api-operations-live-callers",
         "frontend-csp-guard",
         "banned-models-guard",
+        "e2e-ref-no-mock",
+        "legacy-id-ratchet",
     ):
         assert gate_name in by_name, gate_name
         assert gate_name in preflight._BUILTIN_GATES, gate_name
@@ -2425,3 +2451,109 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
         if isinstance(s, dict) and s.get("name") == "Download backend JUnit XML test contexts"
     )
     assert "needs.schema-migrations.result" in str(finish_dl.get("if", ""))
+
+
+_E2E_EXECUTION_MARKERS = frozenset({"smoke", "e2e", "llm", "journey"})
+
+
+def _has_execution_marker(node: ast.AST) -> bool:
+    if isinstance(node, ast.Attribute) and node.attr in _E2E_EXECUTION_MARKERS:
+        return True
+    if isinstance(node, ast.Call):
+        return _has_execution_marker(node.func)
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return any(_has_execution_marker(elt) for elt in node.elts)
+    return False
+
+
+def _find_unmarked_e2e_tests(source: str) -> list[str]:
+    tree = ast.parse(source)
+    has_module_pytestmark = any(
+        isinstance(stmt, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "pytestmark"
+            for target in stmt.targets
+        )
+        and _has_execution_marker(stmt.value)
+        for stmt in tree.body
+    )
+    if has_module_pytestmark:
+        return []
+    unmarked: list[str] = []
+    for stmt in tree.body:
+        if isinstance(
+            stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and stmt.name.startswith("test_"):
+            if not any(_has_execution_marker(dec) for dec in stmt.decorator_list):
+                unmarked.append(f"{stmt.name}:{stmt.lineno}")
+        elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
+            if any(_has_execution_marker(dec) for dec in stmt.decorator_list):
+                continue
+            for member in stmt.body:
+                if isinstance(
+                    member, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and member.name.startswith("test_"):
+                    if not any(
+                        _has_execution_marker(dec) for dec in member.decorator_list
+                    ):
+                        unmarked.append(f"{stmt.name}.{member.name}:{member.lineno}")
+    return unmarked
+
+
+def test_all_e2e_tests_carry_execution_marker() -> None:
+    """Merged from test_e2e_unit_invariants: reject unmarked tests under tests/e2e/."""
+    assert _find_unmarked_e2e_tests("def test_orphan():\n    pass\n") == [
+        "test_orphan:1"
+    ]
+    assert (
+        _find_unmarked_e2e_tests("@pytest.mark.e2e\ndef test_ok():\n    pass\n") == []
+    )
+
+    offenders: dict[str, list[str]] = {}
+    for path in sorted((ROOT / "tests/e2e").glob("test_*.py")):
+        unmarked = _find_unmarked_e2e_tests(path.read_text(encoding="utf-8"))
+        if unmarked:
+            offenders[path.relative_to(ROOT).as_posix()] = unmarked
+    assert offenders == {}, (
+        f"Unmarked tests in tests/e2e/ never run in CI/staging: {offenders}"
+    )
+
+
+def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify legacy-id-ratchet and e2e-ref-no-mock reject newly introduced legacy taxonomy or mocked E2E specs."""
+    spec = tmp_path / "tests/e2e/test_mocked.py"
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    spec.write_text("page.route('**/api/**', lambda r: r)\n", encoding="utf-8")
+    ssot = tmp_path / "common/meta/flows/user_cases_ssot.json"
+    ssot.parent.mkdir(parents=True, exist_ok=True)
+    ssot.write_text(
+        json.dumps(
+            {
+                "domains": [
+                    {
+                        "id": "identity",
+                        "user_cases": [
+                            {"uc_id": f"UC-{i:02d}", "e2e_test_ref": "tests/e2e/test_mocked.py"}
+                            for i in range(1, 17)
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert preflight._gate_e2e_ref_no_mock(tmp_path) == 1
+
+    baseline = tmp_path / preflight.LEGACY_ID_BASELINE_REL
+    baseline.parent.mkdir(parents=True, exist_ok=True)
+    baseline.write_text(json.dumps({"rules": {"ac_dash": {}, "epic_id": {}}}), encoding="utf-8")
+    sample = tmp_path / "sample.py"
+    sample.write_text("# " + "A" + "C-new.1\n", encoding="utf-8")
+    fake_tracked = ["sample.py"] + [f"pad_{i}.py" for i in range(510)]
+    monkeypatch.setattr(preflight, "tracked_text_files", lambda _root=None: fake_tracked)
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    sample.write_text("# " + "legacy_" + "flow_id\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1

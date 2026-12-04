@@ -1,10 +1,10 @@
 # Confirmation Workflow — Match-Confirm (Stage 2)
 
-> Match-confirm (Stage 2) half of `confirmation-workflow`. Parse-confirm (Stage 1), cross-cutting diagram, tolerances (`0.001 USD` Stage 1 / `85`/`60` Stage 2), and design constraints are canonical in [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine). Threshold details: `common/reconciliation/readme.md#thresholds`.
+> Match-confirm (Stage 2) half of `confirmation-workflow`. Parse-confirm (Stage 1), tolerances (`0.001 USD` Stage 1 / `85`/`60` Stage 2), and state transitions are canonical in [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine). Threshold details: [`common/reconciliation/readme.md#thresholds`](./readme.md#thresholds).
 
 ## <a id="state-machine"></a>Cross-Cutting State Machine
 
-See [`common/extraction/confirmation-workflow.md §3`](../extraction/confirmation-workflow.md#3-cross-cutting-state-machine) and [Stage 1 Transitions](../extraction/confirmation-workflow.md#stage-1-transitions).
+See [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine), [Status Fields & Tolerance](../extraction/confirmation-workflow.md#status-fields-tolerance), and [Confidence Tier Rollup](../extraction/confirmation-workflow.md#confidence-tier-rollup).
 
 ### Stage 2 Transitions
 
@@ -15,9 +15,9 @@ See [`common/extraction/confirmation-workflow.md §3`](../extraction/confirmatio
 | `auto_accepted` | system auto-accept | `accepted` | Score `>= 85` |
 | `accepted` | journal reconciled | (terminal) | Linked posted journal entry transitions to `reconciled` |
 
-`accept_match()` and `POST /api/reconciliation/matches` never invent missing journal entries, categories, or accounts; they transition `pending_review -> accepted` and reconcile pre-existing referenced journal entries idempotently (`ReconciliationMatchBatchResponse` returns `approved_count`, `rejected_count`, and `journal_entries_reconciled`). See [`§4`](../extraction/confirmation-workflow.md#4-design-constraints) and [`§5`](../extraction/confirmation-workflow.md#5-tolerance-reference).
+`accept_match()` and `POST /api/reconciliation/matches` never invent missing journal entries, categories, or accounts; they transition `pending_review -> accepted` and reconcile pre-existing referenced journal entries idempotently (`ReconciliationMatchBatchResponse` returns `approved_count`, `rejected_count`, and `journal_entries_reconciled`). See [Tolerance Reference](../extraction/confirmation-workflow.md#status-fields-tolerance) and [Confidence Tiers](../extraction/confirmation-workflow.md#confidence-tier-rollup).
 
-## 6. API Contract — Stage 2 Endpoints (reconciliation + statements routers)
+## 6. API Contract — Stage 2 Endpoints (`routers/reconciliation.py`)
 
 | Endpoint | Input | Side Effect |
 |---|---|---|
@@ -26,16 +26,14 @@ See [`common/extraction/confirmation-workflow.md §3`](../extraction/confirmatio
 | `GET /api/reconciliation/review-queue` | optional `run_id`, bearer token | Returns pending matches and unresolved consistency checks in scope |
 | `GET /api/reconciliation/pending` | bearer token | Returns `pending_review` matches |
 
-Stage 1 endpoints: [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#6-api-contract--stage-1-endpoints-in-routersstatementspy).
+Stage 1 endpoints are documented in [`common/extraction/readme.md`](../extraction/readme.md#api-endpoints) (`routers/statements.py`).
 
 ## 7. Verification (The Proof) — Stage 2
 
 | Test | File | Verifies |
 |---|---|---|
-| `test_AC16_32_3_stage2_queue_returns_all_pending_checks` | `reconciliation/test_stage2_review_router.py` | Stage 2 queue returns complete unresolved blocker set |
-| `test_AC19_11_1_stage2_run_queue_filters_by_run_id` | `reconciliation/test_stage2_review_router.py` | Run-scoped Stage 2 queue and approval stay isolated by `run_id` |
-| `test_batch_approve_matches_reconciles_referenced_entry` | `reconciliation/test_stage2_review_router.py` | Batch approval transitions linked entries to `reconciled` without creating entries |
-| `test_batch_approve_matches_accepts_match_without_creating_entry` | `reconciliation/test_stage2_review_router.py` | Match without linked entry accepts cleanly with `journal_entries_reconciled == 0` |
-| `test_batch_approve_matches_blocked_by_unresolved_check` | `reconciliation/test_stage2_review_router.py` | Unresolved check blocks batch approval with 400 |
+| `test_stage2_queue_checks_and_resolution` | `reconciliation/test_stage2_review_router.py` | Stage 2 queue checks, filters, and consistency check resolution |
+| `test_AC16_32_3_and_AC19_11_1_queue_and_run_id_scoping` | `reconciliation/test_stage2_review_router.py` | Pending checks queue completeness and `run_id`-scoped Stage 2 review isolation |
+| `test_batch_accept_reject_idempotency_errors_and_evidence_graph` | `reconciliation/test_stage2_review_router.py` | Batch match accept/reject reconciliation, idempotent repeat handling, and unresolved-check 400 guard |
 
-Stage 1 proof: [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#7-verification-the-proof--stage-1).
+Stage 1 state-machine spec: [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine).

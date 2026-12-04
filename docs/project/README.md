@@ -1,10 +1,10 @@
 # Project Overview
 
-Package specifications live in [common/readme.md](../../common/readme.md) (`common/<pkg>/readme.md`), and end-to-end business journeys (`UC-01..UC-47`) live in [user-cases.md](../reference/user-cases.md) (`common/meta/flows/user_cases_ssot.json`). Live delivery status lives in GitHub issues and CI outputs.
+Package specifications live in [common/readme.md](../../common/readme.md) (`common/<pkg>/readme.md`), and end-to-end business journeys (`UC-01..UC-50` across 11 canonical Domains) live in [user-cases.md](../reference/user-cases.md) (`common/meta/flows/user_cases_ssot.json`). Live delivery status lives in GitHub issues and CI outputs.
 
 ## Current Milestone: Usable
 
-Tracked by [milestone "Usable: a year of real data on prod"](https://github.com/wangzitian0/finance_report/milestone/1) (G1 prod safety, G2 year ingest, G3 trustworthy numbers, G4 everyday IA).
+Tracked by [milestone "Usable: a year of real data on prod"](https://github.com/wangzitian0/finance_report/milestone/1) — tracked through Domain Health + live User Case verification in `quality_board.py`.
 
 ## Domain Package Index
 

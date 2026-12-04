@@ -346,6 +346,26 @@ CHECKS: tuple[Check, ...] = (
         "banned-models-guard",
         why="tracked text file changed: banned model must not appear in live tracked files",
     ),
+    _py_check(
+        "e2e-ref-no-mock",
+        (
+            "common/meta/flows/user_cases_ssot.json",
+            "tests/e2e/*.py",
+            "apps/frontend/playwright/*.ts",
+        ),
+        "common.testing.preflight",
+        "--gate",
+        "e2e-ref-no-mock",
+        why="SSOT e2e_test_ref must point to unmocked live E2E specs (no page.route / installApiMocks)",
+    ),
+    _py_check(
+        "legacy-id-ratchet",
+        (*BANNED_MODEL_WATCH_GLOBS, "common/testing/data/legacy-id-baseline.json"),
+        "common.testing.preflight",
+        "--gate",
+        "legacy-id-ratchet",
+        why="tracked text file or legacy baseline changed: ban new legacy taxonomy and enforce shrink-only AC/EPIC baseline",
+    ),
 )
 
 
@@ -1172,6 +1192,170 @@ def _gate_banned_models(repo_root: Path) -> int:
     return 0
 
 
+_E2E_MOCK_MARKERS: tuple[str, ...] = (
+    "page.route(",
+    "context.route(",
+    "route_from_har(",
+    "installApiMocks(",
+)
+
+
+def _gate_e2e_ref_no_mock(repo_root: Path) -> int:
+    ssot_path = repo_root / "common" / "meta" / "flows" / "user_cases_ssot.json"
+    if not ssot_path.is_file():
+        print(f"ERROR: missing SSOT registry {ssot_path}", file=sys.stderr)
+        return 1
+    data = json.loads(ssot_path.read_text(encoding="utf-8"))
+    checked = 0
+    errors: list[str] = []
+    for dom in data.get("domains") or ():
+        for uc in dom.get("user_cases") or ():
+            ref = str(uc.get("e2e_test_ref") or "").strip()
+            if not ref:
+                continue
+            checked += 1
+            rel_file = ref.split("::", 1)[0].strip()
+            target = repo_root / rel_file
+            if not target.is_file():
+                errors.append(f"{uc.get('uc_id')}: missing e2e_test_ref {rel_file}")
+                continue
+            text = target.read_text(encoding="utf-8", errors="ignore")
+            for marker in _E2E_MOCK_MARKERS:
+                if marker in text:
+                    errors.append(
+                        f"{uc.get('uc_id')}: e2e_test_ref {rel_file} uses {marker}"
+                    )
+    if checked < 15:
+        print(
+            f"ERROR: e2e-ref-no-mock inspected only {checked} UCs (< 15)",
+            file=sys.stderr,
+        )
+        return 1
+    if errors:
+        print(
+            f"ERROR: mocked e2e_test_ref entries detected:\n  " + "\n  ".join(errors),
+            file=sys.stderr,
+        )
+        return 1
+    print(f"[E2E-REF-NO-MOCK] PASSED ({checked} UC e2e_test_ref entries verified unmocked).")
+    return 0
+
+
+LEGACY_ID_BASELINE_REL = "common/testing/data/legacy-id-baseline.json"
+
+_ZERO_LEGACY_RULES: tuple[tuple[str, re.Pattern[str], tuple[str, ...] | None], ...] = (
+    ("legacy_" + "flow_id", re.compile(r"\blegacy_" + r"flow_id\b"), None),
+    (
+        "thirty_" + "flows",
+        re.compile(r"\b(?:thirty" + r"_flows|FLOW_TO_" + r"CASES|FLOW_TO_" + r"DOMAIN)\b"),
+        None,
+    ),
+    (
+        "legacy_proof_tier",
+        re.compile(r"\bL" + r"[0-4]_(?:GAP|PARTIAL|SURFACE|BENCH|E2E|FULL)\b"),
+        None,
+    ),
+    (
+        "legacy_domain_tag",
+        re.compile(r"\bD" + r"[1-8]:"),
+        ("docs/reference/user-cases.md", "common/meta/", "common/testing/quality_board.py"),
+    ),
+    (
+        "legacy_goal_tag",
+        re.compile(r"\bG" + r"[1-4]\b"),
+        ("docs/project/", "common/meta/"),
+    ),
+)
+
+_RATCHET_LEGACY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ac_dash", re.compile(r"\bA" + r"C-[A-Za-z0-9._-]+")),
+    ("epic_id", re.compile(r"\bE" + r"PIC-\d+")),
+)
+
+
+def compute_legacy_id_counts(
+    repo_root: Path = REPO_ROOT,
+) -> tuple[list[str], dict[str, dict[str, int]], dict[str, dict[str, int]]]:
+    """Scan tracked text files for zero-tolerance legacy tokens and shrink-only baseline counts."""
+    tracked = tracked_text_files(repo_root)
+    zero_hits: dict[str, dict[str, int]] = {}
+    ratchet_counts: dict[str, dict[str, int]] = {name: {} for name, _ in _RATCHET_LEGACY_RULES}
+
+    for rel in tracked:
+        if rel == LEGACY_ID_BASELINE_REL:
+            continue
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        try:
+            content = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for rule_name, pat, scope in _ZERO_LEGACY_RULES:
+            if scope is not None and not any(rel == s or rel.startswith(s) for s in scope):
+                continue
+            hits = pat.findall(content)
+            if hits:
+                zero_hits.setdefault(rule_name, {})[rel] = len(hits)
+        for rule_name, pat in _RATCHET_LEGACY_RULES:
+            hits = pat.findall(content)
+            if hits:
+                ratchet_counts[rule_name][rel] = len(hits)
+
+    return tracked, zero_hits, ratchet_counts
+
+
+def _gate_legacy_id_ratchet(repo_root: Path) -> int:
+    tracked, zero_hits, actual = compute_legacy_id_counts(repo_root)
+    if len(tracked) <= 500:
+        print(
+            f"ERROR: legacy-id-ratchet tracked count too small ({len(tracked)} <= 500)",
+            file=sys.stderr,
+        )
+        return 1
+    if zero_hits:
+        print(
+            f"ERROR: zero-tolerance legacy taxonomy tokens present: {zero_hits}",
+            file=sys.stderr,
+        )
+        return 1
+
+    baseline_path = repo_root / LEGACY_ID_BASELINE_REL
+    if not baseline_path.is_file():
+        print(f"ERROR: missing legacy ID baseline file: {baseline_path}", file=sys.stderr)
+        return 1
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    rules_cfg = baseline.get("rules") or {}
+
+    errors: list[str] = []
+    for rule_name, _ in _RATCHET_LEGACY_RULES:
+        expected_map = {str(k): int(v) for k, v in (rules_cfg.get(rule_name) or {}).items()}
+        actual_map = actual.get(rule_name, {})
+        for path, cnt in sorted(actual_map.items()):
+            exp = expected_map.get(path, 0)
+            if cnt > exp:
+                errors.append(
+                    f"{rule_name}: {path} increased from baseline {exp} to {cnt} (new legacy IDs forbidden)"
+                )
+        for path, exp in sorted(expected_map.items()):
+            cnt = actual_map.get(path, 0)
+            if cnt < exp:
+                errors.append(
+                    f"{rule_name}: {path} shrank from {exp} to {cnt}; shrink {LEGACY_ID_BASELINE_REL} to lock progress"
+                )
+    if errors:
+        print(
+            "ERROR: legacy-id-ratchet failed:\n  " + "\n  ".join(errors),
+            file=sys.stderr,
+        )
+        return 1
+    total_baselined = sum(sum(m.values()) for m in actual.values())
+    print(
+        f"[LEGACY-ID-RATCHET] PASSED ({len(tracked)} files scanned, 0 zero-tolerance hits, {total_baselined} shrink-only baselined hits)."
+    )
+    return 0
+
+
 _BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
     "backend-duration-seed": _gate_backend_duration_seed,
     "skills-mirror": _gate_skills_mirror,
@@ -1181,6 +1365,8 @@ _BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
     "api-operations-live-callers": _gate_api_operations_live_callers,
     "frontend-csp-guard": _gate_frontend_csp,
     "banned-models-guard": _gate_banned_models,
+    "e2e-ref-no-mock": _gate_e2e_ref_no_mock,
+    "legacy-id-ratchet": _gate_legacy_id_ratchet,
 }
 
 

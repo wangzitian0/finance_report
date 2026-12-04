@@ -157,9 +157,9 @@ def test_compact_api_types_repo_file_idempotent_and_cli(
 ) -> None:
     """AC-platform.28.1"""
     api_types_path = ROOT / "apps/frontend/src/lib/api-types.ts"
-    if api_types_path.exists():
-        content = api_types_path.read_text(encoding="utf-8")
-        assert compact_api_types(content) == content
+    assert api_types_path.is_file(), f"Missing generated API types file: {api_types_path}"
+    content = api_types_path.read_text(encoding="utf-8")
+    assert compact_api_types(content) == content
 
     assert compact_main([]) == 1
     assert capsys.readouterr().err.startswith("Usage: compact_api_types.py")
