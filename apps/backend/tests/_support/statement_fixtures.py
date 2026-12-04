@@ -20,25 +20,24 @@ from src.config import settings
 from src.database import create_session_maker_from_db
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     ParseJob,
     ReviewedStatementEnvelopeCommand,
-    RuleType,
     StatementSummary,
     TransactionDirection,
     confirm_reviewed_statement_envelope,
     extraction_trace_policy_registry,
     wait_for_parse_tasks,
 )
-from src.extraction.extension import transaction_classification
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
 from src.extraction.extension.statement_validation import (
     approve_statement_with_transactions,
     resolve_statement_transactions,
 )
-from src.extraction.extension.transaction_classification import CategoryProposal
+from src.reconciliation.extension.transaction_classification import CategoryProposal
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import Account, AccountType, Entry, post_entry
 from src.runtime import StorageService

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import AccountType
-from src.pricing import FxConversion
+from src.reconciliation import FxConversion
 from src.reporting import generate_balance_sheet, generate_income_statement
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 

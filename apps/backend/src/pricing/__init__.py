@@ -119,7 +119,6 @@ from src.pricing.extension.valuation import (
 
 # ORM models owned by this package (moved from src/models, #1675); imported
 # eagerly so importing the package registers the mappers on Base.metadata.
-from src.pricing.orm.fx_conversion import FxConversion
 from src.pricing.orm.manual_valuation import (
     ManualValuationSnapshot as _ManualValuationSnapshot,  # noqa: F401  (mapper registration)
 )
@@ -133,7 +132,6 @@ __all__ = [
     "FetchedFreshnessSync",
     "FetchedMarketSync",
     "FetchedScopeSync",
-    "FxConversion",
     "FxRate",
     "FxWarning",
     "MARKET_DATA_QUANTITY_UNIT",

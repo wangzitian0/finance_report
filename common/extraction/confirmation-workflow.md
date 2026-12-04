@@ -27,6 +27,6 @@ Stage 2: reconciliation_match -> (>= 85 auto_accepted | 60..84 pending_review ->
 
 ### <a id="confidence-tier-rollup"></a>Confidence Tier Rollup & Promotion Gate
 
-Confidence ranks `TRUSTED > HIGH > MEDIUM > LOW`. Aggregates take the minimum tier of contributing rated facts (excluding unrated adjustments; `null` if none rated). `src.audit.promotion` enforces `authoritative <=> invariants_pass and confidence >= tau`; `extraction/extension/correction_loop.py` feeds user overrides into `CorrectionLog`.
+Confidence ranks `TRUSTED > HIGH > MEDIUM > LOW`. Aggregates take the minimum tier of contributing rated facts (excluding unrated adjustments; `null` if none rated). `src.audit.promotion` enforces `authoritative <=> invariants_pass and confidence >= tau`; `reconciliation/extension/correction_loop.py` feeds user overrides into `CorrectionLog`.
 
 Related: [common/extraction/readme.md](./readme.md) · [common/reconciliation/readme.md#thresholds](../reconciliation/readme.md#thresholds) · [common/audit/readme.md](../audit/readme.md#source-type-trust-hierarchy-provenance) · [common/meta/schema.md](../meta/schema.md)

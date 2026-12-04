@@ -10,13 +10,14 @@ from sqlalchemy import select
 
 pytestmark = pytest.mark.integration
 from src.config import settings
-from src.extraction import ClassificationStatus, DocumentSource, StatementPostingStatus
-from src.extraction.extension import transaction_classification
+from src.extraction import DocumentSource, StatementPostingStatus
+from src.reconciliation import ClassificationStatus
+from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
 from src.extraction.extension.statement_validation import approve_statement_with_transactions
-from src.extraction.extension.transaction_classification import CategoryProposal
-from src.extraction.orm.layer3 import TransactionClassification
+from src.reconciliation.extension.transaction_classification import CategoryProposal
+from src.reconciliation.orm.classification import TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry
 from src.reporting import generate_income_statement
 from tests.statement_ingestion import classify_rows, parse_and_load_statement_projection, posting_dependencies

@@ -22,14 +22,20 @@ from src.composition import (
     submit_parse_pipeline,
 )
 from src.ledger import account_service
-from src.reconciliation import auto_fill_default_statement_dispositions
+from src.reconciliation import (
+    CorrectionLoopService,
+    auto_fill_default_statement_dispositions,
+    classification_suggestions,
+    list_pending_classification_suggestions_page,
+    record_classification_feedback,
+    record_correction,
+)
 from src.deps import Ctx, Pagination, ReadCtx
 from src.extraction import (
     DEFAULT_MAX_DEPTH,
     DEFAULT_STALE_AFTER_DAYS,
     AtomicTransaction,
     BankStatementStatus,
-    CorrectionLoopService,
     EvidenceLineageQueryError,
     EvidenceTraversalStep,
     ParseJob,
@@ -44,7 +50,6 @@ from src.extraction import (
     StatementSummary,
     active_run_kinds,
     approve_statement_workflow,
-    classification_suggestions,
     confirm_reviewed_statement_envelope,
     create_run,
     create_statement_account_from_confirmation,
@@ -58,15 +63,12 @@ from src.extraction import (
     get_current_statement_extraction_result,
     has_duplicate_statement_hash,
     is_source_result_promoted_authoritative,
-    list_pending_classification_suggestions_page,
     list_runs,
     list_statements_page,
     posting_count_or_conflict as _posting_count_or_conflict,
     list_runs_page,
     list_statement_caliber_results,
     load_evidence_lineage,
-    record_classification_feedback,
-    record_correction,
     register_statement_source,
     reject_statement_workflow,
     resolve_statement_conflicts,

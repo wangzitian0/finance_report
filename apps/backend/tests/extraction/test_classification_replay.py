@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from src.extraction.base.source_vocabulary import TransactionDirection
-from src.extraction.extension.transaction_classification import (
+from src.reconciliation.extension.transaction_classification import (
     POLICY_VERSIONS,
     TransactionCategory,
     _propose_batch,

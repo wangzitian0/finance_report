@@ -18,14 +18,15 @@ from src.extraction import (
     Stage1Status,
     StatementIssueCode,
     StatementRunRecord,
-    TransactionCategory,
     brokerage_import_failure_reason,
     classify_statement_issue_codes,
 )
+from src.reconciliation import TransactionCategory
 from src.schemas.base import BaseResponse, CurrencyCode, ListResponse, MoneyAmount, default_list
 
 if TYPE_CHECKING:
-    from src.extraction import AtomicTransaction, ClassificationSuggestion, StatementSummary, UploadedDocument
+    from src.extraction import AtomicTransaction, StatementSummary, UploadedDocument
+    from src.reconciliation import ClassificationSuggestion
 
 
 class StatementDecisionRequest(BaseModel):

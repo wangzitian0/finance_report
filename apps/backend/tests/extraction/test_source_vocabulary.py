@@ -2,14 +2,16 @@ import json
 import pytest
 from sqlalchemy.dialects.postgresql import dialect
 import src.extraction as extraction
+import src.reconciliation as reconciliation
 
 pytestmark = pytest.mark.no_db
 
 
 @pytest.mark.parametrize(
-    "name,model,column,type_name,values",
+    "domain,name,model,column,type_name,values",
     [
         (
+            "extraction",
             "DocumentType",
             "UploadedDocument",
             "document_type",
@@ -17,15 +19,31 @@ pytestmark = pytest.mark.no_db
             ["bank_statement", "brokerage_statement", "esop_grant", "property_appraisal"],
         ),
         (
+            "extraction",
             "DocumentStatus",
             "UploadedDocument",
             "status",
             "document_status_enum",
             ["uploaded", "processing", "completed", "failed", "retired"],
         ),
-        ("TransactionDirection", "AtomicTransaction", "direction", "transaction_direction_enum", ["IN", "OUT"]),
-        ("RuleType", "ClassificationRule", "rule_type", "rule_type_enum", ["keyword_match", "regex_match", "ml_model"]),
         (
+            "extraction",
+            "TransactionDirection",
+            "AtomicTransaction",
+            "direction",
+            "transaction_direction_enum",
+            ["IN", "OUT"],
+        ),
+        (
+            "reconciliation",
+            "RuleType",
+            "ClassificationRule",
+            "rule_type",
+            "rule_type_enum",
+            ["keyword_match", "regex_match", "ml_model"],
+        ),
+        (
+            "reconciliation",
             "ClassificationStatus",
             "TransactionClassification",
             "status",
@@ -33,6 +51,7 @@ pytestmark = pytest.mark.no_db
             ["draft", "applied", "superseded"],
         ),
         (
+            "extraction",
             "BankStatementStatus",
             "StatementSummary",
             "status",
@@ -40,6 +59,7 @@ pytestmark = pytest.mark.no_db
             ["uploaded", "parsing", "parsed", "approved", "rejected", "retired"],
         ),
         (
+            "extraction",
             "Stage1Status",
             "StatementSummary",
             "stage1_status",
@@ -48,12 +68,15 @@ pytestmark = pytest.mark.no_db
         ),
     ],
 )
-def test_source_enum_persistence_compatibility(name, model, column, type_name, values):
+def test_source_enum_persistence_compatibility(domain, name, model, column, type_name, values):
     from src.extraction.base import source_vocabulary
+    from src.reconciliation.base import classification_vocabulary
 
-    enum = getattr(source_vocabulary, name)
-    assert getattr(extraction, name) is enum
-    sql_type = getattr(extraction, model).__table__.c[column].type
+    pkg = extraction if domain == "extraction" else reconciliation
+    vocab = source_vocabulary if domain == "extraction" else classification_vocabulary
+    enum = getattr(vocab, name)
+    assert getattr(pkg, name) is enum
+    sql_type = getattr(pkg, model).__table__.c[column].type
     assert sql_type.enum_class is enum
     assert sql_type.name == type_name
     assert sql_type.enums == values

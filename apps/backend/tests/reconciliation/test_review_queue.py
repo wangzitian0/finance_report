@@ -16,7 +16,6 @@ from src.composition import compose_statement_posting_dependencies
 from src.config import settings
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DispositionContext,
     DispositionMode,
     DispositionPolicy,
@@ -24,13 +23,13 @@ from src.extraction import (
     EconomicIntent,
     IntentProposal,
     IntentProposalOrigin,
-    RuleType,
     StatementTransaction,
     TransactionDirection,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.review_queue import create_entry_from_txn, get_or_create_account
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import AccountType, JournalEntry, JournalEntryStatus, ValidationError, journal_command_target
 from src.pricing import PricingError
 from src.reconciliation import AmountMismatchError, EntryCreationError, MatchNotFoundError, ReconciliationStatus

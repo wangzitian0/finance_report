@@ -13,7 +13,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
-from src.pricing import FxConversion
 from src.reconciliation.extension.fx_transfer import (
     DEFAULT_RATE_TOLERANCE,
     DEFAULT_TIME_WINDOW,
@@ -23,6 +22,7 @@ from src.reconciliation.extension.fx_transfer import (
     build_fx_conversion,
     pair_fx_legs,
 )
+from src.reconciliation.orm.fx_conversion import FxConversion
 
 _DISCOVERY_STATUSES = (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)
 MarketRateResolver = Callable[[str, str, date], Awaitable[Decimal | None]]

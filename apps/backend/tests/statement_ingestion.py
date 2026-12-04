@@ -29,11 +29,11 @@ from src.extraction import (
     StatementSummary,
     StatementTransaction,
 )
-from src.extraction.extension import transaction_classification
+from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_validation import resolve_statement_transactions
-from src.extraction.extension.transaction_classification import (
+from src.reconciliation.extension.transaction_classification import (
     ClassificationOutcome,
     ClassificationPolicy,
     ask_model,

@@ -16,19 +16,15 @@ from src.extraction import (
     ActiveRunExists,
     AtomicTransaction,
     BankStatementStatus,
-    ClassificationSuggestion,
     DispositionMode,
     DispositionPolicy,
     EconomicIntent,
     StatementSummary,
     TransactionDirection,
-    balance_sheet_booking,
-    classification_suggestions,
     effective_statement_transaction_filter,
     extraction_trace_policy_registry,
     get_active_run,
     lock_statement_for_run,
-    settle_drafts_after_posting,
     statement_disposition_policy_for_user,
 )
 from src.identity import get_effective_base_currency
@@ -44,6 +40,12 @@ from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionCommand,
     ReviewedDispositionDependencies,
     submit_reviewed_disposition,
+)
+from src.reconciliation.extension.transaction_classification import (
+    ClassificationSuggestion,
+    balance_sheet_booking,
+    classification_suggestions,
+    settle_drafts_after_posting,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 

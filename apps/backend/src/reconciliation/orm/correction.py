@@ -1,17 +1,13 @@
-"""EPIC-018 Phase 2: Correction Log for feedback learning loop."""
+"""Correction Log ORM model for the classification feedback learning loop."""
 
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database import Base
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-if TYPE_CHECKING:
-    from src.extraction.orm.layer2 import AtomicTransaction
 
 
 class CorrectionLog(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
@@ -19,7 +15,7 @@ class CorrectionLog(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
 
     Every time a user overrides an AI-suggested category, we record the
     original and corrected values. These corrections feed back into the
-    extraction prompt as few-shot examples, improving future suggestions.
+    classification prompt as few-shot examples, improving future suggestions.
     """
 
     __tablename__ = "correction_logs"
@@ -57,10 +53,4 @@ class CorrectionLog(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         Text,
         nullable=True,
         comment="Cached transaction description for few-shot prompt building",
-    )
-
-    # Intra-family navigation only; the ledger Account references above stay
-    # bare FK id columns — no cross-domain relationship() (#1675 D4).
-    transaction: Mapped["AtomicTransaction"] = relationship(
-        "AtomicTransaction",
     )

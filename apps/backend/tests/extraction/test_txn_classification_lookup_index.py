@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from sqlalchemy import select, text
 
-from src.extraction import ClassificationStatus
-from src.extraction.extension import transaction_classification as tc
+from src.reconciliation import ClassificationStatus
+from src.reconciliation.extension import transaction_classification as tc
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import TransactionClassification
+from src.reconciliation.orm.classification import TransactionClassification
 from tests.query_budget import rows_read_by, seed_other_tenants, seed_tenant_rows
 
 OWN_TRANSACTIONS = 60

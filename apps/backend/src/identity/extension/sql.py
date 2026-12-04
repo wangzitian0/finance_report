@@ -66,6 +66,11 @@ class SqlUserRepository:
         result = await self._db.execute(select(User.id).where(User.id == user_id, User.is_deleted.is_(False)))
         return result.scalar_one_or_none() is not None
 
+    async def get_by_id(self, user_id: UUID) -> User | None:
+        """Return the ``User`` matching ``user_id``, or None."""
+        result = await self._db.execute(select(User).where(User.id == user_id))
+        return result.scalar_one_or_none()
+
     async def get_by_normalized_email(self, normalized_email: str) -> User | None:
         """The active ``User`` whose normalized (lowercased) email matches, or None."""
         result = await self._db.execute(

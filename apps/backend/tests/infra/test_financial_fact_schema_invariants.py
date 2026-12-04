@@ -5,9 +5,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.extraction import BankStatementStatus, RuleType, TransactionDirection
+from src.extraction import BankStatementStatus, TransactionDirection
+from src.reconciliation import RuleType
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule
+from src.reconciliation.orm.classification import ClassificationRule
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType

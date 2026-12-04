@@ -971,7 +971,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                         "status": "pass",
                         "ok": True,
                         "files_covered": [
-                            "apps/backend/tests/identity/test_auth.py",
+                            "apps/backend/tests/identity/test_auth_router.py",
                         ],
                     },
                     "test_files": {

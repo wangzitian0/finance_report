@@ -5,12 +5,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import ClassificationStatus, RuleType, TransactionDirection
+from src.extraction import TransactionDirection
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.extraction.orm.layer3 import (
-    ClassificationRule,
-    TransactionClassification,
-)
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.portfolio.orm.portfolio import (
     CostBasisMethod,
     ManagedPosition,

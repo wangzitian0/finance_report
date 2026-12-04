@@ -9,10 +9,11 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import ClassificationStatus, RuleType, TransactionDirection
-from src.extraction.orm.ai_feedback import AiFeedback
+from src.extraction import TransactionDirection
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.identity import User
 from src.ledger import Account
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account

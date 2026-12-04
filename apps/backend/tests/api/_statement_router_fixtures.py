@@ -11,20 +11,19 @@ from sqlalchemy.orm import selectinload
 
 from src.extraction import (
     BankStatementStatus,
-    ClassificationStatus,
     DocumentSource,
     DocumentType,
     ExtractedTransactionRow,
     ExtractionMethod,
-    RuleType,
     StatementEvidenceType,
     TransactionDirection,
     UploadedDocument,
 )
+from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, JournalEntry
 from src.reconciliation.orm.reconciliation import ReconciliationMatch

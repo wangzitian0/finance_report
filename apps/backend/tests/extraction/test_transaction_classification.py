@@ -10,10 +10,12 @@ import pytest
 from sqlalchemy import select
 
 from src.config import Settings, settings
-from src.extraction import ClassificationStatus, RuleType
-from src.extraction.extension import transaction_classification as tc
-from src.extraction.extension.prompts.classification import StatementClassificationContext
-from src.extraction.extension.transaction_classification import (
+from src.ledger import Account, AccountType
+from src.llm import ModelCallFailed, ModelFailureKind
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.extension import transaction_classification as tc
+from src.reconciliation.extension.prompts.classification import StatementClassificationContext
+from src.reconciliation.extension.transaction_classification import (
     POLICY_VERSIONS,
     CategoryProposal,
     TransactionCategory,
@@ -22,22 +24,84 @@ from src.extraction.extension.transaction_classification import (
     policy_for,
     propose_categories,
 )
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
-from src.ledger import Account, AccountType
-from src.llm import ModelCallFailed, ModelFailureKind
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from tests._support.fake_llm import install_fake_model
 from tests.extraction._statement_run_helpers import (
     _count,
     make_classification_policy as _policy,
     stub_proposer as _stub_proposer,
-    verify_no_classify_writer_uninvoked,
 )
 from tests.factories import AtomicTransactionFactory
 from tests.statement_ingestion import classify_transactions
 
 _BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
-MODULE_PATH = _BACKEND_SRC / "extraction" / "extension" / "transaction_classification.py"
+MODULE_PATH = _BACKEND_SRC / "reconciliation" / "extension" / "transaction_classification.py"
 NON_PNL_NAMES = ("TRANSFER", "CARD_REPAYMENT", "LOAN_PRINCIPAL", "INVESTMENT_TRADE")
+
+
+def _verify_no_classify_writer_uninvoked(backend_src: Path, module_path: Path) -> None:
+    seam_mod = "src.reconciliation.extension.transaction_classification"
+    seams = (
+        "plan_classification",
+        "ask_model",
+        "write_answers",
+        "settle_drafts",
+        "apply_user_transaction_correction",
+    )
+    external_calls: set[str] = set()
+    model_callers: dict[str, set[str]] = {}
+    for path in backend_src.rglob("*.py"):
+        text_src = path.read_text(encoding="utf-8")
+        if path != module_path and any(s in text_src for s in seams):
+            nodes = list(ast.walk(ast.parse(text_src)))
+            aliases = {
+                a.asname or a.name: a.name
+                for n in nodes
+                if isinstance(n, ast.ImportFrom) and n.module in (seam_mod, "src.reconciliation")
+                for a in n.names
+                if a.name in seams
+            }
+            mods = {
+                (a.asname or a.name).split(".")[0]
+                for n in nodes
+                if isinstance(n, ast.Import)
+                for a in n.names
+                if a.name == seam_mod
+            }
+            external_calls |= {
+                aliases[n.func.id]
+                for n in nodes
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in aliases
+            }
+            external_calls |= {
+                n.func.attr
+                for n in nodes
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and n.func.attr in seams
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id in mods
+            }
+        if any(name in text_src for name in ("ask_model", "propose_categories", "_propose_batch")):
+            calls = {
+                c
+                for n in ast.walk(ast.parse(text_src))
+                if isinstance(n, ast.Call)
+                and (
+                    c := n.func.id
+                    if isinstance(n.func, ast.Name)
+                    else n.func.attr
+                    if isinstance(n.func, ast.Attribute)
+                    else None
+                )
+                in ("ask_model", "propose_categories", "_propose_batch")
+            }
+            if calls:
+                model_callers.setdefault(path.name, set()).update(calls)
+    assert not [w for w in seams if w not in external_calls] and model_callers == {
+        "statement_classification_run.py": {"ask_model"},
+        "transaction_classification.py": {"propose_categories", "_propose_batch"},
+    }
 
 
 @pytest.fixture
@@ -77,11 +141,12 @@ def test_AC18_15_1_policy_is_effective_dated_and_immutable_and_static_boundaries
         or (isinstance(n, ast.Import) and any("transaction_classification" in a.name for a in n.names))
     )
     assert importers == [
-        "src/extraction/__init__.py",
-        "src/extraction/extension/correction_service.py",
-        "src/extraction/extension/statement_classification_run.py",
+        "src/reconciliation/__init__.py",
+        "src/reconciliation/extension/auto_fill.py",
+        "src/reconciliation/extension/correction_service.py",
+        "src/reconciliation/extension/disposition_orchestrator.py",
     ]
-    verify_no_classify_writer_uninvoked(_BACKEND_SRC, MODULE_PATH)
+    _verify_no_classify_writer_uninvoked(_BACKEND_SRC, MODULE_PATH)
     inc_src = (_BACKEND_SRC / "reporting" / "extension" / "income_statement.py").read_text(encoding="utf-8")
     assert (
         "ClassificationStatus.APPLIED" in inc_src
@@ -366,7 +431,7 @@ async def test_AC_extraction_accept_ai_suggestions_4_reader_returns_latest_per_t
 
 
 async def test_AC_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
-    from src.extraction.extension.transaction_classification import promote_drafts_for_auto_accept
+    from src.reconciliation.extension.transaction_classification import promote_drafts_for_auto_accept
     from src.identity import User
 
     user = await db.get(User, test_user.id)

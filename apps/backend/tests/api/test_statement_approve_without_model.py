@@ -9,16 +9,11 @@ import pytest
 from sqlalchemy import func, select
 
 from src.config import settings
-from src.extraction import (
-    BankStatementStatus,
-    ClassificationStatus,
-    RuleType,
-    StatementSummary,
-    TransactionDirection,
-)
-from src.extraction.extension import transaction_classification
+from src.extraction import BankStatementStatus, StatementSummary, TransactionDirection
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.extension import transaction_classification
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import ClassificationRule, TransactionClassification
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import Account, AccountType, JournalEntry
 from tests.factories import seed_parsed_statement
 from tests.statement_ingestion import classify_statement

@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.config import settings
-from src.extraction import RuleType
-from src.extraction.extension import transaction_classification
-from src.extraction.extension.transaction_classification import CategoryProposal, TransactionCategory
-from src.extraction.orm.layer3 import ClassificationRule
+from src.reconciliation import RuleType
+from src.reconciliation.extension import transaction_classification
+from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
+from src.reconciliation.orm.classification import ClassificationRule
 from src.ledger import (
     Account,
     AccountType,

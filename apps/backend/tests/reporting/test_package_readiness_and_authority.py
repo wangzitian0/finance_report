@@ -14,8 +14,8 @@ import src.reporting.extension.package_document as package_document_mod
 from src.audit import TraceScope, current_authoritative_trace_decision_projection
 from src.audit.money import Money
 from src.config import settings
-from src.extraction.extension import transaction_classification
-from src.extraction.extension.transaction_classification import CategoryProposal, TransactionCategory
+from src.reconciliation.extension import transaction_classification
+from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
 from src.ledger import AccountType, Entry, initialize_opening_positions, post_entry
 from src.reporting import PackageAssembler, current_package_readiness
 from src.request_context import RequestContext

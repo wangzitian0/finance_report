@@ -52,8 +52,6 @@ from src.extraction.base.run_vocabulary import (
     RunTrigger,
 )
 from src.extraction.base.types import RunHints
-from src.extraction.extension.correction_service import get_few_shot_examples
-from src.extraction.extension.prompts.classification import CLASSIFICATION_PROMPT_TEMPLATE_VERSION
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION, hints_apply_to_file_type
 from src.extraction.orm.statement_run import StatementRun
@@ -68,7 +66,6 @@ CLAIM_TIMEOUT = "claim_timeout"
 _SEQ_ATTEMPTS = 3
 _TEMPLATE_VERSIONS = {
     RunKind.EXTRACT: PARSING_PROMPT_TEMPLATE_VERSION,
-    RunKind.CLASSIFY: CLASSIFICATION_PROMPT_TEMPLATE_VERSION,
 }
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -413,8 +410,14 @@ async def create_run(
     with the id of the active run.
     """
     if prompt_template_version is None and prompt_digest is None:
-        prompt_template_version = _TEMPLATE_VERSIONS[kind]
-        examples = tuple(await get_few_shot_examples(db, user_id=user_id, limit=15)) if kind is RunKind.CLASSIFY else ()
+        if kind is RunKind.CLASSIFY:
+            from src.reconciliation import CLASSIFICATION_PROMPT_TEMPLATE_VERSION, get_few_shot_examples
+
+            prompt_template_version = CLASSIFICATION_PROMPT_TEMPLATE_VERSION
+            examples = tuple(await get_few_shot_examples(db, user_id=user_id, limit=15))
+        else:
+            prompt_template_version = _TEMPLATE_VERSIONS[kind]
+            examples = ()
         prompt_digest = run_prompt_digest(prompt_template_version, model, hints, few_shot_examples=examples)
     requested_at = _now()
     last_error: IntegrityError | None = None
@@ -654,6 +657,17 @@ async def reap_stale_runs(
     return [run.id for run in runs]
 
 
+async def same_prompt_classify_run_ids(db: AsyncSession, statement_id: UUID, prompt_digest: str | None) -> set[UUID]:
+    """Return ids of runs on ``statement_id`` whose prompt digest matches ``prompt_digest``."""
+    rows = await db.execute(
+        select(StatementRun.id).where(
+            StatementRun.statement_id == statement_id,
+            StatementRun.prompt_digest == prompt_digest,
+        )
+    )
+    return set(rows.scalars())
+
+
 __all__ = [
     "ActiveRunExists",
     "HintsNotApplicable",
@@ -673,6 +687,7 @@ __all__ = [
     "list_runs_page",
     "lock_statement_for_run",
     "reap_stale_runs",
+    "same_prompt_classify_run_ids",
     "start_user_classify_run",
     "start_user_extract_run",
 ]

@@ -10,8 +10,14 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, DocumentType, RuleType, Stage1Status, UploadedDocument
-from src.extraction.orm.layer3 import ClassificationRule
+from src.extraction import (
+    BankStatementStatus,
+    DocumentType,
+    Stage1Status,
+    UploadedDocument,
+)
+from src.reconciliation import RuleType
+from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import User, create_access_token
 from src.ledger import AccountType

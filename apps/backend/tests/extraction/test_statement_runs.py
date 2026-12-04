@@ -507,7 +507,7 @@ async def test_statement_run_record_backfills_reaped_failure_code_in_diagnostics
 async def test_AC_extraction_3029_classify_prompt_digest_includes_few_shot_examples(db, test_user) -> None:
     """#3029: CorrectionLog few-shot examples change RunKind.CLASSIFY prompt_digest so reruns re-ask undecided rows."""
     from src.extraction import RunActorKind, RunHints, RunKind, RunTrigger, create_run
-    from src.extraction.orm.correction import CorrectionLog
+    from src.reconciliation.orm.correction import CorrectionLog
     from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory
 
     s1 = await make_run_statement(db, test_user)

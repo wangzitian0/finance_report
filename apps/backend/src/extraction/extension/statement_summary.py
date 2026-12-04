@@ -21,16 +21,14 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.base.source_vocabulary import BankStatementStatus, ClassificationStatus, DocumentType
+from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType
 from src.extraction.base.types import extract_source_document_ids
-from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.extension.statement_validation import pending_stage1_review_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.layer3 import TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.platform import paginate
 
@@ -241,42 +239,3 @@ async def list_statements_page(
     )
     documents = await resolve_uploaded_documents_for_statements(db, statements, user_id)
     return list(statements), documents, total
-
-
-async def list_pending_classification_suggestions_page(
-    db: AsyncSession,
-    user_id: UUID,
-    *,
-    statement_id: UUID | None = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> tuple[list[tuple[TransactionClassification, AtomicTransaction]], int]:
-    """Return paginated pending AI classification suggestions in the 60-84 confidence band."""
-    scope_filter = (
-        effective_statement_transaction_filter(user_id, statement_id)
-        if statement_id is not None
-        else (AtomicTransaction.user_id == user_id)
-    )
-    cls_filters = (
-        TransactionClassification.status == ClassificationStatus.DRAFT,
-        TransactionClassification.confidence_score >= 60,
-        TransactionClassification.confidence_score < 85,
-        func.coalesce(TransactionClassification.tags["corrected_by_user"].astext, "false") != "true",
-    )
-    total_stmt = (
-        select(func.count(TransactionClassification.id))
-        .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-        .where(scope_filter, *cls_filters)
-    )
-    total = int((await db.execute(total_stmt)).scalar_one() or 0)
-    rows = (
-        await db.execute(
-            select(TransactionClassification, AtomicTransaction)
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .where(scope_filter, *cls_filters)
-            .order_by(TransactionClassification.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
-    return [(cls, txn) for cls, txn in rows], total

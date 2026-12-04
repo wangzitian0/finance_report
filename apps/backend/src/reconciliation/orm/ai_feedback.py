@@ -1,4 +1,4 @@
-"""AI suggestion feedback ORM model owned by the extraction classification loop."""
+"""AI suggestion feedback ORM model owned by the reconciliation classification loop."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from src.platform.orm.base import TimestampMixin, UUIDMixin
 
 
 class AiFeedback(Base, UUIDMixin, TimestampMixin):
-    """User feedback for AI classification suggestions within extraction."""
+    """User feedback for AI classification suggestions within reconciliation."""
 
     __tablename__ = "ai_feedback"
 

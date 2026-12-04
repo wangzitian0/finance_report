@@ -37,7 +37,6 @@ from src.extraction import (
     ExtractionMethod,
     ParseJob,
     ReviewedStatementEnvelopeCommand,
-    RuleType,
     SourceProvenance,
     StatementEvidenceType,
     StatementExtractionResult,
@@ -48,15 +47,16 @@ from src.extraction import (
     extraction_trace_policy_registry,
     persist_statement_extraction_result,
 )
-from src.extraction.extension import transaction_classification
+from src.reconciliation import RuleType
+from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
 from src.extraction.extension.statement_validation import (
     approve_statement_with_transactions,
     resolve_statement_transactions,
 )
-from src.extraction.extension.transaction_classification import CategoryProposal, TransactionCategory
-from src.extraction.orm.layer3 import ClassificationRule
+from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
+from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import (
     Account,

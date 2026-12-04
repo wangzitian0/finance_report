@@ -14,7 +14,7 @@ from src.reconciliation.extension.auto_fill import (
 )
 from src.extraction.base.disposition import EconomicIntent
 from src.extraction.base.source_vocabulary import TransactionDirection
-from src.extraction.extension.transaction_classification import ClassificationSuggestion, TransactionCategory
+from src.reconciliation.extension.transaction_classification import ClassificationSuggestion, TransactionCategory
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, AccountType, Direction, JournalEntryStatus
 from src.portfolio import (
