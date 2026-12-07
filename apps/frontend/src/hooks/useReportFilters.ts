@@ -5,7 +5,7 @@ import { useCallback, useMemo } from "react";
 
 import { useApiQuery } from "@/hooks/useApiQuery";
 import { formatDateInput } from "@/lib/date";
-import { isValidReportDate } from "@/lib/reportPackage";
+import { isValidReportDate } from "@/lib/reporting/reportPackage";
 import { REPORT_COVERAGE_QUERY_KEY, SHARED_STALE_MS } from "@/lib/sharedQueries";
 
 /**

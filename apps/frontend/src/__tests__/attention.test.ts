@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { buildAttentionItems, type AttentionSources } from "@/lib/attention";
+import { buildAttentionItems, type AttentionSources } from "@/lib/workflow/attention";
 const E = expect;
 const stats = (unmatched_transactions = 5, pending_review = 3) => ({
   total_transactions: 100,

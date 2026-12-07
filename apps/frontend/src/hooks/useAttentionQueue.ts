@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { useApiQuery, useApiQueryAllPages } from "@/hooks/useApiQuery";
-import { buildAttentionItems, type AttentionItem } from "@/lib/attention";
+import { buildAttentionItems, type AttentionItem } from "@/lib/workflow/attention";
 import {
   PROCESSING_PENDING_QUERY_KEY,
   RECONCILIATION_STATS_QUERY_KEY,

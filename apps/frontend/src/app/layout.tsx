@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { Viewport } from "next";
 import { Analytics, AuthGuard } from "@/components/RootClients";
 import { FrontendTelemetry } from "@/components/FrontendTelemetry";
-import { analyticsClientIdMissingInDeployedEnv } from "@/lib/analytics-env";
+import { analyticsClientIdMissingInDeployedEnv } from "@/lib/observability/analytics-env";
 import { Inter } from "next/font/google";
 import { Providers } from "./providers";
 import "./globals.css";

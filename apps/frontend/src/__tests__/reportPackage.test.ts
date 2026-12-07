@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidReportDate, packagePeriodRequest, packageSnapshotRequest } from "@/lib/reportPackage";
+import { isValidReportDate, packagePeriodRequest, packageSnapshotRequest } from "@/lib/reporting/reportPackage";
 
 describe("lib/reportPackage", () => {
   it("AC-reporting.package-document.12 validates periods and builds requests", () => {

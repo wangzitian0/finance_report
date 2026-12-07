@@ -242,10 +242,10 @@ def test_AC10_9_and_AC10_11_status_startup_redaction_and_callsites(monkeypatch) 
         tok in _read(REPO_ROOT / "apps/backend/src/routers/journal.py")
         for tok in ("journal.entry.posted", "journal.entry.voided", "log_financial_mutation")
     )
-    assert all(
-        tok in _read(REPO_ROOT / "apps/backend/src/routers/reconciliation.py")
-        for tok in ("reconciliation.match.accepted", "log_financial_mutation")
+    reconciliation_src = "\n".join(
+        _read(p) for p in sorted((REPO_ROOT / "apps/backend/src/routers/reconciliation").glob("*.py"))
     )
+    assert all(tok in reconciliation_src for tok in ("reconciliation.match.accepted", "log_financial_mutation"))
 
     safe = observability_module.safe_log_fields({"error_body": "raw", "nested": {"provider_response": "raw JSON"}})
     long_msg, pii_msg = (

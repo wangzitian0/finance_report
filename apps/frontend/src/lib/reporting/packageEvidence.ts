@@ -12,7 +12,7 @@
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { apiOperation } from "@/lib/api";
-import { anchorFromIdentifiers, type LineageAnchor } from "@/lib/lineage";
+import { anchorFromIdentifiers, type LineageAnchor } from "@/lib/reporting/lineage";
 import { SHARED_STALE_MS } from "@/lib/sharedQueries";
 import type {
   PersonalReportPackageDocument,

@@ -8,7 +8,7 @@ import type {
   UserAiSettings,
   UserAiSettingsUpdate,
 } from "@/lib/types";
-import { NEEDS_YOU_HREF } from "@/lib/attentionNavigation";
+import { NEEDS_YOU_HREF } from "@/lib/workflow/attentionNavigation";
 import { useState } from "react";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";

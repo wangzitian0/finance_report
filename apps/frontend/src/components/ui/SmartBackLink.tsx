@@ -9,7 +9,7 @@ import {
   ATTENTION_RETURN_HREF,
   ATTENTION_RETURN_LABEL,
   isAttentionOrigin,
-} from "@/lib/attentionNavigation";
+} from "@/lib/workflow/attentionNavigation";
 
 export function BackLink({ href = "/upload", children }: { href?: string; children: ReactNode }) {
   const searchParams = useSearchParams();

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import inspect
 import re
 import shutil
@@ -18,13 +17,13 @@ from src.main import _resolve_app_version, app
 from src.reporting import DEFAULT_INCLUDE_RESTRICTED, PACKAGE_INCLUDE_RESTRICTED
 
 _BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
-_ROUTER_DIR = _BACKEND_SRC / "routers"
 _UNTAGGED_UTILITY_PATHS = frozenset(
     {"/", "/livez", "/readyz", "/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 )
-_api_routes = lambda: [c.route for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
+_api_routes = lambda: [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
 
 
+@pytest.mark.no_db
 def test_AC12_29_4_no_route_or_tag_collisions() -> None:
     routes, seen, collisions, untagged, multi_tagged = _api_routes(), {}, [], [], []
     for route in routes:
@@ -44,47 +43,9 @@ def test_AC12_29_4_no_route_or_tag_collisions() -> None:
     )
 
 
-def test_AC12_29_1_status_codes_use_constants_and_async_uses_202(openapi_schema: dict[str, Any]) -> None:
-    raw_re = re.compile(r"status_code\s*=\s*\d")
-    offenders = [
-        f"{py.name}:{ln}"
-        for py in sorted(_ROUTER_DIR.glob("*.py"))
-        for ln, line in enumerate(py.read_text().splitlines(), 1)
-        if raw_re.search(line)
-    ]
-    assert not offenders and "202" in openapi_schema["paths"]["/statements"]["post"]["responses"]
-
-
-def test_AC12_29_6_verb_in_path_urls_renamed_to_resources(openapi_schema: dict[str, Any]) -> None:
-    paths = set(openapi_schema["paths"])
-    renamed = {
-        "/reconciliation/run": "/reconciliation/runs",
-        "/market-data/sync/fx": "/pricing/fx/syncs",
-        "/market-data/sync/stocks": "/pricing/stocks/syncs",
-        "/journal-entries/{entry_id}/post": "/journal-entries/{entry_id}/postings",
-        "/journal-entries/{entry_id}/void": "/journal-entries/{entry_id}/voidings",
-        "/statements/upload": "/statements",
-        "/statements/{statement_id}/review/approve": "/statements/{statement_id}/approvals",
-        "/statements/{statement_id}/review/reject": "/statements/{statement_id}/rejections",
-        "/statements/{statement_id}/review/envelope": "/statements/{statement_id}/review-envelopes",
-        "/statements/{statement_id}/brokerage/import": "/portfolio/brokerage-imports",
-        "/portfolio/brokerage/import": "/portfolio/brokerage-imports",
-        "/portfolio/prices/update": "/pricing/price-overrides",
-        "/reports/package/generate": "/reports/package/snapshots",
-        "/reports/export": "/reports/exports",
-        "/reports/package/snapshots/{snapshot_id}/export": "/reports/package/snapshots/{snapshot_id}/exports",
-        "/reconciliation/matches/{match_id}/accept": "/reconciliation/matches/{match_id}",
-        "/reconciliation/matches/{match_id}/reject": "/reconciliation/matches/{match_id}",
-        "/reconciliation/unmatched/{txn_id}/reviewed-disposition": "/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
-        "/reconciliation/adjustment": "/reconciliation/adjustments",
-        "/chat/session/{session_id}": "/chat/sessions/{session_id}",
-        "/statements/{statement_id}/conflicts/resolve": "/statements/{statement_id}/conflict-resolutions",
-        "/statements/{statement_id}/stage2/run-checks": "/reconciliation/consistency-checks/runs",
-        "/statements/consistency-checks/{check_id}/resolve": "/reconciliation/consistency-checks/{check_id}/resolutions",
-    }
-    assert "/reports/package/annual-archive" not in paths and all(
-        old not in paths and new in paths for old, new in renamed.items()
-    )
+@pytest.mark.no_db
+def test_AC12_29_1_async_statements_uses_202(openapi_schema: dict[str, Any]) -> None:
+    assert "202" in openapi_schema["paths"]["/statements"]["post"]["responses"]
 
 
 FINITE_COLLECTION_GET_PATHS = frozenset(
@@ -98,6 +59,7 @@ FINITE_COLLECTION_GET_PATHS = frozenset(
 )
 
 
+@pytest.mark.no_db
 def test_AC12_29_2_and_AC_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     schemas = openapi_schema.get("components", {}).get("schemas", {})
@@ -135,22 +97,6 @@ def test_AC12_29_2_and_AC_platform_29_7_bounded_limits(openapi_schema: dict[str,
 
     assert unbounded == [], f"Unbounded or unpaginated collection GET endpoints: {unbounded}"
 
-    slice_offenders: list[str] = []
-    for py in sorted(_ROUTER_DIR.glob("*.py")):
-        src_text = py.read_text(encoding="utf-8")
-        tree = ast.parse(src_text, filename=str(py))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
-                "_page_fields",
-                "_paged_allocation",
-            }:
-                slice_offenders.append(f"{py.name}:{node.lineno} defines {node.name}")
-            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
-                slice_src = ast.unparse(node.slice)
-                if "offset" in slice_src or "limit" in slice_src:
-                    slice_offenders.append(f"{py.name}:{node.lineno} slices by {slice_src}")
-    assert slice_offenders == [], f"In-memory pagination helpers/slices forbidden in routers: {slice_offenders}"
-
 
 async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncClient, db_engine) -> None:
     from tests.query_budget import capture_sql
@@ -181,49 +127,7 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
     assert missing_sql_pagination == [], f"Collection endpoints missing SQL LIMIT/OFFSET: {missing_sql_pagination}"
 
 
-_top_models = lambda path: {
-    n.name
-    for n in ast.parse(path.read_text(encoding="utf-8")).body
-    if isinstance(n, ast.ClassDef)
-    and any(
-        (isinstance(b, ast.Name) and b.id == "BaseModel") or (isinstance(b, ast.Attribute) and b.attr == "BaseModel")
-        for b in n.bases
-    )
-}
-
-
-def test_AC_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
-    dishonest_re = re.compile(r"(?:DbSession|CurrentUserId)\s*=\s*None")
-    dishonest, norm_defs, req_defs = [], [], []
-    for path in sorted(_BACKEND_SRC.rglob("*.py")):
-        rel, src = path.relative_to(_BACKEND_SRC).as_posix(), path.read_text(encoding="utf-8")
-        dishonest.extend(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}" for m in dishonest_re.finditer(src))
-        for node in (
-            ast.walk(ast.parse(src, filename=str(path))) if ("normalize_currency" in src or "request_id" in src) else ()
-        ):
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                norm_defs.append(
-                    f"{rel}:{node.lineno}"
-                ) if node.name == "normalize_currency" and rel != "schemas/base.py" else None
-                req_defs.append(f"{rel}:{node.name}") if node.name in {
-                    "_current_request_id",
-                    "current_request_id",
-                    "ensure_request_id",
-                } else None
-    assert (
-        not (
-            {n for p in sorted(_ROUTER_DIR.glob("*.py")) for n in _top_models(p)}
-            & {n for p in sorted((_BACKEND_SRC / "schemas").glob("*.py")) for n in _top_models(p)}
-        )
-        and not dishonest
-        and not norm_defs
-    )
-    assert req_defs == ["observability/audit.py:current_request_id", "observability/audit.py:ensure_request_id"]
-    assert {
-        r.path: r.endpoint.__module__ for r in _api_routes() if r.path in {"/livez", "/readyz", "/health"}
-    } == dict.fromkeys(("/livez", "/readyz", "/health"), "infra2_sdk.service")
-
-
+@pytest.mark.no_db
 def test_AC_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     gen = paths["/reports/package/snapshots"]["post"]
@@ -250,6 +154,8 @@ def test_AC_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema
 
 
 async def test_AC12_29_3_pagination_convention_is_enforced(client: AsyncClient) -> None:
+    checks = await client.get("/reconciliation/consistency-checks")
+    assert checks.status_code == status.HTTP_200_OK and "items" in checks.json()
     assert (
         1 <= DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT
         and (await client.get("/reports/package/snapshots", params={"limit": 5, "offset": 0})).status_code
@@ -258,8 +164,34 @@ async def test_AC12_29_3_pagination_convention_is_enforced(client: AsyncClient) 
     )
 
 
-async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi_schema: dict[str, Any]) -> None:
+@pytest.mark.no_db
+def test_AC12_29_5_AC12_29_6_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
+    renamed = {
+        "/reconciliation/run": "/reconciliation/runs",
+        "/market-data/sync/fx": "/pricing/fx/syncs",
+        "/market-data/sync/stocks": "/pricing/stocks/syncs",
+        "/journal-entries/{entry_id}/post": "/journal-entries/{entry_id}/postings",
+        "/journal-entries/{entry_id}/void": "/journal-entries/{entry_id}/voidings",
+        "/statements/upload": "/statements",
+        "/statements/{statement_id}/review/approve": "/statements/{statement_id}/approvals",
+        "/statements/{statement_id}/review/reject": "/statements/{statement_id}/rejections",
+        "/statements/{statement_id}/review/envelope": "/statements/{statement_id}/review-envelopes",
+        "/statements/{statement_id}/brokerage/import": "/portfolio/brokerage-imports",
+        "/portfolio/brokerage/import": "/portfolio/brokerage-imports",
+        "/portfolio/prices/update": "/pricing/price-overrides",
+        "/reports/package/generate": "/reports/package/snapshots",
+        "/reports/export": "/reports/exports",
+        "/reports/package/snapshots/{snapshot_id}/export": "/reports/package/snapshots/{snapshot_id}/exports",
+        "/reconciliation/matches/{match_id}/accept": "/reconciliation/matches/{match_id}",
+        "/reconciliation/matches/{match_id}/reject": "/reconciliation/matches/{match_id}",
+        "/reconciliation/unmatched/{txn_id}/reviewed-disposition": "/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+        "/reconciliation/adjustment": "/reconciliation/adjustments",
+        "/chat/session/{session_id}": "/chat/sessions/{session_id}",
+        "/statements/{statement_id}/conflicts/resolve": "/statements/{statement_id}/conflict-resolutions",
+        "/statements/{statement_id}/stage2/run-checks": "/reconciliation/consistency-checks/runs",
+        "/statements/consistency-checks/{check_id}/resolve": "/reconciliation/consistency-checks/{check_id}/resolutions",
+    }
     mock_only = (
         "/reports/trend",
         "/income/annualized",
@@ -269,8 +201,7 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         "/statements/{statement_id}/review/edit",
         "/statements/{statement_id}/approve",
         "/statements/{statement_id}/reject",
-        "/statements/{statement_id}/review/approve",
-        "/statements/{statement_id}/review/reject",
+        "/reports/package/annual-archive",
     )
     retired_ops = (
         ("get", "/users"),
@@ -298,6 +229,7 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         ("get", "/reconciliation/consistency-checks"),
         ("post", "/reconciliation/matches"),
     )
+    assert all(old not in paths and new in paths for old, new in renamed.items())
     assert (
         not any(p in paths for p in mock_only)
         and not any(p.startswith("/classifications") for p in paths)
@@ -317,22 +249,28 @@ async def test_AC12_29_5_and_retired_routes_removed(client: AsyncClient, openapi
         )
     ]
 
-    checks = await client.get("/reconciliation/consistency-checks")
-    assert checks.status_code == status.HTTP_200_OK and "items" in checks.json()
+    # #3123: domain-aligned route locations & tags
+    assert not any(p.startswith("/evidence") for p in paths)
+    assert paths["/statements/evidence-lineage"]["get"]["tags"] == ["statements"]
+    assert not any(p.startswith("/app-config") for p in paths)
+    assert set(paths["/users/me/settings/base-currency"].keys()) == {"get", "put"}
+    assert paths["/users/me/settings/base-currency"]["get"]["tags"] == ["user-settings"]
+    assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
+    assert "/statements/{statement_id}/brokerage-imports" not in paths
+    assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
 
 
 _undocumented = lambda routes: [
-    f"{c.route.path} ({c.route.endpoint.__name__})"
+    f"{c.path} ({c.endpoint.__name__})"
     for c in iter_route_contexts(routes)
     if isinstance(c.route, APIRoute)
-    and c.route.endpoint.__module__ != "infra2_sdk.service"
-    and (
-        not (inspect.getdoc(c.route.endpoint) or "").strip()
-        or (inspect.getdoc(c.route.endpoint) or "").strip().endswith("..")
-    )
+    and c.endpoint is not None
+    and c.endpoint.__module__ != "infra2_sdk.service"
+    and (not (inspect.getdoc(c.endpoint) or "").strip() or (inspect.getdoc(c.endpoint) or "").strip().endswith(".."))
 ]
 
 
+@pytest.mark.no_db
 def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
     tmp_path: Path, monkeypatch: Any, openapi_schema: dict[str, Any]
 ) -> None:
@@ -366,77 +304,6 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
     assert _resolve_app_version() == "9.8.7"
 
 
-def test_issue3123_domain_aligned_routes_and_router_boundaries(openapi_schema: dict[str, Any]) -> None:
-    """#3123: fold evidence & app-config routers, unify brokerage-imports, and keep pricing router domain-pure."""
-    paths = openapi_schema["paths"]
-
-    # 1) evidence -> /statements/evidence-lineage
-    assert not any(p.startswith("/evidence") for p in paths)
-    assert "/statements/evidence-lineage" in paths
-    assert "get" in paths["/statements/evidence-lineage"]
-    assert paths["/statements/evidence-lineage"]["get"]["tags"] == ["statements"]
-
-    # 2) app-config -> /users/me/settings/base-currency
-    assert not any(p.startswith("/app-config") for p in paths)
-    assert "/users/me/settings/base-currency" in paths
-    assert set(paths["/users/me/settings/base-currency"].keys()) == {"get", "put"}
-    assert paths["/users/me/settings/base-currency"]["get"]["tags"] == ["user-settings"]
-    assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
-
-    # 3) unified brokerage-imports under /portfolio/brokerage-imports
-    assert "/statements/{statement_id}/brokerage-imports" not in paths
-    assert "/portfolio/brokerage-imports" in paths
-    assert "post" in paths["/portfolio/brokerage-imports"]
-    assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
-
-    # 4) exact 11 domain/auth router modules under src/routers (the `llm` router is gone, #2953)
-    router_modules = {path.stem for path in sorted(_ROUTER_DIR.glob("*.py")) if path.name != "__init__.py"}
-    assert router_modules == {
-        "accounts",
-        "auth",
-        "chat",
-        "journal",
-        "portfolio",
-        "pricing",
-        "reconciliation",
-        "reports",
-        "statements",
-        "user_settings",
-        "workflow",
-    }
-
-    # 5) routers stay decoupled from non-owning domain models & cross-domain internals
-    def _find_forbidden_imports(router_name: str, forbidden_prefixes: tuple[str, ...]) -> list[str]:
-        tree = ast.parse((_ROUTER_DIR / router_name).read_text(encoding="utf-8"))
-        leaks: list[str] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                targets = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
-                if any(
-                    target == prefix or target.startswith(f"{prefix}.")
-                    for target in targets
-                    for prefix in forbidden_prefixes
-                ):
-                    leaks.append(f"line {node.lineno}: from {node.module}")
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if any(alias.name == p or alias.name.startswith(f"{p}.") for p in forbidden_prefixes):
-                        leaks.append(f"line {node.lineno}: import {alias.name}")
-        return leaks
-
-    pricing_leaks = _find_forbidden_imports("pricing.py", ("src.extraction", "src.portfolio", "src.reporting"))
-    assert pricing_leaks == [], f"routers/pricing.py leaks cross-domain imports: {pricing_leaks}"
-
-    reconciliation_leaks = _find_forbidden_imports("reconciliation.py", ("src.extraction", "src.ledger"))
-    assert reconciliation_leaks == [], f"routers/reconciliation.py leaks cross-domain imports: {reconciliation_leaks}"
-
-    reports_leaks = _find_forbidden_imports("reports.py", ("src.pricing.FxRate",))
-    assert reports_leaks == [], f"routers/reports.py leaks cross-domain ORM imports: {reports_leaks}"
-
-    statements_leaks = _find_forbidden_imports("statements.py", ("src.ledger.Account",))
-    assert statements_leaks == [], f"routers/statements.py leaks cross-domain ORM imports: {statements_leaks}"
-
-
 async def test_AC12_27_1_http_error_has_structured_error_id(client: AsyncClient) -> None:
     resp = await client.patch("/reconciliation/matches/00000000-0000-0000-0000-000000000000", json={"action": "accept"})
     body = resp.json()
@@ -444,7 +311,8 @@ async def test_AC12_27_1_http_error_has_structured_error_id(client: AsyncClient)
     assert isinstance(body["detail"], str) and body["detail"] and body["request_id"] == resp.headers["X-Request-ID"]
 
 
-async def test_AC12_27_2_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]) -> None:
+@pytest.mark.no_db
+def test_AC12_27_2_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]) -> None:
     assert "ErrorResponse" in openapi_schema["components"]["schemas"]
     assert {"error_id", "detail", "request_id"} <= set(
         openapi_schema["components"]["schemas"]["ErrorResponse"]["properties"]

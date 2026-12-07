@@ -6,7 +6,7 @@ import { ManifestEntries, PolicyDecisions, TraceabilityLineEvidence } from "@/co
 import { SkeletonBlock } from "@/components/ui";
 import { ExcludedHoldingsNote } from "@/components/reports/AccountLineageDrawer";
 import { formatCurrencyLocale, subtractAmounts } from "@/lib/audit/money";
-import { nodeDisplayTitle, nodeLabel, nodeSourceHref } from "@/lib/lineage";
+import { nodeDisplayTitle, nodeLabel, nodeSourceHref } from "@/lib/reporting/lineage";
 import type {
   AnnualizedIncomeScheduleResponse,
   EvidenceLineageResponse,

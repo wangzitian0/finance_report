@@ -313,7 +313,7 @@ const modalStub = (title: (p: { editAccount?: Account | null }) => string, okLab
 export const openingModalMock = modalStub(() => "Opening Balance Modal", "Mock Record Balances", "Mock Close Opening");
 export const accountFormMock = modalStub(({ editAccount }) => (editAccount ? `Edit:${editAccount.name}` : "Create Account Modal"), "Mock Save", "Mock Close");
 
-export function runOtelInitChecks(O: typeof import("@/lib/otel"), M: { url: { c: string | undefined }; res: { c: Record<string, unknown> | undefined }; reg: ReturnType<typeof vi.fn> }) {
+export function runOtelInitChecks(O: typeof import("@/lib/observability/otel"), M: { url: { c: string | undefined }; res: { c: Record<string, unknown> | undefined }; reg: ReturnType<typeof vi.fn> }) {
   expect(O.sanitizeAttributes(OTEL_RAW_ATTRS)).toEqual(OTEL_CLEAN_ATTRS);
   expect([O.initOtel({}), O.initOtel(OTEL_ENV), O.initOtel(OTEL_ENV)]).toEqual([false, true, false]);
   expect(M.url.c).toBe(OTEL_CFG.endpoint);
@@ -324,7 +324,7 @@ export function runOtelInitChecks(O: typeof import("@/lib/otel"), M: { url: { c:
   M.reg.mockImplementationOnce(() => { throw new Error("boom"); });
   expect(O.initOtel(OTEL_ENV)).toBe(false);
 }
-export function runOtelSpanAndErrorChecks(O: typeof import("@/lib/otel")) {
+export function runOtelSpanAndErrorChecks(O: typeof import("@/lib/observability/otel")) {
   const s = { setAttribute: vi.fn() };
   O.scrubSpanUrlAttributes(s, "https://x.com/p?s=1#f");
   for (const k of OTEL_SPAN_KEYS) expect(s.setAttribute).toHaveBeenCalledWith(k, "https://x.com/p");

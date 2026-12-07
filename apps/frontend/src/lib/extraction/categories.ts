@@ -1,4 +1,4 @@
-import type { Schemas } from "./api-schema";
+import type { Schemas } from "@/lib/api-schema";
 
 export type TransactionCategory = Schemas["TransactionCategory"];
 

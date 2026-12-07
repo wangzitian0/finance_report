@@ -3,7 +3,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 
 import { useToast } from "@/components/ui/Toast";
-import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
+import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
 
 const BANK_SUGGESTIONS = ["DBS", "OCBC", "UOB", "HSBC", "Citibank", "Standard Chartered", "Chase", "Bank of America", "Wells Fargo", "American Express"];
 

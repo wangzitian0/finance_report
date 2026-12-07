@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import StatementReviewPage from "@/app/(main)/statements/[id]/page";
 import { StatementHeader } from "@/components/statements/StatementReview";
 import { ToastProvider } from "@/components/ui/Toast";
-import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
+import { ANALYTICS_EVENTS, track } from "@/lib/observability/analytics";
 import { ApiError, apiOperation } from "@/lib/api";
 import {
   canImportBrokerageStatement,
@@ -28,8 +28,8 @@ vi.mock("next/navigation", () => ({
   useParams: vi.fn(() => ({ id: "s1" })),
   useSearchParams: vi.fn(() => nav.searchParams),
 }));
-vi.mock("@/lib/analytics", async (o) => ({
-  ...(await o<typeof import("@/lib/analytics")>()),
+vi.mock("@/lib/observability/analytics", async (o) => ({
+  ...(await o<typeof import("@/lib/observability/analytics")>()),
   track: vi.fn(),
 }));
 

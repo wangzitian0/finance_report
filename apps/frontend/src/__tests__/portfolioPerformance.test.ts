@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { computeMarketValuePerformance } from "@/lib/portfolioPerformance";
+import { computeMarketValuePerformance } from "@/lib/portfolio/portfolioPerformance";
 import type { InvestmentPerformanceReportSchedule } from "@/lib/types";
 import { makeSchedule } from "./helpers/packageTestFixtures";
 

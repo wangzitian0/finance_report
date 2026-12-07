@@ -38,7 +38,7 @@ export function packagePeriodRequest(endDate: string, startDate: string) {
 }
 
 export function packageSnapshotRequest(
-  frameworkId: import("./api-schema").Schemas["PersonalReportingFrameworkId"],
+  frameworkId: import("@/lib/api-schema").Schemas["PersonalReportingFrameworkId"],
   reportDate: string,
   startDate: string,
   currency?: string,

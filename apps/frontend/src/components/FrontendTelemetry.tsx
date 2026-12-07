@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-import { initOtel } from "@/lib/otel";
+import { initOtel } from "@/lib/observability/otel";
 
 export interface FrontendTelemetryProps {
   /** OTLP/HTTP endpoint, supplied at runtime by the server layout. */

@@ -31,10 +31,10 @@ import { useApiQuery } from "@/hooks/useApiQuery";
 import { useAttentionQueue } from "@/hooks/useAttentionQueue";
 import { getGradeColor, getGradeLabel } from "@/hooks/useDataQualityHealth";
 import { ApiError, apiOperation } from "@/lib/api";
-import { type AttentionKind } from "@/lib/attention";
-import { withAttentionSource } from "@/lib/attentionNavigation";
-import { getCategoriesForDirection } from "@/lib/categories";
-import { summarizeReplay } from "@/lib/confidence";
+import { type AttentionKind } from "@/lib/workflow/attention";
+import { withAttentionSource } from "@/lib/workflow/attentionNavigation";
+import { getCategoriesForDirection } from "@/lib/extraction/categories";
+import { summarizeReplay } from "@/lib/extraction/confidence";
 import type {
   AiSuggestion,
   CorrectionLoopReplayResponse,
