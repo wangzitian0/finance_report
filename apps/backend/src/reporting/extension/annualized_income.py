@@ -30,7 +30,7 @@ from src.pricing import (
 )
 from src.reporting.extension._core import _ledger_lines_query
 from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
-from src.schemas import (
+from src.reporting.base.package_types import (
     AnnualizedIncomeScheduleHolding,
     AnnualizedIncomeScheduleIncome,
     AnnualizedIncomeScheduleNetWorthTreatment,

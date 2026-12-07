@@ -29,6 +29,7 @@ from src.reconciliation.base.prompts import (
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.base.reviewed_disposition import ReviewedDispositionCommand
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
+from src.reconciliation.base.types import ReconciliationStatus
 
 __all__ = [
     "AdjustmentValidationError",
@@ -47,6 +48,7 @@ __all__ = [
     "ReconciliationError",
     "ReviewedDispositionError",
     "ReconciliationRepository",
+    "ReconciliationStatus",
     "ReviewedDispositionCommand",
     "RuleType",
     "UnresolvedConsistencyChecksError",

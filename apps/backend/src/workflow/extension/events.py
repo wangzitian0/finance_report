@@ -15,11 +15,12 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from src.extraction import get_statement_event_sources, get_uploaded_document_filenames
 from src.reconciliation import count_pending_review_items
-from src.reporting import ReportError, current_package_readiness
-from src.schemas.reporting import (
+from src.reporting import (
     PersonalReportPackageReadinessBlocker,
     PersonalReportPackageReadinessResponse,
     PersonalReportPackageReadinessState,
+    ReportError,
+    current_package_readiness,
 )
 from src.workflow.base.types import (
     WorkflowEventCountsResponse,

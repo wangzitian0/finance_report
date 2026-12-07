@@ -9,12 +9,12 @@ from uuid import uuid4
 
 import pytest
 
-from src.advisor import ChatStream
+from src.advisor import ChatResponseMetadata, ChatStream
 from src.llm import ModelFailureKind
 from src.llm.extension.agent import CallSite, model_call_failed
 from src.platform import ServiceUnavailableError
 from src.routers import chat as chat_router
-from src.schemas.chat import ChatRequest, ChatResponseMetadata
+from src.schemas.chat import ChatRequest
 
 pytestmark = pytest.mark.no_db
 

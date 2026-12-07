@@ -383,22 +383,21 @@ def test_AC_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
             ast.walk(ast.parse(src, filename=str(path))) if ("normalize_currency" in src or "request_id" in src) else ()
         ):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                norm_defs.append(
-                    f"{rel}:{node.lineno}"
-                ) if node.name == "normalize_currency" and rel != "schemas/base.py" else None
-                req_defs.append(f"{rel}:{node.name}") if node.name in {
+                if node.name == "normalize_currency":
+                    norm_defs.append(f"{rel}:{node.lineno}")
+                if node.name in {
                     "_current_request_id",
                     "current_request_id",
                     "ensure_request_id",
-                } else None
-    assert (
-        not (
-            {n for p in _router_files() for n in _top_models(p)}
-            & {n for p in sorted((_SRC_DIR / "schemas").rglob("*.py")) for n in _top_models(p)}
-        )
-        and not dishonest
-        and not norm_defs
-    )
+                }:
+                    req_defs.append(f"{rel}:{node.name}")
+    known_schemas = {
+        n
+        for p in sorted({*(_SRC_DIR / "schemas").rglob("*.py"), *_SRC_DIR.glob("*/base/**/*.py")})
+        for n in _top_models(p)
+    }
+    assert known_schemas and not ({n for p in _router_files() for n in _top_models(p)} & known_schemas)
+    assert not dishonest and not norm_defs
     assert req_defs == ["observability/audit.py:current_request_id", "observability/audit.py:ensure_request_id"]
     api_routes = [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
     assert {

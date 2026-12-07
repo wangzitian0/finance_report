@@ -607,19 +607,19 @@ export interface components {
     ChatMessagePreview: {
       content: string;
       created_at: string;
-      role: _S["ChatMessageRoleEnum"];
+      role: _S["ChatMessageRole"];
     };
     ChatMessageResponse: {
       content: string;
       created_at: string;
       id: string;
       model_name?: string | null;
-      role: _S["ChatMessageRoleEnum"];
+      role: _S["ChatMessageRole"];
       session_id: string;
       tokens_in?: number | null;
       tokens_out?: number | null;
     };
-    ChatMessageRoleEnum: "user" | "assistant" | "system";
+    ChatMessageRole: "user" | "assistant" | "system";
     ChatRequest: {
       message: string;
       session_id?: string | null;
@@ -631,11 +631,11 @@ export interface components {
       last_message?: _S["ChatMessagePreview"] | null;
       message_count: number;
       messages?: _S["ChatMessageResponse"][];
-      status: _S["ChatSessionStatusEnum"];
+      status: _S["ChatSessionStatus"];
       title: string | null;
       updated_at: string;
     };
-    ChatSessionStatusEnum: "active" | "deleted";
+    ChatSessionStatus: "active" | "deleted";
     ChatSuggestionsResponse: {
       structured_suggestions?: _S["AdvisorSuggestion"][];
       suggestions: string[];
@@ -1603,7 +1603,7 @@ export interface components {
       score_breakdown: {
         [key: string]: number | string;
       };
-      status: _S["ReconciliationStatusEnum"];
+      status: _S["ReconciliationStatus"];
       superseded_by_id: string | null;
       transaction?: _S["BankTransactionSummary"] | null;
       updated_at: string;
@@ -1630,7 +1630,7 @@ export interface components {
       total_transactions: number;
       unmatched_transactions: number;
     };
-    ReconciliationStatusEnum: "auto_accepted" | "pending_review" | "accepted" | "rejected" | "superseded";
+    ReconciliationStatus: "auto_accepted" | "pending_review" | "accepted" | "rejected" | "superseded";
     RegisterRequest: {
       email: string;
       name?: string | null;
@@ -2275,7 +2275,7 @@ export interface operations {
   };
   list_matches_reconciliation_matches_get: {
     parameters: _QP<{
-        status?: _S["ReconciliationStatusEnum"] | null;
+        status?: _S["ReconciliationStatus"] | null;
         limit?: number;
         offset?: number;
       }>;

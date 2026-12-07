@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.advisor import (
     AIAdvisorService,
+    ChatMessageRole,
     ChatSession,
     ChatSessionStatus,
     detect_language,
@@ -35,11 +36,9 @@ from src.schemas.chat import (
     ChatHistoryResponse,
     ChatMessagePreview,
     ChatMessageResponse,
-    ChatMessageRoleEnum,
     ChatRequest,
     ChatResponseMetadata,
     ChatSessionResponse,
-    ChatSessionStatusEnum,
     ChatSuggestionsResponse,
 )
 from src.schemas.streaming import ChatStreamEnvelope
@@ -76,7 +75,7 @@ def _session_dto(
     return ChatSessionResponse(
         id=session.id,
         title=session.title,
-        status=ChatSessionStatusEnum(session.status.value),
+        status=ChatSessionStatus(session.status.value),
         created_at=session.created_at,
         updated_at=session.updated_at,
         last_active_at=session.last_active_at,
@@ -191,7 +190,7 @@ async def chat_history(
     for chat_session, msg_count, last_obj in session_rows:
         preview = (
             ChatMessagePreview(
-                role=ChatMessageRoleEnum(last_obj.role.value),
+                role=ChatMessageRole(last_obj.role.value),
                 content=last_obj.content,
                 created_at=last_obj.created_at,
             )

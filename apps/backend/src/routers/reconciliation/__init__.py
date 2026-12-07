@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.observability import get_logger
 from src.reconciliation import (
     ReconciliationMatch,
+    ReconciliationStatus,
     execute_matching,
     load_entry_summaries_for_matches,
     load_transactions_for_matches,
@@ -18,7 +19,6 @@ from src.schemas.reconciliation import (
     BankTransactionSummary,
     JournalEntrySummary,
     ReconciliationMatchResponse,
-    ReconciliationStatusEnum,
 )
 
 logger = get_logger(__name__)
@@ -37,7 +37,7 @@ def _build_match_response(
         journal_entry_ids=match.journal_entry_ids,
         match_score=match.match_score,
         score_breakdown=match.score_breakdown,
-        status=ReconciliationStatusEnum(match.status.value),
+        status=ReconciliationStatus(match.status.value),
         version=match.version,
         superseded_by_id=match.superseded_by_id,
         created_at=match.created_at,

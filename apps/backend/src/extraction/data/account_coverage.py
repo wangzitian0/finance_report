@@ -6,7 +6,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -29,11 +28,13 @@ def is_custody_account_clause():
     )
 
 
-if TYPE_CHECKING:
-    from src.schemas.extraction import (
-        AccountCoverageIssue,
-        AccountCoverageListResponse,
-    )
+from src.extraction.base.coverage_types import (
+    AccountCoverageCadence,
+    AccountCoverageIssue,
+    AccountCoverageIssueType,
+    AccountCoverageListResponse,
+    AccountCoverageResponse,
+)
 
 BALANCE_TOLERANCE = STATEMENT_BALANCE_TOLERANCE
 
@@ -84,8 +85,6 @@ def _latest_statement(statements: list[StatementCoverageRow]) -> StatementCovera
 
 
 def _coverage_issues(statements: list[StatementCoverageRow], currency: str) -> list[AccountCoverageIssue]:
-    from src.schemas.extraction import AccountCoverageIssue, AccountCoverageIssueType
-
     complete_statements = [statement for statement in statements if _is_complete_period(statement)]
     monthly_statements = [statement for statement in complete_statements if not _is_daily_snapshot(statement)]
     monthly_statements.sort(key=lambda statement: (statement.period_start, statement.period_end, str(statement.id)))
@@ -202,12 +201,6 @@ async def get_account_statement_coverage(
     stale_after_days: int = DEFAULT_STALE_AFTER_DAYS,
 ) -> AccountCoverageListResponse:
     """Return statement continuity status for every active account/currency pair."""
-    from src.schemas.extraction import (
-        AccountCoverageCadence,
-        AccountCoverageListResponse,
-        AccountCoverageResponse,
-    )
-
     coverage_as_of = as_of or date.today()
 
     account_result = await db.execute(

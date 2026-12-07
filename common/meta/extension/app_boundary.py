@@ -20,12 +20,13 @@ from pathlib import Path
 
 from common.meta.base.gate_util import parse_ast_cached
 
-#: The app-domain-logic subdirs the ``backend`` super-package owns. Shared infra
-#: leaves (``database`` / ``config`` / ``models`` / ``schemas`` / ``migrations``)
-#: are a *different* concern (they are candidates for their own low packages) and
-#: are deliberately out of scope here — this gate governs the domain-logic edge,
-#: not every ``src.*`` import.
-APP_REMAINDER_SUBDIRS: frozenset[str] = frozenset({"services", "routers", "prompts"})
+#: The app-layer subdirs the ``backend`` super-package owns. Shared infra leaves
+#: (``database`` / ``config`` / ``models`` / ``migrations``) are a *different*
+#: concern and stay out of scope here; ``schemas`` sits at L4 so carved packages
+#: must never depend on ``src.schemas``.
+APP_REMAINDER_SUBDIRS: frozenset[str] = frozenset(
+    {"services", "routers", "prompts", "schemas"}
+)
 APP_ENTRYPOINT_MODULES: frozenset[str] = frozenset(
     {"composition", "statement_flow", "main"}
 )

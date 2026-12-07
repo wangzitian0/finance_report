@@ -77,8 +77,8 @@ from src.reporting.extension.framework_report import (
 )
 from src.reporting.extension.report_package import package_evidence_references
 from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
-from src.schemas.portfolio import InvestmentPerformanceReportScheduleResponse
-from src.schemas.reporting import (
+from src.portfolio import InvestmentPerformanceReportScheduleResponse
+from src.reporting.base.package_types import (
     BalanceSheetResponse,
     ExcludedHoldingRow,
     FrameworkPolicyDecision,

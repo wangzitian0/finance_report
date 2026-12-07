@@ -1,4 +1,4 @@
-"""Pydantic schemas for accounts."""
+"""Pydantic transport schemas for accounts (re-exporting ledger base input VOs)."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -7,13 +7,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from src.ledger import AccountType
+from src.ledger import (
+    AccountBase,
+    AccountCreate,
+    AccountType,
+    AccountUpdate,
+    CodeStr,
+    DescStr,
+    NameStr,
+)
 from src.schemas.base import BaseResponse, CurrencyCode, ListResponse, MoneyAmount
 
 MemoStr = Annotated[str, Field(min_length=1, max_length=500)]
-NameStr = Annotated[str, Field(min_length=1, max_length=255)]
-CodeStr = Annotated[str, Field(max_length=50)]
-DescStr = Annotated[str, Field(max_length=500)]
 
 
 class OpeningBalanceRequest(BaseModel):
@@ -30,27 +35,6 @@ class OpeningBalanceReadinessResponse(BaseModel):
     earliest_activity_date: date | None = None
 
 
-class AccountBase(BaseModel):
-    name: NameStr
-    code: CodeStr | None = None
-    type: AccountType
-    currency: CurrencyCode = "SGD"
-    parent_id: UUID | None = None
-    description: DescStr | None = None
-
-
-class AccountCreate(AccountBase):
-    pass
-
-
-class AccountUpdate(BaseModel):
-    name: NameStr | None = None
-    code: CodeStr | None = None
-    description: DescStr | None = None
-    parent_id: UUID | None = None
-    is_active: bool | None = None
-
-
 class AccountResponse(AccountBase, BaseResponse):
     id: UUID
     user_id: UUID
@@ -62,3 +46,18 @@ class AccountResponse(AccountBase, BaseResponse):
 
 
 AccountListResponse = ListResponse[AccountResponse]
+
+__all__ = [
+    "AccountBase",
+    "AccountCreate",
+    "AccountListResponse",
+    "AccountResponse",
+    "AccountType",
+    "AccountUpdate",
+    "CodeStr",
+    "DescStr",
+    "MemoStr",
+    "NameStr",
+    "OpeningBalanceReadinessResponse",
+    "OpeningBalanceRequest",
+]

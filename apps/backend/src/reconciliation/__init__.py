@@ -183,10 +183,10 @@ from src.reconciliation.orm.classification import ClassificationRule, Transactio
 from src.reconciliation.orm.consistency_check import CheckStatus, CheckType, ConsistencyCheck
 from src.reconciliation.orm.correction import CorrectionLog
 from src.reconciliation.orm.fx_conversion import FxConversion
+from src.reconciliation.base.types import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import (
     ReconciliationMatch,
     ReconciliationMatchJournalEntry,
-    ReconciliationStatus,
 )
 
 __all__ = [

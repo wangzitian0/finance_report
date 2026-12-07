@@ -2,23 +2,14 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.extraction import EconomicIntent
-from src.reconciliation import CheckStatus, CheckType
+from src.reconciliation import CheckStatus, CheckType, ReconciliationStatus
 from src.schemas.base import BaseResponse, CurrencyCode, ListResponse, MoneyAmount, default_list
-
-
-class ReconciliationStatusEnum(str, Enum):
-    AUTO_ACCEPTED = "auto_accepted"
-    PENDING_REVIEW = "pending_review"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    SUPERSEDED = "superseded"
 
 
 class BankTransactionSummary(BaseModel):
@@ -52,7 +43,7 @@ class ReconciliationMatchResponse(BaseModel):
     journal_entry_ids: list[str]
     match_score: int
     score_breakdown: dict[str, float | str]
-    status: ReconciliationStatusEnum
+    status: ReconciliationStatus
     version: int
     superseded_by_id: UUID | None
     created_at: datetime

@@ -28,7 +28,6 @@ from src.schemas.reconciliation import (
     ReconciliationRunRequest,
     ReconciliationRunResponse,
     ReconciliationStatsResponse,
-    ReconciliationStatusEnum,
 )
 
 router = APIRouter()
@@ -110,7 +109,7 @@ async def run_reconciliation(
 
 @router.get("/matches", response_model=ReconciliationMatchListResponse)
 async def list_matches(
-    status_filter: ReconciliationStatusEnum | None = Query(default=None, alias="status"),
+    status_filter: ReconciliationStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     *,

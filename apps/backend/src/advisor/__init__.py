@@ -28,6 +28,14 @@ from src.advisor.base.guardrails import (
     redact_sensitive,
 )
 from src.advisor.base.prompt import DISCLAIMER_EN, DISCLAIMER_ZH, get_ai_advisor_prompt
+from src.advisor.base.types import (
+    AdvisorSuggestion,
+    ChatActionChip,
+    ChatCitation,
+    ChatMessageRole,
+    ChatResponseMetadata,
+    ChatSessionStatus,
+)
 from src.advisor.extension.app_reads import register_fx_pairs_read
 from src.advisor.extension.cache import ResponseCache
 from src.advisor.extension.service import AIAdvisorError, AIAdvisorService, ChatStream
@@ -36,14 +44,18 @@ from src.advisor.extension.sessions import (
     list_chat_sessions_with_previews,
 )
 from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
-from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
+from src.advisor.orm.chat import ChatMessage, ChatSession
 
 __all__ = [
     "AIAdvisorError",
     "AIAdvisorService",
+    "AdvisorSuggestion",
     "AdvisorToolDeps",
+    "ChatActionChip",
+    "ChatCitation",
     "ChatMessage",
     "ChatMessageRole",
+    "ChatResponseMetadata",
     "ChatSession",
     "ChatSessionStatus",
     "ChatStream",
