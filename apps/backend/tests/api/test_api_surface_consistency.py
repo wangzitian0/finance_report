@@ -256,6 +256,7 @@ def test_AC12_29_5_AC12_29_6_openapi_route_surface_and_retirements(openapi_schem
     assert set(paths["/users/me/settings/base-currency"].keys()) == {"get", "put"}
     assert paths["/users/me/settings/base-currency"]["get"]["tags"] == ["user-settings"]
     assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
+    assert "/statements/{statement_id}/brokerage-imports" not in paths
     assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
 
 

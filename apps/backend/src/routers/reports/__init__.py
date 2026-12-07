@@ -19,8 +19,11 @@ from src.reporting import (
     generate_balance_sheet,
     generate_cash_flow,
     generate_income_statement,
+    get_net_worth_allocation_schedule,
+    get_net_worth_timeseries,
     run_balance_sheet_diagnostics,
 )
+from src.schemas.reporting import ExportFormat, ExportReportType, PackageSnapshotExportFormat
 from src.schemas.streaming import ExportStreamEnvelope, ExportStreamMediaType
 
 logger = get_logger(__name__)
@@ -91,7 +94,10 @@ router.include_router(package.router)
 router.include_router(exports.router)
 
 __all__ = [
+    "ExportFormat",
+    "ExportReportType",
     "PackageAssembler",
+    "PackageSnapshotExportFormat",
     "_package_period",
     "_run_report",
     "_stream_envelope_text",
@@ -112,6 +118,8 @@ __all__ = [
     "generate_personal_report_package_snapshot",
     "get_available_currencies",
     "get_data_quality_health",
+    "get_net_worth_allocation_schedule",
+    "get_net_worth_timeseries",
     "get_personal_report_package_snapshot",
     "income_statement",
     "list_cash_flow_line_events",

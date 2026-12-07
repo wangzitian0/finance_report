@@ -75,7 +75,11 @@ from src.schemas.evidence import (
     build_edge_properties,
     build_node_properties,
 )
-from src.schemas.extraction import compose_statement_list_item_response, compose_statement_response
+from src.schemas.extraction import (
+    CorrectionRequest,
+    compose_statement_list_item_response,
+    compose_statement_response,
+)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 _UPLOAD_CHUNK_BYTES = 64 * 1024
@@ -234,6 +238,7 @@ router.include_router(runs.router, prefix="/statements")
 router.include_router(review.router, prefix="/statements")
 
 __all__ = [
+    "CorrectionRequest",
     "MAX_UPLOAD_BYTES",
     "_ALLOWED_EXTENSIONS",
     "_CORRECTION_LOOP",

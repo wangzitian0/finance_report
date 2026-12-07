@@ -22,8 +22,6 @@ from src.reporting import (
     cash_flow_period,
     cash_flow_preview,
     get_account_lineage,
-    get_net_worth_allocation_schedule,
-    get_net_worth_timeseries,
     report_coverage as _report_coverage,
 )
 from src.schemas import (
@@ -269,7 +267,7 @@ async def net_worth_timeseries(
         currency=currency,
         end_date=to_date,
         label="Net worth time-series generation",
-        build=lambda tc, _bc: get_net_worth_timeseries(
+        build=lambda tc, _bc: _pkg.get_net_worth_timeseries(
             ctx.db,
             ctx.user_id,
             start_date=from_date,
@@ -297,7 +295,7 @@ async def net_worth_allocation(
         currency=currency,
         end_date=report_date,
         label="Net worth allocation generation",
-        build=lambda tc, bc: get_net_worth_allocation_schedule(
+        build=lambda tc, bc: _pkg.get_net_worth_allocation_schedule(
             ctx.db,
             ctx.user_id,
             as_of_date=report_date,
