@@ -941,7 +941,7 @@
       "aliases": [],
       "ci": "forbidden",
       "composed_from": "",
-      "description": "Global API rate-limit request count (applies to all endpoints except /health, /ping, /docs). Default 300 allows E2E test suites and power users.",
+      "description": "Global API rate-limit request count (applies to all endpoints except /health, /livez, /readyz, /docs, /docs/oauth2-redirect, /openapi.json, /redoc). Default 300 allows E2E test suites and power users.",
       "empty_ok": false,
       "env": "API_RATE_LIMIT_REQUESTS",
       "field": "api_rate_limit_requests",

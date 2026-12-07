@@ -317,7 +317,6 @@ jobs:
           S3_SECRET_KEY: minio_local_secret
           S3_ENDPOINT: http://127.0.0.1:9000
           S3_BUCKET: statements
-          ENABLE_STORAGE_SWEEP: "false"
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           cd apps/backend
@@ -443,7 +442,6 @@ jobs:
           S3_SECRET_KEY: minio_local_secret
           S3_ENDPOINT: http://127.0.0.1:9000
           S3_BUCKET: statements
-          ENABLE_STORAGE_SWEEP: "false"
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           cd apps/backend
