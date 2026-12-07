@@ -91,7 +91,7 @@ storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 
 git_commit_sha|dep||Deployment commit SHA (set by CI, not manually).
 configuration_sha256|dep||SHA-256 of the deployed configuration. infra2 sets it at deploy time.
 prefect_worker_query_seconds|ai||Interval (seconds) between work-pool queries of the Prefect worker. scripts/prefect_worker_entrypoint.sh reads it.
-api_rate_limit_requests|rl||Global API rate-limit request count (applies to all endpoints except /health, /ping, /docs). Default 300 allows E2E test suites and power users.
+api_rate_limit_requests|rl||Global API rate-limit request count (applies to all endpoints except /health, /livez, /readyz, /docs, /docs/oauth2-redirect, /openapi.json, /redoc). Default 300 allows E2E test suites and power users.
 api_rate_limit_window|rl||Global API rate-limit window in seconds.
 register_rate_limit_requests|rl||Per-IP registration rate-limit request count on /api/auth/register. Default 10/600s is strict; set to 10000 in test envs.
 register_rate_limit_window|rl||Per-IP registration rate-limit window in seconds.
