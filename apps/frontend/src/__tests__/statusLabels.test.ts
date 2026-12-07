@@ -6,6 +6,7 @@ import {
   confidenceLabel,
   countLabel,
   currencyCodeOrDash,
+  formatAccountCodeBadge,
   humanizeIdentifier,
   liabilityToneClass,
   pnlColorClass,
@@ -84,6 +85,19 @@ it("statusLabels (#1609 #1868 S5 #2728)", () => {
     "text-muted",
     "text-[var(--error)]",
     "text-[var(--error)]",
+  ]);
+  expect([
+    formatAccountCodeBadge("AUTO-CARD"),
+    formatAccountCodeBadge("AUTO-BANK"),
+    formatAccountCodeBadge("AUTO-ASSET"),
+    formatAccountCodeBadge("SYS-PROCESSING"),
+    formatAccountCodeBadge("1001"),
+  ]).toEqual([
+    "Auto card",
+    "Auto bank",
+    "Auto-created",
+    "System clearing",
+    "1001",
   ]);
 });
 // AC-reporting.fe-report-surfaces.1

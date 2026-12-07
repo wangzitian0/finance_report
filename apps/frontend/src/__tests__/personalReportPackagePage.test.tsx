@@ -3,7 +3,7 @@ import ReportsPage from "@/app/(main)/reports/page";
 import { PackageSectionCards } from "@/components/reports/package/shared";
 import { personalReportPackageQuery } from "@/hooks/usePersonalReportPackage";
 import { readReportFilters } from "@/hooks/useReportFilters";
-import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
+import { ANALYTICS_EVENTS, track } from "@/lib/observability/analytics";
 import { setTestUrl } from "./helpers/nextNavigation";
 import * as F from "./helpers/packageTestFixtures";
 
@@ -28,8 +28,8 @@ vi.mock("@/lib/api", async (orig) =>
     mockedDl,
   ),
 );
-vi.mock("@/lib/analytics", async (orig) => ({
-  ...(await orig<typeof import("@/lib/analytics")>()),
+vi.mock("@/lib/observability/analytics", async (orig) => ({
+  ...(await orig<typeof import("@/lib/observability/analytics")>()),
   track: vi.fn(),
 }));
 

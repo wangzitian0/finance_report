@@ -161,6 +161,7 @@ const SYSTEM_ACCOUNT_CODE_LABELS: Record<string, string> = {
     "SYS-PROCESSING": "System clearing",
     "AUTO-EQUITY-OPENING": "Opening equity",
     "AUTO-BANK": "Auto bank",
+    "AUTO-CARD": "Auto card",
     "SYS-FX-REVAL": "FX revaluation",
 };
 

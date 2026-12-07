@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect as E, it, vi } from "vitest";
 import { FrontendTelemetry } from "@/components/FrontendTelemetry";
-import * as O from "@/lib/otel";
+import * as O from "@/lib/observability/otel";
 import * as F from "./helpers/shellTestFixtures";
 
 const M = vi.hoisted(() => ({

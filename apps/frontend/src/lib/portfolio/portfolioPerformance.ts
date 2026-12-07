@@ -1,6 +1,6 @@
-import { compareAmounts, sumAmounts } from "./audit/money";
+import { compareAmounts, sumAmounts } from "@/lib/audit/money";
 import { formatPercentValueFromParts } from "@/lib/audit/ratio/format";
-import type { InvestmentPerformanceReportSchedule } from "./types";
+import type { InvestmentPerformanceReportSchedule } from "@/lib/types";
 
 /** The label for a cost or a profit that no recorded purchase supports (#2920). */
 export const NO_PURCHASE_RECORDED = "No purchase recorded";

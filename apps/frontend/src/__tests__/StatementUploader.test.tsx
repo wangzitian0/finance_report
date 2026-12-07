@@ -2,7 +2,7 @@ import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StatementUploader from "@/components/statements/StatementUploader";
-import { ANALYTICS_EVENTS, track } from "@/lib/analytics";
+import { ANALYTICS_EVENTS, track } from "@/lib/observability/analytics";
 import { apiOperationUpload } from "@/lib/api";
 import { statementUploadAcceptedVector } from "./fixtures/apiVectors";
 import * as F from "./helpers/statementTestFixtures";
@@ -10,7 +10,7 @@ import * as F from "./helpers/statementTestFixtures";
 const showToastMock = vi.fn();
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ showToast: showToastMock }) }));
 vi.mock("@/lib/api", () => ({ apiOperationUpload: vi.fn() }));
-vi.mock("@/lib/analytics", async (o) => ({ ...(await o<typeof import("@/lib/analytics")>()), track: vi.fn() }));
+vi.mock("@/lib/observability/analytics", async (o) => ({ ...(await o<typeof import("@/lib/observability/analytics")>()), track: vi.fn() }));
 
 const U = F.UP, up = vi.mocked(apiOperationUpload), tr = vi.mocked(track);
 const { clk, cN, eq, lbl, noLbl, ren, see } = F;

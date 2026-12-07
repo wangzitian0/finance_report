@@ -1,6 +1,6 @@
 import { beforeEach, describe, it, vi } from "vitest";
 import { LowConfidenceReviewModal } from "@/components/statements/StatementReview";
-import { PENDING_CHAT_PROMPT_KEY } from "@/lib/chatStorage";
+import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 import * as F from "./helpers/statementTestFixtures";
 
 const push = vi.fn(), api = vi.fn(), toast = vi.fn();

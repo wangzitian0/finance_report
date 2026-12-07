@@ -1,5 +1,5 @@
 /**
- * Product-analytics event wrapper (EPIC-022 AC22.18, #1109).
+ * Product-analytics event wrapper.
  *
  * A small typed layer over the OpenPanel SDK `track()` that guarantees the two
  * safety contracts the page-view wrapper already gives us (see `Analytics` in

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import ast
 import functools
+import re
 from pathlib import Path
 
 import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
+
+from src.main import app
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _SRC_DIR = _BACKEND_ROOT / "src"
@@ -78,9 +82,9 @@ _TRANSLATED_DOMAIN_EXCEPTIONS = frozenset(
 )
 _ALLOWED_TX_ROUTER_FUNCTIONS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("statements.py", "_queue_statement_reparse"),
-        ("statements.py", "_queue_classify_run"),
-        ("statements.py", "upload_statement"),
+        ("statements/runs.py", "_queue_statement_reparse"),
+        ("statements/runs.py", "_queue_classify_run"),
+        ("statements/ingestion.py", "upload_statement"),
     }
 )
 
@@ -98,7 +102,7 @@ def _handler_re_raises_only(handler: ast.ExceptHandler) -> bool:
 
 
 def _scan_router_violations(path: Path) -> set[str]:
-    name = path.name
+    name = path.relative_to(ROUTER_DIR).as_posix()
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     violations: set[str] = set()
 
@@ -160,15 +164,21 @@ def _scan_router_violations(path: Path) -> set[str]:
     return violations
 
 
+def _router_files() -> list[Path]:
+    return sorted(
+        path for directory in API_ROUTER_DIRS for path in directory.rglob("*.py") if path != directory / "__init__.py"
+    )
+
+
 def _all_router_violations() -> dict[str, set[str]]:
     result: dict[str, set[str]] = {}
     for directory in API_ROUTER_DIRS:
-        for path in sorted(directory.glob("*.py")):
-            if path.name == "__init__.py":
+        for path in sorted(directory.rglob("*.py")):
+            if path == directory / "__init__.py":
                 continue
             found = _scan_router_violations(path)
             if found:
-                result[path.name] = found
+                result[path.relative_to(directory).as_posix()] = found
     return result
 
 
@@ -289,15 +299,166 @@ def test_api_tests_do_not_import_src_routers() -> None:
 @pytest.mark.no_db
 def test_AC25_5_1_no_router_imports_another_router() -> None:
     offenders: list[str] = []
-    for path in sorted(p for p in ROUTER_DIR.glob("*.py") if p.name != "__init__.py"):
+    for path in _router_files():
+        rel = path.relative_to(ROUTER_DIR)
+        is_pkg_member = len(rel.parts) > 1
+        own_domain = rel.parts[0] if is_pkg_member else path.stem
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
-                if mod == "src.routers" or mod.startswith("src.routers.") or node.level > 0:
-                    offenders.append(f"{path.name}:{node.lineno} -> from {'.' * node.level}{mod} import ...")
+                if node.level > 0:
+                    if not is_pkg_member or node.level > 1:
+                        offenders.append(f"{rel.as_posix()}:{node.lineno} -> from {'.' * node.level}{mod} import ...")
+                elif mod == "src.routers":
+                    if not (is_pkg_member and all(a.name == own_domain for a in node.names)):
+                        offenders.append(f"{rel.as_posix()}:{node.lineno} -> from {mod} import ...")
+                elif mod.startswith("src.routers."):
+                    target_domain = mod.split(".")[2]
+                    if not (is_pkg_member and target_domain == own_domain):
+                        offenders.append(f"{rel.as_posix()}:{node.lineno} -> from {mod} import ...")
             elif isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name == "src.routers" or alias.name.startswith("src.routers."):
-                        offenders.append(f"{path.name}:{node.lineno} -> import {alias.name}")
+                    if alias.name == "src.routers":
+                        offenders.append(f"{rel.as_posix()}:{node.lineno} -> import {alias.name}")
+                    elif alias.name.startswith("src.routers."):
+                        target_domain = alias.name.split(".")[2]
+                        if not (is_pkg_member and target_domain == own_domain):
+                            offenders.append(f"{rel.as_posix()}:{node.lineno} -> import {alias.name}")
     assert not offenders, "router-to-router imports must not exist:\n" + "\n".join(offenders)
+
+
+@pytest.mark.no_db
+def test_AC12_29_1_routers_use_status_constants() -> None:
+    raw_re = re.compile(r"status_code\s*=\s*\d")
+    offenders = [
+        f"{py.relative_to(ROUTER_DIR).as_posix()}:{ln}"
+        for py in _router_files()
+        for ln, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1)
+        if raw_re.search(line)
+    ]
+    assert not offenders, f"Raw integer status_code literals forbidden in routers: {offenders}"
+
+
+@pytest.mark.no_db
+def test_AC12_29_2_routers_have_no_in_memory_pagination() -> None:
+    slice_offenders: list[str] = []
+    for py in _router_files():
+        rel = py.relative_to(ROUTER_DIR).as_posix()
+        tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
+                "_page_fields",
+                "_paged_allocation",
+            }:
+                slice_offenders.append(f"{rel}:{node.lineno} defines {node.name}")
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+                slice_src = ast.unparse(node.slice)
+                if "offset" in slice_src or "limit" in slice_src:
+                    slice_offenders.append(f"{rel}:{node.lineno} slices by {slice_src}")
+    assert slice_offenders == [], f"In-memory pagination helpers/slices forbidden in routers: {slice_offenders}"
+
+
+def _top_models(path: Path) -> set[str]:
+    return {
+        n.name
+        for n in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(n, ast.ClassDef)
+        and any(
+            (isinstance(b, ast.Name) and b.id == "BaseModel")
+            or (isinstance(b, ast.Attribute) and b.attr == "BaseModel")
+            for b in n.bases
+        )
+    }
+
+
+@pytest.mark.no_db
+def test_AC_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
+    dishonest_re = re.compile(r"(?:DbSession|CurrentUserId)\s*=\s*None")
+    dishonest, norm_defs, req_defs = [], [], []
+    for path in sorted(_SRC_DIR.rglob("*.py")):
+        rel, src = path.relative_to(_SRC_DIR).as_posix(), path.read_text(encoding="utf-8")
+        dishonest.extend(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}" for m in dishonest_re.finditer(src))
+        for node in (
+            ast.walk(ast.parse(src, filename=str(path))) if ("normalize_currency" in src or "request_id" in src) else ()
+        ):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                norm_defs.append(
+                    f"{rel}:{node.lineno}"
+                ) if node.name == "normalize_currency" and rel != "schemas/base.py" else None
+                req_defs.append(f"{rel}:{node.name}") if node.name in {
+                    "_current_request_id",
+                    "current_request_id",
+                    "ensure_request_id",
+                } else None
+    assert (
+        not (
+            {n for p in _router_files() for n in _top_models(p)}
+            & {n for p in sorted((_SRC_DIR / "schemas").rglob("*.py")) for n in _top_models(p)}
+        )
+        and not dishonest
+        and not norm_defs
+    )
+    assert req_defs == ["observability/audit.py:current_request_id", "observability/audit.py:ensure_request_id"]
+    api_routes = [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
+    assert {
+        r.path: r.endpoint.__module__ for r in api_routes if r.path in {"/livez", "/readyz", "/health"}
+    } == dict.fromkeys(("/livez", "/readyz", "/health"), "infra2_sdk.service")
+
+
+@pytest.mark.no_db
+def test_issue3123_router_inventory_and_domain_boundaries() -> None:
+    """Exact 11 domain/auth routers exist and stay decoupled from non-owning domain internals."""
+    router_modules = {
+        path.stem if path.is_file() else path.name
+        for path in sorted(ROUTER_DIR.iterdir())
+        if (path.is_file() and path.suffix == ".py" and path.name != "__init__.py")
+        or (path.is_dir() and (path / "__init__.py").is_file())
+    }
+    assert router_modules == {
+        "accounts",
+        "auth",
+        "chat",
+        "journal",
+        "portfolio",
+        "pricing",
+        "reconciliation",
+        "reports",
+        "statements",
+        "user_settings",
+        "workflow",
+    }
+
+    def _find_forbidden_imports(target_name: str, forbidden_prefixes: tuple[str, ...]) -> list[str]:
+        target_path = ROUTER_DIR / target_name
+        py_files = sorted(target_path.rglob("*.py")) if target_path.is_dir() else [target_path]
+        leaks: list[str] = []
+        for py in py_files:
+            rel = py.relative_to(ROUTER_DIR).as_posix()
+            tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    targets = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+                    if any(
+                        target == prefix or target.startswith(f"{prefix}.")
+                        for target in targets
+                        for prefix in forbidden_prefixes
+                    ):
+                        leaks.append(f"{rel}:{node.lineno}: from {node.module}")
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if any(alias.name == p or alias.name.startswith(f"{p}.") for p in forbidden_prefixes):
+                            leaks.append(f"{rel}:{node.lineno}: import {alias.name}")
+        return leaks
+
+    pricing_leaks = _find_forbidden_imports("pricing.py", ("src.extraction", "src.portfolio", "src.reporting"))
+    assert pricing_leaks == [], f"routers/pricing.py leaks cross-domain imports: {pricing_leaks}"
+
+    reconciliation_leaks = _find_forbidden_imports("reconciliation", ("src.extraction", "src.ledger"))
+    assert reconciliation_leaks == [], f"routers/reconciliation leaks cross-domain imports: {reconciliation_leaks}"
+
+    reports_leaks = _find_forbidden_imports("reports", ("src.pricing.FxRate",))
+    assert reports_leaks == [], f"routers/reports leaks cross-domain ORM imports: {reports_leaks}"
+
+    statements_leaks = _find_forbidden_imports("statements", ("src.ledger.Account",))
+    assert statements_leaks == [], f"routers/statements leaks cross-domain ORM imports: {statements_leaks}"

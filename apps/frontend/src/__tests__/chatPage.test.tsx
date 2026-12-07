@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChatPage from "@/app/(main)/chat/page";
-import { CONSENT_KEY } from "@/lib/chatStorage";
+import { CONSENT_KEY } from "@/lib/advisor/chatStorage";
 import { setTestUrl } from "./helpers/nextNavigation";
 import * as X from "./helpers/shellTestFixtures";
 

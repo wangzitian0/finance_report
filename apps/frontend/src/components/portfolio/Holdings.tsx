@@ -12,7 +12,7 @@ import { ProvenanceBadge } from "@/components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiOperation } from "@/lib/api";
-import { NO_PURCHASE_RECORDED } from "@/lib/portfolioPerformance";
+import { NO_PURCHASE_RECORDED } from "@/lib/portfolio/portfolioPerformance";
 
 const VERIFICATION_BADGES: Record<string, { label: string; cls: string }> = {
   VERIFIED_DUAL_TABLE: { label: "Verified Dual-Table", cls: "badge-success" },

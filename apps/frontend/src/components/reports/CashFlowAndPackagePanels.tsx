@@ -28,12 +28,12 @@ import {
   packageTocLinks,
   type LineagePanelState,
 } from "@/components/reports/package/shared";
-import { track, ANALYTICS_EVENTS } from "@/lib/analytics";
+import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
 import { compareAmounts, formatCurrencyLocale, toDecimal } from "@/lib/audit/money";
 import { formatDateDisplay } from "@/lib/date";
-import { lineageQuery } from "@/lib/lineage";
-import { loadLineageAnchorForLine } from "@/lib/packageEvidence";
+import { lineageQuery } from "@/lib/reporting/lineage";
+import { loadLineageAnchorForLine } from "@/lib/reporting/packageEvidence";
 import { useApiQuery } from "@/hooks/useApiQuery";
 import {
   generatePackageSnapshot,

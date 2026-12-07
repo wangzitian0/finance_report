@@ -13,7 +13,7 @@ import type {
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { formatCurrencyLocale } from "@/lib/audit/money";
-import { formatCategoryLabel, getCategoriesForDirection } from "@/lib/categories";
+import { formatCategoryLabel, getCategoriesForDirection } from "@/lib/extraction/categories";
 import { confidenceLabel, institutionLabel, statementDisplayTitle } from "@/lib/statusLabels";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { useRouter } from "next/navigation";
@@ -22,7 +22,7 @@ import { MessageSquareText, Check } from "lucide-react";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import { useToast } from "@/components/ui/Toast";
-import { PENDING_CHAT_PROMPT_KEY } from "@/lib/chatStorage";
+import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 
 /**
  * The confidence badge of one statement row, in the statement table and in the low-confidence

@@ -1,7 +1,7 @@
 "use client";
 
 import { compareAmounts, formatCurrencyLocale } from "@/lib/audit/money";
-import { computeMarketValuePerformance, NO_PURCHASE_RECORDED } from "@/lib/portfolioPerformance";
+import { computeMarketValuePerformance, NO_PURCHASE_RECORDED } from "@/lib/portfolio/portfolioPerformance";
 import {
   formatSignedPercentFromPercentValue,
   formatPercentFromPercentValue,

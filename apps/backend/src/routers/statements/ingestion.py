@@ -1,0 +1,280 @@
+"""Statement upload, listing, retrieval, and retirement routes."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import mimetypes
+from datetime import date
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from fastapi.responses import Response
+from sqlalchemy.exc import IntegrityError
+
+import src.routers.statements as _pkg
+from src.deps import Ctx, Pagination, ReadCtx
+from src.extraction import (
+    DEFAULT_STALE_AFTER_DAYS,
+    BankStatementStatus,
+    ParseJob,
+    RetireStatementCommand,
+    RunActorKind,
+    RunHints,
+    RunKind,
+    RunTrigger,
+    StatementSummary,
+)
+from src.platform import (
+    BadGatewayError,
+    ConflictError,
+    DomainError,
+    InternalServiceError,
+    ResourceNotFoundError,
+    ServiceUnavailableError,
+    ValidationFailedError,
+)
+from src.runtime import StorageError
+from src.schemas import AccountCoverageListResponse, BankStatementListResponse, BankStatementResponse
+
+router = APIRouter()
+
+
+@router.post("", response_model=BankStatementResponse, status_code=status.HTTP_202_ACCEPTED)
+async def upload_statement(
+    file: UploadFile = File(...),
+    institution: Annotated[str | None, Form()] = None,
+    account_id: Annotated[UUID | None, Form()] = None,
+    *,
+    ctx: Ctx,
+) -> BankStatementResponse:
+    """Upload a financial statement and enqueue parsing."""
+    db, user_id = ctx.db, ctx.user_id
+    filename = Path(file.filename or "unknown").name or "unknown"
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "pdf"
+    if extension not in _pkg._ALLOWED_EXTENSIONS:
+        raise ValidationFailedError(f"Unsupported file type: {extension}")
+
+    institution = institution.strip() if institution else None
+    if extension == "csv" and not institution:
+        raise ValidationFailedError("Institution is required for CSV uploads. Please select an institution and retry.")
+
+    content = await _pkg._read_bounded_upload(file, max_bytes=_pkg.MAX_UPLOAD_BYTES)
+    file_hash = hashlib.sha256(content).hexdigest()
+
+    if account_id is not None:
+        await _pkg.account_service.ensure_owned_account(db, user_id, account_id)
+
+    if await _pkg.has_duplicate_statement_hash(db, user_id, file_hash):
+        raise ConflictError("Duplicate statement upload")
+
+    await db.rollback()
+    statement_id = uuid4()
+    request_id = _pkg.ensure_request_id()
+    file_hash_prefix = file_hash[:12]
+    _pkg.logger.info(
+        "statement.upload.accepted",
+        audit_event="statement.upload.accepted",
+        request_id=request_id,
+        user_id=str(user_id),
+        statement_id=str(statement_id),
+        filename=filename,
+        file_type=extension,
+        institution=institution or "(auto-detect)",
+        file_size_bytes=len(content),
+        file_hash_prefix=file_hash_prefix,
+        has_account_id=account_id is not None,
+    )
+    storage_key = _pkg.build_statement_storage_key(statement_id=statement_id, file_hash=file_hash, extension=extension)
+    storage = _pkg.StorageService()
+    try:
+        await _pkg.run_in_threadpool(
+            storage.upload_bytes,
+            key=storage_key,
+            content=content,
+            content_type=mimetypes.guess_type(filename)[0] or "application/pdf",
+        )
+    except StorageError as exc:
+        _pkg.logger.error(
+            "statement.upload.storage_failed",
+            audit_event="statement.upload.storage_failed",
+            request_id=request_id,
+            statement_id=str(statement_id),
+            phase="storage_upload_failed",
+            progress=None,
+            filename=filename,
+            file_type=extension,
+            file_size_bytes=len(content),
+            file_hash_prefix=file_hash_prefix,
+            error_type=type(exc).__name__,
+            safe_error_message=_pkg.safe_error_message(str(exc)),
+        )
+        raise ServiceUnavailableError(str(exc)) from exc
+
+    _pkg.logger.info(
+        "statement.upload.storage_saved",
+        audit_event="statement.upload.storage_saved",
+        request_id=request_id,
+        statement_id=str(statement_id),
+        storage_key=storage_key,
+        file_hash_prefix=file_hash_prefix,
+    )
+
+    statement = StatementSummary(
+        id=statement_id,
+        user_id=user_id,
+        account_id=account_id,
+        file_hash=file_hash,
+        institution=institution or "Pending Detection",
+        status=BankStatementStatus.PARSING,
+    )
+    db.add(statement)
+    try:
+        await db.flush()
+        await _pkg.register_statement_source(
+            db, statement=statement, storage_key=storage_key, original_filename=filename
+        )
+        run = await _pkg.create_run(
+            db,
+            statement_id=statement_id,
+            user_id=user_id,
+            kind=RunKind.EXTRACT,
+            actor_kind=RunActorKind.USER,
+            trigger=RunTrigger.UPLOAD,
+            hints=RunHints(),
+        )
+        run_id = run.id
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        try:
+            await _pkg.run_in_threadpool(storage.delete_object, storage_key)
+        except StorageError as store_exc:
+            _pkg.logger.error(
+                "Failed to clean up storage object after DB error",
+                error=str(store_exc),
+                error_id=_pkg.ErrorIds.STORAGE_DELETE_FAILED,
+            )
+        if isinstance(exc, IntegrityError):
+            raise ConflictError("Duplicate statement upload") from exc
+        if isinstance(exc, DomainError):
+            raise
+        raise InternalServiceError("Failed to persist statement metadata") from exc
+
+    response = await _pkg._compose_statement_response_by_id(db, statement_id, user_id)
+    await db.commit()
+    await _pkg._enqueue_parse_job(
+        db,
+        job=ParseJob(
+            statement_id=statement_id,
+            run_id=run_id,
+            filename=filename,
+            institution=institution,
+            user_id=user_id,
+            account_id=account_id,
+            file_hash=file_hash,
+            storage_key=storage_key,
+            request_id=request_id,
+        ),
+        content=content,
+        file_type=extension,
+    )
+    return response
+
+
+@router.get("", response_model=BankStatementListResponse)
+async def list_statements(*, ctx: ReadCtx, pagination: Pagination) -> BankStatementListResponse:
+    """List non-retired statements for the current user."""
+    return await _pkg._list_statements_page_response(
+        ctx.db,
+        ctx.user_id,
+        pending_review_only=False,
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
+
+
+@router.get("/pending-review", response_model=BankStatementListResponse)
+async def list_pending_review(*, ctx: ReadCtx, pagination: Pagination) -> BankStatementListResponse:
+    """List statements pending Stage 1 human review."""
+    return await _pkg._list_statements_page_response(
+        ctx.db,
+        ctx.user_id,
+        pending_review_only=True,
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
+
+
+@router.get("/coverage", response_model=AccountCoverageListResponse)
+async def list_statement_coverage(
+    ctx: ReadCtx,
+    as_of: date | None = Query(None, description="Date used for stale-account evaluation"),
+    stale_after_days: int = Query(
+        DEFAULT_STALE_AFTER_DAYS,
+        ge=1,
+        le=366,
+        description="Number of days after latest confirmed source date before an account is stale",
+    ),
+) -> AccountCoverageListResponse:
+    """List statement coverage status for active accounts."""
+    return await _pkg.get_account_statement_coverage(
+        ctx.db,
+        ctx.user_id,
+        as_of=as_of,
+        stale_after_days=stale_after_days,
+    )
+
+
+@router.get("/{statement_id}", response_model=BankStatementResponse)
+async def get_statement(statement_id: UUID, ctx: ReadCtx) -> BankStatementResponse:
+    """Get a statement with all its transactions."""
+    response = await _pkg._compose_statement_response(
+        ctx.db, await _pkg._get_statement_or_404(ctx.db, statement_id, ctx.user_id), ctx.user_id
+    )
+    kind = (await _pkg.active_run_kinds(ctx.db, [statement_id])).get(statement_id)
+    response.active_run_kind = kind.value if kind is not None else None
+    return response
+
+
+@router.get(
+    "/{statement_id}/document",
+    responses={
+        200: {
+            "description": "Original uploaded statement document bytes.",
+            "content": {"application/pdf": {}, "text/csv": {}, "image/png": {}, "image/jpeg": {}},
+        }
+    },
+)
+async def get_statement_document(statement_id: UUID, ctx: ReadCtx) -> Response:
+    """Stream the original uploaded document for a statement, same-origin."""
+    db, user_id = ctx.db, ctx.user_id
+    statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
+    uploaded_document = await _pkg._resolve_uploaded_document(db, statement, user_id)
+    if uploaded_document is None:
+        raise ResourceNotFoundError("No uploaded document is associated with this statement")
+    try:
+        content = await asyncio.to_thread(_pkg.StorageService().get_object, uploaded_document.file_path)
+    except StorageError as exc:
+        _pkg.logger.warning("Could not fetch statement document", error=str(exc), statement_id=str(statement_id))
+        raise BadGatewayError("Statement document is temporarily unavailable") from exc
+    media_type = mimetypes.guess_type(uploaded_document.original_filename)[0] or "application/pdf"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete("/{statement_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_statement(statement_id: UUID, ctx: Ctx) -> None:
+    """Retire a statement from product views while retaining source history."""
+    await _pkg.retire_statement(
+        ctx.db,
+        RetireStatementCommand(statement_id=statement_id, user_id=ctx.user_id),
+        base_currency=await ctx.get_base_currency(),
+        dependencies=_pkg.compose_statement_posting_dependencies(),
+    )
+    await ctx.db.flush()

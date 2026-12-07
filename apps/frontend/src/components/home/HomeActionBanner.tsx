@@ -6,8 +6,8 @@ import { ArrowRight, ShieldCheck } from "lucide-react";
 import { nextActionLabel, nextActionSummary, workflowStateCopy } from "@/components/workflow/workflowFormat";
 import { useAttentionQueue } from "@/hooks/useAttentionQueue";
 import { isWorkflowStatusResponse, useWorkflowStatusQuery } from "@/hooks/useWorkflowStatus";
-import type { AttentionItem } from "@/lib/attention";
-import { NEEDS_YOU_HREF, withAttentionSource } from "@/lib/attentionNavigation";
+import type { AttentionItem } from "@/lib/workflow/attention";
+import { NEEDS_YOU_HREF, withAttentionSource } from "@/lib/workflow/attentionNavigation";
 import { countLabel } from "@/lib/statusLabels";
 import type { WorkflowStatusResponse } from "@/lib/types";
 

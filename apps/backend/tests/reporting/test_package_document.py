@@ -135,7 +135,9 @@ def test_AC_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
     )
     assert {b.code for b in draft.blockers} == {"unproven_package_input"}
 
-    router_src = (REPOSITORY_ROOT / "apps/backend/src/routers/reports.py").read_text()
+    router_src = "\n".join(
+        p.read_text() for p in sorted((REPOSITORY_ROOT / "apps/backend/src/routers/reports").glob("*.py"))
+    )
     asm_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/package_document.py").read_text()
     trace_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/report_traceability.py").read_text()
     assert "PackageAssembler," in router_src and all(

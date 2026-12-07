@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import ChatPanel from "@/components/chat/ChatPanel";
-import { CONSENT_KEY, PENDING_CHAT_PROMPT_KEY } from "@/lib/chatStorage";
+import { CONSENT_KEY, PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 
 export default function ChatPageClient() {
   const searchParams = useSearchParams();

@@ -5,7 +5,7 @@ import {
   ANALYTICS_EVENTS,
   sanitizeAnalyticsProps,
   track,
-} from "@/lib/analytics";
+} from "@/lib/observability/analytics";
 const openPanelProps = vi.hoisted(() => ({
   current: null as Record<string, unknown> | null,
 }));

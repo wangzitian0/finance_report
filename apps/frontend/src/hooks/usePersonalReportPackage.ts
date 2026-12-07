@@ -10,7 +10,7 @@ import {
   packagePeriodRequest,
   reportPeriodError,
   packageSnapshotRequest,
-} from "@/lib/reportPackage";
+} from "@/lib/reporting/reportPackage";
 import { SHARED_STALE_MS } from "@/lib/sharedQueries";
 import {
   normalizePersonalReportPackagePreview,

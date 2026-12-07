@@ -13,7 +13,7 @@ import {
   nodeLabel,
   nodeSourceHref,
   type LineageAnchor,
-} from "@/lib/lineage";
+} from "@/lib/reporting/lineage";
 import { allocationClassLabel } from "@/lib/statusLabels";
 import type {
   AccountLineageResponse,

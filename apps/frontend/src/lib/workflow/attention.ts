@@ -1,4 +1,4 @@
-// EPIC-022 PR6 (#864): make confidence a first-class, navigable concept.
+// Make confidence a first-class, navigable concept.
 //
 // Today "what needs my attention" is scattered across statement confidence
 // scores, balance validation, reconciliation review, unmatched transactions,

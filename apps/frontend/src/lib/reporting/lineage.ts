@@ -4,7 +4,7 @@ export type LineageAnchor = {
   node_kind?: string;
 };
 
-// Shared evidence-lineage helpers (EPIC-022 AC22.3.4). Used by the Personal
+// Shared evidence-lineage helpers. Used by the Personal
 // Report Package traceability appendix and by Balance Sheet / Income Statement
 // amount drill-down, so both reach the same `/api/statements/evidence-lineage` graph.
 

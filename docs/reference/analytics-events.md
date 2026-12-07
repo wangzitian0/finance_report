@@ -1,5 +1,5 @@
 # Product Analytics Event Taxonomy
-Product analytics flows through OpenPanel. Page-views are automatic (`Analytics` in `apps/frontend/src/components/RootClients.tsx`); product/funnel events go through the typed, non-blocking, PII-safe wrapper `track(event, props)` in [`apps/frontend/src/lib/analytics.ts`](../../apps/frontend/src/lib/analytics.ts). Only the named events below are allowed (`ANALYTICS_EVENTS`) — add new events to
+Product analytics flows through OpenPanel. Page-views are automatic (`Analytics` in `apps/frontend/src/components/RootClients.tsx`); product/funnel events go through the typed, non-blocking, PII-safe wrapper `track(event, props)` in [`apps/frontend/src/lib/observability/analytics.ts`](../../apps/frontend/src/lib/observability/analytics.ts). Only the named events below are allowed (`ANALYTICS_EVENTS`) — add new events to
 that module and this doc rather than passing arbitrary strings (EPIC-022 AC22.18, #1109).
 ## Events
 | Event | Wire name | When | Allowed properties |

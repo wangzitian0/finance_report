@@ -5,7 +5,7 @@ import {
   lineDetailsQueryOptions,
   manifestEntriesQueryOptions,
   policyDecisionsQueryOptions,
-} from "@/lib/packageEvidence";
+} from "@/lib/reporting/packageEvidence";
 import { countLabel, humanizeIdentifier } from "@/lib/statusLabels";
 import type {
   PersonalReportPackageDocument,
