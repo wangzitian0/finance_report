@@ -43,6 +43,14 @@ from src.extraction.base.disposition import (
     StatementDispositionPolicySnapshot,
     StatementTransaction,
 )
+from src.extraction.base.read_models import (
+    AtomicPositionColumnLimits,
+    AtomicPositionFact,
+    AtomicTransactionView,
+    StatementDataQualityRow,
+    StatementSummaryView,
+    UploadedDocumentView,
+)
 from src.extraction.base.result import (
     SOURCE_CAPABILITIES,
     ExtractedPositionFact,
@@ -78,6 +86,9 @@ __all__ = [
     "AccountCoverageListResponse",
     "AccountCoverageResponse",
     "AiSettingsDefaults",
+    "AtomicPositionColumnLimits",
+    "AtomicPositionFact",
+    "AtomicTransactionView",
     "DispositionCommand",
     "evaluate_auto_accept_preference",
     "evaluate_classification_enabled",
@@ -112,6 +123,7 @@ __all__ = [
     "SourceCapabilityStatus",
     "SourceProvenance",
     "StatementBalanceFact",
+    "StatementDataQualityRow",
     "StatementExtractionResult",
     "StatementIngestionConfigurationError",
     "StatementIngestionError",
@@ -119,6 +131,8 @@ __all__ = [
     "StatementIngestionStatus",
     "StatementDispositionPolicySnapshot",
     "StatementSourceType",
+    "StatementSummaryView",
     "StatementTransaction",
+    "UploadedDocumentView",
     "supports_reviewed_statement_envelope",
 ]

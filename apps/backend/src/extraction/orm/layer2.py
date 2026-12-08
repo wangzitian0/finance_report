@@ -2,7 +2,6 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
 from typing import Any
 from uuid import UUID
 
@@ -27,20 +26,8 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.extraction.base.source_vocabulary import TransactionDirection
+from src.extraction.base.source_vocabulary import AssetType, TransactionDirection
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-
-class AssetType(str, Enum):
-    """Type of financial asset."""
-
-    STOCK = "stock"
-    BOND = "bond"
-    ETF = "etf"
-    MUTUAL_FUND = "mutual_fund"
-    PROPERTY = "property"
-    CASH = "cash"
-    OTHER = "other"
 
 
 class AtomicTransaction(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):

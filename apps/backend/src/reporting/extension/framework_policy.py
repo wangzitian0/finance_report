@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import canonical_json_digest
-from src.extraction import AssetType, AtomicPosition
+from src.extraction import AssetType, AtomicPositionFact, list_atomic_positions_for_user
 from src.ledger import (
     Account,
     AccountType,
@@ -345,7 +345,7 @@ def _anchor(
     )
 
 
-def _position_domain_and_instrument(position: AtomicPosition) -> tuple[PolicyFactDomain, str]:
+def _position_domain_and_instrument(position: AtomicPositionFact) -> tuple[PolicyFactDomain, str]:
     if position.asset_type is None:
         return PolicyFactDomain.UNSUPPORTED, "unknown_asset"
     return _ASSET_MAP.get(position.asset_type, (PolicyFactDomain.UNSUPPORTED, position.asset_type.value))
@@ -497,14 +497,8 @@ async def framework_policy_facts_for_user(
                 )
             )
 
-    pos_rows = (
-        await db.scalars(
-            select(AtomicPosition)
-            .where(AtomicPosition.user_id == user_id, AtomicPosition.snapshot_date <= as_of_date)
-            .order_by(AtomicPosition.snapshot_date.desc(), AtomicPosition.created_at.desc())
-        )
-    ).all()
-    latest_by_ident: dict[str, AtomicPosition] = {}
+    pos_rows = await list_atomic_positions_for_user(db, user_id, as_of_date=as_of_date)
+    latest_by_ident: dict[str, AtomicPositionFact] = {}
     for position in pos_rows:
         latest_by_ident.setdefault(position.asset_identifier.strip().upper(), position)
     seen_positions = set(latest_by_ident)

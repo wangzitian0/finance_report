@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -29,7 +29,7 @@ from src.reconciliation import TransactionCategory
 from src.schemas.base import ListResponse, default_list
 
 if TYPE_CHECKING:
-    from src.extraction import AtomicTransaction, StatementSummary, UploadedDocument
+    from src.extraction import AtomicTransactionView, StatementSummaryView, UploadedDocumentView
     from src.reconciliation import ClassificationSuggestion
 
 
@@ -85,7 +85,7 @@ class AtomicTransactionResponse(BaseModel):
     @classmethod
     def from_atomic(
         cls,
-        txn: AtomicTransaction,
+        txn: AtomicTransactionView,
         statement_id: UUID | None = None,
         suggestion: ClassificationSuggestion | None = None,
         source_row: int | None = None,
@@ -173,7 +173,9 @@ class BankStatementResponse(BankStatementListItemResponse):
     quarantined_transactions: list[QuarantinedTransactionPreview] = default_list()
 
 
-def _statement_issue_codes_from_summary(summary: StatementSummary, *, is_brokerage: bool) -> list[StatementIssueCode]:
+def _statement_issue_codes_from_summary(
+    summary: StatementSummaryView, *, is_brokerage: bool
+) -> list[StatementIssueCode]:
     if summary.status not in (
         BankStatementStatus.PARSED,
         BankStatementStatus.REJECTED,
@@ -203,8 +205,8 @@ def _statement_issue_codes_from_summary(summary: StatementSummary, *, is_brokera
 
 
 def compose_statement_list_item_response(
-    summary: StatementSummary,
-    uploaded_document: UploadedDocument | None,
+    summary: StatementSummaryView,
+    uploaded_document: UploadedDocumentView | None,
 ) -> BankStatementListItemResponse:
     file_path = uploaded_document.file_path if uploaded_document else ""
     original_filename = uploaded_document.original_filename if uploaded_document else ""
@@ -242,9 +244,9 @@ def compose_statement_list_item_response(
 
 
 def compose_statement_response(
-    summary: StatementSummary,
-    uploaded_document: UploadedDocument | None,
-    atomic_txns: list[AtomicTransaction],
+    summary: StatementSummaryView,
+    uploaded_document: UploadedDocumentView | None,
+    atomic_txns: Sequence[AtomicTransactionView],
     suggestions: Mapping[UUID, ClassificationSuggestion] | None = None,
 ) -> BankStatementResponse:
     base_item = compose_statement_list_item_response(summary, uploaded_document)

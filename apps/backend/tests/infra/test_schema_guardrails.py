@@ -266,11 +266,21 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
     """Explicit orm_registry registers all 50 tables and cleaned package roots export zero ORM tables."""
     import importlib
 
+    import src.extraction as extraction_pkg
     import src.ledger as ledger_pkg
 
     assert len(Base.metadata.tables) == 50
     assert {"counter_tally", "report_snapshots", "users", "outbox"} <= set(Base.metadata.tables)
     assert "JournalAuditLog" not in ledger_pkg.__all__
+    assert "AtomicPosition" not in extraction_pkg.__all__
+    for hidden_attr in (
+        "AtomicPosition",
+        "ReviewedStatementEnvelope",
+        "StatementExtractionResultRecord",
+        "_StatementRun",
+        "_BankCustodyBinding",
+    ):
+        assert not hasattr(extraction_pkg, hidden_attr), f"Unexpected ORM attr on src.extraction: {hidden_attr}"
 
     cleaned = (
         "advisor",

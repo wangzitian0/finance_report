@@ -109,7 +109,7 @@ async def run_balance_sheet_diagnostics(
     include_restricted: bool = DEFAULT_INCLUDE_RESTRICTED,
 ) -> EquationDiagnosticResult:
     """Execute end-to-end accounting equation diagnostics against ledger & statements."""
-    from src.extraction import BankStatementStatus, StatementSummary
+    from src.extraction import count_pending_statement_summaries
     from src.ledger import Account
     from src.reporting.extension.balance_sheet import generate_balance_sheet
 
@@ -122,22 +122,7 @@ async def run_balance_sheet_diagnostics(
         base_currency=base_currency,
         include_restricted=include_restricted,
     )
-    pending_count = (
-        await db.scalar(
-            select(func.count(StatementSummary.id))
-            .where(StatementSummary.user_id == user_id)
-            .where(
-                StatementSummary.status.in_(
-                    [
-                        BankStatementStatus.UPLOADED,
-                        BankStatementStatus.PARSING,
-                        BankStatementStatus.PARSED,
-                    ]
-                )
-            )
-        )
-        or 0
-    )
+    pending_count = await count_pending_statement_summaries(db, user_id)
     currency_count = (
         await db.scalar(select(func.count(func.distinct(Account.currency))).where(Account.user_id == user_id)) or 0
     )

@@ -12,7 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicPosition
+from src.extraction import AtomicPositionFact
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.ledger import Account
 from src.observability import get_logger
@@ -49,7 +49,7 @@ async def _get_active_positions_with_atomics(
     as_of_date: date,
     *,
     base_currency: str | None = None,
-) -> list[tuple[AtomicPosition, Decimal]]:
+) -> list[tuple[AtomicPositionFact, Decimal]]:
     """
     Fetch positions held as of as_of_date and their latest atomic snapshots in batch.
 
@@ -92,7 +92,7 @@ async def _get_active_positions_with_atomics(
 
 def _build_allocation(
     enriched: list[tuple],
-    key_fn: Callable[[AtomicPosition], str],
+    key_fn: Callable[[AtomicPositionFact], str],
 ) -> list[AllocationBreakdown]:
     """Build allocation breakdowns from enriched position data."""
     items = [AllocationItem(category=key_fn(atomic), value=value_base) for atomic, value_base in enriched]

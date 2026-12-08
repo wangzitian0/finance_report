@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body
 
 import src.routers.statements as _pkg
 from src.deps import Ctx, ReadCtx
-from src.extraction import AtomicTransaction, ReviewedStatementEnvelopeCommand, RunHints, StatementSummary
+from src.extraction import AtomicTransactionView, ReviewedStatementEnvelopeCommand, RunHints, StatementSummaryView
 from src.platform import PreconditionFailedError, ServiceUnavailableError
 from src.runtime import StorageError
 from src.schemas import BankStatementResponse, StatementDecisionRequest
@@ -36,7 +36,7 @@ from src.schemas.extraction import (
 router = APIRouter()
 
 
-def _approval_response(statement: StatementSummary, created_count: int) -> Stage1ApprovalResponse:
+def _approval_response(statement: StatementSummaryView, created_count: int) -> Stage1ApprovalResponse:
     return Stage1ApprovalResponse(
         id=statement.id,
         account_id=statement.account_id,
@@ -287,7 +287,7 @@ async def get_review_conflicts(statement_id: UUID, ctx: ReadCtx) -> ReviewConfli
     statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
     transactions = await _pkg.resolve_statement_transactions(db, statement)
 
-    def _candidate(txn: AtomicTransaction) -> ReviewConflictCandidate:
+    def _candidate(txn: AtomicTransactionView) -> ReviewConflictCandidate:
         return ReviewConflictCandidate(
             id=txn.id,
             txn_date=txn.txn_date,

@@ -16,11 +16,11 @@ from src.composition import (
     submit_parse_pipeline,
 )
 from src.extraction import (
-    AtomicTransaction,
+    AtomicTransactionView,
     BankStatementStatus,
     EvidenceTraversalStep,
     RelationalLineageNode,
-    StatementSummary,
+    StatementSummaryView,
     active_run_kinds,
     approve_statement_workflow,
     assign_statement_account,
@@ -118,7 +118,7 @@ def _edge_dto(step: EvidenceTraversalStep, *, direction: str) -> EvidenceLineage
     )
 
 
-def _txn_direction(txn: AtomicTransaction) -> Literal["IN", "OUT"] | None:
+def _txn_direction(txn: AtomicTransactionView) -> Literal["IN", "OUT"] | None:
     val = txn.direction.value if hasattr(txn.direction, "value") else txn.direction
     if val == "IN":
         return "IN"
@@ -128,7 +128,7 @@ def _txn_direction(txn: AtomicTransaction) -> Literal["IN", "OUT"] | None:
 
 
 async def _compose_statement_response(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID
+    db: AsyncSession, statement: StatementSummaryView, user_id: UUID
 ) -> BankStatementResponse:
     uploaded_document = await _resolve_uploaded_document(db, statement, user_id)
     transactions = await resolve_statement_transactions(db, statement)
@@ -136,7 +136,7 @@ async def _compose_statement_response(
     return compose_statement_response(statement, uploaded_document, transactions, suggestions=suggestions)
 
 
-async def _get_statement_or_404(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummary:
+async def _get_statement_or_404(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummaryView:
     stmt = await get_active_statement_by_id(db, statement_id, user_id)
     if stmt is None:
         raise ResourceNotFoundError("Statement not found")

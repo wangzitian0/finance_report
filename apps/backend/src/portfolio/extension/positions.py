@@ -9,13 +9,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, InvalidCurrencyError
 from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
-from src.extraction import AtomicPosition
+from src.extraction import list_latest_atomic_positions_by_asset_broker
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.ledger import Account, AccountType, account_service
 from src.observability import get_logger
@@ -76,28 +76,7 @@ class PositionService:
         """
         result = ReconcileResult()
 
-        latest_subquery = (
-            select(
-                AtomicPosition.id,
-                func.row_number()
-                .over(
-                    partition_by=[AtomicPosition.asset_identifier, AtomicPosition.broker],
-                    order_by=AtomicPosition.snapshot_date.desc(),
-                )
-                .label("rn"),
-            )
-            .where(AtomicPosition.user_id == user_id)
-            .subquery()
-        )
-
-        query = (
-            select(AtomicPosition)
-            .join(latest_subquery, AtomicPosition.id == latest_subquery.c.id)
-            .where(latest_subquery.c.rn == 1)
-        )
-
-        db_result = await db.execute(query)
-        latest_snapshots = db_result.scalars().all()
+        latest_snapshots = await list_latest_atomic_positions_by_asset_broker(db, user_id)
 
         for snap in latest_snapshots:
             # Validate snapshot data - defensive check against corrupted/legacy data

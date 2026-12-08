@@ -9,11 +9,11 @@ from datetime import date, timedelta
 from decimal import Decimal, localcontext
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
-from src.extraction import AtomicPosition
+from src.extraction import AtomicPositionFact, list_latest_atomic_positions_by_asset_broker
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.ledger import Account
 from src.observability import get_logger
@@ -30,7 +30,7 @@ async def batch_latest_atomic_positions(
     user_id: UUID,
     asset_identifiers: list[str],
     as_of_date: date,
-) -> dict[tuple[str, str | None], AtomicPosition]:
+) -> dict[tuple[str, str | None], AtomicPositionFact]:
     """
     Batch-fetch the latest AtomicPosition for each (asset_identifier, broker) pair.
 
@@ -48,38 +48,14 @@ async def batch_latest_atomic_positions(
         as_of_date: Fetch snapshots on or before this date
 
     Returns:
-        dict mapping (asset_identifier, broker) -> latest AtomicPosition
+        dict mapping (asset_identifier, broker) -> latest AtomicPositionFact
     """
-    if not asset_identifiers:
-        return {}
-    unique_identifiers = list(dict.fromkeys(asset_identifiers))
-
-    # Subquery: rank snapshots per (asset, broker) by date descending
-    row_num = (
-        func.row_number()
-        .over(
-            partition_by=[AtomicPosition.asset_identifier, AtomicPosition.broker],
-            order_by=AtomicPosition.snapshot_date.desc(),
-        )
-        .label("rn")
+    rows = await list_latest_atomic_positions_by_asset_broker(
+        db,
+        user_id,
+        asset_identifiers=asset_identifiers,
+        as_of_date=as_of_date,
     )
-
-    subq = (
-        select(AtomicPosition.id, row_num)
-        .where(
-            AtomicPosition.user_id == user_id,
-            AtomicPosition.asset_identifier.in_(unique_identifiers),
-            AtomicPosition.snapshot_date <= as_of_date,
-        )
-        .subquery()
-    )
-
-    # Join back to get full AtomicPosition rows where rn == 1
-    query = select(AtomicPosition).join(subq, AtomicPosition.id == subq.c.id).where(subq.c.rn == 1)
-
-    result = await db.execute(query)
-    rows = result.scalars().all()
-
     return {(row.asset_identifier, row.broker): row for row in rows}
 
 
