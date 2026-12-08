@@ -7,8 +7,14 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 from src.audit import to_money
 from src.composition import refresh_market_data_for_brokerage_import
-from src.deps import Ctx, ReadCtx
-from src.extraction import import_statement_brokerage_positions
+from src.database import get_session_maker
+from src.deps import Ctx, CurrentUserId, ReadCtx
+from src.extraction import (
+    execute_statement_brokerage_import,
+    log_brokerage_import_failure,
+    prepare_statement_brokerage_import,
+    record_brokerage_import_failure,
+)
 from src.observability import get_logger
 from src.platform import PreconditionFailedError, ResourceNotFoundError
 from src.portfolio import (
@@ -85,35 +91,97 @@ async def _allocation_response(
 
 
 @router.post("/brokerage-imports", response_model=BrokerageImportResponse, status_code=status.HTTP_200_OK)
-async def import_brokerage_positions(request: BrokerageImportRequest, ctx: Ctx) -> BrokerageImportResponse:
+async def import_brokerage_positions(
+    request: BrokerageImportRequest,
+    *,
+    user_id: CurrentUserId,
+) -> BrokerageImportResponse:
     """Import parsed brokerage holdings from a statement or payload into AtomicPosition and ManagedPosition."""
-    db, user_id = ctx.db, ctx.user_id
+    maker = get_session_maker()
     if request.statement_id is not None:
-        result_payload = await import_statement_brokerage_positions(
-            db,
-            statement_id=request.statement_id,
-            user_id=user_id,
-            import_service=_brokerage_import_service,
-            audit_logger=logger,
-            refresh_market_data=lambda session, uid, data: refresh_market_data_for_brokerage_import(
-                session, user_id=uid, payload=data
-            ),
-            on_commit=db.commit,
+        prepared = None
+        try:
+            async with maker() as write_db, write_db.begin():
+                prepared = await prepare_statement_brokerage_import(
+                    write_db,
+                    statement_id=request.statement_id,
+                    user_id=user_id,
+                )
+                logger.info(
+                    "statement.brokerage_import.started",
+                    audit_event="statement.brokerage_import.started",
+                    request_id=prepared.request_id,
+                    statement_id=str(prepared.statement_id),
+                    phase="brokerage_import_started",
+                    broker=prepared.statement.institution,
+                    parsed_positions=prepared.parsed_transactions_count,
+                )
+                import_result = await execute_statement_brokerage_import(
+                    write_db,
+                    statement=prepared.statement,
+                    user_id=user_id,
+                    payload=prepared.payload,
+                    source_filename=prepared.source_filename,
+                    source_document_id=prepared.source_document_id,
+                    import_service=_brokerage_import_service,
+                )
+                result_payload = {
+                    **import_result.__dict__,
+                    "account_id": prepared.initial_account_id or import_result.account_id,
+                }
+        except Exception as exc:
+            if prepared is not None:
+                reason = log_brokerage_import_failure(
+                    exc,
+                    statement_id=prepared.statement_id,
+                    request_id=prepared.request_id,
+                    audit_logger=logger,
+                )
+                try:
+                    async with maker() as err_db, err_db.begin():
+                        await record_brokerage_import_failure(
+                            err_db,
+                            statement_id=prepared.statement_id,
+                            user_id=user_id,
+                            request_id=prepared.request_id,
+                            reason=reason,
+                        )
+                except Exception as record_exc:  # noqa: BLE001
+                    logger.warning(
+                        "statement.brokerage_import.failure_not_recorded",
+                        request_id=prepared.request_id,
+                        statement_id=str(prepared.statement_id),
+                        error_type=type(record_exc).__name__,
+                    )
+            raise
+        logger.info(
+            "statement.brokerage_import.completed",
+            audit_event="statement.brokerage_import.completed",
+            request_id=prepared.request_id,
+            statement_id=str(prepared.statement_id),
+            phase="brokerage_import_completed",
+            broker=import_result.broker,
+            parsed_positions=import_result.parsed_positions,
+            created_atomic_positions=import_result.created_atomic_positions,
+            existing_atomic_positions=import_result.existing_atomic_positions,
+            reconcile_created=import_result.reconcile_created,
+            reconcile_updated=import_result.reconcile_updated,
+            reconcile_disposed=import_result.reconcile_disposed,
         )
+        await refresh_market_data_for_brokerage_import(maker, user_id=user_id, payload=prepared.payload)
         return BrokerageImportResponse(**result_payload)
 
     assert request.payload is not None
-    result_payload = await import_payload_brokerage_positions(
-        db,
-        user_id=user_id,
-        payload=request.payload,
-        filename=request.filename,
-        source_document_id=request.source_document_id,
-        import_service=_brokerage_import_service,
-        refresh_market_data=lambda session, uid, data: refresh_market_data_for_brokerage_import(
-            session, user_id=uid, payload=data
-        ),
-    )
+    async with maker() as write_db, write_db.begin():
+        result_payload = await import_payload_brokerage_positions(
+            write_db,
+            user_id=user_id,
+            payload=request.payload,
+            filename=request.filename,
+            source_document_id=request.source_document_id,
+            import_service=_brokerage_import_service,
+        )
+    await refresh_market_data_for_brokerage_import(maker, user_id=user_id, payload=request.payload)
     return BrokerageImportResponse(**result_payload)
 
 

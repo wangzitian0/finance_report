@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
 from src.pricing.extension.market_data import _providers
@@ -519,36 +519,32 @@ def brokerage_import_end_date(payload: Mapping[str, Any] | None) -> date:
 
 
 async def refresh_market_data_for_scopes(
-    db: AsyncSession,
+    session_maker: async_sessionmaker[AsyncSession],
     *,
-    fx_pairs: Sequence[str],
-    stock_symbols: Sequence[str],
+    scope_loader: Callable[[AsyncSession], Awaitable[tuple[Sequence[str], Sequence[str]]]],
     payload: Mapping[str, Any] | None = None,
     user_id: UUID | None = None,
     fetcher: Callable[[PlannedFreshnessSync], Awaitable[FetchedFreshnessSync]] = fetch_planned_freshness,
-    on_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
-    """Best-effort freshness sync after a brokerage import write."""
+    """Best-effort freshness sync after a brokerage import write using short-lived transactions."""
     end_date = brokerage_import_end_date(payload)
     try:
-        plan = await plan_market_data_freshness(
-            db,
-            fx_pairs=fx_pairs,
-            stock_symbols=stock_symbols,
-            end_date=end_date,
-        )
-        await db.rollback()
+        async with session_maker() as read_db:
+            fx_pairs, stock_symbols = await scope_loader(read_db)
+            plan = await plan_market_data_freshness(
+                read_db,
+                fx_pairs=fx_pairs,
+                stock_symbols=stock_symbols,
+                end_date=end_date,
+            )
         if not plan.has_work:
             return
         fetched = await fetcher(plan)
-        await persist_fetched_freshness(db, plan, fetched)
-        if on_commit is not None:
-            await on_commit()
+        async with session_maker() as write_db, write_db.begin():
+            await persist_fetched_freshness(write_db, plan, fetched)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
-        if db.in_transaction():
-            await db.rollback()
         logger.warning(
             "Market-data freshness sync failed during brokerage import; keeping imported positions",
             error=str(exc),

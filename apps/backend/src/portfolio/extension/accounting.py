@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import normalize_currency_code
@@ -644,25 +644,13 @@ class InvestmentAccountingService:
         name: str,
         currency: str,
     ) -> Account:
-        async def find(session: AsyncSession) -> Account | None:
-            return await session.scalar(
-                select(Account)
-                .where(
-                    Account.user_id == user_id,
-                    Account.type == account_type,
-                    Account.currency == currency,
-                    Account.is_active.is_(True),
-                    or_(Account.code == code, Account.name == name),
-                )
-                .order_by((Account.code == code).desc(), Account.created_at, Account.id)
-                .limit(1)
-            )
-
-        return await account_service.find_or_create_account(
+        return await account_service.get_or_create_default_account(
             db,
             user_id=user_id,
-            find=find,
-            build=lambda: Account(user_id=user_id, name=name, code=code, type=account_type, currency=currency),
+            account_type=account_type,
+            currency=currency,
+            name=name,
+            code=code,
         )
 
     async def _get_account(

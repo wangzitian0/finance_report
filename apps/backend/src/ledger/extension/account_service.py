@@ -1,6 +1,6 @@
 """Account management service."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -21,7 +21,7 @@ from src.ledger.base.vocabulary import (
 from src.ledger.base.types.account import AccountCreate, AccountUpdate
 from src.ledger.orm.account import Account
 from src.observability import get_logger
-from src.platform.base.errors import DomainError, ResourceNotFoundError
+from src.platform.base.errors import ConflictError, DomainError, ResourceNotFoundError, ValidationFailedError
 
 logger = get_logger(__name__)
 
@@ -459,6 +459,87 @@ async def account_has_journal_lines(db: AsyncSession, account_id: UUID) -> bool:
 
     result = await db.execute(select(JournalLine.id).where(JournalLine.account_id == account_id).limit(1))
     return result.scalar_one_or_none() is not None
+
+
+async def get_or_create_named_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    name: str,
+    account_type: AccountType,
+    currency: str,
+    code: str | None = None,
+    description: str | None = None,
+    match_currency: bool = True,
+    active_only: bool = True,
+    exclude_codes: Sequence[str] = (),
+    fallback_types: Sequence[AccountType] = (),
+) -> Account:
+    """Resolve or create an account matching user, name, type, and optional currency/code filters."""
+    resolved_currency = Currency.of(currency).code
+
+    async def find(session: AsyncSession) -> Account | None:
+        filters = [Account.user_id == user_id, Account.name == name]
+        if match_currency:
+            filters.append(Account.currency == resolved_currency)
+        if active_only:
+            filters.append(Account.is_active.is_(True))
+        if exclude_codes:
+            filters.append(or_(Account.code.is_(None), Account.code.not_in(tuple(exclude_codes))))
+
+        type_clauses = [Account.type == account_type]
+        if fallback_types:
+            type_clauses.append(Account.type.in_(tuple(fallback_types)))
+        for clause in type_clauses:
+            found = (
+                await session.execute(
+                    select(Account).where(*filters, clause).order_by(Account.created_at, Account.id).limit(1)
+                )
+            ).scalar_one_or_none()
+            if found is not None:
+                return found
+        return None
+
+    return await find_or_create_account(
+        db,
+        user_id=user_id,
+        find=find,
+        build=lambda: Account(
+            user_id=user_id,
+            name=name,
+            type=account_type,
+            currency=resolved_currency,
+            code=code,
+            description=description,
+            is_active=True,
+        ),
+    )
+
+
+async def delete_account_row(db: AsyncSession, account: Account) -> None:
+    """Delete an unreferenced Account ORM row within the caller's transaction."""
+    await db.delete(account)
+    await db.flush()
+
+
+async def delete_account(
+    db: AsyncSession,
+    user_id: UUID,
+    account_id: UUID,
+    *,
+    external_blocker: str | None = None,
+) -> None:
+    """Validate ownership and dependency blockers, then delete ``account_id``."""
+    account = await get_account(db, user_id, account_id)
+    if account.is_system:
+        raise ValidationFailedError("System accounts cannot be modified or deleted")
+    if await account_has_journal_lines(db, account_id):
+        raise ValidationFailedError("Cannot delete account with existing transactions. Archive it instead.")
+    blocker = await ledger_account_deletion_blocker(db, user_id, account_id) or external_blocker
+    if blocker:
+        raise ConflictError(blocker)
+    await db.delete(account)
+    await db.flush()
 
 
 async def ensure_owned_account(db: AsyncSession, user_id: UUID, account_id: UUID) -> None:

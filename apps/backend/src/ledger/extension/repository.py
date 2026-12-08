@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 import src.config
-from src.audit import JournalEntrySourceType, normalize_source_type
+from src.audit import JournalEntrySourceType, normalize_source_type, promote_entry_source_type
 from src.audit.money import Currency
 from src.ledger.base.decision_anchor import DecisionAnchor
 from src.ledger.base.memo import fit_journal_memo
@@ -43,6 +43,9 @@ from src.ledger.orm.journal import (
 
 __all__ = [
     "active_journal_entry_filter",
+    "delete_draft_journal_entry",
+    "get_owned_journal_entry",
+    "mark_journal_entry_reconciled",
     "post_journal_entries",
     "post_journal_entry",
     "validate_line_account_ownership",
@@ -429,6 +432,45 @@ async def void_journal_entry(
     # before inspecting reversal lines, where async lazy loading is invalid.
     await db.refresh(reversal_entry, ["lines"])
     return reversal_entry
+
+
+async def get_owned_journal_entry(
+    db: AsyncSession,
+    entry_id: UUID,
+    user_id: UUID,
+    *,
+    include_lines: bool = False,
+) -> JournalEntry:
+    """Load an owned journal entry, raising 404 if missing or unowned."""
+    from src.platform import get_owned_or_raise
+
+    options = [selectinload(JournalEntry.lines)] if include_lines else None
+    return await get_owned_or_raise(db, JournalEntry, entry_id, user_id, name="Journal entry", options=options)
+
+
+async def delete_draft_journal_entry(db: AsyncSession, entry_id: UUID, user_id: UUID) -> None:
+    """Delete an owned draft journal entry or reject non-draft entries."""
+    from src.platform import ValidationFailedError, get_owned_or_raise
+
+    entry = await get_owned_or_raise(db, JournalEntry, entry_id, user_id, name="Journal entry")
+    if entry.status != JournalEntryStatus.DRAFT:
+        raise ValidationFailedError("Only draft entries can be deleted")
+    await db.delete(entry)
+
+
+def mark_journal_entry_reconciled(
+    entry: JournalEntry,
+    *,
+    promote_source_type: JournalEntrySourceType | None = None,
+) -> bool:
+    """Mark a non-void journal entry reconciled, promoting source type when mutable."""
+    if entry.status == JournalEntryStatus.VOID:
+        return False
+    was_immutable = entry.status in (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)
+    entry.status = JournalEntryStatus.RECONCILED
+    if promote_source_type is not None and not was_immutable:
+        promote_entry_source_type(entry, promote_source_type)
+    return True
 
 
 async def list_journal_entries_page(

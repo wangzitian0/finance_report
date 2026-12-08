@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +14,6 @@ from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.extension.brokerage_import_failure import (
     BROKERAGE_IMPORTABLE_STATUSES,
     clear_brokerage_import_failure,
-    record_brokerage_import_failure,
 )
 from src.extraction.extension.brokerage_positions import (
     BROKERAGE_POSITIONS_MISSING,
@@ -32,6 +32,46 @@ from src.observability import ensure_request_id, safe_error_message
 from src.platform import PreconditionFailedError, ResourceNotFoundError, ValidationFailedError
 
 
+@dataclass(frozen=True, slots=True)
+class PreparedStatementBrokerageImport:
+    """Validated statement and brokerage import inputs prepared within a unit of work."""
+
+    statement: StatementSummary
+    statement_id: UUID
+    payload: Mapping[str, Any]
+    source_filename: str
+    source_document_id: str
+    initial_account_id: UUID | None
+    request_id: str
+    parsed_transactions_count: int
+
+
+def log_brokerage_import_failure(
+    exc: Exception,
+    *,
+    statement_id: UUID,
+    request_id: str,
+    audit_logger: Any,
+) -> str | None:
+    """Emit audit log for a failed statement brokerage import and return optional failure reason."""
+    is_rejected = (
+        isinstance(exc, (BrokerageImportRejectedError, PreconditionFailedError))
+        or type(exc).__name__ == "PositionServiceError"
+    )
+    (audit_logger.warning if is_rejected else audit_logger.exception)(
+        "statement.brokerage_import.failed",
+        audit_event="statement.brokerage_import.failed",
+        request_id=request_id,
+        statement_id=str(statement_id),
+        phase="brokerage_import_failed",
+        error_type=type(exc).__name__,
+        safe_error_message=safe_error_message(str(exc)),
+    )
+    if isinstance(exc, BrokerageImportRejectedError):
+        return exc.message
+    return str(exc) if is_rejected else None
+
+
 async def execute_statement_brokerage_import(
     db: AsyncSession,
     *,
@@ -40,13 +80,9 @@ async def execute_statement_brokerage_import(
     payload: Mapping[str, Any],
     source_filename: str,
     source_document_id: str,
-    request_id: str,
     import_service: Any,
-    audit_logger: Any,
-    refresh_market_data: Callable[[AsyncSession, UUID, Mapping[str, Any]], Awaitable[None]] | None = None,
-    on_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> Any:
-    """Import brokerage holdings for a statement, rolling back and persisting failure metadata on error."""
+    """Import brokerage holdings for a statement and flush within the caller's transaction."""
     statement_id = statement.id
     try:
         import_result = await import_service.import_positions(
@@ -56,68 +92,30 @@ async def execute_statement_brokerage_import(
             filename=source_filename,
             source_document_id=source_document_id,
         )
-        if import_result.parsed_positions == 0:
-            raise BrokerageImportRejectedError(
-                BROKERAGE_POSITIONS_MISSING,
-                "No holdings or positions were extracted from this statement. "
-                "Verify the PDF contains a Holdings/Positions table, or re-run extraction with hints.",
-            )
-        if statement.account_id is None and import_result.account_id is not None:
-            statement.account_id = import_result.account_id
-        await clear_brokerage_import_failure(db, statement_id=statement_id, user_id=user_id)
-        if on_commit is not None:
-            await on_commit()
     except Exception as exc:
-        is_rejected = isinstance(exc, BrokerageImportRejectedError) or type(exc).__name__ == "PositionServiceError"
-        (audit_logger.warning if is_rejected else audit_logger.exception)(
-            "statement.brokerage_import.failed",
-            audit_event="statement.brokerage_import.failed",
-            request_id=request_id,
-            statement_id=str(statement_id),
-            phase="brokerage_import_failed",
-            error_type=type(exc).__name__,
-            safe_error_message=safe_error_message(str(exc)),
-        )
-        await db.rollback()
-        try:
-            await record_brokerage_import_failure(
-                db,
-                statement_id=statement_id,
-                user_id=user_id,
-                request_id=request_id,
-                reason=exc.message
-                if isinstance(exc, BrokerageImportRejectedError)
-                else (str(exc) if is_rejected else None),
-            )
-            if on_commit is not None:
-                await on_commit()
-        except Exception as record_exc:  # noqa: BLE001
-            await db.rollback()
-            audit_logger.warning(
-                "statement.brokerage_import.failure_not_recorded",
-                request_id=request_id,
-                statement_id=str(statement_id),
-                error_type=type(record_exc).__name__,
-            )
         if type(exc).__name__ == "PositionServiceError":
             raise PreconditionFailedError(str(exc)) from exc
         raise
-    if refresh_market_data is not None:
-        await refresh_market_data(db, user_id, payload)
+    if import_result.parsed_positions == 0:
+        raise BrokerageImportRejectedError(
+            BROKERAGE_POSITIONS_MISSING,
+            "No holdings or positions were extracted from this statement. "
+            "Verify the PDF contains a Holdings/Positions table, or re-run extraction with hints.",
+        )
+    if statement.account_id is None and import_result.account_id is not None:
+        statement.account_id = import_result.account_id
+    await clear_brokerage_import_failure(db, statement_id=statement_id, user_id=user_id)
+    await db.flush()
     return import_result
 
 
-async def import_statement_brokerage_positions(
+async def prepare_statement_brokerage_import(
     db: AsyncSession,
     *,
     statement_id: UUID,
     user_id: UUID,
-    import_service: Any,
-    audit_logger: Any,
-    refresh_market_data: Callable[[AsyncSession, UUID, Mapping[str, Any]], Awaitable[None]] | None = None,
-    on_commit: Callable[[], Awaitable[None]] | None = None,
-) -> dict[str, Any]:
-    """Import portfolio positions from a parsed brokerage statement."""
+) -> PreparedStatementBrokerageImport:
+    """Load and validate a statement before importing its brokerage holdings."""
     statement = (
         await db.execute(
             select(StatementSummary).where(
@@ -162,37 +160,51 @@ async def import_statement_brokerage_positions(
         uploaded_document=uploaded_document,
         extraction_result=current_result,
     ) or brokerage_payload_from_statement(statement, transactions)
-    request_id = ensure_request_id()
-    captured_statement_id = statement.id
-    initial_account_id = statement.account_id
-    source_document_id = str(statement.uploaded_document_id or captured_statement_id)
+    return PreparedStatementBrokerageImport(
+        statement=statement,
+        statement_id=statement.id,
+        payload=payload,
+        source_filename=source_filename,
+        source_document_id=str(statement.uploaded_document_id or statement.id),
+        initial_account_id=statement.account_id,
+        request_id=ensure_request_id(),
+        parsed_transactions_count=len(transactions),
+    )
+
+
+async def import_statement_brokerage_positions(
+    db: AsyncSession,
+    *,
+    statement_id: UUID,
+    user_id: UUID,
+    import_service: Any,
+    audit_logger: Any,
+) -> dict[str, Any]:
+    """Prepare and import portfolio positions from a parsed brokerage statement within caller tx."""
+    prepared = await prepare_statement_brokerage_import(db, statement_id=statement_id, user_id=user_id)
     audit_logger.info(
         "statement.brokerage_import.started",
         audit_event="statement.brokerage_import.started",
-        request_id=request_id,
-        statement_id=str(captured_statement_id),
+        request_id=prepared.request_id,
+        statement_id=str(prepared.statement_id),
         phase="brokerage_import_started",
-        broker=statement.institution,
-        parsed_positions=len(transactions),
+        broker=prepared.statement.institution,
+        parsed_positions=prepared.parsed_transactions_count,
     )
     import_result = await execute_statement_brokerage_import(
         db,
-        statement=statement,
+        statement=prepared.statement,
         user_id=user_id,
-        payload=payload,
-        source_filename=source_filename,
-        source_document_id=source_document_id,
-        request_id=request_id,
+        payload=prepared.payload,
+        source_filename=prepared.source_filename,
+        source_document_id=prepared.source_document_id,
         import_service=import_service,
-        audit_logger=audit_logger,
-        refresh_market_data=refresh_market_data,
-        on_commit=on_commit,
     )
     audit_logger.info(
         "statement.brokerage_import.completed",
         audit_event="statement.brokerage_import.completed",
-        request_id=request_id,
-        statement_id=str(captured_statement_id),
+        request_id=prepared.request_id,
+        statement_id=str(prepared.statement_id),
         phase="brokerage_import_completed",
         broker=import_result.broker,
         parsed_positions=import_result.parsed_positions,
@@ -202,10 +214,13 @@ async def import_statement_brokerage_positions(
         reconcile_updated=import_result.reconcile_updated,
         reconcile_disposed=import_result.reconcile_disposed,
     )
-    return {**import_result.__dict__, "account_id": initial_account_id or import_result.account_id}
+    return {**import_result.__dict__, "account_id": prepared.initial_account_id or import_result.account_id}
 
 
 __all__ = [
+    "PreparedStatementBrokerageImport",
     "execute_statement_brokerage_import",
     "import_statement_brokerage_positions",
+    "log_brokerage_import_failure",
+    "prepare_statement_brokerage_import",
 ]

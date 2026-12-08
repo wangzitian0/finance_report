@@ -95,7 +95,7 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
     service = AIAdvisorService()
     redacted_message = redact_sensitive(payload.message)
     maker = get_session_maker()
-    async with maker() as setup_db:
+    async with maker() as setup_db, setup_db.begin():
         base_currency = await get_effective_base_currency(setup_db, user_id=user_id)
         stream = await service.chat_stream(
             setup_db,
@@ -105,7 +105,6 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
             base_currency=base_currency,
             session_maker=maker,
         )
-        await setup_db.commit()
     stream_iter = aiter(stream.stream)
     try:
         first_chunk = await anext(stream_iter, None)

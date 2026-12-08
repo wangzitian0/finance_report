@@ -17,7 +17,7 @@ from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType, JournalLine
+from src.ledger import Account, AccountCreate, AccountType, JournalLine, account_service
 from src.platform import ValidationFailedError
 
 
@@ -458,15 +458,16 @@ async def resolve_bank_custody(
             raise CustodyBindingNotEstablishedError(
                 "Account mapping required before posting. No established custody matches the source identity."
             )
-        account = Account(
-            user_id=user_id,
-            name=f"{institution} ••{account_last4}",
-            type=account_type,
-            currency=currency,
-            code="AUTO-CARD" if account_type is AccountType.LIABILITY else "AUTO-BANK",
+        account = await account_service.create_account(
+            db,
+            user_id,
+            AccountCreate(
+                name=f"{institution} ••{account_last4}",
+                type=account_type,
+                currency=currency,
+                code="AUTO-CARD" if account_type is AccountType.LIABILITY else "AUTO-BANK",
+            ),
         )
-        db.add(account)
-        await db.flush()
     binding = BankCustodyBinding(
         user_id=user_id, institution=institution, account_last4=account_last4, currency=currency, account_id=account.id
     )
@@ -495,8 +496,7 @@ async def release_rejected_custody(db: AsyncSession, allocation: BankCustodyAllo
     await db.delete(allocation.binding)
     await db.flush()
     if allocation.account_created:
-        await db.delete(allocation.account)
-        await db.flush()
+        await account_service.delete_account_row(db, allocation.account)
 
 
 async def resolve_bank_custody_account(

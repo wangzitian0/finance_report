@@ -119,9 +119,57 @@ def is_high_confidence_auto_approve_candidate(statement: StatementSummary) -> bo
     )
 
 
-def _clear_economic_review_notice(statement: StatementSummary) -> None:
+def clear_statement_economic_review_notice(statement: StatementSummary) -> None:
+    """Clear any economic-review validation notice previously written on ``statement``."""
     if statement.validation_error and statement.validation_error.startswith(ECONOMIC_REVIEW_NOTICE):
         statement.validation_error = None
+
+
+def _clear_economic_review_notice(statement: StatementSummary) -> None:
+    clear_statement_economic_review_notice(statement)
+
+
+async def mark_statement_economic_review_required(
+    db: AsyncSession,
+    statement: StatementSummary,
+    review_reasons: Sequence[str],
+) -> tuple[str, ...]:
+    """Return a statement to pending Stage 1 review with normalized economic-review reasons."""
+    normalized = tuple(sorted(set(review_reasons)))
+    statement.status = BankStatementStatus.PARSED
+    statement.stage1_status = Stage1Status.PENDING_REVIEW
+    statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} {', '.join(normalized)}"[:500]
+    await db.flush()
+    return normalized
+
+
+async def assign_statement_account(db: AsyncSession, statement: StatementSummary, account_id: UUID) -> None:
+    """Assign ``account_id`` onto ``statement`` and flush within the caller's transaction."""
+    statement.account_id = account_id
+    await db.flush()
+
+
+async def create_uploading_statement(
+    db: AsyncSession,
+    *,
+    statement_id: UUID,
+    user_id: UUID,
+    account_id: UUID | None,
+    file_hash: str,
+    institution: str | None,
+) -> StatementSummary:
+    """Create and flush a new uploading ``StatementSummary`` aggregate in ``PARSING`` state."""
+    statement = StatementSummary(
+        id=statement_id,
+        user_id=user_id,
+        account_id=account_id,
+        file_hash=file_hash,
+        institution=institution or "Pending Detection",
+        status=BankStatementStatus.PARSING,
+    )
+    db.add(statement)
+    await db.flush()
+    return statement
 
 
 async def posted_entry_txn_ids(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
@@ -342,34 +390,14 @@ async def create_statement_account_from_confirmation(
     if statement.account_last4:
         account_name = f"{account_name} *{statement.account_last4.strip()}"
 
-    async def _find_statement_account(session: AsyncSession) -> Account | None:
-        return (
-            await session.execute(
-                select(Account)
-                .where(
-                    Account.user_id == user_id,
-                    Account.name == account_name,
-                    Account.type == custody_account_type,
-                    Account.currency == currency,
-                    Account.is_active.is_(True),
-                )
-                .order_by(Account.created_at, Account.id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-    created = await account_service.find_or_create_account(
+    created = await account_service.get_or_create_named_account(
         db,
         user_id=user_id,
-        find=_find_statement_account,
-        build=lambda: Account(
-            user_id=user_id,
-            name=account_name,
-            type=custody_account_type,
-            currency=currency,
-            code="AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK",
-            description=f"Created from confirmed statement import {source_filename}",
-        ),
+        name=account_name,
+        account_type=custody_account_type,
+        currency=currency,
+        code="AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK",
+        description=f"Created from confirmed statement import {source_filename}",
     )
     statement.account_id = created.id
     await db.flush()

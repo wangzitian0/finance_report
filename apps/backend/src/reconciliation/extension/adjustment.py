@@ -7,7 +7,6 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
@@ -71,43 +70,14 @@ async def apply_reconciliation_adjustment(
 
     preferred_type = AccountType.INCOME if adj.is_gain else AccountType.EXPENSE
 
-    async def _find_rounding_account(session: AsyncSession) -> Account | None:
-        base_where = (
-            Account.user_id == user_id,
-            Account.name == "BankRoundingDifference",
-            Account.currency == account.currency,
-        )
-        for type_clause in (
-            Account.type == preferred_type,
-            Account.type.in_([AccountType.INCOME, AccountType.EXPENSE]),
-        ):
-            found = (
-                (
-                    await session.execute(
-                        select(Account)
-                        .where(*base_where, type_clause)
-                        .order_by(Account.created_at, Account.id)
-                        .limit(1)
-                    )
-                )
-                .scalars()
-                .first()
-            )
-            if found is not None:
-                return found
-        return None
-
-    rounding_account = await account_service.find_or_create_account(
+    rounding_account = await account_service.get_or_create_named_account(
         db,
         user_id=user_id,
-        find=_find_rounding_account,
-        build=lambda: Account(
-            user_id=user_id,
-            name="BankRoundingDifference",
-            type=preferred_type,
-            currency=account.currency,
-            is_active=True,
-        ),
+        name="BankRoundingDifference",
+        account_type=preferred_type,
+        currency=account.currency,
+        active_only=False,
+        fallback_types=(AccountType.INCOME, AccountType.EXPENSE),
     )
 
     if account.currency != base_currency and fx_rate is None:

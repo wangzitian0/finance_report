@@ -11,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.extraction import AtomicTransaction
-from src.ledger import JournalEntry, JournalEntryStatus, JournalLine, current_anchored_journal_entries
+from src.ledger import (
+    JournalEntry,
+    JournalEntryStatus,
+    JournalLine,
+    current_anchored_journal_entries,
+    mark_journal_entry_reconciled,
+)
 from src.observability import get_logger
 from src.reconciliation.base.errors import (
     AmountMismatchError,
@@ -188,8 +194,7 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
         match.status = ReconciliationStatus.ACCEPTED
         match.version += 1
         for entry in (entries[i] for i in ids if i in entries):
-            if entry.status != JournalEntryStatus.VOID:
-                entry.status = JournalEntryStatus.RECONCILED
+            mark_journal_entry_reconciled(entry)
     await db.flush()
     await sync_reconciliation_matches_journal_entry_links_batch(db, pending, user_id=user_id, known_candidates=entries)
     return sum(

@@ -15,7 +15,6 @@ from src.ledger import (
     get_opening_balance_readiness,
 )
 from src.observability import get_logger
-from src.platform import ConflictError, ValidationFailedError
 from src.schemas import (
     AccountCreate,
     AccountListResponse,
@@ -140,18 +139,5 @@ async def delete_account(
 ) -> None:
     """Delete an account by id."""
     db, user_id = ctx.db, ctx.user_id
-    account = await account_service.get_account(db, user_id, account_id)
-
-    if account.is_system:
-        raise ValidationFailedError("System accounts cannot be modified or deleted")
-
-    if await account_service.account_has_journal_lines(db, account_id):
-        raise ValidationFailedError("Cannot delete account with existing transactions. Archive it instead.")
-    blocker = await account_service.ledger_account_deletion_blocker(
-        db, user_id, account_id
-    ) or await extraction_account_deletion_blocker(db, account_id)
-    if blocker:
-        raise ConflictError(blocker)
-
-    await db.delete(account)
-    await db.flush()
+    external_blocker = await extraction_account_deletion_blocker(db, account_id)
+    await account_service.delete_account(db, user_id, account_id, external_blocker=external_blocker)

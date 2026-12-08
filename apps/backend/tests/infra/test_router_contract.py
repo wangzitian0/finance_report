@@ -41,6 +41,8 @@ _STATELESS_AUTH_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         # chat_message opens short sessions itself, so no request session stays open during the LLM stream (#3156).
         ("chat.py", "chat_message"),
+        # import_brokerage_positions closes its import write tx before best-effort market-data HTTP fetch (#3328).
+        ("portfolio.py", "import_brokerage_positions"),
     }
 )
 _FORBIDDEN_HELPER_CALLS = frozenset(
@@ -143,11 +145,7 @@ def _scan_router_violations(path: Path) -> set[str]:
             if (name, node.name) not in _ALLOWED_TX_ROUTER_FUNCTIONS:
                 for sub in ast.walk(node):
                     if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-                        if (
-                            sub.func.attr in {"commit", "rollback"}
-                            and isinstance(sub.func.value, ast.Name)
-                            and sub.func.value.id == "db"
-                        ):
+                        if sub.func.attr in {"commit", "rollback"}:
                             violations.add("manual_tx")
         if isinstance(node, ast.Call):
             if (isinstance(node.func, ast.Name) and node.func.id == "HTTPException") or (
