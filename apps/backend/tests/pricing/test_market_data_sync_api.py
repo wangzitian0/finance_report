@@ -302,7 +302,6 @@ async def test_statement_brokerage_import_releases_tx_without_expired_statement_
         ),
         statement_currency="USD",
     )
-    stmt.extraction_metadata = {"statement_extraction_result": result.to_payload()}
     db.add_all([doc, stmt])
     await db.flush()
     traces = build_extraction_trace_records(

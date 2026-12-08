@@ -169,7 +169,6 @@ async def test_background_task_dirty_last4_and_commit_failure(db, test_user, mon
             evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
             positions=[],
         )
-        summary.extraction_metadata = {"statement_extraction_result": res.to_payload()}
         await session.flush()
         armed = fail_commit
         return [res]

@@ -116,7 +116,7 @@ def brokerage_payload_from_extraction_result(result: StatementExtractionResult) 
 
 
 def _extract_brokerage_payload_from_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Return the structured extraction payload stored in Layer 1 metadata."""
+    """Temporary compat helper while PR #3216 locks ``test_source_ingestion_integrity.py``."""
     if not isinstance(metadata, dict):
         return None
     payload = metadata.get("statement_extraction_result")
@@ -155,15 +155,11 @@ def brokerage_payload_from_persisted_extraction(
     transactions: list[AtomicTransaction] | None = None,
     extraction_result: StatementExtractionResult | None = None,
 ) -> dict | None:
-    """Load the persisted OCR extraction payload for statement-scoped imports."""
+    """Load the persisted extraction payload from ``StatementExtractionResult`` only."""
     _ = uploaded_document
-    payload: dict | None = None
-    if extraction_result is not None:
-        payload = brokerage_payload_from_extraction_result(extraction_result)
-    if payload is None:
-        payload = _extract_brokerage_payload_from_metadata(statement.extraction_metadata)
-    if payload is None:
+    if extraction_result is None:
         return None
+    payload = brokerage_payload_from_extraction_result(extraction_result)
     return _enrich_brokerage_payload_from_statement(payload, statement, transactions)
 
 

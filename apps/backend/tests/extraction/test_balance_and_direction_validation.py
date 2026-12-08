@@ -1,18 +1,21 @@
-"""Source number checks and running-balance direction repair tests (#2987, #3302)."""
+"""Balance equation validation and running-balance direction repair tests (#2987, #3328)."""
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import fitz
-import pytest
 import structlog
 
-from src.extraction import DocumentSource
-from src.extraction.base.source_balance_check import rows_missing_from_text
+from src.extraction import BankStatementStatus, DocumentSource, Stage1Status
 from src.extraction.extension.service import ExtractionService
+from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
+from src.extraction.orm.statement_summary import StatementSummary
+from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
+from tests.statement_ingestion import posting_dependencies
 
 ROWS = [
     ("2026-05-02", "Salary Acme Pte Ltd", "3000.00", "IN", "5000.00"),
@@ -65,56 +68,6 @@ async def _parse(tmp_path, payload: dict):
         )
 
 
-@pytest.mark.no_db
-def test_rows_missing_from_text_names_each_row_by_number():
-    text = (
-        "Opening 2,000.00\nSalary 3,000.00 5 000,00\nInterest 1.5 (5001.50)\nGrocery 85.40 4916.10\n"
-        "A 12.00 4904.10\nB 7.00 4897.10\nC 9.00 4888.10"
-    )
-    rows = [
-        (Decimal("3000.00"), Decimal("5000.00")),
-        (Decimal("1.50"), Decimal("-5001.50")),
-        (Decimal("85.90"), Decimal("4916.10")),
-        (Decimal("85.40"), Decimal("4916.99")),
-        (Decimal("85.40"), None),
-        (Decimal("0.00"), Decimal("0")),
-        (Decimal("12.00"), Decimal("4904.10")),
-        (Decimal("7.00"), Decimal("4897.10")),
-        (Decimal("9.00"), Decimal("4888.10")),
-    ]
-    assert rows_missing_from_text(text, rows) == [3, 4]
-    assert rows_missing_from_text(text, rows[:2]) == []
-    zero_rows = [(Decimal("0.00"), Decimal("100.00")), (Decimal("0"), None)]
-    assert rows_missing_from_text("Fee 12.50 balance 100.00", zero_rows) == []
-    assert rows_missing_from_text("", rows) is None
-    assert rows_missing_from_text("page 1 of 2", rows) is None
-
-
-@pytest.mark.no_db
-def test_rows_missing_from_text_says_nothing_when_the_text_does_not_cover_the_rows():
-    rows = [(Decimal(f"{n}0.50"), None) for n in range(1, 11)]
-    cover_page = "Opening 2000.00 Closing 4837.50 10.50 20.50"
-    assert rows_missing_from_text(cover_page, rows) is None
-    four_fifths = " ".join(f"{n}0.50" for n in range(1, 9))
-    assert rows_missing_from_text(four_fifths, rows) == [9, 10]
-
-
-@pytest.mark.no_db
-def test_rows_missing_from_text_checks_balances_only_when_the_text_prints_a_balance_column():
-    amounts_only = "Grocery 85.40 Phone 23.60 Coffee 55.00 Salary 3000.00 Interest 1.50"
-    computed = [
-        (Decimal("85.40"), Decimal("4916.10")),
-        (Decimal("23.60"), Decimal("4892.50")),
-        (Decimal("55.00"), Decimal("4837.50")),
-        (Decimal("3000.00"), Decimal("7837.50")),
-        (Decimal("1.50"), Decimal("7839.00")),
-    ]
-    assert rows_missing_from_text(amounts_only, computed) == []
-    assert rows_missing_from_text(amounts_only, [(Decimal("85.41"), Decimal("4916.10")), *computed[1:]]) == [1]
-    with_column = amounts_only + " 4916.10 4892.50 4837.50 7837.50 7839.00"
-    assert rows_missing_from_text(with_column, [(a, b + 1 if a == Decimal("55.00") else b) for a, b in computed]) == [3]
-
-
 async def test_AC_extraction_2987_4_balanced_extraction_passes_and_misread_amount_holds_drafts(tmp_path):
     clean = await _parse(tmp_path, _payload())
     assert clean.review_reasons == () and clean.confidence >= Decimal("0.85")
@@ -127,7 +80,7 @@ async def test_AC_extraction_2987_4_balanced_extraction_passes_and_misread_amoun
 
 
 async def test_AC_extraction_2987_6_a_direction_that_the_balance_contradicts_is_repaired_and_logged(tmp_path):
-    """the row takes the direction of the balance step, and one log line counts the conflict."""
+    """The row takes the direction of the balance step, and one log line counts the conflict."""
     with structlog.testing.capture_logs() as clean_logs:
         clean = await _parse(tmp_path, _payload())
     assert [e for e in clean_logs if e["event"] == "statement.extraction.directions_repaired"] == []
@@ -147,3 +100,44 @@ async def test_AC_extraction_2987_6_a_direction_that_the_balance_contradicts_is_
             "repaired_count": 1,
         }
     ]
+
+
+async def test_auto_approve_balance_mismatch_clears_balance_validated_flag(db, test_user):
+    custody_account = await create_statement_account(db, test_user.id, "DBS Validation Test Account")
+    statement = build_statement(test_user.id, "hash_balance_mismatch_clears_flag", 90)
+    (
+        statement.status,
+        statement.balance_validated,
+        statement.account_id,
+        statement.opening_balance,
+        statement.closing_balance,
+        statement.currency,
+    ) = (BankStatementStatus.APPROVED, True, custody_account.id, Decimal("2000.00"), Decimal("4837.55"), "SGD")
+    db.add(statement)
+    await db.flush()
+    await add_txn(
+        db,
+        statement,
+        txn_date=date(2025, 1, 10),
+        description="Payment received",
+        amount=Decimal("2837.50"),
+        direction="IN",
+    )
+    await db.commit()
+    created = await try_auto_approve_high_confidence_statement(
+        db, statement.id, test_user.id, dependencies=posting_dependencies()
+    )
+    refreshed = await db.get(StatementSummary, statement.id)
+    assert refreshed is not None and (
+        created,
+        refreshed.status,
+        refreshed.stage1_status,
+        refreshed.balance_validated,
+        refreshed.validation_error,
+    ) == (
+        0,
+        BankStatementStatus.PARSED,
+        Stage1Status.PENDING_REVIEW,
+        False,
+        "Balance mismatch: delta=0.05 exceeds tolerance 0.001",
+    )

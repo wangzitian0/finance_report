@@ -1,10 +1,11 @@
-"""Gate: enforce zero cross-boundary and L4 deep-import edges (#app-boundary).
+"""Gate: enforce zero cross-boundary, L4 deep-import, layer-rank, and DDD boundary edges (#app-boundary).
 
 Fails unconditionally when any cross-boundary edge exists between ``apps/backend/src``
-and a carved package, or when any L4 delivery/composition module deep-imports a carved
-package internal instead of its published root.
+and a carved package, when any L4 delivery/entrypoint module deep-imports a carved
+package internal or executes inline SQL, or when layer-rank / root ORM export /
+cross-domain ORM import rules are violated.
 
-stdlib + the pure ``app_boundary`` module only, so it runs in the lint env.
+stdlib + the pure ``app_boundary`` module only, so it runs in the lightweight CI lint env.
 """
 
 from __future__ import annotations
@@ -16,15 +17,14 @@ from pathlib import Path
 
 from common.meta.base.gate_cli import run_cli_command
 from common.meta.extension.app_boundary import (
-    BASELINE_L3_PEER_INTERNAL_IMPORTS,
-    BASELINE_L4_INLINE_SQL_IMPORTS,
-    BASELINE_PRIVATE_ROOT_EXPORTS,
     discover_and_compute_edges,
+    discover_cross_domain_orm_imports,
     discover_l3_peer_internal_imports,
     discover_l4_deep_import_edges,
     discover_l4_inline_sql_imports,
+    discover_layer_rank_violations,
     discover_private_root_exports,
-    shrink_only_violations,
+    discover_root_orm_exports,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -42,20 +42,26 @@ def _main(argv: Sequence[str] | None = None) -> int:
     current = sorted(set(discover_and_compute_edges(repo_root)))
     l4_current = sorted(set(discover_l4_deep_import_edges(repo_root)))
     ddd_violations = [
-        *shrink_only_violations(
-            "private-root-export",
-            discover_private_root_exports(repo_root),
-            BASELINE_PRIVATE_ROOT_EXPORTS,
+        *(
+            f"private-root-export: {item}"
+            for item in discover_private_root_exports(repo_root)
         ),
-        *shrink_only_violations(
-            "l3-peer-internal-import",
-            discover_l3_peer_internal_imports(repo_root),
-            BASELINE_L3_PEER_INTERNAL_IMPORTS,
+        *(f"root-orm-export: {item}" for item in discover_root_orm_exports(repo_root)),
+        *(
+            f"l3-peer-internal-import: {item}"
+            for item in discover_l3_peer_internal_imports(repo_root)
         ),
-        *shrink_only_violations(
-            "l4-inline-sql",
-            discover_l4_inline_sql_imports(repo_root),
-            BASELINE_L4_INLINE_SQL_IMPORTS,
+        *(
+            f"l4-inline-sql: {item}"
+            for item in discover_l4_inline_sql_imports(repo_root)
+        ),
+        *(
+            f"layer-rank-violation: {item}"
+            for item in discover_layer_rank_violations(repo_root)
+        ),
+        *(
+            f"cross-domain-orm-import: {item}"
+            for item in discover_cross_domain_orm_imports(repo_root)
         ),
     ]
 
@@ -73,8 +79,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         )
     for msg in ddd_violations:
         print(
-            f"::error title=DDD boundary violation::{msg} — enforce published roots "
-            "and domain query ownership (common/meta/readme.md).",
+            f"::error title=DDD boundary violation::{msg} — enforce published roots, "
+            "layer rank, and domain query ownership (common/meta/readme.md).",
             file=sys.stderr,
         )
     if current or l4_current or ddd_violations:
@@ -87,7 +93,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
 
     print(
         "[APP-BOUNDARY] PASSED: 0 cross-boundary edges, 0 L4 deep imports, "
-        "all shrink-only DDD baselines match."
+        "0 DDD/layer-rank/ORM-boundary violations."
     )
     return 0
 

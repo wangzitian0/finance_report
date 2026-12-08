@@ -231,7 +231,7 @@ async def test_AC_B4_AC_B6_moomoo_positions_table_extracts_and_imports(client, d
             evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
             positions=parse_brokerage_positions(fixture, filename=source.filename, institution="Moomoo"),
         )
-        meta = {"statement_extraction_result": res.to_payload()}
+        meta = {"is_brokerage": True}
         summary.extraction_metadata = meta
         doc = UploadedDocument(
             user_id=user_id,

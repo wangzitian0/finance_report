@@ -12,9 +12,12 @@ from common.meta.extension.app_boundary import (
     APP_ENTRYPOINT_MODULES,
     APP_REMAINDER_SUBDIRS,
     cross_boundary_edges,
+    discover_cross_domain_orm_imports,
     discover_l3_peer_internal_imports,
     discover_l4_inline_sql_imports,
+    discover_layer_rank_violations,
     discover_private_root_exports,
+    discover_root_orm_exports,
     l4_deep_import_edges,
     shrink_only_violations,
 )
@@ -280,7 +283,7 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
         {"services", "routers", "prompts", "schemas"}
     )
     assert APP_ENTRYPOINT_MODULES == frozenset(
-        {"composition", "statement_flow", "main"}
+        {"composition", "statement_flow", "main", "deps"}
     )
     assert not (ROOT / "common/meta/data/delivery-layer-baseline.json").exists()
 
@@ -477,8 +480,119 @@ def test_package_to_governance_domain_covers_all_non_app_packages() -> None:
     """Every non-app package in PACKAGE_LAYER maps to one canonical Domain in user_cases_ssot.json."""
     from common.meta.base.layering import PACKAGE_LAYER, PACKAGE_TO_GOVERNANCE_DOMAIN
 
-    ssot = json.loads((ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8"))
+    ssot = json.loads(
+        (ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8")
+    )
     canonical_domains = {d["id"] for d in ssot["domains"]}
     non_app_packages = {pkg for pkg, layer in PACKAGE_LAYER.items() if layer != "app"}
     assert set(PACKAGE_TO_GOVERNANCE_DOMAIN) == non_app_packages
     assert set(PACKAGE_TO_GOVERNANCE_DOMAIN.values()).issubset(canonical_domains)
+
+
+def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) -> None:
+    """Relative imports, dynamic imports, SyntaxError, layer rank, L4 SQL, and root ORM exports fail closed."""
+    repo = tmp_path / "repo"
+    src = repo / "apps/backend/src"
+    (src / "audit/orm").mkdir(parents=True)
+    (src / "platform/orm").mkdir(parents=True)
+    (src / "portfolio/extension").mkdir(parents=True)
+    (src / "portfolio/base").mkdir(parents=True)
+    (src / "routers").mkdir(parents=True)
+
+    # 1. Relative import bypass in L3 peer and base_purity
+    (src / "portfolio/extension/rel.py").write_text(
+        "from ...extraction.orm.layer2 import AtomicPosition\n", encoding="utf-8"
+    )
+    assert any(
+        "src.extraction.orm.layer2" in item
+        for item in discover_l3_peer_internal_imports(repo)
+    )
+    (src / "portfolio/base/rel_impure.py").write_text(
+        "from ..orm.holding import Holding\n", encoding="utf-8"
+    )
+    assert any("src.portfolio.orm.holding" in item for item in discover_impurities(src))
+
+    # 2. Dynamic import bypass in L3, L4, and base_purity
+    (src / "portfolio/extension/dyn.py").write_text(
+        'import importlib\nimportlib.import_module("src.ledger.orm.journal")\n',
+        encoding="utf-8",
+    )
+    assert any(
+        "src.ledger.orm.journal" in item
+        for item in discover_l3_peer_internal_imports(repo)
+    )
+    (src / "portfolio/base/dyn_impure.py").write_text(
+        'import importlib\nimportlib.import_module("sqlalchemy")\n',
+        encoding="utf-8",
+    )
+    assert any("dynamic sqlalchemy" in item for item in discover_impurities(src))
+
+    # 3. SyntaxError fails closed instead of silent continue
+    (src / "portfolio/base/broken.py").write_text("def (\n", encoding="utf-8")
+    assert any("syntax-error" in item for item in discover_impurities(src))
+    (src / "routers/broken.py").write_text("def (\n", encoding="utf-8")
+    assert any("syntax-error" in item for item in discover_l4_inline_sql_imports(repo))
+    (src / "portfolio/base/broken.py").unlink()
+    (src / "routers/broken.py").unlink()
+
+    # 4. L4 deep import & inline SQL in schemas/deps/main/statement_flow + selectinload/db.add/db.delete
+    (src / "schemas").mkdir(parents=True)
+    (src / "schemas/dto.py").write_text(
+        "from src.ledger.extension.read_ports import x\nimport sqlalchemy.orm\n",
+        encoding="utf-8",
+    )
+    (src / "deps.py").write_text(
+        "from sqlalchemy.orm import selectinload\nfrom src.audit.money import Money\n"
+        "def f(db, x):\n    db.add(x)\n    db.delete(x)\n",
+        encoding="utf-8",
+    )
+    l4_deep = l4_deep_import_edges(src, {"ledger", "audit"})
+    assert any("schemas/dto.py" in item for item in l4_deep)
+    assert any("deps.py" in item for item in l4_deep)
+    l4_sql = discover_l4_inline_sql_imports(repo)
+    assert any("schemas/dto.py::import sqlalchemy.orm" in item for item in l4_sql)
+    assert any("deps.py::sqlalchemy.selectinload" in item for item in l4_sql)
+    assert any("deps.py::db.add" in item for item in l4_sql)
+    assert any("deps.py::db.delete" in item for item in l4_sql)
+
+    # 5. LAYER_RANK upward violation (infra -> domain)
+    (src / "audit/upward.py").write_text(
+        "from src.ledger import AccountType\n", encoding="utf-8"
+    )
+    assert discover_layer_rank_violations(repo) == [
+        "audit/upward.py::audit(infra)->ledger(domain)"
+    ]
+
+    # 6. Cross-domain ORM import (allows platform.orm.base mixins only)
+    (src / "platform/orm/base.py").write_text(
+        "class TimestampMixin:\n    pass\nclass UserOwnedMixin:\n    pass\n",
+        encoding="utf-8",
+    )
+    (src / "portfolio/orm_user.py").write_text(
+        "from src.platform.orm.base import TimestampMixin\n"
+        "from src.ledger.orm.journal import JournalEntry\n",
+        encoding="utf-8",
+    )
+    assert discover_cross_domain_orm_imports(repo) == [
+        "portfolio/extension/dyn.py::src.ledger.orm.journal::*",
+        "portfolio/extension/rel.py::src.extraction.orm.layer2::AtomicPosition",
+        "portfolio/orm_user.py::src.ledger.orm.journal::JournalEntry",
+    ]
+
+    # 7. Root ORM export detection via AnnAssign / AugAssign / _LAZY_MODULES
+    (src / "audit/orm/models.py").write_text(
+        "class FakeTable:\n    __tablename__ = 'fake'\n", encoding="utf-8"
+    )
+    (src / "audit/__init__.py").write_text(
+        '__all__: list[str] = []\n__all__ += ["FakeTable"]\n', encoding="utf-8"
+    )
+    assert discover_root_orm_exports(repo) == ["audit::FakeTable"]
+    (src / "audit/__init__.py").write_text(
+        '__all__ = []\n_LAZY_MODULES = {"src.audit.orm.models": ("FakeTable",)}\n',
+        encoding="utf-8",
+    )
+    assert discover_root_orm_exports(repo) == ["audit::FakeTable"]
+
+    # Clean repo fails 0 across all new checks when only valid code exists
+    assert check_app_boundary.main(["--repo-root", str(ROOT)]) == 0
+    assert check_app_boundary.main(["--repo-root", str(repo)]) == 1
