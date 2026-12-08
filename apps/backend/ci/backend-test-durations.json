@@ -2184,5 +2184,8 @@
   "tests/workflow/test_workflow_events.py::test_AC19_3_1_sync_uses_bounded_workflow_event_lookup": 0.367,
   "tests/workflow/test_workflow_events.py::test_AC19_3_2_and_22_4_badge_aggregate_and_pending_recon": 0.864,
   "tests/workflow/test_workflow_events.py::test_AC19_8_9_active_workflow_session_concurrency_and_reactivation": 0.33,
-  "tests/workflow/test_workflow_events.py::test_statement_rejection_emits_warning_severity_and_rejected_title": 0.004
+  "tests/workflow/test_workflow_events.py::test_statement_rejection_emits_warning_severity_and_rejected_title": 0.004,
+  "tests/llm/test_model_client_load.py::test_after_load_model_client_the_first_agent_of_a_process_imports_no_module": 1.4,
+  "tests/llm/test_model_client_load.py::test_lifespan_loads_the_model_client_before_the_app_serves": 0.02,
+  "tests/llm/test_model_client_load.py::test_load_model_client_builds_no_agent_when_the_ai_key_is_empty": 0.01
 }

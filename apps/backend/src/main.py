@@ -33,6 +33,7 @@ from src.extraction import (
     get_known_storage_paths,
     reap_stale_parsing_runs,
 )
+from src.llm import load_model_client
 from src.observability import (
     ErrorIds,
     configure_database_pool_metrics,
@@ -223,6 +224,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await Bootloader.validate(mode=BootMode.CRITICAL)
     Bootloader.print_config()
     await init_db()
+    # The import of the provider client runs here, before the first request (#3358).
+    load_model_client()
     stop_event = asyncio.Event()
     tasks: list[asyncio.Task[None]] = [
         asyncio.create_task(BACKGROUND_JOB_LOOPS[job.name](stop_event))
