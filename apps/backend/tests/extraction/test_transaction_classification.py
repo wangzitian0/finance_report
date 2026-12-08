@@ -432,7 +432,7 @@ async def test_AC_extraction_accept_ai_suggestions_4_reader_returns_latest_per_t
 
 async def test_AC_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
     from src.reconciliation.extension.transaction_classification import promote_drafts_for_auto_accept
-    from src.identity import User
+    from src.identity.extension.sql import User
 
     user = await db.get(User, test_user.id)
     user.auto_accept_ai_suggestions = True

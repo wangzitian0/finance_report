@@ -17,7 +17,7 @@ from src.database import (
     set_test_session_maker,
     split_postgresql_ddl,
 )
-from src.identity import User
+from src.identity.extension.sql import User
 from tests.conftest import _DIRTY_TABLES, _cleanup_dirty_tables
 
 

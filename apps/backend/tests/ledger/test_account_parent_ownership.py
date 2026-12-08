@@ -8,7 +8,8 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.identity import User, create_access_token
+from src.identity import create_access_token
+from src.identity.extension.sql import User
 from src.ledger import Account
 
 

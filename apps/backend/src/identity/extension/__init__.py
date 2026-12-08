@@ -40,6 +40,7 @@ _LAZY = {
     "get_user_context": "src.identity.extension.settings",
     "set_base_currency": "src.identity.extension.settings",
     "update_user_ai_settings": "src.identity.extension.settings",
+    "user_exists": "src.identity.extension.settings",
     "SqlUserRepository": "src.identity.extension.sql",
     "User": "src.identity.extension.sql",
     "get_user_ai_overrides": "src.identity.extension.sql",
@@ -69,6 +70,7 @@ __all__ = [
     "register_user",
     "set_base_currency",
     "update_user_ai_settings",
+    "user_exists",
     "verify_password",
 ]
 
@@ -108,5 +110,6 @@ if TYPE_CHECKING:  # pragma: no cover - static type-checker view of the lazy exp
         get_user_context,
         set_base_currency,
         update_user_ai_settings,
+        user_exists,
     )
     from src.identity.extension.sql import SqlUserRepository, User, get_user_ai_overrides

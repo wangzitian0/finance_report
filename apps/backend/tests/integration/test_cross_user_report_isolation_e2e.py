@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.integration
 from src.audit import JournalEntrySourceType
-from src.identity import User, create_access_token
+from src.identity import create_access_token
+from src.identity.extension.sql import User
 from src.ledger import AccountType, post_journal_entry
 from src.main import app
 from src.pricing import ManualValuationComponentType, ValuationService

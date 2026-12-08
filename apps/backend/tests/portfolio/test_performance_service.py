@@ -11,9 +11,7 @@ from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.ledger import Account, AccountType
 from src.portfolio import (
-    DividendIncome,
     InsufficientDataError,
-    InvestmentTransaction,
     InvestmentTransactionType,
     XIRRCalculationError,
     calculate_dividend_yield,
@@ -21,6 +19,7 @@ from src.portfolio import (
     calculate_time_weighted_return,
     calculate_xirr,
 )
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
 import src.portfolio.extension.performance as performance_module
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 

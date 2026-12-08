@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
-from src.identity import User
+from src.identity.extension.sql import User
 from src.reporting import generate_cash_flow
 from common.testing.db_isolation import get_test_db_name, sanitize_namespace
 from tests.factories import seed_year_of_journal_entries

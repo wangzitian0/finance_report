@@ -9,13 +9,12 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
 from src.audit.money import Currency
 from src.config import settings
 from src.identity.base.types.user import UserContext
 from src.identity.extension.sql import User
-from src.platform import BASE_CURRENCY_KEY, AppConfig, ResourceNotFoundError
+from src.platform import BASE_CURRENCY_KEY, ResourceNotFoundError, get_app_config_value
 
 
 async def _scalar_str(db: AsyncSession, stmt: Any) -> str | None:
@@ -29,7 +28,7 @@ async def _scalar_str(db: AsyncSession, stmt: Any) -> str | None:
 
 async def get_operator_base_currency(db: AsyncSession) -> str:
     """Return the operator default base currency, else the env default."""
-    operator_default = await _scalar_str(db, select(AppConfig.value).where(AppConfig.key == BASE_CURRENCY_KEY))
+    operator_default = await get_app_config_value(db, BASE_CURRENCY_KEY)
     if operator_default is not None:
         return Currency(operator_default).code
     return Currency(settings.base_currency).code
@@ -39,28 +38,10 @@ async def get_effective_base_currency(db: AsyncSession, *, user_id: UUID) -> str
     """Return the user's own value, else the operator default, else the env default."""
     if user_id is None:
         raise TypeError("user_id is required")
-    sync_session = getattr(db, "sync_session", None)
-    own: str | None = None
-    operator_default: str | None = None
-    if isinstance(sync_session, Session):
-        row = (
-            await db.execute(
-                select(
-                    select(User.base_currency).where(User.id == user_id).scalar_subquery(),
-                    select(AppConfig.value).where(AppConfig.key == BASE_CURRENCY_KEY).scalar_subquery(),
-                )
-            )
-        ).first()
-        if row is not None:
-            own = row[0] if isinstance(row[0], str) else None
-            operator_default = row[1] if isinstance(row[1], str) else None
-    else:
-        own = await _scalar_str(db, select(User.base_currency).where(User.id == user_id))
-        if own is None:
-            operator_default = await _scalar_str(db, select(AppConfig.value).where(AppConfig.key == BASE_CURRENCY_KEY))
-
+    own = await _scalar_str(db, select(User.base_currency).where(User.id == user_id))
     if own is not None:
         return Currency(own).code
+    operator_default = await get_app_config_value(db, BASE_CURRENCY_KEY)
     if operator_default is not None:
         return Currency(operator_default).code
     return Currency(settings.base_currency).code
@@ -100,6 +81,11 @@ async def update_user_ai_settings(
     await db.flush()
     await db.refresh(user)
     return dict(user.ai_settings) if isinstance(user.ai_settings, Mapping) else {}
+
+
+async def user_exists(db: AsyncSession, user_id: UUID) -> bool:
+    """Return True when a ``users`` row exists for ``user_id``."""
+    return (await db.scalar(select(User.id).where(User.id == user_id).limit(1))) is not None
 
 
 async def get_user_context(db: AsyncSession, *, user_id: UUID) -> UserContext:

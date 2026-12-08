@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType, SourceTypeDowngradeError, promote_entry_source_type
 from src.extraction import BankStatementStatus, TransactionDirection
 from src.ledger import AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
-from src.reconciliation import ReconciliationMatchJournalEntry, execute_matching
+from src.reconciliation import execute_matching
+from src.reconciliation.orm.reconciliation import ReconciliationMatchJournalEntry
 from tests.factories import (
     AccountFactory,
     AtomicTransactionFactory,

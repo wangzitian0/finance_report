@@ -7,7 +7,7 @@ from sqlalchemy.sql import operators, visitors
 from sqlalchemy.sql.elements import BinaryExpression
 
 from src.audit import JournalEntrySourceType, Money
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import (
     Account,
     AccountType,

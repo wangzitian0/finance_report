@@ -22,7 +22,7 @@ from src.extraction.extension import statement_pipeline
 from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_posting import is_high_confidence_auto_approve_candidate
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.identity import User
+from src.identity.extension.sql import User
 from src.routers import statements as statements_router
 from tests.api._statement_router_fixtures import add_txn, build_statement
 

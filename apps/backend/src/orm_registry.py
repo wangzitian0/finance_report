@@ -26,30 +26,33 @@ from __future__ import annotations
 # Base.metadata via its published root import; importing each root is the
 # whole side effect (#1675 — the fact family, statement envelope, and every
 # other domain's ORM all moved out of the former src/models/).
-import src.advisor  # noqa: F401,E402
-import src.audit  # noqa: F401,E402
-import src.extraction  # noqa: F401,E402
-import src.ledger  # noqa: F401,E402
-import src.platform  # noqa: F401,E402
-import src.portfolio  # noqa: F401,E402
-import src.pricing  # noqa: F401,E402
-import src.reconciliation  # noqa: F401,E402
-import src.reporting  # noqa: F401,E402
-import src.workflow  # noqa: F401,E402
+import src.advisor
+import src.audit
+import src.counter
+import src.extraction
+import src.identity
+import src.ledger
+import src.platform
+import src.portfolio
+import src.pricing
+import src.reconciliation
+import src.reporting
+import src.workflow
 
-# identity exposes its published surface lazily (PEP 562 __getattr__, so
-# importing the package doesn't eagerly pull the FastAPI transport layer);
-# accessing a published name triggers its SQL adapter's import as a side
-# effect, registering User on Base.metadata the same way the eager-import
-# packages above register theirs. `import src.identity` alone
-# would NOT trigger this (the lazy root does nothing at import time), and
-# `import src.identity.extension.sql` (a deep, unpublished-internal import)
-# would cross the app-boundary gate from this app-remainder module — so the
-# published-name form is both the correct trigger and the boundary-clean one.
-from src.identity import User as _User  # noqa: F401,E402
-
-# observability publishes its one ORM class lazily (importing its root must
-# stay light for logging consumers); the published-name import below IS the
-# registration trigger for orm/metrics.py.
+for _pkg in (
+    src.platform,
+    src.audit,
+    src.identity,
+    src.counter,
+    src.ledger,
+    src.pricing,
+    src.extraction,
+    src.reconciliation,
+    src.portfolio,
+    src.reporting,
+    src.advisor,
+    src.workflow,
+):
+    _pkg.register_orm()
 
 __all__: list[str] = []

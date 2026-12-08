@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction import BankStatementStatus, StatementSummary
 from src.extraction.orm.layer1 import DocumentStatus, DocumentType, UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import AccountType
 from src.reconciliation.data.stats import ReconciliationStats
 from src.reporting import QualityGrade

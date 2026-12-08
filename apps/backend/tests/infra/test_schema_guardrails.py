@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy.types import Enum
 import src.orm_registry
 from src.database import Base, get_test_session_maker
-from src.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+from src.portfolio import CostBasisMethod, PositionStatus
+from src.portfolio.orm.portfolio import ManagedPosition
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 
 get_all_models = lambda: [mapper.class_ for mapper in Base.registry.mappers]
@@ -258,3 +259,35 @@ def test_workflow_cqrs_read_projection_invariants() -> None:
     assert inbound_violations == [], (
         f"Write-model domains must not import workflow CQRS projection: {inbound_violations}"
     )
+
+
+@pytest.mark.no_db
+def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
+    """Explicit orm_registry registers all 50 tables and cleaned package roots export zero ORM tables."""
+    import importlib
+
+    import src.ledger as ledger_pkg
+
+    assert len(Base.metadata.tables) == 50
+    assert {"counter_tally", "report_snapshots", "users", "outbox"} <= set(Base.metadata.tables)
+    assert "JournalAuditLog" not in ledger_pkg.__all__
+
+    cleaned = (
+        "advisor",
+        "audit",
+        "identity",
+        "platform",
+        "portfolio",
+        "pricing",
+        "reconciliation",
+        "reporting",
+        "workflow",
+    )
+    leaks: list[str] = []
+    for pkg_name in cleaned:
+        pkg = importlib.import_module(f"src.{pkg_name}")
+        for sym in getattr(pkg, "__all__", ()):
+            val = getattr(pkg, sym)
+            if isinstance(val, type) and issubclass(val, Base) and hasattr(val, "__tablename__"):
+                leaks.append(f"src.{pkg_name}.{sym}")
+    assert leaks == [], f"Unexpected ORM table exports in package __all__: {leaks}"

@@ -14,7 +14,8 @@ from src.extraction.extension import statement_validation as statement_validatio
 from src.extraction.extension.review_queue import create_entry_from_txn
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
 from src.platform import DomainError
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.extension.review_queue import accept_match as accept_match_service
 from src.reconciliation.orm.consistency_check import CheckStatus, CheckType, ConsistencyCheck
 from src.request_context import RequestContext

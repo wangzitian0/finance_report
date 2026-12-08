@@ -42,9 +42,9 @@ from src.advisor.extension.service import AIAdvisorError, AIAdvisorService, Chat
 from src.advisor.extension.sessions import (
     get_active_chat_session_with_messages,
     list_chat_sessions_with_previews,
+    soft_delete_chat_session,
 )
 from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
-from src.advisor.orm.chat import ChatMessage, ChatSession
 
 __all__ = [
     "AIAdvisorError",
@@ -53,10 +53,8 @@ __all__ = [
     "AdvisorToolDeps",
     "ChatActionChip",
     "ChatCitation",
-    "ChatMessage",
     "ChatMessageRole",
     "ChatResponseMetadata",
-    "ChatSession",
     "ChatSessionStatus",
     "ChatStream",
     "DISCLAIMER_EN",
@@ -72,4 +70,11 @@ __all__ = [
     "normalize_question",
     "redact_sensitive",
     "register_fx_pairs_read",
+    "register_orm",
+    "soft_delete_chat_session",
 ]
+
+
+def register_orm() -> None:
+    """Register advisor ORM mappers on Base.metadata."""
+    from src.advisor.orm import chat as _chat  # noqa: F401

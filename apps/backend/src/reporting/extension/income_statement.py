@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -386,47 +386,52 @@ async def _load_classification_breakdown(
     """Build classification breakdown for applied layer-3 categorizations."""
     try:
         from src.extraction import AtomicTransaction
-        from src.reconciliation import ClassificationStatus, TransactionClassification
+        from src.reconciliation import ClassificationStatus, list_applied_classification_stats_by_account
 
-        user_txns = (
-            select(AtomicTransaction.id.label("txn_id"))
-            .where(
-                AtomicTransaction.user_id == user_id,
-                AtomicTransaction.txn_date >= start_date,
-                AtomicTransaction.txn_date <= end_date,
+        txn_ids = list(
+            (
+                await db.execute(
+                    select(AtomicTransaction.id).where(
+                        AtomicTransaction.user_id == user_id,
+                        AtomicTransaction.txn_date >= start_date,
+                        AtomicTransaction.txn_date <= end_date,
+                    )
+                )
             )
-            .offset(
-                0
-            )  # Prevent pull-up so PG drives from tenant-scoped transactions into ix_txn_classification_txn_rule.
-            .subquery("user_txns")
+            .scalars()
+            .all()
         )
-        cls_stmt = (
-            select(
-                Account.name.label("account_name"),
-                Account.type.label("account_type"),
-                func.count(TransactionClassification.id).label("count"),
-                func.avg(TransactionClassification.confidence_score).label("avg_confidence"),
-            )
-            .select_from(user_txns)
-            .join(TransactionClassification, TransactionClassification.atomic_txn_id == user_txns.c.txn_id)
-            .join(Account, TransactionClassification.account_id == Account.id)
-            .where(
-                TransactionClassification.status == ClassificationStatus.APPLIED,
-                Account.user_id == user_id,
-                Account.type.in_(account_types),
-            )
-            .group_by(Account.name, Account.type)
-            .order_by(func.count(TransactionClassification.id).desc())
-            .limit(50)
+        accounts = list(
+            (await db.execute(select(Account).where(Account.user_id == user_id, Account.type.in_(account_types))))
+            .scalars()
+            .all()
         )
+        account_by_id = {acc.id: acc for acc in accounts}
+        stats = await list_applied_classification_stats_by_account(
+            db,
+            txn_ids=txn_ids,
+            account_ids=list(account_by_id),
+            status=ClassificationStatus.APPLIED,
+        )
+        grouped: dict[tuple[str, AccountType], list[Any]] = {}
+        for stat in stats:
+            account = account_by_id.get(stat.account_id)
+            if account is None:
+                continue
+            bucket = grouped.setdefault((account.name, account.type), [0, 0, Decimal("0")])
+            bucket[0] += stat.classified_count
+            bucket[1] += stat.scored_count
+            bucket[2] += stat.confidence_sum
+
+        sorted_rows = sorted(grouped.items(), key=lambda item: item[1][0], reverse=True)[:50]
         return [
             {
-                "account_name": row.account_name,
-                "account_type": row.account_type.value if hasattr(row.account_type, "value") else str(row.account_type),
-                "classified_count": row.count,
-                "avg_confidence": round(float(row.avg_confidence or 0), 1),
+                "account_name": name,
+                "account_type": acc_type.value if hasattr(acc_type, "value") else str(acc_type),
+                "classified_count": count,
+                "avg_confidence": round(float((conf_sum / scored) if scored else Decimal("0")), 1),
             }
-            for row in (await db.execute(cls_stmt)).all()
+            for (name, acc_type), (count, scored, conf_sum) in sorted_rows
         ]
     except SQLAlchemyError as e:
         logger.error(

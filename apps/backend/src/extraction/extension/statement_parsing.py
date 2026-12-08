@@ -68,7 +68,7 @@ from src.extraction.extension.statement_runs import (
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User
+from src.identity import user_exists
 from src.llm import LLMError
 from src.observability import get_logger, record_statement_parse_outcome, safe_error_message
 from src.platform import DomainError
@@ -413,7 +413,7 @@ async def _ensure_failed_document_lineage(
     storage_key: str,
     original_filename: str,
 ) -> None:
-    if await db.scalar(select(User.id).where(User.id == statement.user_id).limit(1)) is None:
+    if not await user_exists(db, statement.user_id):
         logger.warning(
             "statement.parse.lineage_skipped_user_deleted",
             statement_id=str(statement.id),

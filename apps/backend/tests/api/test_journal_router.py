@@ -6,7 +6,7 @@ from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus, JournalLine
 
 pytestmark = pytest.mark.asyncio

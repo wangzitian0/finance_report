@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.observability import get_logger
 from src.reconciliation import (
-    ReconciliationMatch,
     ReconciliationStatus,
     execute_matching,
     load_entry_summaries_for_matches,
@@ -25,7 +24,7 @@ logger = get_logger(__name__)
 
 
 def _build_match_response(
-    match: ReconciliationMatch,
+    match: Any,
     *,
     transaction: Any | None = None,
     entry_summaries: Mapping[str, Any] | None = None,
@@ -52,7 +51,7 @@ def _build_match_response(
 
 
 async def _load_match_responses(
-    db: AsyncSession, matches: Sequence[ReconciliationMatch], user_id: UUID
+    db: AsyncSession, matches: Sequence[Any], user_id: UUID
 ) -> list[ReconciliationMatchResponse]:
     if not matches:
         return []

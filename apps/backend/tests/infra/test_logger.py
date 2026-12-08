@@ -221,7 +221,8 @@ async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials
 
     from src.llm import ModelCallFailed
     from src.llm.extension import agent as llm_agent
-    from src.portfolio import InvestmentTransaction, InvestmentTransactionType
+    from src.portfolio import InvestmentTransactionType
+    from src.portfolio.orm.portfolio import InvestmentTransaction
     from src.portfolio.extension import performance as perf_mod
 
     sentinel_amount = Decimal("987654.32")

@@ -44,7 +44,8 @@ from src.ledger import (
     worst_confidence_tier,
 )
 from src.llm import LLMConfigError, ModelCallFailed, ModelFailureKind, estimate_tokens
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reporting import ReportError
 from tests.ai.conftest import (
     aboom,

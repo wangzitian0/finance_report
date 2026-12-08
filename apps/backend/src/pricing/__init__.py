@@ -40,14 +40,17 @@ from __future__ import annotations
 from src.pricing.base import (
     Authority,
     ManualValuationRecorded,
+    MarketDataOverrideFact,
     NoObservationError,
     ObservationRepository,
     ObservationSource,
     PriceableSubject,
     PriceObservation,
     PriceObserved,
+    PriceSource,
     PricingError,
     ResolutionPolicy,
+    StockPriceFact,
 )
 from src.pricing.base.contribution import MarketValuationSelection
 from src.pricing.base.manual_valuation import (
@@ -84,10 +87,15 @@ from src.pricing.extension import (
     get_average_rate,
     get_exchange_rate,
     get_exchange_rate_series,
+    get_latest_synced_stock_price,
+    get_manual_override_price_on_date,
     get_market_data_status,
     ingest_statement_price,
     list_available_fx_currencies,
     list_current_manual_valuation_facts,
+    list_latest_synced_stock_prices,
+    list_manual_override_prices_on_date,
+    list_market_data_overrides,
     persist_fetched_freshness,
     persist_fetched_fx_sync,
     persist_fetched_stock_sync,
@@ -117,25 +125,15 @@ from src.pricing.extension.valuation import (
     build_manual_valuation_lines_series,
 )
 
-# ORM models owned by this package (moved from src/models, #1675); imported
-# eagerly so importing the package registers the mappers on Base.metadata.
-from src.pricing.orm.manual_valuation import (
-    ManualValuationSnapshot as _ManualValuationSnapshot,  # noqa: F401  (mapper registration)
-)
-from src.pricing.orm.market_data import FxRate, MarketDataSyncState, StockPrice
-from src.pricing.orm.market_data_override import MarketDataOverride, PriceSource
-from src.pricing.orm.statement_observation import StatementPriceObservation
-
 __all__ = [
     "Authority",
     "ExchangeRateLookup",
     "FetchedFreshnessSync",
     "FetchedMarketSync",
     "FetchedScopeSync",
-    "FxRate",
     "FxWarning",
     "MARKET_DATA_QUANTITY_UNIT",
-    "MarketDataOverride",
+    "MarketDataOverrideFact",
     "MarketDataScopeProvider",
     "MarketDataScopeStatus",
     "MarketDataScopes",
@@ -146,7 +144,6 @@ __all__ = [
     "ManualValuationFact",
     "ManualValuationLiquidityClass",
     "ManualValuationRecorded",
-    "MarketDataSyncState",
     "MarketValuationSelection",
     "NoObservationError",
     "ObservationRepository",
@@ -164,8 +161,7 @@ __all__ = [
     "ResolvedValuationContribution",
     "ResolvedMarketValuationPolicy",
     "SqlObservationRepository",
-    "StatementPriceObservation",
-    "StockPrice",
+    "StockPriceFact",
     "ValuationComponentItem",
     "ValuationComponentsResult",
     "ValuationService",
@@ -181,10 +177,15 @@ __all__ = [
     "get_average_rate",
     "get_exchange_rate",
     "get_exchange_rate_series",
+    "get_latest_synced_stock_price",
+    "get_manual_override_price_on_date",
     "get_market_data_status",
     "ingest_statement_price",
     "list_available_fx_currencies",
     "list_current_manual_valuation_facts",
+    "list_latest_synced_stock_prices",
+    "list_manual_override_prices_on_date",
+    "list_market_data_overrides",
     "persist_fetched_freshness",
     "persist_fetched_fx_sync",
     "persist_fetched_stock_sync",
@@ -201,7 +202,28 @@ __all__ = [
     "resolve_missing_fx_rate",
     "run_daily_market_data_sync",
     "pricing_trace_policy_registry",
+    "register_orm",
     "subscribe_price_ingest",
     "sync_fx_rates",
     "sync_stock_prices",
 ]
+
+
+def __getattr__(name: str) -> object:
+    # Temporary compatibility alias for PR #3216 locked test helper
+    # (`apps/backend/tests/extraction/_statement_run_helpers.py:132`).
+    if name == "FxRate":
+        from src.pricing.orm.market_data import FxRate
+
+        return FxRate
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def register_orm() -> None:
+    """Register pricing ORM mappers on Base.metadata."""
+    from src.pricing.orm import (  # noqa: F401
+        manual_valuation as _manual_valuation,
+        market_data as _market_data,
+        market_data_override as _market_data_override,
+        statement_observation as _statement_observation,
+    )

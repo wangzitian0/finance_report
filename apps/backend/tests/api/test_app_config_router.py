@@ -9,14 +9,15 @@ from src.audit import JournalEntrySourceType
 from src.audit.money import Currency
 from src.config import settings
 from src.identity import (
-    User,
     create_access_token,
     get_effective_base_currency,
     get_operator_base_currency,
     get_user_context,
     set_base_currency,
 )
-from src.platform import BASE_CURRENCY_KEY, AppConfig, ResourceNotFoundError
+from src.identity.extension.sql import User
+from src.platform import BASE_CURRENCY_KEY, ResourceNotFoundError
+from src.platform.orm.app_config import AppConfig
 from src.ledger import (
     Account,
     AccountType,
@@ -26,7 +27,7 @@ from src.ledger import (
     JournalLine,
     calculate_unrealized_fx_gains,
 )
-from src.pricing import FxRate
+from src.pricing.orm.market_data import FxRate
 from src.reporting import generate_balance_sheet, generate_income_statement
 
 pytestmark = pytest.mark.asyncio

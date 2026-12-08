@@ -1,6 +1,7 @@
 """Reconciliation base layer (pure value objects and repository port)."""
 
 from src.reconciliation.base.classification_vocabulary import (
+    AppliedAccountClassificationStat,
     ClassificationStatus,
     RuleType,
 )
@@ -29,16 +30,18 @@ from src.reconciliation.base.prompts import (
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.base.reviewed_disposition import ReviewedDispositionCommand
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
-from src.reconciliation.base.types import ReconciliationStatus
+from src.reconciliation.base.types import FxConversionFact, ReconciliationStatus
 
 __all__ = [
     "AdjustmentValidationError",
     "AmountMismatchError",
+    "AppliedAccountClassificationStat",
     "CheckResolutionAction",
     "ClassificationStatus",
     "ConsistencyCheckNotFoundError",
     "DEFAULT_CONFIG",
     "EntryCreationError",
+    "FxConversionFact",
     "InvalidCheckActionError",
     "MAX_COMBINATION_CANDIDATES",
     "MatchNotFoundError",

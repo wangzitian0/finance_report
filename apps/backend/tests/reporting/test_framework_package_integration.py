@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.orm.layer2 import AssetType, AtomicPosition
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import AccountType
-from src.portfolio import DividendIncome
-from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, MarketDataOverride, PriceSource
+from src.portfolio.orm.portfolio import DividendIncome
+from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.orm.market_data import StockPrice
 from src.reporting import PERSONAL_REPORT_PACKAGE_CONTRACT
 from src.reporting.extension.framework_policy import (

@@ -16,12 +16,8 @@ from src.extraction import (
     StatementSummary,
     TransactionDirection,
 )
-from src.reconciliation import (
-    ClassificationRule,
-    ClassificationStatus,
-    RuleType,
-    TransactionClassification,
-)
+from src.reconciliation import ClassificationStatus, RuleType
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, AccountType, Direction, JournalLine
 from src.platform.extension.sql import OutboxRecord

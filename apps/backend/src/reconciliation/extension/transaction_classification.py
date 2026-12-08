@@ -39,7 +39,11 @@ from src.extraction import (
 from src.ledger import Account, AccountType, general_account_name
 from src.observability import get_logger
 from src.platform import ConflictError, ValidationFailedError
-from src.reconciliation.base.classification_vocabulary import ClassificationStatus, RuleType
+from src.reconciliation.base.classification_vocabulary import (
+    AppliedAccountClassificationStat,
+    ClassificationStatus,
+    RuleType,
+)
 from src.reconciliation.extension.prompts import classification as templates
 from src.reconciliation.extension.prompts.classification import StatementClassificationContext
 from src.reconciliation.orm.ai_feedback import AiFeedback
@@ -1420,3 +1424,39 @@ async def list_pending_classification_suggestions_page(
         )
     ).all()
     return [(cls, txn) for cls, txn in rows], total
+
+
+async def list_applied_classification_stats_by_account(
+    db: AsyncSession,
+    *,
+    txn_ids: Sequence[UUID],
+    account_ids: Sequence[UUID],
+    status: ClassificationStatus = ClassificationStatus.APPLIED,
+) -> list[AppliedAccountClassificationStat]:
+    """Return applied classification counts and score sums grouped by account id."""
+    rows = (
+        await db.execute(
+            select(
+                TransactionClassification.account_id.label("account_id"),
+                func.count(TransactionClassification.id).label("classified_count"),
+                func.count(TransactionClassification.confidence_score).label("scored_count"),
+                func.coalesce(func.sum(TransactionClassification.confidence_score), 0).label("confidence_sum"),
+            )
+            .where(
+                TransactionClassification.atomic_txn_id.in_(txn_ids),
+                TransactionClassification.account_id.in_(account_ids),
+                TransactionClassification.status == status,
+            )
+            .group_by(TransactionClassification.account_id)
+        )
+    ).all()
+    return [
+        AppliedAccountClassificationStat(
+            account_id=row.account_id,
+            classified_count=int(row.classified_count or 0),
+            scored_count=int(row.scored_count or 0),
+            confidence_sum=Decimal(str(row.confidence_sum or 0)),
+        )
+        for row in rows
+        if row.account_id is not None
+    ]

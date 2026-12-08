@@ -8,13 +8,12 @@ from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.ledger import Account, AccountType
 from src.portfolio import (
-    DividendIncome,
-    InvestmentTransaction,
     InvestmentTransactionType,
     calculate_money_weighted_return,
     calculate_time_weighted_return,
     calculate_xirr,
 )
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
 from src.portfolio.extension.performance_report import _source_document_links
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing.orm.market_data import FxRate

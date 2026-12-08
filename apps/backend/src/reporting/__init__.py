@@ -145,7 +145,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "resolve_line_currency",
     ),
     "src.reporting.extension.reporting_snapshot": ("ReportingSnapshotService",),
-    "src.reporting.orm": ("ReportSnapshot", "ReportType"),
+    "src.reporting.orm": ("ReportType",),
 }
 _EXPORTS = {
     "generate_cash_flow": "src.reporting.extension.cash_flow",
@@ -237,7 +237,6 @@ __all__ = [
     "PolicyDimension",
     "ReportError",
     "ReportLineId",
-    "ReportSnapshot",
     "ReportType",
     "ReportingSnapshotService",
     "assemble_framework_balance_sheet",
@@ -270,8 +269,14 @@ __all__ = [
     "render_balance_sheet_csv",
     "render_cash_flow_csv",
     "render_income_statement_csv",
+    "register_orm",
     "resolve_line_currency",
 ]
+
+
+def register_orm() -> None:
+    """Register reporting ORM mappers on Base.metadata."""
+    from src.reporting.orm import snapshot as _snapshot  # noqa: F401
 
 
 def __getattr__(name: str) -> object:
@@ -431,4 +436,4 @@ if TYPE_CHECKING:
         resolve_line_currency,
     )
     from src.reporting.extension.reporting_snapshot import ReportingSnapshotService
-    from src.reporting.orm import ReportSnapshot, ReportType
+    from src.reporting.orm import ReportType

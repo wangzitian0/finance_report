@@ -16,10 +16,9 @@ from tests.query_budget import capture_sql
 import src.workflow.extension.events as workflow_events
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource, UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User
+from src.identity.extension.sql import User
 from src.reporting import current_package_readiness
 from src.workflow import (
-    WorkflowEvent,
     WorkflowEventCreate,
     WorkflowEventFamily,
     WorkflowEventResponse,
@@ -28,9 +27,9 @@ from src.workflow import (
     WorkflowPrimaryState,
     WorkflowReportImpact,
     WorkflowReportReadinessState,
-    WorkflowSession,
     WorkflowSessionStatus,
 )
+from src.workflow.orm.models import WorkflowEvent, WorkflowSession
 from src.workflow.extension.builders import build_review_rejected_event_payload
 from src.workflow.extension.events import (
     _apply_or_insert_event,

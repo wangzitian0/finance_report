@@ -8,10 +8,12 @@ from src.reconciliation.base import (
     RECONCILIATION_SEMANTIC_PROMPT,
     AdjustmentValidationError,
     AmountMismatchError,
+    AppliedAccountClassificationStat,
     CheckResolutionAction,
     ClassificationStatus,
     ConsistencyCheckNotFoundError,
     EntryCreationError,
+    FxConversionFact,
     InvalidCheckActionError,
     MatchCandidate,
     MatchNotFoundError,
@@ -81,6 +83,7 @@ from src.reconciliation.extension.fx_transfer import (
     FxTransferError,
     TransferLeg,
     classify_internal_transfer,
+    list_anchored_fx_conversions,
     pair_fx_legs,
     verify_fx_pair_conservation,
 )
@@ -162,6 +165,7 @@ from src.reconciliation.extension.transaction_classification import (
     balance_sheet_booking,
     build_classification_prompt,
     classification_suggestions,
+    list_applied_classification_stats_by_account,
     list_pending_classification_suggestions_page,
     model_batches,
     plan_classification,
@@ -176,23 +180,13 @@ from src.reconciliation.extension.transaction_classification import (
     write_answers,
 )
 
-# ORM models owned by this package (moved from src/models, #1675); imported
-# eagerly so importing the package registers the mappers on Base.metadata.
-from src.reconciliation.orm.ai_feedback import AiFeedback
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.reconciliation.orm.consistency_check import CheckStatus, CheckType, ConsistencyCheck
-from src.reconciliation.orm.correction import CorrectionLog
-from src.reconciliation.orm.fx_conversion import FxConversion
 from src.reconciliation.base.types import ReconciliationStatus
-from src.reconciliation.orm.reconciliation import (
-    ReconciliationMatch,
-    ReconciliationMatchJournalEntry,
-)
+from src.reconciliation.orm.consistency_check import CheckStatus, CheckType
 
 __all__ = [
     "AdjustmentValidationError",
-    "AiFeedback",
     "AmountMismatchError",
+    "AppliedAccountClassificationStat",
     "BatchMatchDecisionResult",
     "CLASSIFICATION_PARALLEL_BATCHES",
     "CLASSIFICATION_PHASE_DEADLINE_SECONDS",
@@ -204,18 +198,15 @@ __all__ = [
     "ClassificationOutcome",
     "ClassificationPlan",
     "ClassificationPolicy",
-    "ClassificationRule",
     "ClassificationStatus",
     "ClassificationSuggestion",
-    "ConsistencyCheck",
     "ConsistencyCheckNotFoundError",
-    "CorrectionLog",
     "CorrectionLoopService",
     "DEFAULT_CONFIG",
     "DEFAULT_RATE_TOLERANCE",
     "DEFAULT_TIME_WINDOW",
     "EntryCreationError",
-    "FxConversion",
+    "FxConversionFact",
     "FxTransferError",
     "InvalidCheckActionError",
     "MAX_COMBINATION_CANDIDATES",
@@ -228,8 +219,6 @@ __all__ = [
     "RECONCILIATION_SEMANTIC_PROMPT",
     "ReconciliationConfig",
     "ReconciliationError",
-    "ReconciliationMatch",
-    "ReconciliationMatchJournalEntry",
     "ReconciliationStats",
     "ReconciliationStatus",
     "ReconciliationAdjustmentResult",
@@ -242,7 +231,6 @@ __all__ = [
     "StatementClassificationContext",
     "SuggestionCorrectionError",
     "TransactionCategory",
-    "TransactionClassification",
     "TransferFxVerdict",
     "TransferLeg",
     "UnresolvedConsistencyChecksError",
@@ -285,6 +273,8 @@ __all__ = [
     "has_unresolved_checks",
     "is_cross_period",
     "is_entry_balanced",
+    "list_anchored_fx_conversions",
+    "list_applied_classification_stats_by_account",
     "list_checks",
     "list_pending_classification_suggestions_page",
     "list_pending_processing_transfers",
@@ -313,6 +303,7 @@ __all__ = [
     "prune_candidates",
     "record_classification_feedback",
     "record_correction",
+    "register_orm",
     "reject_match",
     "release_transaction_dispositions",
     "resolve_check",
@@ -339,3 +330,15 @@ __all__ = [
     "weighted_total",
     "write_answers",
 ]
+
+
+def register_orm() -> None:
+    """Register reconciliation ORM mappers on Base.metadata."""
+    from src.reconciliation.orm import (  # noqa: F401
+        ai_feedback as _ai_feedback,
+        classification as _classification,
+        consistency_check as _consistency_check,
+        correction as _correction,
+        fx_conversion as _fx_conversion,
+        reconciliation as _reconciliation,
+    )

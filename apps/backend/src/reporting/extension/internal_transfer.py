@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import to_money
@@ -16,11 +16,11 @@ from src.pricing import PricingError, get_exchange_rate
 from src.reconciliation import (
     DEFAULT_RATE_TOLERANCE,
     DEFAULT_TIME_WINDOW,
-    FxConversion,
     FxTransferError,
     TransferLeg,
     classify_internal_transfer,
     discover_fx_conversions,
+    list_anchored_fx_conversions,
     pair_fx_legs,
 )
 
@@ -79,18 +79,14 @@ async def _internal_transfer_adjustment(
     subtract from net income. This is the live wiring that makes a matched
     internal transfer net-worth-neutral (minus fees) end to end.
     """
-    stmt = (
-        select(FxConversion)
-        .where(FxConversion.user_id == user_id)
-        .where(FxConversion.conversion_date <= as_of_date)
-        .where(FxConversion.from_journal_entry_id.is_not(None))
-        .where(FxConversion.to_journal_entry_id.is_not(None))
+    conversions: list[Any] = list(
+        await list_anchored_fx_conversions(
+            db,
+            user_id=user_id,
+            as_of_date=as_of_date,
+            start_date=start_date,
+        )
     )
-    if start_date:
-        stmt = stmt.where(FxConversion.conversion_date >= start_date)
-
-    result = await db.execute(stmt)
-    conversions = list(result.scalars().all())
 
     # AC2 live (#1123): also auto-discover internal-transfer leg pairs straight
     # from the RAW ledger, so a real cross-currency transfer booked only as journal

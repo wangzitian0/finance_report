@@ -14,6 +14,7 @@ place so they cannot drift between endpoints.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from inspect import isawaitable
 from typing import Any, Protocol, TypeVar
 
 from sqlalchemy import func, select
@@ -22,6 +23,7 @@ from sqlalchemy.sql import Select
 from sqlalchemy.sql.base import ExecutableOption
 
 from src.platform.base.errors import ResourceNotFoundError
+from src.platform.orm.app_config import AppConfig
 
 
 class _UserOwnedModel(Protocol):
@@ -79,3 +81,13 @@ async def paginate(
         paged = paged.order_by(*order_by)
     rows = (await db.execute(paged.offset(offset).limit(limit))).scalars().all()
     return list(rows), total
+
+
+async def get_app_config_value(db: AsyncSession, key: str) -> str | None:
+    """Return the string value stored under ``key`` in ``app_config``, or ``None``."""
+    scalar = getattr(db, "scalar", None)
+    if scalar is None:
+        return None
+    res = scalar(select(AppConfig.value).where(AppConfig.key == key))
+    val = await res if isawaitable(res) else res
+    return val if isinstance(val, str) else None

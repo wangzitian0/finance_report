@@ -31,7 +31,7 @@ from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import (
     AccountType,
     Direction,
@@ -43,14 +43,9 @@ from src.ledger import (
 )
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from src.platform import DomainError
-from src.portfolio import DividendIncome
-from src.pricing import (
-    ManualValuationBasis,
-    ManualValuationComponentType,
-    ManualValuationLiquidityClass,
-    MarketDataOverride,
-    PriceSource,
-)
+from src.portfolio.orm.portfolio import DividendIncome
+from src.pricing import ManualValuationBasis, ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.reporting import (
     PERSONAL_REPORT_PACKAGE_CONTRACT,
@@ -58,13 +53,13 @@ from src.reporting import (
     PackageAssembler,
     PackageDocumentVersionError,
     PackageSectionContribution,
-    ReportSnapshot,
     ReportType,
     build_personal_report_package_traceability_payload,
     package_preview,
     package_snapshot_document,
     package_snapshot_summary,
 )
+from src.reporting.orm.snapshot import ReportSnapshot
 from src.request_context import RequestContext
 from src.routers.reports import (
     PackageSnapshotExportFormat,

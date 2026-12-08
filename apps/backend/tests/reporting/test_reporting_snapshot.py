@@ -2,7 +2,8 @@ from datetime import UTC, date
 
 from sqlalchemy import select
 
-from src.reporting import ReportingSnapshotService, ReportSnapshot, ReportType
+from src.reporting import ReportingSnapshotService, ReportType
+from src.reporting.orm.snapshot import ReportSnapshot
 
 
 class TestReportingSnapshotService:

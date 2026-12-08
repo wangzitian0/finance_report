@@ -26,10 +26,8 @@ from src.workflow.extension import (
     sync_workflow_events_for_user,
     update_workflow_event_status,
 )
-from src.workflow.orm import WorkflowEvent, WorkflowSession
 
 __all__ = [
-    "WorkflowEvent",
     "WorkflowEventCountsResponse",
     "WorkflowEventCreate",
     "WorkflowEventFamily",
@@ -44,13 +42,18 @@ __all__ = [
     "WorkflowReportImpact",
     "WorkflowReportReadinessResponse",
     "WorkflowReportReadinessState",
-    "WorkflowSession",
     "WorkflowSessionStatus",
     "WorkflowSessionSummaryResponse",
     "WorkflowStatusResponse",
     "get_workflow_status",
     "list_workflow_events_response",
+    "register_orm",
     "stored_package_readiness",
     "sync_workflow_events_for_user",
     "update_workflow_event_status",
 ]
+
+
+def register_orm() -> None:
+    """Register workflow ORM mappers on Base.metadata."""
+    from src.workflow.orm import models as _models  # noqa: F401

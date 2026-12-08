@@ -22,7 +22,6 @@ _EXTENSION_EXPORTS = {
     "PERSISTENT_TEST_EMAILS",
     "PurgeReport",
     "SqlUserRepository",
-    "User",
     "auth_rate_limiter",
     "bind_authenticated_user_context",
     "create_access_token",
@@ -41,6 +40,7 @@ _EXTENSION_EXPORTS = {
     "register_user",
     "set_base_currency",
     "update_user_ai_settings",
+    "user_exists",
     "verify_password",
 }
 
@@ -55,7 +55,6 @@ __all__ = [
     "PurgeReport",
     "RegisterRequest",
     "SqlUserRepository",
-    "User",
     "UserAiSettingsResponse",
     "UserAiSettingsUpdate",
     "UserContext",
@@ -75,12 +74,19 @@ __all__ = [
     "normalize_email",
     "oauth2_scheme",
     "purge_test_accounts",
+    "register_orm",
     "register_rate_limiter",
     "register_user",
     "set_base_currency",
     "update_user_ai_settings",
+    "user_exists",
     "verify_password",
 ]
+
+
+def register_orm() -> None:
+    """Register identity ORM mappers on Base.metadata without loading transport."""
+    from src.identity.extension import sql as _sql  # noqa: F401
 
 
 def __getattr__(name: str) -> object:
@@ -115,7 +121,6 @@ if TYPE_CHECKING:  # pragma: no cover - static type-checker view of the lazy exp
         PERSISTENT_TEST_EMAILS,
         PurgeReport,
         SqlUserRepository,
-        User,
         auth_rate_limiter,
         bind_authenticated_user_context,
         create_access_token,
@@ -134,5 +139,6 @@ if TYPE_CHECKING:  # pragma: no cover - static type-checker view of the lazy exp
         register_user,
         set_base_currency,
         update_user_ai_settings,
+        user_exists,
         verify_password,
     )

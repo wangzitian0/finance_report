@@ -21,6 +21,7 @@ from __future__ import annotations
 from src.portfolio.extension.accounting import (
     InvestmentAccountingResult,
     InvestmentAccountingService,
+    list_dividend_incomes_in_period,
 )
 from src.portfolio.extension.allocation import (
     get_asset_class_allocation,
@@ -78,6 +79,7 @@ __all__ = [
     "held_on",
     "import_payload_brokerage_positions",
     "known_user_asset_identifiers",
+    "list_dividend_incomes_in_period",
     "load_portfolio_positions",
     "portfolio_basis_for_positions",
     "portfolio_eval_date",

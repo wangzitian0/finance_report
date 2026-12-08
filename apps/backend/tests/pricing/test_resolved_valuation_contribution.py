@@ -23,7 +23,6 @@ from src.pricing import (
     PriceableSubject,
     ResolutionPolicy,
     ResolvedValuationContribution,
-    StockPrice,
     build_manual_valuation_lines,
     pricing_trace_policy_registry,
     record_manual_valuation,
@@ -31,6 +30,7 @@ from src.pricing import (
     resolve_selected_market_valuation_contribution,
     resolve_valuation_contribution,
 )
+from src.pricing.orm.market_data import StockPrice
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.reporting.extension.package_document import PackageAssembler
 from src.schemas.portfolio import InvestmentPerformanceMarketValuationSelection

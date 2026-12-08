@@ -3,6 +3,18 @@ import pytest
 from sqlalchemy.dialects.postgresql import dialect
 import src.extraction as extraction
 import src.reconciliation as reconciliation
+from src.extraction.orm.layer1 import UploadedDocument
+from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.statement_summary import StatementSummary
+from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
+
+_ORM_MODELS = {
+    "UploadedDocument": UploadedDocument,
+    "AtomicTransaction": AtomicTransaction,
+    "StatementSummary": StatementSummary,
+    "ClassificationRule": ClassificationRule,
+    "TransactionClassification": TransactionClassification,
+}
 
 pytestmark = pytest.mark.no_db
 
@@ -76,7 +88,7 @@ def test_source_enum_persistence_compatibility(domain, name, model, column, type
     vocab = source_vocabulary if domain == "extraction" else classification_vocabulary
     enum = getattr(vocab, name)
     assert getattr(pkg, name) is enum
-    sql_type = getattr(pkg, model).__table__.c[column].type
+    sql_type = _ORM_MODELS[model].__table__.c[column].type
     assert sql_type.enum_class is enum
     assert sql_type.name == type_name
     assert sql_type.enums == values

@@ -19,14 +19,12 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import Account, AccountType, Direction, JournalEntryStatus
 from src.portfolio import (
     DividendEvent,
-    DividendIncome,
     InvestmentAccountingService,
     InvestmentAccountingValidationError,
-    InvestmentLot,
-    InvestmentTransaction,
     TradeAccounts,
     TradeOrder,
 )
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentLot, InvestmentTransaction
 from src.portfolio.orm.portfolio import CostBasisMethod, PositionStatus
 
 

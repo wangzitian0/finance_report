@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.orm.layer2 import AssetType, AtomicPosition
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import AccountType
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.reporting.base.l1_registry import get_framework_ordered_lines, get_registered_line, is_valid_line_for_framework
