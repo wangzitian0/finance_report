@@ -386,27 +386,32 @@ async def _load_classification_breakdown(
     """Build classification breakdown for applied layer-3 categorizations."""
     try:
         from src.extraction import AtomicTransaction
-        from src.reconciliation import list_applied_classification_stats_by_account
+        from src.reconciliation import ClassificationStatus, list_applied_classification_stats_by_account
 
         txn_ids = list(
             (
-                await db.scalars(
+                await db.execute(
                     select(AtomicTransaction.id).where(
                         AtomicTransaction.user_id == user_id,
                         AtomicTransaction.txn_date >= start_date,
                         AtomicTransaction.txn_date <= end_date,
                     )
                 )
-            ).all()
+            )
+            .scalars()
+            .all()
         )
         accounts = list(
-            (await db.scalars(select(Account).where(Account.user_id == user_id, Account.type.in_(account_types)))).all()
+            (await db.execute(select(Account).where(Account.user_id == user_id, Account.type.in_(account_types))))
+            .scalars()
+            .all()
         )
         account_by_id = {acc.id: acc for acc in accounts}
         stats = await list_applied_classification_stats_by_account(
             db,
             txn_ids=txn_ids,
             account_ids=list(account_by_id),
+            status=ClassificationStatus.APPLIED,
         )
         grouped: dict[tuple[str, AccountType], list[Any]] = {}
         for stat in stats:

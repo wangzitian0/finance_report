@@ -1431,10 +1431,9 @@ async def list_applied_classification_stats_by_account(
     *,
     txn_ids: Sequence[UUID],
     account_ids: Sequence[UUID],
+    status: ClassificationStatus = ClassificationStatus.APPLIED,
 ) -> list[AppliedAccountClassificationStat]:
     """Return applied classification counts and score sums grouped by account id."""
-    if not txn_ids or not account_ids:
-        return []
     rows = (
         await db.execute(
             select(
@@ -1446,7 +1445,7 @@ async def list_applied_classification_stats_by_account(
             .where(
                 TransactionClassification.atomic_txn_id.in_(txn_ids),
                 TransactionClassification.account_id.in_(account_ids),
-                TransactionClassification.status == ClassificationStatus.APPLIED,
+                TransactionClassification.status == status,
             )
             .group_by(TransactionClassification.account_id)
         )

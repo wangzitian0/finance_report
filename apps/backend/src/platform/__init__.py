@@ -50,7 +50,6 @@ _EXTENSION_EXPORTS = {
     "RecordingEventBus",
     "STATUS_FAILED",
     "get_app_config_value",
-    "get_app_config_value",
     "get_client_ip",
     "get_owned_or_raise",
     "paginate",
