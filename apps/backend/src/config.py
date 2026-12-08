@@ -40,8 +40,8 @@ _GROUPS = {
 _FIELD_SPECS: dict[str, tuple[str, set[str], str]] = {}
 for _line in """
 database_url|db|i,na|Async SQLAlchemy database URL. Use postgresql+asyncpg:// for async FastAPI compatibility.
-db_pool_size|db||DB connection pool size (optional tuning for production).
-db_pool_max_overflow|db||DB connection pool max overflow (optional tuning for production).
+db_pool_size|db||Number of DB connections that the app keeps open. One page sends about 10 API calls at the same time.
+db_pool_max_overflow|db||DB connections above the pool size. The app closes each one after its request, so 0 keeps each connection open.
 s3_endpoint|s3|i,na|S3 endpoint used for storing uploaded statement files.
 s3_access_key|s3|i|S3 access key.
 s3_secret_key|s3|i|S3 secret key.
@@ -204,8 +204,8 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report",
         ex="postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report",
     )
-    db_pool_size: int = _f("db_pool_size", 5, ge=1)
-    db_pool_max_overflow: int = _f("db_pool_max_overflow", 10, ge=0)
+    db_pool_size: int = _f("db_pool_size", 15, ge=1)
+    db_pool_max_overflow: int = _f("db_pool_max_overflow", 0, ge=0)
     s3_endpoint: str = _f("s3_endpoint", "http://127.0.0.1:9000", ex="http://localhost:9000")
     s3_access_key: str = _f("s3_access_key", "minio")
     s3_secret_key: str = _f("s3_secret_key", "minio_local_secret", ex="<YOUR_S3_SECRET_KEY>")
