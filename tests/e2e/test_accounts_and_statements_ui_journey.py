@@ -50,3 +50,21 @@ async def test_statement_detail_and_review_surface(page: Page) -> None:
             "CONSULTING SERVICES REVENUE"
         )
     ).to_be_visible(timeout=15000)
+
+    approve_btn = page.get_by_role("button", name="Approve", exact=True)
+    await expect(approve_btn).to_be_enabled(timeout=20000)
+    async with page.expect_response(
+        lambda r: f"/api/statements/{stmt_id}/approvals" in r.url
+    ) as approve_info:
+        await approve_btn.click()
+        dialog = page.locator('[role="dialog"]')
+        await expect(dialog).to_be_visible(timeout=5000)
+        await dialog.get_by_role("button", name="Approve", exact=True).click()
+    assert (await approve_info.value).status == 200
+
+    reviewed = await (
+        await page.request.get(get_url(f"/api/statements/{stmt_id}/review"))
+    ).json()
+    assert reviewed["status"] == "approved" and reviewed["stage1_status"] == "approved"
+    je_resp = await page.request.get(get_url("/api/journal-entries?limit=10"))
+    assert je_resp.status == 200 and (await je_resp.json())["total"] > 0

@@ -13,6 +13,7 @@ from tests.e2e._journey_helpers import (
     assert_pinned_via_client,
     auth_headers,
     create_account,
+    e2e_tls_verify,
     get_json,
     get_url,
     post_json,
@@ -39,7 +40,7 @@ async def test_proportion_of_low_confidence_data_is_measured(
 ) -> None:
     page = authenticated_page_unique
     async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=False, timeout=120.0
+        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
     ) as client:
         await assert_pinned_via_client(client, record_property)
         account_id = await create_account(

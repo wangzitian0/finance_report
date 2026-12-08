@@ -6,7 +6,6 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from playwright.async_api import Page
 from tests.fixtures.provider_review import (
     FixtureEnvelope,
     approve_statement_with_fixture_review,
@@ -15,8 +14,8 @@ from tests.fixtures.provider_review import (
 from tests.e2e._journey_helpers import (
     api_url,
     assert_pinned_via_client,
-    auth_headers,
     create_account,
+    e2e_tls_verify,
     get_json,
     post_json,
     upload_statement,
@@ -102,11 +101,11 @@ async def _run_transfer_pair(
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_transfer_between_accounts_clears_through_processing(
-    authenticated_page_unique: Page, record_property
+    auth_headers_unique: dict[str, str], record_property
 ) -> None:
     async with httpx.AsyncClient(
-        headers=await auth_headers(authenticated_page_unique),
-        verify=False,
+        headers=auth_headers_unique,
+        verify=e2e_tls_verify(),
         timeout=120.0,
     ) as client:
         await assert_pinned_via_client(client, record_property)

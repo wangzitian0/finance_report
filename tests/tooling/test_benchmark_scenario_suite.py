@@ -125,14 +125,20 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
     )
     assert summary["cases_passed"] == 1
     assert summary["case_verdicts"] == {"3": "PASS"}
-    assert summary["uc_coverage"].endswith("/27")
-    from tests.benchmarks.case_types import DOMAIN_TO_CASES, UC_TO_CASES, get_case_to_ucs
+    assert summary["uc_coverage"].endswith("/28")
+    from tests.benchmarks.case_types import (
+        DOMAIN_TO_CASES,
+        UC_TO_CASES,
+        get_case_to_ucs,
+    )
 
     assert "extraction" in DOMAIN_TO_CASES and "UC-50" in UC_TO_CASES
     assert "UC-50" in get_case_to_ucs().get("case_1", set())
 
 
-def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> None:
+def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> (
+    None
+):
     """Merged from test_sse_chat_and_oracle_resilience: shared `/api/chat` SSE parsing."""
     from common.testing.sse_chat import ParsedChatStream, parse_chat_sse_stream
 
@@ -180,8 +186,12 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     from common.testing import matrix
     from tests.benchmarks import pdf_corpus_oracle as oracle_mod
 
-    assert oracle_mod._is_clearing_or_investment_row({"code": "1199", "name": "Transit"})
-    assert oracle_mod._is_clearing_or_investment_row({"code": "1300", "name": "Holdings"})
+    assert oracle_mod._is_clearing_or_investment_row(
+        {"code": "1199", "name": "Transit"}
+    )
+    assert oracle_mod._is_clearing_or_investment_row(
+        {"code": "1300", "name": "Holdings"}
+    )
     bs_liability_only_with_transit = {
         "assets": [
             {"code": "1199", "name": "Processing", "amount": "1200.00"},
@@ -190,19 +200,27 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
         "liabilities": [{"code": "2100", "name": "Card", "amount": "650.00"}],
         "total_assets": "6200.00",
     }
-    assert oracle_mod._extract_bs_cash_balance(bs_liability_only_with_transit) == Decimal("0.00")
+    assert oracle_mod._extract_bs_cash_balance(
+        bs_liability_only_with_transit
+    ) == Decimal("0.00")
 
     class _RejectedClient:
         def post(self, path: str, **_kw: Any) -> Any:
             return type(
                 "_Resp",
                 (),
-                {"status_code": 202, "text": "", "json": lambda self: {"id": "stmt-rej"}},
+                {
+                    "status_code": 202,
+                    "text": "",
+                    "json": lambda self: {"id": "stmt-rej"},
+                },
             )()
 
         def get(self, path: str, **_kw: Any) -> Any:
             if path.endswith("/runs"):
-                return type("_Resp", (), {"status_code": 200, "json": lambda self: {"runs": []}})()
+                return type(
+                    "_Resp", (), {"status_code": 200, "json": lambda self: {"runs": []}}
+                )()
             return type(
                 "_Resp",
                 (),
@@ -211,7 +229,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
                     "json": lambda self: {
                         "status": "rejected",
                         "issue_codes": ["balance_mismatch"],
-                        "extraction_metadata": {"quarantined_transactions": [{"amount": "10.00"}]},
+                        "extraction_metadata": {
+                            "quarantined_transactions": [{"amount": "10.00"}]
+                        },
                     },
                 },
             )()
@@ -228,7 +248,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     assert oracle_mod._classify_oracle_error(rej) == "STATEMENT_REJECTED"
 
     assert matrix.stage_parallelism(matrix.STAGING_AI_OCR_STAGE) == 2
-    manifest = json.loads((oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text())
+    manifest = json.loads(
+        (oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text()
+    )
     by_id = {c["id"]: c for c in manifest["checks"]}
     assert "--max-workers 2" in " ".join(by_id["pdf_corpus_oracle"]["argv"])
 
@@ -238,10 +260,16 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
 
     def _on_progress(partial: list[dict[str, Any]]) -> None:
         seen_counts.append(len(partial))
-        rep = oracle_mod._build_oracle_report_data(partial, manifest_version="2.2", app_url=None)
-        oracle_mod._save_oracle_outputs(rep, json_report=None, output_summary=summary_path)
+        rep = oracle_mod._build_oracle_report_data(
+            partial, manifest_version="2.2", app_url=None
+        )
+        oracle_mod._save_oracle_outputs(
+            rep, json_report=None, output_summary=summary_path
+        )
 
-    results = oracle_mod._execute_fixtures(specs, app_url=None, max_workers=2, on_progress=_on_progress)
+    results = oracle_mod._execute_fixtures(
+        specs, app_url=None, max_workers=2, on_progress=_on_progress
+    )
     assert len(results) == 2 and seen_counts == [1, 2]
     assert json.loads(summary_path.read_text(encoding="utf-8"))["fixtures_total"] == 2
 
@@ -252,7 +280,11 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
             return type(
                 "_Resp",
                 (),
-                {"status_code": 202, "text": "", "json": lambda self: {"id": "stmt-to"}},
+                {
+                    "status_code": 202,
+                    "text": "",
+                    "json": lambda self: {"id": "stmt-to"},
+                },
             )()
 
         def get(self, _path: str, **_kw: Any) -> Any:
@@ -851,7 +883,9 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     monkeypatch.setattr(scen_mod, "_check_sdk_version", lambda: None)
     dispatched: list[tuple[str, str | None]] = []
 
-    def _fake_dispatch(_runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None):
+    def _fake_dispatch(
+        _runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None
+    ):
         dispatched.append((case_arg, uc_arg))
         res = [SimpleNamespace(case_id="case_1")]
         if on_progress is not None:
@@ -879,7 +913,9 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
 
     report_path = tmp_path / "bench.json"
     assert (
-        scen_mod.main(["--app-url", "http://api.test", "--json-report", str(report_path)])
+        scen_mod.main(
+            ["--app-url", "http://api.test", "--json-report", str(report_path)]
+        )
         == 0
     )
     assert scen_mod.main(["--app-url", "http://api.test", "--uc", "UC-05"]) == 0

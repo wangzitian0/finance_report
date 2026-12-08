@@ -9,7 +9,6 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from playwright.async_api import Page
 from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
 
 from common.testing.sse_chat import parse_chat_sse_stream
@@ -17,9 +16,9 @@ from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import (
     api_url,
     assert_pinned_via_client,
-    auth_headers,
     create_account,
     create_opening_balances,
+    e2e_tls_verify,
     get_json,
     upload_parse_and_approve_csv,
 )
@@ -91,11 +90,11 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
 @pytest.mark.critical
 @pytest.mark.llm
 async def test_assistant_answers_from_the_data_of_the_user(
-    authenticated_page_unique: Page, record_property
+    auth_headers_unique: dict[str, str], record_property
 ) -> None:
     async with httpx.AsyncClient(
-        headers=await auth_headers(authenticated_page_unique),
-        verify=False,
+        headers=auth_headers_unique,
+        verify=e2e_tls_verify(),
         timeout=120.0,
     ) as client:
         health = await assert_pinned_via_client(

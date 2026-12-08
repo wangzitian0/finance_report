@@ -26,7 +26,7 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | **`identity`** (Identity, Auth & Workspace Preferences) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
 | **`ledger`** (Chart of Accounts, Opening Balances & Double-Entry Ledger) | `business` | 7 | 3 | 4 | 3 | 0 | 4 | — |
-| **`extraction`** (Statement Upload, Vision/CSV Extraction & Stage-1 Review) | `business` | 14 | 4 | 10 | 4 | 0 | 10 | — |
+| **`extraction`** (Statement Upload, Vision/CSV Extraction & Stage-1 Review) | `business` | 14 | 4 | 10 | 5 | 0 | 9 | — |
 | **`reconciliation`** (Stage-2 Classification, Transfers, Matching & Anomaly Alerts) | `business` | 7 | 2 | 5 | 2 | 0 | 5 | — |
 | **`portfolio`** (Brokerage Positions, Trade Lots, Dividends & Performance) | `business` | 5 | 1 | 4 | 1 | 0 | 4 | — |
 | **`pricing`** (Market Prices, FX Rates & Alternative Asset Valuations) | `business` | 3 | 0 | 3 | 2 | 0 | 1 | — |
@@ -35,13 +35,13 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 | **`workflow`** (Upload-to-Report Workflow Status & Event Projection) | `cqrs_projection` | 1 | 0 | 1 | 0 | 0 | 1 | — |
 | **`security`** (Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `multi_tenant_isolation`, `authz_and_route_boundaries`, `pii_redaction_and_sanitization` |
 | **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants` |
-| **Total** | **11 Domains** | **50** | **15** | **35** | **18** | **2** | **30** | — |
+| **Total** | **11 Domains** | **50** | **15** | **35** | **19** | **2** | **29** | — |
 
 ### Contract Closure Queue
 
 - **Open gaps (`gap_issue`)**: UC-02 (#3156), UC-17 (#2965)
 - **Missing unmocked `e2e_test_ref`**: UC-03, UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-33, UC-34, UC-38, UC-39, UC-37, UC-40, UC-41, UC-44, UC-45, UC-47, UC-11
-- **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-06, UC-08, UC-10, UC-18, UC-19, UC-20
+- **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-08, UC-10, UC-18, UC-19, UC-20
 
 ---
 
@@ -81,7 +81,7 @@ Governs multi-format statement upload, vision/CSV extraction, Stage-1 validation
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
 | **UC-05** | `core` | `llm_semantic_e2e` | Standard Statement Drag & Drop Upload and OCR<br>*(标准银行账单拖拽上传与解析)* | — | `/upload` · `POST /statements` | [`apps/backend/tests/extraction/test_extraction_invariants.py`](../../apps/backend/tests/extraction/test_extraction_invariants.py) | `READY` |
-| **UC-06** | `core` | `llm_semantic_e2e` | Batch Multi-Month Ingestion & Continuity Gap Detection<br>*(多月份账单批量连续导入与断流预警)* | — | `/upload` · `GET /statements/coverage` | [`apps/backend/tests/extraction/test_account_statement_coverage.py`](../../apps/backend/tests/extraction/test_account_statement_coverage.py) | `GAP` |
+| **UC-06** | `core` | `llm_semantic_e2e` | Batch Multi-Month Ingestion & Continuity Gap Detection<br>*(多月份账单批量连续导入与断流预警)* | — | `/upload` · `GET /statements/coverage` | [`apps/backend/tests/extraction/test_account_statement_coverage.py`](../../apps/backend/tests/extraction/test_account_statement_coverage.py) | `READY` |
 | **UC-07** | `edge` | `llm_semantic_e2e` | Custom Non-Standard CSV Column Mapping<br>*(非标机构 CSV 流水导入与表头映射)* | — | `/upload` · `POST /statements` | [`apps/backend/tests/extraction/test_csv_parsing.py`](../../apps/backend/tests/extraction/test_csv_parsing.py) | `READY` |
 | **UC-08** | `edge` | `llm_semantic_e2e` | Multi-Currency Combined Bank Statement Extraction<br>*(多币种综合月结单拆解)* | — | `/statements/{id}` · `GET /statements/{statement_id}/review` | [`apps/backend/tests/extraction/test_source_ingestion_integrity.py`](../../apps/backend/tests/extraction/test_source_ingestion_integrity.py) | `GAP` |
 | **UC-09** | `edge` | `deterministic_e2e` | Duplicate Statement Upload Idempotency<br>*(重复上传同一账单幂等拦截)* | — | `/upload` · `GET /statements` | [`apps/backend/tests/extraction/test_source_ingestion_integrity.py`](../../apps/backend/tests/extraction/test_source_ingestion_integrity.py) | `GAP` |

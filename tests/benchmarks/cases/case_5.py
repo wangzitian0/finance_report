@@ -73,13 +73,28 @@ def _import_brokerage_and_update_prices(
         import_resp.get("created_atomic_positions", 0) >= 2
         or import_resp.get("parsed_positions", 0) >= 2
     )
+    initial_items = runner.get_holdings(client, as_of_date="2025-04-30").get(
+        "items", []
+    )
+    initial_aapl = next(
+        (
+            i
+            for i in initial_items
+            if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"
+        ),
+        None,
+    )
+    assert initial_aapl is not None and Decimal(
+        str(initial_aapl["market_value"])
+    ) == Decimal("2000.00"), initial_aapl
+
     runner.update_market_prices(
         client,
         [
             {
                 "asset_identifier": "AAPL",
                 "price_date": "2025-04-30",
-                "price": "200.00",
+                "price": "225.00",
                 "currency": "USD",
             },
             {
@@ -98,6 +113,17 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
         _import_brokerage_and_update_prices(runner, client)
 
         items = runner.get_holdings(client, as_of_date="2025-04-30").get("items", [])
+        aapl_after = next(
+            (
+                i
+                for i in items
+                if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"
+            ),
+            None,
+        )
+        assert aapl_after is not None and Decimal(
+            str(aapl_after["market_value"])
+        ) == Decimal("2250.00"), aapl_after
         symbols = [item.get("asset_identifier") or item.get("symbol") for item in items]
         details["holdings_count"] = len(items)
         details["symbols"] = ", ".join(str(s) for s in symbols if s is not None)

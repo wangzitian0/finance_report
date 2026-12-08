@@ -15,6 +15,7 @@ from tests.e2e._journey_helpers import (
     auth_headers,
     create_account,
     create_opening_balances,
+    e2e_tls_verify,
     get_json,
     get_url,
     post_json,
@@ -107,7 +108,7 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
     page, reconnects = authenticated_page_unique, ReconnectCount()
     try:
         async with httpx.AsyncClient(
-            headers=await auth_headers(page), verify=False, timeout=120.0
+            headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
         ) as client:
             await assert_pinned_via_client(
                 client, record_property, reconnects=reconnects

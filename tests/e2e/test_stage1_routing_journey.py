@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
@@ -9,7 +8,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from playwright.async_api import Page
 
 from tests.e2e._journey_helpers import (
     PARSING_TIMEOUT_MS,
@@ -18,16 +16,17 @@ from tests.e2e._journey_helpers import (
     assert_default_ai_settings,
     assert_pinned_via_client,
     assert_statement_rows_equal,
-    auth_headers,
+    e2e_tls_verify,
     get_json,
     recording_hook,
     upload_statement,
+    wait_for_no_active_statement_runs,
     wait_for_statement,
 )
 from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
 from tests.e2e.journey_checkpoint import checkpoint
 
-POLL_SECONDS, SETTLE_SECONDS, AUTO_ACCEPT_CONFIDENCE = 3, 5, 85
+POLL_SECONDS, AUTO_ACCEPT_CONFIDENCE = 3, 85
 INSTITUTION, CURRENCY = "Stage One Routing Bank", "SGD"
 PERIOD_START, PERIOD_END = date(2026, 5, 1), date(2026, 5, 31)
 OPENING_BALANCE, CLEAN_CLOSING_BALANCE = Decimal("2000.00"), Decimal("4837.50")
@@ -166,7 +165,7 @@ async def _wait_for_auto_accept(
 @pytest.mark.llm
 @pytest.mark.product_defaults
 async def test_stage1_accepts_clean_source_and_reviews_broken_source(
-    authenticated_page_unique: Page, tmp_path: Path, record_property
+    auth_headers_unique: dict[str, str], tmp_path: Path, record_property
 ) -> None:
     signed_net = sum(
         (r.amount if r.direction == "IN" else -r.amount for r in FIXTURE_ROWS),
@@ -178,8 +177,8 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
     )
     sent_requests: list[RecordedRequest] = []
     async with httpx.AsyncClient(
-        headers=await auth_headers(authenticated_page_unique),
-        verify=False,
+        headers=auth_headers_unique,
+        verify=e2e_tls_verify(),
         timeout=120.0,
         event_hooks={"request": [recording_hook(sent_requests)]},
     ) as client:
@@ -230,7 +229,7 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             )
         )
 
-        await asyncio.sleep(SETTLE_SECONDS)
+        await wait_for_no_active_statement_runs(client, clean_id)
         settled = await get_json(client, f"/statements/{clean_id}")
         assert settled["status"] == "approved"
         entries_after_clean = (await get_json(client, "/journal-entries?limit=100"))[
@@ -274,7 +273,7 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             target_statuses=("parsed", "approved", "rejected"),
             fail_statuses=(),
         )
-        await asyncio.sleep(SETTLE_SECONDS)
+        await wait_for_no_active_statement_runs(client, broken_id)
         reviewed = await get_json(client, f"/statements/{broken_id}")
         assert (
             reviewed["status"] == "parsed"

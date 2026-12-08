@@ -18,6 +18,7 @@ from tests.e2e._journey_helpers import (
     api_url,
     auth_headers,
     create_opening_balances,
+    e2e_tls_verify,
     get_url,
     poll_statement_via_page,
     unique_pdf_copy,
@@ -130,7 +131,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
                 f"/reconciliation?tab=unmatched&statement_id={statement_id}&return_to=%2Fstatements%2F{statement_id}",
             )
             async with httpx.AsyncClient(
-                headers=await auth_headers(page), verify=False, timeout=120.0
+                headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
             ) as client:
                 approval = await approve_statement_with_fixture_review(
                     client,
@@ -175,7 +176,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
         and len(detail.get("transactions") or []) >= len(expected["events"])
     )
     async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=False, timeout=120.0
+        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
     ) as client:
         await create_opening_balances(
             client,

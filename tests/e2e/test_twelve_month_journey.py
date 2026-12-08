@@ -15,6 +15,7 @@ from tests.e2e._journey_helpers import (
     auth_headers,
     create_account,
     create_opening_balances,
+    e2e_tls_verify,
     get_json,
     get_url,
     post_json,
@@ -56,7 +57,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
     page, reconnects = authenticated_page_unique, ReconnectCount()
     try:
         async with httpx.AsyncClient(
-            headers=await auth_headers(page), verify=False, timeout=120.0
+            headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
         ) as client:
             await assert_pinned_via_client(
                 client, record_property, reconnects=reconnects
@@ -191,6 +192,26 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                 )
                 == TOTAL_MONTHS
             )
+            coverage = await get_json(
+                client,
+                "/statements/coverage",
+                reconnects=reconnects,
+                as_of=YEAR_END,
+            )
+            acct_cov = next(
+                (
+                    item
+                    for item in coverage.get("items", [])
+                    if str(item.get("account_id")) == str(account_id)
+                ),
+                None,
+            )
+            assert (
+                acct_cov is not None
+                and acct_cov["latest_source_date"] == YEAR_END
+                and acct_cov["coverage_complete"] is True
+                and acct_cov["issues"] == []
+            ), coverage
 
         await page.goto(
             get_url(f"/reports?tab=balance-sheet&end={YEAR_END}&currency={CURRENCY}"),

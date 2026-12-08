@@ -18,6 +18,7 @@ from tests.e2e._journey_helpers import (
     api_url,
     auth_headers,
     create_manual_valuation,
+    e2e_tls_verify,
     get_json,
     get_url,
     import_brokerage_and_holdings,
@@ -97,7 +98,7 @@ async def test_four_asset_as_of_net_worth_golden_path(
         ]
     ).encode("utf-8")
     async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=False, timeout=120.0
+        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
     ) as client:
         bank_id = await upload_statement(
             client,

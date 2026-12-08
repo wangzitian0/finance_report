@@ -21,6 +21,7 @@ from tests.e2e._journey_helpers import (
     api_url,
     auth_headers,
     create_manual_valuation,
+    e2e_tls_verify,
     get_json,
     get_url,
     import_brokerage_and_holdings,
@@ -106,7 +107,7 @@ async def test_personal_financial_report_package_post_merge_journey(
     page, expected = authenticated_page_unique, PACKAGE_FIXTURE.expected_outputs
     p_start, p_end = expected.period_start, expected.period_end
     async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=False, timeout=120.0
+        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
     ) as client:
         csv_path = PACKAGE_FIXTURE.bank.csv_path
         bank_id = await upload_statement(
@@ -248,8 +249,15 @@ async def test_personal_financial_report_package_post_merge_journey(
         # The fixture records no purchase: cost and profit are empty, not a number (#2920, #2923).
         assert (
             schedule["unrealized_pnl"],
-            {(row["cost_basis"], row["unrealized_pnl"]) for row in schedule["holdings"]},
-            sum(1 for note in schedule["notes"] if note.startswith("No purchase is recorded for ")),
+            {
+                (row["cost_basis"], row["unrealized_pnl"])
+                for row in schedule["holdings"]
+            },
+            sum(
+                1
+                for note in schedule["notes"]
+                if note.startswith("No purchase is recorded for ")
+            ),
         ) == (None, {(None, None)}, len(schedule["holdings"]))
         assert (
             schedule["data_freshness"]["manual_override_basis"]

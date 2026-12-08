@@ -22,12 +22,7 @@
     {
       "test": "test_gxs_browser_journey::test_gxs_browser_upload_to_saved_package",
       "file": "tests/e2e/test_gxs_browser_journey.py",
-      "reaches": ["U12", "U1", "U2", "U4", "U8", "U11"]
-    },
-    {
-      "test": "test_institution_statement_journeys::test_gxs_statement_journey_matches_expected_balances",
-      "file": "tests/e2e/test_institution_statement_journeys.py",
-      "reaches": ["U12", "U1", "U2", "U6", "U8", "U11", "U10"]
+      "reaches": ["U12", "U1", "U2", "U4", "U6", "U8", "U11", "U10"]
     },
     {
       "test": "test_opening_balance_browser_journey::test_opening_balance_recorded_through_browser",

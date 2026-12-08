@@ -68,10 +68,11 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert "approved_count" in batch_res
 
         h_txns = h_data.get("transactions") or []
-        if h_txns and h_txns[0].get("id"):
-            assert isinstance(
-                runner.list_transaction_anomalies(client, str(h_txns[0]["id"])), list
-            )
+        assert h_txns and h_txns[0].get("id")
+        anomalies = runner.list_transaction_anomalies(client, str(h_txns[0]["id"]))
+        assert len(anomalies) >= 1 and all(
+            a.get("anomaly_type") and a.get("severity") for a in anomalies
+        ), anomalies
 
         bad_id = runner.upload_statement(
             client,
@@ -81,11 +82,42 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         )
         runner.wait_for_statement_parsed(client, bad_id)
         wait_for_statement_runs_sync(client, f"/api/statements/{bad_id}/runs")
-        rejected = runner.reject_statement(
-            client, bad_id, notes="Corrupted scan discarded during Stage-1 triage"
-        )
-        assert rejected.get("status") in ("parsing", "parsed", "rejected")
+        triage_note = "Corrupted scan discarded during Stage-1 triage"
+        rejected = runner.reject_statement(client, bad_id, notes=triage_note)
+        assert rejected.get("status") == "parsing", rejected
+        runs_payload = client.get(f"/api/statements/{bad_id}/runs").json()
+        assert any(
+            run.get("trigger") == "rerun"
+            and (run.get("hints") or {}).get("note") == triage_note
+            for run in runs_payload.get("runs", [])
+        ), runs_payload
+        bad_txn_ids = {t["id"] for t in (rejected.get("transactions") or [])}
+        entries_payload = client.get("/api/journal-entries?limit=200").json()
+        assert not [
+            e
+            for e in entries_payload.get("items", [])
+            if e.get("source_id") in bad_txn_ids
+            and e.get("status") in ("posted", "reconciled")
+        ]
         runner.retire_statement(client, bad_id)
+
+        corrupt_id = runner.upload_statement(
+            client,
+            b"not,a,valid,statement\n",
+            "corrupted_empty_scan.csv",
+            institution="Broken CSV Bank",
+        )
+        try:
+            runner.wait_for_statement_parsed(client, corrupt_id)
+        except RuntimeError as exc:
+            assert "rejected" in str(exc), str(exc)
+        else:
+            raise AssertionError(f"Expected corrupted CSV {corrupt_id} to be rejected")
+        corrupt_stmt = client.get(f"/api/statements/{corrupt_id}").json()
+        assert corrupt_stmt.get("status") == "rejected" and corrupt_stmt.get(
+            "validation_error"
+        )
+        runner.retire_statement(client, corrupt_id)
 
         bs = runner.get_balance_sheet(client, as_of_date="2025-04-30")
         inc = runner.get_income_statement(

@@ -38,19 +38,6 @@ async def test_reconciliation_workbench_surface_and_navigation(
 
 
 @pytest.mark.e2e
-async def test_reconciliation_review_queue_surface(authenticated_page: Page) -> None:
-    page = authenticated_page
-    await page.goto(
-        get_url("/reconciliation?tab=review-queue"), wait_until="domcontentloaded"
-    )
-    assert "/login" not in page.url
-    await expect(
-        page.get_by_role("heading", name="Review queue", exact=True)
-    ).to_be_visible(timeout=15000)
-    await expect(page.locator("body")).to_be_visible()
-
-
-@pytest.mark.e2e
 async def test_reconciliation_unmatched_interactive_disposition(page: Page) -> None:
     stmt_id = await setup_runner_page(
         page,

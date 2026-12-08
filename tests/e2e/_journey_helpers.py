@@ -20,6 +20,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -58,6 +59,19 @@ class AuthState:
     email: str | None = None
     access_token: str | None = None
     password: str | None = None
+
+
+def e2e_tls_verify(app_url: str = APP_URL) -> bool:
+    """Verify TLS certificates for remote E2E targets unless localhost or explicitly overridden."""
+    host = (urlparse(app_url).hostname or "").lower()
+    insecure = host in {"localhost", "127.0.0.1"} or os.getenv(
+        "E2E_INSECURE_TLS", ""
+    ).lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    return not insecure
 
 
 def get_url(path: str, base_url: str = APP_URL) -> str:
@@ -212,7 +226,9 @@ async def register_e2e_user(
         else disable_ai_classification
     )
     try:
-        async with httpx.AsyncClient(verify=False, timeout=30.0) as client:
+        async with httpx.AsyncClient(
+            verify=e2e_tls_verify(base_url), timeout=30.0
+        ) as client:
             resp = await client.post(
                 api_url("/auth/register", base_url),
                 json={"email": state.email, "password": state.password},
@@ -775,3 +791,27 @@ def recording_hook(requests: list[RecordedRequest]):
         requests.append(RecordedRequest(request.method, request.url.path))
 
     return record
+
+
+async def wait_for_no_active_statement_runs(
+    client: httpx.AsyncClient,
+    statement_id: str,
+    *,
+    base_url: str = APP_URL,
+    poll_seconds: float = 1.0,
+    timeout_seconds: float = 30.0,
+) -> list[dict[str, Any]]:
+    """Poll GET /statements/{statement_id}/runs until no extract/classify run is requested or running."""
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        payload = await get_json(
+            client, f"/statements/{statement_id}/runs", base_url=base_url
+        )
+        runs = payload.get("runs") or []
+        if not any(run.get("state") in {"requested", "running"} for run in runs):
+            return runs
+        if time.monotonic() >= deadline:
+            pytest.fail(
+                f"Timed out after {timeout_seconds}s waiting for statement {statement_id} runs to settle: {runs}"
+            )
+        await asyncio.sleep(poll_seconds)
