@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.query_budget import capture_sql
 
 import src.workflow.extension.events as workflow_events
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.reporting import current_package_readiness

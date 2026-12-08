@@ -6,8 +6,13 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.extraction import StatementSummary, TransactionDirection, effective_statement_transaction_filter
-from src.extraction import AtomicTransaction
+from src.extraction import (
+    AtomicTransactionView,
+    TransactionDirection,
+    get_atomic_transactions_by_ids,
+    list_effective_atomic_transactions,
+    list_uploaded_doc_account_map,
+)
 from src.ledger import (
     JournalEntry,
     TransferPair,
@@ -38,7 +43,7 @@ TRANSFER_TOLERANCE = Decimal("0.001")
 TRANSFER_DATE_TOLERANCE_DAYS = 3
 
 
-def _extract_doc_ids(txn: AtomicTransaction) -> set[str]:
+def _extract_doc_ids(txn: AtomicTransactionView) -> set[str]:
     """Extract normalized document IDs from a transaction's source_documents list."""
     doc_ids: set[str] = set()
     for doc in txn.source_documents or []:
@@ -49,26 +54,14 @@ def _extract_doc_ids(txn: AtomicTransaction) -> set[str]:
 
 async def _load_doc_account_map(db: AsyncSession, user_id: UUID) -> dict[str, str]:
     """Map uploaded_document_id strings to their linked StatementSummary account_id or statement_id."""
-    rows = (
-        await db.execute(
-            select(
-                StatementSummary.uploaded_document_id,
-                StatementSummary.account_id,
-                StatementSummary.id,
-            ).where(
-                StatementSummary.user_id == user_id,
-                StatementSummary.uploaded_document_id.is_not(None),
-            )
-        )
-    ).all()
+    rows = await list_uploaded_doc_account_map(db, user_id)
     mapping: dict[str, str] = {}
     for doc_id, account_id, stmt_id in rows:
-        if doc_id is not None:
-            mapping[str(doc_id)] = str(account_id) if account_id is not None else f"stmt:{stmt_id}"
+        mapping[str(doc_id)] = str(account_id) if account_id is not None else f"stmt:{stmt_id}"
     return mapping
 
 
-def _txn_account_scope(txn: AtomicTransaction, doc_account_map: dict[str, str]) -> str:
+def _txn_account_scope(txn: AtomicTransactionView, doc_account_map: dict[str, str]) -> str:
     """Resolve the statement/account scope for a transaction when linked to a known statement."""
     for doc_id in sorted(_extract_doc_ids(txn)):
         if doc_id in doc_account_map:
@@ -129,14 +122,10 @@ async def detect_duplicates(
     run_id: str | None = None,
 ) -> list[ConsistencyCheck]:
     _ = statement_id
-    all_txns = list(
-        (await db.execute(select(AtomicTransaction).where(effective_statement_transaction_filter(user_id))))
-        .scalars()
-        .all()
-    )
+    all_txns = await list_effective_atomic_transactions(db, user_id)
     doc_account_map = await _load_doc_account_map(db, user_id)
 
-    groups: dict[str, list[AtomicTransaction]] = {}
+    groups: dict[str, list[AtomicTransactionView]] = {}
     for txn in all_txns:
         currency_code = txn.currency.upper() if txn.currency else ""
         account_scope = _txn_account_scope(txn, doc_account_map)
@@ -181,33 +170,38 @@ async def detect_transfer_pairs(
     run_id: str | None = None,
 ) -> list[ConsistencyCheck]:
     _ = statement_id
-    paired_txn_subquery = (
-        select(ReconciliationMatch.atomic_txn_id)
-        .join(
-            ReconciliationTransferPairLeg,
-            ReconciliationTransferPairLeg.disposition_id == ReconciliationMatch.id,
+    paired_txn_ids = (
+        (
+            await db.execute(
+                select(ReconciliationMatch.atomic_txn_id)
+                .join(
+                    ReconciliationTransferPairLeg,
+                    ReconciliationTransferPairLeg.disposition_id == ReconciliationMatch.id,
+                )
+                .join(
+                    ReconciliationTransferPair,
+                    ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id,
+                )
+                .where(
+                    ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
+                    ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+                    ReconciliationMatch.superseded_by_id.is_(None),
+                    ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
+                )
+            )
         )
-        .join(
-            ReconciliationTransferPair,
-            ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id,
-        )
-        .where(
-            ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
-            ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
-            ReconciliationMatch.superseded_by_id.is_(None),
-            ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
-        )
+        .scalars()
+        .all()
     )
-    base_query = select(AtomicTransaction).where(
-        effective_statement_transaction_filter(user_id),
-        AtomicTransaction.id.notin_(paired_txn_subquery),
+    all_txns = await list_effective_atomic_transactions(
+        db,
+        user_id,
+        exclude_ids=[tid for tid in paired_txn_ids if tid is not None],
     )
-
-    all_txns = list((await db.execute(base_query)).scalars().all())
     doc_account_map = await _load_doc_account_map(db, user_id)
     out_txns = [t for t in all_txns if t.direction == TransactionDirection.OUT]
 
-    in_txns_by_key: dict[tuple[str, Decimal], list[AtomicTransaction]] = {}
+    in_txns_by_key: dict[tuple[str, Decimal], list[AtomicTransactionView]] = {}
     for t in all_txns:
         if t.direction == TransactionDirection.IN:
             curr = t.currency.upper() if t.currency else ""
@@ -263,11 +257,7 @@ async def detect_anomalies_batch(
     run_id: str | None = None,
 ) -> list[ConsistencyCheck]:
     _ = statement_id
-    transactions = list(
-        (await db.execute(select(AtomicTransaction).where(effective_statement_transaction_filter(user_id))))
-        .scalars()
-        .all()
-    )
+    transactions = await list_effective_atomic_transactions(db, user_id)
 
     checks: list[ConsistencyCheck] = []
     for txn in transactions:
@@ -320,30 +310,30 @@ async def _persist_approved_transfer_pair_check(
     except (ValueError, TypeError):
         return
 
-    rows = (
+    match_rows = (
         await db.execute(
             select(
                 ReconciliationMatchJournalEntry.journal_entry_id,
-                AtomicTransaction.direction,
-                AtomicTransaction.currency,
+                ReconciliationMatch.atomic_txn_id,
             )
             .join(
                 ReconciliationMatch,
                 ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id,
             )
-            .join(
-                AtomicTransaction,
-                AtomicTransaction.id == ReconciliationMatch.atomic_txn_id,
-            )
             .where(
-                AtomicTransaction.user_id == user_id,
-                AtomicTransaction.id.in_(txn_ids),
+                ReconciliationMatch.atomic_txn_id.in_(txn_ids),
                 ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
                 ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
                 ReconciliationMatch.superseded_by_id.is_(None),
             )
         )
     ).all()
+    txns_by_id = await get_atomic_transactions_by_ids(db, txn_ids, user_id=user_id)
+    rows = [
+        (entry_id, txn.direction, txn.currency)
+        for entry_id, atomic_txn_id in match_rows
+        if (txn := txns_by_id.get(atomic_txn_id)) is not None
+    ]
 
     out_entry_id: UUID | None = None
     in_entry_id: UUID | None = None

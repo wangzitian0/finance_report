@@ -6,7 +6,8 @@ from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
-from src.extraction import DocumentType, UploadedDocument, get_known_storage_paths
+from src.extraction import DocumentType, get_known_storage_paths
+from src.extraction.orm.layer1 import UploadedDocument
 from src.runtime import StorageError
 from src.runtime.extension.storage_sweep import _list_storage_keys, sweep_orphaned_storage_objects
 from tests.query_budget import capture_sql

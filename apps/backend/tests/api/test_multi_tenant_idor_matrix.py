@@ -14,7 +14,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
-from src.extraction import BankStatementStatus, EconomicIntent, StatementSummary, TransactionDirection
+from src.extraction import BankStatementStatus, EconomicIntent, TransactionDirection
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope
 from src.identity import create_access_token
 from src.identity.extension.sql import User

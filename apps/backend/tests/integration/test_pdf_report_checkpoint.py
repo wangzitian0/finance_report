@@ -20,7 +20,8 @@ from sqlalchemy import select
 
 from src.audit.orm.trace_record import TraceRecordRow
 from src.config import settings
-from src.extraction import UploadedDocument, wait_for_parse_tasks
+from src.extraction import wait_for_parse_tasks
+from src.extraction.orm.layer1 import UploadedDocument
 from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument

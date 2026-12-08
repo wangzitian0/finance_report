@@ -9,7 +9,16 @@ from uuid import UUID
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransaction, BankStatementStatus, StatementSummary, UploadedDocument
+from src.extraction import (
+    AtomicTransactionView,
+    BankStatementStatus,
+    StatementSummaryView,
+    find_statement_for_document_ids,
+    get_atomic_transactions_by_ids,
+    get_owned_atomic_transaction,
+    list_user_atomic_transaction_ids,
+    lock_atomic_transaction,
+)
 from src.ledger import Account
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
@@ -25,11 +34,10 @@ async def _resolve_statement_for_transaction(
     db: AsyncSession,
     *,
     user_id: UUID,
-    txn: AtomicTransaction,
+    txn: AtomicTransactionView,
     for_update: bool = False,
-) -> StatementSummary | None:
+) -> StatementSummaryView | None:
     """Resolve the parent StatementSummary for an AtomicTransaction."""
-
     doc_ids: list[UUID] = []
     source_docs = txn.source_documents
     if isinstance(source_docs, list):
@@ -45,43 +53,7 @@ async def _resolve_statement_for_transaction(
         except (ValueError, TypeError):
             pass
 
-    if doc_ids:
-        stmt_query = (
-            select(StatementSummary)
-            .where(
-                StatementSummary.user_id == user_id,
-                StatementSummary.uploaded_document_id.in_(doc_ids),
-            )
-            .order_by(StatementSummary.created_at.desc())
-            .limit(1)
-        )
-        if for_update:
-            stmt_query = stmt_query.with_for_update(key_share=True)
-        result = await db.execute(stmt_query)
-        statement = result.scalar_one_or_none()
-        if statement is not None:
-            return statement
-
-        doc_result = await db.execute(select(UploadedDocument.file_hash).where(UploadedDocument.id.in_(doc_ids)))
-        file_hashes = [h for h in doc_result.scalars().all() if h]
-        if file_hashes:
-            hash_query = (
-                select(StatementSummary)
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementSummary.file_hash.in_(file_hashes),
-                )
-                .order_by(StatementSummary.created_at.desc())
-                .limit(1)
-            )
-            if for_update:
-                hash_query = hash_query.with_for_update(key_share=True)
-            stmt_result = await db.execute(hash_query)
-            statement = stmt_result.scalar_one_or_none()
-            if statement is not None:
-                return statement
-
-    return None
+    return await find_statement_for_document_ids(db, user_id, doc_ids, for_update=for_update)
 
 
 async def record_correction(
@@ -93,7 +65,7 @@ async def record_correction(
     corrected_account_id: UUID | None = None,
     supersede_transfer_legs: Callable[[AsyncSession, UUID, UUID, str], Awaitable[None]] | None = None,
     repost_approved_statement: (
-        Callable[[AsyncSession, StatementSummary, UUID, list[AtomicTransaction]], Awaitable[None]] | None
+        Callable[[AsyncSession, StatementSummaryView, UUID, list[AtomicTransactionView]], Awaitable[None]] | None
     ) = None,
 ) -> CorrectionLog:
     """Record a user correction to a transaction category.
@@ -102,13 +74,7 @@ async def record_correction(
     ``original_category`` is left unset and only the user-corrected
     category is recorded.
     """
-    # Fetch the atomic transaction with ownership verification
-    result = await db.execute(
-        select(AtomicTransaction)
-        .where(AtomicTransaction.id == transaction_id)
-        .where(AtomicTransaction.user_id == user_id)
-    )
-    txn = result.scalar_one_or_none()
+    txn = await get_owned_atomic_transaction(db, transaction_id, user_id)
     if not txn:
         raise ResourceNotFoundError(f"Transaction {transaction_id} not found")
 
@@ -121,11 +87,7 @@ async def record_correction(
 
     # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
     statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
-    await db.execute(
-        select(AtomicTransaction.id)
-        .where(AtomicTransaction.id == transaction_id, AtomicTransaction.user_id == user_id)
-        .with_for_update(key_share=True)
-    )
+    await lock_atomic_transaction(db, transaction_id, user_id=user_id)
 
     from src.reconciliation.extension.transaction_classification import (
         apply_user_transaction_correction,
@@ -237,56 +199,63 @@ async def get_few_shot_examples(
                 CorrectionLog.corrected_category,
                 CorrectionLog.transaction_description,
                 CorrectionLog.created_at,
-                AtomicTransaction.direction,
+                CorrectionLog.transaction_id,
             )
-            .outerjoin(AtomicTransaction, CorrectionLog.transaction_id == AtomicTransaction.id)
             .where(CorrectionLog.user_id == user_id)
             .order_by(desc(CorrectionLog.created_at), desc(CorrectionLog.id))
             .limit(100)
         )
     ).all()
 
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
     confirmed_rows = (
-        await db.execute(
-            select(
-                AtomicTransaction.description,
-                AtomicTransaction.direction,
-                TransactionClassification.tags,
-                TransactionClassification.updated_at,
+        (
+            await db.execute(
+                select(
+                    TransactionClassification.atomic_txn_id,
+                    TransactionClassification.tags,
+                    TransactionClassification.updated_at,
+                )
+                .where(
+                    TransactionClassification.atomic_txn_id.in_(user_txn_ids),
+                    TransactionClassification.status == ClassificationStatus.APPLIED,
+                    or_(
+                        TransactionClassification.tags["accepted_by_user"].astext == "true",
+                        TransactionClassification.tags["corrected_by_user"].astext == "true",
+                    ),
+                )
+                .order_by(desc(TransactionClassification.updated_at), desc(TransactionClassification.id))
+                .limit(100)
             )
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .where(
-                AtomicTransaction.user_id == user_id,
-                TransactionClassification.status == ClassificationStatus.APPLIED,
-                or_(
-                    TransactionClassification.tags["accepted_by_user"].astext == "true",
-                    TransactionClassification.tags["corrected_by_user"].astext == "true",
-                ),
-            )
-            .order_by(desc(TransactionClassification.updated_at), desc(TransactionClassification.id))
-            .limit(100)
-        )
-    ).all()
+        ).all()
+        if user_txn_ids
+        else []
+    )
 
     rejected_rows = (
         await db.execute(
             select(
-                AtomicTransaction.description,
-                AtomicTransaction.direction,
+                TransactionClassification.atomic_txn_id,
                 TransactionClassification.tags,
                 AiFeedback.created_at,
             )
             .join(TransactionClassification, AiFeedback.suggestion_id == TransactionClassification.id)
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
             .where(AiFeedback.user_id == user_id, AiFeedback.action == "reject")
             .order_by(desc(AiFeedback.created_at), desc(AiFeedback.id))
             .limit(50)
         )
     ).all()
 
+    needed_txn_ids: set[UUID] = {row.transaction_id for row in corr_rows if row.transaction_id is not None}
+    needed_txn_ids.update(row.atomic_txn_id for row in confirmed_rows if row.atomic_txn_id is not None)
+    needed_txn_ids.update(row.atomic_txn_id for row in rejected_rows if row.atomic_txn_id is not None)
+    txns_by_id = await get_atomic_transactions_by_ids(db, needed_txn_ids, user_id=user_id)
+
     candidates: list[tuple[datetime | None, int, dict[str, object]]] = []
     for row in corr_rows:
-        direction = row.direction.value if row.direction is not None and hasattr(row.direction, "value") else None
+        txn = txns_by_id.get(row.transaction_id) if row.transaction_id is not None else None
+        raw_dir = txn.direction if txn is not None else None
+        direction = raw_dir.value if raw_dir is not None and hasattr(raw_dir, "value") else None
         candidates.append(
             (
                 row.created_at,
@@ -300,17 +269,20 @@ async def get_few_shot_examples(
             )
         )
     for row in confirmed_rows:
+        txn = txns_by_id.get(row.atomic_txn_id)
+        if txn is None:
+            continue
         tags = row.tags if isinstance(row.tags, dict) else {}
         cat = str(tags.get("category") or "").strip()
         if not cat:
             continue
-        direction = row.direction.value if hasattr(row.direction, "value") else str(row.direction)
+        direction = txn.direction.value if hasattr(txn.direction, "value") else str(txn.direction)
         candidates.append(
             (
                 row.updated_at,
                 2,
                 {
-                    "description": row.description or "",
+                    "description": txn.description or "",
                     "direction": direction,
                     "original_category": "AI_SUGGESTION",
                     "corrected_category": cat,
@@ -318,17 +290,20 @@ async def get_few_shot_examples(
             )
         )
     for row in rejected_rows:
+        txn = txns_by_id.get(row.atomic_txn_id)
+        if txn is None:
+            continue
         tags = row.tags if isinstance(row.tags, dict) else {}
         rejected_cat = str(tags.get("category") or "").strip()
         if not rejected_cat:
             continue
-        direction = row.direction.value if hasattr(row.direction, "value") else str(row.direction)
+        direction = txn.direction.value if hasattr(txn.direction, "value") else str(txn.direction)
         candidates.append(
             (
                 row.created_at,
                 1,
                 {
-                    "description": row.description or "",
+                    "description": txn.description or "",
                     "direction": direction,
                     "original_category": rejected_cat,
                     "rejected_category": rejected_cat,

@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, StatementSummary
+from src.extraction import BankStatementStatus, list_statement_confidence_rows
 from src.observability import record_confidence_tier, record_low_confidence_proportion
 from src.reconciliation.orm.correction import CorrectionLog
 
@@ -179,17 +179,8 @@ class CorrectionLoopService:
         """
         corpus = await self.build_corpus(db, user_id)
         replay = replay_low_confidence_reduction(corpus, train_ratio=train_ratio)
-        stmt_result = await db.execute(
-            select(
-                StatementSummary.status,
-                StatementSummary.confidence_score,
-                StatementSummary.balance_validated,
-            ).where(
-                StatementSummary.user_id == user_id,
-                StatementSummary.status != BankStatementStatus.RETIRED,
-            )
-        )
-        high, medium, low, low_prop = summarize_statement_confidence_tiers(stmt_result.all())
+        stmt_rows = await list_statement_confidence_rows(db, user_id)
+        high, medium, low, low_prop = summarize_statement_confidence_tiers(stmt_rows)
         record_confidence_tier(tier="high", stage="replay", count=high)
         record_confidence_tier(tier="medium", stage="replay", count=medium)
         record_confidence_tier(tier="low", stage="replay", count=low)

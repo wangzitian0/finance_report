@@ -22,12 +22,12 @@ from src.extraction import (
     BankStatementStatus,
     ParseJob,
     ReviewedStatementEnvelopeCommand,
-    StatementSummary,
     TransactionDirection,
     confirm_reviewed_statement_envelope,
     extraction_trace_policy_registry,
     wait_for_parse_tasks,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement

@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView, list_matching_description_atomic_transactions
 from src.ledger import AccountType, JournalEntry
 from src.reconciliation.base.config import ReconciliationConfig
 from src.reconciliation.base.scoring_engine import (
@@ -38,7 +38,7 @@ __all__ = [
 ]
 
 
-def score_business_logic(transaction: AtomicTransaction, entry: JournalEntry) -> float:
+def score_business_logic(transaction: AtomicTransactionView, entry: JournalEntry) -> float:
     """Score business logic fit based on account types."""
     account_types = {line.account.type for line in entry.lines if line.account}
     has_asset = AccountType.ASSET in account_types
@@ -72,7 +72,7 @@ def score_business_logic(transaction: AtomicTransaction, entry: JournalEntry) ->
 
 async def score_pattern(
     db: AsyncSession,
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     config: ReconciliationConfig,
     user_id: UUID,
 ) -> float:
@@ -89,19 +89,25 @@ async def score_pattern(
     safe_token = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{safe_token}%"
 
-    result = await db.execute(
-        select(AtomicTransaction)
-        .join(
-            ReconciliationMatch,
-            ReconciliationMatch.atomic_txn_id == AtomicTransaction.id,
+    accepted_ids = (
+        (
+            await db.execute(
+                select(ReconciliationMatch.atomic_txn_id).where(
+                    ReconciliationMatch.status.in_([ReconciliationStatus.AUTO_ACCEPTED, ReconciliationStatus.ACCEPTED]),
+                    ReconciliationMatch.atomic_txn_id.is_not(None),
+                )
+            )
         )
-        .where(AtomicTransaction.user_id == user_id)
-        .where(ReconciliationMatch.status.in_([ReconciliationStatus.AUTO_ACCEPTED, ReconciliationStatus.ACCEPTED]))
-        .where(AtomicTransaction.description.ilike(pattern, escape="\\"))
-        .order_by(AtomicTransaction.txn_date.desc())
-        .limit(10)
+        .scalars()
+        .all()
     )
-    history = result.scalars().all()
+    history = await list_matching_description_atomic_transactions(
+        db,
+        user_id,
+        candidate_ids=accepted_ids,
+        description_pattern=pattern,
+        limit=10,
+    )
     if not history:
         return 0.0
 

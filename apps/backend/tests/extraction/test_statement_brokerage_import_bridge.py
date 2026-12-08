@@ -18,8 +18,8 @@ from src.extraction import (
     ParseJob,
     Stage1Status,
     StatementEvidenceType,
-    UploadedDocument,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.result import (
     ExtractedTransactionFact,
     SourceProvenance,

@@ -17,9 +17,9 @@ from src.extraction import (
     StatementExtractionResult,
     StatementSourceType,
     TransactionDirection,
-    UploadedDocument,
     parse_brokerage_csv_payload,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.brokerage_positions import (
     _asset_type,
     _clean_decimal,

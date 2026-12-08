@@ -234,9 +234,9 @@ async def test_statement_brokerage_import_releases_tx_without_expired_statement_
         StatementEvidenceType,
         StatementExtractionResult,
         StatementSourceType,
-        UploadedDocument,
         persist_statement_extraction_result,
     )
+    from src.extraction.orm.layer1 import UploadedDocument
     from src.extraction.extension.extraction_trace import (
         build_extraction_trace_records,
         extraction_trace_policy_registry,

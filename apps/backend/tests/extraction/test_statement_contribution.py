@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionRef, TraceEmitter, VersionedTraceRef
-from src.extraction import BankStatementStatus, DocumentType, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentType
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.contribution import ResolvedStatementContribution
 from src.extraction.base.result import (
     ExtractedPositionFact,

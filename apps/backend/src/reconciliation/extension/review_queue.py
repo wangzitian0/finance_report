@@ -10,7 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.extraction import AtomicTransaction
+from src.extraction import (
+    filter_owned_atomic_transaction_ids,
+    get_atomic_transactions_by_ids,
+    list_user_atomic_transaction_ids,
+)
 from src.ledger import (
     JournalEntry,
     JournalEntryStatus,
@@ -68,10 +72,12 @@ async def get_pending_items(
     offset: int = 0,
 ) -> list[ReconciliationMatch]:
     """Return pending review reconciliation matches."""
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return []
     result = await db.execute(
         select(ReconciliationMatch)
-        .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
-        .where(AtomicTransaction.user_id == user_id)
+        .where(ReconciliationMatch.atomic_txn_id.in_(user_txn_ids))
         .where(ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW)
         .order_by(ReconciliationMatch.match_score.desc())
         .limit(limit)
@@ -82,11 +88,13 @@ async def get_pending_items(
 
 async def count_pending_review_items(db: AsyncSession, *, user_id: UUID) -> int:
     """Return the exact user-scoped count for workflow-level review prompts."""
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return 0
     return int(
         await db.scalar(
             select(func.count(ReconciliationMatch.id))
-            .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
-            .where(AtomicTransaction.user_id == user_id)
+            .where(ReconciliationMatch.atomic_txn_id.in_(user_txn_ids))
             .where(ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW)
         )
         or 0
@@ -95,11 +103,17 @@ async def count_pending_review_items(db: AsyncSession, *, user_id: UUID) -> int:
 
 async def _get_locked_pending_match(db: AsyncSession, match_id: UUID | str, user_id: UUID) -> ReconciliationMatch:
     """Fetch and lock a user-owned reconciliation match or raise MatchNotFoundError."""
+    match_txn_id = (
+        await db.execute(select(ReconciliationMatch.atomic_txn_id).where(ReconciliationMatch.id == match_id))
+    ).scalar_one_or_none()
+    if match_txn_id is None or match_txn_id not in await filter_owned_atomic_transaction_ids(
+        db, user_id, [match_txn_id]
+    ):
+        raise MatchNotFoundError("Match not found")
     match = (
         await db.execute(
             select(ReconciliationMatch)
-            .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
-            .where(ReconciliationMatch.id == match_id, AtomicTransaction.user_id == user_id)
+            .where(ReconciliationMatch.id == match_id, ReconciliationMatch.atomic_txn_id == match_txn_id)
             .with_for_update(of=ReconciliationMatch)
         )
     ).scalar_one_or_none()
@@ -118,14 +132,7 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
     pending = [m for m in matches if m.status == ReconciliationStatus.PENDING_REVIEW]
     if not pending:
         return 0
-    txns = {
-        t.id: t
-        for t in (
-            await db.execute(
-                select(AtomicTransaction).where(AtomicTransaction.id.in_({m.atomic_txn_id for m in pending}))
-            )
-        ).scalars()
-    }
+    txns = await get_atomic_transactions_by_ids(db, {m.atomic_txn_id for m in pending})
     missing_txn_ids = [
         match.atomic_txn_id for match in pending if not match.journal_entry_ids and match.atomic_txn_id in txns
     ]
@@ -306,12 +313,13 @@ async def release_transaction_dispositions(
     """
     if not transaction_ids:
         return 0
+    owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, transaction_ids)
+    if not owned_ids:
+        return 0
     result = await db.execute(
         select(ReconciliationMatch)
-        .join(AtomicTransaction, AtomicTransaction.id == ReconciliationMatch.atomic_txn_id)
         .where(
-            AtomicTransaction.user_id == user_id,
-            ReconciliationMatch.atomic_txn_id.in_(list(transaction_ids)),
+            ReconciliationMatch.atomic_txn_id.in_(owned_ids),
             ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )
@@ -351,22 +359,37 @@ async def batch_decide_matches(
             raise UnresolvedConsistencyChecksError("Cannot batch approve while there are unresolved consistency checks")
         if not match_ids:
             return BatchMatchDecisionResult()
-        query = (
-            select(ReconciliationMatch)
-            .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
-            .where(
-                ReconciliationMatch.id.in_(match_ids),
-                ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
-                AtomicTransaction.user_id == user_id,
+        cand_txn_ids = (
+            (
+                await db.execute(
+                    select(ReconciliationMatch.atomic_txn_id).where(
+                        ReconciliationMatch.id.in_(match_ids),
+                        ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
+                    )
+                )
             )
-            .order_by(ReconciliationMatch.id)
-            .with_for_update(of=ReconciliationMatch)
+            .scalars()
+            .all()
         )
-        if run_id:
-            query = query.where(ReconciliationMatch.run_id == run_id)
-        if min_score is not None:
-            query = query.where(ReconciliationMatch.match_score >= min_score)
-        matches = list((await db.execute(query)).scalars().all())
+        owned_txn_ids = await filter_owned_atomic_transaction_ids(db, user_id, cand_txn_ids)
+        if owned_txn_ids:
+            query = (
+                select(ReconciliationMatch)
+                .where(
+                    ReconciliationMatch.id.in_(match_ids),
+                    ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
+                    ReconciliationMatch.atomic_txn_id.in_(owned_txn_ids),
+                )
+                .order_by(ReconciliationMatch.id)
+                .with_for_update(of=ReconciliationMatch)
+            )
+            if run_id:
+                query = query.where(ReconciliationMatch.run_id == run_id)
+            if min_score is not None:
+                query = query.where(ReconciliationMatch.match_score >= min_score)
+            matches = list((await db.execute(query)).scalars().all())
+        else:
+            matches = []
         reconciled = await accept_pending_matches(db, matches, user_id=user_id)
         return BatchMatchDecisionResult(
             approved_count=len(matches),
@@ -376,13 +399,27 @@ async def batch_decide_matches(
 
     if not match_ids:
         return BatchMatchDecisionResult()
+    cand_txn_ids = (
+        (
+            await db.execute(
+                select(ReconciliationMatch.atomic_txn_id).where(
+                    ReconciliationMatch.id.in_(match_ids),
+                    ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    owned_txn_ids = await filter_owned_atomic_transaction_ids(db, user_id, cand_txn_ids)
+    if not owned_txn_ids:
+        return BatchMatchDecisionResult()
     reject_query = (
         select(ReconciliationMatch)
-        .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
         .where(
             ReconciliationMatch.id.in_(match_ids),
             ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
-            AtomicTransaction.user_id == user_id,
+            ReconciliationMatch.atomic_txn_id.in_(owned_txn_ids),
         )
         .order_by(ReconciliationMatch.id)
         .with_for_update(of=ReconciliationMatch)
@@ -406,12 +443,14 @@ async def get_stage2_queue(
     run_id: str | None = None,
 ) -> list[ReconciliationMatch]:
     """Return matches pending Stage 2 review for a user."""
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return []
     query = (
         select(ReconciliationMatch)
-        .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
         .where(
             ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
-            AtomicTransaction.user_id == user_id,
+            ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
         )
         .limit(50)
     )

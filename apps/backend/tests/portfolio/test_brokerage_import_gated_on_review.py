@@ -19,8 +19,8 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    UploadedDocument,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.statement_parsing import route_brokerage_for_review_if_present
 from src.extraction.orm.layer2 import AtomicPosition
 from src.extraction.orm.statement_summary import StatementSummary

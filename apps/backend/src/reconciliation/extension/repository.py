@@ -10,8 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.audit import STATEMENT_SOURCE_TYPES
-from src.extraction import effective_statement_transaction_filter
-from src.extraction import AtomicTransaction
+from src.extraction import (
+    AtomicTransactionView,
+    list_effective_atomic_transactions,
+    lock_atomic_transaction,
+)
 from src.ledger import JournalEntry, JournalEntryStatus, JournalLine, current_anchored_journal_entries
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
@@ -46,7 +49,7 @@ class SqlReconciliationRepository(ReconciliationRepository):
         self,
         user_id: UUID,
         limit: int | None = None,
-    ) -> list[AtomicTransaction]:
+    ) -> list[AtomicTransactionView]:
         # Rejected suggestions are deliberately not retried automatically: the
         # manual unmatched queue owns recovery without overturning human review.
         subquery = select(ReconciliationMatch.atomic_txn_id).where(
@@ -55,17 +58,13 @@ class SqlReconciliationRepository(ReconciliationRepository):
         )
         # The matcher reads rows of statements in Stage-1 review also.
         # Stage-1 approval of a transfer row needs its recorded leg (#2884).
-        query = (
-            select(AtomicTransaction)
-            .where(effective_statement_transaction_filter(user_id))
-            .where(AtomicTransaction.id.notin_(subquery))
-            .where(AtomicTransaction.id.notin_(posted_statement_source_ids(user_id)))
-            .order_by(AtomicTransaction.txn_date)
+        return await list_effective_atomic_transactions(
+            self._db,
+            user_id,
+            exclude_subqueries=(subquery, posted_statement_source_ids(user_id)),
+            order_by="txn_date",
+            limit=limit,
         )
-        if limit is not None:
-            query = query.limit(limit)
-        result = await self._db.execute(query)
-        return list(result.scalars().all())
 
     async def list_journal_candidates(
         self,
@@ -109,9 +108,7 @@ class SqlReconciliationRepository(ReconciliationRepository):
         The lock is FOR NO KEY UPDATE: the insert of a classification answer takes FOR KEY SHARE on this row, and
         FOR UPDATE would make a poster that settles the draft and a classify run wait for each other (#2994).
         """
-        await self._db.execute(
-            select(AtomicTransaction.id).where(AtomicTransaction.id == txn_id).with_for_update(key_share=True)
-        )
+        await lock_atomic_transaction(self._db, txn_id)
 
     async def claim_transaction(self, txn_id: UUID) -> ReconciliationMatch | None:
         """Lock the immutable source row before selecting its disposition head."""

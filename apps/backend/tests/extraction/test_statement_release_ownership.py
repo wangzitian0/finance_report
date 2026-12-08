@@ -12,7 +12,8 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.extraction import BankStatementStatus, TransactionDirection, UploadedDocument
+from src.extraction import BankStatementStatus, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.types import RetireStatementCommand
 from src.extraction.extension.source_lifecycle import retire_statement
 from src.extraction.extension.statement_posting import (

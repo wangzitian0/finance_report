@@ -24,8 +24,8 @@ from src.extraction import (
     Stage1Status,
     StatementSourceType,
     TransactionDirection,
-    UploadedDocument,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.deduplication import DeduplicationService, dual_write_layer2
 from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction

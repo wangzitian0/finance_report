@@ -11,8 +11,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import Currency, InvalidCurrencyError
-from src.extraction import TransactionDirection
-from src.extraction import AtomicTransaction
+from src.extraction import (
+    TransactionDirection,
+    get_atomic_transactions_by_ids,
+    list_user_atomic_transaction_ids,
+)
 from src.ledger import TransferPair
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
@@ -55,16 +58,19 @@ async def persist_transfer_pairs(
             select(
                 ReconciliationMatchJournalEntry.journal_entry_id,
                 ReconciliationMatch,
-                AtomicTransaction.user_id,
-                AtomicTransaction.direction,
-                AtomicTransaction.currency,
             )
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-            .join(AtomicTransaction, AtomicTransaction.id == ReconciliationMatch.atomic_txn_id)
             .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids), *_current_transfer_leg_clauses())
         )
     ).all()
-    by_entry = {eid: (disp, uid, d, ccy) for eid, disp, uid, d, ccy in rows}
+    txns_by_id = await get_atomic_transactions_by_ids(
+        db, [disp.atomic_txn_id for _, disp in rows if disp.atomic_txn_id is not None]
+    )
+    by_entry = {
+        eid: (disp, txn.user_id, txn.direction, txn.currency)
+        for eid, disp in rows
+        if (txn := txns_by_id.get(disp.atomic_txn_id)) is not None
+    }
     persisted: list[ReconciliationTransferPair] = []
 
     for pair in pairs:
@@ -135,14 +141,16 @@ def _current_pair_ids() -> Select[tuple[UUID]]:
 
 
 async def paired_transfer_entry_ids(db: AsyncSession, *, user_id: UUID) -> set[UUID]:
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return set()
     result = await db.execute(
         select(ReconciliationMatchJournalEntry.journal_entry_id)
         .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-        .join(AtomicTransaction, AtomicTransaction.id == ReconciliationMatch.atomic_txn_id)
         .join(ReconciliationTransferPairLeg, ReconciliationTransferPairLeg.disposition_id == ReconciliationMatch.id)
         .join(ReconciliationTransferPair, ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id)
         .where(
-            AtomicTransaction.user_id == user_id,
+            ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
             *_current_transfer_leg_clauses(),
             ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
             ReconciliationTransferPair.id.in_(_current_pair_ids()),

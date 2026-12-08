@@ -4,7 +4,8 @@ from uuid import uuid4
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
-from src.extraction import DocumentStatus, DocumentType, TransactionDirection, UploadedDocument
+from src.extraction import DocumentStatus, DocumentType, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.data.relational_lineage import (
     failure_status,
     should_resolve_entity_lineage,

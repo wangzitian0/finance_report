@@ -13,10 +13,10 @@ from sqlalchemy import select
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
-    UploadedDocument,
     create_statement_account_from_confirmation,
     effective_statement_transaction_filter,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension import statement_parsing_supervisor as supervisor
 from src.extraction.extension import statement_pipeline
 from src.extraction.extension.statement_parsing import handle_parse_failure

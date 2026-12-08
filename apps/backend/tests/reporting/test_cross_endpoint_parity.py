@@ -21,10 +21,10 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    StatementSummary,
     extraction_trace_policy_registry,
     persist_statement_extraction_result,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
@@ -366,12 +366,12 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         StatementExtractionResult,
         StatementSourceType,
         Stage1Status,
-        StatementSummary,
-        UploadedDocument,
         create_statement_account_from_confirmation,
         extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.extraction.orm.layer1 import UploadedDocument
     from src.reconciliation import ClassificationStatus, RuleType
     from src.extraction.extension.extraction_trace import build_extraction_trace_records
     from src.extraction.orm.layer2 import AtomicTransaction

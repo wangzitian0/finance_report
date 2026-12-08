@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
-from datetime import date
+from collections.abc import Collection, Sequence
+from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import Numeric, String, func, select
+from sqlalchemy import Numeric, Select, String, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import ScalarSelect
@@ -16,11 +16,18 @@ from sqlalchemy.sql.selectable import ScalarSelect
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
     AtomicPositionFact,
+    AtomicTransactionAnomalyMetrics,
+    AtomicTransactionView,
+    StatementConfidenceRow,
     StatementDataQualityRow,
+    StatementSummaryView,
 )
-from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus
+from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus, TransactionDirection
+from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
+from src.platform import get_owned_or_raise, paginate
 
 
 def _to_position_fact(row: Any) -> AtomicPositionFact:
@@ -330,15 +337,517 @@ async def list_atomic_transaction_ids_in_date_range(
     )
 
 
+def _effective_txn_clauses(
+    user_id: UUID,
+    *,
+    statement_id: UUID | None = None,
+    include_pending_stage1: bool = True,
+    exclude_ids: Collection[UUID] | None = None,
+    exclude_subqueries: Sequence[Select[Any]] = (),
+) -> list[Any]:
+    clauses: list[Any] = [
+        effective_statement_transaction_filter(
+            user_id,
+            statement_id,
+            include_pending_stage1=include_pending_stage1,
+        )
+    ]
+    if exclude_ids:
+        clauses.append(AtomicTransaction.id.notin_(list(exclude_ids)))
+    for subq in exclude_subqueries:
+        clauses.append(AtomicTransaction.id.notin_(subq))
+    return clauses
+
+
+async def list_user_atomic_transaction_ids(db: AsyncSession, user_id: UUID) -> list[UUID]:
+    """Return all atomic transaction IDs belonging to ``user_id``."""
+    return list(
+        (await db.execute(select(AtomicTransaction.id).where(AtomicTransaction.user_id == user_id))).scalars().all()
+    )
+
+
+async def filter_owned_atomic_transaction_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    candidate_ids: Collection[UUID],
+) -> set[UUID]:
+    """Return subset of ``candidate_ids`` owned by ``user_id``."""
+    ids = list(dict.fromkeys(candidate_ids))
+    if not ids:
+        return set()
+    return set(
+        (
+            await db.execute(
+                select(AtomicTransaction.id).where(
+                    AtomicTransaction.user_id == user_id,
+                    AtomicTransaction.id.in_(ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def list_effective_atomic_transaction_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    statement_id: UUID | None = None,
+    include_pending_stage1: bool = True,
+) -> list[UUID]:
+    """Return effective atomic transaction IDs scoped by optional statement and Stage-1 filter."""
+    return list(
+        (
+            await db.execute(
+                select(AtomicTransaction.id).where(
+                    effective_statement_transaction_filter(
+                        user_id,
+                        statement_id,
+                        include_pending_stage1=include_pending_stage1,
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def list_effective_atomic_transactions(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    statement_id: UUID | None = None,
+    include_pending_stage1: bool = True,
+    exclude_ids: Collection[UUID] | None = None,
+    exclude_subqueries: Sequence[Select[Any]] = (),
+    order_by: Literal["txn_date", "id"] = "txn_date",
+    limit: int | None = None,
+) -> list[AtomicTransactionView]:
+    """Return effective atomic transactions with optional exclusions and ordering."""
+    order_col = AtomicTransaction.id if order_by == "id" else AtomicTransaction.txn_date
+    query = (
+        select(AtomicTransaction)
+        .where(
+            *_effective_txn_clauses(
+                user_id,
+                statement_id=statement_id,
+                include_pending_stage1=include_pending_stage1,
+                exclude_ids=exclude_ids,
+                exclude_subqueries=exclude_subqueries,
+            )
+        )
+        .order_by(order_col)
+    )
+    if limit is not None:
+        query = query.limit(limit)
+    return list(cast(list[AtomicTransactionView], (await db.execute(query)).scalars().all()))
+
+
+async def count_effective_atomic_transactions(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    statement_id: UUID | None = None,
+    include_pending_stage1: bool = True,
+    exclude_ids: Collection[UUID] | None = None,
+    exclude_subqueries: Sequence[Select[Any]] = (),
+) -> int:
+    """Count effective atomic transactions matching optional statement and exclusion filters."""
+    return int(
+        (
+            await db.execute(
+                select(func.count(AtomicTransaction.id)).where(
+                    *_effective_txn_clauses(
+                        user_id,
+                        statement_id=statement_id,
+                        include_pending_stage1=include_pending_stage1,
+                        exclude_ids=exclude_ids,
+                        exclude_subqueries=exclude_subqueries,
+                    )
+                )
+            )
+        ).scalar_one()
+    )
+
+
+async def list_effective_atomic_transactions_page(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    statement_id: UUID | None = None,
+    include_pending_stage1: bool = True,
+    exclude_ids: Collection[UUID] | None = None,
+    exclude_subqueries: Sequence[Select[Any]] = (),
+    limit: int = 100,
+    offset: int = 0,
+) -> tuple[Sequence[AtomicTransactionView], int]:
+    """Return one paginated slice of effective atomic transactions ordered newest first."""
+    query = select(AtomicTransaction).where(
+        *_effective_txn_clauses(
+            user_id,
+            statement_id=statement_id,
+            include_pending_stage1=include_pending_stage1,
+            exclude_ids=exclude_ids,
+            exclude_subqueries=exclude_subqueries,
+        )
+    )
+    items, total = await paginate(db, query, limit=limit, offset=offset, order_by=(AtomicTransaction.txn_date.desc(),))
+    return cast(Sequence[AtomicTransactionView], items), total
+
+
+async def get_atomic_transactions_by_ids(
+    db: AsyncSession,
+    txn_ids: Collection[UUID],
+    *,
+    user_id: UUID | None = None,
+) -> dict[UUID, AtomicTransactionView]:
+    """Batch-load ``AtomicTransactionView`` rows keyed by ID with optional tenant filter."""
+    ids = list(dict.fromkeys(txn_ids))
+    if not ids:
+        return {}
+    stmt = select(AtomicTransaction).where(AtomicTransaction.id.in_(ids))
+    if user_id is not None:
+        stmt = stmt.where(AtomicTransaction.user_id == user_id)
+    rows = (await db.execute(stmt)).scalars().all()
+    return {row.id: cast(AtomicTransactionView, row) for row in rows}
+
+
+async def get_atomic_transaction_user_ids(
+    db: AsyncSession,
+    txn_ids: Collection[UUID],
+) -> dict[UUID, UUID]:
+    """Batch-load owning ``user_id`` per ``atomic_txn_id``."""
+    ids = list(dict.fromkeys(txn_ids))
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(select(AtomicTransaction.id, AtomicTransaction.user_id).where(AtomicTransaction.id.in_(ids)))
+    ).all()
+    return {tid: uid for tid, uid in rows}
+
+
+async def get_owned_atomic_transaction(
+    db: AsyncSession,
+    txn_id: UUID,
+    user_id: UUID,
+    *,
+    raise_if_missing: bool = False,
+) -> AtomicTransactionView | None:
+    """Return an owned atomic transaction, optionally raising ``ResourceNotFoundError``."""
+    if raise_if_missing:
+        return cast(
+            AtomicTransactionView, await get_owned_or_raise(db, AtomicTransaction, txn_id, user_id, name="Transaction")
+        )
+    row = (
+        await db.execute(
+            select(AtomicTransaction).where(
+                AtomicTransaction.id == txn_id,
+                AtomicTransaction.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    return cast(AtomicTransactionView, row) if row is not None else None
+
+
+async def get_owned_statement_summary(
+    db: AsyncSession,
+    statement_id: UUID,
+    user_id: UUID,
+) -> StatementSummaryView:
+    """Return an owned statement summary or raise ``ResourceNotFoundError``."""
+    return cast(
+        StatementSummaryView, await get_owned_or_raise(db, StatementSummary, statement_id, user_id, name="Statement")
+    )
+
+
+async def lock_atomic_transaction(
+    db: AsyncSession,
+    txn_id: UUID,
+    *,
+    user_id: UUID | None = None,
+) -> UUID | None:
+    """Acquire a ``FOR NO KEY UPDATE`` lock on an atomic transaction row."""
+    stmt = select(AtomicTransaction.id).where(AtomicTransaction.id == txn_id)
+    if user_id is not None:
+        stmt = stmt.where(AtomicTransaction.user_id == user_id)
+    return (await db.execute(stmt.with_for_update(key_share=True))).scalar_one_or_none()
+
+
+async def lock_effective_atomic_transaction(
+    db: AsyncSession,
+    user_id: UUID,
+    txn_id: UUID,
+) -> AtomicTransactionView | None:
+    """Acquire ``FOR NO KEY UPDATE`` on an effective transaction row and return its view."""
+    row = (
+        await db.execute(
+            select(AtomicTransaction)
+            .where(AtomicTransaction.id == txn_id)
+            .where(effective_statement_transaction_filter(user_id))
+            .with_for_update(key_share=True)
+        )
+    ).scalar_one_or_none()
+    return cast(AtomicTransactionView, row) if row is not None else None
+
+
+async def lock_effective_transaction_statements(
+    db: AsyncSession,
+    user_id: UUID,
+    txn_id: UUID,
+) -> None:
+    """Lock parent ``StatementSummary`` rows of an effective transaction to preserve lock order."""
+    source_docs = await db.scalar(
+        select(AtomicTransaction.source_documents)
+        .where(AtomicTransaction.id == txn_id)
+        .where(effective_statement_transaction_filter(user_id))
+    )
+    doc_ids: list[UUID] = []
+    for entry in source_docs or []:
+        if isinstance(entry, dict) and entry.get("doc_id"):
+            try:
+                doc_ids.append(UUID(str(entry["doc_id"])))
+            except (TypeError, ValueError):
+                continue
+    if not doc_ids:
+        return
+    await db.execute(
+        select(StatementSummary.id)
+        .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
+        .where(StatementSummary.user_id == user_id)
+        .where(UploadedDocument.id.in_(doc_ids))
+        .order_by(StatementSummary.id)
+        .with_for_update(key_share=True)
+    )
+
+
+async def find_statement_by_uploaded_doc_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    doc_ids: Sequence[UUID],
+) -> StatementSummaryView | None:
+    """Find a user-owned statement linked directly to any of ``doc_ids``."""
+    row = (
+        await db.execute(
+            select(StatementSummary)
+            .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
+            .where(StatementSummary.user_id == user_id)
+            .where(UploadedDocument.id.in_(doc_ids))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return cast(StatementSummaryView, row) if row is not None else None
+
+
+async def find_statement_for_document_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    doc_ids: Sequence[UUID],
+    *,
+    for_update: bool = False,
+) -> StatementSummaryView | None:
+    """Resolve the newest statement matching ``doc_ids`` directly or by uploaded document file hash."""
+    if not doc_ids:
+        return None
+    stmt_query = (
+        select(StatementSummary)
+        .where(
+            StatementSummary.user_id == user_id,
+            StatementSummary.uploaded_document_id.in_(doc_ids),
+        )
+        .order_by(StatementSummary.created_at.desc())
+        .limit(1)
+    )
+    if for_update:
+        stmt_query = stmt_query.with_for_update(key_share=True)
+    statement = (await db.execute(stmt_query)).scalar_one_or_none()
+    if statement is not None:
+        return cast(StatementSummaryView, statement)
+
+    doc_result = await db.execute(select(UploadedDocument.file_hash).where(UploadedDocument.id.in_(doc_ids)))
+    file_hashes = [h for h in doc_result.scalars().all() if h]
+    if file_hashes:
+        hash_query = (
+            select(StatementSummary)
+            .where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.file_hash.in_(file_hashes),
+            )
+            .order_by(StatementSummary.created_at.desc())
+            .limit(1)
+        )
+        if for_update:
+            hash_query = hash_query.with_for_update(key_share=True)
+        statement = (await db.execute(hash_query)).scalar_one_or_none()
+        if statement is not None:
+            return cast(StatementSummaryView, statement)
+    return None
+
+
+async def list_uploaded_doc_account_map(
+    db: AsyncSession,
+    user_id: UUID,
+) -> list[tuple[UUID, UUID | None, UUID]]:
+    """Return ``(uploaded_document_id, account_id, statement_id)`` tuples for consistency checks."""
+    rows = (
+        await db.execute(
+            select(
+                StatementSummary.uploaded_document_id,
+                StatementSummary.account_id,
+                StatementSummary.id,
+            ).where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.uploaded_document_id.is_not(None),
+            )
+        )
+    ).all()
+    return [(doc_id, account_id, stmt_id) for doc_id, account_id, stmt_id in rows if doc_id is not None]
+
+
+async def list_statement_confidence_rows(
+    db: AsyncSession,
+    user_id: UUID,
+) -> list[StatementConfidenceRow]:
+    """Return non-retired statement confidence metadata rows for correction replay."""
+    rows = (
+        await db.execute(
+            select(
+                StatementSummary.status,
+                StatementSummary.confidence_score,
+                StatementSummary.balance_validated,
+            ).where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.status != BankStatementStatus.RETIRED,
+            )
+        )
+    ).all()
+    return [
+        StatementConfidenceRow(
+            status=status,
+            confidence_score=confidence_score,
+            balance_validated=balance_validated,
+        )
+        for status, confidence_score, balance_validated in rows
+    ]
+
+
+async def get_atomic_transaction_anomaly_metrics(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    txn_id: UUID | None,
+    txn_date: date,
+    currency: str,
+    direction: TransactionDirection,
+    description_pattern: str | None = None,
+) -> AtomicTransactionAnomalyMetrics:
+    """Compute historical amount average and merchant frequency counts for anomaly checks."""
+    effective_filter = effective_statement_transaction_filter(user_id)
+    lookback_start = txn_date - timedelta(days=30)
+    avg_query = (
+        select(func.avg(AtomicTransaction.amount))
+        .where(effective_filter)
+        .where(AtomicTransaction.currency == currency)
+        .where(AtomicTransaction.txn_date >= lookback_start)
+        .where(AtomicTransaction.txn_date <= txn_date)
+        .where(AtomicTransaction.direction == direction)
+    )
+    if txn_id is not None:
+        avg_query = avg_query.where(AtomicTransaction.id != txn_id)
+    avg_value = (await db.execute(avg_query)).scalar_one_or_none()
+    avg_amount = Decimal(str(avg_value)) if avg_value is not None else None
+
+    daily_count = 0
+    history_count = 0
+    if description_pattern is not None:
+        daily_count = (
+            await db.execute(
+                select(func.count(AtomicTransaction.id))
+                .where(effective_filter)
+                .where(AtomicTransaction.currency == currency)
+                .where(AtomicTransaction.txn_date == txn_date)
+                .where(AtomicTransaction.description.ilike(description_pattern, escape="\\"))
+            )
+        ).scalar_one_or_none() or 0
+        history_start = txn_date - timedelta(days=90)
+        history_count = (
+            await db.execute(
+                select(func.count(AtomicTransaction.id))
+                .where(effective_filter)
+                .where(AtomicTransaction.currency == currency)
+                .where(AtomicTransaction.txn_date >= history_start)
+                .where(AtomicTransaction.txn_date <= txn_date)
+                .where(AtomicTransaction.description.ilike(description_pattern, escape="\\"))
+            )
+        ).scalar_one_or_none() or 0
+
+    return AtomicTransactionAnomalyMetrics(
+        avg_amount=avg_amount,
+        same_day_desc_count=int(daily_count),
+        recent_desc_count=int(history_count),
+    )
+
+
+async def list_matching_description_atomic_transactions(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    candidate_ids: Collection[UUID],
+    description_pattern: str,
+    limit: int = 10,
+) -> list[AtomicTransactionView]:
+    """Return user transactions matching ``description_pattern`` constrained to ``candidate_ids``."""
+    ids = list(dict.fromkeys(candidate_ids))
+    if not ids:
+        return []
+    rows = (
+        (
+            await db.execute(
+                select(AtomicTransaction)
+                .where(
+                    AtomicTransaction.user_id == user_id,
+                    AtomicTransaction.id.in_(ids),
+                    AtomicTransaction.description.ilike(description_pattern, escape="\\"),
+                )
+                .order_by(AtomicTransaction.txn_date.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return list(cast(list[AtomicTransactionView], rows))
+
+
 __all__ = [
     "atomic_position_column_limits",
     "atomic_position_max_snapshot_date_scalar",
     "batch_latest_atomic_positions_by_asset",
+    "count_effective_atomic_transactions",
     "count_pending_statement_summaries",
+    "filter_owned_atomic_transaction_ids",
+    "find_statement_by_uploaded_doc_ids",
+    "find_statement_for_document_ids",
+    "get_atomic_transaction_anomaly_metrics",
+    "get_atomic_transaction_user_ids",
+    "get_atomic_transactions_by_ids",
     "get_latest_atomic_position_for_asset",
+    "get_owned_atomic_transaction",
+    "get_owned_statement_summary",
     "insert_atomic_position_if_absent",
     "list_active_statement_summaries_for_data_quality",
     "list_atomic_positions_for_user",
     "list_atomic_transaction_ids_in_date_range",
+    "list_effective_atomic_transaction_ids",
+    "list_effective_atomic_transactions",
+    "list_effective_atomic_transactions_page",
     "list_latest_atomic_positions_by_asset_broker",
+    "list_matching_description_atomic_transactions",
+    "list_statement_confidence_rows",
+    "list_uploaded_doc_account_map",
+    "list_user_atomic_transaction_ids",
+    "lock_atomic_transaction",
+    "lock_effective_atomic_transaction",
+    "lock_effective_transaction_statements",
 ]

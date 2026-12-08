@@ -19,11 +19,11 @@ from src.extraction import (
     RunState,
     RunTrigger,
     Stage1Status,
-    StatementSummary,
     claim_run,
     create_run,
     finish_run,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeConflict,
     current_reviewed_statement_envelope,

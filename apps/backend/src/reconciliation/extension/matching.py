@@ -14,8 +14,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction import reconciliation_enabled
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView, get_atomic_transaction_user_ids, reconciliation_enabled
 from src.ledger import (
     JournalEntry,
     JournalEntryStatus,
@@ -58,7 +57,7 @@ class MatchingContext:
     base_currency: str
     entries_by_id: dict[str, JournalEntry]
     get_candidates_for_date: Callable[[date], list[JournalEntry]]
-    get_cached_pattern_score: Callable[[AtomicTransaction], Awaitable[float]]
+    get_cached_pattern_score: Callable[[AtomicTransactionView], Awaitable[float]]
     semantic_scores: Mapping[str, int | None] | None = None
     consumed_entry_ids: set[str] = field(default_factory=set)
 
@@ -77,7 +76,7 @@ async def _acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None
 
 
 def _build_candidate_semantic_prompt(
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     entries: Sequence[JournalEntry],
     scores: Mapping[str, float | str],
 ) -> str | None:
@@ -105,7 +104,7 @@ async def _score_or_none(prompt: str) -> tuple[int | None, bool]:
 
 async def _calculate_candidate_score(
     db: AsyncSession,
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     entries: list[JournalEntry],
     config: ReconciliationConfig,
     user_id: UUID,
@@ -156,7 +155,7 @@ async def _calculate_candidate_score(
 
 async def score_single(
     db: AsyncSession,
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     entries: list[JournalEntry],
     config: ReconciliationConfig,
     user_id: UUID,
@@ -180,7 +179,7 @@ async def score_single(
 
 async def score_group(
     db: AsyncSession,
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     entries: list[JournalEntry],
     config: ReconciliationConfig,
     user_id: UUID,
@@ -205,7 +204,7 @@ async def score_group(
 
 def _collect_ambiguous_semantic_prompts(
     *,
-    transactions: Sequence[AtomicTransaction],
+    transactions: Sequence[AtomicTransactionView],
     config: ReconciliationConfig,
     base_currency: str,
     get_candidates_for_date: Callable[[date], list[JournalEntry]],
@@ -216,7 +215,7 @@ def _collect_ambiguous_semantic_prompts(
     seen: set[str] = set()
 
     def _record_if_ambiguous(
-        transaction: AtomicTransaction,
+        transaction: AtomicTransactionView,
         entries: Sequence[JournalEntry],
         candidate: MatchCandidate,
     ) -> None:
@@ -389,7 +388,7 @@ async def execute_matching(
     # Optimization: Cache pattern scores to avoid repeated DB hits for similar merchants
     pattern_score_cache: dict[str, float] = {}
 
-    async def get_cached_pattern_score(txn: AtomicTransaction) -> float:
+    async def get_cached_pattern_score(txn: AtomicTransactionView) -> float:
         tokens = extract_merchant_tokens(txn.description)
         if not tokens:
             return 0.0
@@ -599,20 +598,7 @@ async def sync_reconciliation_matches_journal_entry_links_batch(
             match_user_ids: dict[ReconciliationMatch, UUID | None] = {match: user_id for match in matches}
         else:
             txn_ids = [match.atomic_txn_id for match in matches if match.atomic_txn_id is not None]
-            txn_user_map: dict[UUID, UUID] = (
-                {
-                    tid: uid
-                    for tid, uid in (
-                        await db.execute(
-                            select(AtomicTransaction.id, AtomicTransaction.user_id).where(
-                                AtomicTransaction.id.in_(txn_ids)
-                            )
-                        )
-                    ).all()
-                }
-                if txn_ids
-                else {}
-            )
+            txn_user_map = await get_atomic_transaction_user_ids(db, txn_ids)
             match_user_ids = {match: txn_user_map.get(match.atomic_txn_id) for match in matches}
 
         known_valid_by_user = _collect_known_candidates_by_user(known_candidates, user_id)

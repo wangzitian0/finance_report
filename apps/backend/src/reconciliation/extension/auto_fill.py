@@ -8,22 +8,22 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from src.audit import TraceDecisionPolicyRegistry, TraceEmitter, SqlTraceRecordRepository
 from src.config import settings
 from src.extraction import (
     ActiveRunExists,
-    AtomicTransaction,
+    AtomicTransactionView,
     BankStatementStatus,
     DispositionMode,
     DispositionPolicy,
     EconomicIntent,
-    StatementSummary,
+    StatementSummaryView,
     TransactionDirection,
-    effective_statement_transaction_filter,
     extraction_trace_policy_registry,
     get_active_run,
+    list_effective_atomic_transactions,
+    list_user_atomic_transaction_ids,
     lock_statement_for_run,
     statement_disposition_policy_for_user,
 )
@@ -96,26 +96,35 @@ async def _get_or_create_default_counter_account(
     )
 
 
-def _statement_unmatched_txns_query(statement: StatementSummary, user_id: UUID):
-    matched_txn = aliased(AtomicTransaction)
-    matched_subq = (
-        select(ReconciliationMatch.atomic_txn_id)
-        .join(matched_txn, matched_txn.id == ReconciliationMatch.atomic_txn_id)
-        .where(
-            matched_txn.user_id == user_id,
-            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
-            ReconciliationMatch.superseded_by_id.is_(None),
-            ReconciliationMatch.atomic_txn_id.is_not(None),
+async def _list_statement_unmatched_txns(db: AsyncSession, statement: StatementSummaryView, user_id: UUID) -> list[Any]:
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    matched_ids = (
+        set(
+            (
+                await db.execute(
+                    select(ReconciliationMatch.atomic_txn_id).where(
+                        ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
+                        ReconciliationMatch.status.notin_(
+                            (ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)
+                        ),
+                        ReconciliationMatch.superseded_by_id.is_(None),
+                        ReconciliationMatch.atomic_txn_id.is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
+        if user_txn_ids
+        else set()
     )
-    return (
-        select(AtomicTransaction)
-        .where(
-            effective_statement_transaction_filter(user_id, statement.id),
-            AtomicTransaction.id.notin_(matched_subq),
-            AtomicTransaction.id.notin_(posted_statement_source_ids(user_id)),
-        )
-        .order_by(AtomicTransaction.id)
+    return await list_effective_atomic_transactions(
+        db,
+        user_id,
+        statement_id=statement.id,
+        exclude_ids=matched_ids,
+        exclude_subqueries=(posted_statement_source_ids(user_id),),
+        order_by="id",
     )
 
 
@@ -126,7 +135,7 @@ def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
 
 
 async def _balance_sheet_disposition_for(
-    db: AsyncSession, user_id: UUID, txn: AtomicTransaction, suggestion: ClassificationSuggestion
+    db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion
 ) -> tuple[EconomicIntent, Account, str, str] | None:
     booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
     if booking is None:
@@ -148,7 +157,7 @@ async def _balance_sheet_disposition_for(
 
 
 async def _accepted_suggestion_for(
-    db: AsyncSession, user_id: UUID, txn: AtomicTransaction, suggestion: ClassificationSuggestion | None
+    db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion | None
 ) -> tuple[EconomicIntent, Account, str, str] | None:
     if suggestion is None:
         return None
@@ -194,7 +203,7 @@ async def post_and_settle_named_transfers(
 
 
 async def post_named_transfers_for_user(
-    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransaction]
+    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransactionView]
 ) -> int:
     suggestions = await classification_suggestions(db, [txn.id for txn in transactions])
     named = [
@@ -210,14 +219,16 @@ async def post_named_transfers_for_user(
     return await post_and_settle_named_transfers(db, user_id, named, suggestions, default_accepted_by="system")
 
 
-async def auto_fill_default_statement_dispositions(db: AsyncSession, statement: StatementSummary, user_id: UUID) -> int:
+async def auto_fill_default_statement_dispositions(
+    db: AsyncSession, statement: StatementSummaryView, user_id: UUID
+) -> int:
     """Accept draft AI suggestions and fill general counter accounts for the rest without calling an LLM."""
     if await lock_statement_for_run(db, statement.id, user_id, allowed=frozenset(BankStatementStatus)) is None:
         return 0
     active_run = await get_active_run(db, statement.id)
     if active_run is not None:
         raise ActiveRunExists(active_run.id)
-    unmatched_txns = (await db.execute(_statement_unmatched_txns_query(statement, user_id))).scalars().all()
+    unmatched_txns = await _list_statement_unmatched_txns(db, statement, user_id)
     if not unmatched_txns:
         return 0
 

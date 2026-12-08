@@ -22,7 +22,8 @@ from src.advisor.extension.tools import (
     get_reconciliation_status,
     get_statements_overview,
 )
-from src.extraction import BankStatementStatus, StatementSummary
+from src.extraction import BankStatementStatus
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
 from src.llm.extension.agent import CallSite, iterate_text
 from tests.factories import UserFactory

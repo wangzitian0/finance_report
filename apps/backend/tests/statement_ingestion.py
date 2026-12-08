@@ -26,9 +26,9 @@ from src.extraction import (
     StatementExtractionResult,
     StatementIngestionOutcome,
     StatementPostingDependencies,
-    StatementSummary,
     StatementTransaction,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.service import ExtractionService

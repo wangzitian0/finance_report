@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntryStatus
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import build_many_to_one_groups, prune_candidates
@@ -24,7 +24,7 @@ from src.reconciliation.orm.reconciliation import DispositionKind, Reconciliatio
 async def run_many_to_one_phase(
     db: AsyncSession,
     *,
-    transactions: list[AtomicTransaction],
+    transactions: list[AtomicTransactionView],
     matched_txn_ids: set[UUID],
     context: MatchingContext,
     repository: ReconciliationRepository,

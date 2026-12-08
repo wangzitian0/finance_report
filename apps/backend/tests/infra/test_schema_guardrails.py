@@ -275,6 +275,7 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
     assert "AtomicPosition" not in extraction_pkg.__all__
     for hidden_attr in (
         "AtomicPosition",
+        "AtomicTransaction",
         "ReviewedStatementEnvelope",
         "StatementExtractionResultRecord",
         "_StatementRun",
@@ -285,6 +286,7 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
     cleaned = (
         "advisor",
         "audit",
+        "extraction",
         "identity",
         "platform",
         "portfolio",

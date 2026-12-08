@@ -11,13 +11,8 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
-from src.extraction import (
-    BankStatementStatus,
-    DocumentType,
-    Stage1Status,
-    TransactionDirection,
-    UploadedDocument,
-)
+from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification

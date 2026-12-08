@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.extraction import BankStatementStatus, DocumentStatus, DocumentType, TransactionDirection, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentStatus, DocumentType, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.source_lifecycle import (
     RetireStatementCommand,

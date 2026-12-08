@@ -271,7 +271,8 @@ async def seed_ready_package_state(
     with_card: bool = False,
 ) -> tuple[Account, Account, Account]:
     from hashlib import sha256
-    from src.extraction import BankStatementStatus, StatementSummary
+    from src.extraction import BankStatementStatus
+    from src.extraction.orm.statement_summary import StatementSummary
 
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     cats = {
