@@ -280,6 +280,27 @@ async def authenticated_page(
 
 
 @pytest.fixture
+async def auth_headers_unique(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[dict[str, str], None]:
+    """Register an isolated ephemeral E2E user via HTTP without launching Chromium."""
+    is_product_defaults = (
+        request.node.get_closest_marker("product_defaults") is not None
+    )
+    is_llm = request.node.get_closest_marker("llm") is not None
+    state = await register_e2e_user(
+        TestConfig.APP_URL,
+        "e2e-unique",
+        disable_auto_accept=not is_product_defaults,
+        disable_ai_classification=(not is_product_defaults) and (not is_llm),
+    )
+    try:
+        yield {"Authorization": f"Bearer {state.access_token}"}
+    finally:
+        release_ephemeral_e2e_user(state)
+
+
+@pytest.fixture
 async def authenticated_page_unique(
     context: BrowserContext, request: pytest.FixtureRequest
 ) -> AsyncGenerator[Page, None]:

@@ -144,6 +144,18 @@ async def test_gxs_browser_upload_to_saved_package(
     assert (await pending.value).status == 200
     checkpoint(record_property, "U4")
 
+    entries_resp = await page.request.get(get_url("/api/journal-entries?limit=100"))
+    assert entries_resp.status == 200
+    entries = (await entries_resp.json())["items"]
+    for txn in source["transactions"]:
+        effects = [
+            e
+            for e in entries
+            if e["source_id"] == txn["id"] and e["status"] in {"posted", "reconciled"}
+        ]
+        assert len(effects) == 1 and effects[0]["decision_anchor_id"]
+    checkpoint(record_property, "U6")
+
     statement = expected["statement"]
     await page.goto(
         get_url(
@@ -265,6 +277,78 @@ async def test_gxs_browser_upload_to_saved_package(
         and any(d["decision_id"] for d in income_details)
     )
     checkpoint(record_property, "U11")
+    source_detail_resp = await page.request.get(
+        get_url(f"/api/statements/{statement_id}")
+    )
+    assert source_detail_resp.status == 200
+    cash_account_id = (await source_detail_resp.json())["account_id"]
+    accounts_resp = await page.request.get(get_url("/api/accounts?limit=100"))
+    assert accounts_resp.status == 200
+    income_account = next(
+        (
+            acc
+            for acc in (await accounts_resp.json())["items"]
+            if acc["type"] == "INCOME"
+        ),
+        None,
+    )
+    assert cash_account_id and income_account is not None
+    draft_resp = await page.request.post(
+        get_url("/api/journal-entries"),
+        data={
+            "entry_date": statement["period_end"],
+            "memo": "Later independent fixture income",
+            "rationale": "Generated post-snapshot change verifies frozen artifact stability.",
+            "lines": [
+                {
+                    "account_id": cash_account_id,
+                    "direction": "DEBIT",
+                    "amount": "1.00",
+                    "currency": statement["currency"],
+                },
+                {
+                    "account_id": income_account["id"],
+                    "direction": "CREDIT",
+                    "amount": "1.00",
+                    "currency": statement["currency"],
+                },
+            ],
+        },
+    )
+    assert draft_resp.status == 201
+    draft_id = (await draft_resp.json())["id"]
+    post_resp = await page.request.post(
+        get_url(f"/api/journal-entries/{draft_id}/postings")
+    )
+    assert post_resp.status == 200
+    live_inc_resp = await page.request.get(
+        get_url("/api/reports/income-statement"),
+        params={
+            "start_date": statement["period_start"],
+            "end_date": statement["period_end"],
+            "currency": statement["currency"],
+        },
+    )
+    assert live_inc_resp.status == 200
+    assert Decimal(
+        str((await live_inc_resp.json())["total_income"])
+    ) == income + Decimal("1.00")
+    recheck_snap_resp = await page.request.get(
+        get_url(f"/api/reports/package/snapshots/{snapshot['id']}")
+    )
+    assert (
+        recheck_snap_resp.status == 200
+        and (await recheck_snap_resp.json())["document"] == snapshot["document"]
+    )
+    for fmt in ("json", "csv"):
+        exp_recheck = await page.request.get(
+            get_url(
+                f"/api/reports/package/snapshots/{snapshot['id']}/exports?format={fmt}"
+            )
+        )
+        assert exp_recheck.status == 200
+        assert (await exp_recheck.body()) == (tmp_path / f"package.{fmt}").read_bytes()
+    checkpoint(record_property, "U10")
     (tmp_path / "midperiod-package.json").write_text(json.dumps(midperiod, indent=2))
     for k, v in {
         "midperiod_source_and_amount_oracle": "passed",

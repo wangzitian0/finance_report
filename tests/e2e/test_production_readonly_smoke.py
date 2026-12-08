@@ -3,18 +3,13 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from urllib.parse import urlparse
 
 import httpx
 import pytest
 from playwright.async_api import Page, expect
 
-from tests.e2e.conftest import TestConfig
-
-
-def _allow_insecure_tls(app_url: str) -> bool:
-    host = (urlparse(app_url).hostname or "").lower()
-    return host in {"localhost", "127.0.0.1"} or os.getenv("E2E_INSECURE_TLS") == "1"
+from tests.e2e._journey_helpers import e2e_tls_verify
+from tests.e2e.conftest import TestConfig, is_strict_or_ci
 
 
 @pytest.mark.e2e
@@ -23,7 +18,7 @@ def _allow_insecure_tls(app_url: str) -> bool:
 async def test_AC8_13_9_production_public_runtime_contract() -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
     async with httpx.AsyncClient(
-        verify=not _allow_insecure_tls(app_url), timeout=15.0
+        verify=e2e_tls_verify(app_url), timeout=15.0
     ) as client:
         health = await client.get(f"{app_url}/api/health?full=1")
         assert health.status_code == 200, health.text
@@ -76,6 +71,10 @@ async def test_AC8_13_9_production_authenticated_readonly_when_configured(
 ) -> None:
     email, password = os.getenv("PROD_SMOKE_EMAIL"), os.getenv("PROD_SMOKE_PASSWORD")
     if not email or not password:
+        if is_strict_or_ci() and TestConfig.TEST_ENV == "production":
+            pytest.fail(
+                "PROD_SMOKE_EMAIL and PROD_SMOKE_PASSWORD must be configured for production smoke"
+            )
         pytest.skip("PROD_SMOKE_EMAIL/PROD_SMOKE_PASSWORD not configured")
     app_url = TestConfig.APP_URL.rstrip("/")
     await page.goto(f"{app_url}/login", wait_until="domcontentloaded")

@@ -44,30 +44,21 @@ async def _open_new_entry_modal(
 
 
 @pytest.mark.e2e
-async def test_journal_unbalanced_entry_falsification(page: Page) -> None:
+async def test_journal_unbalanced_rejection_then_balanced_post(page: Page) -> None:
+    memo_text = "Balanced Capital Injection"
     await _open_new_entry_modal(
         page,
-        "journal_falsify",
-        description="Imbalanced Test Entry",
-        rationale="Testing validation gate",
+        "journal_create",
+        description=memo_text,
+        rationale="Testing validation gate before posting balanced contribution",
         line1_amount="100.00",
         line2_amount="90.00",
     )
     await expect(page.get_by_text("⚠ Unbalanced or missing FX")).to_be_visible()
     await expect(page.get_by_role("button", name="Create Draft")).to_be_disabled()
 
-
-@pytest.mark.e2e
-async def test_journal_balanced_entry_creation_and_post(page: Page) -> None:
-    memo_text = "Balanced Capital Injection"
-    await _open_new_entry_modal(
-        page,
-        "journal_create",
-        description=memo_text,
-        rationale="Owner initial contribution",
-        line1_amount="500.00",
-        line2_amount="500.00",
-    )
+    await page.get_by_role("spinbutton", name="Line 1 amount").fill("500.00")
+    await page.get_by_role("spinbutton", name="Line 2 amount").fill("500.00")
     await page.locator("#postImmediately").check()
     await expect(page.get_by_text("✓ Balanced in SGD")).to_be_visible()
     submit_btn = page.get_by_role("button", name="Create & Post")

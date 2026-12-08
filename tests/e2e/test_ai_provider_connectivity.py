@@ -8,6 +8,7 @@ import pytest
 from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import (
     api_url,
+    e2e_tls_verify,
     register_e2e_user,
     release_ephemeral_e2e_user,
 )
@@ -29,7 +30,7 @@ async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None
     state = await register_e2e_user(config.APP_URL, "e2e-ai-connectivity")
     try:
         async with httpx.AsyncClient(
-            verify=False,
+            verify=e2e_tls_verify(config.APP_URL),
             timeout=PROVIDER_CONNECTIVITY_TIMEOUT_MS / 1000.0,
         ) as client:
             resp = await client.post(
@@ -46,7 +47,9 @@ async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None
         f"AI provider chat connectivity failed: {resp.status_code} {body[:500]}"
     )
     parsed = parse_chat_sse_stream(body, resp.headers)
-    assert parsed.text.strip(), "AI provider chat connectivity returned an empty response"
+    assert parsed.text.strip(), (
+        "AI provider chat connectivity returned an empty response"
+    )
     # Staging pins no model (#2566): the answer comes from the SDK default of the large role.
     answered_by = parsed.model_name
     assert answered_by == _sdk_large_model(), (

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from common.testing import money_amount
 
-from tests.e2e._journey_helpers import api_url, get_json, post_json
+from tests.e2e._journey_helpers import api_url, e2e_tls_verify, get_json, post_json
 from tests.e2e.conftest import AuthState
 
 MARKET_DATA_E2E_DATE = date.fromisoformat(
@@ -63,7 +63,7 @@ async def test_market_data_provider_sync_feeds_fx_and_stock_price_paths(
 ) -> None:
     headers = {"Authorization": f"Bearer {shared_auth_state.access_token}"}
     async with httpx.AsyncClient(
-        headers=headers, verify=False, timeout=120.0
+        headers=headers, verify=e2e_tls_verify(), timeout=120.0
     ) as client:
         symbol = _select_stale_or_first_symbol(
             await _market_data_status_by_scope(

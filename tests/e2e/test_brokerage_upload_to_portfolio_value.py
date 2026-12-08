@@ -9,6 +9,7 @@ from common.testing import money_amount
 
 from tests.e2e._journey_helpers import (
     PARSING_TIMEOUT_MS,
+    e2e_tls_verify,
     get_json,
     import_brokerage_and_holdings,
     line_total,
@@ -143,7 +144,7 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
     try:
         async with httpx.AsyncClient(
             headers={"Authorization": f"Bearer {state.access_token}"},
-            verify=False,
+            verify=e2e_tls_verify(app_url),
             timeout=120.0,
         ) as client:
             statement_ids = [

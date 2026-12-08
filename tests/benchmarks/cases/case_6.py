@@ -145,6 +145,48 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert diag.get("is_balanced") is True
         details["flow_24_diagnostics_balanced"] = True
 
+        cf = runner.get_cash_flow(
+            client, start_date="2025-05-01", end_date="2025-05-31"
+        ).get("summary", {})
+        operating = Decimal(str(cf["operating_activities"]))
+        investing = Decimal(str(cf["investing_activities"]))
+        financing = Decimal(str(cf["financing_activities"]))
+        cf_net = Decimal(str(cf["net_cash_flow"]))
+        cf_beg = Decimal(str(cf["beginning_cash"]))
+        cf_end = Decimal(str(cf["ending_cash"]))
+        assert (
+            operating + investing + financing == cf_net
+            and cf_beg + cf_net == cf_end == Decimal("11000.00")
+            and investing == Decimal("2500.00")
+            and financing == Decimal("10000.00")
+        ), cf
+        details["uc45_cash_flow_activities_verified"] = True
+
+        zwl_asset = runner.create_account(
+            client, name="Unconvertible ZWL Reserve", type="ASSET", currency="ZWL"
+        )
+        runner.post_manual_journal_entry(
+            client,
+            memo="Missing-FX ZWL asset acquisition to exercise equation diagnostics",
+            entry_date="2025-06-05",
+            lines=[
+                je_line(zwl_asset, "DEBIT", "100.00", currency="ZWL", fx_rate="1.50"),
+                je_line(checking, "CREDIT", "150.00", currency="SGD"),
+            ],
+            rationale="Induce non-zero equation_delta on 2025-06-30 when ZWL/SGD FX rate is absent",
+        )
+        diag_unbal = runner.get_balance_sheet_diagnostics(
+            client, as_of_date="2025-06-30", currency="SGD"
+        )
+        assert (
+            diag_unbal.get("is_balanced") is False
+            and Decimal(str(diag_unbal.get("equation_delta") or "0.00"))
+            != Decimal("0.00")
+            and str(diag_unbal.get("primary_category") or "").lower()
+            == "fx_rounding_drift"
+        ), diag_unbal
+        details["flow_24_imbalance_detected"] = True
+
     return run_case(
         "case_6",
         "Case 6: Bank Overdraft & Capital Gain Disposal",

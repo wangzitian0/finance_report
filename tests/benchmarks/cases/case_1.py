@@ -271,6 +271,34 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert cov == "2025-01-01"
         details["coverage_start"] = cov
 
+        stmt_cov = runner.get_statements_coverage(client, as_of="2025-04-30")
+        acct_cov = next(
+            (
+                item
+                for item in stmt_cov.get("items", [])
+                if str(item.get("account_id")) == str(m1_account_id)
+            ),
+            None,
+        )
+        assert (
+            acct_cov is not None
+            and acct_cov.get("latest_source_date") == "2025-04-30"
+            and acct_cov.get("coverage_complete") is True
+            and acct_cov.get("issues") == []
+        ), stmt_cov
+        details["uc06_statement_coverage_complete"] = True
+
+        inc_apr = runner.get_income_statement(
+            client, start_date="2025-04-01", end_date="2025-04-30"
+        )
+        apr_ni = Decimal(inc_apr["net_income"])
+        assert apr_ni == Decimal("2900.00") and q1_ni + apr_ni == cum_ni, (
+            inc_apr,
+            q1_ni,
+            cum_ni,
+        )
+        details["apr_net_income"] = str(apr_ni)
+
         diag = runner.get_balance_sheet_diagnostics(client, as_of_date="2025-04-30")
         assert (
             diag.get("is_balanced") is True

@@ -231,7 +231,7 @@
           "backend_test_ref": "apps/backend/tests/extraction/test_account_statement_coverage.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/uploadPage.test.tsx",
           "e2e_test_ref": "tests/e2e/test_twelve_month_journey.py",
-          "benchmark_cases": [],
+          "benchmark_cases": ["1"],
           "gap_issue": null
         },
         {

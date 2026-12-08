@@ -336,8 +336,7 @@ def extract_summary_data(report_data: Any) -> dict[str, Any]:
     ucs = {u for cid in passed_ids for u in c2u.get(cid, ())}
     domains = {UC_TO_DOMAIN[u] for u in ucs if u in UC_TO_DOMAIN}
     case_verdicts = {
-        cid.removeprefix("case_"): _verdict([c])
-        for cid, c in sorted(by_id.items())
+        cid.removeprefix("case_"): _verdict([c]) for cid, c in sorted(by_id.items())
     }
     status = (
         UNKNOWN

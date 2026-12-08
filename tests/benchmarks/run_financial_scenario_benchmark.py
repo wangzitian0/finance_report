@@ -603,6 +603,15 @@ class ScenarioBenchmarkRunner:
             "Report coverage request failed",
         )
 
+    def get_statements_coverage(
+        self, client: httpx.Client, as_of: str | None = None
+    ) -> dict[str, Any]:
+        return _get_json(
+            client,
+            f"/api/statements/coverage{_qs(('as_of', as_of))}",
+            "Statements coverage request failed",
+        )
+
     def get_balance_sheet_diagnostics(
         self,
         client: httpx.Client,

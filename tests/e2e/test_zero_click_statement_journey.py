@@ -9,7 +9,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from playwright.async_api import Page
 
 from tests.e2e._journey_helpers import (
     PARSING_TIMEOUT_MS,
@@ -18,7 +17,7 @@ from tests.e2e._journey_helpers import (
     assert_default_ai_settings,
     assert_pinned_via_client,
     assert_statement_rows_equal,
-    auth_headers,
+    e2e_tls_verify,
     get_json,
     recording_hook,
     upload_statement,
@@ -75,7 +74,7 @@ async def _wait_until_every_row_has_its_effect(
 @pytest.mark.llm
 @pytest.mark.product_defaults
 async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
-    authenticated_page_unique: Page, tmp_path: Path, record_property
+    auth_headers_unique: dict[str, str], tmp_path: Path, record_property
 ) -> None:
     expected = json.loads(EXPECTED_PATH.read_text())
     facts, events = expected["statement"], expected["events"]
@@ -85,8 +84,8 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
     )
     requests: list[RecordedRequest] = []
     async with httpx.AsyncClient(
-        headers=await auth_headers(authenticated_page_unique),
-        verify=False,
+        headers=auth_headers_unique,
+        verify=e2e_tls_verify(),
         timeout=120.0,
         event_hooks={"request": [recording_hook(requests)]},
     ) as client:
