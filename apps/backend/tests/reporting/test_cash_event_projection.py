@@ -9,20 +9,20 @@ from sqlalchemy.sql.elements import BinaryExpression
 from src.audit import JournalEntrySourceType, Money
 from src.identity.extension.sql import User
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
     Entry,
-    JournalEntry,
     JournalEntryStatus,
     account_service,
     initialize_opening_positions,
     post_entry,
     submit_system_journal_entry,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
 from src.reporting import generate_cash_flow
-from src.reporting.extension.cash_flow import _cash_event_rows_statement
+from src.ledger import build_cash_event_rows_statement as _cash_event_rows_statement
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_fx_rates
 
 

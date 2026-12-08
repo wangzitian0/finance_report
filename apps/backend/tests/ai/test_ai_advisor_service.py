@@ -35,14 +35,13 @@ from src.config import settings
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     worst_confidence_tier,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.llm import LLMConfigError, ModelCallFailed, ModelFailureKind, estimate_tokens
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch

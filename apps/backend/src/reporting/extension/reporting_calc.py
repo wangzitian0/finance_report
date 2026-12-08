@@ -20,7 +20,7 @@ from typing import ClassVar
 
 from src.audit import DataProvenance, JournalEntrySourceType, normalize_currency_code, normalize_source_type
 from src.audit.money import to_money
-from src.ledger import Account, AccountType, Direction, JournalLine
+from src.ledger import AccountLike, AccountType, Direction, JournalLineLike
 from src.platform.base.errors import DomainError
 
 _IMPORTED_SOURCE_TYPES = {
@@ -50,7 +50,7 @@ def _normalize_currency(code: str | None) -> str:
     return normalize_currency_code(code or "SGD")
 
 
-def resolve_line_currency(line: JournalLine, account: Account, *, base_currency: str) -> str:
+def resolve_line_currency(line: JournalLineLike, account: AccountLike, *, base_currency: str) -> str:
     """Resolve a journal line's effective currency via the canonical fallback chain.
 
     Centralizes the previously inline ``line.currency || account.currency ||

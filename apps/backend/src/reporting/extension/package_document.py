@@ -9,7 +9,6 @@ from decimal import Decimal
 from typing import Any, Literal, TypeVar, cast
 from uuid import UUID
 
-from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform import require_base_currency
@@ -36,7 +35,11 @@ from src.extraction import (
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
-from src.ledger import Account, AccountType, ledger_trace_policy_registry, list_journal_contributions
+from src.ledger import (
+    ledger_trace_policy_registry,
+    list_cash_eligible_asset_account_ids,
+    list_journal_contributions,
+)
 from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
     MarketValuationSelection,
@@ -413,18 +416,7 @@ async def _resolve_package_cash_inputs(
     as_of_date: date,
     contributions: tuple[PackageSectionContribution[Any], ...],
 ) -> PackageCashInputs:
-    eligible_rows = (
-        await db.scalars(
-            select(Account.id).where(
-                Account.user_id == user_id,
-                Account.type == AccountType.ASSET,
-                Account.is_system.is_(False),
-                Account.is_active.is_(True),
-                or_(Account.code.is_(None), Account.code != "1300"),
-            )
-        )
-    ).all()
-    eligible_ids = frozenset(eligible_rows)
+    eligible_ids = await list_cash_eligible_asset_account_ids(db, user_id)
     preliminary = _cash_inputs_from_contributions(contributions, cash_eligible_ids=eligible_ids)
     if preliminary.reason_code != "cash_balance_input_missing":
         return preliminary

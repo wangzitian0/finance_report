@@ -14,7 +14,8 @@ from src.portfolio.orm.portfolio import (
     ManagedPosition,
     PositionStatus,
 )
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, ValuationService
 from src.pricing.orm.market_data import FxRate
 from src.reporting import (

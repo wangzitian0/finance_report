@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.config import settings
-from src.ledger import JournalEntry, JournalEntryStatus
+from src.ledger import JournalEntryStatus
+from src.ledger.orm.journal import JournalEntry
 from src.platform import DomainError, ResourceNotFoundError
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch

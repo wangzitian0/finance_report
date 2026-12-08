@@ -6,7 +6,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.ledger import Account, AccountType, Direction
+from src.ledger import (
+    AccountType,
+    Direction,
+)
+from src.ledger.orm.account import Account
 from src.ledger.extension.fx_revaluation import (
     RevaluationError,
     calculate_account_balance_in_currency,

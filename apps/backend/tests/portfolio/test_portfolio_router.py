@@ -12,7 +12,8 @@ from sqlalchemy.orm import selectinload
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.ledger.orm.journal import Direction, JournalEntry, JournalEntryStatus
 from src.portfolio import AssetNotFoundError, InvestmentTransactionType
 from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction

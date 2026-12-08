@@ -15,7 +15,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from src.identity.extension.sql import User
-from src.ledger import Account, AccountType, Direction, calculate_account_balance, post_journal_entry
+from src.ledger import (
+    AccountType,
+    Direction,
+    calculate_account_balance,
+    post_journal_entry,
+)
+from src.ledger.orm.account import Account
 from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.no_db]

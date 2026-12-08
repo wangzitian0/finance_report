@@ -35,12 +35,11 @@ from src.identity.extension.sql import User
 from src.ledger import (
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     JournalLineContribution,
     ResolvedJournalContribution,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from src.platform import DomainError
 from src.portfolio.orm.portfolio import DividendIncome

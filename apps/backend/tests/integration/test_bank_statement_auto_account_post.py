@@ -12,7 +12,12 @@ from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from tests._support.statement_fixtures import pdf_with_text
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
 

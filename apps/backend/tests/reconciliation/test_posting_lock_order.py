@@ -14,7 +14,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.audit import STATEMENT_SOURCE_TYPES
 from src.composition import compose_reviewed_disposition_dependencies
 from src.extraction import BankStatementStatus, EconomicIntent
-from src.ledger import AccountType, JournalEntry, JournalEntryStatus
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation import (
     ReviewedDispositionCommand,
     ReviewedDispositionError,

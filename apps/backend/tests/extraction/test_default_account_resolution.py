@@ -9,7 +9,11 @@ from sqlalchemy import func, select
 from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
 from src.extraction.extension import review_queue
 from src.extraction.extension.review_queue import get_or_create_account
-from src.ledger import Account, AccountType, account_service
+from src.ledger import (
+    AccountType,
+    account_service,
+)
+from src.ledger.orm.account import Account
 
 pytestmark = pytest.mark.asyncio
 NAME = "General Expense (SGD)"

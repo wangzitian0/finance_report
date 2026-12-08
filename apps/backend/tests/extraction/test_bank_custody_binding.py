@@ -21,7 +21,8 @@ from src.extraction.extension.service import ExtractionError
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.request_context import RequestContext
 from src.routers.accounts import update_account
 from src.schemas.account import AccountUpdate

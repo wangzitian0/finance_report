@@ -7,7 +7,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.identity.extension.sql import User
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 
 pytestmark = pytest.mark.asyncio
 

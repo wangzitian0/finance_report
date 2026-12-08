@@ -8,19 +8,16 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import canonical_json_digest
 from src.extraction import AssetType, AtomicPositionFact, list_atomic_positions_for_user
 from src.ledger import (
-    Account,
+    AccountLike,
     AccountType,
-    JournalEntry,
-    JournalEntryAuthorityState,
-    JournalLine,
     ProcessingAccount,
-    active_journal_entry_filter,
+    list_anchored_pnl_lines_with_accounts,
+    list_user_accounts,
 )
 from src.portfolio import list_dividend_incomes_in_period
 from src.pricing import (
@@ -363,7 +360,7 @@ def _manual_domain_and_instrument(snapshot: ManualValuationFact) -> tuple[Policy
     )
 
 
-def _account_domain_and_instrument(account: Account) -> tuple[PolicyFactDomain, str] | None:
+def _account_domain_and_instrument(account: AccountLike) -> tuple[PolicyFactDomain, str] | None:
     if account.type == AccountType.ASSET:
         is_transit = getattr(account, "is_system", False) and getattr(account, "code", None) == ProcessingAccount().code
         return PolicyFactDomain.CASH, "cash_in_transit" if is_transit else "bank_account"
@@ -455,7 +452,7 @@ async def framework_policy_facts_for_user(
     as_of_date: date,
 ) -> list[FrameworkPolicyFact]:
     facts: list[FrameworkPolicyFact] = []
-    for account in (await db.scalars(select(Account).where(Account.user_id == user_id))).all():
+    for account in await list_user_accounts(db, user_id):
         if (mapping := _account_domain_and_instrument(account)) is not None:
             facts.append(
                 FrameworkPolicyFact(
@@ -468,22 +465,10 @@ async def framework_policy_facts_for_user(
                 )
             )
 
-    category_rows = await db.execute(
-        select(JournalLine, Account)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .join(Account, JournalLine.account_id == Account.id)
-        .where(
-            JournalEntry.user_id == user_id,
-            Account.user_id == user_id,
-            active_journal_entry_filter(JournalEntry),
-            JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED,
-            JournalEntry.decision_anchor_id.is_not(None),
-            JournalEntry.entry_date >= report_period_start,
-            JournalEntry.entry_date <= report_period_end,
-            Account.type.in_((AccountType.INCOME, AccountType.EXPENSE)),
-        )
+    category_rows = await list_anchored_pnl_lines_with_accounts(
+        db, user_id, start_date=report_period_start, end_date=report_period_end
     )
-    for line, account in category_rows.all():
+    for line, account in category_rows:
         category = (line.tags or {}).get("economic_category")
         is_income = account.type == AccountType.INCOME
         if isinstance(category, str) and category in (INCOME_CATEGORY_LINES if is_income else EXPENSE_CATEGORY_LINES):

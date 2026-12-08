@@ -9,7 +9,8 @@ from sqlalchemy import select
 from src.audit import JournalEntrySourceType
 from src.extraction.extension.deduplication import _check_reparse_identity_conflicts
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
-from src.ledger import JournalEntry, JournalEntryStatus
+from src.ledger import JournalEntryStatus
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation import NamedTransfer, post_named_transfer_legs
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 from tests.factories import JournalEntryFactory

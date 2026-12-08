@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import BankStatementStatus
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 
 pytestmark = pytest.mark.asyncio
 
@@ -209,7 +210,8 @@ async def test_account_coverage_excludes_non_custody_and_system_accounts(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
     """#3253: Statement coverage only reports active non-system ASSET/LIABILITY custody accounts."""
-    from src.ledger import Account, AccountType
+    from src.ledger import AccountType
+    from src.ledger.orm.account import Account
 
     checking = Account(user_id=test_user.id, name="Custody Checking", type=AccountType.ASSET, currency="SGD")
     card = Account(user_id=test_user.id, name="Custody Card", type=AccountType.LIABILITY, currency="SGD")

@@ -13,7 +13,7 @@ from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
-from src.ledger import JournalLine
+from src.ledger.orm.journal import JournalLine
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.runtime.extension.snapshot_anonymizer import (

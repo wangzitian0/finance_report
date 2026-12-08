@@ -11,7 +11,6 @@ from sqlalchemy import func, select
 from src.identity import set_base_currency
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
-    Account,
     AccountType,
     create_transfer_out_entry,
     find_processing_account,
@@ -20,6 +19,7 @@ from src.ledger import (
     get_unpaired_transfers,
     list_processing_transfer_legs,
 )
+from src.ledger.orm.account import Account
 from src.ledger.extension import processing
 from src.reconciliation import score_description
 from tests.factories import UserFactory

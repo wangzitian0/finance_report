@@ -11,16 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction import BankStatementStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     ValidationError,
     account_service,
     get_or_create_processing_account,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.extension.account_service import AccountNotFoundError
 from src.portfolio.extension.positions import PositionService
 from src.schemas.account import AccountCreate, AccountUpdate

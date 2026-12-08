@@ -33,7 +33,8 @@ from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.brokerage_statement_payload import _brokerage_payload_from_statement
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio import PositionService
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.schemas.portfolio import BrokerageImportRequest, BrokerageImportResponse

@@ -7,8 +7,6 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, cast
 
-from sqlalchemy import func, select
-
 from src.audit.money import to_money
 from src.reporting.base.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
 from src.reporting.base.types import DEFAULT_INCLUDE_RESTRICTED
@@ -110,7 +108,7 @@ async def run_balance_sheet_diagnostics(
 ) -> EquationDiagnosticResult:
     """Execute end-to-end accounting equation diagnostics against ledger & statements."""
     from src.extraction import count_pending_statement_summaries
-    from src.ledger import Account
+    from src.ledger import count_distinct_account_currencies
     from src.reporting.extension.balance_sheet import generate_balance_sheet
 
     report_date = as_of_date or date.today()
@@ -123,9 +121,7 @@ async def run_balance_sheet_diagnostics(
         include_restricted=include_restricted,
     )
     pending_count = await count_pending_statement_summaries(db, user_id)
-    currency_count = (
-        await db.scalar(select(func.count(func.distinct(Account.currency))).where(Account.user_id == user_id)) or 0
-    )
+    currency_count = await count_distinct_account_currencies(db, user_id)
     fx_warnings = cast(list[dict[str, Any]], report.get("fx_warnings", []))
     return diagnose_equation_imbalance(
         equation_delta=cast(Decimal, report.get("equation_delta", Decimal("0.00"))),

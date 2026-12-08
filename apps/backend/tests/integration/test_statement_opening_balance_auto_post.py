@@ -23,7 +23,12 @@ from src.extraction.extension.statement_posting import (
     try_auto_post_statement_opening_balance,
 )
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reporting import generate_income_statement
 from tests._support.statement_fixtures import attach_dispositions as _attach_dispositions
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies

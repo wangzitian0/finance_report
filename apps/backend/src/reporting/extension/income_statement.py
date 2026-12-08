@@ -8,17 +8,25 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryAuthorityState, JournalLine
+from src.ledger import (
+    AccountLike,
+    AccountType,
+    JournalEntryAuthorityState,
+    JournalEntryView,
+    JournalLineLike,
+    JournalLineView,
+    list_active_ledger_lines_with_accounts_and_entries,
+    list_user_accounts,
+)
 from src.observability import ErrorIds, get_logger
 from src.platform import ServiceUnavailableError, require_base_currency
 from src.pricing import FxWarning, PrefetchedFxRates, PricingError, convert_money
 from src.reporting.base.income_statement_calculator import calculate_income_statement_totals
 from src.reporting.base.l1_registry import economic_category_line
-from src.reporting.extension._core import _build_account_lines, _ledger_lines_query, _load_accounts, _prefetch_fx_rates
+from src.reporting.extension._core import _build_account_lines, _load_accounts, _prefetch_fx_rates
 from src.reporting.extension.balance_sheet import _compute_unrealized_fx_gain_loss
 from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.audit import DataProvenance
@@ -116,20 +124,18 @@ async def generate_income_statement(
     period_totals: dict[date, dict[str, Decimal]] = {}
     category_balances: dict[tuple[UUID, str], Decimal] = defaultdict(lambda: Decimal("0"))
 
-    stmt = _ledger_lines_query(
-        JournalLine,
-        Account,
-        JournalEntry,
-        user_id=user_id,
+    rows = await list_active_ledger_lines_with_accounts_and_entries(
+        db,
+        user_id,
         account_types=account_types,
         start_date=start_date,
         as_of_date=end_date,
         exclude_fx_revaluation=False,
     )
-    entries_by_id: dict[UUID, list[tuple[JournalLine, Account, JournalEntry]]] = {}
+    entries_by_id: dict[UUID, list[tuple[JournalLineView, AccountLike, JournalEntryView]]] = {}
     fx_needs: list[tuple[str, str, date, date | None, date | None]] = []
 
-    for line, account, entry in (await db.execute(stmt)).all():
+    for line, account, entry in rows:
         entries_by_id.setdefault(entry.id, []).append((line, account, entry))
         if line.currency != target_currency:
             fx_needs.append((line.currency, target_currency, end_date, start_date, end_date))
@@ -292,8 +298,8 @@ async def generate_income_statement(
 async def _convert_line_total_with_fallback(
     db: AsyncSession,
     *,
-    line: JournalLine,
-    account: Account,
+    line: JournalLineLike,
+    account: AccountLike,
     target_currency: str,
     start_date: date,
     end_date: date,
@@ -394,11 +400,7 @@ async def _load_classification_breakdown(
             start_date=start_date,
             end_date=end_date,
         )
-        accounts = list(
-            (await db.execute(select(Account).where(Account.user_id == user_id, Account.type.in_(account_types))))
-            .scalars()
-            .all()
-        )
+        accounts = await list_user_accounts(db, user_id, account_types=account_types)
         account_by_id = {acc.id: acc for acc in accounts}
         stats = await list_applied_classification_stats_by_account(
             db,

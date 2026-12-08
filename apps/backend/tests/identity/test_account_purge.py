@@ -20,7 +20,8 @@ from src.identity.extension.account_purge import (
     owned_tables_in_delete_order,
     select_test_user_ids,
 )
-from src.ledger import Account, JournalEntry, JournalLine
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,

@@ -19,7 +19,12 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import Account, AccountType, Direction, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalLine
 from src.platform.extension.sql import OutboxRecord
 from src.reconciliation import (
     SplitDispositionLeg,

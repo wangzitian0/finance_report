@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation.extension.matching import execute_matching
 from src.reconciliation.orm.reconciliation import DispositionKind
 from tests.factories import AccountFactory, AtomicTransactionFactory

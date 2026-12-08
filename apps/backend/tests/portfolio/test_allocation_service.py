@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.orm.layer2 import AtomicPosition
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio import get_asset_class_allocation, get_geography_allocation, get_sector_allocation
 from src.portfolio.extension.allocation import _build_allocation
 from src.portfolio.extension.holdings import _account_names_by_id

@@ -7,7 +7,11 @@ SQLAlchemy, database persistence, or runtime configuration.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import enum
+from typing import Literal
+
+from src.audit import JournalEntrySourceType
 
 DEFAULT_BASE_CURRENCY = "SGD"
 INVESTMENTS_ACCOUNT_CODE = "1310"
@@ -118,3 +122,44 @@ class JournalEntryAuthorityState(str, enum.Enum):
 
     ANCHORED = "anchored"
     LEGACY_UNPROVEN = "legacy_unproven"
+
+
+ConfidenceTier = Literal["DETERMINISTIC", "TRUSTED", "MANUAL_TRUSTED", "HIGH", "MEDIUM", "LOW"]
+
+_CONFIDENCE_TIER_RANK: dict[str, int] = {
+    "LOW": 0,
+    "MEDIUM": 1,
+    "HIGH": 2,
+    "MANUAL_TRUSTED": 3,
+    "TRUSTED": 3,
+    "DETERMINISTIC": 4,
+}
+
+
+def worst_confidence_tier(tiers: Iterable[str | None], *, default: str | None = None) -> str | None:
+    """Return the least-trusted tier, failing closed for unknown values."""
+    present = [str(tier).upper() for tier in tiers if tier]
+    if not present:
+        return default
+    return min(present, key=lambda tier: _CONFIDENCE_TIER_RANK.get(tier, -1))
+
+
+_SOURCE_TYPE_TIERS: dict[str, ConfidenceTier] = {
+    "manual": "TRUSTED",
+    "user_confirmed": "HIGH",
+    "auto_matched": "MEDIUM",
+    "auto_parsed": "LOW",
+    "bank_statement": "LOW",
+    "system": "LOW",
+    "fx_revaluation": "LOW",
+}
+
+
+def derive_confidence_tier(
+    source_type: JournalEntrySourceType | str | None,
+) -> ConfidenceTier:
+    """Map a journal ``source_type`` to the UI confidence tier contract."""
+    if source_type is None:
+        return "LOW"
+    value = source_type.value if isinstance(source_type, JournalEntrySourceType) else str(source_type)
+    return _SOURCE_TYPE_TIERS.get(value, "LOW")

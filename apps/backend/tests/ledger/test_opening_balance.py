@@ -8,7 +8,12 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 
 import src.composition
-from src.ledger import AccountType, JournalEntry, ValidationError, account_service
+from src.ledger import (
+    AccountType,
+    ValidationError,
+    account_service,
+)
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension import accounting
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.ledger._ledger_helpers import make_account

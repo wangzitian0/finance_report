@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+)
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import DEFAULT_CONFIG, execute_matching, score_single
 from tests.factories import AccountFactory
 

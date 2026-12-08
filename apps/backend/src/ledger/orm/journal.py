@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -41,57 +40,17 @@ from src.config import settings
 from src.database import Base, split_postgresql_ddl
 from src.ledger.base.memo import JOURNAL_MEMO_MAX_LENGTH
 from src.ledger.base.vocabulary import (
+    ConfidenceTier as ConfidenceTier,  # re-exported for legacy ORM callers
     Direction,
     JournalEntryAuthorityState,
     JournalEntryStatus,
+    derive_confidence_tier as derive_confidence_tier,
+    worst_confidence_tier as worst_confidence_tier,
 )
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 
 if TYPE_CHECKING:
     from src.ledger.orm.account import Account
-
-
-ConfidenceTier = Literal["DETERMINISTIC", "TRUSTED", "MANUAL_TRUSTED", "HIGH", "MEDIUM", "LOW"]
-
-_CONFIDENCE_TIER_RANK: dict[str, int] = {
-    "LOW": 0,
-    "MEDIUM": 1,
-    "HIGH": 2,
-    "MANUAL_TRUSTED": 3,
-    "TRUSTED": 3,
-    "DETERMINISTIC": 4,
-}
-
-
-def worst_confidence_tier(tiers: Iterable[str | None], *, default: str | None = None) -> str | None:
-    """Return the least-trusted tier, failing closed for unknown values."""
-    present = [str(tier).upper() for tier in tiers if tier]
-    if not present:
-        return default
-    return min(present, key=lambda tier: _CONFIDENCE_TIER_RANK.get(tier, -1))
-
-
-# Source-type → UI confidence tier. Co-located with the enum it maps so
-# the model layer never needs to import a service (keeps the dependency a DAG).
-_SOURCE_TYPE_TIERS: dict[str, ConfidenceTier] = {
-    "manual": "TRUSTED",
-    "user_confirmed": "HIGH",
-    "auto_matched": "MEDIUM",
-    "auto_parsed": "LOW",
-    "bank_statement": "LOW",
-    "system": "LOW",
-    "fx_revaluation": "LOW",
-}
-
-
-def derive_confidence_tier(
-    source_type: JournalEntrySourceType | str | None,
-) -> ConfidenceTier:
-    """Map a journal ``source_type`` to the UI confidence tier contract."""
-    if source_type is None:
-        return "LOW"
-    value = source_type.value if isinstance(source_type, JournalEntrySourceType) else str(source_type)
-    return _SOURCE_TYPE_TIERS.get(value, "LOW")
 
 
 class JournalEntry(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):

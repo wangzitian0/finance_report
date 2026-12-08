@@ -13,7 +13,6 @@ from src.extraction.extension import statement_posting, statement_validation
 from src.extraction.extension.statement_posting import try_auto_post_statement_opening_balance
 from src.ledger import (
     AccountType,
-    JournalEntry,
     JournalEntryStatus,
     account_service,
     calculate_account_balance,
@@ -21,6 +20,7 @@ from src.ledger import (
     list_opening_positions,
     void_journal_entry,
 )
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension.account_service import (
     UNEXPLAINED_GAP_EQUITY_CODE,
     get_or_create_unexplained_gap_equity_account,

@@ -39,9 +39,7 @@ from src.ledger import (
     DecisionAnchor,
     DecisionAnchorError,
     Direction,
-    JournalEntry,
     JournalEntryAuthorityState,
-    JournalLine,
     ResolvedJournalContribution,
     current_anchored_journal_entries,
     ledger_trace_policy_registry,
@@ -49,6 +47,7 @@ from src.ledger import (
     submit_anchored_journal_entry,
     worst_confidence_tier,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.base.decision_anchor import journal_command_target
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import anchored_posting
@@ -109,7 +108,7 @@ def test_registry_confidence_tier_and_contribution_invariants() -> None:
         for path in (backend_src / pkg).rglob("*.py")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "worst_confidence_tier" in node.name
-    ] == [(backend_src / "ledger" / "orm" / "journal.py", "worst_confidence_tier")]
+    ] == [(backend_src / "ledger" / "base" / "vocabulary.py", "worst_confidence_tier")]
     assert (
         worst_confidence_tier(["HIGH", "LOW", "TRUSTED"]),
         worst_confidence_tier(["HIGH", "UNAVAILABLE", "LOW"]),

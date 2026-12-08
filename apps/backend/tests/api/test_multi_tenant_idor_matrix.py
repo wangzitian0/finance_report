@@ -19,7 +19,12 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope
 from src.identity import create_access_token
 from src.identity.extension.sql import User
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.main import app
 from src.portfolio import CostBasisMethod
 from src.portfolio.orm.portfolio import DividendIncome, ManagedPosition

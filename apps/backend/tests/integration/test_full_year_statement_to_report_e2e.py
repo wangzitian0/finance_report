@@ -15,7 +15,8 @@ from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
 from src.extraction.extension.statement_validation import approve_statement_with_transactions
 from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.reporting import generate_balance_sheet, generate_cash_flow, generate_income_statement
 from tests.statement_ingestion import classify_rows, parse_and_load_statement_projection, posting_dependencies
 

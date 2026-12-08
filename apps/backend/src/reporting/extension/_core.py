@@ -8,18 +8,20 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType
+from src.audit import DataProvenance
 from src.ledger import (
-    Account,
+    AccountLike,
     AccountType,
     Direction,
-    JournalEntry,
-    JournalLine,
     account_service,
-    active_journal_entry_filter,
+    aggregate_account_balances_sql,
+    aggregate_net_income_buckets,
+    distinct_active_ledger_currencies,
+    list_account_source_types,
+    list_foreign_currency_translation_lines,
+    list_user_accounts,
 )
 from src.observability import ErrorIds, get_logger
 from src.platform import require_base_currency
@@ -31,7 +33,6 @@ from src.pricing import (
     get_average_rate,
     get_exchange_rate,
 )
-from src.audit import DataProvenance
 from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.reporting.extension.reporting_calc import (
     ReportError,
@@ -101,76 +102,8 @@ def _require_prefetched_rate(
     return rate
 
 
-def _base_ledger_lines_filter(
-    stmt: Any,
-    user_id: UUID,
-    account_types: Sequence[AccountType] | None,
-    as_of_date: date | None,
-    *,
-    account_id: UUID | None = None,
-    start_date: date | None = None,
-    start_inclusive: bool = True,
-    as_of_inclusive: bool = True,
-    exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
-) -> Any:
-    """Apply canonical reporting joins and active non-revaluation filters to a JournalLine/Account select."""
-    stmt = stmt.join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id).where(
-        JournalEntry.user_id == user_id,
-        active_journal_entry_filter(JournalEntry),
-    )
-    if account_types is not None:
-        stmt = stmt.where(Account.user_id == user_id, Account.type.in_(account_types))
-    if account_id is not None:
-        stmt = stmt.where(JournalLine.account_id == account_id)
-    if exclude_fx_revaluation:
-        stmt = stmt.where(JournalEntry.source_type != JournalEntrySourceType.FX_REVALUATION)
-    if as_of_date is not None:
-        stmt = stmt.where(
-            JournalEntry.entry_date <= as_of_date if as_of_inclusive else JournalEntry.entry_date < as_of_date
-        )
-    if excluded_entry_ids:
-        stmt = stmt.where(JournalEntry.id.not_in(excluded_entry_ids))
-    if start_date is not None:
-        stmt = stmt.where(
-            JournalEntry.entry_date >= start_date if start_inclusive else JournalEntry.entry_date > start_date
-        )
-    return stmt
-
-
-def _ledger_lines_query(
-    *columns: Any,
-    user_id: UUID,
-    account_types: Sequence[AccountType] | None = None,
-    as_of_date: date | None = None,
-    account_id: UUID | None = None,
-    start_date: date | None = None,
-    start_inclusive: bool = True,
-    as_of_inclusive: bool = True,
-    exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
-    join_account: bool = True,
-) -> Any:
-    """Build a canonical tenant-scoped JournalLine -> (Account) -> JournalEntry select."""
-    stmt = select(*columns)
-    if join_account:
-        stmt = stmt.join(Account, JournalLine.account_id == Account.id).where(Account.user_id == user_id)
-    return _base_ledger_lines_filter(
-        stmt,
-        user_id,
-        account_types,
-        as_of_date,
-        account_id=account_id,
-        start_date=start_date,
-        start_inclusive=start_inclusive,
-        as_of_inclusive=as_of_inclusive,
-        exclude_fx_revaluation=exclude_fx_revaluation,
-        excluded_entry_ids=excluded_entry_ids,
-    )
-
-
 def _build_account_lines(
-    accounts: Sequence[Account],
+    accounts: Sequence[AccountLike],
     balances: dict[UUID, Decimal],
     filter_type: AccountType,
     provenance_by_account: dict[UUID, DataProvenance | None] | None = None,
@@ -215,13 +148,13 @@ def _line_total(lines: Sequence[dict[str, Any]]) -> Decimal:
     return _quantize_money(sum((Decimal(str(line["amount"])) for line in lines), Decimal("0")))
 
 
-def _ledger_allocation_asset_class(account: Account) -> str:
+def _ledger_allocation_asset_class(account: AccountLike) -> str:
     if account.type == AccountType.LIABILITY:
         return "liability"
     return "cash" if account.type == AccountType.ASSET else "other"
 
 
-def _ledger_allocation_liquidity_class(account: Account) -> str:
+def _ledger_allocation_liquidity_class(account: AccountLike) -> str:
     return (
         ManualValuationLiquidityClass.LIABILITY.value
         if account.type == AccountType.LIABILITY
@@ -235,11 +168,8 @@ def _single_source_currency(source_currencies: set[str], target_currency: str) -
 
 async def _load_accounts(
     db: AsyncSession, user_id: UUID, account_types: tuple[AccountType, ...] | None = None
-) -> list[Account]:
-    stmt = select(Account).where(Account.user_id == user_id)
-    if account_types is not None:
-        stmt = stmt.where(Account.type.in_(account_types))
-    return list((await db.execute(stmt)).scalars().all())
+) -> Sequence[AccountLike]:
+    return await list_user_accounts(db, user_id, account_types=account_types)
 
 
 async def _get_fx_rates_map(
@@ -289,15 +219,14 @@ async def _distinct_ledger_currencies(
     start_date: date | None = None,
     excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> set[str]:
-    stmt = _base_ledger_lines_filter(
-        select(JournalLine.currency).distinct().join(Account, JournalLine.account_id == Account.id),
+    return await distinct_active_ledger_currencies(
+        db,
         user_id,
         account_types,
         as_of_date,
         start_date=start_date,
         excluded_entry_ids=excluded_entry_ids,
     )
-    return {row[0].upper() for row in (await db.execute(stmt)).all() if row[0]}
 
 
 async def _aggregate_balances_sql(
@@ -324,60 +253,26 @@ async def _aggregate_balances_sql(
     if included_currencies is not None:
         included_currencies.update(fx_rates.keys())
 
-    fx_case_parts: list[tuple[Any, Any]] = []
-    if AccountType.EQUITY in account_types and fx_rates:
-        effective_base = require_base_currency(base_currency)
-        fx_case_parts.append(
-            (
-                (Account.type == AccountType.EQUITY)
-                & JournalLine.currency.in_(list(fx_rates.keys()))
-                & (func.upper(JournalLine.currency) != target_currency.upper())
-                & (
-                    func.upper(func.coalesce(JournalEntry.base_currency, literal(effective_base)))
-                    == target_currency.upper()
-                )
-                & JournalLine.fx_rate.is_not(None),
-                JournalLine.fx_rate,
-            )
-        )
-    fx_case_parts.extend((JournalLine.currency == currency, literal(rate)) for currency, rate in fx_rates.items())
-    fx_rate_expr = case(*fx_case_parts, else_=literal(Decimal("0"))) if fx_case_parts else literal(Decimal("0"))
-
-    debit_normal = Account.type.in_((AccountType.ASSET, AccountType.EXPENSE))
-    credit_normal = Account.type.in_((AccountType.LIABILITY, AccountType.EQUITY, AccountType.INCOME))
-    sign_expr = case(
-        (debit_normal & (JournalLine.direction == Direction.DEBIT), literal(1)),
-        (debit_normal & (JournalLine.direction == Direction.CREDIT), literal(-1)),
-        (credit_normal & (JournalLine.direction == Direction.CREDIT), literal(1)),
-        (credit_normal & (JournalLine.direction == Direction.DEBIT), literal(-1)),
-        else_=literal(1),
+    effective_base = (
+        require_base_currency(base_currency) if (AccountType.EQUITY in account_types and fx_rates) else None
     )
-    native_expr = case(
-        (func.upper(JournalLine.currency) == func.upper(Account.currency), JournalLine.amount * sign_expr),
-        else_=literal(Decimal("0")),
-    )
-
-    agg_stmt = _base_ledger_lines_filter(
-        select(
-            Account.id.label("account_id"),
-            func.sum(JournalLine.amount * fx_rate_expr * sign_expr).label("balance"),
-            func.sum(native_expr).label("native_balance"),
-        ).join(Account, JournalLine.account_id == Account.id),
+    rows = await aggregate_account_balances_sql(
+        db,
         user_id,
         account_types,
+        target_currency,
         as_of_date,
+        fx_rates,
         start_date=start_date,
-    ).group_by(Account.id)
-    if native_balances is None:
-        agg_stmt = agg_stmt.where(JournalLine.currency.in_(list(fx_rates.keys())))
-
-    rows = (await db.execute(agg_stmt)).all()
+        effective_base_currency=effective_base,
+        include_native_balances=native_balances is not None,
+    )
     if native_balances is not None:
         for row in rows:
-            native_balances[row.account_id] = Decimal(str(row.native_balance)) if row.native_balance else Decimal("0")
+            native_balances[row.account_id] = row.native_balance
     if not fx_rates:
         return {}
-    return {row.account_id: Decimal(str(row.balance)) if row.balance else Decimal("0") for row in rows}
+    return {row.account_id: row.balance for row in rows}
 
 
 async def _aggregate_account_provenance(
@@ -393,20 +288,16 @@ async def _aggregate_account_provenance(
     if included_currencies is not None and not included_currencies:
         return {}
 
-    stmt = _base_ledger_lines_filter(
-        select(Account.id.label("account_id"), JournalEntry.source_type)
-        .distinct()
-        .join(JournalLine, JournalLine.account_id == Account.id),
+    rows = await list_account_source_types(
+        db,
         user_id,
         account_types,
         as_of_date,
         start_date=start_date,
+        included_currencies=included_currencies,
     )
-    if included_currencies is not None:
-        stmt = stmt.where(JournalLine.currency.in_(list(included_currencies)))
-
     provenance_inputs: dict[UUID, list[DataProvenance | None]] = {}
-    for row in (await db.execute(stmt)).all():
+    for row in rows:
         provenance_inputs.setdefault(row.account_id, []).append(_provenance_from_source_type(row.source_type))
     return {account_id: _combine_provenance(vals) for account_id, vals in provenance_inputs.items()}
 
@@ -447,23 +338,17 @@ async def _aggregate_net_income_sql(
             raise ReportError(str(exc)) from exc
 
     spot_rate_map = await _get_fx_rates_map(db, currencies, target_currency, as_of_date, fx_warnings=fx_warnings)
-    agg_stmt = _base_ledger_lines_filter(
-        select(
-            JournalLine.currency,
-            Account.type,
-            JournalLine.direction,
-            func.sum(JournalLine.amount).label("total"),
-        ).join(Account, JournalLine.account_id == Account.id),
+    rows = await aggregate_net_income_buckets(
+        db,
         user_id,
-        pnl_types,
         as_of_date,
         start_date=start_date,
         excluded_entry_ids=excluded_entry_ids,
-    ).group_by(JournalLine.currency, Account.type, JournalLine.direction)
+    )
 
     net_income = Decimal("0")
     net_income_spot = Decimal("0")
-    for row in (await db.execute(agg_stmt)).all():
+    for row in rows:
         currency_upper = row.currency.upper()
         fx_rate = fx_rate_map.get(currency_upper)
         if fx_rate is None:
@@ -495,26 +380,13 @@ async def _aggregate_equity_translation_variance_sql(
     transfer_adjustment = await _internal_transfer_adjustment(db, user_id, target_currency, as_of_date)
     excluded_entry_ids = transfer_adjustment.excluded_entry_ids
 
-    stmt = _base_ledger_lines_filter(
-        select(
-            JournalLine.journal_entry_id,
-            JournalLine.direction,
-            JournalLine.amount,
-            JournalLine.currency,
-            JournalLine.fx_rate,
-            JournalEntry.entry_date,
-            JournalEntry.base_currency,
-            Account.type,
-        ).join(Account, JournalLine.account_id == Account.id),
-        user_id,
-        (AccountType.ASSET, AccountType.LIABILITY, AccountType.INCOME, AccountType.EXPENSE),
-        as_of_date,
-    ).where(JournalLine.currency != target)
-
+    all_rows = await list_foreign_currency_translation_lines(db, user_id, target, as_of_date)
     rows = [
         row
-        for row in (await db.execute(stmt)).all()
-        if not (row.type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids)
+        for row in all_rows
+        if not (
+            row.account_type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids
+        )
     ]
     if not rows:
         return Decimal("0.00")
@@ -528,7 +400,7 @@ async def _aggregate_equity_translation_variance_sql(
         spot_rate = spot_rates.get(curr)
         if spot_rate is None:
             continue
-        entry_base = (getattr(row, "base_currency", None) or effective_base).upper()
+        entry_base = (row.base_currency or effective_base).upper()
         if row.fx_rate is not None and target == entry_base:
             hist_rate = Decimal(str(row.fx_rate))
         else:
@@ -539,7 +411,7 @@ async def _aggregate_equity_translation_variance_sql(
 
         sign = (
             (Decimal("1") if row.direction == Direction.DEBIT else Decimal("-1"))
-            if row.type == AccountType.ASSET
+            if row.account_type == AccountType.ASSET
             else (Decimal("-1") if row.direction == Direction.CREDIT else Decimal("1"))
         )
         total_variance += sign * Decimal(str(row.amount)) * (spot_rate - hist_rate)

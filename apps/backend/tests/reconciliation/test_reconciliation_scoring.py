@@ -11,7 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine, fit_journal_memo
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+    fit_journal_memo,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import (
     DEFAULT_CONFIG,
     ReconciliationConfig,
