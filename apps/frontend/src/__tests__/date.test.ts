@@ -62,4 +62,4 @@ describe("formatMonthLabel", () => {
     expect(formatMonthLabel("2024-06-01")).toContain("Jun");
     expect(formatMonthLabel("2024-12-31")).toContain("Dec");
   });
-}); // AC-meta.fe-utils.1 AC-meta.fe-utils.2 AC-meta.fe-utils.3 AC-meta.fe-utils.4
+});

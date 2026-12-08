@@ -112,15 +112,7 @@
       "optional_env": [
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
-      ],
-      "cells": {
-        "remove": {
-          "scheduled_audit": {
-            "reason": "staging-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
+      ]
     },
     {
       "id": "ai_provider_connectivity",
@@ -307,7 +299,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1440,
+      "timeout_seconds": 1200,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",

@@ -837,3 +837,51 @@ def test_query_ai_advisor_parses_sse_delta_text_frames() -> None:
     assert reply["reply_text"] == "Net worth is SGD 24,200.00."
     assert reply["session_id"] == "s-1"
     assert reply["model_name"] == "glm-5.3-flash"
+
+
+def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """main() handles default all-case, on_progress flush, and --uc runs without removed args.flow."""
+    from types import SimpleNamespace
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+
+    monkeypatch.setattr(scen_mod, "_check_sdk_version", lambda: None)
+    dispatched: list[tuple[str, str | None]] = []
+
+    def _fake_dispatch(_runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None):
+        dispatched.append((case_arg, uc_arg))
+        res = [SimpleNamespace(case_id="case_1")]
+        if on_progress is not None:
+            on_progress(res)
+        return res
+
+    monkeypatch.setattr(scen_mod, "_dispatch_cases", _fake_dispatch)
+    monkeypatch.setattr(scen_mod, "_run_succeeded", lambda *_a, **_kw: True)
+    monkeypatch.setattr(scen_mod, "_load_scenario_ratchet_policy", lambda: None)
+    monkeypatch.setattr(scen_mod, "evaluate_scenario_ratchet", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        scen_mod,
+        "_build_report_data",
+        lambda _args, _res, _ok, ratchet=None: {
+            "summary": {
+                "total": 1,
+                "passed": 1,
+                "failed": 0,
+                "skipped": 0,
+                "status": "PASS",
+            }
+        },
+    )
+    monkeypatch.setattr(scen_mod, "_print_summary", lambda *_a, **_kw: None)
+
+    report_path = tmp_path / "bench.json"
+    assert (
+        scen_mod.main(["--app-url", "http://api.test", "--json-report", str(report_path)])
+        == 0
+    )
+    assert scen_mod.main(["--app-url", "http://api.test", "--uc", "UC-05"]) == 0
+    assert dispatched == [("all", None), ("", "UC-05")]
+    assert report_path.is_file()

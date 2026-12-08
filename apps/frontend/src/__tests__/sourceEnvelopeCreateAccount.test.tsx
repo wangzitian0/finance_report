@@ -30,7 +30,7 @@ const S = screen,
         {...p}
       />,
     );
-it("AC-extraction.2477.1 AC-extraction.2832.3 inline create, filter, and field updates", () => {
+it("inline create, filter, and field updates", () => {
   const c1 = vi.fn(),
     r1 = env({ onCreateAccount: c1, defaultAccountName: "DBS account" }),
     name = S.getByLabelText("New account name") as HTMLInputElement;

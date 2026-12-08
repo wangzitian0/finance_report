@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { FloatNotAllowedError, InvalidUnitError, QUANTITY_DP, QUANTITY_QUANTUM, QUANTITY_ROUNDING, Quantity, Unit, UnitMismatchError, formatQuantity } from "./index";
 const V = JSON.parse(readFileSync(resolve(__dirname, "../../../../../../common/audit/quantity/conformance/vectors.json"), "utf-8"));
 const D = (v: string) => new Decimal(v), Q = (v: string, u = "shares") => new Quantity(v, u), E = expect;
-it("AC-audit.30.1 AC-audit.30.2 AC-audit.30.4 quantity", () => {
+it("quantity", () => {
 E([QUANTITY_DP, QUANTITY_QUANTUM.equals(D(V.quantity_quantum)), QUANTITY_ROUNDING, V.default_rounding]).toEqual([V.quantity_dp, true, Decimal.ROUND_HALF_UP, "ROUND_HALF_UP"]);
 for (const c of V.quantize) E(Q(c.value, c.unit).quantize().value.equals(D(c.expected))).toBe(true);
 for (const c of V.unit_normalize) E(new Unit(c.input).code).toBe(c.expected);

@@ -18,7 +18,7 @@ describe("useApiQuery", () => {
     api.mockReset();
   });
 
-  it("AC-testing.fe-async.1 useApiQuery", async () => {
+  it("useApiQuery", async () => {
     api.mockResolvedValueOnce({ items: [], total: 0 });
     const q1 = renderHook(() => useApiQuery(["ex"], op, {}));
     await waitFor(() => E(q1.result.current.isSuccess).toBe(true));
@@ -118,7 +118,7 @@ describe("useCurrencies", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.currencies).toEqual(["SGD", "USD", "EUR"]);
   });
-}); // AC-pricing.fe-currencies.1 AC-pricing.fe-currencies.2 AC-pricing.fe-currencies.3
+});
 
 describe("useBodyScrollLock (#1608)", () => {
   afterEach(() => {

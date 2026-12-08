@@ -183,7 +183,7 @@ def looks_like_brokerage_document(
     filename: str | None = None,
     institution: str | None = None,
 ) -> bool:
-    """Pre-extraction prompt routing check using filename and institution (#1139 AC-B1)."""
+    """Pre-extraction prompt routing check using filename and institution (#1139 )."""
     return detect_broker(filename=filename, institution=institution, text=None) != "Unknown Broker"
 
 

@@ -1,6 +1,6 @@
 version: "1.0"
 kind: extraction_audit_failed_case_registry
-owner_epic: EPIC-003
+driving_domain: extraction
 purpose: >
   Track statement parsing cases that fail audit or validation without expanding
   deterministic parser scope. LLM/OCR remains the polymorphic extraction layer;

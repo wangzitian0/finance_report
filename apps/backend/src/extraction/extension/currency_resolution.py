@@ -1,4 +1,4 @@
-"""Ingest-boundary currency resolution (EPIC-012 AC12.40, #1341).
+"""Ingest-boundary currency resolution.
 
 
 

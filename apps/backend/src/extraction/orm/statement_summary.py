@@ -7,7 +7,7 @@ opening/closing balances, institution, and review state.
 
 Together with ``UploadedDocument`` (the raw file) and ``AtomicTransaction`` (the
 per-transaction DWD facts), this completes the decomposition and retirement
-of the legacy ``BankStatement`` table into the layered domain model (EPIC-011).
+of the legacy ``BankStatement`` table into the layered domain model.
 
 The Python ``BankStatementStatus`` / ``Stage1Status`` enums are reused, but with
 distinct PostgreSQL type names so this table does not collide with historical
@@ -177,7 +177,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     extraction_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
 
     def typed_currency_balances(self) -> CurrencyBalances:
-        """Per-currency balances as a typed :class:`CurrencyBalances` (#1167 / #1171; AC-audit.22.1).
+        """Per-currency balances as a typed :class:`CurrencyBalances` (#1167 / #1171; ).
 
         Parses the ``currency_balances`` JSONB (``[{currency, opening, closing}]``,
         amounts persisted as strings) into the typed container, so a multi-currency

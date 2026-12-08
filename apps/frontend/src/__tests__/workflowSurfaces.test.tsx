@@ -61,7 +61,7 @@ describe("workflow notification surfaces", () => {
       WorkflowInbox as never,
       WorkflowStatusFeed as never,
     ));
-  it("AC-platform.fe-workflow.8 AC-platform.fe-workflow.9 AC19.3.5 WorkflowNotices & humanizeWorkflowText", () =>
+  it("AC19.3.5 WorkflowNotices & humanizeWorkflowText", () =>
     F.assertWfNoticesHumanize(
       fSt,
       fEv,
@@ -81,7 +81,7 @@ describe("workflow status polling (#2583 S4)", () => {
   });
 
   it.each(F.WF_POLL_CASES)(
-    "AC-reporting.fe-fetch-budget.6 polls 30s for %s",
+    " polls 30s for %s",
     async (_l, mk) => {
       fSt.mockResolvedValue(mk());
       renderHook(() => useWorkflowStatusQuery());
@@ -93,7 +93,7 @@ describe("workflow status polling (#2583 S4)", () => {
     },
   );
 
-  it("AC-reporting.fe-fetch-budget.6 adapts poll interval, caches staleTime, handles empty", () =>
+  it("adapts poll interval, caches staleTime, handles empty", () =>
     F.assertWfPollingAdaptive(
       fSt,
       useWorkflowStatusQuery as never,
@@ -103,4 +103,4 @@ describe("workflow status polling (#2583 S4)", () => {
       WORKFLOW_STATUS_POLL_PENDING_MS,
       WORKFLOW_STATUS_POLL_IDLE_MS,
     ));
-}); // AC-platform.fe-ia-inbox.2 AC-platform.fe-ia-inbox.6 AC-platform.fe-workflow.2 AC-platform.fe-workflow.3 AC-platform.fe-workflow.6 AC-platform.fe-workflow.7 AC-reporting.fe-fetch-budget.6
+});

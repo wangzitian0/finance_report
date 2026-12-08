@@ -144,7 +144,7 @@ def _tooling_read_paths() -> set[str]:
 
 
 def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
-    """AC-testing.preflight.1"""
+    """"""
     assert preflight.TIERS == ("static",)
     assert {c.name for c in preflight.CHECKS} == {
         "migration-risk",
@@ -269,7 +269,7 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
 
 
 def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
-    """AC-testing.preflight.2"""
+    """"""
     route_files = _route_defining_backend_files()
     assert route_files, "the scan found no route-defining backend file"
     assert "apps/backend/src/routers/auth.py" in route_files
@@ -350,7 +350,7 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
 
 
 def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
-    """AC-testing.toolchain.3"""
+    """"""
     backend_format = next(c for c in preflight.CHECKS if c.name == "backend-format")
     assert backend_format.commands == (
         (preflight.PY, "-m", "ruff", "check", "src", "tests"),
@@ -369,7 +369,7 @@ def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
 def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC-testing.preflight.3"""
+    """"""
     seen_cwds: list[str] = []
     preflight.run_checks(
         [c for c in preflight.CHECKS if c.name == "backend-format"],
@@ -396,7 +396,7 @@ def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
     ran_list: list[list[str]] = []
     assert (
         preflight.run(
-            ["--list", "--changed", "docs/project/EPIC-008.x.md"],
+            ["--list", "--changed", "docs/project/sample-008.md"],
             runner=lambda argv, _c: ran_list.append(argv) or 0,
         )
         == 0
@@ -777,7 +777,7 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
 def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-testing.classifier.2 AC8.13.20"""
+    """AC8.13.20"""
     light = classify_changed_paths(["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"])
     assert (light.heavy_required, light.heavy_files, light.reason) == (
         False,
@@ -890,7 +890,7 @@ def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates
 
 
 def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
-    """AC-testing.classifier.11"""
+    """"""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
     expected_backend_if = (
@@ -905,7 +905,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     assert not hasattr(classifier, "TOOLING_LANE_PREFIXES")
 
     for path in (
-        "docs/project/EPIC-001.md",
+        "docs/project/sample-001.md",
         "docs/reference/user-cases.md",
         "AGENTS.md",
         "README.md",
@@ -1106,7 +1106,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC-testing.deploy-gates.37"""
+    """"""
     manifest = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")
     audit_cmd = hook_text(manifest, "scheduled_audit")
     for corpus in ("canary", "audit_replay"):
@@ -1252,7 +1252,7 @@ def test_core_e2e_stages_run_in_xdist_workers(
 
 
 def test_AC8_13_109_ai_ocr_gate_e2e_hygiene() -> None:
-    """AC-testing.deploy-gates.23 AC8.13.109"""
+    """AC8.13.109"""
     shared_user_fixtures = {"authenticated_page", "shared_auth_state"}
     forbidden_snippets = (
         "localStorage.getItem('finance_access_token')",
@@ -1343,7 +1343,7 @@ def _run_review_gate(payload: dict[str, Any]) -> int:
 def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-testing.review-threads.3 AC8.20.1 AC8.20.2 AC8.20.3 EPIC-008"""
+    """AC8.20.1 AC8.20.2 AC8.20.3 """
     assert review_gate.thread_weight(_review_thread(body="severity: high\nbug")) == (
         "High",
         1.0,
@@ -1510,7 +1510,7 @@ def _write_mig_manifest(path: Path, migrations: dict[str, object]) -> None:
 def test_AC7_11_migration_risk_contract_classification_and_ci(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-meta.migration-risk.1 AC-meta.migration-risk.4 AC-meta.migration-risk.5 AC7.11.1 AC7.11.2 AC7.11.3 AC7.11.4 AC7.11.5"""
+    """AC7.11.1 AC7.11.2 AC7.11.3 AC7.11.4 AC7.11.5"""
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "common.testing.preflight" in ci
     assert any(c.name == "migration-risk" for c in preflight.CHECKS)
@@ -1639,7 +1639,7 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
 
 
 def test_AC_runtime_release_images_retries_and_validation() -> None:
-    """AC-runtime.release-images.1 AC-runtime.release-images.2 AC-runtime.release-images.3 AC-runtime.release-images.4 AC-runtime.release-images.5 AC-runtime.release-images.6"""
+    """"""
     calls: list[str] = []
     digests = release_images.verify_release_images(
         registry="ghcr.io",
@@ -1718,7 +1718,7 @@ def test_AC_runtime_release_images_retries_and_validation() -> None:
 def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-testing.ci-structure.13"""
+    """"""
     shard_count = len(_backend_job()["strategy"]["matrix"]["shard"])
     all_files = discover_test_files(BACKEND)
     files = discover_test_files(BACKEND, exclude_subdirs=("integration", "schema_migrations"))

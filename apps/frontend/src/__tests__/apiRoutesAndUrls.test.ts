@@ -138,4 +138,4 @@ describe("API URL and CSP configuration", () => {
     for (const re of matches) expect(csp).toMatch(re);
     for (const re of excludes) expect(csp).not.toMatch(re);
   });
-}); // AC-meta.fe-http-client.20 AC-runtime.fe-deploy.1
+});

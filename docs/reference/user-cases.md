@@ -28,19 +28,19 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 | **`ledger`** (Chart of Accounts, Opening Balances & Double-Entry Ledger) | `business` | 7 | 3 | 4 | 3 | 0 | 4 | — |
 | **`extraction`** (Statement Upload, Vision/CSV Extraction & Stage-1 Review) | `business` | 14 | 4 | 10 | 4 | 0 | 10 | — |
 | **`reconciliation`** (Stage-2 Classification, Transfers, Matching & Anomaly Alerts) | `business` | 7 | 2 | 5 | 2 | 0 | 5 | — |
-| **`portfolio`** (Brokerage Positions, Trade Lots, Dividends & Performance) | `business` | 5 | 1 | 4 | 0 | 0 | 5 | — |
+| **`portfolio`** (Brokerage Positions, Trade Lots, Dividends & Performance) | `business` | 5 | 1 | 4 | 1 | 0 | 4 | — |
 | **`pricing`** (Market Prices, FX Rates & Alternative Asset Valuations) | `business` | 3 | 0 | 3 | 2 | 0 | 1 | — |
 | **`reporting`** (Three Financial Statements, Diagnostics, Packages & Provenance) | `business` | 9 | 3 | 6 | 4 | 0 | 5 | — |
 | **`advisor`** (Natural Language Financial AI Advisor & Contextual Recovery) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
 | **`workflow`** (Upload-to-Report Workflow Status & Event Projection) | `cqrs_projection` | 1 | 0 | 1 | 0 | 0 | 1 | — |
 | **`security`** (Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `multi_tenant_isolation`, `authz_and_route_boundaries`, `pii_redaction_and_sanitization` |
 | **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants` |
-| **Total** | **11 Domains** | **50** | **15** | **35** | **17** | **2** | **31** | — |
+| **Total** | **11 Domains** | **50** | **15** | **35** | **18** | **2** | **30** | — |
 
 ### Contract Closure Queue
 
 - **Open gaps (`gap_issue`)**: UC-02 (#3156), UC-17 (#2965)
-- **Missing unmocked `e2e_test_ref`**: UC-03, UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-32, UC-33, UC-34, UC-38, UC-39, UC-37, UC-40, UC-41, UC-44, UC-45, UC-47, UC-11
+- **Missing unmocked `e2e_test_ref`**: UC-03, UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-33, UC-34, UC-38, UC-39, UC-37, UC-40, UC-41, UC-44, UC-45, UC-47, UC-11
 - **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-06, UC-08, UC-10, UC-18, UC-19, UC-20
 
 ---
@@ -119,7 +119,7 @@ Governs brokerage holdings sync, trade lot cost-basis accounting, dividend split
 
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
-| **UC-32** | `core` | `llm_semantic_e2e` | Brokerage Monthly Statement Position Sync<br>*(券商月结单持仓更新)* | `extraction` | `/portfolio` · `POST /statements` | [`apps/backend/tests/portfolio/test_position_lot_reconciler.py`](../../apps/backend/tests/portfolio/test_position_lot_reconciler.py) | `GAP` |
+| **UC-32** | `core` | `llm_semantic_e2e` | Brokerage Monthly Statement Position Sync<br>*(券商月结单持仓更新)* | `extraction` | `/portfolio` · `POST /statements` | [`apps/backend/tests/portfolio/test_position_lot_reconciler.py`](../../apps/backend/tests/portfolio/test_position_lot_reconciler.py) | `READY` |
 | **UC-33** | `edge` | `deterministic_e2e` | Stock/Fund Trade Lots & Cost-Basis Accounting (FIFO/LIFO/AvgCost)<br>*(股票基金买卖交易与成本批次核算)* | — | `/portfolio?panel=trade` · `POST /portfolio/trades` | [`apps/backend/tests/portfolio/test_investment_accounting.py`](../../apps/backend/tests/portfolio/test_investment_accounting.py) | `GAP` |
 | **UC-34** | `edge` | `deterministic_e2e` | Dividend Gross-to-Net & Withholding Tax Split<br>*(股票分红预扣税拆分)* | `ledger` | `/portfolio` · `POST /portfolio/{ticker}/dividends` | [`apps/backend/tests/portfolio/test_portfolio_router.py`](../../apps/backend/tests/portfolio/test_portfolio_router.py) | `GAP` |
 | **UC-38** | `edge` | `deterministic_e2e` | Multi-Dimensional Asset Allocation Breakdown<br>*(多维度资产配置透视)* | — | `/portfolio` · `GET /portfolio/allocation/sector` | [`apps/backend/tests/portfolio/test_allocation_service.py`](../../apps/backend/tests/portfolio/test_allocation_service.py) | `GAP` |

@@ -18,7 +18,7 @@ const api = vi.mocked(apiOperation),
   A = F.AI,
   { chk, clk, fLbl, has, lbl, OP, ren, see, txt, txtIs, wCall, wFor } = F;
 
-describe("EPIC-018 Confidence + AI UI", () => {
+describe("Confidence + AI UI", () => {
   beforeEach(() => {
     api.mockReset();
     showToastMock.mockReset();
@@ -89,7 +89,7 @@ describe("EPIC-018 Confidence + AI UI", () => {
     await see("update failed");
   });
 
-  it("AC-extraction.classification-hardening.3056 — refreshes queue on 409 superseded conflict", async () => {
+  it("— refreshes queue on 409 superseded conflict", async () => {
     const s = (
       n: string,
       suggested_category_or_match: string,
@@ -207,4 +207,4 @@ describe("EPIC-018 Confidence + AI UI", () => {
     expect(alerts[0].textContent).not.toContain('"error_id"');
     expect((await screen.findAllByText("TRANSPORT")).length).toBeGreaterThan(0);
   });
-}); // AC-extraction.fe-remainder-extraction.1 AC-ledger.fe-accounts2.4 AC-llm.fe-ai-settings2.1 AC-llm.fe-ai-settings2.2 AC-meta.fe-app-shell2.1 AC-reconciliation.fe-remainder-reconciliation.2 AC-reconciliation.fe-remainder-reconciliation.3
+});

@@ -71,7 +71,7 @@ def worst_confidence_tier(tiers: Iterable[str | None], *, default: str | None = 
     return min(present, key=lambda tier: _CONFIDENCE_TIER_RANK.get(tier, -1))
 
 
-# Source-type → UI confidence tier (EPIC-018). Co-located with the enum it maps so
+# Source-type → UI confidence tier. Co-located with the enum it maps so
 # the model layer never needs to import a service (keeps the dependency a DAG).
 _SOURCE_TYPE_TIERS: dict[str, ConfidenceTier] = {
     "manual": "TRUSTED",
@@ -87,7 +87,7 @@ _SOURCE_TYPE_TIERS: dict[str, ConfidenceTier] = {
 def derive_confidence_tier(
     source_type: JournalEntrySourceType | str | None,
 ) -> ConfidenceTier:
-    """Map a journal ``source_type`` to the EPIC-018 UI confidence tier contract."""
+    """Map a journal ``source_type`` to the UI confidence tier contract."""
     if source_type is None:
         return "LOW"
     value = source_type.value if isinstance(source_type, JournalEntrySourceType) else str(source_type)

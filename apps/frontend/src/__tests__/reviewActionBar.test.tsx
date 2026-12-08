@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ReviewActionBar } from "@/components/statements/StatementReview";
-describe("ReviewActionBar in-place unblock (EPIC-022 AC22.5.2)", () => {
+describe("ReviewActionBar in-place unblock", () => {
   const baseProps = {
     onApprove: vi.fn(),
     onReject: vi.fn(),
@@ -66,4 +66,4 @@ describe("ReviewActionBar in-place unblock (EPIC-022 AC22.5.2)", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText(/extraction is in progress/i)).toBeInTheDocument();
   });
-}); // AC-extraction.fe-ia-extraction.1
+});

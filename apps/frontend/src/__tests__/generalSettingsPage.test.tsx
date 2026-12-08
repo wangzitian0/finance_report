@@ -70,4 +70,3 @@ it("AC12.39.3 GeneralSettingsPanel", async () => {
     E(S.getByRole("alert")).toHaveTextContent("Network Error"),
   );
 });
-// AC-pricing.fe-settings.1

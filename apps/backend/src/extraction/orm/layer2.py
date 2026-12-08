@@ -199,7 +199,7 @@ class AtomicPosition(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     )
     currency: Mapped[str] = mapped_column(String(3), nullable=False, comment="Asset currency")
 
-    # Portfolio management fields (EPIC-017)
+    # Portfolio management fields
     asset_type: Mapped[AssetType | None] = mapped_column(
         SQLEnum(
             AssetType,

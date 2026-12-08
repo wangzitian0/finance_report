@@ -1,4 +1,4 @@
-"""Pure reporting calculation primitives (EPIC-025 AC25.1.1 / #1158).
+"""Pure reporting calculation primitives.
 
 DB-free money, currency, accounting-sign, provenance, and period math extracted
 verbatim from ``reporting.py`` so calculation has a single

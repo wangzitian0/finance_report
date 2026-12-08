@@ -13,7 +13,7 @@ import {
   sumAmounts,
 } from "./format";
 const E = expect;
-it("money/format AC-ledger.8.2", () => {
+it("money/format ", () => {
   for (const [v, e] of [
     ["100.50", "100.5"],
     ["-50.25", "-50.25"],

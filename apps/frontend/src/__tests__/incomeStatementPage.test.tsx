@@ -27,4 +27,4 @@ describe("IncomeStatementPage", () => {
     expect(F.btn("View source transactions for Rent")).toHaveClass("decoration-dotted");
     await F.assertLineageTriggers(["View source transactions for Rent", "Salary", "View source transactions for Salary"], "January payroll");
   });
-}); // AC-reporting.fe-report-surfaces.13 AC-reporting.fe-report-surfaces.14 AC-reporting.fe-report-surfaces.15
+});

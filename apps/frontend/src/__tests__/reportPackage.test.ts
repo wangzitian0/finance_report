@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isValidReportDate, packagePeriodRequest, packageSnapshotRequest } from "@/lib/reporting/reportPackage";
 
 describe("lib/reportPackage", () => {
-  it("AC-reporting.package-document.12 validates periods and builds requests", () => {
+  it("validates periods and builds requests", () => {
     expect(packagePeriodRequest("2025-03-31", "2025-03-01")).toEqual({ start_date: "2025-03-01", end_date: "2025-03-31", as_of_date: "2025-03-31" });
     expect(packagePeriodRequest("2025-03-01", "2025-03-01").start_date).toBe("2025-03-01");
     for (const [end, start, err] of [["2025-03-31", "2025-04-01", /on or before/], ["", "2025-03-01", /valid/], ["2025-03-31", "2025-02-30", /valid/]] as const) {
@@ -19,4 +19,4 @@ describe("lib/reportPackage", () => {
     expect(req).not.toHaveProperty("include_restricted");
     expect(packageSnapshotRequest("personal_hkfrs_like", "2026-01-01", "2025-01-01", "USD").currency).toBe("USD");
   });
-}); // AC-reporting.net-worth-scope.16
+});

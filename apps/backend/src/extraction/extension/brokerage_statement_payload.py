@@ -24,7 +24,7 @@ def reject_json_floats(value: object, path: str) -> None:
     ``bool``/``int`` stay allowed (exact); a float anywhere in the brokerage
     payload would launder IEEE-754 precision into position quantities or
     market values via the importer's ``str(value)`` coercion (#1864 S1,
-    AC-portfolio.brokerage-import.10). Iterative (explicit stack) so a deeply
+    ). Iterative (explicit stack) so a deeply
     nested payload cannot trigger ``RecursionError``.
     """
     stack: list[tuple[object, str]] = [(value, path)]

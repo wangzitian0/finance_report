@@ -73,7 +73,7 @@ describe("Analytics", () => {
   });
 });
 
-describe("analytics track wrapper (EPIC-022 AC22.18.2)", () => {
+describe("analytics track wrapper", () => {
   const op = vi.fn();
   beforeEach(() => {
     op.mockReset();
@@ -161,4 +161,4 @@ describe("analytics track wrapper (EPIC-022 AC22.18.2)", () => {
     ).toEqual({ statement_id: "550e8400-e29b-41d4-a716-446655440000" });
     expect(sanitizeAnalyticsProps({ ref: "1234 5678 9012 3456" })).toEqual({});
   });
-}); // AC-observability.fe-ia-analytics.1
+});

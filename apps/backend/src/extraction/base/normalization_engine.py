@@ -1,4 +1,4 @@
-"""AC-extraction.normalization.1: Pure domain calculation core for extraction normalization & identity hashing.
+"""Pure domain calculation core for extraction normalization & identity hashing.
 
 Zero-DB, zero-mock, pure Python account-suffix normalization and versioned SHA-256 hashing.
 """

@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_AC12_28_1_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
-    """AC-platform.28.1"""
+    """"""
     fake = {
         "openapi": "3.1.0",
         "paths": {"/accounts": {"get": {"responses": {"200": {}}}}},
@@ -49,7 +49,7 @@ def test_AC12_28_1_openapi_generator_emits_deterministic_schema(monkeypatch) -> 
 def test_AC12_28_1_load_openapi_imports_backend_app(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """AC-platform.28.1"""
+    """"""
     monkeypatch.setattr(sys, "path", list(sys.path))
     fake_main = ModuleType("src.main")
     fake_main.app = SimpleNamespace(openapi=lambda: {"paths": {}})  # type: ignore[attr-defined]
@@ -65,7 +65,7 @@ def test_AC12_28_1_load_openapi_imports_backend_app(
 def test_AC12_28_2_openapi_staleness_gate_and_json_pointer_diff(
     monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-platform.28.2"""
+    """"""
     output = tmp_path / "openapi.json"
     monkeypatch.setattr(gen, "generate", lambda: '{"openapi": "3.1.0"}\n')
     output.write_text('{"openapi": "3.1.0"}\n', encoding="utf-8")
@@ -148,14 +148,14 @@ def test_AC12_28_2_openapi_staleness_gate_and_json_pointer_diff(
     ],
 )
 def test_compact_api_types_patterns(raw: str, expected: str) -> None:
-    """AC-platform.28.1"""
+    """"""
     assert compact_api_types(raw) == expected
 
 
 def test_compact_api_types_repo_file_idempotent_and_cli(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-platform.28.1"""
+    """"""
     api_types_path = ROOT / "apps/frontend/src/lib/api-types.ts"
     assert api_types_path.is_file(), f"Missing generated API types file: {api_types_path}"
     content = api_types_path.read_text(encoding="utf-8")
@@ -182,7 +182,7 @@ def test_compact_api_types_repo_file_idempotent_and_cli(
 
 
 def test_compact_full_openapi_generic_aliases() -> None:
-    """AC-platform.28.1"""
+    """"""
     sample = """/** doc */
 export interface paths {
     "/items": {
@@ -434,7 +434,7 @@ def test_api_reference_render_and_cli(
 def test_AC14_1_17_db_schema_reference_render_and_cli(
     monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-meta.generated-refs.1"""
+    """"""
     metadata = MetaData()
     Table(
         "users",
@@ -512,7 +512,7 @@ def test_AC14_1_17_db_schema_reference_render_and_cli(
 def test_api_response_vectors_committed_and_cli(
     tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-reporting.api-vectors.1 AC-ledger.api-vectors.1 AC-extraction.api-vectors.1"""
+    """"""
     files = arv_impl.build_vector_files()
     assert len(files) == 3
     for path, payload in files.items():

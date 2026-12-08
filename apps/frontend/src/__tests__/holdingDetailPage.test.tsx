@@ -52,4 +52,4 @@ describe("HoldingDetail drawer", () => {
     });
     await wFor(() => probe.expectDeclaredInvalidated());
   });
-}); // AC-portfolio.fe-ia-portfolio.2 AC-portfolio.fe-assets2.20 AC-portfolio.fe-assets2.21 AC-portfolio.fe-assets2.22 AC-portfolio.fe-assets2.23
+});

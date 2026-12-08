@@ -15,7 +15,7 @@ def test_AC4_10_1_backend_reconciliation_audit_writes_reports(tmp_path) -> None:
     json_path, markdown_path = audit.write_report(report, tmp_path)
     assert json_path.exists() and markdown_path.exists()
     assert (report["metadata"]["epic"], report["targets"]["passed"], report["summary"]["failed"]) == (
-        "EPIC-004",
+        "",
         True,
         0,
     )

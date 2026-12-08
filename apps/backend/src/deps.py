@@ -40,7 +40,7 @@ def get_read_request_context(db: ReadDbSession, user_id: CurrentUserId) -> Reque
 Ctx = Annotated[RequestContext, Depends(get_request_context)]
 ReadCtx = Annotated[RequestContext, Depends(get_read_request_context)]
 
-# Pagination convention for list endpoints (#1099 AC-platform.29.2/.3).
+# Pagination convention for list endpoints (#1099 /.3).
 # A single default + hard maximum shared by every list endpoint via the
 # ``Pagination`` dependency below: the bound (``1 <= limit <= MAX_PAGE_LIMIT``,
 # ``offset >= 0``) is enforced here once so the generated frontend client can reuse

@@ -12,7 +12,7 @@ const walk = (d: string, out: string[] = []): string[] => {
   }
   return out;
 };
-it("AC-testing.fe-async.3 mutation invalidation matrix lock (#1827)", () => {
+it("mutation invalidation matrix lock (#1827)", () => {
   const actual = new Map<string, number>();
   for (const f of walk(srcRoot)) {
     const m = readFileSync(f, "utf-8").match(/\buseMutation\s*[(<]/g);

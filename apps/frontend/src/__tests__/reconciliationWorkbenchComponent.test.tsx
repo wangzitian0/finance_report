@@ -35,13 +35,13 @@ describe("ReconciliationWorkbench", () => {
 
   it("AC8_13_48 failures, refresh, links", () => F.wbErrRefreshLinksFlows(api, <P />));
 
-  it.each(W.inv)("AC-testing.fe-async.2 %s", async (flow, btnName, op, payload) => {
+  it.each(W.inv)(" %s", async (flow, btnName, op, payload) => {
     wb(); const { probe } = F.renProbe(flow, <P />);
     await see("Rent"); probe.expectNothingInvalidated(); clk(btnName);
     await wCall(api, op, payload); await wFor(() => probe.expectDeclaredInvalidated());
   });
 
-  it.each(W.tabs)("AC-reconciliation.fe-tabs.1 %s", (query, activeTab, content) => {
+  it.each(W.tabs)(" %s", (query, activeTab, content) => {
     wb(); nav.searchParams = new URLSearchParams(query); ren(<P />); const ls = nLinks();
     eq(ls.map((l) => l.getAttribute("href")), W.hrefs);
     const cur = ls.filter((l) => l.getAttribute("aria-current") === "page");
@@ -49,7 +49,7 @@ describe("ReconciliationWorkbench", () => {
     if (query.includes("run_id=run-42")) hasAttr(F.tid("mock-review-queue"), "data-run-id", "run-42");
   });
 
-  it.each(W.defs)("AC-reconciliation.fe-tabs.2 %s (%i)", async (query, unm, activeTab, content) => {
+  it.each(W.defs)(" %s (%i)", async (query, unm, activeTab, content) => {
     const w = F.wbPresets.waitStat(); wb(w.ov); nav.searchParams = new URLSearchParams(query); ren(<P />);
     len(nLinks().filter((l) => l.getAttribute("aria-current") === "page"), 0);
     inDoc(F.role("status", "Loading reconciliation"));

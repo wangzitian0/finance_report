@@ -33,3 +33,23 @@ PACKAGE_LAYER: dict[str, PackageClass] = {
 }
 
 CQRS_PROJECTION_PACKAGES: frozenset[str] = frozenset({"workflow"})
+
+PACKAGE_TO_GOVERNANCE_DOMAIN: dict[str, str] = {
+    "meta": "platform",
+    "audit": "platform",
+    "llm": "platform",
+    "observability": "platform",
+    "platform": "platform",
+    "runtime": "platform",
+    "testing": "platform",
+    "counter": "platform",
+    "advisor": "advisor",
+    "extraction": "extraction",
+    "identity": "identity",
+    "ledger": "ledger",
+    "portfolio": "portfolio",
+    "pricing": "pricing",
+    "reconciliation": "reconciliation",
+    "reporting": "reporting",
+    "workflow": "workflow",
+}

@@ -26,11 +26,11 @@ const strip = (h: string) => h.split("?")[0],
 const byPath = new Map(routes.map((r) => [r.path, r]));
 
 describe("route map", () => {
-  it("AC-meta.fe-ia-nav.31-32 pages, states, targets", () => {
+  it("pages, states, targets", () => {
     X.checkRouteMapIntegrity(routes, pages, rm.target_page_count);
   });
 
-  it("AC-meta.fe-ia-nav.34 nav & SSOT surfaces", () => {
+  it("nav & SSOT surfaces", () => {
     const nav = [
       ...bottomTabItems,
       ...auditHubItems,
@@ -68,7 +68,7 @@ describe("route map", () => {
     }
   });
 
-  it("AC-meta.fe-ia-nav.33-35 & legacy redirects", async () => {
+  it("& legacy redirects", async () => {
     await X.runRouteRedirectsCheck(
       (await nextConfig.redirects?.()) ?? [],
       routes,
@@ -83,4 +83,3 @@ describe("route map", () => {
     X.checkNavigationRoutes(N, routeMapJson.routes);
   });
 });
-// AC-meta.fe-ia-nav.1 AC-meta.fe-ia-nav.5-6 AC-meta.fe-ia-nav.9 AC-meta.fe-ia-nav.20 AC-meta.fe-ia-nav.25-29 AC-meta.fe-ia-nav.36

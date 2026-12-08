@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /**
  * Name of the mobile-viewport Playwright project (#1827 G-mobile-lane).
  *
- * The EPIC-022 flagship IA is the mobile bottom-tab shell, so the shell
+ * The  flagship IA is the mobile bottom-tab shell, so the shell
  * journeys must run under a true mobile device profile (touch enabled,
  * mobile UA, narrow viewport) inside the blocking Playwright job — not
  * only under Desktop Chrome with a hand-resized viewport.
@@ -11,7 +11,7 @@ import { defineConfig, devices } from '@playwright/test';
 export const MOBILE_PROJECT_NAME = 'mobile-chrome';
 
 /**
- * The EPIC-022 shell journeys that MUST run under the mobile project.
+ * The  shell journeys that MUST run under the mobile project.
  */
 export const MOBILE_LANE_SPECS = [
   'ui-visual-smoke.spec.ts',
@@ -64,7 +64,7 @@ export function buildPlaywrightConfig(env: Partial<NodeJS.ProcessEnv> = process.
       },
       {
         // #1827 G-mobile-lane: true mobile device profile (touch, mobile UA,
-        // 412px-wide viewport) for the EPIC-022 shell journeys. Runs on the
+        // 412px-wide viewport) for the shell journeys. Runs on the
         // same chromium binary CI already installs.
         name: MOBILE_PROJECT_NAME,
         use: { ...devices['Pixel 7'] },

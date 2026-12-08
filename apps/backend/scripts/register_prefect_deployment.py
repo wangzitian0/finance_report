@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register (or update) the durable-parse Prefect deployment (EPIC-019).
+"""Register (or update) the durable-parse Prefect deployment.
 
 Run once per worker container start, before ``prefect worker start`` — see
 ``scripts/prefect_worker_entrypoint.sh``. Idempotent: Prefect's ``.deploy()``

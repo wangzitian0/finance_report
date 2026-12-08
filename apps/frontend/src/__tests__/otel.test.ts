@@ -123,4 +123,4 @@ describe("FrontendTelemetry (AC24.1.1)", () => {
     E(M.reg).not.toHaveBeenCalled();
     E(M.regI).not.toHaveBeenCalled();
   });
-}); // AC-observability.fe-telemetry.1
+});

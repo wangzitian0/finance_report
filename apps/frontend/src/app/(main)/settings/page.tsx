@@ -24,7 +24,7 @@ function normalizeTab(raw: string | null): SettingsTab {
     return TABS.find((t) => t.id === wanted)?.id ?? "general";
 }
 
-// EPIC-022 AC22.21.4: the formerly-separate Settings pages are merged into one
+// AC22.21.4: the formerly-separate Settings pages are merged into one
 // tabbed surface. `/settings/general|ai|llm` and `/accounts` redirect here with
 // `?tab=`, so every settings entry point lands on the right tab. The retired
 // `/settings/llm` page redirects to the AI tab.

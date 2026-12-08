@@ -13,6 +13,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -1153,7 +1154,12 @@ def _execute_fixtures(
     if max_workers <= 1 or len(selected) <= 1:
         results: list[dict[str, Any]] = []
         for spec in selected:
-            results.append(run_one(spec))
+            res = run_one(spec)
+            results.append(res)
+            print(
+                f"[pdf-oracle] {res['status']} {res['fixture_id']} ({len(results)}/{len(selected)})",
+                flush=True,
+            )
             if on_progress is not None:
                 on_progress(list(results))
         return results
@@ -1162,7 +1168,12 @@ def _execute_fixtures(
         futures = {pool.submit(run_one, spec): idx for idx, spec in enumerate(selected)}
         for fut in as_completed(futures):
             idx = futures[fut]
-            ordered[idx] = fut.result()
+            res = fut.result()
+            ordered[idx] = res
+            print(
+                f"[pdf-oracle] {res['status']} {res['fixture_id']} ({len(ordered)}/{len(selected)})",
+                flush=True,
+            )
             if on_progress is not None:
                 on_progress([ordered[k] for k in sorted(ordered)])
     return [ordered[idx] for idx in range(len(selected))]
@@ -1459,14 +1470,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_summary=args.output_summary,
         )
 
-    results = _execute_fixtures(
-        selected,
-        app_url=args.app_url,
-        max_workers=args.max_workers,
-        on_progress=_flush_partial
-        if (args.json_report or args.output_summary)
-        else None,
-    )
+    stop_heartbeat = threading.Event()
+    hb_started = time.monotonic()
+
+    def _heartbeat() -> None:
+        while not stop_heartbeat.wait(30.0):
+            elapsed = int(time.monotonic() - hb_started)
+            print(
+                f"[pdf-oracle-heartbeat] elapsed={elapsed}s total={len(selected)}",
+                flush=True,
+            )
+
+    hb_thread = threading.Thread(target=_heartbeat, daemon=True)
+    hb_thread.start()
+    try:
+        results = _execute_fixtures(
+            selected,
+            app_url=args.app_url,
+            max_workers=args.max_workers,
+            on_progress=_flush_partial
+            if (args.json_report or args.output_summary)
+            else None,
+        )
+    finally:
+        stop_heartbeat.set()
+        hb_thread.join(timeout=1.0)
     report_data = _build_oracle_report_data(
         results,
         manifest_version=manifest_version,

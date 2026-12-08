@@ -48,4 +48,3 @@ test.describe("AC24.2 FE telemetry + analytics emission (#1169)", () => {
     expect(otlp[0].postData() ?? otlp[0].postDataBuffer()).toBeTruthy();
   });
 });
-// EPIC-024

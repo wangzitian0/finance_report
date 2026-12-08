@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { InfoHint, GLOSSARY } from "@/components/ui/InfoHint";
-describe("InfoHint (EPIC-022 AC22.5.5)", () => {
+describe("InfoHint", () => {
   it("AC22.5.5 exposes the plain-language glossary text to assistive tech", () => {
     render(<InfoHint term="transfer_pair" label="Transfer pair" />);
     const hint = screen.getByRole("img");
@@ -38,4 +38,4 @@ describe("InfoHint (EPIC-022 AC22.5.5)", () => {
       GLOSSARY.reconciliation_coverage,
     );
   });
-}); // AC-meta.fe-ia-nav.11 AC-meta.fe-ia-nav.12
+});

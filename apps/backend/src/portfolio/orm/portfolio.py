@@ -63,7 +63,7 @@ class ManagedPosition(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         comment="Total cost of the recorded purchases; NULL when no purchase is recorded",
     )
 
-    # Portfolio management fields (EPIC-017)
+    # Portfolio management fields
     cost_basis_method: Mapped[CostBasisMethod | None] = mapped_column(
         SQLEnum(
             CostBasisMethod,

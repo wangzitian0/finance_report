@@ -40,4 +40,3 @@ describe("AccountsPanel", () => {
 
   it("modals, details, opening-balance nudge", async () => { X.mockAccountsNudgeRoutes(api); R(<AccountsPanel />); await X.runAccountsNudgeFlow(showToast); });
 });
-// AC-ledger.api-vectors.2 AC-ledger.fe-accounts-journal.1-7 AC-ledger.fe-accounts2.2-3 AC-meta.fe-app-shell.24

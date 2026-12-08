@@ -432,7 +432,7 @@ def build_report(
         "metadata": {
             "generated_at": datetime.now(UTC).isoformat(),
             "issue": "#665",
-            "epic": "EPIC-004",
+            "epic": "",
             "macro_outcome": "source-ledger-report-traceability",
         },
         "thresholds": {
@@ -530,7 +530,7 @@ def write_report(report: dict, output_dir: Path) -> tuple[Path, Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the EPIC-004 reconciliation audit harness.")
+    parser = argparse.ArgumentParser(description="Run the  reconciliation audit harness.")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/reconciliation-audit"))
     parser.add_argument("--benchmark-size", type=int, default=10_000)
     parser.add_argument("--stdout", action="store_true")

@@ -89,7 +89,7 @@ def _write_lockfile(path: Path, packages: dict[str, dict[str, object]]) -> Path:
 def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-runtime.guard-proofs.11"""
+    """"""
     assert gen.main(["--check"]) == 0, capsys.readouterr().out
     assert "env manifests: ok" in capsys.readouterr().out
 
@@ -120,7 +120,7 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
 
 
 def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> None:
-    """AC-runtime.guard-proofs.12 AC-runtime.guard-proofs.13 AC-runtime.guard-proofs.14 AC-runtime.env-empty-values.1"""
+    """"""
     fields = gen.collect_backend_fields()
     by_env_manifest = {entry["env"]: entry for entry in _committed_manifest()["fields"]}
     env_example_keys = gen.env_example_documented_keys(gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8"))
@@ -243,6 +243,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert [c.id for c in checks_for("staging.post")] == ["staging_core_e2e"]
     assert [c.id for c in checks_for("prod.post")] == ["prod_readonly_smoke"]
     assert [c.id for c in checks_for("scheduled_audit")] == [
+        "staging_core_e2e",
         "ai_provider_connectivity",
         "staging_ai_ocr",
         "audit_replay",
@@ -276,7 +277,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
 def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC8.13.39 AC-testing.toolchain.1"""
+    """AC8.13.39 """
     assert toolchain_contract.run_contract(ROOT) == 0
 
     drift_cases = [
@@ -335,7 +336,7 @@ def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(
     ],
 )
 def test_minio_image_drift_fails_in_each_environment(tmp_path: Path, path: str, image_key: str) -> None:
-    """AC-testing.toolchain.1"""
+    """"""
     _copy_contract_inputs(tmp_path)
     image = toolchain_contract.load_toolchain(tmp_path)["images"][image_key]
     target = tmp_path / path
@@ -350,7 +351,7 @@ def test_minio_image_drift_fails_in_each_environment(tmp_path: Path, path: str, 
 
 @pytest.mark.parametrize("quote", ["", "'", '"'])
 def test_minio_image_formatting_variants_are_accepted(tmp_path: Path, quote: str) -> None:
-    """AC-testing.toolchain.1"""
+    """"""
     _copy_contract_inputs(tmp_path)
     image = toolchain_contract.load_toolchain(tmp_path)["images"]["minio"]
     compose = tmp_path / "docker-compose.yml"
@@ -375,7 +376,7 @@ def test_minio_image_formatting_variants_are_accepted(tmp_path: Path, quote: str
 def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-testing.preflight.1"""
+    """"""
     discovered = lockfile_registry.discover_lockfiles(ROOT)
     rel_paths = {p.relative_to(ROOT).as_posix() for p in discovered}
     assert "apps/frontend/package-lock.json" in rel_paths
@@ -448,7 +449,7 @@ def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
 def test_AC_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC-runtime.sdk-pin.1"""
+    """"""
     backend = tmp_path / "apps/backend"
     backend.mkdir(parents=True)
     version = "1.9.2"
@@ -528,7 +529,7 @@ def test_AC_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
     ],
 )
 def test_sdk_pin_reports_malformed_field(tmp_path: Path, filename: str, content: str, field: str) -> None:
-    """AC-runtime.sdk-pin.1"""
+    """"""
     backend = tmp_path / "apps/backend"
     backend.mkdir(parents=True)
     for name in ("pyproject.toml", "uv.lock"):

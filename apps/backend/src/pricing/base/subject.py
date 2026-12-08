@@ -5,7 +5,7 @@ Unifies the 3 key vocabularies the pre-cutover tables used independently:
 ``ManualValuationSnapshot``/``MarketDataOverride`` keyed on a component or
 asset identifier. A ``PriceableSubject`` is one of exactly three kinds; the
 mapping from a legacy key to a subject must be injective (no two legacy keys
-collide on the same subject) — proven at migration time (AC-pricing.subject.1).
+collide on the same subject) — proven at migration time.
 
 Per boundary ruling 6 (#1610): the dual-listing question (the same equity
 under two ticker symbols) is deliberately NOT collapsed here. Each listing is

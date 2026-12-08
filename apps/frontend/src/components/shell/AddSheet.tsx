@@ -15,7 +15,7 @@ interface AddSheetProps {
     onUploadComplete?: () => void;
 }
 
-// EPIC-022 AC22.21.2: the center "Add" action opens a sheet offering the two
+// AC22.21.2: the center "Add" action opens a sheet offering the two
 // ways to feed the system — upload a statement (the AI identifies the type) or
 // record something manually. It is an action, not a navigation route.
 export default function AddSheet({ isOpen, onClose, onUploadComplete }: AddSheetProps) {

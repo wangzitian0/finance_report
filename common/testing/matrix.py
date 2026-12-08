@@ -186,7 +186,7 @@ def _e2e(
 E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_epic022_ia_shell.py",
-        reason="EPIC-022 everyday-user shell proof; authenticated browser + frontend shell only.",
+        reason=" everyday-user shell proof; authenticated browser + frontend shell only.",
         frontend_paths=(
             "apps/frontend/src/app/(main)/layout.tsx",
             "apps/frontend/src/app/(main)/page.tsx",

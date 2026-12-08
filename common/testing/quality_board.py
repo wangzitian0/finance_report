@@ -486,8 +486,11 @@ def probe_runtime_health(
         checks_out: dict[str, dict[str, Any]] = {}
         for name, entry in sorted(raw_checks.items()):
             if isinstance(entry, Mapping):
+                raw_status = entry.get("status")
+                if raw_status is None and isinstance(entry.get("ok"), bool):
+                    raw_status = "present" if entry["ok"] else "absent"
                 checks_out[str(name)] = {
-                    "status": str(entry.get("status") or "unknown"),
+                    "status": str(raw_status or "unknown"),
                     "required": bool(entry.get("required", True)),
                     "detail": str(entry.get("detail") or "")[:180],
                     "duration_ms": round(float(entry.get("duration_ms") or 0.0), 1),
@@ -676,9 +679,26 @@ def collect_scheduled_audit(
                     str(art["archive_download_url"]), token=token, opener=opener
                 )
                 raw_result = files.get("scheduled-audit-result.json")
+                if raw_result is None:
+                    for fname, fbytes in sorted(files.items()):
+                        if fname.endswith("/scheduled-audit-result.json"):
+                            raw_result = fbytes
+                            break
                 audit_payload = (
                     json.loads(raw_result.decode("utf-8")) if raw_result else {}
                 )
+                guard_report = None
+                raw_guard = files.get("deploy-guard-audit-report.json")
+                if raw_guard is None:
+                    for fname, fbytes in sorted(files.items()):
+                        if fname.endswith("/deploy-guard-audit-report.json"):
+                            raw_guard = fbytes
+                            break
+                if raw_guard:
+                    try:
+                        guard_report = json.loads(raw_guard.decode("utf-8"))
+                    except ValueError:
+                        guard_report = None
                 entry = _find_finance_audit_entry(audit_payload) or {}
                 raw_checks = [
                     {
@@ -691,6 +711,18 @@ def collect_scheduled_audit(
                     for c in (entry.get("checks") or ())
                     if isinstance(c, Mapping)
                 ]
+                if not raw_checks and isinstance(guard_report, Mapping):
+                    for gc in guard_report.get("checks") or ():
+                        if isinstance(gc, Mapping) and str(gc.get("name") or "") in expected_checks:
+                            raw_checks.append(
+                                {
+                                    "name": str(gc["name"]),
+                                    "ok": gc.get("outcome") == "pass",
+                                    "skipped": gc.get("outcome") == "skipped",
+                                    "seconds": round(float(gc.get("seconds") or 0.0), 2),
+                                    "detail": str(gc.get("detail") or "")[:200],
+                                }
+                            )
                 oracle_summaries = dict(entry.get("oracle_summaries") or {})
                 junit_blobs: dict[str, bytes] = {}
                 for fname, raw_bytes in sorted(files.items()):

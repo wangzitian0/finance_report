@@ -10,6 +10,8 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -79,7 +81,24 @@ def run_pytest(
         flags.append(f"--junitxml={resolved_junit}")
     argv = [sys.executable, "-m", "pytest", *nodes, *flags]
     env = {**stage_env, **os.environ, "STRICT_E2E_GATES": "1"}
-    return runner(argv, check=False, cwd=ROOT_DIR, env=env).returncode
+    stop_event = threading.Event()
+    started = time.monotonic()
+
+    def _heartbeat() -> None:
+        while not stop_event.wait(30.0):
+            elapsed = int(time.monotonic() - started)
+            print(
+                f"[test-selection-heartbeat] marker={marker!r} elapsed={elapsed}s",
+                flush=True,
+            )
+
+    heartbeat_thread = threading.Thread(target=_heartbeat, daemon=True)
+    heartbeat_thread.start()
+    try:
+        return runner(argv, check=False, cwd=ROOT_DIR, env=env).returncode
+    finally:
+        stop_event.set()
+        heartbeat_thread.join(timeout=1.0)
 
 
 def main(

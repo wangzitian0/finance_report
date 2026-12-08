@@ -1,4 +1,4 @@
-"""AC-testing.deploy-gates.46: read the command text of one cell of runtime-hooks.manifest.json."""
+"""read the command text of one cell of runtime-hooks.manifest.json."""
 
 from __future__ import annotations
 

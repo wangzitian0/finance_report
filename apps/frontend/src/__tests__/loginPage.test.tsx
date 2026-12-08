@@ -20,4 +20,3 @@ describe("LoginPage", () => {
   it("register controls, mode, password", () => { R(<LoginPage />); X.runLoginControlChecks(); });
   it("error alert & spinner", () => X.runLoginErrorAndSpinner(api, setUserMock, pushMock, submit, () => R(<LoginPage />)));
 });
-// AC-identity.fe-auth.6-12 AC-identity.fe-auth2.2

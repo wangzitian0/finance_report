@@ -640,7 +640,7 @@
           "invariant": "Position quantity * average_cost == Book cost; synced across statement boundaries",
           "backend_test_ref": "apps/backend/tests/portfolio/test_position_lot_reconciler.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/holdingsTable.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "tests/e2e/test_brokerage_upload_to_portfolio_value.py",
           "benchmark_cases": [
             "5"
           ],

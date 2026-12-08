@@ -60,4 +60,4 @@ describe("ReportPageShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
-}); // AC-reporting.fe-viz-reports.13 AC-reporting.fe-viz-reports.14 AC-reporting.fe-viz-reports.15
+});
