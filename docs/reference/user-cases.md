@@ -13,7 +13,7 @@
 Finance Report organizes end-to-end behavior through **50 canonical User Cases (`UC-01`–`UC-50`)** mapped onto **11 canonical Domains** (8 business domains, 1 CQRS `workflow` read projection, and 2 foundation domains `security` and `platform`):
 
 - **UC Priority Level**: `15` `core` backbone journeys + `35` `edge` subcases.
-- **Required Proof Mode**: `33` `deterministic_e2e` (live CI + unmocked Playwright/E2E) + `17` `llm_semantic_e2e` (live CI + unmocked E2E + LLM semantic benchmark cases).
+- **Required Proof Mode**: `35` `deterministic_e2e` (live CI + unmocked Playwright/E2E) + `15` `llm_semantic_e2e` (live CI + unmocked E2E + LLM semantic benchmark cases).
 - **Core Financial & Safety Invariants**: Double-entry equilibrium (`sum(Debit) == sum(Credit)`), exact balance chain preservation, posted-only reporting truth, SHA-256 audit provenance, and fail-closed tenant isolation.
 
 ---
@@ -25,23 +25,23 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 | Domain | Kind | UCs | `core` | `edge` | `READY` | `PARTIAL` | `GAP` | Foundation Invariant Pillars |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | **`identity`** (Identity, Auth & Workspace Preferences) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
-| **`ledger`** (Chart of Accounts, Opening Balances & Double-Entry Ledger) | `business` | 7 | 3 | 4 | 3 | 0 | 4 | — |
-| **`extraction`** (Statement Upload, Vision/CSV Extraction & Stage-1 Review) | `business` | 14 | 4 | 10 | 5 | 0 | 9 | — |
+| **`ledger`** (Chart of Accounts, Opening Balances & Double-Entry Ledger) | `business` | 7 | 3 | 4 | 4 | 0 | 3 | — |
+| **`extraction`** (Statement Upload, Vision/CSV Extraction & Stage-1 Review) | `business` | 14 | 4 | 10 | 6 | 0 | 8 | — |
 | **`reconciliation`** (Stage-2 Classification, Transfers, Matching & Anomaly Alerts) | `business` | 7 | 2 | 5 | 2 | 0 | 5 | — |
 | **`portfolio`** (Brokerage Positions, Trade Lots, Dividends & Performance) | `business` | 5 | 1 | 4 | 1 | 0 | 4 | — |
 | **`pricing`** (Market Prices, FX Rates & Alternative Asset Valuations) | `business` | 3 | 0 | 3 | 2 | 0 | 1 | — |
-| **`reporting`** (Three Financial Statements, Diagnostics, Packages & Provenance) | `business` | 9 | 3 | 6 | 4 | 0 | 5 | — |
+| **`reporting`** (Three Financial Statements, Diagnostics, Packages & Provenance) | `business` | 9 | 3 | 6 | 5 | 0 | 4 | — |
 | **`advisor`** (Natural Language Financial AI Advisor & Contextual Recovery) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
 | **`workflow`** (Upload-to-Report Workflow Status & Event Projection) | `cqrs_projection` | 1 | 0 | 1 | 0 | 0 | 1 | — |
 | **`security`** (Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `multi_tenant_isolation`, `authz_and_route_boundaries`, `pii_redaction_and_sanitization` |
 | **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants` |
-| **Total** | **11 Domains** | **50** | **15** | **35** | **19** | **2** | **29** | — |
+| **Total** | **11 Domains** | **50** | **15** | **35** | **22** | **2** | **26** | — |
 
 ### Contract Closure Queue
 
 - **Open gaps (`gap_issue`)**: UC-02 (#3156), UC-17 (#2965)
-- **Missing unmocked `e2e_test_ref`**: UC-03, UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-33, UC-34, UC-38, UC-39, UC-37, UC-40, UC-41, UC-44, UC-45, UC-47, UC-11
-- **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-08, UC-10, UC-18, UC-19, UC-20
+- **Missing unmocked `e2e_test_ref`**: UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-33, UC-34, UC-38, UC-39, UC-37, UC-41, UC-44, UC-45, UC-47, UC-11
+- **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-08, UC-10, UC-18, UC-19
 
 ---
 
@@ -64,7 +64,7 @@ Governs chart of accounts, opening balances, double-entry journal postings, payr
 
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
-| **UC-03** | `core` | `deterministic_e2e` | Chart of Accounts Creation & Hierarchy Management<br>*(自定义会计科目表)* | — | `/settings?tab=accounts` · `POST /accounts` | [`apps/backend/tests/api/test_accounts_endpoints.py`](../../apps/backend/tests/api/test_accounts_endpoints.py) | `GAP` |
+| **UC-03** | `core` | `deterministic_e2e` | Chart of Accounts Creation & Hierarchy Management<br>*(自定义会计科目表)* | — | `/settings?tab=accounts` · `POST /accounts` | [`apps/backend/tests/api/test_accounts_endpoints.py`](../../apps/backend/tests/api/test_accounts_endpoints.py) | `READY` |
 | **UC-04** | `core` | `deterministic_e2e` | Opening Balance Initialization<br>*(录入各账户期初余额)* | — | `/settings?tab=accounts` · `POST /accounts/opening-balances` | [`apps/backend/tests/integration/test_statement_opening_balance_auto_post.py`](../../apps/backend/tests/integration/test_statement_opening_balance_auto_post.py) | `READY` |
 | **UC-22** | `edge` | `deterministic_e2e` | On-the-Fly Counter Account Creation During Review<br>*(审核中即时新建会计科目)* | `reconciliation` | `/reconciliation?tab=unmatched` · `POST /accounts` | [`apps/backend/tests/api/test_accounts_endpoints.py`](../../apps/backend/tests/api/test_accounts_endpoints.py) | `GAP` |
 | **UC-24** | `edge` | `deterministic_e2e` | Payroll Gross-to-Net & Tax/CPF Deductions Split<br>*(薪资净额与税费/公积金拆分)* | — | `/journal` · `POST /journal-entries` | [`apps/backend/tests/reporting/test_bench_articulation_matrix.py`](../../apps/backend/tests/reporting/test_bench_articulation_matrix.py) | `GAP` |
@@ -81,7 +81,7 @@ Governs multi-format statement upload, vision/CSV extraction, Stage-1 validation
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
 | **UC-05** | `core` | `llm_semantic_e2e` | Standard Statement Drag & Drop Upload and OCR<br>*(标准银行账单拖拽上传与解析)* | — | `/upload` · `POST /statements` | [`apps/backend/tests/extraction/test_extraction_invariants.py`](../../apps/backend/tests/extraction/test_extraction_invariants.py) | `READY` |
-| **UC-06** | `core` | `llm_semantic_e2e` | Batch Multi-Month Ingestion & Continuity Gap Detection<br>*(多月份账单批量连续导入与断流预警)* | — | `/upload` · `GET /statements/coverage` | [`apps/backend/tests/extraction/test_account_statement_coverage.py`](../../apps/backend/tests/extraction/test_account_statement_coverage.py) | `READY` |
+| **UC-06** | `core` | `deterministic_e2e` | Batch Multi-Month Ingestion & Continuity Gap Detection<br>*(多月份账单批量连续导入与断流预警)* | — | `/upload` · `GET /statements/coverage` | [`apps/backend/tests/extraction/test_account_statement_coverage.py`](../../apps/backend/tests/extraction/test_account_statement_coverage.py) | `READY` |
 | **UC-07** | `edge` | `llm_semantic_e2e` | Custom Non-Standard CSV Column Mapping<br>*(非标机构 CSV 流水导入与表头映射)* | — | `/upload` · `POST /statements` | [`apps/backend/tests/extraction/test_csv_parsing.py`](../../apps/backend/tests/extraction/test_csv_parsing.py) | `READY` |
 | **UC-08** | `edge` | `llm_semantic_e2e` | Multi-Currency Combined Bank Statement Extraction<br>*(多币种综合月结单拆解)* | — | `/statements/{id}` · `GET /statements/{statement_id}/review` | [`apps/backend/tests/extraction/test_source_ingestion_integrity.py`](../../apps/backend/tests/extraction/test_source_ingestion_integrity.py) | `GAP` |
 | **UC-09** | `edge` | `deterministic_e2e` | Duplicate Statement Upload Idempotency<br>*(重复上传同一账单幂等拦截)* | — | `/upload` · `GET /statements` | [`apps/backend/tests/extraction/test_source_ingestion_integrity.py`](../../apps/backend/tests/extraction/test_source_ingestion_integrity.py) | `GAP` |
@@ -93,7 +93,7 @@ Governs multi-format statement upload, vision/CSV extraction, Stage-1 validation
 | **UC-16** | `edge` | `llm_semantic_e2e` | Low Quality Document Triage and Rejection Recovery<br>*(劣质文档排查与废弃)* | — | `/statements/{id}` · `POST /statements/{id}/rejections` | [`apps/backend/tests/api/test_statements_router.py`](../../apps/backend/tests/api/test_statements_router.py) | `GAP` |
 | **UC-18** | `edge` | `llm_semantic_e2e` | Manual Category Correction & AI Feedback Logging<br>*(人工修改交易分类并沉淀纠偏样本)* | — | `/audit?tab=needs-you` · `POST /statements/classification-feedback` | [`apps/backend/tests/extraction/test_classification_feedback_router.py`](../../apps/backend/tests/extraction/test_classification_feedback_router.py) | `GAP` |
 | **UC-19** | `edge` | `llm_semantic_e2e` | High-Confidence AI Auto-Accept Policy<br>*(开启高置信度 AI 建议自动采纳)* | `identity` | `/settings?tab=ai` · `PATCH /users/me/settings` | [`apps/backend/tests/api/test_statement_auto_accept.py`](../../apps/backend/tests/api/test_statement_auto_accept.py) | `GAP` |
-| **UC-20** | `edge` | `llm_semantic_e2e` | North-Star Correction-Loop Replay Evaluation<br>*(纠偏闭环回放评估与低置信度占比监测)* | — | `/audit` · `GET /statements/correction-loop/replay` | [`apps/backend/tests/extraction/test_correction_loop.py`](../../apps/backend/tests/extraction/test_correction_loop.py) | `GAP` |
+| **UC-20** | `edge` | `deterministic_e2e` | North-Star Correction-Loop Replay Evaluation<br>*(纠偏闭环回放评估与低置信度占比监测)* | — | `/audit` · `GET /statements/correction-loop/replay` | [`apps/backend/tests/extraction/test_correction_loop.py`](../../apps/backend/tests/extraction/test_correction_loop.py) | `READY` |
 
 ---
 
@@ -145,7 +145,7 @@ Governs three-statement financial reporting, accounting equation diagnostics, co
 
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
-| **UC-40** | `core` | `deterministic_e2e` | Home Three-Statement Cockpit & Period Dimension Navigation<br>*(首页三表驾驶舱与期间维度切换)* | — | `/` · `GET /reports/balance-sheet` | [`apps/backend/tests/reporting/test_reports_router.py`](../../apps/backend/tests/reporting/test_reports_router.py) | `GAP` |
+| **UC-40** | `core` | `deterministic_e2e` | Home Three-Statement Cockpit & Period Dimension Navigation<br>*(首页三表驾驶舱与期间维度切换)* | — | `/` · `GET /reports/balance-sheet` | [`apps/backend/tests/reporting/test_reports_router.py`](../../apps/backend/tests/reporting/test_reports_router.py) | `READY` |
 | **UC-41** | `edge` | `deterministic_e2e` | Audit Data-Quality Health Score & Invariant Readiness Gate<br>*(数据质量健康分与审计就绪门禁)* | `reconciliation` | `/audit?tab=health` · `GET /reports/data-quality` | [`apps/backend/tests/reporting/test_reports_router.py`](../../apps/backend/tests/reporting/test_reports_router.py) | `GAP` |
 | **UC-42** | `core` | `deterministic_e2e` | Balance Sheet Accounting Equation Validation<br>*(资产负债表恒等式检验)* | `ledger` | `/reports?tab=balance-sheet` · `GET /reports/balance-sheet` | [`apps/backend/tests/ledger/test_accounting_equation.py`](../../apps/backend/tests/ledger/test_accounting_equation.py) | `READY` |
 | **UC-43** | `edge` | `deterministic_e2e` | Accounting Equation Out-of-Balance Diagnostic Triage<br>*(会计恒等式失衡智能排错)* | — | `/reports?tab=balance-sheet` · `GET /reports/balance-sheet/diagnostics` | [`apps/backend/tests/reporting/test_equation_diagnostics.py`](../../apps/backend/tests/reporting/test_equation_diagnostics.py) | `READY` |

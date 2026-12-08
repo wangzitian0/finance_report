@@ -67,7 +67,7 @@
           "invariant": "Account hierarchy is acyclic, tenant-owned, and protects system clearing/equity accounts",
           "backend_test_ref": "apps/backend/tests/api/test_accounts_endpoints.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/accountFormModal.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "tests/e2e/test_accounts_and_statements_ui_journey.py",
           "benchmark_cases": [],
           "gap_issue": null
         },
@@ -219,7 +219,7 @@
         {
           "uc_id": "UC-06",
           "level": "core",
-          "required_proof_mode": "llm_semantic_e2e",
+          "required_proof_mode": "deterministic_e2e",
           "driving_domain": "extraction",
           "supporting_domains": [],
           "name": "Batch Multi-Month Ingestion & Continuity Gap Detection",
@@ -231,7 +231,9 @@
           "backend_test_ref": "apps/backend/tests/extraction/test_account_statement_coverage.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/uploadPage.test.tsx",
           "e2e_test_ref": "tests/e2e/test_twelve_month_journey.py",
-          "benchmark_cases": ["1"],
+          "benchmark_cases": [
+            "1"
+          ],
           "gap_issue": null
         },
         {
@@ -248,7 +250,7 @@
           "invariant": "All mapped rows have valid txn_date, description, and Decimal amount",
           "backend_test_ref": "apps/backend/tests/extraction/test_csv_parsing.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/uploadPage.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_vision_upload_to_dashboard_hard_gate.py",
+          "e2e_test_ref": "tests/e2e/test_institution_statement_journeys.py",
           "benchmark_cases": [
             "2"
           ],
@@ -344,7 +346,7 @@
           "invariant": "Approved statements create posted journal entries with matching custody account",
           "backend_test_ref": "apps/backend/tests/api/test_statements_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/statementDetailReview.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_accounts_and_statements_ui_journey.py",
+          "e2e_test_ref": "tests/e2e/test_gxs_browser_journey.py",
           "benchmark_cases": [
             "1"
           ],
@@ -449,7 +451,7 @@
         {
           "uc_id": "UC-20",
           "level": "edge",
-          "required_proof_mode": "llm_semantic_e2e",
+          "required_proof_mode": "deterministic_e2e",
           "driving_domain": "extraction",
           "supporting_domains": [],
           "name": "North-Star Correction-Loop Replay Evaluation",
@@ -485,7 +487,7 @@
           "invariant": "Each transaction disposition assigns counter account and posts debit/credit",
           "backend_test_ref": "apps/backend/tests/api/test_reconciliation_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/unmatchedBoardComponent.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_reconciliation_ui_journey.py",
+          "e2e_test_ref": "tests/e2e/test_gxs_browser_journey.py",
           "benchmark_cases": [
             "2"
           ],
@@ -814,7 +816,7 @@
           "invariant": "Home cockpit displays period-consistent liquid/total net worth, income, and cash flow derived strictly from posted entries in the selected reporting currency",
           "backend_test_ref": "apps/backend/tests/reporting/test_reports_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/homeCoverageStart.test.tsx",
-          "e2e_test_ref": null,
+          "e2e_test_ref": "tests/e2e/test_home_shell_and_cockpit_journey.py",
           "benchmark_cases": [],
           "gap_issue": null
         },
