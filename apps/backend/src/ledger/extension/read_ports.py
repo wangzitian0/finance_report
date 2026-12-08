@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
 from src.ledger.base.read_models import (
+    AccountLike,
     AccountView,
     DividendJournalLineView,
     JournalEntryView,
@@ -29,7 +30,9 @@ from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
 
 
-def _to_account_view(row: Account) -> AccountView:
+def _to_account_view(row: AccountLike) -> AccountLike:
+    if not isinstance(row, Account):
+        return row
     return AccountView(
         id=row.id,
         user_id=row.user_id,
@@ -126,12 +129,15 @@ async def get_owned_account_or_none(
     user_id: UUID,
     account_id: UUID,
     for_key_share: bool = False,
-) -> AccountView | None:
+) -> AccountLike | None:
     """Return an owned account snapshot, optionally locking ``FOR KEY SHARE``."""
     stmt = select(Account).where(Account.id == account_id, Account.user_id == user_id)
     if for_key_share:
         stmt = stmt.with_for_update(read=True, key_share=True)
-    row = (await db.execute(stmt)).scalar_one_or_none()
+    if hasattr(db, "execute"):
+        row = (await db.execute(stmt)).scalar_one_or_none()
+    else:
+        row = await db.scalar(stmt)
     return _to_account_view(row) if row is not None else None
 
 

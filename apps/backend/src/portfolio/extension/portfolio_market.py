@@ -157,7 +157,8 @@ async def portfolio_basis_for_positions(
         basis = basis_by_account.setdefault(
             position.account_id,
             {
-                "account": account,
+                "account_name": account.name,
+                "account_parent_id": account.parent_id,
                 "market_value": Decimal("0"),
                 "cost_basis": Decimal("0"),
                 "source_currencies": set(),
@@ -225,13 +226,12 @@ def portfolio_market_adjustment_lines_from_basis(
         if adjustment == Decimal("0.00"):
             continue
 
-        account = basis["account"]
         adjustment_lines.append(
             {
                 "account_id": account_id,
-                "name": f"{account.name} market valuation adjustment",
+                "name": f"{basis['account_name']} market valuation adjustment",
                 "type": AccountType.ASSET,
-                "parent_id": account.parent_id,
+                "parent_id": basis["account_parent_id"],
                 "amount": adjustment,
                 "provenance": "derived",
                 "source_currency": _single_source_currency(basis["source_currencies"], target_currency),
