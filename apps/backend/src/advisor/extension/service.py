@@ -59,14 +59,14 @@ from src.portfolio import PortfolioNotFoundError, PortfolioService, active_stock
 from src.pricing import MarketDataScopeStatus, get_market_data_status
 from src.reconciliation import get_reconciliation_stats
 from src.reporting import (
+    PersonalReportPackageSnapshotStatus,
     ReportError,
     current_package_readiness,
     generate_balance_sheet,
     generate_income_statement,
     get_category_breakdown,
 )
-from src.schemas.chat import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
-from src.schemas.reporting import PersonalReportPackageSnapshotStatus
+from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
 from src.workflow import get_workflow_status, stored_package_readiness
 
 settings = src.config.settings

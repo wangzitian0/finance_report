@@ -17,16 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
 from src.platform.orm.base import TimestampMixin, UUIDMixin
-
-
-class ReconciliationStatus(str, Enum):
-    """Match status for reconciliation results."""
-
-    AUTO_ACCEPTED = "auto_accepted"
-    PENDING_REVIEW = "pending_review"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    SUPERSEDED = "superseded"
+from src.reconciliation.base.types import ReconciliationStatus
 
 
 class DispositionKind(str, Enum):

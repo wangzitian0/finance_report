@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import and_, case, func, select
@@ -52,22 +51,15 @@ from src.pricing import (
     convert_amount,
 )
 
-if TYPE_CHECKING:
-    from src.schemas.portfolio import (
-        HoldingResponse,
-        PortfolioSummaryDashboardResponse,
-        PortfolioSummaryResponse,
-    )
+from src.portfolio.base.performance_types import (
+    HoldingResponse,
+    PortfolioSummaryDashboardResponse,
+    PortfolioSummaryResponse,
+)
 
 logger = get_logger(__name__)
 
 PORTFOLIO_QUANTITY_UNIT = Unit("units")
-
-
-def _portfolio_schemas():
-    from src.schemas import portfolio as _schemas
-
-    return _schemas
 
 
 async def _account_names_by_id(
@@ -462,7 +454,7 @@ def _build_holding_response(
     verification_state: PortfolioVerificationState = PortfolioVerificationState.SNAPSHOT_ONLY,
 ) -> HoldingResponse:
     """Construct a HoldingResponse from already-converted values and metadata."""
-    return _portfolio_schemas().HoldingResponse(
+    return HoldingResponse(
         id=position.id,
         user_id=user_id,
         account_id=position.account_id,
@@ -973,7 +965,7 @@ class PortfolioService:
         net_pnl_pct = (
             Ratio.fraction_or_zero(net_pnl_value, total_cost_basis).to_percent() if net_pnl_value is not None else None
         )
-        return _portfolio_schemas().PortfolioSummaryResponse(
+        return PortfolioSummaryResponse(
             total_market_value=to_money(total_market_value),
             total_cost_basis=to_money(total_cost_basis) if cost_known else None,
             total_unrealized_pnl=to_money(total_unrealized_pnl) if cost_known else None,
@@ -1205,7 +1197,7 @@ class PortfolioService:
             )
         except (PortfolioNotFoundError, AssetNotFoundError):
             z = Decimal("0.00")
-            return _portfolio_schemas().PortfolioSummaryDashboardResponse(
+            return PortfolioSummaryDashboardResponse(
                 total_market_value=z,
                 total_cost_basis=z,
                 total_unrealized_pnl=z,
@@ -1268,7 +1260,7 @@ class PortfolioService:
                 dividend_total += _convert_amount_with_prefetched(amt, ccy, summary_currency, entry_date, fx_rates)
             dividend_total = max(dividend_total, Decimal("0.00"))
 
-        return _portfolio_schemas().PortfolioSummaryDashboardResponse(
+        return PortfolioSummaryDashboardResponse(
             **summary.model_dump(),
             realized_pnl_ytd=to_money(sum(realized_by_asset.values(), Decimal("0.00"))),
             dividend_income_ytd=to_money(dividend_total),

@@ -125,8 +125,8 @@ def test_AC_portfolio_managed_position_ownership() -> None:
     assert ManagedPosition.__tablename__ == "managed_positions"
     assert Base.metadata.tables["managed_positions"] is ManagedPosition.__table__
     assert ManagedPosition.__module__ == "src.portfolio.orm.portfolio"
-    assert PositionStatus.__module__ == "src.portfolio.orm.portfolio"
-    assert CostBasisMethod.__module__ == "src.portfolio.orm.portfolio"
+    assert PositionStatus.__module__ == "src.portfolio.base.types"
+    assert CostBasisMethod.__module__ == "src.portfolio.base.types"
 
     for sym in _MOVED_SYMBOLS:
         assert not hasattr(extraction_pkg, sym), f"src.extraction still exports {sym}"

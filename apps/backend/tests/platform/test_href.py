@@ -1,6 +1,6 @@
 import pytest
 from pydantic import ValidationError
-import src.schemas.reporting as reporting_schemas
+import src.reporting.base.package_types as reporting_schemas
 import src.workflow.base.types as workflow_types
 from src.platform import validate_internal_action_href
 

@@ -30,7 +30,7 @@ from src.reporting.extension.reporting_calc import (
     _signed_amount,
     resolve_line_currency,
 )
-from src.schemas.base import normalize_currency_code
+from src.audit import normalize_currency_code
 
 pytestmark = pytest.mark.no_db
 

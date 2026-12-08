@@ -37,15 +37,14 @@ def test_api_response_matches_committed_vector(pkg: str):
 
 
 def test_base_and_chat_response_schemas():
+    from src.advisor import ChatMessageRole, ChatSessionStatus
     from src.schemas.base import BaseResponse, ListResponse
     from src.schemas.chat import (
         ChatHistoryResponse,
         ChatMessagePreview,
         ChatMessageResponse,
-        ChatMessageRoleEnum,
         ChatRequest,
         ChatSessionResponse,
-        ChatSessionStatusEnum,
         ChatSuggestionsResponse,
     )
     from src.schemas.pricing import ManualValuationSnapshotCreate
@@ -62,18 +61,16 @@ def test_base_and_chat_response_schemas():
     with pytest.raises(ValidationError):
         ChatRequest(message="")
     now = datetime.now()
-    msg = ChatMessageResponse(
-        id=uuid4(), session_id=uuid4(), role=ChatMessageRoleEnum.USER, content="hi", created_at=now
-    )
+    msg = ChatMessageResponse(id=uuid4(), session_id=uuid4(), role=ChatMessageRole.USER, content="hi", created_at=now)
     session = ChatSessionResponse(
         id=uuid4(),
         title="S",
-        status=ChatSessionStatusEnum.ACTIVE,
+        status=ChatSessionStatus.ACTIVE,
         created_at=now,
         updated_at=now,
         last_active_at=now,
         message_count=1,
-        last_message=ChatMessagePreview(role=ChatMessageRoleEnum.USER, content="hi", created_at=now),
+        last_message=ChatMessagePreview(role=ChatMessageRole.USER, content="hi", created_at=now),
         messages=[msg],
     )
     assert len(ChatHistoryResponse(sessions=[session]).sessions) == 1 and ChatSuggestionsResponse(

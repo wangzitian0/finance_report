@@ -15,6 +15,13 @@ from src.extraction.base.ai_settings import (
     evaluate_reconciliation_enabled,
 )
 from src.extraction.base.contribution import ResolvedStatementContribution
+from src.extraction.base.coverage_types import (
+    AccountCoverageCadence,
+    AccountCoverageIssue,
+    AccountCoverageIssueType,
+    AccountCoverageListResponse,
+    AccountCoverageResponse,
+)
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
     RunFailureCode,
@@ -65,6 +72,11 @@ from src.extraction.base.types import (
 )
 
 __all__ = [
+    "AccountCoverageCadence",
+    "AccountCoverageIssue",
+    "AccountCoverageIssueType",
+    "AccountCoverageListResponse",
+    "AccountCoverageResponse",
     "AiSettingsDefaults",
     "DispositionCommand",
     "evaluate_auto_accept_preference",

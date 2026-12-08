@@ -18,10 +18,10 @@ from src.ledger.base.vocabulary import (
     AccountType,
     general_account_name,
 )
+from src.ledger.base.types.account import AccountCreate, AccountUpdate
 from src.ledger.orm.account import Account
 from src.observability import get_logger
 from src.platform.base.errors import DomainError, ResourceNotFoundError
-from src.schemas.account import AccountCreate, AccountUpdate
 
 logger = get_logger(__name__)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from enum import Enum
 from typing import Literal
 from uuid import UUID
 
@@ -12,6 +13,21 @@ from src.audit import Money, Quantity, UnitPrice
 
 INVESTMENT_QUANTITY_UNIT = "units"
 CostBasisMethodValue = Literal["FIFO", "LIFO", "AvgCost"]
+
+
+class PositionStatus(str, Enum):
+    """Status of a managed position."""
+
+    ACTIVE = "active"
+    DISPOSED = "disposed"
+
+
+class CostBasisMethod(str, Enum):
+    """Cost basis calculation method for realized P&L."""
+
+    FIFO = "FIFO"  # First In First Out
+    LIFO = "LIFO"  # Last In First Out
+    AVGCOST = "AvgCost"  # Average Cost
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,26 +21,12 @@ import src.audit as audit
 from src.audit.quantity import Quantity, Unit
 from src.database import Base
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
+from src.portfolio.base.types import CostBasisMethod, PositionStatus
 
 # A managed position's quantity has no stored unit column; shares/units are the
 # implicit unit (matches PORTFOLIO_QUANTITY_UNIT / INVESTMENT_QUANTITY_UNIT in the
 # services, kept here as a literal so the model never imports a service).
 POSITION_QUANTITY_UNIT = "units"
-
-
-class PositionStatus(str, Enum):
-    """Status of a managed position."""
-
-    ACTIVE = "active"
-    DISPOSED = "disposed"
-
-
-class CostBasisMethod(str, Enum):
-    """Cost basis calculation method for realized P&L."""
-
-    FIFO = "FIFO"  # First In First Out
-    LIFO = "LIFO"  # Last In First Out
-    AVGCOST = "AvgCost"  # Average Cost
 
 
 class ManagedPosition(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):

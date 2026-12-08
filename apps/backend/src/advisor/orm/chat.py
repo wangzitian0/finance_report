@@ -18,41 +18,9 @@ from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from src.advisor.base.types import ChatMessageRole, ChatSessionStatus
 from src.database import Base
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-
-class ChatSessionStatus(str, enum.Enum):
-    """Lifecycle status for chat sessions."""
-
-    ACTIVE = "active"
-    DELETED = "deleted"
-
-    @classmethod
-    def _missing_(cls, value: object) -> ChatSessionStatus | None:
-        if isinstance(value, str):
-            val_lower = value.lower()
-            for member in cls:
-                if member.value == val_lower:
-                    return member
-        return None
-
-
-class ChatMessageRole(str, enum.Enum):
-    """Chat message role mapping to LLM roles."""
-
-    USER = "user"
-    ASSISTANT = "assistant"
-    SYSTEM = "system"
-
-    @classmethod
-    def _missing_(cls, value: object) -> ChatMessageRole | None:
-        if isinstance(value, str):
-            val_lower = value.lower()
-            for member in cls:
-                if member.value == val_lower:
-                    return member
-        return None
 
 
 def _enum_values(enum_cls: type[enum.Enum]) -> list[str]:

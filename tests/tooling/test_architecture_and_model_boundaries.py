@@ -264,8 +264,21 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
         )
         == []
     )
+    (infra_src / "ledger" / "extension" / "bad_schema_import.py").write_text(
+        "from src.schemas.account import AccountCreate\n", encoding="utf-8"
+    )
+    assert cross_boundary_edges(
+        backend_src=infra_src,
+        carved={"ledger": "ledger"},
+        published={"ledger": {"Account"}},
+        repo_root=infra_tmp,
+    ) == [
+        "out::apps/backend/src/ledger/extension/bad_schema_import.py::src.schemas.account::AccountCreate"
+    ]
 
-    assert APP_REMAINDER_SUBDIRS == frozenset({"services", "routers", "prompts"})
+    assert APP_REMAINDER_SUBDIRS == frozenset(
+        {"services", "routers", "prompts", "schemas"}
+    )
     assert APP_ENTRYPOINT_MODULES == frozenset(
         {"composition", "statement_flow", "main"}
     )

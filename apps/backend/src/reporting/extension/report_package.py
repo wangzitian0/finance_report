@@ -23,14 +23,14 @@ from src.reporting.extension.report_csv import (
     render_income_statement_csv,
 )
 from src.reporting.orm import ReportSnapshot, ReportType
-from src.schemas import (
-    PersonalReportingFrameworkId,
+from src.reporting.base.package_types import (
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageSnapshotResponse,
     PersonalReportPackageSnapshotStatus,
     PersonalReportPackageSnapshotSummary,
 )
+from src.reporting.base.types import PersonalReportingFrameworkId
 
 
 class PackageDocumentVersionError(DomainError):

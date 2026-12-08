@@ -21,24 +21,54 @@ from src.portfolio.base.errors import (
     PortfolioNotFoundError,
     XIRRCalculationError,
 )
+from src.portfolio.base.performance_types import (
+    HoldingResponse,
+    InvestmentPerformanceAllocationRow,
+    InvestmentPerformanceDataFreshness,
+    InvestmentPerformanceHoldingRow,
+    InvestmentPerformanceMarketValuationSelection,
+    InvestmentPerformanceReportScheduleResponse,
+    NonNegInt,
+    OptionalRate,
+    PortfolioSummaryDashboardResponse,
+    PortfolioSummaryResponse,
+)
 from src.portfolio.base.position_lot_reconciler import (
     PortfolioVerificationState,
     PositionLotReconciliationVerdict,
     reconcile_position_and_lots,
 )
-from src.portfolio.base.types import DividendEvent, TradeAccounts, TradeOrder
+from src.portfolio.base.types import (
+    CostBasisMethod,
+    DividendEvent,
+    PositionStatus,
+    TradeAccounts,
+    TradeOrder,
+)
 
 __all__ = [
     "AssetNotFoundError",
+    "CostBasisMethod",
     "DividendEvent",
+    "HoldingResponse",
     "InsufficientDataError",
     "InvestmentAccountingError",
     "InvestmentAccountingValidationError",
+    "InvestmentPerformanceAllocationRow",
+    "InvestmentPerformanceDataFreshness",
+    "InvestmentPerformanceHoldingRow",
+    "InvestmentPerformanceMarketValuationSelection",
+    "InvestmentPerformanceReportScheduleResponse",
+    "NonNegInt",
+    "OptionalRate",
     "PerformanceError",
     "PortfolioError",
     "PortfolioNotFoundError",
+    "PortfolioSummaryDashboardResponse",
+    "PortfolioSummaryResponse",
     "PortfolioVerificationState",
     "PositionLotReconciliationVerdict",
+    "PositionStatus",
     "TradeAccounts",
     "TradeOrder",
     "XIRRCalculationError",

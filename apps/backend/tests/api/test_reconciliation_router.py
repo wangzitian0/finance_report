@@ -30,7 +30,6 @@ from src.ledger import (
     validate_manual_journal_entry_for_post,
 )
 from src.reconciliation import EntryCreationError, ReconciliationMatch, ReconciliationStatus
-from src.schemas.reconciliation import ReconciliationStatusEnum
 from tests.factories import (
     AccountFactory,
     AtomicTransactionFactory,
@@ -297,7 +296,7 @@ class TestReconciliationEndpoints:
             batch.json()["rejected_count"],
             empty_batch.json()["approved_count"],
             empty_batch.json()["rejected_count"],
-        ) == (ReconciliationStatusEnum.ACCEPTED.value, ReconciliationStatusEnum.REJECTED.value, 1, 0, 0, 0)
+        ) == (ReconciliationStatus.ACCEPTED.value, ReconciliationStatus.REJECTED.value, 1, 0, 0, 0)
 
     async def test_filters_unmatched_by_statement(self, client: AsyncClient, db, test_user: User):
         selected_stmt, (selected_txn,) = await _seed_txns(db, test_user, count=1)

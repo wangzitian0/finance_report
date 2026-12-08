@@ -32,7 +32,7 @@ from src.pricing import (
 )
 from src.reporting.base.l1_registry import EXPENSE_CATEGORY_LINES, INCOME_CATEGORY_LINES, L1_REGISTRY
 from src.reporting.base.types import PersonalReportingFrameworkId, PolicyDimension
-from src.schemas.reporting import (
+from src.reporting.base.package_types import (
     FrameworkPolicyDecision,
     FrameworkPolicyEvidenceAnchor,
     FrameworkPolicyFact,

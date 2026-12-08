@@ -15,6 +15,13 @@ from src.extraction.base.caliber_reconciler import (
     splice_targeted_page_rows,
 )
 from src.extraction.base.contribution import ResolvedStatementContribution
+from src.extraction.base.coverage_types import (
+    AccountCoverageCadence,
+    AccountCoverageIssue,
+    AccountCoverageIssueType,
+    AccountCoverageListResponse,
+    AccountCoverageResponse,
+)
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
     RunFailureCode,
@@ -281,6 +288,11 @@ from src.extraction.data import (
 )
 
 __all__ = [
+    "AccountCoverageCadence",
+    "AccountCoverageIssue",
+    "AccountCoverageIssueType",
+    "AccountCoverageListResponse",
+    "AccountCoverageResponse",
     "ActiveRunExists",
     "AssetType",
     "AtomicPosition",
