@@ -108,7 +108,7 @@ def test_registry_confidence_tier_and_contribution_invariants() -> None:
         for path in (backend_src / pkg).rglob("*.py")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "worst_confidence_tier" in node.name
-    ] == [(backend_src / "ledger" / "orm" / "journal.py", "worst_confidence_tier")]
+    ] == [(backend_src / "ledger" / "base" / "vocabulary.py", "worst_confidence_tier")]
     assert (
         worst_confidence_tier(["HIGH", "LOW", "TRUSTED"]),
         worst_confidence_tier(["HIGH", "UNAVAILABLE", "LOW"]),
