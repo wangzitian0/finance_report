@@ -389,7 +389,12 @@ if settings.otel_resource_attributes:
 _env_manifest = EnvironmentManifest.from_model(
     Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
 )
-_cache_ttl = 0.0 if settings.environment.strip().lower() in {"development", "test", "ci"} else 5.0
+_startup_tier = resolve_tier_or_production(
+    settings.environment, github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+)
+_cache_ttl = (
+    0.0 if _startup_tier in {EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, EnvironmentTier.GITHUB_CI} else 5.0
+)
 init_service(
     app,
     "finance-report-backend",

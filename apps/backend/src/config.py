@@ -57,7 +57,7 @@ trust_proxy|sec||Trust X-Forwarded-For headers from reverse proxies.
 ai_provider|ai|i,al:LLM_PROVIDER|AI provider id. Required for document extraction and the AI advisor (Z.AI/GLM defaults).
 ai_api_key|ai|i,al:LLM_API_KEY|AI provider API key (empty key = AI features disabled).
 environment|app|i|Logical environment name (used to differentiate environments).
-debug|app|na|Enable debug mode.
+debug|app|i,na|Enable debug mode.
 base_currency|app|na|Base reporting currency (ISO 4217).
 market_data_lazy_fetch_enabled|app||Report-side FX lazy resolution. Set to false to prevent outbound Yahoo Finance calls.
 market_data_fx_bridge_currency|app||Bridge currency used for FX cross-rate resolution.
@@ -89,7 +89,7 @@ auto_accept_ai_suggestions|ff||Post every row of a statement without a person: t
 statement_disposition_mode|ff||Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.
 storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).
 git_commit_sha|dep|i|Deployment commit SHA (set by CI, not manually).
-configuration_sha256|dep||SHA-256 of the deployed configuration. infra2 sets it at deploy time.
+configuration_sha256|dep|i|SHA-256 of the deployed configuration. infra2 sets it at deploy time.
 prefect_worker_query_seconds|ai||Interval (seconds) between work-pool queries of the Prefect worker. scripts/prefect_worker_entrypoint.sh reads it.
 api_rate_limit_requests|rl|i|Global API rate-limit request count (applies to all endpoints except /health, /livez, /docs, /docs/oauth2-redirect, /openapi.json, /redoc). Default 300 allows E2E test suites and power users.
 api_rate_limit_window|rl||Global API rate-limit window in seconds.

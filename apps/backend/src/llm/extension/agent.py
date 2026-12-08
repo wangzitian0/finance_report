@@ -292,7 +292,7 @@ def load_model_client() -> bool:
     if not src.config.settings.ai_api_key:
         return False
     try:
-        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, None, 1)
+        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 1)
     except ModelCallFailed:
         return False
     return True
