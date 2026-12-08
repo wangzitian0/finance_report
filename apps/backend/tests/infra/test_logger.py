@@ -7,7 +7,7 @@ import logging
 from unittest.mock import patch
 from uuid import UUID
 
-from infra2_sdk.telemetry import TelemetryProviders, bind_log_context, current_request_id, init_worker
+from infra2_sdk.telemetry import Telemetry, bind_log_context, current_request_id
 from opentelemetry.exporter.otlp.proto.common._internal import _encode_value
 
 from src import observability
@@ -18,27 +18,25 @@ def test_sdk_init_worker_json_formatter_and_log_context(monkeypatch, capsys) -> 
     for k, v in (
         ("ENVIRONMENT", "local_dev"),
         ("SERVICE_VERSION", "abc1234"),
-        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"),
     ):
         monkeypatch.setenv(k, v)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     root = logging.getLogger()
     saved_handlers = list(root.handlers)
     root.handlers.clear()
-    providers = init_worker("finance-report-backend", set_global=False)
-    assert isinstance(providers, TelemetryProviders)
     try:
-        assert current_request_id() is None
-        with bind_log_context(audit_event="statement.parse", request_id="req-42"):
-            logging.getLogger("test.logger").info("Account S1234567A failed")
-        lines = [line for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
-        payload = json.loads(lines[-1])
-        assert payload["service.name"] == "finance-report-backend"
-        assert payload["deployment.environment.name"] == "local_dev"
-        assert payload["service.version"] == "abc1234"
-        assert payload["audit_event"] == "statement.parse"
-        assert payload["request_id"] == "req-42"
+        with Telemetry.init("finance-report-backend"):
+            assert current_request_id() is None
+            with bind_log_context(audit_event="statement.parse", request_id="req-42"):
+                logging.getLogger("test.logger").info("Account S1234567A failed")
+            lines = [line for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
+            payload = json.loads(lines[-1])
+            assert payload["service.name"] == "finance-report-backend"
+            assert payload["deployment.environment.name"] == "local_dev"
+            assert payload["service.version"] == "abc1234"
+            assert payload["audit_event"] == "statement.parse"
+            assert payload["request_id"] == "req-42"
     finally:
-        providers.shutdown()
         root.handlers[:] = saved_handlers
 
 
@@ -97,13 +95,9 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
 
     try:
         logging.getLogger().handlers.clear()
-        init_worker(
-            observability.settings.otel_service_name,
-            strict=False,
-            log_level=logging.INFO,
-            set_global=False,
-            environ={"ENVIRONMENT": observability.settings.environment, "OTEL_SDK_DISABLED": "true"},
-        )
+        monkeypatch.setenv("ENVIRONMENT", observability.settings.environment)
+        monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+        Telemetry.init(observability.settings.otel_service_name, log_level=logging.INFO)
         with patch.object(structlog, "is_configured", return_value=False):
             get_logger("test.sdk.logging").info("statement.logged", amount_count=2)
         pl = json.loads(stream.getvalue().strip().splitlines()[-1])
@@ -145,13 +139,9 @@ def test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog(monk
     monkeypatch.setattr("sys.stdout", stream)
     try:
         root.handlers.clear()
-        init_worker(
-            observability.settings.otel_service_name,
-            strict=False,
-            log_level=logging.INFO,
-            set_global=False,
-            environ={"ENVIRONMENT": observability.settings.environment, "OTEL_SDK_DISABLED": "true"},
-        )
+        monkeypatch.setenv("ENVIRONMENT", observability.settings.environment)
+        monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+        Telemetry.init(observability.settings.otel_service_name, log_level=logging.INFO)
         root.setLevel(logging.INFO)
         with patch.object(structlog, "is_configured", return_value=False):
             get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))

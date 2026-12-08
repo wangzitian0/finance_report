@@ -28,7 +28,13 @@ from src.extraction import (
     statement_disposition_policy_for_user,
 )
 from src.identity import get_effective_base_currency
-from src.ledger import Account, AccountType, account_service, ledger_trace_policy_registry
+from src.ledger import (
+    AccountLike,
+    AccountType,
+    account_service,
+    get_account_by_id,
+    ledger_trace_policy_registry,
+)
 from src.portfolio import has_matching_posted_investment_trade
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
@@ -66,10 +72,10 @@ def _compose_reviewed_disposition_dependencies(db: AsyncSession) -> ReviewedDisp
 
 async def _active_user_account(
     db: AsyncSession, account_id: UUID | None, user_id: UUID, currency: str, expected_type: AccountType | None = None
-) -> Account | None:
+) -> AccountLike | None:
     if account_id is None:
         return None
-    acc = await db.get(Account, account_id)
+    acc = await get_account_by_id(db, account_id)
     if acc is None or acc.user_id != user_id or not acc.is_active or acc.currency != currency:
         return None
     if expected_type is not None and acc.type != expected_type:
@@ -85,7 +91,7 @@ async def _get_or_create_default_counter_account(
     *,
     name: str | None = None,
     code: str | None = None,
-) -> Account:
+) -> AccountLike:
     return await account_service.get_or_create_default_account(
         db,
         user_id=user_id,
@@ -136,7 +142,7 @@ def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
 
 async def _balance_sheet_disposition_for(
     db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion
-) -> tuple[EconomicIntent, Account, str, str] | None:
+) -> tuple[EconomicIntent, AccountLike, str, str] | None:
     booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
     if booking is None:
         return None
@@ -158,7 +164,7 @@ async def _balance_sheet_disposition_for(
 
 async def _accepted_suggestion_for(
     db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion | None
-) -> tuple[EconomicIntent, Account, str, str] | None:
+) -> tuple[EconomicIntent, AccountLike, str, str] | None:
     if suggestion is None:
         return None
     account = await _active_user_account(db, suggestion.account_id, user_id, txn.currency)
@@ -234,7 +240,7 @@ async def auto_fill_default_statement_dispositions(
 
     dependencies = _compose_reviewed_disposition_dependencies(db)
     resolved_count = 0
-    accounts_cache: dict[tuple[AccountType, str], Account] = {}
+    accounts_cache: dict[tuple[AccountType, str], AccountLike] = {}
     suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_txns])
     left_to_posting = await applied_rows_the_policy_accepts(
         db,

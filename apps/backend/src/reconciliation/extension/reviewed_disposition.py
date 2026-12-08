@@ -30,13 +30,12 @@ from src.extraction import (
 from src.platform import ResourceNotFoundError
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
-    Account,
     AccountType,
-    JournalEntry,
-    JournalEntryAuthorityState,
-    JournalEntryStatus,
+    JournalEntryLike,
     account_service,
-    current_anchored_journal_entries,
+    get_owned_account_or_none,
+    lock_anchored_non_void_entry_for_transaction,
+    lock_legacy_unproven_source_entry,
 )
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
@@ -112,21 +111,15 @@ async def _find_existing_entry(
     *,
     user_id: UUID,
     transaction_id: UUID,
-) -> JournalEntry | None:
-    result = await db.execute(
-        current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_id=f"statement-transaction:{transaction_id}",
-        )
-        # A source id by itself is historical metadata, not a proof that the
-        # reviewed financial command was accepted. Only the generic anchored
-        # writer can establish this command target.
-        .where(JournalEntry.status != JournalEntryStatus.VOID)
-        .limit(1)
-        .with_for_update()
+) -> JournalEntryLike | None:
+    # A source id by itself is historical metadata, not a proof that the
+    # reviewed financial command was accepted. Only the generic anchored
+    # writer can establish this command target.
+    return await lock_anchored_non_void_entry_for_transaction(
+        db,
+        user_id=user_id,
+        transaction_id=transaction_id,
     )
-    return result.scalar_one_or_none()
 
 
 async def _find_legacy_source_entry(
@@ -134,19 +127,14 @@ async def _find_legacy_source_entry(
     *,
     user_id: UUID,
     transaction_id: UUID,
-) -> JournalEntry | None:
+) -> JournalEntryLike | None:
     """Find historical source metadata that must be corrected before re-posting."""
-    result = await db.execute(
-        select(JournalEntry)
-        .where(JournalEntry.user_id == user_id)
-        .where(JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES))
-        .where(JournalEntry.source_id == transaction_id)
-        .where(JournalEntry.decision_authority_state == JournalEntryAuthorityState.LEGACY_UNPROVEN)
-        .where(JournalEntry.status != JournalEntryStatus.VOID)
-        .limit(1)
-        .with_for_update()
+    return await lock_legacy_unproven_source_entry(
+        db,
+        user_id=user_id,
+        transaction_id=transaction_id,
+        source_types=STATEMENT_SOURCE_TYPES,
     )
-    return result.scalar_one_or_none()
 
 
 async def _lock_txn_statements(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
@@ -162,7 +150,7 @@ async def submit_reviewed_disposition(
     command: ReviewedDispositionCommand,
     dependencies: ReviewedDispositionDependencies,
     base_currency: str | None = None,
-) -> JournalEntry:
+) -> JournalEntryLike:
     """Append one reviewed causal decision and post its single source entry.
 
     Follows the global lock order: StatementSummary -> AtomicTransaction ->
@@ -189,13 +177,12 @@ async def submit_reviewed_disposition(
     if matched_result.scalar_one_or_none() is not None:
         raise ReviewedDispositionError("Transaction already has a reconciliation match")
 
-    counter_result = await db.execute(
-        select(Account)
-        .where(Account.id == command.counter_account_id)
-        .where(Account.user_id == user_id)
-        .with_for_update(read=True, key_share=True)
+    counter_account = await get_owned_account_or_none(
+        db,
+        user_id=user_id,
+        account_id=command.counter_account_id,
+        for_key_share=True,
     )
-    counter_account = counter_result.scalar_one_or_none()
     if counter_account is None:
         raise ReviewedDispositionError("Counter account not found")
     if not counter_account.is_active:

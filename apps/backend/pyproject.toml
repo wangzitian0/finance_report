@@ -42,10 +42,10 @@ dependencies = [
     # builds with `uv sync --frozen --no-dev`, which would otherwise exclude it
     # entirely and crash the app on import at container startup.
     # The `telemetry` extra installs `opentelemetry-instrumentation-logging` so
-    # `infra2_sdk.service.init_service` and `infra2_sdk.telemetry.init_worker`
-    # own OTel traces/metrics/logs, JSON logging, /livez, /readyz, and /health.
-    # The `llm` extra installs `pydantic-ai-slim[zai]`: `create_llm_agent` is the one model entry point (#3153).
-    "infra2-sdk[telemetry,llm,postgres] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.14.4/infra2_sdk-4.14.4-py3-none-any.whl",
+    # `infra2_sdk.service.init_service` and `infra2_sdk.telemetry.Telemetry`
+    # own OTel traces/metrics/logs, JSON logging, /livez, and /health.
+    # The `llm` extra installs `pydantic-ai-slim[openai,openrouter,zai]`: `create_llm_agent` is the one model entry point (#3153).
+    "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.8/infra2_sdk-4.15.8-py3-none-any.whl",
 ]
 
 [dependency-groups]

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import AtomicTransactionView, list_matching_description_atomic_transactions
-from src.ledger import AccountType, JournalEntry
+from src.ledger import AccountType, JournalEntryLike
 from src.reconciliation.base.config import ReconciliationConfig
 from src.reconciliation.base.scoring_engine import (
     ReconciliationConfidenceTier,
@@ -38,7 +38,7 @@ __all__ = [
 ]
 
 
-def score_business_logic(transaction: AtomicTransactionView, entry: JournalEntry) -> float:
+def score_business_logic(transaction: AtomicTransactionView, entry: JournalEntryLike) -> float:
     """Score business logic fit based on account types."""
     account_types = {line.account.type for line in entry.lines if line.account}
     has_asset = AccountType.ASSET in account_types

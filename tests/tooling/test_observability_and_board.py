@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest, resolve_check_cells
+from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -698,7 +698,7 @@ def test_quality_board_freshness_security_hardening_and_rendering(
     sdk_ids = [
         c.id
         for c in RuntimeHooksManifest.from_file(manifest_path).checks
-        if "scheduled_audit" in resolve_check_cells(c)
+        if "scheduled_audit" in c.resolve_cells()
     ]
     assert list(qb.expected_scheduled_audit_checks(manifest_path)) == sdk_ids
 

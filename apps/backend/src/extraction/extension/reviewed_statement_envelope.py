@@ -42,7 +42,7 @@ from src.extraction.orm.reviewed_statement_envelope import (
     StatementExtractionResultRecord,
 )
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import AccountType, get_owned_account_or_none
 from src.platform import ConflictError, ResourceNotFoundError, ValidationFailedError
 
 
@@ -516,9 +516,7 @@ async def confirm_reviewed_statement_envelope(
     _validate_command_against_source(command, source_result)
     institution = source_result.institution or command.institution
 
-    account = (
-        await db.execute(select(Account).where(Account.id == command.account_id, Account.user_id == user_id))
-    ).scalar_one_or_none()
+    account = await get_owned_account_or_none(db, user_id=user_id, account_id=command.account_id)
     if account is None or not account.is_active or account.type not in (AccountType.ASSET, AccountType.LIABILITY):
         raise ValidationFailedError("A user-owned active asset or liability custody account is required")
     if account.currency.strip().upper() != command.currency:

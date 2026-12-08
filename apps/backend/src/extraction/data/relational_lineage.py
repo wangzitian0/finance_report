@@ -10,7 +10,6 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction.base.contribution import ResolvedStatementContribution
@@ -21,10 +20,14 @@ from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSource
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    JournalEntry,
-    JournalLine,
+    JournalEntryLike,
+    JournalLineLike,
     OpeningPosition,
+    get_journal_entry_by_id,
+    get_journal_line_and_entry_by_line_id,
+    get_owned_journal_entry_view,
     has_opening_position_journal,
+    list_journal_entries_by_source_id,
     list_opening_positions,
 )
 
@@ -195,7 +198,7 @@ def txn_node_props(txn: AtomicTransaction) -> dict[str, Any]:
     }
 
 
-def entry_node_props(entry: JournalEntry) -> dict[str, Any]:
+def entry_node_props(entry: JournalEntryLike) -> dict[str, Any]:
     return {
         "source_type": entry.source_type.value,
         "source_id": str(entry.source_id) if entry.source_id else None,
@@ -203,7 +206,7 @@ def entry_node_props(entry: JournalEntry) -> dict[str, Any]:
     }
 
 
-def line_node_props(line: JournalLine) -> dict[str, Any]:
+def line_node_props(line: JournalLineLike) -> dict[str, Any]:
     return {
         "journal_entry_id": str(line.journal_entry_id),
         "account_id": str(line.account_id),
@@ -476,7 +479,7 @@ async def _populate_entry_lineage(
     *,
     acc: _GraphAccumulator,
     user_id: UUID,
-    entry: JournalEntry,
+    entry: JournalEntryLike,
     direction: str,
     contribution_resolver: ContributionResolver | None,
     blockers: list[EvidenceLineageBlocker],
@@ -621,16 +624,11 @@ async def _populate_atomic_downstream(
     txn: AtomicTransaction,
     txn_node: RelationalLineageNode,
 ) -> None:
-    entries = list(
-        (
-            await db.execute(
-                select(JournalEntry)
-                .where(JournalEntry.user_id == user_id, JournalEntry.source_id == txn.id)
-                .options(selectinload(JournalEntry.lines))
-            )
-        )
-        .scalars()
-        .all()
+    entries = await list_journal_entries_by_source_id(
+        db,
+        user_id=user_id,
+        source_id=txn.id,
+        include_lines=True,
     )
     for entry in entries:
         entry_node = acc.add_node(
@@ -670,14 +668,7 @@ async def load_relational_lineage(
     anchor: RelationalLineageNode | None = None
 
     if entity_type == "journal_line":
-        row = (
-            await db.execute(
-                select(JournalLine, JournalEntry)
-                .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-                .where(JournalLine.id == entity_id)
-                .limit(1)
-            )
-        ).first()
+        row = await get_journal_line_and_entry_by_line_id(db, entity_id)
         if row is None:
             return _missing_bundle()
         line, entry = row
@@ -689,11 +680,8 @@ async def load_relational_lineage(
                     EvidenceLineageBlocker("cross_user_lineage_blocked", "Journal line belongs to another user.")
                 ],
             )
-        full_entry = (
-            await db.execute(
-                select(JournalEntry).where(JournalEntry.id == entry.id).options(selectinload(JournalEntry.lines))
-            )
-        ).scalar_one()
+        full_entry = await get_journal_entry_by_id(db, entry.id, include_lines=True)
+        assert full_entry is not None
         entry_node = await _populate_entry_lineage(
             db,
             acc=acc,
@@ -712,11 +700,7 @@ async def load_relational_lineage(
         acc.add_edge(from_node=entry_node, to_node=anchor, relation="contains")
 
     elif entity_type == "journal_entry":
-        entry = (
-            await db.execute(
-                select(JournalEntry).where(JournalEntry.id == entity_id).options(selectinload(JournalEntry.lines))
-            )
-        ).scalar_one_or_none()
+        entry = await get_journal_entry_by_id(db, entity_id, include_lines=True)
         if entry is None:
             return _missing_bundle()
         if entry.user_id != user_id:
@@ -768,13 +752,12 @@ async def load_relational_lineage(
                 properties={"adapter": "opening_position"},
             )
         if pos.journal_entry_id is not None and direction in {"downstream", "both"}:
-            entry = (
-                await db.execute(
-                    select(JournalEntry)
-                    .where(JournalEntry.user_id == user_id, JournalEntry.id == pos.journal_entry_id)
-                    .options(selectinload(JournalEntry.lines))
-                )
-            ).scalar_one_or_none()
+            entry = await get_owned_journal_entry_view(
+                db,
+                user_id=user_id,
+                entry_id=pos.journal_entry_id,
+                include_lines=True,
+            )
             if entry is not None:
                 entry_node = acc.add_node(
                     node_kind="ledger_entry",

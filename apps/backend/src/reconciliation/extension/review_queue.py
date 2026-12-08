@@ -8,7 +8,6 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.extraction import (
     filter_owned_atomic_transaction_ids,
@@ -16,11 +15,13 @@ from src.extraction import (
     list_user_atomic_transaction_ids,
 )
 from src.ledger import (
-    JournalEntry,
+    JournalEntryLike,
     JournalEntryStatus,
-    JournalLine,
-    current_anchored_journal_entries,
-    mark_journal_entry_reconciled,
+    get_journal_entry_by_id,
+    list_anchored_entries_by_ids,
+    list_anchored_non_void_entries_for_transactions,
+    list_non_void_processing_entry_ids,
+    mark_journal_entries_reconciled_by_ids,
 )
 from src.observability import get_logger
 from src.reconciliation.base.errors import (
@@ -35,33 +36,6 @@ from src.reconciliation.extension.matching import sync_reconciliation_matches_jo
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
 logger = get_logger(__name__)
-
-
-def _anchored_entries(
-    *,
-    user_id: UUID,
-    transaction_id: UUID | None = None,
-    transaction_ids: Sequence[UUID] | None = None,
-):
-    """Return entries whose exact command was validated before persistence.
-
-    The journal owns only an immutable decision id. Audit's projection resolves
-    its current target and causal authority from the canonical TraceRecord graph.
-    """
-    query = current_anchored_journal_entries(user_id=user_id)
-    if transaction_ids is not None:
-        return current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_ids=[f"statement-transaction:{tid}" for tid in transaction_ids],
-        )
-    if transaction_id is not None:
-        query = current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_id=f"statement-transaction:{transaction_id}",
-        )
-    return query
 
 
 async def get_pending_items(
@@ -136,22 +110,16 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
     missing_txn_ids = [
         match.atomic_txn_id for match in pending if not match.journal_entry_ids and match.atomic_txn_id in txns
     ]
-    preloaded_entries: dict[UUID, JournalEntry] = {}
+    preloaded_entries: dict[UUID, JournalEntryLike] = {}
     if missing_txn_ids:
-        matched_entries = (
-            (
-                await db.execute(
-                    _anchored_entries(user_id=user_id, transaction_ids=missing_txn_ids)
-                    .where(JournalEntry.status != JournalEntryStatus.VOID)
-                    .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
-                    .order_by(JournalEntry.created_at, JournalEntry.id)
-                    .with_for_update(of=JournalEntry)
-                )
-            )
-            .scalars()
-            .all()
+        matched_entries = await list_anchored_non_void_entries_for_transactions(
+            db,
+            user_id=user_id,
+            transaction_ids=missing_txn_ids,
+            for_update=True,
+            include_lines_with_account=True,
         )
-        entries_by_txn: dict[UUID, JournalEntry] = {}
+        entries_by_txn: dict[UUID, JournalEntryLike] = {}
         for entry in matched_entries:
             if entry.source_id is not None and entry.source_id not in entries_by_txn:
                 entries_by_txn[entry.source_id] = entry
@@ -175,13 +143,12 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
         entries.update(
             {
                 e.id: e
-                for e in (
-                    await db.execute(
-                        _anchored_entries(user_id=user_id)
-                        .where(JournalEntry.id.in_(remaining_ids))
-                        .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
-                    )
-                ).scalars()
+                for e in await list_anchored_entries_by_ids(
+                    db,
+                    user_id=user_id,
+                    entry_ids=remaining_ids,
+                    include_lines_with_account=True,
+                )
             }
         )
     for match in pending:
@@ -200,16 +167,15 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 )
         match.status = ReconciliationStatus.ACCEPTED
         match.version += 1
-        for entry in (entries[i] for i in ids if i in entries):
-            mark_journal_entry_reconciled(entry)
+    all_accepted_ids = {i for ids in entry_ids_by_match.values() for i in ids if i in entries}
+    reconciled_ids = await mark_journal_entries_reconciled_by_ids(
+        db,
+        user_id=user_id,
+        entry_ids=all_accepted_ids,
+    )
     await db.flush()
     await sync_reconciliation_matches_journal_entry_links_batch(db, pending, user_id=user_id, known_candidates=entries)
-    return sum(
-        entries[i].status == JournalEntryStatus.RECONCILED
-        for ids in entry_ids_by_match.values()
-        for i in ids
-        if i in entries
-    )
+    return sum(i in reconciled_ids for ids in entry_ids_by_match.values() for i in ids if i in entries)
 
 
 async def accept_match(
@@ -272,19 +238,16 @@ async def supersede_transaction_transfer_legs(
 
     processing_account = await find_processing_account(db, user_id)
     if processing_account is not None:
-        processing_entries_result = await db.execute(
-            select(JournalEntry.id)
-            .join(JournalLine, JournalEntry.id == JournalLine.journal_entry_id)
-            .where(JournalEntry.user_id == user_id)
-            .where(JournalEntry.source_id == transaction_id)
-            .where(JournalEntry.status != JournalEntryStatus.VOID)
-            .where(JournalLine.account_id == processing_account.id)
-        )
-        for eid in processing_entries_result.scalars().all():
+        for eid in await list_non_void_processing_entry_ids(
+            db,
+            user_id=user_id,
+            source_id=transaction_id,
+            processing_account_id=processing_account.id,
+        ):
             entry_ids_to_void.add(eid)
 
     for eid in entry_ids_to_void:
-        entry = await db.get(JournalEntry, eid)
+        entry = await get_journal_entry_by_id(db, eid)
         if entry is not None and entry.status != JournalEntryStatus.VOID:
             await void_journal_entry(
                 db,

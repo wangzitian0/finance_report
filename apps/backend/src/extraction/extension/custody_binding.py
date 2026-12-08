@@ -17,7 +17,14 @@ from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountCreate, AccountType, JournalLine, account_service
+from src.ledger import (
+    AccountCreate,
+    AccountLike,
+    AccountType,
+    account_service,
+    cash_custody_account_ids_subquery,
+    get_account_by_id,
+)
 from src.platform import ValidationFailedError
 
 
@@ -27,7 +34,7 @@ class CustodyBindingNotEstablishedError(ExtractionError):
 
 @dataclass(frozen=True, slots=True)
 class BankCustodyAllocation:
-    account: Account
+    account: AccountLike
     binding: BankCustodyBinding
     account_created: bool
     binding_created: bool
@@ -172,25 +179,19 @@ async def coverage_bank_custody_account_ids(
             StatementSummary.status == BankStatementStatus.APPROVED,
         ),
     )
-    is_cash_custody_asset = and_(
-        Account.type == AccountType.ASSET,
-        Account.is_system.is_(False),
-        Account.is_active.is_(True),
-        or_(Account.code.is_(None), Account.code != "1300"),
-    )
+    cash_custody_ids = cash_custody_account_ids_subquery(user_id)
     primary_accounts = (
         select(StatementSummary.account_id.label("account_id"))
         .outerjoin(
             StatementExtractionResultRecord,
             StatementExtractionResultRecord.id == StatementSummary.current_extraction_result_id,
         )
-        .join(Account, Account.id == StatementSummary.account_id)
         .where(
             StatementSummary.user_id == user_id,
             StatementSummary.account_id.is_not(None),
+            StatementSummary.account_id.in_(cash_custody_ids),
             period_start <= as_of,
             is_bank_source,
-            is_cash_custody_asset,
         )
     )
     secondary_accounts = (
@@ -207,13 +208,12 @@ async def coverage_bank_custody_account_ids(
             StatementExtractionResultRecord,
             StatementExtractionResultRecord.id == StatementSummary.current_extraction_result_id,
         )
-        .join(Account, Account.id == BankCustodyBinding.account_id)
         .where(
             StatementSummary.user_id == user_id,
             StatementSummary.account_last4.is_not(None),
+            BankCustodyBinding.account_id.in_(cash_custody_ids),
             period_start <= as_of,
             is_bank_source,
-            is_cash_custody_asset,
         )
     )
     custody_cte = union(primary_accounts, secondary_accounts).cte("custody_accounts")
@@ -279,8 +279,8 @@ async def resolve_cash_flow_custody_ids(
 
 async def validate_custody_account(
     db: AsyncSession, *, user_id: UUID, account_id: UUID, currency: str | None
-) -> Account:
-    account = await db.get(Account, account_id)
+) -> AccountLike:
+    account = await get_account_by_id(db, account_id)
     if account is None or account.user_id != user_id:
         raise ExtractionError("Custody account must be owned by the importing user")
     if account.type not in (AccountType.ASSET, AccountType.LIABILITY) or account.is_system:
@@ -488,15 +488,13 @@ async def release_rejected_custody(db: AsyncSession, allocation: BankCustodyAllo
         )
         .limit(1)
     )
-    used_journal = await db.scalar(
-        select(JournalLine.id).where(JournalLine.account_id == allocation.account.id).limit(1)
-    )
-    if used_source is not None or used_journal is not None:
+    used_journal = await account_service.account_has_journal_lines(db, allocation.account.id)
+    if used_source is not None or used_journal:
         return
     await db.delete(allocation.binding)
     await db.flush()
     if allocation.account_created:
-        await account_service.delete_account_row(db, allocation.account)
+        await account_service.delete_account_by_id(db, allocation.account.id)
 
 
 async def resolve_bank_custody_account(
@@ -509,7 +507,7 @@ async def resolve_bank_custody_account(
     account_id: UUID | None = None,
     create_if_missing: bool = True,
     account_type: AccountType = AccountType.ASSET,
-) -> Account:
+) -> AccountLike:
     """Public custody boundary for explicit creation, selection, and mapped posting."""
     try:
         allocation = await resolve_bank_custody(

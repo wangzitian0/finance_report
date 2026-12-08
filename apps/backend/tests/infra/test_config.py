@@ -11,6 +11,7 @@ from infra2_sdk.llm import LlmSettings
 from pydantic import ValidationError
 
 from src.config import (
+    DEFAULT_LLM_ROLE_MODELS,
     ENV_SOURCE_CLASSES,
     Settings,
     _extract_env_candidate_names,
@@ -28,7 +29,9 @@ def test_parse_helpers_and_to_llm_settings() -> None:
     assert parse_key_value_pairs(None) == {}
     assert parse_key_value_pairs("a=1, ,invalid,b=two,=ignored,c=") == {"a": "1", "b": "two"}
     s = Settings(_env_file=None)
-    llm = s.to_llm_settings()
+    with pytest.raises(ValueError, match="api_key is required"):
+        s.to_llm_settings()
+    llm = s.to_llm_settings(allow_empty_api_key=True)
     assert (
         llm.provider,
         llm.base_url,
@@ -150,13 +153,13 @@ def test_config_contracts_formats_pool_and_model_roles(monkeypatch) -> None:
         monkeypatch.delenv(k, raising=False)
     for k in ("NEXT_PUBLIC_APP_URL", "OTEL_RESOURCE_ATTRIBUTES"):
         monkeypatch.setenv(k, "")
-    s, sdk = Settings(_env_file=None), LlmSettings()
+    s = Settings(_env_file=None)
     # The pool keeps each connection that it opens: no overflow (#3347).
     assert (s.db_pool_size, s.db_pool_max_overflow) == (15, 0)
     assert (s.large_model, s.small_model, s.multimodal_model) == (
-        sdk.role_model("large"),
-        sdk.role_model("small"),
-        sdk.role_model("multimodal"),
+        DEFAULT_LLM_ROLE_MODELS["large_model"],
+        DEFAULT_LLM_ROLE_MODELS["small_model"],
+        DEFAULT_LLM_ROLE_MODELS["multimodal_model"],
     )
     assert all(field not in ENV_SOURCE_CLASSES for field in ("large_model", "small_model", "multimodal_model"))
     assert (s.next_public_app_url, s.otel_resource_attributes) == ("http://localhost:3000", None)
@@ -198,18 +201,15 @@ def test_AC_runtime_env_ai_key_alias_1_resolution_and_probe(monkeypatch, tmp_pat
     ):
         s = _ai_alias_settings(monkeypatch, **env)
         with patch("httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=200))):
-            assert (
-                asyncio.run(
-                    LlmCheck(
-                        api_key=s.ai_api_key,
-                        provider=s.ai_provider,
-                        small_model=s.small_model,
-                        multimodal_model=s.multimodal_model,
-                        base_url=s.ai_base_url,
-                    ).probe()
-                ).status.value
-                == expected_status
-            )
+            assert asyncio.run(
+                LlmCheck(
+                    api_key=s.ai_api_key,
+                    provider=s.ai_provider,
+                    small_model=s.small_model,
+                    multimodal_model=s.multimodal_model,
+                    base_url=s.ai_base_url,
+                ).probe()
+            ).ok is (expected_status == "present")
 
 
 _LLM_NAMES = ("LLM_PROVIDER", "AI_PROVIDER", "LLM_BASE_URL", "AI_BASE_URL")
@@ -241,4 +241,4 @@ def test_AC_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> 
 @pytest.mark.no_db
 def test_AC_runtime_env_llm_api_key_store_key_is_llm_api_key() -> None:
     assert Settings.model_fields["ai_api_key"].json_schema_extra["store_key"] == "LLM_API_KEY"
-    assert ENV_SOURCE_CLASSES["ai_api_key"]["store_key"] == "LLM_API_KEY"
+    assert ENV_SOURCE_CLASSES["ai_api_key"] == {"sensitive": True, "empty_ok": True}

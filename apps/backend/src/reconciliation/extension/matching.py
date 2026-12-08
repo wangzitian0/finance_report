@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, select, text
@@ -16,9 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.extraction import AtomicTransactionView, get_atomic_transaction_user_ids, reconciliation_enabled
 from src.ledger import (
-    JournalEntry,
+    JournalEntryLike,
     JournalEntryStatus,
     find_transfer_pairs,
+    list_journal_entry_owners_by_ids,
     mark_journal_entry_reconciled,
 )
 from src.llm import ModelCallFailed, ai_semantic_score
@@ -55,8 +57,8 @@ class MatchingContext:
 
     config: ReconciliationConfig
     base_currency: str
-    entries_by_id: dict[str, JournalEntry]
-    get_candidates_for_date: Callable[[date], list[JournalEntry]]
+    entries_by_id: dict[str, JournalEntryLike]
+    get_candidates_for_date: Callable[[date], list[JournalEntryLike]]
     get_cached_pattern_score: Callable[[AtomicTransactionView], Awaitable[float]]
     semantic_scores: Mapping[str, int | None] | None = None
     consumed_entry_ids: set[str] = field(default_factory=set)
@@ -77,7 +79,7 @@ async def _acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None
 
 def _build_candidate_semantic_prompt(
     transaction: AtomicTransactionView,
-    entries: Sequence[JournalEntry],
+    entries: Sequence[JournalEntryLike],
     scores: Mapping[str, float | str],
 ) -> str | None:
     """Build the semantic scoring prompt for a candidate match when an entry is present."""
@@ -105,7 +107,7 @@ async def _score_or_none(prompt: str) -> tuple[int | None, bool]:
 async def _calculate_candidate_score(
     db: AsyncSession,
     transaction: AtomicTransactionView,
-    entries: list[JournalEntry],
+    entries: list[JournalEntryLike],
     config: ReconciliationConfig,
     user_id: UUID,
     *,
@@ -156,7 +158,7 @@ async def _calculate_candidate_score(
 async def score_single(
     db: AsyncSession,
     transaction: AtomicTransactionView,
-    entries: list[JournalEntry],
+    entries: list[JournalEntryLike],
     config: ReconciliationConfig,
     user_id: UUID,
     *,
@@ -180,7 +182,7 @@ async def score_single(
 async def score_group(
     db: AsyncSession,
     transaction: AtomicTransactionView,
-    entries: list[JournalEntry],
+    entries: list[JournalEntryLike],
     config: ReconciliationConfig,
     user_id: UUID,
     *,
@@ -207,7 +209,7 @@ def _collect_ambiguous_semantic_prompts(
     transactions: Sequence[AtomicTransactionView],
     config: ReconciliationConfig,
     base_currency: str,
-    get_candidates_for_date: Callable[[date], list[JournalEntry]],
+    get_candidates_for_date: Callable[[date], list[JournalEntryLike]],
     history_scores: Mapping[UUID, float],
 ) -> list[str]:
     """Collect unique semantic prompts for candidates scoring in the 60-84 hybrid range."""
@@ -216,7 +218,7 @@ def _collect_ambiguous_semantic_prompts(
 
     def _record_if_ambiguous(
         transaction: AtomicTransactionView,
-        entries: Sequence[JournalEntry],
+        entries: Sequence[JournalEntryLike],
         candidate: MatchCandidate,
     ) -> None:
         if not (
@@ -335,7 +337,7 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
     return {match.atomic_txn_id for match in result.scalars().all() if match.journal_entry_ids}
 
 
-def _mark_auto_accepted_entry_reconciled(entry: JournalEntry) -> None:
+def _mark_auto_accepted_entry_reconciled(entry: Any) -> None:
     mark_journal_entry_reconciled(entry, promote_source_type=JournalEntrySourceType.AUTO_MATCHED)
 
 
@@ -377,7 +379,7 @@ async def execute_matching(
     )
     entries_by_id = {str(entry.id): entry for entry in all_candidates}
 
-    def get_candidates_for_date(txn_date: date) -> list[JournalEntry]:
+    def get_candidates_for_date(txn_date: date) -> list[JournalEntryLike]:
         d_start = txn_date - timedelta(days=config.date_days)
         d_end = txn_date + timedelta(days=config.date_days)
         return [c for c in all_candidates if d_start <= c.entry_date <= d_end]
@@ -559,7 +561,7 @@ def _parse_unique_uuids(raw_values: Iterable[object]) -> list[UUID]:
 
 
 def _collect_known_candidates_by_user(
-    known_candidates: Mapping[UUID, JournalEntry] | Iterable[JournalEntry | UUID | str] | None,
+    known_candidates: Mapping[UUID, JournalEntryLike] | Iterable[JournalEntryLike | UUID | str] | None,
     user_id: UUID | None,
 ) -> dict[UUID, set[UUID]]:
     known_by_user: dict[UUID, set[UUID]] = {}
@@ -567,8 +569,11 @@ def _collect_known_candidates_by_user(
         return known_by_user
     items = known_candidates.values() if isinstance(known_candidates, Mapping) else known_candidates
     for item in items:
-        if isinstance(item, JournalEntry) and item.user_id is not None:
-            known_by_user.setdefault(item.user_id, set()).add(item.id)
+        if not isinstance(item, UUID | str):
+            item_id = getattr(item, "id", None)
+            item_user_id = getattr(item, "user_id", None)
+            if item_id is not None and item_user_id is not None:
+                known_by_user.setdefault(item_user_id, set()).add(item_id)
         elif user_id is not None and isinstance(item, UUID | str):
             try:
                 known_by_user.setdefault(user_id, set()).add(item if isinstance(item, UUID) else UUID(item))
@@ -582,7 +587,7 @@ async def sync_reconciliation_matches_journal_entry_links_batch(
     matches: Sequence[ReconciliationMatch],
     *,
     user_id: UUID | None = None,
-    known_candidates: Mapping[UUID, JournalEntry] | Iterable[JournalEntry | UUID | str] | None = None,
+    known_candidates: Mapping[UUID, JournalEntryLike] | Iterable[JournalEntryLike | UUID | str] | None = None,
 ) -> None:
     """Batch synchronize trusted reconciliation anchor links from compatibility JSONB lists."""
     if not matches:
@@ -610,11 +615,7 @@ async def sync_reconciliation_matches_journal_entry_links_batch(
             if eid not in known_valid_by_user.get(m_uid, set())
         }
         if unresolved_target_ids:
-            for eid, e_uid in (
-                await db.execute(
-                    select(JournalEntry.id, JournalEntry.user_id).where(JournalEntry.id.in_(unresolved_target_ids))
-                )
-            ).all():
+            for eid, e_uid in await list_journal_entry_owners_by_ids(db, entry_ids=unresolved_target_ids):
                 known_valid_by_user.setdefault(e_uid, set()).add(eid)
 
         for match in matches:

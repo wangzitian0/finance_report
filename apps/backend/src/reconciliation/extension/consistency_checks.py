@@ -4,7 +4,6 @@ from uuid import UUID
 
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.extraction import (
     AtomicTransactionView,
@@ -14,9 +13,9 @@ from src.extraction import (
     list_uploaded_doc_account_map,
 )
 from src.ledger import (
-    JournalEntry,
     TransferPair,
     find_transfer_pairs,
+    list_owned_journal_entries_by_ids,
 )
 from src.platform import paginate
 from src.reconciliation.base.errors import (
@@ -351,15 +350,15 @@ async def _persist_approved_transfer_pair_check(
     if out_entry_id is None or in_entry_id is None or currency is None:
         return
 
-    entries_result = await db.execute(
-        select(JournalEntry)
-        .options(selectinload(JournalEntry.lines))
-        .where(
-            JournalEntry.user_id == user_id,
-            JournalEntry.id.in_([out_entry_id, in_entry_id]),
+    entries = {
+        entry.id: entry
+        for entry in await list_owned_journal_entries_by_ids(
+            db,
+            user_id=user_id,
+            entry_ids=[out_entry_id, in_entry_id],
+            include_lines=True,
         )
-    )
-    entries = {entry.id: entry for entry in entries_result.scalars().all()}
+    }
     out_entry = entries.get(out_entry_id)
     in_entry = entries.get(in_entry_id)
     if out_entry is None or in_entry is None:

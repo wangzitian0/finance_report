@@ -483,18 +483,22 @@ def probe_runtime_health(
         latency_ms = round((time.monotonic() - started) * 1000.0, 1)
         payload = json.loads(raw.decode("utf-8"))
         raw_checks = payload.get("checks") or {}
+        raw_advisory = payload.get("advisory_checks") or {}
         checks_out: dict[str, dict[str, Any]] = {}
-        for name, entry in sorted(raw_checks.items()):
-            if isinstance(entry, Mapping):
-                raw_status = entry.get("status")
-                if raw_status is None and isinstance(entry.get("ok"), bool):
-                    raw_status = "present" if entry["ok"] else "absent"
-                checks_out[str(name)] = {
-                    "status": str(raw_status or "unknown"),
-                    "required": bool(entry.get("required", True)),
-                    "detail": str(entry.get("detail") or "")[:180],
-                    "duration_ms": round(float(entry.get("duration_ms") or 0.0), 1),
-                }
+        for is_required, source_map in ((True, raw_checks), (False, raw_advisory)):
+            if not isinstance(source_map, Mapping):
+                continue
+            for name, entry in sorted(source_map.items()):
+                if isinstance(entry, Mapping):
+                    raw_status = entry.get("status")
+                    if raw_status is None and isinstance(entry.get("ok"), bool):
+                        raw_status = "present" if entry["ok"] else "absent"
+                    checks_out[str(name)] = {
+                        "status": str(raw_status or "unknown"),
+                        "required": bool(entry.get("required", is_required)),
+                        "detail": str(entry.get("detail") or "")[:180],
+                        "duration_ms": round(float(entry.get("duration_ms") or 0.0), 1),
+                    }
         return {
             "env": label,
             "url": url,

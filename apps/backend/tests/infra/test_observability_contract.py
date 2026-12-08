@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from infra2_sdk.telemetry import init_worker
+from infra2_sdk.telemetry import Telemetry
 from pydantic import ValidationError
 
 from src import observability as observability_module
@@ -130,8 +130,7 @@ def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> N
     monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "local_dev")
     logging.getLogger().handlers.clear()
-    providers = init_worker("backend", set_global=False)
-    try:
+    with Telemetry.init("backend"):
         telemetry_metrics_module.configure_otel_metrics()
         logging.getLogger("test").info("startup")
         lines = [line for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
@@ -140,9 +139,6 @@ def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> N
             payload["message"],
             payload["service.name"],
         ) == ("startup", "backend")
-    finally:
-        if providers is not None:
-            providers.shutdown()
 
 
 @pytest.mark.parametrize("debug", [True, False])
@@ -265,7 +261,7 @@ def test_AC10_9_and_AC10_11_status_startup_redaction_and_callsites(monkeypatch) 
     assert "error_body=" not in extraction and "safe_error_message=" in extraction
 
 
-async def test_AC10_9_3_and_10_4_health_instrumentation_and_logger_ast(monkeypatch) -> None:
+async def test_AC10_9_3_and_10_4_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> None:
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from src import main as main_module
@@ -279,11 +275,11 @@ async def test_AC10_9_3_and_10_4_health_instrumentation_and_logger_ast(monkeypat
         resp = await client.get("/health?full=1")
     pl = resp.json()
     assert resp.status_code == 200 and (
-        pl["checks"]["database"]["status"],
-        pl["checks"]["object_storage"]["status"],
+        pl["checks"]["database"]["ok"],
+        pl["checks"]["object_storage"]["ok"],
         pl["observability"]["service_name"],
         pl["observability"]["deployment_environment"],
-    ) == ("present", "present", "finance-report-backend", "production")
+    ) == (True, True, "finance-report-backend", "production")
     assert "alert_rule_name" not in pl["observability"] and "collector:4318" not in json.dumps(pl)
 
     src_main = _read(REPO_ROOT / "apps/backend/src/main.py")
@@ -336,15 +332,13 @@ async def test_AC10_9_3_and_10_4_health_instrumentation_and_logger_ast(monkeypat
         ENVIRONMENT="production",
         OTEL_SERVICE_NAME="finance-report-backend",
         SERVICE_VERSION="abc1234",
-        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+        OTEL_EXPORTER_OTLP_ENDPOINT=None,
     )
-    providers = init_worker("finance-report-backend", strict=True, set_global=False)
-    try:
-        attrs = dict(providers.tracer_provider.resource.attributes)
-        assert (attrs.get("service.version"), attrs.get("service.name")) == ("abc1234", "finance-report-backend")
-    finally:
-        if providers is not None:
-            providers.shutdown()
+    with Telemetry.init("finance-report-backend"):
+        logging.getLogger("test.identity").info("identity-check")
+    raw_lines = [line for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
+    attrs = json.loads(raw_lines[-1])
+    assert (attrs.get("service.version"), attrs.get("service.name")) == ("abc1234", "finance-report-backend")
 
     enabled, disabled = (
         FastAPI(telemetry={"tracing": True, "tracer_provider": object()}),

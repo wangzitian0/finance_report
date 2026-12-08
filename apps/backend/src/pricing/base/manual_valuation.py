@@ -25,7 +25,7 @@ class ManualValuationComponentType(str, Enum):
     OTHER_ASSET = "other_asset"
     OTHER_LIABILITY = "other_liability"
     # Appended via PostgreSQL ALTER TYPE ... ADD VALUE; keep append order so
-    # infra2_sdk.storage check-schema sees matching enumsortorder across envs.
+    # infra2_sdk.delivery check-schema sees matching enumsortorder across envs.
     RETIREMENT_ACCOUNT = "retirement_account"
     SOCIAL_SECURITY_PERSONAL_ACCOUNT = "social_security_personal_account"
     LONG_TERM_BENEFIT_ASSET = "long_term_benefit_asset"

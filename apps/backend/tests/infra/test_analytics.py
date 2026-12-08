@@ -1,59 +1,49 @@
 from __future__ import annotations
 
-import types
 from typing import Any
+
+import pytest
 
 from src.config import settings
 from src.observability import analytics
-import pytest
 
 pytestmark = pytest.mark.no_db
 
 
 def test_track_noop_posts_and_ignores_transport_errors(monkeypatch) -> None:
-    monkeypatch.setattr(
-        analytics.threading, "Thread", lambda target, args=(), **_kw: types.SimpleNamespace(start=lambda: target(*args))
-    )
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    monkeypatch.setattr(analytics, "track_event", lambda *a, **kw: (calls.append((a, kw)), True)[1])
     for k, v in (
         ("openpanel_client_id", ""),
         ("openpanel_api_url", "https://openpanel.example/api"),
         ("openpanel_environment", "production"),
     ):
         monkeypatch.setattr(settings, k, v)
-    posted: list[Any] = []
-    monkeypatch.setattr(analytics, "_post", lambda *a: posted.append(a))
-    assert analytics.track("report_generated") is False and posted == [] and analytics.is_configured() is False
+    assert analytics.track("report_generated") is False and calls == [] and analytics.is_configured() is False
 
     monkeypatch.setattr(settings, "openpanel_client_id", "62d5cfe0-test")
-    assert analytics.track("report_generated", {"framework_id": "us_gaap_like"}) is True and len(posted) == 1
-    body, cid, ep = posted[0]
-    assert (ep, cid, body["type"], body["payload"]["name"]) == (
-        "https://openpanel.example/api/track",
-        "62d5cfe0-test",
-        "track",
-        "report_generated",
-    )
-    assert "profileId" not in body["payload"] and body["payload"]["properties"] == {
+    assert analytics.track("report_generated", {"framework_id": "us_gaap_like"}) is True and len(calls) == 1
+    args, kw = calls[0]
+    assert args[0] == "report_generated"
+    assert args[1] == {
         "source": "backend",
         "deployment_environment": "production",
         "framework_id": "us_gaap_like",
     }
+    assert (kw["client_id"], kw["api_url"], kw["environment"], kw["background"]) == (
+        "62d5cfe0-test",
+        "https://openpanel.example/api",
+        "production",
+        True,
+    )
 
 
 def test_track_never_raises_on_transport_error(monkeypatch) -> None:
-    monkeypatch.setattr(
-        analytics.threading, "Thread", lambda target, args=(), **_kw: types.SimpleNamespace(start=lambda: target(*args))
-    )
     for k, v in (
         ("openpanel_client_id", "62d5cfe0-test"),
         ("openpanel_api_url", "https://openpanel.example/api"),
         ("openpanel_environment", "production"),
     ):
         monkeypatch.setattr(settings, k, v)
-    cm = types.SimpleNamespace(
-        __enter__=lambda s: s,
-        __exit__=lambda *_a: False,
-        post=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("connection refused")),
-    )
-    monkeypatch.setattr("httpx.Client", lambda *_a, **_k: cm)
+    monkeypatch.setattr("infra2_sdk.telemetry._post_openpanel_event", lambda *_a, **_k: False)
     assert analytics.track("report_generated") is True

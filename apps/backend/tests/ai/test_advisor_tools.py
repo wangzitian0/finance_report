@@ -135,7 +135,7 @@ async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools
     assert "total_transactions" in rec
 
 
-async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSession, test_user) -> None:
+async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSession, test_user, monkeypatch) -> None:
     cash = Account(user_id=test_user.id, name="Main Bank", type=AccountType.ASSET, currency="SGD")
     salary = Account(user_id=test_user.id, name="Salary", type=AccountType.INCOME, currency="SGD")
     db.add_all([cash, salary])
@@ -184,6 +184,7 @@ async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSess
             instructions=kwargs.get("instructions"),
         )
 
+    monkeypatch.setattr("src.config.settings.ai_api_key", "test-key")
     with patch("src.llm.extension.agent.create_llm_agent", side_effect=_patched_create):
         chunks = [
             chunk

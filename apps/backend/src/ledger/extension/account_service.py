@@ -522,6 +522,13 @@ async def delete_account_row(db: AsyncSession, account: Account) -> None:
     await db.flush()
 
 
+async def delete_account_by_id(db: AsyncSession, account_id: UUID) -> None:
+    """Delete an unreferenced Account ORM row by ID within the caller's transaction."""
+    account = await db.get(Account, account_id)
+    if account is not None:
+        await delete_account_row(db, account)
+
+
 async def delete_account(
     db: AsyncSession,
     user_id: UUID,

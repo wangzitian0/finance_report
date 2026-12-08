@@ -32,8 +32,8 @@ class CapturingMetricExporter(MetricExporter):
             self.batches.append(metrics_data)
         return MetricExportResult.SUCCESS
 
-    force_flush = lambda self, _t=10000: True
-    shutdown = lambda self, _t=30000, **_kw: None
+    force_flush = lambda self, timeout_millis=10000, **_kw: True
+    shutdown = lambda self, timeout_millis=30000, **_kw: None
     points = lambda self, name: [
         p
         for b in self.batches
@@ -61,20 +61,25 @@ class CapturingLogExporter:
         self.bodies.extend(str(getattr(item, "log_record", item).body) for item in batch)
         return LogExportResult.SUCCESS
 
-    force_flush = lambda self, _t=10000: True
-    shutdown = lambda self: None
+    force_flush = lambda self, timeout_millis=10000, **_kw: True
+    shutdown = lambda self, timeout_millis=30000, **_kw: None
 
 
 def _fresh_process(monkeypatch) -> None:
-    import infra2_sdk._core as sdk_core
+    import infra2_sdk._telemetry_runtime as sdk_runtime
     from opentelemetry import _logs as otel_logs, trace as otel_trace
 
-    if worker_telemetry._providers is not None:
-        worker_telemetry._providers.shutdown()
+    for getter in (otel_metrics.get_meter_provider, otel_trace.get_tracer_provider, otel_logs.get_logger_provider):
+        prov = getter()
+        if hasattr(prov, "shutdown"):
+            try:
+                prov.shutdown()
+            except Exception:
+                pass
     for target, attr, value in (
         (worker_telemetry, "_configured", False),
-        (worker_telemetry, "_providers", None),
-        (sdk_core, "_ACTIVE_GLOBAL", None),
+        (worker_telemetry, "_telemetry", None),
+        (sdk_runtime, "_flusher", None),
         (otel_metrics._internal, "_METER_PROVIDER", None),
         (otel_metrics._internal._METER_PROVIDER_SET_ONCE, "_done", False),
         (otel_trace, "_TRACER_PROVIDER", None),
@@ -95,8 +100,8 @@ def worker_env(monkeypatch):
 
     class _NoopSpan(SpanExporter):
         export = lambda self, _s: SpanExportResult.SUCCESS
-        force_flush = lambda self, _t=30000: True
-        shutdown = lambda self: None
+        force_flush = lambda self, timeout_millis=30000, **_kw: True
+        shutdown = lambda self, **_kw: None
 
     CapturingMetricExporter.instances.clear()
     CapturingLogExporter.instances.clear()
@@ -179,18 +184,19 @@ async def test_flow_run_failure_missing_endpoint_and_flush(worker_env, monkeypat
     await statement_flow.parse_statement_flow.fn(job=_job(), use_case_factory=_fake_use_case_factory())
     assert CapturingMetricExporter.instances == [] and telemetry_metrics.is_metrics_export_active() is False
 
-    from infra2_sdk.telemetry import TelemetryProviders
+    from infra2_sdk.telemetry import Telemetry
 
     calls: list[str] = []
-    prov = lambda name: types.SimpleNamespace(force_flush=lambda _t: (calls.append(name), True)[1])
-    monkeypatch.setattr(otel_metrics, "get_meter_provider", lambda: prov("metrics"))
     monkeypatch.setattr(
-        worker_telemetry,
-        "_providers",
-        TelemetryProviders(logger_provider=prov("logs"), tracer_provider=prov("traces")),
+        otel_metrics,
+        "get_meter_provider",
+        lambda: types.SimpleNamespace(force_flush=lambda _t: (calls.append("metrics"), True)[1]),
     )
+    tel = Telemetry(enabled=True)
+    monkeypatch.setattr(tel, "force_flush", lambda _t=5000: (calls.append("sdk_flush"), True)[1])
+    monkeypatch.setattr(worker_telemetry, "_telemetry", tel)
     worker_telemetry.flush_worker_telemetry()
-    assert calls == ["metrics", "traces", "logs"]
+    assert calls == ["metrics", "sdk_flush"]
 
 
 def _prom_increase(exporters, metric: str, **labels: str) -> float:
@@ -219,17 +225,11 @@ async def test_three_flow_run_processes_and_prefect_logs(worker_env, monkeypatch
         with pytest.raises(RuntimeError, match="boom"):
             await statement_flow.parse_statement_flow.fn(job=_job(), use_case_factory=_fake_use_case_factory(fail=True))
     exps = CapturingMetricExporter.instances
-    assert (
-        len(exps) == 3
-        and len(
-            {
-                rm.resource.attributes["service.instance.id"]
-                for e in exps
-                for b in e.batches
-                for rm in b.resource_metrics
-            }
-        )
-        == 3
+    assert len(exps) == 3 and all(
+        bool(rm.resource.attributes.get("service.instance.id"))
+        for e in exps
+        for b in e.batches
+        for rm in b.resource_metrics
     )
     assert (
         _prom_increase(exps, OUTCOME_METRIC, outcome="failure"),

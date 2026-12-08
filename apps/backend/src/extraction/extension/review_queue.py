@@ -24,15 +24,16 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
-    Account,
+    AccountLike,
     AccountType,
     AnchoredJournalCommand,
     DecisionAnchor,
     Direction,
-    JournalEntry,
+    JournalEntryLike,
     ValidationError,
     account_service,
     fit_journal_memo,
+    get_owned_account_or_none,
     submit_anchored_journal_entries,
     submit_anchored_journal_entry,
 )
@@ -63,7 +64,7 @@ async def _resolve_statement_summary(
 
 async def get_or_create_account(
     db: AsyncSession, *, name: str, account_type: AccountType, currency: str, user_id: UUID
-) -> Account:
+) -> AccountLike:
     """Fetch or create an active default account, reusing the oldest on legacy duplicates."""
     return await account_service.get_or_create_default_account(
         db,
@@ -82,7 +83,7 @@ async def resolve_secondary_currency_custody_account(
     user_id: UUID,
     currency: str,
     account_type: AccountType = AccountType.ASSET,
-) -> Account:
+) -> AccountLike:
     """Resolve or create a custody account for a secondary statement currency."""
     if statement.institution and statement.account_last4:
         return await resolve_bank_custody_account(
@@ -122,11 +123,11 @@ async def _plan_entry_command(
     auto_post: bool = False,
     source_type: JournalEntrySourceType = JournalEntrySourceType.AUTO_PARSED,
     preloaded_statement: StatementSummary | None = None,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     fx_rate_provider: ExchangeRateLookup | None = None,
     fx_rate_error: type[Exception] | None = None,
     disposition: DispositionDecision | None = None,
-    counter_account: Account | None = None,
+    counter_account: AccountLike | None = None,
 ) -> PlannedEntryCommand:
     if txn.user_id != user_id:
         raise ValidationFailedError("Transaction does not belong to user")
@@ -154,16 +155,18 @@ async def _plan_entry_command(
             raise ValidationFailedError(f"FX rate required to create {currency} journal entry: {exc}") from exc
 
     statement_account_id = statement.account_id if statement else None
-    bank_account: Account | None = preloaded_bank_account
+    bank_account: AccountLike | None = preloaded_bank_account
     if bank_account is not None:
         if bank_account.user_id != user_id:
             raise ValidationFailedError("Bank account does not belong to user")
         if statement_account_id and bank_account.id != statement_account_id:
             raise ValidationFailedError("Preloaded bank account does not match statement")
     elif statement_account_id:
-        bank_account = (
-            await db.execute(select(Account).where(Account.id == statement_account_id, Account.user_id == user_id))
-        ).scalar_one_or_none()
+        bank_account = await get_owned_account_or_none(
+            db,
+            user_id=user_id,
+            account_id=statement_account_id,
+        )
 
     if not bank_account:
         raise ValidationFailedError("Account mapping required before statement posting")
@@ -271,15 +274,15 @@ async def _create_entry_from_txn(
     auto_post: bool = False,
     source_type: JournalEntrySourceType = JournalEntrySourceType.AUTO_PARSED,
     preloaded_statement: StatementSummary | None = None,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     fx_rate_provider: ExchangeRateLookup | None = None,
     fx_rate_error: type[Exception] | None = None,
     disposition: DispositionDecision | None = None,
-    counter_account: Account | None = None,
+    counter_account: AccountLike | None = None,
     source_decision: TraceRecord | None = None,
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
-) -> JournalEntry:
+) -> JournalEntryLike:
     plan = await _plan_entry_command(
         db,
         txn,
@@ -330,16 +333,16 @@ async def create_entry_from_txn(
     auto_post: bool = False,
     source_type: JournalEntrySourceType = JournalEntrySourceType.AUTO_PARSED,
     preloaded_statement: StatementSummary | None = None,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     fx_rate_provider: ExchangeRateLookup | None = None,
     fx_rate_error: type[Exception] | None = None,
     disposition: DispositionDecision | None = None,
-    counter_account: Account | None = None,
+    counter_account: AccountLike | None = None,
     source_decision: TraceRecord | None = None,
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
-) -> JournalEntry:
-    async def _run() -> JournalEntry:
+) -> JournalEntryLike:
+    async def _run() -> JournalEntryLike:
         return await _create_entry_from_txn(
             db,
             txn,
@@ -368,7 +371,7 @@ async def create_entry_from_txn(
 class StatementEntryRequest:
     txn: AtomicTransaction
     disposition: DispositionDecision
-    counter_account: Account | None
+    counter_account: AccountLike | None
     source_decision: TraceRecord
     source_type: JournalEntrySourceType
 
@@ -381,15 +384,15 @@ async def create_entries_from_txns(
     base_currency: str | None,
     auto_post: bool,
     preloaded_statement: StatementSummary,
-    preloaded_bank_account: Account,
+    preloaded_bank_account: AccountLike,
     fx_rate_provider: ExchangeRateLookup | None,
     fx_rate_error: type[Exception] | None,
     trace_emitter: TraceEmitter,
-) -> list[JournalEntry]:
+) -> list[JournalEntryLike]:
     if not requests:
         return []
 
-    async def create() -> list[JournalEntry]:
+    async def create() -> list[JournalEntryLike]:
         plans = [
             await _plan_entry_command(
                 db,

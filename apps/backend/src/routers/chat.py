@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
-from infra2_sdk.service import sse_stream_response
+from infra2_sdk.service import sse_response
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.advisor import (
@@ -144,10 +144,10 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
         meta_payload["model_name"] = stream.model_name
     if advisor_metadata is not None and (advisor_metadata.citations or advisor_metadata.actions):
         meta_payload["advisor_metadata"] = advisor_metadata.model_dump(mode="json")
-    response: StreamingResponse = await sse_stream_response(
+    response: StreamingResponse = await sse_response(
         primed_stream(),
         meta=meta_payload,
-        scrub_error=lambda _exc: RuntimeError("AI service temporarily unavailable."),
+        on_error=lambda _exc: (503, "Service Unavailable", "AI service temporarily unavailable."),
     )
     for key, value in envelope.to_headers().items():
         response.headers[key] = value

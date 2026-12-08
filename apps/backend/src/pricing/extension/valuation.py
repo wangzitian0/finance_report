@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance, normalize_currency_code
 from src.audit.money import to_money
-from src.ledger import JournalEntry, JournalEntryStatus
+from src.ledger import list_non_void_source_ids
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
 from src.pricing.base.errors import NoObservationError, PricingError
@@ -347,15 +347,11 @@ class ValuationService:
         ).all()
         if snapshots:
             booked_ids = set(
-                (
-                    await db.scalars(
-                        select(JournalEntry.source_id).where(
-                            JournalEntry.user_id == user_id,
-                            JournalEntry.source_id.in_([s.id for s in snapshots]),
-                            JournalEntry.status != JournalEntryStatus.VOID,
-                        )
-                    )
-                ).all()
+                await list_non_void_source_ids(
+                    db,
+                    user_id=user_id,
+                    source_ids=[s.id for s in snapshots],
+                )
             )
             if booked_ids:
                 snapshots = [s for s in snapshots if s.id not in booked_ids]

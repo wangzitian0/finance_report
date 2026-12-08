@@ -17,7 +17,7 @@ from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
 from src.extraction import list_latest_atomic_positions_by_asset_broker
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.ledger import Account, AccountType, account_service
+from src.ledger import AccountLike, AccountType, account_service
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
 from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType
@@ -189,7 +189,7 @@ class PositionService:
 
     async def _get_or_create_broker_account(
         self, db: AsyncSession, user_id: UUID, broker_name: str, currency: str | None = None
-    ) -> Account:
+    ) -> AccountLike:
         """Find or create an asset account for the broker.
 
         A newly created account adopts the currency of the holding that triggered

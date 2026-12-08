@@ -16,7 +16,17 @@ from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Quantity, Unit
 from src.audit.unit_price import UnitPrice
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.ledger import Account, AccountType, Direction, Entry, JournalEntry, Leg, account_service, post_entry
+from src.ledger import (
+    AccountLike,
+    AccountType,
+    Direction,
+    Entry,
+    JournalEntryLike,
+    Leg,
+    account_service,
+    get_owned_account_or_none,
+    post_entry,
+)
 from src.platform import require_base_currency
 from src.portfolio.base.errors import InvestmentAccountingValidationError, PortfolioNotFoundError
 from src.portfolio.base.types import (
@@ -48,7 +58,7 @@ class InvestmentAccountingResult:
     """Result of posting an investment accounting transaction."""
 
     transaction: InvestmentTransaction
-    journal_entry: JournalEntry
+    journal_entry: JournalEntryLike
     position: ManagedPosition
     dividend: DividendIncome | None = None
 
@@ -649,7 +659,7 @@ class InvestmentAccountingService:
         code: str,
         name: str,
         currency: str,
-    ) -> Account:
+    ) -> AccountLike:
         return await account_service.get_or_create_default_account(
             db,
             user_id=user_id,
@@ -665,8 +675,8 @@ class InvestmentAccountingService:
         user_id: UUID,
         account_id: UUID,
         expected_type: AccountType,
-    ) -> Account:
-        account = await db.scalar(select(Account).where(Account.id == account_id, Account.user_id == user_id))
+    ) -> AccountLike:
+        account = await get_owned_account_or_none(db, user_id=user_id, account_id=account_id)
         if account is None:
             raise InvestmentAccountingValidationError(f"account {account_id} not found")
         if account.type != expected_type:

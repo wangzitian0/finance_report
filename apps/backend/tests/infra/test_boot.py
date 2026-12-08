@@ -8,10 +8,9 @@ import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from infra2_sdk.llm import LlmSettings
 
 from src.boot import Bootloader, BootMode, ServiceStatus
-from src.config import Settings
+from src.config import DEFAULT_LLM_ROLE_MODELS, Settings
 
 _ORIG_DB, _ORIG_S3 = Bootloader._check_database, Bootloader._check_s3
 ZAI_CODING_BASE_URL = "https://api.z.ai/api/coding/paas/v4"
@@ -51,11 +50,7 @@ _BASE_SETTINGS = {
     "api_rate_limit_requests": 300,
     "git_commit_sha": "deadbeef",
 }
-_SDK_ROLES = {
-    "large_model": LlmSettings().large_model,
-    "small_model": LlmSettings().small_model,
-    "multimodal_model": LlmSettings().multimodal_model,
-}
+_SDK_ROLES = dict(DEFAULT_LLM_ROLE_MODELS)
 _GUARD_DEV = {
     "secret_key": "dev_secret_key_change_in_prod",
     "database_url": "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report",
@@ -158,7 +153,7 @@ async def test_check_s3(mock_settings, error_msg: str | None) -> None:
     client = MagicMock()
     if error_msg:
         client.head_bucket.side_effect = Exception(error_msg)
-    with patch("infra2_sdk.storage.create_s3_client", return_value=client):
+    with patch("infra2_sdk.storage.S3.client", return_value=client):
         st = await Bootloader._check_s3()
     if error_msg:
         assert st.status == "error" and error_msg in str(st.message)
@@ -172,7 +167,7 @@ async def test_check_s3_readonly_across_all_tiers(mock_settings) -> None:
     for env_name in ("staging", "production", "prod", "preview", "prod-eu"):
         ro_client = MagicMock()
         mock_settings.environment = env_name
-        with patch("infra2_sdk.storage.create_s3_client", return_value=ro_client):
+        with patch("infra2_sdk.storage.S3.client", return_value=ro_client):
             st_ro = await Bootloader._check_s3()
         assert (st_ro.status, st_ro.service) == ("ok", "minio"), env_name
         assert ro_client.head_bucket.call_count == 1

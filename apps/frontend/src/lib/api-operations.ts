@@ -91,7 +91,6 @@ export const API_OPERATIONS = {
   "post_opening_balances_accounts_opening_balances_post": { method: "POST", path: "/api/accounts/opening-balances" },
   "post_reconciliation_adjustment_reconciliation_adjustments_post": { method: "POST", path: "/api/reconciliation/adjustments" },
   "preview_personal_report_package_reports_package_get": { method: "GET", path: "/api/reports/package" },
-  "readyz_readyz_get": { method: "GET", path: "/api/readyz" },
   "reconciliation_stats_reconciliation_stats_get": { method: "GET", path: "/api/reconciliation/stats" },
   "record_portfolio_trade_portfolio_trades_post": { method: "POST", path: "/api/portfolio/trades" },
   "register_auth_register_post": { method: "POST", path: "/api/auth/register" },

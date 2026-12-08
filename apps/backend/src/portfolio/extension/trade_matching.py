@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import TransactionDirection
-from src.ledger import JournalEntry, JournalEntryStatus
+from src.ledger import posted_journal_entry_ids_subquery
 from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType, ManagedPosition
 
 
@@ -48,18 +48,17 @@ async def has_matching_posted_investment_trade(
     )
     stmt = (
         select(InvestmentTransaction.id)
-        .join(JournalEntry, InvestmentTransaction.journal_entry_id == JournalEntry.id)
         .where(
             InvestmentTransaction.user_id == user_id,
             InvestmentTransaction.transaction_date == txn_date,
             InvestmentTransaction.currency == currency,
             InvestmentTransaction.transaction_type == expected,
             InvestmentTransaction.gross_amount == amount,
-            JournalEntry.status.in_((JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)),
+            InvestmentTransaction.journal_entry_id.in_(posted_journal_entry_ids_subquery(user_id)),
         )
         .limit(1)
     )
-    return (await db.scalar(stmt)) is not None
+    return (await db.execute(stmt)).scalar_one_or_none() is not None
 
 
 async def import_payload_brokerage_positions(
