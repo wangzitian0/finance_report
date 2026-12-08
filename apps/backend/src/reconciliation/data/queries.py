@@ -197,8 +197,6 @@ async def list_reconciliation_matches_page(
 ) -> tuple[Sequence[ReconciliationMatch], int]:
     """Return one paginated slice of user-owned reconciliation matches."""
     user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
-    if not user_txn_ids:
-        return [], 0
     clauses = [ReconciliationMatch.atomic_txn_id.in_(user_txn_ids)]
     if status is not None:
         clauses.append(ReconciliationMatch.status == status)
