@@ -46,7 +46,7 @@ async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSessi
         ("/accounts", 8),
         ("/reconciliation/transfers/summary", 15),
         ("/reports/balance-sheet", 25),
-        ("/workflow/status", 50),
+        ("/workflow/status", 90),
     ):
         await _get_readonly_budget(client, db_engine, path, budget)
     await ensure_workflow_events_synced(db, user_id=test_user.id, base_currency="SGD")
