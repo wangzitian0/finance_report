@@ -602,7 +602,9 @@ async def setup_runner_page(
     csv_bytes: bytes | None = None,
     base_url: str = APP_URL,
 ) -> str | None:
-    runner = ScenarioBenchmarkRunner(base_url=base_url, timeout=120.0)
+    # The user is on the explicit review path, as each E2E user without the marker
+    # product_defaults: auto-accept would approve the statement while the page reads it (#3359).
+    runner = ScenarioBenchmarkRunner(base_url=base_url, timeout=120.0, enable_ai=False)
     client, _, _ = runner.create_ephemeral_client(prefix)
     for name, acc_type in accounts:
         runner.create_account(client, name=name, type=acc_type, currency="SGD")
