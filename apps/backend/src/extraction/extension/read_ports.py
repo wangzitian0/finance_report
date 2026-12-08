@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import Numeric, String, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
@@ -22,7 +23,7 @@ from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 
 
-def _to_position_fact(row: AtomicPosition) -> AtomicPositionFact:
+def _to_position_fact(row: Any) -> AtomicPositionFact:
     return AtomicPositionFact(
         id=row.id,
         snapshot_date=row.snapshot_date,
@@ -30,13 +31,13 @@ def _to_position_fact(row: AtomicPosition) -> AtomicPositionFact:
         broker=row.broker,
         quantity=row.quantity,
         market_value=row.market_value,
-        cost_basis=row.cost_basis,
-        unit_cost=row.unit_cost,
+        cost_basis=getattr(row, "cost_basis", None),
+        unit_cost=getattr(row, "unit_cost", None),
         currency=row.currency,
-        asset_type=row.asset_type,
-        sector=row.sector,
-        geography=row.geography,
-        source_documents=row.source_documents,
+        asset_type=getattr(row, "asset_type", None),
+        sector=getattr(row, "sector", None),
+        geography=getattr(row, "geography", None),
+        source_documents=getattr(row, "source_documents", None),
     )
 
 
@@ -213,11 +214,9 @@ async def get_latest_atomic_position_for_asset(
     return _to_position_fact(row) if row is not None else None
 
 
-async def max_atomic_position_snapshot_date(db: AsyncSession, user_id: UUID) -> date | None:
-    """Return the latest snapshot date recorded for a user's atomic positions."""
-    return (
-        await db.execute(select(func.max(AtomicPosition.snapshot_date)).where(AtomicPosition.user_id == user_id))
-    ).scalar_one_or_none()
+def atomic_position_max_snapshot_date_scalar(user_id: UUID) -> ScalarSelect[date | None]:
+    """Return a scalar subquery yielding the user's latest atomic position snapshot date."""
+    return select(func.max(AtomicPosition.snapshot_date)).where(AtomicPosition.user_id == user_id).scalar_subquery()
 
 
 async def list_atomic_positions_for_user(
@@ -333,6 +332,7 @@ async def list_atomic_transaction_ids_in_date_range(
 
 __all__ = [
     "atomic_position_column_limits",
+    "atomic_position_max_snapshot_date_scalar",
     "batch_latest_atomic_positions_by_asset",
     "count_pending_statement_summaries",
     "get_latest_atomic_position_for_asset",
@@ -341,5 +341,4 @@ __all__ = [
     "list_atomic_positions_for_user",
     "list_atomic_transaction_ids_in_date_range",
     "list_latest_atomic_positions_by_asset_broker",
-    "max_atomic_position_snapshot_date",
 ]

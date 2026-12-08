@@ -178,7 +178,7 @@ from src.extraction.extension.read_ports import (
     list_atomic_positions_for_user,
     list_atomic_transaction_ids_in_date_range,
     list_latest_atomic_positions_by_asset_broker,
-    max_atomic_position_snapshot_date,
+    atomic_position_max_snapshot_date_scalar,
 )
 from src.extraction.extension.review_queue import (
     StatementEntryRequest,
@@ -405,7 +405,7 @@ __all__ = [
     "list_atomic_positions_for_user",
     "list_atomic_transaction_ids_in_date_range",
     "list_latest_atomic_positions_by_asset_broker",
-    "max_atomic_position_snapshot_date",
+    "atomic_position_max_snapshot_date_scalar",
     "BROKERAGE_IMPORT_FAILED_MESSAGE",
     "BROKERAGE_IMPORT_FAILURE_KEY",
     "BROKERAGE_IMPORTABLE_STATUSES",

@@ -24,10 +24,10 @@ from src.audit.ratio import Ratio
 from src.audit.unit_price import UnitPrice
 from src.extraction import (
     AtomicPositionFact,
+    atomic_position_max_snapshot_date_scalar,
     batch_latest_atomic_positions_by_asset,
     get_latest_atomic_position_for_asset,
     list_latest_atomic_positions_by_asset_broker,
-    max_atomic_position_snapshot_date,
 )
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine, active_journal_entry_filter
 from src.observability import get_logger
@@ -992,13 +992,17 @@ class PortfolioService:
 
     async def _default_holdings_eval_date(self, db: AsyncSession, user_id: UUID) -> date:
         """Use today unless the latest imported portfolio snapshot or trade is newer."""
-        latest_snapshot_date = await max_atomic_position_snapshot_date(db, user_id)
-        latest_trade_date = (
+        row = (
             await db.execute(
-                select(func.max(InvestmentTransaction.transaction_date)).where(InvestmentTransaction.user_id == user_id)
+                select(
+                    atomic_position_max_snapshot_date_scalar(user_id),
+                    select(func.max(InvestmentTransaction.transaction_date))
+                    .where(InvestmentTransaction.user_id == user_id)
+                    .scalar_subquery(),
+                )
             )
-        ).scalar_one_or_none()
-        candidates = [d for d in (latest_snapshot_date, latest_trade_date) if d is not None]
+        ).one()
+        candidates = [d for d in row if d is not None]
         latest = max(candidates) if candidates else None
         today = date.today()
         return latest if latest and latest > today else today
