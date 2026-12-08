@@ -31,13 +31,12 @@ APPROVE_LARGE_ROWS = 80
 MAX_EXTRA_STATEMENTS_PER_MATCH = 3
 
 
-async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int | None = None) -> None:
+async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int) -> None:
     with capture_sql(db_engine, normalize=True) as stmts:
         resp = await client.get(path)
     assert resp.status_code == 200, resp.text
     assert [s for s in stmts if s.split(" ", 1)[0].upper() in _WRITE_PREFIXES] == [], stmts
-    if budget is not None:
-        assert len(stmts) <= budget, stmts
+    assert len(stmts) <= budget, (path, len(stmts), stmts)
 
 
 async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSession, db_engine, test_user: User) -> None:
@@ -45,9 +44,9 @@ async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSessi
     await db.commit()
     for path, budget in (
         ("/accounts", 8),
-        ("/reconciliation/transfers/summary", None),
+        ("/reconciliation/transfers/summary", 15),
         ("/reports/balance-sheet", 25),
-        ("/workflow/status", None),
+        ("/workflow/status", 90),
     ):
         await _get_readonly_budget(client, db_engine, path, budget)
     await ensure_workflow_events_synced(db, user_id=test_user.id, base_currency="SGD")

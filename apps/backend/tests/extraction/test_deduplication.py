@@ -231,19 +231,19 @@ async def test_concurrent_upsert_same_hash_no_duplicates(db_engine, db, test_use
         assert len(ok) == 1 and ok[0]["source_count"] == 1
     else:
         assert len(ok) == 2 and ok[0]["id"] == ok[1]["id"]
-        async with AsyncSession(db_engine) as session:
-            assert (
-                len(
-                    (
-                        await session.execute(
-                            select(AtomicTransaction).where(AtomicTransaction.dedup_hash == ok[0]["dedup_hash"])
-                        )
+    async with AsyncSession(db_engine) as session:
+        assert (
+            len(
+                (
+                    await session.execute(
+                        select(AtomicTransaction).where(AtomicTransaction.dedup_hash == ok[0]["dedup_hash"])
                     )
-                    .scalars()
-                    .all()
                 )
-                == 1
+                .scalars()
+                .all()
             )
+            == 1
+        )
 
 
 async def test_upsert_scoped_atomic_transaction_handles_non_list_source_documents(db, test_user):

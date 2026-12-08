@@ -121,12 +121,13 @@ async def test_AC17_11_2_summary_ytd_amounts_convert_to_presentation_currency(
 ):
     pos = await _investment_position(db, test_user, "USDAUDIT")
     today = date.today()
-    sell_date, div_date = date(today.year, 3, 1), date(today.year, 4, 1)
+    jan1 = date(today.year, 1, 1)
+    sell_date, div_date = jan1, today
     db.add_all(
         [
             *(
                 FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.350000"), rate_date=d, source="test")
-                for d in (today, pos.acquisition_date, sell_date, div_date)
+                for d in {today, pos.acquisition_date, sell_date, div_date}
             ),
             AtomicPosition(
                 user_id=test_user.id,

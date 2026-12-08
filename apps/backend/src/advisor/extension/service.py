@@ -156,7 +156,6 @@ class AIAdvisorService:
         self.api_key = settings.ai_api_key
         self.base_url = settings.ai_base_url
         self.large_model = settings.large_model
-        self.small_model = settings.small_model
         self._current_tool_deps: AdvisorToolDeps | None = None
 
     async def chat_stream(

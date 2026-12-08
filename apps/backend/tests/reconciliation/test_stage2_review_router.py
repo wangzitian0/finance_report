@@ -523,6 +523,7 @@ async def test_concurrent_autofill_and_reviewed_disposition_no_deadlock(db, db_e
                 raise
 
     results = await asyncio.gather(run_autofill(), run_manual(), return_exceptions=True)
+    assert sum(not isinstance(res, Exception) for res in results) >= 1, results
     for res in results:
         if isinstance(res, Exception):
             # A serialized conflict (entry already exists) is valid; a DB deadlock is NOT.

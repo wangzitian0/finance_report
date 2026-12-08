@@ -79,6 +79,7 @@ from src.ledger.extension.processing import (
     get_processing_balance,
     get_unpaired_transfers,
     list_processing_transfer_legs,
+    list_processing_transfer_legs_page,
     post_fx_transfer_entries,
 )
 from src.ledger.extension.reporting_reads import (
@@ -192,6 +193,7 @@ __all__ = [
     "list_non_void_source_ids",
     "list_owned_journal_entries_by_ids",
     "list_processing_transfer_legs",
+    "list_processing_transfer_legs_page",
     "list_unreconciled_journal_candidates",
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",

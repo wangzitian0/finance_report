@@ -73,6 +73,7 @@ from src.ledger import (
     get_unpaired_transfers,
     list_accounts_by_ids,
     list_processing_transfer_legs,
+    list_processing_transfer_legs_page,
     submit_balanced_posting_command,
 )
 from src.observability import get_logger
@@ -192,8 +193,15 @@ async def list_pending_processing_transfers_page(
     offset: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Return one paginated slice of pending unpaired transfer legs and total count."""
-    legs = await list_pending_processing_transfers(db, user_id, default_currency=default_currency)
-    return legs[offset : offset + limit], len(legs)
+    currency, paired_ids = await _paired_transfer_scope(db, user_id, default_currency=default_currency)
+    return await list_processing_transfer_legs_page(
+        db,
+        user_id,
+        currency=currency,
+        exclude_entry_ids=paired_ids,
+        limit=limit,
+        offset=offset,
+    )
 
 
 async def post_named_transfer_legs(
