@@ -10,9 +10,9 @@ python3 - << 'EOF'
 import os
 import sys
 import time
-import psycopg2
 from alembic.config import Config
 from alembic import command
+from infra2_sdk.storage import Postgres
 
 def run_db_setup():
     url = os.environ.get("DATABASE_URL")
@@ -20,14 +20,17 @@ def run_db_setup():
         print("❌ ERROR: DATABASE_URL not set")
         sys.exit(1)
 
-    sync_url = url.replace("postgresql+asyncpg://", "postgresql://")
+    pg = Postgres.from_env()
+    sync_url = url.replace("+asyncpg", "+psycopg")
+    if sync_url.startswith("postgresql://"):
+        sync_url = "postgresql+psycopg://" + sync_url.removeprefix("postgresql://")
 
     print("⏳ Waiting for database...")
     conn = None
     last_error = None
     for i in range(60):
         try:
-            conn = psycopg2.connect(sync_url, connect_timeout=5)
+            conn = pg.connect(autocommit=True, connect_timeout=5)
             break
         except Exception as e:
             last_error = e
@@ -48,7 +51,6 @@ def run_db_setup():
     print("✅ Database connected")
 
     try:
-        conn.set_session(autocommit=True)
         with conn.cursor() as cur:
             lock_id = 1862534
             print(f"🔒 Acquiring migration lock...")
@@ -104,4 +106,7 @@ if __name__ == "__main__":
 EOF
 
 echo "🎬 Starting application..."
-exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120 "$@"
+if [ "$#" -eq 0 ]; then
+    exec python3 -c 'from infra2_sdk.service import serve; from src.main import app; serve(app, timeout_keep_alive=120)'
+fi
+exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120 --no-use-colors "$@"

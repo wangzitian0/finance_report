@@ -7,12 +7,11 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from infra2_sdk.config import EnvironmentManifest
 from infra2_sdk.telemetry import Telemetry
 
 import src.config
 from src.observability import telemetry_metrics
-from src.observability.telemetry_metrics import configure_otel_metrics, flush_otel_metrics
+from src.observability.telemetry_metrics import configure_otel_metrics
 
 settings = src.config.settings
 DEFAULT_WORKER_SERVICE_NAME = "finance-report-worker"
@@ -34,7 +33,6 @@ def _apply_worker_env() -> str:
 
 def flush_worker_telemetry() -> None:
     """Force-flush SDK metric, log, and trace providers for a worker flow run."""
-    flush_otel_metrics()
     if _telemetry is None or not _telemetry.enabled:
         return
     if not _telemetry.force_flush(10000):
@@ -57,11 +55,7 @@ def flow_run_telemetry() -> Iterator[None]:
 
     service_name = _apply_worker_env()
     log_level = logging.DEBUG if settings.debug else logging.INFO
-    manifest = EnvironmentManifest.from_model(
-        src.config.Settings,
-        source="apps/backend/src/config.py::Settings",
-        overrides=src.config.ENV_SOURCE_CLASSES,
-    )
+    manifest = src.config.build_env_manifest()
     try:
         with Telemetry.init(service_name, manifest=manifest, log_level=log_level) as telemetry:
             _telemetry = telemetry

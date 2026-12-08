@@ -141,7 +141,7 @@ async def test_llm_check_probes_models_chat_fallback_and_redacts_key() -> None:
             provider="zai",
             base_url="https://ai.example/v1",
         ).probe()
-    assert err.ok is False and "secret-llm-key" not in err.detail and "***" in err.detail
+    assert err.ok is False and "secret-llm-key" not in err.detail and "[REDACTED]" in err.detail
 
 
 async def test_redis_check_uses_redis_ping_and_rejects_auth_errors() -> None:
@@ -283,7 +283,7 @@ async def test_object_storage_public_and_write_delete_probe() -> None:
     with patch("infra2_sdk.storage.S3.probe", side_effect=[ok_primary, bad_public]):
         failed_pub = await ObjectStorageCheck(public_endpoint="https://s3.zitian.party", **kw).probe()
     assert failed_pub.ok is False and "public S3 probe failed" in failed_pub.detail
-    assert "secret-s3-key" not in failed_pub.detail and "***" in failed_pub.detail
+    assert "secret-s3-key" not in failed_pub.detail and "[REDACTED]" in failed_pub.detail
 
     asym = await ObjectStorageCheck(
         public_endpoint="https://s3.zitian.party", public_access_key="pub-only", public_secret_key="  ", **kw
@@ -327,7 +327,7 @@ async def test_object_storage_public_and_write_delete_probe() -> None:
     with patch("infra2_sdk.storage.S3.probe", return_value=failing_round_trip) as fail_fn:
         err = await ObjectStorageCheck(verify_write=True, **kw).probe()
     assert err.ok is False and "AccessDenied" in err.detail
-    assert "secret-s3-key" not in err.detail and "***" in err.detail
+    assert "secret-s3-key" not in err.detail and "[REDACTED]" in err.detail
     assert fail_fn.call_args.kwargs == {
         "name": "object_storage",
         "key_prefix": "_health_probe/",

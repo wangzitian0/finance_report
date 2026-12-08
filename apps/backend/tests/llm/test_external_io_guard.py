@@ -12,7 +12,7 @@ from infra2_sdk.llm import DecodingSpec
 from sqlalchemy import text
 
 from src.database import get_session_maker
-from src.llm.extension.agent import CallSite, complete_text, stream_text
+from src.llm.extension.agent import CallSite, complete_text, iterate_text
 from src.llm.extension.semantic_scoring import ai_semantic_score
 from tests._support.guards import (
     UnexpectedExternalIO,
@@ -46,8 +46,7 @@ async def test_a_model_call_through_the_entry_point_inside_an_open_app_transacti
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
             await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            async with stream_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING):
-                pass
+            await anext(iterate_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING))
         await open_session.rollback()
     assert sent == [] and len(acknowledge_violations()) == 2
     # The same calls pass once no transaction is open.

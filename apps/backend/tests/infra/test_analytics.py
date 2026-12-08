@@ -25,11 +25,7 @@ def test_track_noop_posts_and_ignores_transport_errors(monkeypatch) -> None:
     assert analytics.track("report_generated", {"framework_id": "us_gaap_like"}) is True and len(calls) == 1
     args, kw = calls[0]
     assert args[0] == "report_generated"
-    assert args[1] == {
-        "source": "backend",
-        "deployment_environment": "production",
-        "framework_id": "us_gaap_like",
-    }
+    assert args[1] == {"framework_id": "us_gaap_like"}
     assert (kw["client_id"], kw["api_url"], kw["environment"], kw["background"]) == (
         "62d5cfe0-test",
         "https://openpanel.example/api",

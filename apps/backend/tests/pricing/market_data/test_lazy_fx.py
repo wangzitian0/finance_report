@@ -155,7 +155,7 @@ async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None
 
     def make_client(fail: bool):
         class _Client:
-            def __init__(self, *, timeout, headers):
+            def __init__(self, *, timeout, headers, **_kwargs):
                 self.timeout, self.headers = timeout, headers
 
             async def __aenter__(self):
@@ -198,7 +198,7 @@ async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None
     )
     assert (
         ok,
-        calls[0],
+        (calls[0][0], calls[0][1].get("User-Agent"), calls[0][2], calls[0][3]),
         err,
         max(rows, key=lambda item: item.rate_date, default=None),
         market_data._parse_yahoo_fx_response_series({}, "HKD", "SGD", date.min, date(2025, 6, 30)),
@@ -221,8 +221,11 @@ async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None
     ) == (
         market_data.FxRateObservation("HKD", "SGD", Decimal("0.173077"), date(2025, 6, 29), "yahoo_finance"),
         (
-            settings.market_data_yahoo_timeout_seconds,
-            {"User-Agent": "finance-report-audit/1.0"},
+            httpx.Timeout(
+                settings.market_data_yahoo_timeout_seconds,
+                connect=settings.market_data_yahoo_timeout_seconds,
+            ),
+            "finance-report-audit/1.0",
             "https://query1.finance.yahoo.com/v8/finance/chart/HKDSGD=X",
             calls[0][3],
         ),

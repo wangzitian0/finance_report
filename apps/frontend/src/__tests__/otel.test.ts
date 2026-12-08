@@ -113,7 +113,7 @@ describe("FrontendTelemetry (AC24.1.1)", () => {
     E(M.res.c).toMatchObject({
       s: "finance-report-frontend",
       v: "abc1234",
-      "deployment.environment": "staging",
+      "deployment.environment.name": "staging",
     });
   });
 

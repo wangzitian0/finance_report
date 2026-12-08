@@ -2210,7 +2210,7 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
 def test_probe_runtime_health_and_collect_scheduled_audit_support_nested_and_sdk415() -> None:
     """probe_runtime_health handles ok=bool (v4.15+); collect_scheduled_audit reads nested result JSON."""
     health = qb.probe_runtime_health(
-        "https://staging.example/api/health?full=1",
+        "https://staging.example/api/health",
         label="staging",
         opener=lambda _req, _timeout=None: _FakeResp(
             json.dumps(

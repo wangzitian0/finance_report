@@ -19,7 +19,11 @@ def is_fastapi_instrumentation_active() -> bool:
 
 
 def _deployment_environment(resource_attributes: dict[str, str]) -> str:
-    return resource_attributes.get("deployment.environment") or src.config.settings.environment
+    return (
+        resource_attributes.get("deployment.environment.name")
+        or resource_attributes.get("deployment.environment")
+        or src.config.settings.environment
+    )
 
 
 def get_observability_status() -> dict[str, Any]:

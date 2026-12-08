@@ -10,5 +10,5 @@
 - **AI/OCR Canary vs Audit Replay**:
   - `AI/OCR Canary` (`corpus: canary` in `scheduled_audit`): runs `tests/e2e/test_brokerage_upload_to_portfolio_value.py` via API Bearer auth against the deployed VPS (`glm-5.3-flash`).
   - `Audit Replay` (`corpus: audit_replay` / `core_journey` in `scheduled_audit`; `audit-replay.yml` deleted in #2831): `audit_replay` runs all non-canary live-LLM journeys and `core_journey` runs the disjoint non-LLM `CORE_JOURNEY_ONLY_FILES` journeys asynchronously without blocking production promotion.
-- **Honest deploy smoke**: `common/runtime/shell/smoke_test.sh` probes `/api/health?full=1` (asserting `git_sha`, `database`, `object_storage`, all required checks, and `market_data` on Staging) and branches by `MODE` (`prod` stays read-only; non-prod runs an unauthenticated `POST /api/auth/login` 401/429 round-trip).
+- **Honest deploy smoke**: `common/runtime/shell/smoke_test.sh` probes `/api/health` (asserting `git_sha`, `database`, `object_storage`, all required checks, and `market_data` on Staging) and branches by `MODE` (`prod` stays read-only; non-prod runs an unauthenticated `POST /api/auth/login` 401/429 round-trip).
 - **Incident triage**: Owned by [runtime-incident-response.md](./runtime-incident-response.md). See [DELIVERY_ENGINE_RECOMMENDATIONS.md](../../docs/project/DELIVERY_ENGINE_RECOMMENDATIONS.md).

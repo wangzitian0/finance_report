@@ -19,10 +19,10 @@ def is_configured() -> bool:
 def track(event: str, properties: dict[str, Any] | None = None) -> bool:
     if not is_configured():
         return False
-    env = (settings.openpanel_environment or "").strip() or settings.environment
+    env = (settings.openpanel_environment or "").strip() or None
     return track_event(
         event,
-        {"source": "backend", "deployment_environment": env, **(properties or {})},
+        properties,
         client_id=(settings.openpanel_client_id or "").strip(),
         api_url=(settings.openpanel_api_url or "").strip(),
         environment=env,

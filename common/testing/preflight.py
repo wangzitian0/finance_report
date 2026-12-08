@@ -964,7 +964,10 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
         RuntimeHooksManifest,
     )
 
-    from common.runtime.env_manifests import runtime_hooks_gate_errors
+    from common.runtime.env_manifests import (
+        REQUIRED_HOOK_CELLS,
+        runtime_hooks_gate_errors,
+    )
 
     hooks_path = repo_root / "runtime-hooks.manifest.json"
     errors = runtime_hooks_gate_errors(hooks_path)
@@ -976,15 +979,16 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
     if by_id["prod_readonly_smoke"].writes is not False:
         print("ERROR: prod_readonly_smoke must set writes=false", file=sys.stderr)
         return 1
-    audit_checks = [c for c in hooks.checks if "scheduled_audit" in c.resolve_cells()]
-    total_timeout = sum(c.timeout_seconds for c in audit_checks)
-    budget = CELL_POLICIES["scheduled_audit"].budget_seconds
-    if total_timeout > budget:
-        print(
-            f"ERROR: scheduled_audit timeout sum {total_timeout}s exceeds budget {budget}s",
-            file=sys.stderr,
-        )
-        return 1
+    for cell_name in REQUIRED_HOOK_CELLS:
+        cell_checks = [c for c in hooks.checks if cell_name in c.resolve_cells()]
+        total_timeout = sum(c.timeout_seconds for c in cell_checks)
+        budget = CELL_POLICIES[cell_name].budget_seconds
+        if total_timeout > budget:
+            print(
+                f"ERROR: {cell_name} timeout sum {total_timeout}s exceeds budget {budget}s",
+                file=sys.stderr,
+            )
+            return 1
     print("[RUNTIME-HOOKS-MANIFEST] PASSED.")
     return 0
 

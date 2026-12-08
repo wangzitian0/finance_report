@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
+from infra2_sdk.http import create_async_http_client
 
 import src.config
 from src.pricing.extension.market_data._base import (
@@ -234,9 +235,10 @@ async def _fetch_provider_response(
     url: str, params: dict[str, str], *, failure_message: str, log_context: dict[str, str]
 ) -> httpx.Response | None:
     try:
-        async with httpx.AsyncClient(
+        async with create_async_http_client(
             timeout=settings.market_data_yahoo_timeout_seconds,
-            headers={"User-Agent": "finance-report-audit/1.0"},
+            connect_timeout=settings.market_data_yahoo_timeout_seconds,
+            user_agent="finance-report-audit/1.0",
         ) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()

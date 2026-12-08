@@ -4,6 +4,7 @@ import os
 from functools import cached_property
 from typing import Any, Literal
 
+from infra2_sdk.config import EnvironmentManifest, EnvironmentTier, resolve_tier
 from infra2_sdk.llm import LlmSettings
 from pydantic import Field, field_validator, model_validator
 from pydantic.fields import FieldInfo
@@ -16,6 +17,25 @@ from pydantic_settings import (
 )
 
 PROTECTED_ENVIRONMENTS = frozenset({"staging", "production"})
+LOCAL_TIERS = frozenset({EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, EnvironmentTier.GITHUB_CI})
+
+
+def resolve_tier_or_production(environment: str, *, github_actions: bool = False) -> EnvironmentTier:
+    """Resolve deployment environment to ``EnvironmentTier``, failing closed to ``PRODUCTION``."""
+    try:
+        return resolve_tier(environment, github_actions=github_actions)
+    except ValueError:
+        return EnvironmentTier.PRODUCTION
+
+
+def is_protected_tier(environment: str) -> bool:
+    """Return True when ``environment`` resolves strictly to staging or production."""
+    try:
+        return resolve_tier(environment) in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}
+    except ValueError:
+        return False
+
+
 EMPTY_FALLBACK_FIELDS = frozenset(
     """
     ai_api_key cors_origins_str next_public_app_url otel_resource_attributes
@@ -304,25 +324,30 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _require_telemetry_contract_in_deployed_envs(self) -> "Settings":
         environment = self.environment.strip().lower()
-        if environment not in PROTECTED_ENVIRONMENTS or not self.otel_exporter_otlp_endpoint:
+        if not is_protected_tier(environment) or not self.otel_exporter_otlp_endpoint:
             return self
         attrs = parse_key_value_pairs(self.otel_resource_attributes)
-        if "deployment.environment" not in attrs:
+        tag_pairs = [
+            (k, attrs[k].strip().lower())
+            for k in ("deployment.environment.name", "deployment.environment")
+            if k in attrs
+        ]
+        if not tag_pairs:
             raise ValueError(
                 "Telemetry contract violation: OTEL export is enabled in a deployed "
                 "environment but OTEL_RESOURCE_ATTRIBUTES has no "
-                "deployment.environment tag. infra2 must issue it; see "
+                "deployment.environment.name / deployment.environment tag. infra2 must issue it; see "
                 "the canonical infra2 environment SSOT."
             )
-        declared = attrs["deployment.environment"].strip().lower()
-        if declared != environment:
-            raise ValueError(
-                "Telemetry contract violation: OTEL_RESOURCE_ATTRIBUTES declares "
-                f"deployment.environment={declared!r} but the running environment is "
-                f"{environment!r} — telemetry would be attributed to the wrong tier "
-                "(#1828 G-telemetry-tag-consistent). infra2 issues the tag at deploy; "
-                "see the canonical infra2 environment SSOT."
-            )
+        for tag_key, declared in tag_pairs:
+            if declared != environment:
+                raise ValueError(
+                    "Telemetry contract violation: OTEL_RESOURCE_ATTRIBUTES declares "
+                    f"{tag_key}={declared!r} but the running environment is "
+                    f"{environment!r} — telemetry would be attributed to the wrong tier "
+                    "(#1828 G-telemetry-tag-consistent). infra2 issues the tag at deploy; "
+                    "see the canonical infra2 environment SSOT."
+                )
         return self
 
     @cached_property
@@ -357,3 +382,12 @@ ENV_SOURCE_CLASSES: dict[str, dict[str, object]] = {
     **{k: {"sensitive": True, "empty_ok": True} for k in ("s3_public_access_key", "s3_public_secret_key")},
     **{k: {"empty_ok": True} for k in ("s3_public_bucket", "openpanel_client_id", "openpanel_environment")},
 }
+
+
+def build_env_manifest() -> EnvironmentManifest:
+    """Build the single canonical SDK ``EnvironmentManifest`` from ``Settings``."""
+    return EnvironmentManifest.from_model(
+        Settings,
+        source="apps/backend/src/config.py::Settings",
+        overrides=ENV_SOURCE_CLASSES,
+    )

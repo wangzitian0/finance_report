@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -60,22 +59,11 @@ class DatabaseCheck:
                 await conn.execute(text("SELECT 1"))
             return _ok(self.name, "Connection successful", start)
         except Exception as exc:  # noqa: BLE001
-            detail = _redact_secrets(
-                redact(exc, extra_secrets=(self._database_url,) if self._database_url else ()),
-                self._database_url,
-            )
+            detail = redact(exc, extra_secrets=(self._database_url,) if self._database_url else ())
             return _absent(self.name, detail, start)
         finally:
             if owns_engine and engine is not None:
                 await engine.dispose()
-
-
-def _redact_secrets(text: str, *secrets: str | None) -> str:
-    redacted = re.sub(r"://([^:@/\s]+:)?[^@/\s]+@", "://***@", text)
-    for secret in secrets:
-        if secret:
-            redacted = redacted.replace(secret, "***")
-    return redacted
 
 
 class ObjectStorageCheck:
@@ -110,7 +98,9 @@ class ObjectStorageCheck:
 
     async def probe(self) -> ProbeResult:
         start = time.perf_counter()
-        secrets = (self._access_key, self._secret_key, self._public_access_key, self._public_secret_key)
+        secrets = tuple(
+            s for s in (self._access_key, self._secret_key, self._public_access_key, self._public_secret_key) if s
+        )
         if not isinstance(self._secret_key, str) or not self._secret_key.strip():
             return _absent(self.name, "Missing S3 secret key", start)
         region = self._region.strip() if isinstance(self._region, str) and self._region.strip() else "us-east-1"
@@ -126,7 +116,7 @@ class ObjectStorageCheck:
                 use_path_style=True,
             )
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, _redact_secrets(str(exc), *secrets), start)
+            return _absent(self.name, redact(exc, extra_secrets=secrets), start)
 
         public_ep = self._public_endpoint.strip() if isinstance(self._public_endpoint, str) else ""
         public: S3 | None = None
@@ -153,7 +143,7 @@ class ObjectStorageCheck:
             except Exception as exc:  # noqa: BLE001
                 return _absent(
                     self.name,
-                    _redact_secrets(f"public S3 probe failed: {type(exc).__name__}: {exc}", *secrets),
+                    redact(f"public S3 probe failed: {type(exc).__name__}: {exc}", extra_secrets=secrets),
                     start,
                 )
 
@@ -177,13 +167,13 @@ class ObjectStorageCheck:
                 )
                 pub_res = None
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, _redact_secrets(str(exc), *secrets), start)
+            return _absent(self.name, redact(exc, extra_secrets=secrets), start)
 
         if not primary_res.ok:
             return ProbeResult(
                 name=self.name,
                 ok=False,
-                detail=_redact_secrets(primary_res.detail, *secrets),
+                detail=redact(primary_res.detail, extra_secrets=secrets),
                 duration_ms=primary_res.duration_ms,
             )
 
@@ -192,7 +182,7 @@ class ObjectStorageCheck:
             if not pub_res.ok:
                 return _absent(
                     self.name,
-                    _redact_secrets(f"public S3 probe failed: {pub_res.detail}", *secrets),
+                    redact(f"public S3 probe failed: {pub_res.detail}", extra_secrets=secrets),
                     start,
                 )
             parts.append("public endpoint accessible")
@@ -252,7 +242,7 @@ class LlmCheck:
                     return _absent(self.name, f"LLM endpoint HTTP {chat_code}", start)
                 return _absent(self.name, f"LLM endpoint HTTP {code}", start)
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, _redact_secrets(f"{type(exc).__name__}: {exc}", key), start)
+            return _absent(self.name, redact(f"{type(exc).__name__}: {exc}", extra_secrets=(key,)), start)
 
 
 class RedisCheck:
@@ -270,7 +260,7 @@ class RedisCheck:
         try:
             redis_cfg = Redis(url=self._url, connect_timeout=2.0, socket_timeout=2.0)
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, _redact_secrets(redact(exc, extra_secrets=(self._url,)), self._url), start)
+            return _absent(self.name, redact(exc, extra_secrets=(self._url,)), start)
         return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
 
 
@@ -337,7 +327,7 @@ class TelemetryCheck:
                     return _ok(self.name, f"OTLP HTTP {code}", start)
                 return _absent(self.name, f"OTLP HTTP {code}", start)
             except Exception as exc:  # noqa: BLE001
-                return _absent(self.name, f"{type(exc).__name__}: {exc}", start)
+                return _absent(self.name, redact(f"{type(exc).__name__}: {exc}"), start)
         if not parsed.hostname:
             return _absent(self.name, "Invalid telemetry endpoint", start)
         try:
@@ -347,7 +337,7 @@ class TelemetryCheck:
             await writer.wait_closed()
             return _ok(self.name, "Collector reachable", start)
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, str(exc), start)
+            return _absent(self.name, redact(exc), start)
 
 
 class AnalyticsCheck:
@@ -383,7 +373,7 @@ class AnalyticsCheck:
                 return _absent(self.name, f"Analytics not ready: {payload}", start)
             return _ok(self.name, "Analytics HTTP 200", start)
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, f"{type(exc).__name__}: {exc}", start)
+            return _absent(self.name, redact(f"{type(exc).__name__}: {exc}"), start)
 
 
 class MarketDataCheck:
