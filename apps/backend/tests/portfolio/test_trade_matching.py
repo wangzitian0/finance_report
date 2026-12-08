@@ -19,16 +19,16 @@ from src.portfolio.extension.trade_matching import (
     known_user_asset_identifiers,
 )
 from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType, ManagedPosition
-from tests.factories import AccountFactory, JournalEntryFactory
+from tests.factories import AccountFactory, JournalEntryFactory, UserFactory
 
 
 async def test_known_user_asset_identifiers_filters_owned_assets(
     db: AsyncSession,
     test_user,
-    other_user,
 ) -> None:
     assert await known_user_asset_identifiers(db, test_user.id, ()) == set()
 
+    other_user = await UserFactory.create_async(db, email=f"trade-match-other-{uuid4()}@example.invalid")
     own_account = await AccountFactory.create_async(
         db, user_id=test_user.id, name="Trade Match Custody", type=AccountType.ASSET
     )
@@ -74,8 +74,8 @@ async def test_known_user_asset_identifiers_filters_owned_assets(
 async def test_has_matching_posted_investment_trade_respects_status_direction_and_tenant(
     db: AsyncSession,
     test_user,
-    other_user,
 ) -> None:
+    other_user = await UserFactory.create_async(db, email=f"trade-match-other-{uuid4()}@example.invalid")
     trade_date = date(2026, 2, 10)
     posted_buy = await JournalEntryFactory.create_balanced_async(
         db,

@@ -52,7 +52,6 @@ def _result(digest: str, *, description: str) -> StatementExtractionResult:
             provider="fixture-provider",
             model="fixture-model",
         ),
-        metadata={"note": description},
     )
 
 

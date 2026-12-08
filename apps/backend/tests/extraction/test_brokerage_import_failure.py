@@ -17,6 +17,7 @@ from src.extraction.extension.brokerage_import_failure import (
     record_brokerage_import_failure,
 )
 from src.extraction.orm.statement_summary import StatementSummary
+from tests.factories import UserFactory
 
 
 @pytest.mark.no_db
@@ -45,8 +46,8 @@ def test_brokerage_import_failure_reason_filters_status_and_shape(
 async def test_record_and_clear_brokerage_import_failure_preserves_metadata_and_tenant_scope(
     db: AsyncSession,
     test_user,
-    other_user,
 ) -> None:
+    other_user = await UserFactory.create_async(db, email=f"import-fail-other-{uuid4()}@example.invalid")
     stmt = StatementSummary(
         user_id=test_user.id,
         file_hash=f"fail-rec-{uuid4().hex}",
