@@ -1,4 +1,4 @@
-"""`DependencyCheck` adapters — concrete presence probes."""
+"""Concrete external-dependency presence probes returning ``infra2_sdk.service.ProbeResult``."""
 
 from __future__ import annotations
 
@@ -8,22 +8,10 @@ import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-import httpx
-from infra2_sdk.service import (
-    DependencyStatus,
-    HttpClientSettings,
-    ProbeResult,
-    create_async_http_client,
-    probe_http,
-)
-from infra2_sdk.storage import (
-    RedisSettings,
-    S3Settings,
-    probe_redis,
-    probe_s3,
-    redact_postgres_error,
-    redact_redis_error,
-)
+from infra2_sdk.http import create_async_http_client
+from infra2_sdk.service import ProbeResult
+from infra2_sdk.storage import Redis, S3
+from infra2_sdk.telemetry import redact
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -31,14 +19,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-_HTTP_3S = HttpClientSettings(timeout_seconds=3.0, connect_timeout_seconds=3.0)
-_HTTP_5S = HttpClientSettings(timeout_seconds=5.0, connect_timeout_seconds=5.0)
-
 
 def _ok(name: str, detail: str, start: float) -> ProbeResult:
     return ProbeResult(
         name=name,
-        status=DependencyStatus.PRESENT,
+        ok=True,
         detail=detail,
         duration_ms=(time.perf_counter() - start) * 1000,
     )
@@ -46,7 +31,7 @@ def _ok(name: str, detail: str, start: float) -> ProbeResult:
 
 def _absent(name: str, detail: str = "Not configured", start: float | None = None) -> ProbeResult:
     elapsed = 0.0 if start is None else (time.perf_counter() - start) * 1000
-    return ProbeResult(name=name, status=DependencyStatus.ABSENT, detail=detail, duration_ms=elapsed)
+    return ProbeResult(name=name, ok=False, detail=detail, duration_ms=elapsed)
 
 
 class DatabaseCheck:
@@ -75,7 +60,10 @@ class DatabaseCheck:
                 await conn.execute(text("SELECT 1"))
             return _ok(self.name, "Connection successful", start)
         except Exception as exc:  # noqa: BLE001
-            detail = redact_postgres_error(exc, self._database_url)
+            detail = _redact_secrets(
+                redact(exc, extra_secrets=(self._database_url,) if self._database_url else ()),
+                self._database_url,
+            )
             return _absent(self.name, detail, start)
         finally:
             if owns_engine and engine is not None:
@@ -91,7 +79,7 @@ def _redact_secrets(text: str, *secrets: str | None) -> str:
 
 
 class ObjectStorageCheck:
-    """S3-compatible object storage reachability via `head_bucket` and optional write/delete probe."""
+    """S3-compatible object storage reachability via SDK ``S3.probe``."""
 
     name = "object_storage"
 
@@ -127,21 +115,21 @@ class ObjectStorageCheck:
             return _absent(self.name, "Missing S3 secret key", start)
         region = self._region.strip() if isinstance(self._region, str) and self._region.strip() else "us-east-1"
         try:
-            primary = S3Settings(
+            primary = S3(
                 bucket=self._bucket,
                 endpoint_url=self._endpoint or "",
                 access_key_id=self._access_key or "",
                 secret_access_key=self._secret_key,
                 region=region,
-                connect_timeout_seconds=3.0,
-                read_timeout_seconds=3.0,
+                connect_timeout=3.0,
+                read_timeout=3.0,
                 use_path_style=True,
             )
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, _redact_secrets(str(exc), *secrets), start)
 
         public_ep = self._public_endpoint.strip() if isinstance(self._public_endpoint, str) else ""
-        public: S3Settings | None = None
+        public: S3 | None = None
         if public_ep:
             pub_ak = (self._public_access_key or "").strip()
             pub_sk = (self._public_secret_key or "").strip()
@@ -152,14 +140,14 @@ class ObjectStorageCheck:
                     start,
                 )
             try:
-                public = S3Settings(
+                public = S3(
                     bucket=(self._public_bucket or "").strip() or self._bucket,
                     endpoint_url=public_ep,
                     access_key_id=pub_ak or (self._access_key or ""),
                     secret_access_key=pub_sk or self._secret_key,
                     region=region,
-                    connect_timeout_seconds=3.0,
-                    read_timeout_seconds=3.0,
+                    connect_timeout=3.0,
+                    read_timeout=3.0,
                     use_path_style=True,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -173,37 +161,35 @@ class ObjectStorageCheck:
             if public is not None:
                 primary_res, pub_res = await asyncio.gather(
                     asyncio.to_thread(
-                        probe_s3,
-                        primary,
-                        name=self.name,
+                        primary.probe,
+                        write=self._verify_write,
                         key_prefix="_health_probe/",
-                        round_trip=self._verify_write,
+                        name=self.name,
                     ),
-                    asyncio.to_thread(probe_s3, public, name=self.name),
+                    asyncio.to_thread(public.probe, name=self.name),
                 )
             else:
                 primary_res = await asyncio.to_thread(
-                    probe_s3,
-                    primary,
-                    name=self.name,
+                    primary.probe,
+                    write=self._verify_write,
                     key_prefix="_health_probe/",
-                    round_trip=self._verify_write,
+                    name=self.name,
                 )
                 pub_res = None
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, _redact_secrets(str(exc), *secrets), start)
 
-        if primary_res.status is not DependencyStatus.PRESENT:
+        if not primary_res.ok:
             return ProbeResult(
                 name=self.name,
-                status=primary_res.status,
+                ok=False,
                 detail=_redact_secrets(primary_res.detail, *secrets),
                 duration_ms=primary_res.duration_ms,
             )
 
         parts = ["bucket accessible"]
         if pub_res is not None:
-            if pub_res.status is not DependencyStatus.PRESENT:
+            if not pub_res.ok:
                 return _absent(
                     self.name,
                     _redact_secrets(f"public S3 probe failed: {pub_res.detail}", *secrets),
@@ -249,7 +235,7 @@ class LlmCheck:
 
         headers = {"Authorization": f"Bearer {key}"}
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
                 resp = await client.get(f"{base}/models", headers=headers)
                 code = int(resp.status_code)
                 if 200 <= code < 300 or code == 429:
@@ -270,7 +256,7 @@ class LlmCheck:
 
 
 class RedisCheck:
-    """Redis reachability via SDK ``RedisSettings`` + ``probe_redis``."""
+    """Redis reachability via SDK ``Redis.probe``."""
 
     name = "cache"
 
@@ -282,17 +268,34 @@ class RedisCheck:
             return _absent(self.name)
         start = time.perf_counter()
         try:
-            cfg = RedisSettings(url=self._url)
+            redis_cfg = Redis(url=self._url, connect_timeout=2.0, socket_timeout=2.0)
         except Exception as exc:  # noqa: BLE001
-            return _absent(self.name, redact_redis_error(exc, self._url), start)
-        return await asyncio.to_thread(
-            probe_redis,
-            cfg.url,
-            connect_timeout=cfg.connect_timeout_seconds,
-            tls_verify=cfg.tls_verify,
-            write_probe=False,
-            name=self.name,
-        )
+            return _absent(self.name, _redact_secrets(redact(exc, extra_secrets=(self._url,)), self._url), start)
+        return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
+
+
+async def _probe_http_get(
+    url: str,
+    *,
+    name: str,
+    timeout: float = 5.0,
+    user_agent: str = "",
+) -> ProbeResult:
+    start = time.perf_counter()
+    try:
+        async with create_async_http_client(
+            timeout=timeout,
+            connect_timeout=timeout,
+            user_agent=user_agent,
+            propagate_trace=False,
+        ) as client:
+            resp = await client.get(url)
+        code = int(resp.status_code)
+        if 200 <= code < 300 or code == 429:
+            return _ok(name, f"HTTP {code}", start)
+        return _absent(name, f"HTTP {code}", start)
+    except Exception as exc:  # noqa: BLE001
+        return _absent(name, redact(exc), start)
 
 
 class WorkflowEngineCheck:
@@ -306,7 +309,7 @@ class WorkflowEngineCheck:
     async def probe(self) -> ProbeResult:
         if not self._api_url:
             return _absent(self.name)
-        return await probe_http(f"{self._api_url.rstrip('/')}/health", name=self.name, settings=_HTTP_5S)
+        return await _probe_http_get(f"{self._api_url.rstrip('/')}/health", name=self.name, timeout=5.0)
 
 
 class TelemetryCheck:
@@ -327,7 +330,7 @@ class TelemetryCheck:
             url = endpoint.rstrip("/")
             traces_url = url if url.endswith("/v1/traces") else f"{url}/v1/traces"
             try:
-                async with create_async_http_client(_HTTP_3S, propagate_trace=False) as client:
+                async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
                     resp = await client.post(traces_url, json={"resourceSpans": []})
                 code = int(resp.status_code)
                 if 200 <= code < 300 or code in {400, 415}:
@@ -367,7 +370,7 @@ class AnalyticsCheck:
 
         health_url = api_url if api_url.endswith("/healthcheck") else f"{api_url}/healthcheck"
         try:
-            async with create_async_http_client(_HTTP_3S, propagate_trace=False) as client:
+            async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
                 resp = await client.get(health_url)
             code = int(resp.status_code)
             if code != 200:
@@ -393,9 +396,9 @@ class MarketDataCheck:
         self._timeout_seconds = timeout_seconds
 
     async def probe(self) -> ProbeResult:
-        settings = HttpClientSettings(
-            timeout_seconds=float(self._timeout_seconds),
-            connect_timeout_seconds=float(self._timeout_seconds),
+        return await _probe_http_get(
+            self._PROBE_URL,
+            name=self.name,
+            timeout=float(self._timeout_seconds),
             user_agent="finance-report-smoke/1.0",
         )
-        return await probe_http(self._PROBE_URL, name=self.name, settings=settings)

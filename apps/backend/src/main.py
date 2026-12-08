@@ -19,7 +19,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from infra2_sdk.service import DependencyStatus, ProbeResult, init_service
+from infra2_sdk.config import EnvironmentManifest, EnvironmentTier
+from infra2_sdk.service import ProbeResult, init_service
+from pydantic import BaseModel
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -27,7 +29,7 @@ import src.orm_registry  # noqa: E402, F401
 from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
-from src.config import settings
+from src.config import ENV_SOURCE_CLASSES, Settings, settings
 from src.database import async_session_maker, engine, get_db, get_test_session_maker, init_db
 from src.extraction import (
     get_known_storage_paths,
@@ -75,9 +77,9 @@ from src.routers import (
 )
 from src.routers.reconciliation import router as reconciliation_router
 from src.runtime import (
+    ADVISORY_DEPENDENCIES,
     BACKGROUND_JOBS,
     BACKGROUND_JOBS_BY_CLI,
-    DEPENDENCY_MANIFEST,
     resolve_tier_or_production,
     sweep_orphaned_storage_objects,
 )
@@ -172,7 +174,8 @@ def _init_otel_instrumentation() -> None:
         logger.warning("OTEL instrumentation not available", exc_info=True)
 
 
-_PROBE_PATHS = frozenset({"/health", "/livez", "/readyz"})
+_PROBE_PATHS = frozenset({"/health", "/livez"})
+_SUPPRESSED_PROBE_PATHS = _PROBE_PATHS | frozenset({"/api/health", "/api/livez"})
 _RATE_LIMIT_EXEMPT_PATHS = _PROBE_PATHS | frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
 
@@ -258,6 +261,9 @@ class _BootCheck:
         self.name = name
         self._fn = fn
 
+    async def __call__(self) -> ProbeResult:
+        return await self.probe()
+
     async def probe(self) -> ProbeResult:
         try:
             return await self._fn()
@@ -269,7 +275,7 @@ class _BootCheck:
                 check=self.name,
                 error_type=type(exc).__name__,
             )
-            return ProbeResult(name=self.name, status=DependencyStatus.ABSENT, detail=str(exc), duration_ms=0.0)
+            return ProbeResult(name=self.name, ok=False, detail=safe_error_message(exc), duration_ms=0.0)
 
 
 async def _check_database_probe() -> ProbeResult:
@@ -278,54 +284,97 @@ async def _check_database_probe() -> ProbeResult:
         try:
             async for session in gen:
                 await session.execute(text("SELECT 1"))
-                return ProbeResult(name="database", status=DependencyStatus.PRESENT, detail="ok", duration_ms=0.0)
+                return ProbeResult(name="database", ok=True, detail="ok", duration_ms=0.0)
         except Exception as exc:  # noqa: BLE001
-            return ProbeResult(name="database", status=DependencyStatus.ABSENT, detail=str(exc), duration_ms=0.0)
+            return ProbeResult(name="database", ok=False, detail=safe_error_message(exc), duration_ms=0.0)
         finally:
             await gen.aclose()
     if test_maker := get_test_session_maker():
         try:
             async with test_maker() as session:
                 await session.execute(text("SELECT 1"))
-            return ProbeResult(name="database", status=DependencyStatus.PRESENT, detail="ok", duration_ms=0.0)
+            return ProbeResult(name="database", ok=True, detail="ok", duration_ms=0.0)
         except Exception as exc:  # noqa: BLE001
-            return ProbeResult(name="database", status=DependencyStatus.ABSENT, detail=str(exc), duration_ms=0.0)
+            return ProbeResult(name="database", ok=False, detail=safe_error_message(exc), duration_ms=0.0)
     res = await Bootloader._check_database()
-    status = DependencyStatus.PRESENT if res.status == "ok" else DependencyStatus.ABSENT
-    return ProbeResult(name="database", status=status, detail=res.message, duration_ms=res.duration_ms)
+    return ProbeResult(name="database", ok=res.status == "ok", detail=res.message, duration_ms=res.duration_ms)
 
 
 def _boot_method_check(dep_name: str, method_name: str) -> _BootCheck:
     async def _run() -> ProbeResult:
         res = await getattr(Bootloader, method_name)()
-        status = DependencyStatus.PRESENT if res.status == "ok" else DependencyStatus.ABSENT
-        return ProbeResult(name=dep_name, status=status, detail=res.message, duration_ms=res.duration_ms)
+        return ProbeResult(name=dep_name, ok=res.status == "ok", detail=res.message, duration_ms=res.duration_ms)
 
     return _BootCheck(dep_name, _run)
 
 
-def _health_extra() -> dict[str, Any]:
+async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[str, Any]]:
+    if tier not in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
+        return {}
+    advisory_names = sorted(dep.name for dep in ADVISORY_DEPENDENCIES)
+    probes = Bootloader._health_checks(tier)
+    checks = {name: _boot_method_check(name, probes[name]) for name in advisory_names if name in probes}
+    results = await asyncio.gather(*(check.probe() for check in checks.values()), return_exceptions=True)
+    out: dict[str, dict[str, Any]] = {}
+    for name, res in zip(checks, results, strict=True):
+        if isinstance(res, BaseException):
+            out[name] = {
+                "ok": False,
+                "status": "absent",
+                "required": False,
+                "detail": safe_error_message(res),
+                "duration_ms": 0.0,
+            }
+        else:
+            out[name] = {
+                "ok": res.ok,
+                "status": "present" if res.ok else "absent",
+                "required": False,
+                "detail": res.detail,
+                "duration_ms": res.duration_ms,
+            }
+    return out
+
+
+async def _health_extra() -> dict[str, Any]:
     in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+    tier = resolve_tier_or_production(settings.environment, github_actions=in_gha)
+    advisory_checks = await _probe_advisory_dependencies(tier)
+    advisory_degraded = any(not entry["ok"] for entry in advisory_checks.values())
     return {
         "timestamp": datetime.now(UTC).isoformat(),
         "version": settings.git_commit_sha,
         "git_sha": settings.git_commit_sha,
         "observability": get_observability_status(),
-        "sdk_environment_tier": resolve_tier_or_production(settings.environment, github_actions=in_gha).value,
+        "sdk_environment_tier": tier.value,
+        "advisory_checks": advisory_checks,
+        "advisory_status": "degraded" if advisory_degraded else "healthy",
     }
 
 
-def _build_health_checks() -> list[_BootCheck]:
+def _build_health_checks() -> dict[str, _BootCheck]:
     in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     tier = resolve_tier_or_production(settings.environment, github_actions=in_gha)
-    probed = Bootloader._health_checks(tier)
-    checks: list[_BootCheck] = []
+    probed, _ = Bootloader._required_checks(tier)
+    checks: dict[str, _BootCheck] = {}
     for name in sorted(probed):
         if name == "database":
-            checks.append(_BootCheck("database", _check_database_probe))
+            checks[name] = _BootCheck("database", _check_database_probe)
         else:
-            checks.append(_boot_method_check(name, probed[name]))
+            checks[name] = _boot_method_check(name, probed[name])
     return checks
+
+
+class _ProbeAccessFilter(logging.Filter):
+    _infra2_probe_filter = True
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = getattr(record, "args", None)
+        if isinstance(args, tuple) and len(args) >= 3:
+            path = str(args[2]).split("?", 1)[0]
+            if path in _SUPPRESSED_PROBE_PATHS:
+                return False
+        return True
 
 
 if "ENVIRONMENT" not in os.environ:
@@ -337,15 +386,38 @@ if settings.otel_service_name:
 if settings.otel_resource_attributes:
     os.environ.setdefault("OTEL_RESOURCE_ATTRIBUTES", settings.otel_resource_attributes)
 
+_env_manifest = EnvironmentManifest.from_model(
+    Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
+)
+_startup_tier = resolve_tier_or_production(
+    settings.environment, github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+)
+_cache_ttl = (
+    0.0 if _startup_tier in {EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, EnvironmentTier.GITHUB_CI} else 5.0
+)
 init_service(
     app,
     "finance-report-backend",
     checks=_build_health_checks(),
-    manifest=DEPENDENCY_MANIFEST,
-    strict_otel=True,
+    manifest=_env_manifest,
     log_level=logging.DEBUG if settings.debug else logging.INFO,
     health_extra=_health_extra,
+    check_timeout_seconds=10.0,
+    cache_seconds=_cache_ttl,
 )
+logging.getLogger("uvicorn.access").addFilter(_ProbeAccessFilter())
+
+
+class ProbeResponse(BaseModel):
+    status: str
+
+
+@app.get("/livez", response_model=ProbeResponse, tags=["Observability"], include_in_schema=True)
+async def livez() -> ProbeResponse:
+    """Liveness endpoint for container healthchecks."""
+    return ProbeResponse(status="ok")
+
+
 _otel_disabled = os.getenv("OTEL_SDK_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 if not _otel_disabled:
     configure_otel_metrics()

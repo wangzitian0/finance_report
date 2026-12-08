@@ -1,4 +1,4 @@
-"""Unit tests for POST /chat SSE framing via infra2_sdk.service.sse_stream_response."""
+"""Unit tests for POST /chat SSE framing via infra2_sdk.service.sse_response."""
 
 from __future__ import annotations
 

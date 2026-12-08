@@ -4,15 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from infra2_sdk.delivery import resolve_check_cells
-
 
 def hook_steps(manifest: Any, cell: str) -> list[str]:
     """Return one command line per check that runs in `cell`."""
     return [
         " ".join(check.argv)
         for check in manifest.checks
-        if cell in resolve_check_cells(check)
+        if cell in check.resolve_cells()
     ]
 
 

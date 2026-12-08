@@ -79,11 +79,18 @@ async def test_the_token_cap_is_sent_as_max_tokens_in_the_extra_body_for_zai(fak
     assert sent.extra_bodies == [{"do_sample": False, "max_tokens": 321}] and sent.decodings[0].max_tokens is None
 
     sdk_agent = create_llm_agent(
-        LlmSettings(provider="zai", api_key="test-key", base_url="https://api.z.ai/api/paas/v4"),
+        "test.zai_cap",
         role="small",
+        settings=LlmSettings(
+            provider="zai",
+            api_key="test-key",
+            base_url="https://api.z.ai/api/paas/v4",
+            small_model="glm-5.3-flash",
+        ),
         decoding=DecodingSpec(decoding_version="test.v1", thinking=False, max_tokens=321, timeout=5.0),
     )
-    assert sdk_agent.model.wrapped.settings["extra_body"]["max_tokens"] == 321
+    assert sdk_agent.model.settings["max_tokens"] == 321
+    assert sdk_agent.model.profile["openai_chat_supports_max_completion_tokens"] is False
 
 
 def test_to_user_content_maps_a_file_part_to_binary_content() -> None:

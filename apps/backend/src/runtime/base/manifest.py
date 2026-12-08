@@ -2,21 +2,73 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import Enum
 
 from infra2_sdk.config import EnvironmentTier
-from infra2_sdk.service import Dependency, DependencyKind, DependencyManifest
 
 __all__ = [
     "ADVISORY_DEPENDENCIES",
     "ALL_DECLARED_DEPENDENCIES",
     "AdvisoryDependency",
     "DEPENDENCY_MANIFEST",
+    "Dependency",
+    "DependencyKind",
+    "DependencyManifest",
 ]
 
 _ALL = frozenset(EnvironmentTier)
 _VPS = frozenset({EnvironmentTier.PREVIEW, EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
 _SP = frozenset({EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION})
+
+
+class DependencyKind(str, Enum):
+    CODE_DOMINANT = "code_dominant"
+    MODEL_DOMINANT = "model_dominant"
+
+
+@dataclass(frozen=True)
+class Dependency:
+    """One required external dependency declared by the application."""
+
+    name: str
+    kind: DependencyKind
+    required_in: frozenset[EnvironmentTier]
+    env_vars: frozenset[str]
+    summary: str
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.name.replace("_", "").isalnum():
+            raise ValueError("dependency name must be a non-empty identifier")
+        if not self.required_in:
+            raise ValueError(f"dependency {self.name!r} must declare required_in tiers")
+        if not self.env_vars:
+            raise ValueError(f"dependency {self.name!r} must declare environment variables")
+        if any(not k or k.upper() != k for k in self.env_vars):
+            raise ValueError("dependency environment variables must be uppercase")
+
+
+@dataclass(frozen=True)
+class DependencyManifest:
+    """Collection of declared required dependencies."""
+
+    dependencies: tuple[Dependency, ...]
+
+    def __iter__(self) -> Iterator[Dependency]:
+        return iter(self.dependencies)
+
+    def names(self) -> frozenset[str]:
+        return frozenset(dep.name for dep in self.dependencies)
+
+    def get(self, name: str) -> Dependency:
+        for dep in self.dependencies:
+            if dep.name == name:
+                return dep
+        raise KeyError(name)
+
+    def required_for(self, tier: EnvironmentTier) -> frozenset[str]:
+        return frozenset(dep.name for dep in self.dependencies if tier in dep.required_in)
 
 
 @dataclass(frozen=True)

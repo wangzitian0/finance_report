@@ -26,7 +26,6 @@ Wire facts for Z.AI (measured on 2026-11-23, see ``tests/llm``):
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
@@ -36,10 +35,9 @@ from typing import Any, Literal
 from infra2_sdk.llm import (
     DecodingSpec,
     create_llm_agent,
-    is_retryable_llm_error,
-    redact_llm_error,
     stream_text as _sdk_stream_text,
 )
+from infra2_sdk.telemetry import redact
 from pydantic_ai import BinaryContent, ImageUrl, RunContext, Tool
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -214,19 +212,25 @@ def _is_local_refusal(exc: Exception) -> bool:
     return isinstance(exc, RuntimeError) and "model requests are not allowed" in str(exc).lower()
 
 
+def _safe_error_summary(exc: Exception) -> str:
+    if isinstance(exc, ModelAPIError):
+        status = getattr(exc, "status_code", None)
+        code = getattr(exc, "provider_error_code", None)
+        return f"{type(exc).__name__} (http={'none' if status is None else status}, provider_code={code or 'none'})"
+    return type(exc).__name__
+
+
 def _wrap(call_site: CallSite, exc: Exception) -> Exception:
     if _is_local_refusal(exc):
         return exc
     kind = _kind_of(exc)
-    safe_summary = str(redact_llm_error(exc))
-    return model_call_failed(call_site, kind, safe_summary, error_class=type(exc).__name__)
+    return model_call_failed(call_site, kind, _safe_error_summary(exc), error_class=type(exc).__name__)
 
 
 def _agent(
     call_site: CallSite,
     role: Role,
     decoding: DecodingSpec,
-    usage_limits: UsageLimits | None,
     extra_body: Mapping[str, Any] | None,
     max_attempts: int,
     model: str | None = None,
@@ -245,7 +249,9 @@ def _agent(
         settings_for_sdk = src.config.settings.to_llm_settings()
     except ValueError as exc:
         # An empty provider, model or base URL: the same fault as a missing key.
-        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(redact_llm_error(exc))) from exc
+        secret = src.config.settings.ai_api_key
+        msg = redact(exc, extra_secrets=(secret,) if secret else ())
+        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, msg) from exc
     if decoding.max_tokens is not None and str(settings_for_sdk.provider).strip().lower() == "zai":
         # ZaiModel maps ModelSettings.max_tokens to max_completion_tokens, so strip it for Z.AI cassettes and wire parity.
         body["max_tokens"] = decoding.max_tokens
@@ -253,13 +259,11 @@ def _agent(
     try:
         create_kwargs: dict[str, Any] = {
             "role": role,
+            "settings": settings_for_sdk,
             "model": model,
             "instructions": system,
-            "call_site": call_site.value,
             "decoding": decoding,
-            "usage_limits": usage_limits,
             "max_attempts": max_attempts,
-            "retry_on": is_retryable_llm_error,
             # A reply without text is an error of the call, not a reason for a second request.
             "retries": 0,
             "model_settings": {"extra_body": body} if body else None,
@@ -270,10 +274,12 @@ def _agent(
             create_kwargs["tools"] = tools
         if toolsets is not None:
             create_kwargs["toolsets"] = toolsets
-        return create_llm_agent(settings_for_sdk, **create_kwargs)
+        return create_llm_agent(call_site.value, **create_kwargs)
     except ValueError as exc:
         # The SDK refuses a missing key or an unsupported provider when it builds the model.
-        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(redact_llm_error(exc))) from exc
+        secret = src.config.settings.ai_api_key
+        msg = redact(exc, extra_secrets=(secret,) if secret else ())
+        raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, msg) from exc
 
 
 def load_model_client() -> bool:
@@ -286,7 +292,7 @@ def load_model_client() -> bool:
     if not src.config.settings.ai_api_key:
         return False
     try:
-        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, None, 1)
+        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 1)
     except ModelCallFailed:
         return False
     return True
@@ -319,7 +325,6 @@ async def complete_text(
         call_site,
         role,
         decoding,
-        usage_limits,
         extra_body,
         max_attempts,
         model,
@@ -331,6 +336,8 @@ async def complete_text(
     user_content = to_user_content(content)  # an error of our own argument is not a failure of the call
     earlier = to_message_history(history)
     run_kwargs: dict[str, Any] = {"message_history": earlier or None}
+    if usage_limits is not None:
+        run_kwargs["usage_limits"] = usage_limits
     if deps is not None:
         run_kwargs["deps"] = deps
     try:
@@ -371,7 +378,6 @@ async def stream_text(
         call_site,
         role,
         decoding,
-        usage_limits,
         extra_body,
         max_attempts,
         model,
@@ -382,6 +388,8 @@ async def stream_text(
     )
     earlier = to_message_history(history)
     run_kwargs: dict[str, Any] = {"message_history": earlier or None}
+    if usage_limits is not None:
+        run_kwargs["usage_limits"] = usage_limits
     if deps is not None:
         run_kwargs["deps"] = deps
     stream_cm = agent.run_stream(to_user_content(content), **run_kwargs)
@@ -409,36 +417,6 @@ async def stream_text(
         await stream_cm.__aexit__(None, None, None)
 
 
-class _BaseExceptionRelayAgent:
-    """Propagate non-Exception BaseExceptions and disable stream debounce inside sdk stream_text."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-        self.base_error: BaseException | None = None
-
-    @asynccontextmanager
-    async def run_stream(self, user_prompt: Any, **kwargs: Any) -> AsyncIterator[Any]:
-        try:
-            async with self._inner.run_stream(user_prompt, **kwargs) as stream:
-
-                class _UnbufferedStream:
-                    def __getattr__(self, name: str) -> Any:
-                        return getattr(stream, name)
-
-                    def stream_text(self, *, delta: bool = False, debounce_by: float | None = 0.1) -> Any:
-                        _ = debounce_by
-                        return stream.stream_text(delta=delta, debounce_by=None)
-
-                yield _UnbufferedStream()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            raise
-        except BaseException as exc:  # noqa: BLE001 - relay non-Exception BaseExceptions out of sdk stream_text without hanging its queue
-            self.base_error = exc
-            raise RuntimeError("abort_on_base_exception") from None
-
-
 async def iterate_text(
     call_site: CallSite,
     role: Role,
@@ -461,7 +439,6 @@ async def iterate_text(
         call_site,
         role,
         decoding,
-        usage_limits,
         extra_body,
         max_attempts,
         model,
@@ -472,17 +449,14 @@ async def iterate_text(
     )
     user_content = to_user_content(content)
     earlier = to_message_history(history)
-    relay = _BaseExceptionRelayAgent(agent)
     run_kwargs: dict[str, Any] = {"message_history": earlier or None}
     if deps is not None:
         run_kwargs["deps"] = deps
     try:
-        async with aclosing(_sdk_stream_text(relay, user_content, **run_kwargs)) as pieces:
+        async with aclosing(_sdk_stream_text(agent, user_content, usage_limits=usage_limits, **run_kwargs)) as pieces:
             async for piece in pieces:
                 yield piece
     except Exception as exc:
-        if relay.base_error is not None:
-            raise relay.base_error from None
         raise _wrap(call_site, exc) from exc
 
 

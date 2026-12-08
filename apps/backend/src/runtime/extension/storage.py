@@ -10,15 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 import boto3
 from botocore.config import Config as BotocoreConfig
 from botocore.exceptions import BotoCoreError, ClientError
-from infra2_sdk.storage import (
-    S3Settings,
-    create_s3_client,
-    ensure_bucket,
-    presign_get_url,
-    put_object_bytes,
-    read_object_bytes,
-    redact_presigned_url as _sdk_redact_presigned_url,
-)
+from infra2_sdk.storage import S3
 
 import src.config
 from src.observability import get_logger
@@ -36,12 +28,11 @@ def redact_presigned_url(url: str | None) -> str | None:
     if not url:
         return url
     try:
-        urlsplit(url)
+        parts = urlsplit(url)
     except ValueError:
         return "<invalid-url>"
-    redacted = _sdk_redact_presigned_url(url)
-    parts = urlsplit(redacted)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+    query = "&".join(f"{pair.split('=', 1)[0]}=REDACTED" for pair in parts.query.split("&") if pair)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
 def _build_s3_client(
@@ -51,18 +42,17 @@ def _build_s3_client(
     access_key_id: str | None,
     secret_access_key: str | None,
     region: str,
-) -> Any:
+) -> tuple[Any, S3 | None]:
     if isinstance(endpoint_url, str) and endpoint_url.strip():
-        return create_s3_client(
-            S3Settings(
-                bucket=bucket,
-                endpoint_url=endpoint_url,
-                access_key_id=access_key_id or "",
-                secret_access_key=secret_access_key or "",
-                region=region,
-                use_path_style=True,
-            )
+        sdk_s3 = S3(
+            bucket=bucket,
+            endpoint_url=endpoint_url,
+            access_key_id=access_key_id or "",
+            secret_access_key=secret_access_key or "",
+            region=region,
+            use_path_style=True,
         )
+        return sdk_s3.client(), sdk_s3
     # Moto-backed tests unset `s3_endpoint` (None) so boto3 routes requests in-process without a live server.
     cfg = BotocoreConfig(
         region_name=region,
@@ -71,13 +61,16 @@ def _build_s3_client(
         read_timeout=10.0,
         s3={"addressing_style": "path"},
     )
-    return boto3.client(
-        "s3",
-        endpoint_url=None,
-        aws_access_key_id=access_key_id,
-        aws_secret_access_key=secret_access_key,
-        region_name=region,
-        config=cfg,
+    return (
+        boto3.client(
+            "s3",
+            endpoint_url=None,
+            aws_access_key_id=access_key_id,
+            aws_secret_access_key=secret_access_key,
+            region_name=region,
+            config=cfg,
+        ),
+        None,
     )
 
 
@@ -95,16 +88,15 @@ class StorageService:
         self.bucket = bucket or settings.s3_bucket
         self._region = (settings.s3_region or "").strip() or "us-east-1"
         self.public_bucket = settings.s3_public_bucket or self.bucket
-        self.client = _build_s3_client(
+        self.client, self._sdk_s3 = _build_s3_client(
             bucket=self.bucket,
             endpoint_url=settings.s3_endpoint,
             access_key_id=settings.s3_access_key,
             secret_access_key=settings.s3_secret_key,
             region=self._region,
         )
-        self._sdk_settings: S3Settings | None = None
-        if isinstance(settings.s3_endpoint, str) and settings.s3_endpoint.strip():
-            self._sdk_settings = S3Settings(
+        if self._sdk_s3 is not None and settings.s3_public_endpoint:
+            self._sdk_s3 = S3(
                 bucket=self.bucket,
                 endpoint_url=settings.s3_endpoint,
                 public_endpoint_url=settings.s3_public_endpoint,
@@ -119,7 +111,16 @@ class StorageService:
             if self.bucket in self._checked_buckets:
                 return
             try:
-                ensure_bucket(self.client, self.bucket, region=self._region)
+                try:
+                    self.client.head_bucket(Bucket=self.bucket)
+                except ClientError as exc:
+                    code = str(exc.response.get("Error", {}).get("Code", ""))
+                    if code not in {"404", "NoSuchBucket", "NotFound"}:
+                        raise
+                    kwargs: dict[str, Any] = {"Bucket": self.bucket}
+                    if self._region and self._region != "us-east-1":
+                        kwargs["CreateBucketConfiguration"] = {"LocationConstraint": self._region}
+                    self.client.create_bucket(**kwargs)
             except (BotoCoreError, ClientError) as exc:
                 op = str(getattr(exc, "operation_name", "") or "").lower()
                 verb = "create" if op in ("create_bucket", "createbucket") else "access"
@@ -136,12 +137,11 @@ class StorageService:
     def upload_bytes(self, *, key: str, content: bytes, content_type: str | None = None) -> None:
         self._ensure_bucket()
         self._run_s3(
-            lambda: put_object_bytes(
-                self.client,
-                bucket=self.bucket,
-                key=key,
-                data=content,
-                content_type=content_type or "application/octet-stream",
+            lambda: self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=content,
+                ContentType=content_type or "application/octet-stream",
             ),
             log_msg="Failed to upload to S3",
             err_msg=f"Failed to upload {key} to {self.bucket}",
@@ -156,16 +156,15 @@ class StorageService:
                 "Public presigned URL requested but no public S3 client configured", bucket=self.bucket, key=key
             )
             raise StorageError("Public storage client is not configured; cannot generate public presigned URL")
-        if public and self._sdk_settings is not None:
-            public_settings = self._sdk_settings.model_copy(
+        if public and self._sdk_s3 is not None:
+            public_s3 = self._sdk_s3.model_copy(
                 update={
-                    "access_key_id": settings.s3_public_access_key or self._sdk_settings.access_key_id,
-                    "secret_access_key": settings.s3_public_secret_key or self._sdk_settings.secret_access_key,
+                    "access_key_id": settings.s3_public_access_key or self._sdk_s3.access_key_id,
+                    "secret_access_key": settings.s3_public_secret_key or self._sdk_s3.secret_access_key,
                 }
             )
             return self._run_s3(
-                lambda: presign_get_url(
-                    public_settings,
+                lambda: public_s3.presign_get(
                     key,
                     bucket=self.public_bucket,
                     expires_in=ttl,
@@ -192,8 +191,18 @@ class StorageService:
 
     def get_object(self, key: str) -> bytes:
         self._ensure_bucket()
+
+        def _read() -> bytes:
+            body = self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
+            try:
+                return bytes(body.read())
+            finally:
+                close_fn = getattr(body, "close", None)
+                if callable(close_fn):
+                    close_fn()
+
         return self._run_s3(
-            lambda: read_object_bytes(self.client, bucket=self.bucket, key=key),
+            _read,
             log_msg="Failed to download from S3",
             err_msg=f"Failed to download {key} from {self.bucket}",
             bucket=self.bucket,

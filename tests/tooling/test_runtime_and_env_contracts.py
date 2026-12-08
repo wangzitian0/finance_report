@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest, resolve_check_cells
+from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "apps" / "backend"
@@ -101,7 +101,7 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
         "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT",
         "OPENPANEL_SCRIPT_URL",
     }
-    frontend["fields"][0]["aliases"] = ["ENV"]
+    frontend["fields"][0]["env"] = "ENV"
     bad = tmp_path / "required-env.manifest.json"
     bad.write_text(json.dumps(frontend), encoding="utf-8")
     with monkeypatch.context() as mp:
@@ -127,42 +127,18 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
     vault_fields = [f for f in fields if f["vault"]]
     assert vault_fields, "no vault-tagged fields found — the gate would be vacuous"
     for field in vault_fields:
-        assert by_env_manifest[field["key"]]["injected"] is True, field["key"]
+        assert field["key"] in by_env_manifest, field["key"]
         assert field["key"] in env_example_keys, f"vault-tagged {field['key']} missing from .env.example"
     assert _committed_manifest()["source"] == gen.MANIFEST_SOURCE
+    assert _committed_manifest()["contract_version"] == 3
 
     by_env = _by_env()
-    assert by_env["DATABASE_URL"].provided_by == "finance_report/postgres:POSTGRES_PASSWORD"
+    real = gen.settings_module()
+    assert real.Settings.model_fields["ai_api_key"].json_schema_extra["store_key"] == "LLM_API_KEY"
     api_key = by_env["LLM_API_KEY"]
-    assert (api_key.source, api_key.empty_ok, api_key.store_key, api_key.aliases) == (
-        "human",
-        True,
-        "LLM_API_KEY",
-        (),
-    )
-    for env_name in ("GIT_COMMIT_SHA", "CONFIGURATION_SHA256"):
-        assert by_env[env_name].source == "release" and by_env[env_name].injected, env_name
-    for env_name in (
-        "ENVIRONMENT",
-        "CORS_ORIGINS",
-        "S3_ENDPOINT",
-        "PREFECT_API_URL",
-        "API_RATE_LIMIT_REQUESTS",
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OPENPANEL_CLIENT_ID",
-    ):
-        assert by_env[env_name].source == "decision", env_name
-        assert by_env[env_name].injected and not by_env[env_name].store_backed, env_name
+    assert api_key.empty_ok is True and api_key.sensitive is True
     assert by_env["OPENPANEL_CLIENT_ID"].empty_ok and by_env["S3_PUBLIC_BUCKET"].empty_ok
-    for model_env in (
-        "LLM_LARGE_MODEL",
-        "LLM_SMALL_MODEL",
-        "LLM_MULTIMODAL_MODEL",
-        "PREFECT_WORKER_QUERY_SECONDS",
-    ):
-        assert by_env[model_env].source == "code", model_env
-    assert by_env["ENVIRONMENT"].aliases == ()
-    declared = {name for f in by_env.values() for name in (f.env, *f.aliases)}
+    declared = {f.env for f in by_env.values()}
     for retired in (
         "ENV",
         "INFRA_ENVIRONMENT",
@@ -173,12 +149,9 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
     ):
         assert retired not in declared, retired
 
-    chains = {f.env: f.aliases for f in by_env.values() if f.aliases}
-    assert chains == {}, f"an alias chain is back; add an empty-value scan for it first: {chains}"
     assert by_env["DATABASE_URL"].sensitive is True
     assert by_env["REDIS_URL"].sensitive is True
 
-    real = gen.settings_module()
     cfg = real.Settings(
         _env_file=None,
         LLM_PROVIDER="zai",
@@ -198,7 +171,9 @@ def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivit
         SMALL_MODEL="legacy-small",
         ENV="staging",
     )
-    assert legacy.to_llm_settings().api_key == ""
+    assert legacy.ai_api_key == ""
+    with pytest.raises(ValueError, match="api_key is required"):
+        legacy.to_llm_settings()
     assert legacy.small_model != "legacy-small"
     assert legacy.environment == "development"
 
@@ -237,7 +212,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert "touched_files" not in check_ids
 
     def checks_for(cell: str) -> list:
-        return [c for c in hooks.checks if cell in resolve_check_cells(c)]
+        return [c for c in hooks.checks if cell in c.resolve_cells()]
 
     assert [c.id for c in checks_for("preview.post")] == ["preview_minimum_e2e"]
     assert [c.id for c in checks_for("staging.post")] == ["staging_core_e2e"]

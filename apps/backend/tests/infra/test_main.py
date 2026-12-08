@@ -19,7 +19,7 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
     assert (
         ok.status_code == 200
         and {"status", "timestamp", "checks"} <= set(d)
-        and (d["checks"]["database"]["status"], d["checks"]["object_storage"]["status"]) == ("present", "present")
+        and (d["status"], d["checks"]["database"]["ok"], d["checks"]["object_storage"]["ok"]) == ("healthy", True, True)
     )
 
     async def bad_db():
@@ -32,30 +32,31 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
         r_db = await public_client.get("/health?full=1")
     finally:
         app.dependency_overrides.clear()
-    assert (r_db.status_code, r_db.json()["status"], r_db.json()["checks"]["database"]["status"]) == (
+    assert (r_db.status_code, r_db.json()["status"], r_db.json()["checks"]["database"]["ok"]) == (
         503,
         "unhealthy",
-        "absent",
+        False,
     )
 
     monkeypatch.setattr(
         Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("minio", "error", "Bucket missing"))
     )
     r_s3 = await public_client.get("/health?full=1")
-    assert (r_s3.status_code, r_s3.json()["status"], r_s3.json()["checks"]["object_storage"]["status"]) == (
+    assert (r_s3.status_code, r_s3.json()["status"], r_s3.json()["checks"]["object_storage"]["ok"]) == (
         503,
         "unhealthy",
-        "absent",
+        False,
     )
 
 
 async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch) -> None:
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.config import EnvironmentManifest
     from infra2_sdk.service import init_service
     from src import main as main_module
     from src.boot import Bootloader, ServiceStatus
-    from src.runtime import DEPENDENCY_MANIFEST
+    from src.config import ENV_SOURCE_CLASSES, Settings
 
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
@@ -77,30 +78,34 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
     )
 
     test_app = FastAPI()
+    manifest = EnvironmentManifest.from_model(
+        Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
+    )
     init_service(
         test_app,
         "finance-report-backend",
         checks=main_module._build_health_checks(),
-        manifest=DEPENDENCY_MANIFEST,
-        enable_otel=False,
+        manifest=manifest,
+        health_extra=main_module._health_extra,
+        cache_seconds=0.0,
     )
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
         resp = await c.get("/health?full=1")
     payload = resp.json()
     assert resp.status_code == 200
-    assert payload["status"] == "degraded"
+    assert payload["status"] == "healthy"
+    assert payload["advisory_status"] == "degraded"
     for dep in ("market_data", "analytics", "llm"):
-        assert payload["checks"][dep]["status"] == "absent"
-        assert payload["checks"][dep]["required"] is False
+        assert payload["advisory_checks"][dep]["ok"] is False
+        assert payload["advisory_checks"][dep]["status"] == "absent"
+        assert payload["advisory_checks"][dep]["required"] is False
     for dep in ("database", "object_storage", "cache", "workflow_engine", "telemetry"):
-        assert payload["checks"][dep]["status"] == "present"
-        assert payload["checks"][dep]["required"] is True
+        assert payload["checks"][dep]["ok"] is True
 
 
 async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeypatch) -> None:
-    from infra2_sdk.llm import LlmSettings
     from src import main as main_module
-    from src.config import Settings
+    from src.config import DEFAULT_LLM_ROLE_MODELS, Settings
     from src.database import Base, get_db
     from src.extraction import BankStatementStatus
     from src.extraction.orm.layer1 import UploadedDocument
@@ -132,13 +137,13 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
 
     for key in ("S3_BUCKET", "LLM_LARGE_MODEL", "LLM_SMALL_MODEL", "LLM_MULTIMODAL_MODEL"):
         monkeypatch.delenv(key, raising=False)
-    s, sdk = Settings(_env_file=None), LlmSettings()
+    s = Settings(_env_file=None)
     assert (s.ai_provider, s.s3_bucket, s.large_model, s.small_model, s.multimodal_model) == (
         "zai",
         "statements",
-        sdk.role_model("large"),
-        sdk.role_model("small"),
-        sdk.role_model("multimodal"),
+        DEFAULT_LLM_ROLE_MODELS["large_model"],
+        DEFAULT_LLM_ROLE_MODELS["small_model"],
+        DEFAULT_LLM_ROLE_MODELS["multimodal_model"],
     )
     assert "postgresql" in Settings().database_url or "sqlite" in Settings().database_url
 

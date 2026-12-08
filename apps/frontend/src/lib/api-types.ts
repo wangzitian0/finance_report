@@ -69,7 +69,6 @@ export interface paths {
   "/pricing/price-overrides": _P<{ post: _O["create_price_overrides_pricing_price_overrides_post"] }>;
   "/pricing/stocks/syncs": _P<{ post: _O["sync_stocks_endpoint_pricing_stocks_syncs_post"] }>;
   "/pricing/valuation-components": _P<{ get: _O["list_valuation_components_pricing_valuation_components_get"] }>;
-  "/readyz": _P<{ get: _O["readyz_readyz_get"] }>;
   "/reconciliation/adjustments": _P<{ post: _O["post_reconciliation_adjustment_reconciliation_adjustments_post"] }>;
   "/reconciliation/consistency-checks": _P<{ get: _O["list_consistency_checks_reconciliation_consistency_checks_get"] }>;
   "/reconciliation/consistency-checks/runs": _P<{ post: _O["run_stage2_checks_reconciliation_consistency_checks_runs_post"] }>;
@@ -643,8 +642,7 @@ export interface components {
     CheckDetail: {
       detail: string;
       duration_ms: number;
-      required: boolean;
-      status: string;
+      ok: boolean;
     };
     CheckStatus: "pending" | "approved" | "rejected" | "flagged";
     CheckType: "duplicate" | "transfer_pair" | "anomaly";
@@ -1501,8 +1499,6 @@ export interface components {
       success: boolean;
     };
     ProbeResponse: {
-      reasons?: string[] | null;
-      service: string;
       status: string;
     };
     ProcessingPendingItem: {
@@ -2244,14 +2240,6 @@ export interface operations {
       }>;
     requestBody?: never;
     responses: _R<_S["ValuationComponentsResponse"]>;
-  };
-  readyz_readyz_get: {
-    parameters: _NP;
-    requestBody?: never;
-    responses: {
-      200: _J<_S["ProbeResponse"]>;
-      503: _J<_S["ProbeResponse"]>;
-    };
   };
   post_reconciliation_adjustment_reconciliation_adjustments_post: _Op<_S["ReconciliationAdjustmentResponse"], _NP, _S["ReconciliationAdjustmentRequest"]>;
   list_consistency_checks_reconciliation_consistency_checks_get: {

@@ -22,7 +22,7 @@ from types import ModuleType
 from typing import Any
 
 from infra2_sdk.config import EnvironmentManifest
-from infra2_sdk.delivery import RuntimeHooksManifest, resolve_check_cells
+from infra2_sdk.delivery import RuntimeHooksManifest
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "apps" / "backend"
@@ -137,9 +137,8 @@ def _check_manifests(hand_written: Sequence[str] = HAND_WRITTEN) -> list[str]:
     for path, manifest in _all_manifests(hand_written).items():
         problems.extend(f"{path}: {err}" for err in manifest.validate_offline())
         for fld in manifest.fields:
-            for name in (fld.env, *fld.aliases):
-                if replacement := _DEPRECATED_ENV_NAMES.get(name):
-                    problems.append(f"{path}: {name} is deprecated: use {replacement}")
+            if replacement := _DEPRECATED_ENV_NAMES.get(fld.env):
+                problems.append(f"{path}: {fld.env} is deprecated: use {replacement}")
     return problems
 
 
@@ -249,7 +248,7 @@ def runtime_hooks_gate_errors(hooks_manifest_path: Path | None = None) -> list[s
             f"runtime-hooks.manifest.json: expected service 'finance_report/app', got {hooks.service!r}"
         )
     for cell_id in REQUIRED_HOOK_CELLS:
-        if not any(cell_id in resolve_check_cells(c) for c in hooks.checks):
+        if not any(cell_id in c.resolve_cells() for c in hooks.checks):
             errors.append(
                 f"runtime-hooks.manifest.json: no check runs in cell {cell_id!r}"
             )
@@ -257,7 +256,7 @@ def runtime_hooks_gate_errors(hooks_manifest_path: Path | None = None) -> list[s
     manifests = _all_manifests()
     known = set(HOOK_ONLY_ENV_KEYS)
     for manifest in manifests.values():
-        known.update(name for f in manifest.fields for name in (f.env, *f.aliases))
+        known.update(f.env for f in manifest.fields)
     declared = [
         ("manifest", hooks.required_env, hooks.optional_env),
         *((check.id, check.required_env, check.optional_env) for check in hooks.checks),

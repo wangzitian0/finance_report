@@ -398,9 +398,10 @@ def test_AC_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
     assert not dishonest and not norm_defs
     assert req_defs == ["observability/audit.py:current_request_id", "observability/audit.py:ensure_request_id"]
     api_routes = [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
-    assert {
-        r.path: r.endpoint.__module__ for r in api_routes if r.path in {"/livez", "/readyz", "/health"}
-    } == dict.fromkeys(("/livez", "/readyz", "/health"), "infra2_sdk.service")
+    assert {r.path: r.endpoint.__module__ for r in api_routes if r.path in {"/livez", "/health"}} == {
+        "/livez": "src.main",
+        "/health": "infra2_sdk.service",
+    }
 
 
 @pytest.mark.no_db
