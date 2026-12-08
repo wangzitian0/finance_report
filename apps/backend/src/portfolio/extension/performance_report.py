@@ -7,12 +7,11 @@ from decimal import Decimal
 from typing import cast, overload
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, to_money
 from src.audit.ratio import Ratio
-from src.extraction import AtomicPosition
+from src.extraction import AtomicPositionFact, list_atomic_positions_for_user
 from src.portfolio.orm.portfolio import PositionStatus
 from src.portfolio.base.errors import (
     AssetNotFoundError,
@@ -274,18 +273,13 @@ async def build_investment_performance_report_schedule(
                 )
         notes.append("Allocation rows use report-preparation holdings when as-of allocation snapshots are unavailable.")
 
-    latest_atomic_query = select(AtomicPosition).where(AtomicPosition.user_id == user_id)
-    latest_atomic_query = (
-        latest_atomic_query.where(AtomicPosition.asset_identifier.in_(asset_identifiers))
-        if used_report_preparation_evidence and asset_identifiers
-        else latest_atomic_query.where(AtomicPosition.snapshot_date <= as_of_date)
+    atomics = await list_atomic_positions_for_user(
+        db,
+        user_id,
+        asset_identifiers=asset_identifiers if used_report_preparation_evidence and asset_identifiers else None,
+        as_of_date=None if (used_report_preparation_evidence and asset_identifiers) else as_of_date,
     )
-    atomics = (
-        await db.scalars(
-            latest_atomic_query.order_by(AtomicPosition.snapshot_date.desc(), AtomicPosition.created_at.desc())
-        )
-    ).all()
-    latest_atomic_by_asset: dict[str, AtomicPosition] = {}
+    latest_atomic_by_asset: dict[str, AtomicPositionFact] = {}
     for atomic in atomics:
         latest_atomic_by_asset.setdefault(atomic.asset_identifier, atomic)
         source_links.update(_source_document_links(atomic.source_documents))

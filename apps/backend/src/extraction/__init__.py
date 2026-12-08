@@ -68,7 +68,16 @@ from src.extraction.base.run_vocabulary import (
     RunState,
     RunTrigger,
 )
+from src.extraction.base.read_models import (
+    AtomicPositionColumnLimits,
+    AtomicPositionFact,
+    AtomicTransactionView,
+    StatementDataQualityRow,
+    StatementSummaryView,
+    UploadedDocumentView,
+)
 from src.extraction.base.source_vocabulary import (
+    AssetType,
     BankStatementStatus,
     DocumentStatus,
     DocumentType,
@@ -159,6 +168,18 @@ from src.extraction.extension.disposition_trace import (
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
 from src.extraction.extension.prompts.statement import SYSTEM_PROMPT, get_parsing_prompt, hints_apply_to_file_type
+from src.extraction.extension.read_ports import (
+    atomic_position_column_limits,
+    batch_latest_atomic_positions_by_asset,
+    count_pending_statement_summaries,
+    get_latest_atomic_position_for_asset,
+    insert_atomic_position_if_absent,
+    list_active_statement_summaries_for_data_quality,
+    list_atomic_positions_for_user,
+    list_atomic_transaction_ids_in_date_range,
+    list_latest_atomic_positions_by_asset_broker,
+    max_atomic_position_snapshot_date,
+)
 from src.extraction.extension.review_queue import (
     StatementEntryRequest,
     create_entries_from_txns,
@@ -273,20 +294,10 @@ from src.extraction.extension.uploaded_document_reads import (
     get_uploaded_document_filenames,
 )
 
-# ORM models owned by this package (moved from src/models, #1675); imported
-# eagerly so importing the package registers the mappers on Base.metadata.
-# Downstream domains that read these facts import the published names below
-# (by id-column reference — Decision B); the source-document link tables and
-# rule/report internals stay unpublished.
-from src.extraction.orm import retired_evidence_graph as _retired_evidence_graph  # noqa: F401  (Expand/Contract Step 1 tombstone)
-from src.extraction.orm import tenant_scope_triggers as _tenant_scope_triggers  # noqa: F401  (trigger DDL)
+# Remaining root ORM classes exported temporarily until PR 3C-2B2 migrates
+# reconciliation callers; all extraction mappers are registered via register_orm().
 from src.extraction.orm.layer1 import UploadedDocument
-from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.extraction.orm.reviewed_statement_envelope import (  # noqa: F401  (mapper registration)
-    ReviewedStatementEnvelope,
-    StatementExtractionResultRecord,
-)
-from src.extraction.orm.statement_run import StatementRun as _StatementRun  # noqa: F401  (mapper registration)
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.data import (
     DEFAULT_STALE_AFTER_DAYS,
@@ -302,8 +313,10 @@ __all__ = [
     "AccountCoverageResponse",
     "ActiveRunExists",
     "AssetType",
-    "AtomicPosition",
+    "AtomicPositionColumnLimits",
+    "AtomicPositionFact",
     "AtomicTransaction",
+    "AtomicTransactionView",
     "BankStatementStatus",
     "BrokerageImportRejectedError",
     "BrokeragePositionSnapshot",
@@ -369,6 +382,7 @@ __all__ = [
     "StatementIngestionUseCase",
     "StatementBalanceFact",
     "StatementCoverageRow",
+    "StatementDataQualityRow",
     "StatementEvidenceType",
     "StatementExtractionResult",
     "StatementPostingDependencies",
@@ -378,8 +392,20 @@ __all__ = [
     "StatementTransaction",
     "StatementEventSource",
     "StatementSummary",
+    "StatementSummaryView",
     "TransactionDirection",
     "UploadedDocument",
+    "UploadedDocumentView",
+    "atomic_position_column_limits",
+    "batch_latest_atomic_positions_by_asset",
+    "count_pending_statement_summaries",
+    "get_latest_atomic_position_for_asset",
+    "insert_atomic_position_if_absent",
+    "list_active_statement_summaries_for_data_quality",
+    "list_atomic_positions_for_user",
+    "list_atomic_transaction_ids_in_date_range",
+    "list_latest_atomic_positions_by_asset_broker",
+    "max_atomic_position_snapshot_date",
     "BROKERAGE_IMPORT_FAILED_MESSAGE",
     "BROKERAGE_IMPORT_FAILURE_KEY",
     "BROKERAGE_IMPORTABLE_STATUSES",
@@ -525,7 +551,6 @@ from src.extraction.extension.custody_binding import (
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,
 )
-from src.extraction.orm.bank_custody_binding import BankCustodyBinding as _BankCustodyBinding  # noqa: F401
 
 
 def register_orm() -> None:
@@ -534,7 +559,9 @@ def register_orm() -> None:
         bank_custody_binding as _bank_custody_binding,
         layer1 as _layer1,
         layer2 as _layer2,
+        retired_evidence_graph as _retired_evidence_graph,
         reviewed_statement_envelope as _reviewed_statement_envelope,
         statement_run as _statement_run,
         statement_summary as _statement_summary,
+        tenant_scope_triggers as _tenant_scope_triggers,
     )

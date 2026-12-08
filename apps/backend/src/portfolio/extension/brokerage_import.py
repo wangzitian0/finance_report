@@ -6,20 +6,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, NoReturn, Protocol, cast
+from typing import Any, NoReturn, Protocol
 from uuid import UUID
 
-from sqlalchemy import Numeric, String, select
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import text_digest
 from src.audit.money import Currency, InvalidCurrencyError
 from src.extraction import (
-    AtomicPosition,
     BrokerageImportRejectedError,
     BrokeragePositionSnapshot,
+    atomic_position_column_limits,
     detect_broker,
+    insert_atomic_position_if_absent,
     parse_brokerage_positions,
 )
 from src.ledger import Account, AccountType
@@ -81,7 +81,7 @@ def _undated_remedy(filename: str | None) -> str:
 
 def _storable_snapshots(snapshots: list[BrokeragePositionSnapshot]) -> list[BrokeragePositionSnapshot]:
     """Validate and round snapshots against ``AtomicPosition`` column limits (#2649)."""
-    columns = AtomicPosition.__table__.c
+    limits = atomic_position_column_limits()
     storable: list[BrokeragePositionSnapshot] = []
     for snapshot in snapshots:
         label = snapshot.asset_identifier[:40]
@@ -91,7 +91,7 @@ def _storable_snapshots(snapshots: list[BrokeragePositionSnapshot]) -> list[Brok
 
         for field in ("asset_identifier", "broker", "currency", "sector", "geography"):
             text = getattr(snapshot, field)
-            limit = cast(String, columns[field].type).length
+            limit = limits.str_lengths[field]
             if text is not None and "\x00" in text:
                 reject(f"the {field} contains a NUL character.")
             if text is not None and limit is not None and len(text) > limit:
@@ -105,12 +105,13 @@ def _storable_snapshots(snapshots: list[BrokeragePositionSnapshot]) -> list[Brok
             amount = getattr(snapshot, field)
             if amount is None:
                 continue
-            numeric = cast(Numeric, columns[field].type)
-            if numeric.precision is None or numeric.scale is None:
+            precision_scale = limits.numeric_precisions[field]
+            if precision_scale is None:
                 continue
-            integer_digits = numeric.precision - numeric.scale
+            precision, scale = precision_scale
+            integer_digits = precision - scale
             try:
-                rounded[field] = amount.quantize(Decimal(1).scaleb(-numeric.scale), rounding=ROUND_HALF_UP)
+                rounded[field] = amount.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP)
             except InvalidOperation:
                 reject(f"the {field} {amount} is out of range.")
             if abs(rounded[field]) >= Decimal(10) ** integer_digits:
@@ -191,39 +192,37 @@ class BrokeragePositionImportService:
         )
 
         for snapshot in snapshots:
-            insert_result = await db.execute(
-                postgresql_insert(AtomicPosition)
-                .values(
-                    user_id=user_id,
-                    snapshot_date=snapshot.snapshot_date,
-                    asset_identifier=snapshot.asset_identifier,
-                    broker=snapshot.broker,
-                    quantity=snapshot.quantity,
-                    market_value=snapshot.market_value,
-                    cost_basis=snapshot.cost_basis,
-                    unit_cost=snapshot.unit_cost,
-                    currency=snapshot.currency,
-                    asset_type=snapshot.asset_type,
-                    sector=snapshot.sector,
-                    geography=snapshot.geography,
-                    dedup_hash=_dedup_hash(user_id, snapshot),
-                    source_documents={
-                        "documents": [
-                            {
-                                "doc_id": source_document_id,
-                                "doc_type": "brokerage_statement",
-                                "broker": snapshot.broker,
-                            }
-                        ]
-                    },
-                )
-                .on_conflict_do_nothing(constraint="uq_atomic_positions_user_dedup_hash")
-                .returning(AtomicPosition.id)
+            if snapshot.snapshot_date is None:
+                raise ValueError("Brokerage position snapshot date is required for import")
+            inserted = await insert_atomic_position_if_absent(
+                db,
+                user_id=user_id,
+                snapshot_date=snapshot.snapshot_date,
+                asset_identifier=snapshot.asset_identifier,
+                broker=snapshot.broker,
+                quantity=snapshot.quantity,
+                market_value=snapshot.market_value,
+                cost_basis=snapshot.cost_basis,
+                unit_cost=snapshot.unit_cost,
+                currency=snapshot.currency,
+                asset_type=snapshot.asset_type,
+                sector=snapshot.sector,
+                geography=snapshot.geography,
+                dedup_hash=_dedup_hash(user_id, snapshot),
+                source_documents={
+                    "documents": [
+                        {
+                            "doc_id": source_document_id,
+                            "doc_type": "brokerage_statement",
+                            "broker": snapshot.broker,
+                        }
+                    ]
+                },
             )
-            if insert_result.scalar_one_or_none() is None:
-                existing += 1
-            else:
+            if inserted:
                 created += 1
+            else:
+                existing += 1
 
         reconcile_result = await reconciler(db, user_id) if reconcile and snapshots and reconciler is not None else None
 

@@ -1,0 +1,345 @@
+"""Typed read and idempotent snapshot-insert ports for extraction persistence."""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from datetime import date
+from decimal import Decimal
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import Numeric, String, func, select
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.extraction.base.read_models import (
+    AtomicPositionColumnLimits,
+    AtomicPositionFact,
+    StatementDataQualityRow,
+)
+from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus
+from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
+from src.extraction.orm.statement_summary import StatementSummary
+
+
+def _to_position_fact(row: AtomicPosition) -> AtomicPositionFact:
+    return AtomicPositionFact(
+        id=row.id,
+        snapshot_date=row.snapshot_date,
+        asset_identifier=row.asset_identifier,
+        broker=row.broker,
+        quantity=row.quantity,
+        market_value=row.market_value,
+        cost_basis=row.cost_basis,
+        unit_cost=row.unit_cost,
+        currency=row.currency,
+        asset_type=row.asset_type,
+        sector=row.sector,
+        geography=row.geography,
+        source_documents=row.source_documents,
+    )
+
+
+def atomic_position_column_limits() -> AtomicPositionColumnLimits:
+    """Return length and numeric precision bounds declared on ``AtomicPosition``."""
+    columns = AtomicPosition.__table__.c
+    str_lengths = {
+        field: cast(String, columns[field].type).length
+        for field in ("asset_identifier", "broker", "currency", "sector", "geography")
+    }
+    numeric_precisions: dict[str, tuple[int, int] | None] = {}
+    for field in ("quantity", "market_value", "cost_basis", "unit_cost"):
+        numeric = cast(Numeric, columns[field].type)
+        numeric_precisions[field] = (
+            (numeric.precision, numeric.scale) if numeric.precision is not None and numeric.scale is not None else None
+        )
+    return AtomicPositionColumnLimits(
+        str_lengths=str_lengths,
+        numeric_precisions=numeric_precisions,
+    )
+
+
+async def insert_atomic_position_if_absent(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    snapshot_date: date,
+    asset_identifier: str,
+    broker: str | None,
+    quantity: Decimal,
+    market_value: Decimal,
+    cost_basis: Decimal | None,
+    unit_cost: Decimal | None,
+    currency: str,
+    asset_type: AssetType | None,
+    sector: str | None,
+    geography: str | None,
+    dedup_hash: str,
+    source_documents: dict[str, Any],
+) -> bool:
+    """Insert an ``AtomicPosition`` snapshot when ``dedup_hash`` is absent."""
+    insert_result = await db.execute(
+        postgresql_insert(AtomicPosition)
+        .values(
+            user_id=user_id,
+            snapshot_date=snapshot_date,
+            asset_identifier=asset_identifier,
+            broker=broker,
+            quantity=quantity,
+            market_value=market_value,
+            cost_basis=cost_basis,
+            unit_cost=unit_cost,
+            currency=currency,
+            asset_type=asset_type,
+            sector=sector,
+            geography=geography,
+            dedup_hash=dedup_hash,
+            source_documents=source_documents,
+        )
+        .on_conflict_do_nothing(constraint="uq_atomic_positions_user_dedup_hash")
+        .returning(AtomicPosition.id)
+    )
+    return insert_result.scalar_one_or_none() is not None
+
+
+async def batch_latest_atomic_positions_by_asset(
+    db: AsyncSession,
+    user_id: UUID,
+    asset_identifiers: Collection[str],
+    *,
+    max_snapshot_date: date | None = None,
+) -> dict[str, AtomicPositionFact]:
+    """Return latest ``AtomicPositionFact`` keyed by ``asset_identifier``."""
+    unique_assets = list(dict.fromkeys(asset_identifiers))
+    if not unique_assets:
+        return {}
+    filters = [
+        AtomicPosition.user_id == user_id,
+        AtomicPosition.asset_identifier.in_(unique_assets),
+    ]
+    if max_snapshot_date is not None:
+        filters.append(AtomicPosition.snapshot_date <= max_snapshot_date)
+    ranked = (
+        select(
+            AtomicPosition.id,
+            func.row_number()
+            .over(
+                partition_by=AtomicPosition.asset_identifier,
+                order_by=[
+                    AtomicPosition.snapshot_date.desc(),
+                    AtomicPosition.created_at.desc(),
+                    AtomicPosition.id.desc(),
+                ],
+            )
+            .label("rn"),
+        )
+        .where(*filters)
+        .subquery()
+    )
+    rows = (
+        (
+            await db.execute(
+                select(AtomicPosition).join(ranked, AtomicPosition.id == ranked.c.id).where(ranked.c.rn == 1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {row.asset_identifier: _to_position_fact(row) for row in rows}
+
+
+async def list_latest_atomic_positions_by_asset_broker(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    asset_identifiers: Collection[str] | None = None,
+    as_of_date: date | None = None,
+    order_by_asset: bool = False,
+) -> list[AtomicPositionFact]:
+    """Return latest ``AtomicPositionFact`` per ``(asset_identifier, broker)`` pair."""
+    filters = [AtomicPosition.user_id == user_id]
+    if asset_identifiers is not None:
+        unique_assets = list(dict.fromkeys(asset_identifiers))
+        if not unique_assets:
+            return []
+        filters.append(AtomicPosition.asset_identifier.in_(unique_assets))
+    if as_of_date is not None:
+        filters.append(AtomicPosition.snapshot_date <= as_of_date)
+
+    ranked = (
+        select(
+            AtomicPosition.id,
+            func.row_number()
+            .over(
+                partition_by=[AtomicPosition.asset_identifier, AtomicPosition.broker],
+                order_by=[
+                    AtomicPosition.snapshot_date.desc(),
+                    AtomicPosition.created_at.desc(),
+                    AtomicPosition.id.desc(),
+                ],
+            )
+            .label("rn"),
+        )
+        .where(*filters)
+        .subquery()
+    )
+    query = select(AtomicPosition).join(ranked, AtomicPosition.id == ranked.c.id).where(ranked.c.rn == 1)
+    if order_by_asset:
+        query = query.order_by(AtomicPosition.asset_identifier)
+    rows = (await db.execute(query)).scalars().all()
+    return [_to_position_fact(row) for row in rows]
+
+
+async def get_latest_atomic_position_for_asset(
+    db: AsyncSession,
+    user_id: UUID,
+    asset_identifier: str,
+    *,
+    as_of_date: date,
+) -> AtomicPositionFact | None:
+    """Return latest ``AtomicPositionFact`` for one asset on or before ``as_of_date``."""
+    row = (
+        await db.execute(
+            select(AtomicPosition)
+            .where(
+                AtomicPosition.user_id == user_id,
+                AtomicPosition.asset_identifier == asset_identifier,
+                AtomicPosition.snapshot_date <= as_of_date,
+            )
+            .order_by(AtomicPosition.snapshot_date.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return _to_position_fact(row) if row is not None else None
+
+
+async def max_atomic_position_snapshot_date(db: AsyncSession, user_id: UUID) -> date | None:
+    """Return the latest snapshot date recorded for a user's atomic positions."""
+    return (
+        await db.execute(select(func.max(AtomicPosition.snapshot_date)).where(AtomicPosition.user_id == user_id))
+    ).scalar_one_or_none()
+
+
+async def list_atomic_positions_for_user(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    asset_identifiers: Collection[str] | None = None,
+    as_of_date: date | None = None,
+) -> list[AtomicPositionFact]:
+    """Return ``AtomicPositionFact`` rows ordered newest snapshot first."""
+    filters = [AtomicPosition.user_id == user_id]
+    if asset_identifiers is not None:
+        unique_assets = list(dict.fromkeys(asset_identifiers))
+        if not unique_assets:
+            return []
+        filters.append(AtomicPosition.asset_identifier.in_(unique_assets))
+    if as_of_date is not None:
+        filters.append(AtomicPosition.snapshot_date <= as_of_date)
+
+    rows = (
+        (
+            await db.execute(
+                select(AtomicPosition)
+                .where(*filters)
+                .order_by(AtomicPosition.snapshot_date.desc(), AtomicPosition.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_to_position_fact(row) for row in rows]
+
+
+async def list_active_statement_summaries_for_data_quality(
+    db: AsyncSession,
+    user_id: UUID,
+) -> list[StatementDataQualityRow]:
+    """Return non-retired, non-rejected statements ordered by period start for reporting checks."""
+    rows = (
+        (
+            await db.execute(
+                select(StatementSummary)
+                .where(
+                    StatementSummary.user_id == user_id,
+                    StatementSummary.status.not_in((BankStatementStatus.RETIRED, BankStatementStatus.REJECTED)),
+                )
+                .order_by(StatementSummary.period_start.asc().nulls_last(), StatementSummary.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        StatementDataQualityRow(
+            status=row.status,
+            period_start=row.period_start,
+            period_end=row.period_end,
+            account_id=row.account_id,
+            institution=row.institution,
+            account_last4=row.account_last4,
+            closing_balance=row.closing_balance,
+            effective_opening_balance_amount=row.effective_opening_balance(),
+            currency=row.currency,
+            uploaded_document_id=row.uploaded_document_id,
+            file_hash=row.file_hash,
+            chain_sort_key=row.chain_sort_key(),
+        )
+        for row in rows
+    ]
+
+
+async def count_pending_statement_summaries(db: AsyncSession, user_id: UUID) -> int:
+    """Count statements in uploaded, parsing, or parsed states."""
+    return (
+        await db.execute(
+            select(func.count(StatementSummary.id))
+            .where(StatementSummary.user_id == user_id)
+            .where(
+                StatementSummary.status.in_(
+                    [
+                        BankStatementStatus.UPLOADED,
+                        BankStatementStatus.PARSING,
+                        BankStatementStatus.PARSED,
+                    ]
+                )
+            )
+        )
+    ).scalar_one_or_none() or 0
+
+
+async def list_atomic_transaction_ids_in_date_range(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    start_date: date,
+    end_date: date,
+) -> list[UUID]:
+    """Return atomic transaction IDs within an inclusive date window."""
+    return list(
+        (
+            await db.execute(
+                select(AtomicTransaction.id).where(
+                    AtomicTransaction.user_id == user_id,
+                    AtomicTransaction.txn_date >= start_date,
+                    AtomicTransaction.txn_date <= end_date,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+__all__ = [
+    "atomic_position_column_limits",
+    "batch_latest_atomic_positions_by_asset",
+    "count_pending_statement_summaries",
+    "get_latest_atomic_position_for_asset",
+    "insert_atomic_position_if_absent",
+    "list_active_statement_summaries_for_data_quality",
+    "list_atomic_positions_for_user",
+    "list_atomic_transaction_ids_in_date_range",
+    "list_latest_atomic_positions_by_asset_broker",
+    "max_atomic_position_snapshot_date",
+]

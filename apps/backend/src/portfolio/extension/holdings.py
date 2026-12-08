@@ -22,7 +22,13 @@ from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Quantity, Unit
 from src.audit.ratio import Ratio
 from src.audit.unit_price import UnitPrice
-from src.extraction import AtomicPosition
+from src.extraction import (
+    AtomicPositionFact,
+    batch_latest_atomic_positions_by_asset,
+    get_latest_atomic_position_for_asset,
+    list_latest_atomic_positions_by_asset_broker,
+    max_atomic_position_snapshot_date,
+)
 from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine, active_journal_entry_filter
 from src.observability import get_logger
 from src.platform import paginate, require_base_currency
@@ -88,13 +94,13 @@ def _derive_provenance(source_documents: object) -> DataProvenance | None:
     return None
 
 
-def _atomic_snapshot_unit_price(snapshot: AtomicPosition) -> Decimal:
+def _atomic_snapshot_unit_price(snapshot: AtomicPositionFact) -> Decimal:
     """Derive unit price from an AtomicPosition market value and quantity."""
     snapshot_quantity = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
     return snapshot.market_value / snapshot_quantity.value if not snapshot_quantity.is_zero() else snapshot.market_value
 
 
-def _atomic_snapshot_cost_money(snapshot: AtomicPosition | None, target_quantity: Quantity) -> Money | None:
+def _atomic_snapshot_cost_money(snapshot: AtomicPositionFact | None, target_quantity: Quantity) -> Money | None:
     """Derive cost basis in snapshot currency when an imported AtomicPosition states cost_basis or unit_cost."""
     if snapshot is None or target_quantity.is_zero():
         return None
@@ -203,37 +209,14 @@ async def _batch_latest_atomic_positions(
     asset_identifiers: set[str],
     *,
     max_snapshot_date: date | None = None,
-) -> dict[str, AtomicPosition]:
+) -> dict[str, AtomicPositionFact]:
     """Load latest AtomicPosition per asset_identifier for a user."""
-    if not asset_identifiers:
-        return {}
-    filters = [
-        AtomicPosition.user_id == user_id,
-        AtomicPosition.asset_identifier.in_(asset_identifiers),
-    ]
-    if max_snapshot_date is not None:
-        filters.append(AtomicPosition.snapshot_date <= max_snapshot_date)
-    ranked = (
-        select(
-            AtomicPosition.id,
-            func.row_number()
-            .over(
-                partition_by=AtomicPosition.asset_identifier,
-                order_by=[
-                    AtomicPosition.snapshot_date.desc(),
-                    AtomicPosition.created_at.desc(),
-                    AtomicPosition.id.desc(),
-                ],
-            )
-            .label("rn"),
-        )
-        .where(*filters)
-        .subquery()
+    return await batch_latest_atomic_positions_by_asset(
+        db,
+        user_id,
+        asset_identifiers,
+        max_snapshot_date=max_snapshot_date,
     )
-    rows = (
-        await db.scalars(select(AtomicPosition).join(ranked, AtomicPosition.id == ranked.c.id).where(ranked.c.rn == 1))
-    ).all()
-    return {ap.asset_identifier: ap for ap in rows}
 
 
 async def _batch_latest_trade_prices(
@@ -388,7 +371,7 @@ async def _batch_managed_positions_by_asset(
 
 
 def _resolve_managed_position_for_snapshot(
-    snapshot: AtomicPosition,
+    snapshot: AtomicPositionFact,
     positions: Sequence[ManagedPosition],
     account_names: dict[UUID, str],
 ) -> ManagedPosition | None:
@@ -419,7 +402,7 @@ def _build_holding_response(
     disposal_date: date | None,
     status: PositionStatus,
     account_names: dict[UUID, str],
-    atomic: AtomicPosition | None,
+    atomic: AtomicPositionFact | None,
     verification_state: PortfolioVerificationState = PortfolioVerificationState.SNAPSHOT_ONLY,
 ) -> HoldingResponse:
     """Construct a HoldingResponse from already-converted values and metadata."""
@@ -731,33 +714,16 @@ class PortfolioService:
         base_currency: str | None = None,
     ) -> Sequence[HoldingResponse]:
         """Return point-in-time holdings from immutable AtomicPosition snapshots."""
-        latest_snapshot_subquery = (
-            select(
-                AtomicPosition.id,
-                func.row_number()
-                .over(
-                    partition_by=[AtomicPosition.asset_identifier, AtomicPosition.broker],
-                    order_by=[AtomicPosition.snapshot_date.desc(), AtomicPosition.created_at.desc()],
-                )
-                .label("rn"),
-            )
-            .where(AtomicPosition.user_id == user_id, AtomicPosition.snapshot_date <= as_of_date)
-            .subquery()
-        )
-        snapshots = list(
-            (
-                await db.scalars(
-                    select(AtomicPosition)
-                    .join(latest_snapshot_subquery, AtomicPosition.id == latest_snapshot_subquery.c.id)
-                    .where(latest_snapshot_subquery.c.rn == 1)
-                    .order_by(AtomicPosition.asset_identifier)
-                )
-            ).all()
+        snapshots = await list_latest_atomic_positions_by_asset_broker(
+            db,
+            user_id,
+            as_of_date=as_of_date,
+            order_by_asset=True,
         )
         if not snapshots:
             raise PortfolioNotFoundError(f"No holdings found for user {user_id} as of {as_of_date}")
 
-        active_snapshots: list[tuple[AtomicPosition, Quantity, PositionStatus]] = []
+        active_snapshots: list[tuple[AtomicPositionFact, Quantity, PositionStatus]] = []
         for snapshot in snapshots:
             snapshot_quantity = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
             status = PositionStatus.DISPOSED if snapshot_quantity.is_zero() else PositionStatus.ACTIVE
@@ -774,7 +740,7 @@ class PortfolioService:
         candidate_account_ids = {p.account_id for pos_list in managed_by_asset.values() for p in pos_list}
         account_names = await _account_names_by_id(db, user_id, candidate_account_ids)
 
-        reconciled: list[tuple[AtomicPosition, Quantity, PositionStatus, ManagedPosition]] = []
+        reconciled: list[tuple[AtomicPositionFact, Quantity, PositionStatus, ManagedPosition]] = []
         for snapshot, snapshot_quantity, status in active_snapshots:
             position = _resolve_managed_position_for_snapshot(
                 snapshot,
@@ -817,7 +783,7 @@ class PortfolioService:
             db, user_id, {position.id for _, _, _, position in reconciled}, as_of_date=as_of_date
         )
 
-        valued: list[tuple[AtomicPosition, PositionStatus, ManagedPosition, Money, Money | None, date]] = []
+        valued: list[tuple[AtomicPositionFact, PositionStatus, ManagedPosition, Money, Money | None, date]] = []
         fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
         for snapshot, snapshot_quantity, status, position in reconciled:
             synced_price = synced_prices.get(snapshot.asset_identifier.strip().upper())
@@ -980,15 +946,11 @@ class PortfolioService:
                 lazy_load=True,
             )
 
-        snapshot = await db.scalar(
-            select(AtomicPosition)
-            .where(
-                AtomicPosition.user_id == user_id,
-                AtomicPosition.asset_identifier == position.asset_identifier,
-                AtomicPosition.snapshot_date <= eval_date,
-            )
-            .order_by(AtomicPosition.snapshot_date.desc())
-            .limit(1)
+        snapshot = await get_latest_atomic_position_for_asset(
+            db,
+            user_id,
+            position.asset_identifier,
+            as_of_date=eval_date,
         )
         if snapshot:
             return _atomic_snapshot_unit_price(snapshot)
@@ -1030,19 +992,13 @@ class PortfolioService:
 
     async def _default_holdings_eval_date(self, db: AsyncSession, user_id: UUID) -> date:
         """Use today unless the latest imported portfolio snapshot or trade is newer."""
-        row = (
+        latest_snapshot_date = await max_atomic_position_snapshot_date(db, user_id)
+        latest_trade_date = (
             await db.execute(
-                select(
-                    select(func.max(AtomicPosition.snapshot_date))
-                    .where(AtomicPosition.user_id == user_id)
-                    .scalar_subquery(),
-                    select(func.max(InvestmentTransaction.transaction_date))
-                    .where(InvestmentTransaction.user_id == user_id)
-                    .scalar_subquery(),
-                )
+                select(func.max(InvestmentTransaction.transaction_date)).where(InvestmentTransaction.user_id == user_id)
             )
-        ).one()
-        candidates = [d for d in row if d is not None]
+        ).scalar_one_or_none()
+        candidates = [d for d in (latest_snapshot_date, latest_trade_date) if d is not None]
         latest = max(candidates) if candidates else None
         today = date.today()
         return latest if latest and latest > today else today

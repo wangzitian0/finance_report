@@ -12,7 +12,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
-from src.extraction import BankStatementStatus, StatementSummary
+from src.extraction import (
+    BankStatementStatus,
+    StatementDataQualityRow,
+    list_active_statement_summaries_for_data_quality,
+)
 from src.ledger import Account, JournalEntry, JournalEntryStatus, account_service
 from src.observability import get_logger
 from src.platform import require_base_currency
@@ -146,22 +150,14 @@ async def compute_personal_data_quality(
         delta=diag_result.equation_delta,
     )
 
-    stmt_query = (
-        select(StatementSummary)
-        .where(
-            StatementSummary.user_id == user_id,
-            StatementSummary.status.not_in((BankStatementStatus.RETIRED, BankStatementStatus.REJECTED)),
-        )
-        .order_by(StatementSummary.period_start.asc().nulls_last(), StatementSummary.created_at.asc())
-    )
-    raw_statements = (await db.scalars(stmt_query)).all()
+    raw_statements = await list_active_statement_summaries_for_data_quality(db, user_id)
     pending_statuses = {BankStatementStatus.UPLOADED, BankStatementStatus.PARSING, BankStatementStatus.PARSED}
     pending_count = sum(1 for s in raw_statements if s.status in pending_statuses)
 
     earliest_statement_month: str | None = None
     latest_statement_month: str | None = None
     anchor_date = report_date
-    statements_by_month: dict[str, list[StatementSummary]] = {}
+    statements_by_month: dict[str, list[StatementDataQualityRow]] = {}
     for st in raw_statements:
         st_date = st.period_end or st.period_start
         if st.period_start is not None:
@@ -197,7 +193,7 @@ async def compute_personal_data_quality(
         else {}
     )
 
-    statements_by_account: dict[str, list[StatementSummary]] = {}
+    statements_by_account: dict[str, list[StatementDataQualityRow]] = {}
     for st in raw_statements:
         if st.status != BankStatementStatus.APPROVED or st.period_start is None:
             continue
@@ -214,7 +210,7 @@ async def compute_personal_data_quality(
     material_gap_months: set[str] = set()
 
     for acc_key, acc_stmts in statements_by_account.items():
-        ordered = sorted(acc_stmts, key=StatementSummary.chain_sort_key)
+        ordered = sorted(acc_stmts, key=lambda s: s.chain_sort_key)
         for s_prev, s_next in zip(ordered, ordered[1:], strict=False):
             if s_prev.period_end is None or s_next.period_start is None:
                 continue

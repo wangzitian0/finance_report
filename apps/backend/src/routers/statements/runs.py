@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.routers.statements as _pkg
 from src.deps import Ctx, Pagination, ReadCtx
-from src.extraction import BankStatementStatus, ParseJob, RunHints, StatementRunRecord, StatementSummary
+from src.extraction import BankStatementStatus, ParseJob, RunHints, StatementRunRecord, StatementSummaryView
 from src.platform import ServiceUnavailableError, ValidationFailedError
 from src.runtime import StorageError
 from src.schemas import StatementRunListResponse, StatementRunRequest
@@ -45,13 +45,13 @@ async def _enqueue_parse_job(
 
 async def _queue_statement_reparse(
     db: AsyncSession,
-    statement: StatementSummary,
+    statement: StatementSummaryView,
     user_id: UUID,
     *,
     allowed_statuses: frozenset[BankStatementStatus],
     hints: RunHints | None = None,
     strict_hints: bool = False,
-    while_pending: Callable[[], Awaitable[StatementSummary]] | None = None,
+    while_pending: Callable[[], Awaitable[Any]] | None = None,
     build_response: Callable[[UUID], Awaitable[Any]] | None = None,
 ) -> Any:
     """Start a user rerun of the statement, commit it, dispatch its job and return its run id or built response.

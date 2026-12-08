@@ -53,3 +53,15 @@ class Stage1Status(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     EDITED = "edited"
+
+
+class AssetType(str, Enum):
+    """Type of financial asset."""
+
+    STOCK = "stock"
+    BOND = "bond"
+    ETF = "etf"
+    MUTUAL_FUND = "mutual_fund"
+    PROPERTY = "property"
+    CASH = "cash"
+    OTHER = "other"
