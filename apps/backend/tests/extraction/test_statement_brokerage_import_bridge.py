@@ -30,7 +30,7 @@ from src.extraction.extension import statement_parsing
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload, parse_brokerage_positions
 from src.extraction.extension.brokerage_statement_payload import (
     _enrich_brokerage_payload_from_statement,
-    _extract_brokerage_payload_from_metadata,
+    brokerage_payload_from_extraction_result,
 )
 from src.extraction.extension.prompts.statement import get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
@@ -162,7 +162,7 @@ def test_looks_like_brokerage_payload_detection_enrichment_and_prompt():
             model="fixture-model-v1",
         ),
     )
-    payload = _extract_brokerage_payload_from_metadata({"statement_extraction_result": res.to_payload()})
+    payload = brokerage_payload_from_extraction_result(res)
     snaps = parse_brokerage_positions(payload, filename="moomoo-2605.pdf")
     assert payload is not None and (
         payload["positions"],
@@ -468,7 +468,7 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
             setattr(summary, f, getattr(parsed, f))
         summary.validation_error = None if with_import else "existing parser note"
         res = _brokerage_result(args[1], summary, _brokerage_payload(date_str=True))
-        summary.extraction_metadata = {"statement_extraction_result": res.to_payload()}
+        summary.extraction_metadata = {"is_brokerage": True}
         if with_import:
             doc = UploadedDocument(
                 user_id=uid,

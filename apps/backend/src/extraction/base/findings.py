@@ -13,11 +13,6 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from src.extraction.base.source_balance_check import (
-    SourceBalanceVerdict,
-    check_closing_balance_against_text,
-    rows_missing_from_text,
-)
 from src.extraction.base.validation import (
     _safe_parse_decimal,
     balance_is_evaluable,
@@ -51,9 +46,6 @@ class FindingCode(StrEnum):
     MISSING_FACT = "missing_fact"
     ROW_INVALID = "row_invalid"
     BALANCE_MISMATCH = "balance_mismatch"
-    OPENING_NOT_IN_TEXT = "opening_not_in_text"
-    CLOSING_NOT_IN_TEXT = "closing_not_in_text"
-    ROWS_NOT_IN_TEXT = "rows_not_in_text"
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,17 +145,14 @@ def _balance_finding(reading: dict[str, Any], transactions: list[dict[str, Any]]
     return Finding(FindingCode.BALANCE_MISMATCH, feedback, rows=tuple(same + half))
 
 
-def reading_findings(
-    reading: dict[str, Any], *, source_text: str | None, institution_given: bool = False
-) -> list[Finding]:
+def reading_findings(reading: dict[str, Any], *, institution_given: bool = False) -> list[Finding]:
     """Return one finding for each check that the reading of one bank account fails.
 
-    ``source_text`` is the text layer of the PDF, or None when the source has none. ``institution_given`` is
-    True when the caller supplied the institution, so the reading does not have to state it. An account
-    without rows is not a finding here: ``document_findings`` judges the rows of the whole document.
+    ``institution_given`` is True when the caller supplied the institution, so
+    the reading does not have to state it. An account without rows is not a
+    finding here: ``document_findings`` judges the rows of the whole document.
     """
     transactions = _rows_of(reading)
-    per_currency = bank_currency_balances(reading)
     findings: list[Finding] = []
 
     missing = _missing_fact_names(reading, institution_given=institution_given)
@@ -195,44 +184,6 @@ def reading_findings(
     if balance is not None:
         findings.append(balance)
 
-    if not source_text or not transactions:
-        return findings
-    opening = _number(reading.get("opening_balance"))
-    closing = _number(reading.get("closing_balance"))
-    amounts = [_number(txn.get("amount")) for txn in transactions]
-    if per_currency is None:
-        verdict = check_closing_balance_against_text(
-            source_text, opening=opening, closing=closing, amounts=[a for a in amounts if a is not None]
-        )
-        if verdict is SourceBalanceVerdict.OPENING_NOT_IN_TEXT:
-            findings.append(
-                Finding(
-                    FindingCode.OPENING_NOT_IN_TEXT,
-                    f"The opening balance {_quoted(reading.get('opening_balance'))} is not a number that the "
-                    "document prints. Return the printed opening balance, or null when the document prints none.",
-                )
-            )
-        elif verdict is SourceBalanceVerdict.CLOSING_NOT_IN_TEXT:
-            findings.append(
-                Finding(
-                    FindingCode.CLOSING_NOT_IN_TEXT,
-                    f"The closing balance {_quoted(reading.get('closing_balance'))} is not a number that the "
-                    "document prints. Return the printed closing balance, or null when the document prints none.",
-                )
-            )
-    not_printed = rows_missing_from_text(
-        source_text,
-        [(amount, _number(txn.get("balance_after"))) for amount, txn in zip(amounts, transactions)],
-    )
-    if not_printed:
-        findings.append(
-            Finding(
-                FindingCode.ROWS_NOT_IN_TEXT,
-                "The amount or the running balance of these rows is not a number that the document prints: "
-                f"{_name_rows(transactions, not_printed)}. Read these rows again.",
-                rows=tuple(not_printed),
-            )
-        )
     return findings
 
 
@@ -241,9 +192,7 @@ def _balance_holds(reading: dict[str, Any]) -> bool:
     return result is not None and bool(result.get("balance_valid"))
 
 
-def document_findings(
-    readings: list[dict[str, Any]], *, source_text: str | None, institution_given: bool = False
-) -> list[Finding]:
+def document_findings(readings: list[dict[str, Any]], *, institution_given: bool = False) -> list[Finding]:
     """Return the findings of each account of one document, and ``no_rows`` when the document gave no row.
 
     An account without activity is correct when its printed balances are equal, so a balance equation
@@ -251,7 +200,7 @@ def document_findings(
     """
     findings: list[Finding] = []
     for reading in readings:
-        of_account = reading_findings(reading, source_text=source_text, institution_given=institution_given)
+        of_account = reading_findings(reading, institution_given=institution_given)
         if len(readings) > 1:
             # Row numbers start again in each account, so each line names its account.
             name = f"Account {_quoted(reading.get('account_last4'))}: "
@@ -349,28 +298,7 @@ def _gap_of(result: dict[str, Any]) -> Decimal:
         return Decimal("Infinity")
 
 
-def _account_is_proven(reading: dict[str, Any], source_text: str | None) -> bool:
-    """Return True when the balance equation of the account holds on balances that are a proof.
-
-    With a text layer, the text must print both balances: a balance pair that the text does not show is no
-    proof. For per-currency balances the pair is the opening and the closing balance of the primary
-    currency. Without a text layer the equation decides.
-    """
-    if not _balance_holds(reading):
-        return False
-    if not source_text:
-        return True
-    amounts = [_number(txn.get("amount")) for txn in _rows_of(reading)]
-    verdict = check_closing_balance_against_text(
-        source_text,
-        opening=_number(reading.get("opening_balance")),
-        closing=_number(reading.get("closing_balance")),
-        amounts=[amount for amount in amounts if amount is not None],
-    )
-    return verdict is SourceBalanceVerdict.VERIFIED
-
-
-def score_pass(readings: list[dict[str, Any]], findings: list[Finding], *, source_text: str | None = None) -> PassScore:
+def score_pass(readings: list[dict[str, Any]], findings: list[Finding]) -> PassScore:
     """Return the score of one pass from its account readings and its findings."""
     gap = Decimal("0")
     evaluable = False
@@ -388,24 +316,13 @@ def score_pass(readings: list[dict[str, Any]], findings: list[Finding], *, sourc
         gap=gap,
         opening_count=sum(_states_balance(reading, "opening_balance", "opening") for reading in readings),
         closing_count=sum(_states_balance(reading, "closing_balance", "closing") for reading in readings),
-        proven_rows=sum(len(_rows_of(reading)) for reading in readings if _account_is_proven(reading, source_text)),
+        proven_rows=sum(len(_rows_of(reading)) for reading in readings if _balance_holds(reading)),
         accounts_with_rows=sum(1 for reading in readings if _rows_of(reading)),
     )
 
 
 def replaces(candidate: PassScore, kept: PassScore) -> bool:
-    """Return True when a later pass replaces the kept pass.
-
-    A pass without rows never replaces a pass with rows. A reading that the persist step cannot store loses
-    to each reading that it can store. A kept pass with a balance gap is replaced by a pass with a smaller
-    gap. Apart from these, a later pass never loses evidence:
-    - It has no fewer accounts with rows.
-    - It states the opening balance for no fewer accounts, unless the text check showed that the document
-      does not print one. The same rule holds for the closing balance.
-    - It has no fewer rows, unless each of its rows is proven and it has more proven rows than the kept pass.
-    Then the lower rank wins, and the rank puts more proven rows before fewer findings. An equal rank keeps
-    the earlier pass.
-    """
+    """Return True when a later pass replaces the kept pass."""
     if candidate.rows == 0 and kept.rows > 0:
         return False
     if candidate.unusable:
@@ -416,9 +333,9 @@ def replaces(candidate: PassScore, kept: PassScore) -> bool:
     if not smaller_gap:
         if candidate.accounts_with_rows < kept.accounts_with_rows:
             return False
-        if candidate.opening_count < kept.opening_count and FindingCode.OPENING_NOT_IN_TEXT not in kept.codes:
+        if candidate.opening_count < kept.opening_count:
             return False
-        if candidate.closing_count < kept.closing_count and FindingCode.CLOSING_NOT_IN_TEXT not in kept.codes:
+        if candidate.closing_count < kept.closing_count:
             return False
         more_proof = candidate.balance_proven and candidate.proven_rows > kept.proven_rows
         if candidate.rows < kept.rows and not more_proof:

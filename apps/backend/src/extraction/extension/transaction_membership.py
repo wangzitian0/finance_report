@@ -52,10 +52,7 @@ def effective_statement_transaction_filter(
             StatementSummary.currency_balances.label("currency_balances"),
             StatementSummary.current_extraction_result_id.label("current_extraction_result_id"),
             UploadedDocument.file_hash.label("file_hash"),
-            func.coalesce(
-                StatementExtractionResultRecord.payload,
-                StatementSummary.extraction_metadata["statement_extraction_result"],
-            ).label("payload"),
+            StatementExtractionResultRecord.payload.label("payload"),
         )
         .select_from(StatementSummary)
         .join(UploadedDocument, UploadedDocument.id == StatementSummary.uploaded_document_id)

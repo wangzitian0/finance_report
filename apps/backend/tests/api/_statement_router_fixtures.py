@@ -147,7 +147,6 @@ async def persist_mock_result(
         statement,
         transactions,
         original_filename=source.filename,
-        extraction_metadata={"statement_extraction_result": result.to_payload()},
     )
     return result
 

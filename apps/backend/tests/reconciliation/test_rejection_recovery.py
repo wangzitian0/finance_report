@@ -116,10 +116,71 @@ async def test_historical_source_transactions_are_not_actionable(db, test_user, 
     if source_state == "retired":
         source.status = unreviewed.statement.status = BankStatementStatus.RETIRED
     else:
-        source.extraction_metadata = {
-            "statement_extraction_result": {"transactions": [{"fact_id": "replacement-only", "currency": "SGD"}]}
-        }
-        unreviewed.statement.extraction_metadata = {"statement_extraction_result": {"transactions": []}}
+        from datetime import UTC, date, datetime
+        from src.audit import SqlTraceRecordRepository, TraceEmitter
+        from src.extraction import (
+            ExtractedTransactionFact,
+            ExtractionMethod,
+            SourceProvenance,
+            StatementEvidenceType,
+            StatementExtractionResult,
+            StatementSourceType,
+            extraction_trace_policy_registry,
+        )
+        from src.extraction.extension.extraction_trace import build_extraction_trace_records
+        from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+
+        for target_stmt, txns in (
+            (
+                source,
+                (
+                    ExtractedTransactionFact(
+                        fact_id="replacement-only",
+                        transaction_date=date(2025, 1, 10),
+                        description="Replacement",
+                        amount=Decimal("100"),
+                        direction="OUT",
+                        currency="SGD",
+                        confidence=Decimal("0.95"),
+                    ),
+                ),
+            ),
+            (unreviewed.statement, ()),
+        ):
+            replacement = StatementExtractionResult.create(
+                producer_version="extractor@superseded-test",
+                source_content_digest="e" * 64,
+                source_type=StatementSourceType.BANK,
+                evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+                statement_currency="SGD",
+                institution="Bank",
+                account_last4="0001",
+                period_start=date(2025, 1, 1),
+                period_end=date(2025, 1, 31),
+                balances=(),
+                transactions=txns,
+                positions=(),
+                confidence=Decimal("0.95"),
+                balance_validated=True,
+                warnings=(),
+                review_reasons=(),
+                provenance=SourceProvenance(
+                    intake_mode="pdf",
+                    method=ExtractionMethod.GOLDEN_FIXTURE,
+                    provider="fixture-provider",
+                    model="fixture-model",
+                ),
+            )
+            traces = build_extraction_trace_records(
+                replacement,
+                user_id=uid,
+                execution_id=f"superseded:{target_stmt.id}",
+                occurred_at=datetime.now(UTC),
+            )
+            await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+            await persist_statement_extraction_result(
+                db, statement=target_stmt, result=replacement, source_trace_record_id=traces[0].record_id
+            )
     await db.commit()
 
     ctx = RequestContext(db, uid)

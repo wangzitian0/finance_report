@@ -885,17 +885,12 @@ async def _persist_statement_ingestion_phase(
                 results_by_id = {str(res.result_id): res for res in extraction_results[1:]}
                 for sib_idx, sibling in enumerate(sibling_summaries):
                     sib_metadata = sibling.extraction_metadata if isinstance(sibling.extraction_metadata, dict) else {}
-                    sib_meta = sib_metadata.get("statement_extraction_result")
-                    raw_sib_id = sib_metadata.get("result_id") or (
-                        sib_meta.get("result_id") if isinstance(sib_meta, dict) else None
-                    )
+                    raw_sib_id = sib_metadata.get("result_id")
                     sib_result_id = str(raw_sib_id) if raw_sib_id else None
                     sib_result = results_by_id.get(sib_result_id) if sib_result_id else None
                     if sib_result is None:
                         if sib_idx < len(extraction_results) - 1:
                             sib_result = extraction_results[1 + sib_idx]
-                        elif isinstance(sib_meta, dict):
-                            sib_result = StatementExtractionResult.from_payload(sib_meta)
                         else:
                             continue
                     sib_occurred_at = sibling.created_at or occurred_at

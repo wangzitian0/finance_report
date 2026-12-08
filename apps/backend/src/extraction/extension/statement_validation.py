@@ -59,7 +59,7 @@ async def resolve_statement_transactions(
         AtomicTransaction.source_documents.contains([{"doc_id": str(uploaded_doc_id)}]),
     )
     metadata = statement.extraction_metadata
-    payload = metadata.get("statement_extraction_result") if isinstance(metadata, dict) else None
+    payload: dict[str, Any] | None = None
     if statement.current_extraction_result_id is not None:
         current_result = await get_current_statement_extraction_result(
             db, user_id=statement.user_id, statement_id=statement.id, statement=statement
@@ -67,6 +67,10 @@ async def resolve_statement_transactions(
         if current_result is None:
             raise ValidationFailedError("Current source result is unavailable for transaction resolution")
         payload = current_result.to_payload()
+    elif isinstance(metadata, dict) and "statement_extraction_result" in metadata:
+        raise ValidationFailedError(
+            "Legacy statement_extraction_result metadata cannot prove transaction identity; persist a StatementExtractionResultRecord"
+        )
     facts = payload.get("transactions") if isinstance(payload, dict) else None
     if isinstance(facts, list):
         if not facts:

@@ -152,7 +152,7 @@ async def _import_brokerage_position(db, *, user_id) -> None:
         period_start=pos.as_of,
         period_end=pos.as_of,
         status=BankStatementStatus.PARSED,
-        extraction_metadata={"statement_extraction_result": result.to_payload()},
+        extraction_metadata={"is_brokerage": True},
     )
     db.add(statement)
     await db.flush()

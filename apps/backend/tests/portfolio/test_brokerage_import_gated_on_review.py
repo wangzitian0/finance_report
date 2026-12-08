@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
@@ -19,7 +20,10 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
+    extraction_trace_policy_registry,
 )
+from src.extraction.extension.extraction_trace import build_extraction_trace_records
+from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.statement_parsing import route_brokerage_for_review_if_present
 from src.extraction.orm.layer2 import AtomicPosition
@@ -103,7 +107,7 @@ async def _make_brokerage_statement(
         status=BankStatementStatus.PARSED,
         stage1_status=stage1,
         confidence_score=60,
-        extraction_metadata={"statement_extraction_result": result.to_payload()},
+        extraction_metadata={"is_brokerage": True},
     )
     db.add(stmt)
     await db.flush()
@@ -117,6 +121,16 @@ async def _make_brokerage_statement(
     db.add(doc)
     await db.flush()
     stmt.uploaded_document_id = doc.id
+    traces = build_extraction_trace_records(
+        result,
+        user_id=user_id,
+        execution_id=f"gated:{stmt.id}",
+        occurred_at=datetime.now(UTC),
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=stmt, result=result, source_trace_record_id=traces[0].record_id
+    )
     await db.commit()
     await db.refresh(stmt)
     return stmt

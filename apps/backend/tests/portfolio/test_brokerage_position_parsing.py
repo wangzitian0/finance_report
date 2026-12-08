@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
@@ -17,8 +18,11 @@ from src.extraction import (
     StatementExtractionResult,
     StatementSourceType,
     TransactionDirection,
+    extraction_trace_policy_registry,
     parse_brokerage_csv_payload,
 )
+from src.extraction.extension.extraction_trace import build_extraction_trace_records
+from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.brokerage_positions import (
     _asset_type,
@@ -694,6 +698,7 @@ async def test_import_empty_and_direct_endpoint_payloads(client, db, test_user):
 @pytest.mark.parametrize("use_structured", [False, True])
 async def test_statement_scoped_brokerage_import_and_account_link(client, db, test_user, use_structured):
     kwargs = {}
+    ext_res = None
     if use_structured:
         ext_res = StatementExtractionResult.create(
             producer_version="extractor@brokerage-test",
@@ -733,7 +738,7 @@ async def test_statement_scoped_brokerage_import_and_account_link(client, db, te
             "opening_balance": None,
             "closing_balance": None,
             "balance_validated": False,
-            "extraction_metadata": {"statement_extraction_result": ext_res.to_payload()},
+            "extraction_metadata": {"is_brokerage": True},
             "transactions": [],
         }
     else:
@@ -763,6 +768,17 @@ async def test_statement_scoped_brokerage_import_and_account_link(client, db, te
         confidence_score=95,
         **kwargs,
     )
+    if ext_res is not None:
+        traces = build_extraction_trace_records(
+            ext_res,
+            user_id=test_user.id,
+            execution_id=f"brokerage-pref:{stmt.id}",
+            occurred_at=datetime.now(UTC),
+        )
+        await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+        await persist_statement_extraction_result(
+            db, statement=stmt, result=ext_res, source_trace_record_id=traces[0].record_id
+        )
     stmt_id = stmt.id
     await db.commit()
     resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt_id)})

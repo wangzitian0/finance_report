@@ -332,16 +332,8 @@ async def _check_reparse_identity_conflicts(
         if source_record is not None and source_record.user_id == user_id and source_record.statement_id == prior.id
         else None
     )
-    old_payload = (
-        valid_source_record.payload
-        if valid_source_record is not None
-        else (prior.extraction_metadata or {}).get("statement_extraction_result")
-    )
-    new_payload = (
-        new_result_payload
-        if new_result_payload is not None
-        else (effective_metadata or {}).get("statement_extraction_result")
-    )
+    old_payload = valid_source_record.payload if valid_source_record is not None else None
+    new_payload = new_result_payload
     if old_payload == new_payload:
         return
 
