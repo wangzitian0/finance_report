@@ -5,6 +5,7 @@ import asyncio
 import os
 import sys
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -163,12 +164,28 @@ async def browser() -> AsyncGenerator[Browser, None]:
         await browser.close()
 
 
-@pytest.fixture
-async def context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGenerator[BrowserContext, None]:
+PIXEL_7_MOBILE_CONTEXT_OPTIONS: dict[str, object] = {
+    "viewport": {"width": 412, "height": 915},
+    "is_mobile": True,
+    "has_touch": True,
+    "device_scale_factor": 2.625,
+    "user_agent": (
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    ),
+}
+
+
+@asynccontextmanager
+async def _instrumented_context(
+    browser: Browser,
+    request: pytest.FixtureRequest,
+    **context_kwargs: object,
+) -> AsyncGenerator[BrowserContext, None]:
     context = await browser.new_context(
         ignore_https_errors=True,
-        viewport={"width": 1280, "height": 720},
         base_url=TestConfig.APP_URL,
+        **context_kwargs,
     )
     csp_violations, page_errors, diagnostic_errors, rate_limit_hits = [], [], [], []
     (
@@ -209,6 +226,18 @@ async def context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGene
         assert not page_errors, "Uncaught JS error(s):\n  " + "\n  ".join(page_errors[:5])
 
 
+@pytest.fixture
+async def context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGenerator[BrowserContext, None]:
+    async with _instrumented_context(browser, request, viewport={"width": 1280, "height": 720}) as ctx:
+        yield ctx
+
+
+@pytest.fixture
+async def mobile_context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGenerator[BrowserContext, None]:
+    async with _instrumented_context(browser, request, **PIXEL_7_MOBILE_CONTEXT_OPTIONS) as ctx:
+        yield ctx
+
+
 async def _teardown_page(request: pytest.FixtureRequest, page: Page, state: AuthState | None = None) -> None:
     if sys.exc_info()[0] is not None or getattr(request.node, "_e2e_test_failed", False):
         await capture_page_failure_diagnostics(request.node, page)
@@ -235,6 +264,26 @@ async def authenticated_page(
 ) -> AsyncGenerator[Page, None]:
     page = await open_authenticated_page(
         context,
+        request,
+        shared_auth_state,
+        base_url=TestConfig.APP_URL,
+        timeout_ms=TestConfig.TIMEOUT_MS,
+    )
+    try:
+        yield page
+    finally:
+        await _teardown_page(request, page)
+
+
+@pytest.fixture
+async def mobile_authenticated_page(
+    mobile_context: BrowserContext,
+    shared_auth_state: AuthState,
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[Page, None]:
+    """Open an authenticated Pixel 7 mobile browser page against the real live stack."""
+    page = await open_authenticated_page(
+        mobile_context,
         request,
         shared_auth_state,
         base_url=TestConfig.APP_URL,

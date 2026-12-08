@@ -328,6 +328,17 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/components/statements/",
         ),
     ),
+    _e2e(
+        "test_mobile_live_stack_smoke.py",
+        (NEEDS_STATE_SENSITIVE,),
+        "Pixel 7 mobile-viewport real-backend PWA shell and core route smoke (#3354).",
+        frontend_paths=(
+            "apps/frontend/src/components/AppShell.tsx",
+            "apps/frontend/src/components/shell/AddSheet.tsx",
+            "apps/frontend/src/components/navigation.ts",
+            "apps/frontend/src/app/(main)/page.tsx",
+        ),
+    ),
 )
 
 STAGING_CORE_E2E_STAGE = "staging_core_e2e"
