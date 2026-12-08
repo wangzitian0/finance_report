@@ -186,17 +186,12 @@ async def test_flow_run_failure_missing_endpoint_and_flush(worker_env, monkeypat
 
     from infra2_sdk.telemetry import Telemetry
 
-    calls: list[str] = []
-    monkeypatch.setattr(
-        otel_metrics,
-        "get_meter_provider",
-        lambda: types.SimpleNamespace(force_flush=lambda _t: (calls.append("metrics"), True)[1]),
-    )
+    calls: list[int] = []
     tel = Telemetry(enabled=True)
-    monkeypatch.setattr(tel, "force_flush", lambda _t=5000: (calls.append("sdk_flush"), True)[1])
+    monkeypatch.setattr(tel, "force_flush", lambda timeout=5000: (calls.append(timeout), True)[1])
     monkeypatch.setattr(worker_telemetry, "_telemetry", tel)
     worker_telemetry.flush_worker_telemetry()
-    assert calls == ["metrics", "sdk_flush"]
+    assert calls == [10000]
 
 
 def _prom_increase(exporters, metric: str, **labels: str) -> float:

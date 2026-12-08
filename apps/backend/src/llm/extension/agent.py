@@ -1,34 +1,24 @@
 """The one model entry point of the app: an infra2-sdk agent for each call (#3153).
 
-``complete_text`` and ``stream_text`` are the only functions that call ``create_llm_agent``. The SDK owns the
-provider client, the retry of a model error, the redaction of an error and the telemetry. A caller gives the
-call site, the role, the content and the decoding.
+``complete_text`` and ``iterate_text`` are the only functions that call ``create_llm_agent``. The SDK owns the
+provider client, the retry of a model error, the redaction of an error, and the telemetry. A caller gives the
+call site, the role, the content, and the decoding.
 
 Errors: each failure of the model call leaves as one ``ModelCallFailed`` (``kind``, ``summary``), counted once in
-``finance.llm.call.failed``. The SDK keeps the class of a provider error and turns every other error into a bare
-``RuntimeError`` without the cause, so a caller cannot tell a provider fault from a bug by its class; this module
-reads the class where the SDK kept it and marks the rest ``unclassified`` (logged as an ERROR). It does not wrap
-the errors of its own arguments, ``CancelledError``, or the local refusals of a test run (a model request that
-the session forbids), which must reach the test.
+``finance.llm.call.failed``. It does not wrap the errors of its own arguments, ``CancelledError``, or the local
+refusals of a test run (a model request that the session forbids), which must reach the test.
 
 A ``thinking`` key or a ``max_tokens`` key in ``extra_body`` is refused: the SDK replaces the first, and the cap has
-one place (``DecodingSpec.max_tokens``). The SDK retries a model error before the first byte of the answer: a
-stream that fails after output has started is not retried.
-
-Wire facts for Z.AI (measured on 2026-11-23, see ``tests/llm``):
-
-- ``ZaiModel`` maps ``ModelSettings.max_tokens`` to ``max_completion_tokens``, which Z.AI ignores; for provider
-  ``zai``, this module moves ``DecodingSpec.max_tokens`` to ``extra_body["max_tokens"]`` so ``max_completion_tokens``
-  is omitted from the request body.
-- ``DecodingSpec.timeout`` is the timeout of the HTTP client for each read. A streamed call keeps the meaning that
-  the earlier code had: the longest wait for the next chunk, not a limit on the whole answer.
+one place (``DecodingSpec.max_tokens``; ``ZaiModel`` natively sets ``openai_chat_supports_max_completion_tokens=False``).
+The SDK retries a model error before the first byte of the answer: a stream that fails after output has started is not retried.
+``DecodingSpec.timeout`` is the timeout of the HTTP client for each read.
 """
 
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
-from contextlib import aclosing, asynccontextmanager
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import aclosing
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -144,9 +134,6 @@ def to_message_history(history: Sequence[Mapping[str, Any]]) -> list[ModelMessag
 # The error of a replay for a request that has no recording. It is named, not imported: product code imports no recorder.
 _RECORDING_REFUSALS = frozenset({"CannotOverwriteExistingCassetteException"})
 _SUMMARY_LIMIT = 300
-_BAD_REPLY_LABELS = frozenset(
-    {"UnexpectedModelBehavior", "ContentFilterError", "OutputTokenLimitExceeded", "IncompleteToolCall"}
-)
 
 
 def model_call_failed(
@@ -198,10 +185,6 @@ def _kind_of(exc: Exception) -> ModelFailureKind:
         # for: the provider answered, and the answer has no text. ``ContentFilterError``, ``OutputTokenLimitExceeded``
         # and ``IncompleteToolCall`` are subclasses.
         return ModelFailureKind.BAD_REPLY
-    # The SDK turns every other error into ``RuntimeError("<Class> (http=none, provider_code=none)")``. The label
-    # still names a reply that the provider gave and the SDK could not use.
-    if str(exc).partition(" (")[0] in _BAD_REPLY_LABELS:
-        return ModelFailureKind.BAD_REPLY
     return ModelFailureKind.UNCLASSIFIED
 
 
@@ -252,10 +235,6 @@ def _agent(
         secret = src.config.settings.ai_api_key
         msg = redact(exc, extra_secrets=(secret,) if secret else ())
         raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, msg) from exc
-    if decoding.max_tokens is not None and str(settings_for_sdk.provider).strip().lower() == "zai":
-        # ZaiModel maps ModelSettings.max_tokens to max_completion_tokens, so strip it for Z.AI cassettes and wire parity.
-        body["max_tokens"] = decoding.max_tokens
-        decoding = decoding.model_copy(update={"max_tokens": None})
     try:
         create_kwargs: dict[str, Any] = {
             "role": role,
@@ -347,76 +326,6 @@ async def complete_text(
         raise _wrap(call_site, exc) from exc
 
 
-@asynccontextmanager
-async def stream_text(
-    call_site: CallSite,
-    role: Role,
-    content: Content,
-    *,
-    decoding: DecodingSpec,
-    usage_limits: UsageLimits | None = None,
-    extra_body: Mapping[str, Any] | None = None,
-    max_attempts: int = 3,
-    model: str | None = None,
-    system: str | None = None,
-    history: Sequence[Mapping[str, Any]] = (),
-    deps_type: Any = object,
-    deps: Any = None,
-    tools: Sequence[Any] = (),
-    toolsets: Sequence[Any] | None = None,
-) -> AsyncIterator[AsyncIterator[str]]:
-    """Send one user message and give the text of the reply piece by piece.
-
-    ``system`` and ``history`` are as in ``complete_text``.
-    ``async with stream_text(...) as pieces: async for piece in pieces: ...``. The block closes the stream at
-    once, also when the loop stops early or raises. A plain async generator would close it later, in another
-    task, and cancel the task of the consumer. The iterator refuses use after the block: it would give a reply
-    that stops where the buffer ended. A failure of the call, while the stream opens or while the consumer reads
-    it, is a ``ModelCallFailed``; an error of the consumer's own code in the block passes unchanged.
-    """
-    agent = _agent(
-        call_site,
-        role,
-        decoding,
-        extra_body,
-        max_attempts,
-        model,
-        system,
-        deps_type=deps_type,
-        tools=tools,
-        toolsets=toolsets,
-    )
-    earlier = to_message_history(history)
-    run_kwargs: dict[str, Any] = {"message_history": earlier or None}
-    if usage_limits is not None:
-        run_kwargs["usage_limits"] = usage_limits
-    if deps is not None:
-        run_kwargs["deps"] = deps
-    stream_cm = agent.run_stream(to_user_content(content), **run_kwargs)
-    try:
-        stream = await stream_cm.__aenter__()
-    except Exception as exc:
-        raise _wrap(call_site, exc) from exc
-    closed = False
-    inner = stream.stream_text(delta=True, debounce_by=None)
-
-    async def pieces() -> AsyncIterator[str]:
-        if closed:
-            raise RuntimeError("The iterator of stream_text was used after its block closed")
-        try:
-            async for piece in inner:
-                yield piece
-        except Exception as exc:
-            raise _wrap(call_site, exc) from exc
-
-    try:
-        yield pieces()
-    finally:
-        closed = True
-        await inner.aclose()
-        await stream_cm.__aexit__(None, None, None)
-
-
 async def iterate_text(
     call_site: CallSite,
     role: Role,
@@ -473,7 +382,6 @@ __all__ = [
     "complete_text",
     "iterate_text",
     "model_call_failed",
-    "stream_text",
     "to_message_history",
     "to_user_content",
 ]

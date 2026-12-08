@@ -305,7 +305,7 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
 
     assert out["prod"].returncode == 0, out["prod"].stdout + out["prod"].stderr
     assert not any(method == "POST" for method, _ in prod_reqs)
-    assert any(path == "/api/health?full=1" for _, path in prod_reqs)
+    assert any(path == "/api/health" for _, path in prod_reqs)
     assert out["stg"].returncode == 0, out["stg"].stdout + out["stg"].stderr
     assert ("POST", "/api/auth/login") in stg_reqs
     assert out["no_md"].returncode == 1 and "market_data" in out["no_md"].stdout

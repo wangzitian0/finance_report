@@ -120,7 +120,8 @@ class RateLimiter:
     ) -> None:
         self.config = config or RateLimitConfig()
         self._namespace = namespace
-        self._redis_url = Redis(url=redis_url, connect_timeout=2.0, socket_timeout=2.0).url if redis_url else None
+        self._redis = Redis(url=redis_url, connect_timeout=2.0, socket_timeout=2.0) if redis_url else None
+        self._redis_url = self._redis.url if self._redis is not None else None
         self._max_keys = max(1, max_keys)
         self._local_state: dict[str, RateLimitState] = {}
         self._lock = Lock()
@@ -178,14 +179,8 @@ class RateLimiter:
         cache_key = (redis_url, loop_key)
         client = self._redis_clients.get(cache_key)
         if client is None:
-            import redis.asyncio
-
-            client = redis.asyncio.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_timeout=2.0,
-                socket_connect_timeout=2.0,
-            )
+            redis_cfg = self._redis or Redis(url=redis_url, connect_timeout=2.0, socket_timeout=2.0)
+            client = redis_cfg.async_client(decode_responses=True)
             self._redis_clients[cache_key] = client
         return client
 

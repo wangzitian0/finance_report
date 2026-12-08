@@ -210,7 +210,7 @@ function startTracing(config: OtelConfig): void {
   const resource = resourceFromAttributes({
     [ATTR_SERVICE_NAME]: SERVICE_NAME,
     [ATTR_SERVICE_VERSION]: config.serviceVersion,
-    "deployment.environment": config.environment,
+    "deployment.environment.name": config.environment,
   });
 
   const provider = new WebTracerProvider({
@@ -337,7 +337,7 @@ export function captureWebVitals(
     const attrs = sanitizeAttributes({
       "webvital.name": metric.name,
       "webvital.value": metric.value,
-      "deployment.environment": config.environment,
+      "deployment.environment.name": config.environment,
     });
     for (const [key, value] of Object.entries(attrs)) {
       span.setAttribute(key, value);
@@ -375,7 +375,7 @@ export function installErrorHooks(
     const attrs = sanitizeAttributes({
       "exception.source": source,
       "exception.type": error.name,
-      "deployment.environment": config.environment,
+      "deployment.environment.name": config.environment,
       // The page URL is scrubbed of query/fragment before attaching.
       "location.href": scrubUrl(safeLocationHref()),
     });

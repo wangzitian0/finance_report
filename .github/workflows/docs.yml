@@ -46,6 +46,9 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
 
+      - name: Install infra2-sdk
+        uses: ./.github/actions/install-infra2-sdk
+
       - name: Install dependencies
         run: pip install -r docs/requirements.txt
 

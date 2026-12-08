@@ -318,7 +318,7 @@ export function runOtelInitChecks(O: typeof import("@/lib/observability/otel"), 
   expect([O.initOtel({}), O.initOtel(OTEL_ENV), O.initOtel(OTEL_ENV)]).toEqual([false, true, false]);
   expect(M.url.c).toBe(OTEL_CFG.endpoint);
   expect(M.reg).toHaveBeenCalledTimes(1);
-  expect(M.res.c).toMatchObject({ s: "finance-report-frontend", v: "abc123", "deployment.environment": "staging" });
+  expect(M.res.c).toMatchObject({ s: "finance-report-frontend", v: "abc123", "deployment.environment.name": "staging" });
   O.resetOtelForTests();
   runOtelWithNoWindow(() => expect(O.initOtel(OTEL_ENV)).toBe(false));
   M.reg.mockImplementationOnce(() => { throw new Error("boom"); });

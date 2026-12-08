@@ -1,8 +1,7 @@
-"""Generate the live, freshness-tracked finance_report quality dashboard (#3215 Slice 2C).
+"""Generate the live, freshness-tracked finance_report quality dashboard.
 
-This module uses the Python standard library only so `.github/workflows/docs.yml`
-can build `site/board/index.html` and `site/board/data.json` without installing
-application or SDK wheels.
+Builds `site/board/index.html` and `site/board/data.json` from `infra2_sdk.delivery`
+(`RuntimeHooksManifest`, `CELL_POLICIES`), repo SSOTs, and GitHub Actions telemetry.
 """
 
 from __future__ import annotations
@@ -22,6 +21,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -52,13 +53,15 @@ CRITICAL_CI_AGE_HOURS = 96.0
 
 DEFAULT_FINANCE_REPO = "wangzitian0/finance_report"
 DEFAULT_INFRA2_REPO = "wangzitian0/infra2"
-DEFAULT_STAGING_HEALTH_URL = "https://report-staging.zitian.party/api/health?full=1"
-DEFAULT_PROD_HEALTH_URL = "https://report.zitian.party/api/health?full=1"
+DEFAULT_STAGING_HEALTH_URL = "https://report-staging.zitian.party/api/health"
+DEFAULT_PROD_HEALTH_URL = "https://report.zitian.party/api/health"
 RATCHET_POLICY_REL_PATH = Path("tests/fixtures/benchmarks/ratchet_policy.json")
 
-_PRE_NEEDS = frozenset({"code", "recorded_llm"})
-_SCHEDULED_AUDIT_CAPABILITIES = frozenset(
-    {"code", "staging_data", "running_service", "real_provider", "real_llm"}
+_SCHEDULED_AUDIT_STAGE_PREFIX = f"stage-{CELL_POLICIES['scheduled_audit'].stage_id}-"
+_STAGING_POST_STAGE_PREFIX = f"stage-{CELL_POLICIES['staging.post'].stage_id}-post-"
+_PROD_STAGE_PREFIXES = (
+    f"stage-{CELL_POLICIES['prod.post'].stage_id}-post-",
+    f"stage-{CELL_POLICIES['prod.operation'].stage_id}-operation-",
 )
 
 HttpOpener = Callable[[urllib.request.Request, float], Any]
@@ -178,26 +181,13 @@ def download_artifact_files(
 
 
 def expected_scheduled_audit_checks(manifest_path: Path) -> tuple[str, ...]:
-    """Derive active `scheduled_audit` check IDs from schema-3 `runtime-hooks.manifest.json`."""
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    active: list[str] = []
-    for row in data.get("checks", []):
-        cid = str(row.get("id") or "").strip()
-        if not cid or cid == "smoke":
-            continue
-        needs = {str(n) for n in row.get("needs", ())}
-        if needs <= _PRE_NEEDS:
-            default_in_audit = False
-        else:
-            default_in_audit = needs <= _SCHEDULED_AUDIT_CAPABILITIES
-        cells = row.get("cells") or {}
-        removed = cells.get("remove") or {}
-        added = cells.get("add") or {}
-        if (default_in_audit and "scheduled_audit" not in removed) or (
-            "scheduled_audit" in added
-        ):
-            active.append(cid)
-    return tuple(active)
+    """Derive active `scheduled_audit` check IDs from `infra2_sdk.delivery.RuntimeHooksManifest`."""
+    manifest = RuntimeHooksManifest.from_file(manifest_path)
+    return tuple(
+        c.id
+        for c in manifest.checks
+        if c.id != "smoke" and "scheduled_audit" in c.resolve_cells()
+    )
 
 
 def collect_user_cases(
@@ -474,7 +464,7 @@ def probe_runtime_health(
     opener: HttpOpener = default_opener,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
-    """Read-only probe of `/api/health?full=1`; never suppresses errors."""
+    """Read-only probe of `/api/health`; never suppresses errors."""
     started = time.monotonic()
     try:
         status_code, _headers, raw = _fetch_bytes(
@@ -783,7 +773,7 @@ def collect_scheduled_audit(
                         )
                         for ra in run_arts.get("artifacts") or ():
                             if str(ra.get("name") or "").startswith(
-                                "stage-staging.provider_regression-"
+                                _SCHEDULED_AUDIT_STAGE_PREFIX
                             ) and not ra.get("expired"):
                                 rec_files = download_artifact_files(
                                     str(ra["archive_download_url"]),
@@ -1065,7 +1055,7 @@ def compute_freshness(
     )
     if not staging_health.get("reachable") and not prod_health.get("reachable"):
         critical_reasons.append(
-            "Both Staging and Production /api/health?full=1 probes failed"
+            "Both Staging and Production /api/health probes failed"
         )
     else:
         if not staging_ok:
@@ -1206,16 +1196,13 @@ def build_dashboard_data(
     stage_records = {
         "staging": _latest_stage_record_for(
             infra2_repo,
-            prefix="stage-staging.release_validation-post-",
+            prefix=_STAGING_POST_STAGE_PREFIX,
             token=infra2_token or finance_token,
             opener=opener,
         ),
         "production": _latest_stage_record_for(
             infra2_repo,
-            prefix=(
-                "stage-prod.release_integrity-post-",
-                "stage-prod.release_integrity-operation-",
-            ),
+            prefix=_PROD_STAGE_PREFIXES,
             token=infra2_token or finance_token,
             opener=opener,
         ),
@@ -1878,7 +1865,7 @@ def render_html(data: Mapping[str, Any]) -> str:
     {reasons_html}
   </section>
 
-  <h2>1. Runtime Dependencies (/api/health?full=1)</h2>
+  <h2>1. Runtime Dependencies (/api/health)</h2>
   <section class="grid">{health_html}</section>
 
   <h2>1b. Release Stage Records (infra2)</h2>

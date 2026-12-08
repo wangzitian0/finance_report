@@ -72,7 +72,7 @@ def redact_log_text(text: str) -> str:
 
 
 def current_request_id() -> str | None:
-    value = _sdk_request_id() or structlog.contextvars.get_contextvars().get("request_id")
+    value = _sdk_request_id()
     return str(value) if value else None
 
 

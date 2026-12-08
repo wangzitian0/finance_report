@@ -13,7 +13,6 @@ from src.llm.extension.agent import (
     CallSite,
     complete_text,
     iterate_text,
-    stream_text,
     to_message_history,
     to_user_content,
 )
@@ -39,44 +38,26 @@ def test_to_user_content_maps_the_media_dicts_to_parts() -> None:
         to_user_content([{"type": "audio"}])
 
 
-async def test_complete_text_and_stream_text_return_the_reply_of_the_model(fake_llm) -> None:
+async def test_complete_text_and_iterate_text_return_the_reply_of_the_model(fake_llm) -> None:
     sent = fake_llm(lambda content: f"echo:{content}")
     assert await complete_text(SITE, "small", "hello", decoding=DECODING) == "echo:hello"
-    async with stream_text(SITE, "small", "again", decoding=DECODING) as pieces:
-        text = "".join([piece async for piece in pieces])
+    text = "".join([piece async for piece in iterate_text(SITE, "small", "again", decoding=DECODING)])
     assert text == "echo:again" and sent == ["hello", "again"]
 
 
-async def test_stream_text_closes_at_once_when_the_loop_stops_early_or_raises(fake_llm) -> None:
-    """A plain async generator closed by the garbage collector cancels the consumer task (review of #3194)."""
-    fake_llm("a reply that is long enough to stop in the middle")
-    async with stream_text(SITE, "small", "x", decoding=DECODING) as pieces:
-        async for _piece in pieces:
-            break
-    with pytest.raises(KeyError):
-        async with stream_text(SITE, "small", "x", decoding=DECODING) as pieces:
-            async for _piece in pieces:
-                raise KeyError("the consumer failed")
-    # The task of the test was not cancelled: this await completes.
-    assert (
-        await complete_text(SITE, "small", "y", decoding=DECODING)
-        == "a reply that is long enough to stop in the middle"
-    )
-
-
-async def test_the_token_cap_is_sent_as_max_tokens_in_the_extra_body_for_zai(fake_llm) -> None:
-    """For Z.AI, `agent.py` moves `max_tokens` to `extra_body` and `create_llm_agent` also supports `DecodingSpec.max_tokens`."""
+async def test_the_token_cap_is_passed_via_decoding_spec_for_zai_and_other_providers(fake_llm, monkeypatch) -> None:
+    """`agent.py` forwards `DecodingSpec.max_tokens` untouched; `ZaiModel` sets `openai_chat_supports_max_completion_tokens=False`."""
     from infra2_sdk.llm import LlmSettings, create_llm_agent
+    from src.config import settings
 
     sent = fake_llm("ok")
-    await complete_text(
-        SITE,
-        "small",
-        "x",
-        decoding=DecodingSpec(decoding_version="test.v1", thinking=False, max_tokens=321, timeout=5.0),
-        extra_body={"do_sample": False},
-    )
-    assert sent.extra_bodies == [{"do_sample": False, "max_tokens": 321}] and sent.decodings[0].max_tokens is None
+    spec = DecodingSpec(decoding_version="test.v1", thinking=False, max_tokens=321, timeout=5.0)
+    await complete_text(SITE, "small", "x", decoding=spec, extra_body={"do_sample": False})
+    monkeypatch.setattr(settings, "ai_provider", "openai")
+    monkeypatch.setattr(settings, "ai_api_key", "a-key")
+    await complete_text(SITE, "small", "x", decoding=spec)
+    assert [d.max_tokens for d in sent.decodings] == [321, 321]
+    assert sent.extra_bodies == [{"do_sample": False}, None]
 
     sdk_agent = create_llm_agent(
         "test.zai_cap",
@@ -87,7 +68,7 @@ async def test_the_token_cap_is_sent_as_max_tokens_in_the_extra_body_for_zai(fak
             base_url="https://api.z.ai/api/paas/v4",
             small_model="glm-5.3-flash",
         ),
-        decoding=DecodingSpec(decoding_version="test.v1", thinking=False, max_tokens=321, timeout=5.0),
+        decoding=spec,
     )
     assert sdk_agent.model.settings["max_tokens"] == 321
     assert sdk_agent.model.profile["openai_chat_supports_max_completion_tokens"] is False
@@ -167,28 +148,6 @@ async def test_the_body_may_not_carry_thinking_or_a_second_token_cap(fake_llm) -
         )
 
 
-async def test_the_cap_moves_to_the_body_for_z_ai_only(fake_llm, monkeypatch) -> None:
-    """Z.AI honours `max_tokens` in the body. Another provider keeps the cap in the field of the SDK."""
-    from src.config import settings
-
-    sent = fake_llm("ok")
-    spec = DecodingSpec(decoding_version="test.v1", thinking=False, max_tokens=77, timeout=5.0)
-    await complete_text(SITE, "small", "x", decoding=spec)
-    monkeypatch.setattr(settings, "ai_provider", "openai")
-    monkeypatch.setattr(settings, "ai_api_key", "a-key")
-    await complete_text(SITE, "small", "x", decoding=spec)
-    assert [d.max_tokens for d in sent.decodings] == [None, 77]
-    assert sent.extra_bodies == [{"max_tokens": 77}, None]
-
-
-async def test_the_iterator_of_stream_text_refuses_use_after_the_block(fake_llm) -> None:
-    fake_llm("one reply")
-    async with stream_text(SITE, "small", "x", decoding=DECODING) as pieces:
-        pass
-    with pytest.raises(RuntimeError, match="used after its block closed"):
-        [piece async for piece in pieces]
-
-
 async def test_system_and_history_reach_the_model_as_instructions_and_earlier_turns(fake_llm) -> None:
     sent = fake_llm("reply")
     history = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
@@ -197,8 +156,17 @@ async def test_system_and_history_reach_the_model_as_instructions_and_earlier_tu
     assert sent == ["q2"] and request[-1].instructions == "Be brief."
     assert [type(message).__name__ for message in request] == ["ModelRequest", "ModelResponse", "ModelRequest"]
     assert (request[0].parts[0].content, request[1].parts[0].content) == ("q1", "a1")
-    async with stream_text(SITE, "small", "q3", decoding=DECODING, system="Be brief.", history=history) as pieces:
-        assert "".join([piece async for piece in pieces]) == "reply"
+    assert (
+        "".join(
+            [
+                piece
+                async for piece in iterate_text(
+                    SITE, "small", "q3", decoding=DECODING, system="Be brief.", history=history
+                )
+            ]
+        )
+        == "reply"
+    )
     assert sent.requests[1][-1].instructions == "Be brief." and len(sent.requests[1]) == 3
     # No system and no history is the same call as before.
     await complete_text(SITE, "small", "plain", decoding=DECODING)
@@ -309,7 +277,7 @@ async def test_iterate_text_forwards_an_error_that_is_not_an_exception_instead_o
     ],
 )
 async def test_failed_model_calls_log_only_class_not_raw_summary(fake_llm, exc_factory, expected_kind) -> None:
-    """#3058: model failures across complete_text, stream_text, and iterate_text never log prompt/provider text."""
+    """#3058: model failures across complete_text and iterate_text never log prompt/provider text."""
     from structlog.testing import capture_logs
 
     def fail(_content):
@@ -320,18 +288,15 @@ async def test_failed_model_calls_log_only_class_not_raw_summary(fake_llm, exc_f
         with pytest.raises(ModelCallFailed) as r1:
             await complete_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1)
         with pytest.raises(ModelCallFailed) as r2:
-            async with stream_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1) as pieces:
-                [piece async for piece in pieces]
-        with pytest.raises(ModelCallFailed) as r3:
             async for _piece in iterate_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1):
                 pass
 
-    for raised in (r1, r2, r3):
+    for raised in (r1, r2):
         assert raised.value.kind is expected_kind
         assert "PROMPT_SECRET_MARKER" not in raised.value.summary
         assert "PROMPT_SECRET_MARKER" not in str(raised.value)
     model_logs = [entry for entry in logs if entry.get("event") == "Model call failed"]
-    assert len(model_logs) == 3
+    assert len(model_logs) == 2
     for entry in model_logs:
         assert "PROMPT_SECRET_MARKER" not in repr(entry)
         assert "summary" not in entry and "error_class" in entry

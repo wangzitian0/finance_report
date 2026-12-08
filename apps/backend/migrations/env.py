@@ -21,8 +21,11 @@ if config.config_file_name is not None:
 
 
 def _sync_database_url() -> str:
-    """Convert async database URL to sync for Alembic."""
-    return settings.database_url.replace("+asyncpg", "")
+    """Convert async database URL to sync psycopg v3 URL for Alembic."""
+    url = settings.database_url.replace("+asyncpg", "+psycopg")
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url.removeprefix("postgresql://")
+    return url
 
 
 config.set_main_option("sqlalchemy.url", _sync_database_url())

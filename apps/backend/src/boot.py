@@ -9,13 +9,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from infra2_sdk.config import (
-    EnvironmentManifest,
-    EnvironmentTier,
-    assert_env,
-)
+from infra2_sdk.config import EnvironmentTier, assert_env
 
-from src.config import DEFAULT_LLM_ROLE_MODELS, ENV_SOURCE_CLASSES, PROTECTED_ENVIRONMENTS, Settings, settings
+from src.config import (
+    DEFAULT_LLM_ROLE_MODELS,
+    LOCAL_TIERS,
+    Settings,
+    build_env_manifest,
+    is_protected_tier,
+    settings,
+)
 from src.observability import get_logger
 from src.runtime import (
     ADVISORY_DEPENDENCIES,
@@ -36,7 +39,6 @@ logger = get_logger(__name__)
 DEVELOPMENT_SECRET_KEY = "dev_secret_key_change_in_prod"
 DEVELOPMENT_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report"
 DEVELOPMENT_S3_SECRET_KEY = "minio_local_secret"
-LOCAL_ENVIRONMENTS = frozenset({"development", "test", "ci"})
 # Only these environments may set a model role to another value than the SDK default (#2566, #2953).
 MODEL_PIN_ENVIRONMENTS = frozenset({"production", "development", "test"})
 MODEL_ROLE_FIELDS = ("large_model", "small_model", "multimodal_model")
@@ -195,41 +197,31 @@ class Bootloader:
 
     @staticmethod
     def _is_protected_runtime(environment: str) -> bool:
-        normalized = environment.strip().lower()
-        if normalized in PROTECTED_ENVIRONMENTS or normalized not in LOCAL_ENVIRONMENTS:
+        if resolve_tier_or_production(environment) not in LOCAL_TIERS:
             return True
         app_url = str(getattr(settings, "next_public_app_url", "") or "").strip().lower()
         return app_url.startswith("https://") and "localhost" not in app_url and "127.0.0.1" not in app_url
 
     @staticmethod
     def _assert_sdk_environment(*, is_protected: bool = False) -> None:
-        manifest = EnvironmentManifest.from_model(
-            Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
-        )
+        manifest = build_env_manifest()
         effective_environ = dict(os.environ)
         missing_injected: list[str] = []
         for field in manifest.fields:
             extra = Settings.model_fields[field.field].json_schema_extra
             injected = isinstance(extra, dict) and bool(extra.get("injected", False))
-            if not (field.required or injected):
-                continue
-            names = (field.env,)
-            if field.empty_ok:
-                if not any(effective_environ.get(name, "").strip() for name in names):
-                    effective_environ[field.env] = "__empty_ok__"
+            if not (field.required or injected) or field.empty_ok:
                 continue
             val = getattr(settings, field.field, None)
             if isinstance(val, str):
                 if not val.strip():
-                    for candidate in names:
-                        effective_environ.pop(candidate, None)
+                    effective_environ.pop(field.env, None)
                     if is_protected and injected:
                         missing_injected.append(field.env)
                 elif field.env not in effective_environ:
                     effective_environ[field.env] = val.strip()
             elif val is None:
-                for candidate in names:
-                    effective_environ.pop(candidate, None)
+                effective_environ.pop(field.env, None)
                 if is_protected and injected:
                     missing_injected.append(field.env)
             else:
@@ -280,7 +272,7 @@ class Bootloader:
             database_url = settings.database_url
             environment = str(getattr(settings, "environment", "")).lower()
             is_protected = Bootloader._is_protected_runtime(environment)
-            Bootloader._assert_sdk_environment(is_protected=environment.strip() in PROTECTED_ENVIRONMENTS)
+            Bootloader._assert_sdk_environment(is_protected=is_protected_tier(environment))
             if not Bootloader._check_llm_roles(environment):
                 return False
             if is_protected:

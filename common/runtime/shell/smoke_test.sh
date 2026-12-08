@@ -140,7 +140,7 @@ wait_for_endpoint() {
 
 check_full_health() {
     CHECK_COUNT=$((CHECK_COUNT + 1))
-    local url="$BASE_URL/api/health?full=1"
+    local url="$BASE_URL/api/health"
     local expected_commit=""
     if [ -n "$EXPECTED_REF" ]; then
         expected_commit="$(git rev-parse --verify --end-of-options "${EXPECTED_REF}^{commit}" 2>/dev/null || true)"

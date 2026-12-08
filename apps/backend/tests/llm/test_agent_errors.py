@@ -26,7 +26,7 @@ from pydantic_ai.usage import UsageLimits
 import src.llm.extension.agent as agent_module
 from src.config import settings
 from src.llm import LLMConfigError, LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
-from src.llm.extension.agent import CallSite, complete_text, stream_text
+from src.llm.extension.agent import CallSite, complete_text, iterate_text
 
 pytestmark = pytest.mark.no_db
 
@@ -219,18 +219,16 @@ async def test_the_arguments_of_the_caller_and_a_cancellation_are_not_wrapped(fa
     assert failures == []
 
 
-async def test_stream_text_wraps_a_failure_of_the_call_and_not_an_error_of_the_consumer(provider, failures) -> None:
+async def test_iterate_text_wraps_a_failure_of_the_call_and_not_an_error_of_the_consumer(provider, failures) -> None:
     provider(_response(500, b"upstream"))
     with pytest.raises(ModelCallFailed) as raised:
-        async with stream_text(SITE, "small", "x", decoding=DECODING, max_attempts=1) as pieces:
-            [piece async for piece in pieces]
+        [piece async for piece in iterate_text(SITE, "small", "x", decoding=DECODING, max_attempts=1)]
     assert raised.value.kind is ModelFailureKind.UNAVAILABLE and failures == [(SITE.value, "unavailable")]
 
     provider(_response(200, GOOD, "text/event-stream"))
     with pytest.raises(KeyError):
-        async with stream_text(SITE, "small", "x", decoding=DECODING, max_attempts=1) as pieces:
-            async for _piece in pieces:
-                raise KeyError("the consumer failed")
+        async for _piece in iterate_text(SITE, "small", "x", decoding=DECODING, max_attempts=1):
+            raise KeyError("the consumer failed")
     assert len(failures) == 1
 
 
@@ -296,7 +294,6 @@ async def test_a_reply_without_text_is_a_bad_reply_and_a_warning_not_an_unclassi
         (UnexpectedModelBehavior("no text"), ModelFailureKind.BAD_REPLY),
         (ContentFilterError("filtered"), ModelFailureKind.BAD_REPLY),
         (OutputTokenLimitExceeded("cut"), ModelFailureKind.BAD_REPLY),
-        (RuntimeError("UnexpectedModelBehavior (http=none, provider_code=none)"), ModelFailureKind.BAD_REPLY),
         (RuntimeError("AssertionError (http=none, provider_code=none)"), ModelFailureKind.UNCLASSIFIED),
     ],
     ids=lambda value: value.value if isinstance(value, ModelFailureKind) else type(value).__name__,
@@ -346,13 +343,12 @@ async def test_a_bad_llm_setting_is_not_configured_and_not_a_raw_value_error(fie
 
 
 async def test_a_malformed_content_part_is_an_error_of_the_caller_in_both_entry_points(fake_llm, failures) -> None:
-    """Review of #3194, round 4: `complete_text` counted it as `unclassified`, `stream_text` raised it."""
+    """Review of #3194, round 4: `complete_text` and `iterate_text` raise caller ValueError unchanged."""
     fake_llm("x")
     with pytest.raises(ValueError, match="Unsupported content part"):
         await complete_text(SITE, "small", [{"type": "bogus"}], decoding=DECODING)
     with pytest.raises(ValueError, match="Unsupported content part"):
-        async with stream_text(SITE, "small", [{"type": "bogus"}], decoding=DECODING):
-            pass
+        await anext(iterate_text(SITE, "small", [{"type": "bogus"}], decoding=DECODING))
     assert failures == []
 
 
@@ -378,9 +374,8 @@ async def test_a_failure_after_the_first_chunk_leaves_as_one_error_in_both_entry
 
     seen: list[str] = []
     with pytest.raises(ModelCallFailed) as raised_stream:
-        async with stream_text(SITE, "small", "x", decoding=DECODING, max_attempts=1) as pieces:
-            async for piece in pieces:
-                seen.append(piece)
+        async for piece in iterate_text(SITE, "small", "x", decoding=DECODING, max_attempts=1):
+            seen.append(piece)
     assert raised_stream.value.kind is ModelFailureKind.UNAVAILABLE
     assert failures == [(SITE.value, "unavailable")] * 2 and "".join(seen) in ("", "hel")
 

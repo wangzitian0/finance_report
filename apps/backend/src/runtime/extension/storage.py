@@ -95,13 +95,14 @@ class StorageService:
             secret_access_key=settings.s3_secret_key,
             region=self._region,
         )
+        self._public_sdk_s3: S3 | None = None
         if self._sdk_s3 is not None and settings.s3_public_endpoint:
-            self._sdk_s3 = S3(
-                bucket=self.bucket,
+            self._public_sdk_s3 = S3(
+                bucket=self.public_bucket,
                 endpoint_url=settings.s3_endpoint,
                 public_endpoint_url=settings.s3_public_endpoint,
-                access_key_id=settings.s3_access_key or "",
-                secret_access_key=settings.s3_secret_key or "",
+                access_key_id=settings.s3_public_access_key or self._sdk_s3.access_key_id,
+                secret_access_key=settings.s3_public_secret_key or self._sdk_s3.secret_access_key,
                 region=self._region,
                 use_path_style=True,
             )
@@ -111,16 +112,19 @@ class StorageService:
             if self.bucket in self._checked_buckets:
                 return
             try:
-                try:
-                    self.client.head_bucket(Bucket=self.bucket)
-                except ClientError as exc:
-                    code = str(exc.response.get("Error", {}).get("Code", ""))
-                    if code not in {"404", "NoSuchBucket", "NotFound"}:
-                        raise
-                    kwargs: dict[str, Any] = {"Bucket": self.bucket}
-                    if self._region and self._region != "us-east-1":
-                        kwargs["CreateBucketConfiguration"] = {"LocationConstraint": self._region}
-                    self.client.create_bucket(**kwargs)
+                if self._sdk_s3 is not None:
+                    self._sdk_s3.ensure_bucket(self.bucket)
+                else:
+                    try:
+                        self.client.head_bucket(Bucket=self.bucket)
+                    except ClientError as exc:
+                        code = str(exc.response.get("Error", {}).get("Code", ""))
+                        if code not in {"404", "NoSuchBucket", "NotFound"}:
+                            raise
+                        kwargs: dict[str, Any] = {"Bucket": self.bucket}
+                        if self._region and self._region != "us-east-1":
+                            kwargs["CreateBucketConfiguration"] = {"LocationConstraint": self._region}
+                        self.client.create_bucket(**kwargs)
             except (BotoCoreError, ClientError) as exc:
                 op = str(getattr(exc, "operation_name", "") or "").lower()
                 verb = "create" if op in ("create_bucket", "createbucket") else "access"
@@ -156,23 +160,19 @@ class StorageService:
                 "Public presigned URL requested but no public S3 client configured", bucket=self.bucket, key=key
             )
             raise StorageError("Public storage client is not configured; cannot generate public presigned URL")
-        if public and self._sdk_s3 is not None:
-            public_s3 = self._sdk_s3.model_copy(
-                update={
-                    "access_key_id": settings.s3_public_access_key or self._sdk_s3.access_key_id,
-                    "secret_access_key": settings.s3_public_secret_key or self._sdk_s3.secret_access_key,
-                }
-            )
+        if self._sdk_s3 is not None:
+            sdk_target = (self._public_sdk_s3 or self._sdk_s3) if public else self._sdk_s3
+            target_bucket = self.public_bucket if public else self.bucket
             return self._run_s3(
-                lambda: public_s3.presign_get(
+                lambda: sdk_target.presign_get(
                     key,
-                    bucket=self.public_bucket,
+                    bucket=target_bucket,
                     expires_in=ttl,
-                    public=True,
+                    public=public,
                 ),
                 log_msg="Failed to generate presigned URL",
                 err_msg=f"Failed to generate presigned URL for {key}",
-                bucket=self.public_bucket,
+                bucket=target_bucket,
                 key=key,
                 public=public,
             )

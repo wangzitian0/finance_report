@@ -19,7 +19,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from infra2_sdk.config import EnvironmentManifest, EnvironmentTier
+from infra2_sdk.config import EnvironmentTier
 from infra2_sdk.service import ProbeResult, init_service
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -29,7 +29,7 @@ import src.orm_registry  # noqa: E402, F401
 from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
-from src.config import ENV_SOURCE_CLASSES, Settings, settings
+from src.config import build_env_manifest, settings
 from src.database import async_session_maker, engine, get_db, get_test_session_maker, init_db
 from src.extraction import (
     get_known_storage_paths,
@@ -386,9 +386,7 @@ if settings.otel_service_name:
 if settings.otel_resource_attributes:
     os.environ.setdefault("OTEL_RESOURCE_ATTRIBUTES", settings.otel_resource_attributes)
 
-_env_manifest = EnvironmentManifest.from_model(
-    Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
-)
+_env_manifest = build_env_manifest()
 _startup_tier = resolve_tier_or_production(
     settings.environment, github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true"
 )

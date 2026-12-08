@@ -22,7 +22,7 @@ from types import ModuleType
 from typing import Any
 
 from infra2_sdk.config import EnvironmentManifest
-from infra2_sdk.delivery import RuntimeHooksManifest
+from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "apps" / "backend"
@@ -34,7 +34,11 @@ HAND_WRITTEN = (FRONTEND_MANIFEST,)
 MANIFEST_SOURCE = "apps/backend/src/config.py::Settings"
 RUNTIME_HOOKS_MANIFEST_PATH = ROOT_DIR / "runtime-hooks.manifest.json"
 # App-owned cells that must run at least one check; the platform cells run `smoke`.
-REQUIRED_HOOK_CELLS = ("preview.post", "staging.post", "prod.post", "scheduled_audit")
+REQUIRED_HOOK_CELLS = tuple(
+    name
+    for name, policy in CELL_POLICIES.items()
+    if policy.owner == "app" and "running_service" in policy.capabilities
+)
 # Names that hook checks read and that no settings model declares.
 HOOK_ONLY_ENV_KEYS = frozenset(
     {
@@ -82,8 +86,11 @@ class ManifestSpec:
     model: type[Any]
     source: str
     overrides: Mapping[str, Mapping[str, object]] | None = None
+    builder: Any = None
 
     def build(self) -> EnvironmentManifest:
+        if self.builder is not None:
+            return self.builder()
         return EnvironmentManifest.from_model(
             self.model,
             source=self.source,
@@ -109,6 +116,7 @@ def specs() -> tuple[ManifestSpec, ...]:
             model=module.Settings,
             source=MANIFEST_SOURCE,
             overrides=module.ENV_SOURCE_CLASSES,
+            builder=module.build_env_manifest,
         ),
     )
 

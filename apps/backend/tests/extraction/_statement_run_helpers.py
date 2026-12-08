@@ -923,13 +923,20 @@ async def assert_bs_asset(
     )
 
 
+def _psycopg_url(url: str) -> str:
+    converted = url.replace("+asyncpg", "+psycopg")
+    if converted.startswith("postgresql://"):
+        return "postgresql+psycopg://" + converted.removeprefix("postgresql://")
+    return converted
+
+
 async def verify_runs_migration_backfill() -> None:
     name = f"fr_2994_9_{uuid4().hex[:12]}"
-    admin = create_engine(migration_db_url("postgres").replace("+asyncpg", ""), isolation_level="AUTOCOMMIT")
+    admin = create_engine(_psycopg_url(migration_db_url("postgres")), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))
     database_url = migration_db_url(name)
-    engine = create_engine(database_url.replace("+asyncpg", ""))
+    engine = create_engine(_psycopg_url(database_url))
     user_id, updated_at, created_at = (
         uuid4(),
         datetime(2026, 11, 10, 6, 30, tzinfo=UTC),

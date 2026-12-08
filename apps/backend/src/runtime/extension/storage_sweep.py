@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi.concurrency import run_in_threadpool
-from infra2_sdk.config import EnvironmentTier, resolve_tier
+from infra2_sdk.config import EnvironmentTier
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
 from src.database import async_session_maker
 from src.observability import get_logger, record_storage_sweep_failure
+from src.runtime import resolve_tier_or_production
 from src.runtime.extension.storage import StorageError, StorageService
 
 if TYPE_CHECKING:
@@ -48,11 +49,7 @@ def _list_storage_keys(storage: StorageService) -> list[tuple[str, datetime]]:
 
 
 def _is_preview() -> bool:
-    try:
-        tier = resolve_tier(str(getattr(settings, "environment", "")))
-    except ValueError:
-        tier = EnvironmentTier.PRODUCTION
-    return tier is EnvironmentTier.PREVIEW
+    return resolve_tier_or_production(str(getattr(settings, "environment", ""))) is EnvironmentTier.PREVIEW
 
 
 async def sweep_orphaned_storage_objects(
