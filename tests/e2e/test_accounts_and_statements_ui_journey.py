@@ -29,6 +29,17 @@ async def test_accounts_surface_and_balance_display(page: Page) -> None:
         await asset_tab.click()
         await expect(page.get_by_text("Main Operating Cash")).to_be_visible()
 
+    await page.get_by_role("button", name="Add Account").click()
+    dialog = page.get_by_role("dialog", name="New Account")
+    await expect(dialog).to_be_visible(timeout=5000)
+    await dialog.get_by_placeholder("e.g., Cash on Hand").fill("UI Created Clearing Account")
+    await dialog.get_by_label("Type *", exact=True).select_option("ASSET")
+    async with page.expect_response(lambda r: "/api/accounts" in r.url and r.request.method == "POST") as create_info:
+        await dialog.get_by_role("button", name="Create Account", exact=True).click()
+    assert (await create_info.value).status == 201
+    await expect(dialog).not_to_be_visible(timeout=10000)
+    await expect(page.get_by_text("UI Created Clearing Account")).to_be_visible(timeout=10000)
+
 
 @pytest.mark.e2e
 async def test_statement_detail_and_review_surface(page: Page) -> None:

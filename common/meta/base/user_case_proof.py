@@ -86,9 +86,7 @@ def format_contract_status_cell(uc: Mapping[str, Any]) -> str:
     return f"{status.value} ({gap_issue})" if gap_issue else status.value
 
 
-def _junit_record_status(
-    record: Mapping[str, Any] | None, *, fresh: bool
-) -> tuple[str, str]:
+def _junit_record_status(record: Mapping[str, Any] | None, *, fresh: bool) -> tuple[str, str]:
     if record is None:
         return ("missing", "not reported in latest JUnit telemetry")
     failed = int(record.get("failed") or 0)
@@ -139,26 +137,21 @@ def evaluate_uc_live_verdict(
     if not e2e_file:
         e2e_status, e2e_detail = ("gap", "missing unmocked e2e_test_ref")
     else:
-        audit_e2e_rec = e2e_file_results.get(e2e_file)
-        if audit_e2e_rec:
-            e2e_rec = audit_e2e_rec
-            e2e_fresh = audit_fresh
-        else:
-            e2e_rec = ci_file_results.get(e2e_file)
-            e2e_fresh = ci_fresh
-        e2e_status, e2e_detail = _junit_record_status(e2e_rec, fresh=e2e_fresh)
+        e2e_rec = e2e_file_results.get(e2e_file)
+        e2e_status, e2e_detail = _junit_record_status(e2e_rec, fresh=audit_fresh)
 
-    if not needs_bench:
+    if not needs_bench and not bench_cases:
         bench_status, bench_detail = ("not_required", "deterministic_e2e mode")
-    elif not bench_cases:
+    elif needs_bench and not bench_cases:
         bench_status, bench_detail = ("gap", "missing benchmark_cases for llm_semantic_e2e")
     else:
-        case_states = [
-            str(benchmark_case_verdicts.get(cid) or "MISSING").upper()
-            for cid in bench_cases
-        ]
-        if any(st == "FAIL" for st in case_states):
-            failing = [cid for cid, st in zip(bench_cases, case_states, strict=True) if st == "FAIL"]
+        case_states = [str(benchmark_case_verdicts.get(cid) or "MISSING").upper() for cid in bench_cases]
+        if any(st in {"FAIL", "FAILED", "ERROR", "SKIPPED"} for st in case_states):
+            failing = [
+                cid
+                for cid, st in zip(bench_cases, case_states, strict=True)
+                if st in {"FAIL", "FAILED", "ERROR", "SKIPPED"}
+            ]
             bench_status, bench_detail = ("fail", f"benchmark FAIL: {', '.join(failing)}")
         elif any(st != "PASS" for st in case_states):
             missing = [cid for cid, st in zip(bench_cases, case_states, strict=True) if st != "PASS"]
