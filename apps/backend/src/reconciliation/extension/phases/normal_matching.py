@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntry, JournalEntryStatus
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import _normal_entry_combinations, prune_candidates
@@ -24,7 +24,7 @@ from src.reconciliation.orm.reconciliation import DispositionKind, Reconciliatio
 async def run_normal_matching_phase(
     db: AsyncSession,
     *,
-    transactions: list[AtomicTransaction],
+    transactions: list[AtomicTransactionView],
     matched_txn_ids: set[UUID],
     context: MatchingContext,
     repository: ReconciliationRepository,

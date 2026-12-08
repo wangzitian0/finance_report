@@ -41,12 +41,12 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    StatementSummary,
-    UploadedDocument,
     confirm_reviewed_statement_envelope,
     extraction_trace_policy_registry,
     persist_statement_extraction_result,
 )
+from src.extraction.orm.statement_summary import StatementSummary
+from src.extraction.orm.layer1 import UploadedDocument
 from src.reconciliation import RuleType
 from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.extraction_trace import build_extraction_trace_records

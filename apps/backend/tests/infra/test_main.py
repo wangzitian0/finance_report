@@ -102,7 +102,8 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
     from src import main as main_module
     from src.config import Settings
     from src.database import Base, get_db
-    from src.extraction import BankStatementStatus, UploadedDocument
+    from src.extraction import BankStatementStatus
+    from src.extraction.orm.layer1 import UploadedDocument
     from src.extraction.orm.layer2 import AtomicTransaction
     from src.extraction.orm.statement_summary import StatementSummary
     from src.observability import ErrorIds

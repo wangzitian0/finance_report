@@ -13,9 +13,9 @@ from src.extraction import (
     DispositionMode,
     Stage1Status,
     StatementApproved,
-    StatementSummary,
     TransactionDirection,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.layer2 import AtomicTransaction

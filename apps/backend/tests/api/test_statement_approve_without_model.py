@@ -9,7 +9,8 @@ import pytest
 from sqlalchemy import func, select
 
 from src.config import settings
-from src.extraction import BankStatementStatus, StatementSummary, TransactionDirection
+from src.extraction import BankStatementStatus, TransactionDirection
+from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.extension import transaction_classification
 from src.extraction.orm.layer2 import AtomicTransaction

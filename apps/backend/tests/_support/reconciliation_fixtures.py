@@ -9,13 +9,8 @@ from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction import (
-    BankStatementStatus,
-    DocumentType,
-    EconomicIntent,
-    TransactionDirection,
-    UploadedDocument,
-)
+from src.extraction import BankStatementStatus, DocumentType, EconomicIntent, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary

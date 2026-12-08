@@ -199,7 +199,8 @@ async def test_external_io_inside_open_app_transaction_raises_and_ingestion_pass
 
     from src.composition import compose_statement_ingestion_use_case
     from src.database import get_session_maker
-    from src.extraction import BankStatementStatus, StatementSummary
+    from src.extraction import BankStatementStatus
+    from src.extraction.orm.statement_summary import StatementSummary
     from src.extraction.base.types import ParseJob, StatementIngestionStatus
     from src.extraction.base.validation import split_multi_account_extraction
     from src.extraction.extension.service import ExtractionService
@@ -293,7 +294,8 @@ async def test_statement_upload_and_rerun_close_db_transaction_before_pipeline_d
     from uuid import UUID
 
     from src.config import settings
-    from src.extraction import BankStatementStatus, StatementSummary, claim_run, finish_run
+    from src.extraction import BankStatementStatus, claim_run, finish_run
+    from src.extraction.orm.statement_summary import StatementSummary
     from src.extraction.orm.statement_run import StatementRun
     from src.routers import statements as statements_router
     from tests.conftest import active_guarded_app_transactions

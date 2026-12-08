@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from itertools import combinations
 
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntry, JournalEntryStatus, fit_journal_memo
 from src.reconciliation.base.config import MAX_COMBINATION_CANDIDATES, MatchCandidate, ReconciliationConfig
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
@@ -33,7 +33,7 @@ from src.reconciliation.extension.scoring import (
 
 
 def _within_combination_tolerance(
-    combined: Decimal, transaction: AtomicTransaction, config: ReconciliationConfig
+    combined: Decimal, transaction: AtomicTransactionView, config: ReconciliationConfig
 ) -> bool:
     """Whether a multi-entry ``combined`` total is within the matching amount band.
 
@@ -83,10 +83,10 @@ def prune_candidates(
 
 
 def build_many_to_one_groups(
-    transactions: Iterable[AtomicTransaction],
-) -> list[list[AtomicTransaction]]:
+    transactions: Iterable[AtomicTransactionView],
+) -> list[list[AtomicTransactionView]]:
     """Group transactions that look like batch payments."""
-    groups: dict[str, list[AtomicTransaction]] = {}
+    groups: dict[str, list[AtomicTransactionView]] = {}
     keywords = {"batch", "bulk", "settlement", "aggregate"}
     for txn in transactions:
         key = normalize_text(txn.description)
@@ -100,11 +100,11 @@ def build_many_to_one_groups(
 
 
 def _find_transfer_candidates(
-    pending_txns: list[AtomicTransaction],
+    pending_txns: list[AtomicTransactionView],
     atomic_txns: list[JournalEntry],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
-) -> list[tuple[AtomicTransaction, MatchCandidate, AtomicTransaction | None]]:
+) -> list[tuple[AtomicTransactionView, MatchCandidate, AtomicTransactionView | None]]:
     """Identify transfer-pattern transactions and return scored candidates.
 
     Pure scoring function: no DB access. Each result is
@@ -113,7 +113,7 @@ def _find_transfer_candidates(
     happens after all phases in execute_matching.
     """
     _ = (atomic_txns, pattern_scores, config)
-    results: list[tuple[AtomicTransaction, MatchCandidate, AtomicTransaction | None]] = []
+    results: list[tuple[AtomicTransactionView, MatchCandidate, AtomicTransactionView | None]] = []
     for txn in pending_txns:
         if not detect_transfer_pattern(txn.description):
             continue
@@ -128,7 +128,7 @@ def _find_transfer_candidates(
 
 
 def _score_rule_candidate(
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     entries: list[JournalEntry],
     config: ReconciliationConfig,
     *,
@@ -164,7 +164,7 @@ def _score_rule_candidate(
 
 
 def _normal_entry_combinations(
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     candidates: list[JournalEntry],
     config: ReconciliationConfig,
     *,
@@ -200,21 +200,21 @@ def _date_candidates(entries: list[JournalEntry], txn_date: date, config: Reconc
     return [entry for entry in entries if start <= entry.entry_date <= end]
 
 
-def _history_score(transaction: AtomicTransaction, pattern_scores: dict[str, float]) -> float:
+def _history_score(transaction: AtomicTransactionView, pattern_scores: dict[str, float]) -> float:
     tokens = extract_merchant_tokens(transaction.description)
     return pattern_scores.get(tokens[0], 0.0) if tokens else 0.0
 
 
 def _find_many_to_one_candidates(
-    pending_txns: list[AtomicTransaction],
+    pending_txns: list[AtomicTransactionView],
     atomic_txns: list[JournalEntry],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
     *,
     base_currency: str,
-) -> list[tuple[AtomicTransaction, MatchCandidate]]:
+) -> list[tuple[AtomicTransactionView, MatchCandidate]]:
     """Evaluate batch groups with the live rule score and source ordering."""
-    results: list[tuple[AtomicTransaction, MatchCandidate]] = []
+    results: list[tuple[AtomicTransactionView, MatchCandidate]] = []
     entries_by_id = {str(entry.id): entry for entry in atomic_txns}
     for group in build_many_to_one_groups(pending_txns):
         transaction = group[0]
@@ -248,15 +248,15 @@ def _find_many_to_one_candidates(
 
 
 def _find_normal_candidates(
-    pending_txns: list[AtomicTransaction],
+    pending_txns: list[AtomicTransactionView],
     atomic_txns: list[JournalEntry],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
     *,
     base_currency: str,
-) -> list[tuple[AtomicTransaction, MatchCandidate]]:
+) -> list[tuple[AtomicTransactionView, MatchCandidate]]:
     """Evaluate journal evidence with the live enumeration, rules and ordering."""
-    results: list[tuple[AtomicTransaction, MatchCandidate]] = []
+    results: list[tuple[AtomicTransactionView, MatchCandidate]] = []
     entries_by_id = {str(entry.id): entry for entry in atomic_txns}
     consumed_entry_ids: set[str] = set()
     for transaction in pending_txns:

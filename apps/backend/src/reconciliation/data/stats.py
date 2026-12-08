@@ -5,14 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import any_, bindparam, distinct, func, or_, select
+from sqlalchemy import any_, bindparam, distinct, func, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE
 from src.audit.ratio import Ratio
-from src.extraction import effective_statement_transaction_filter
-from src.extraction import AtomicTransaction
+from src.extraction import list_effective_atomic_transaction_ids
 from src.observability import get_logger
 from src.reconciliation.extension.repository import posted_statement_source_ids
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
@@ -58,11 +57,9 @@ async def get_reconciliation_stats(
     # the matches of these transactions through the ``atomic_txn_id`` index. A match has no
     # ``user_id``: a join without the ids lets the planner scan the matches of all users (#2617).
     # Stage-2 stats cover only APPROVED statements plus standalone/manual rows (#2826).
-    effective_filter = effective_statement_transaction_filter(user_id, include_pending_stage1=False)
-    effective_ids = list((await db.execute(select(AtomicTransaction.id).where(effective_filter))).scalars())
+    effective_ids = await list_effective_atomic_transaction_ids(db, user_id, include_pending_stage1=False)
     total = len(effective_ids)
     effective_ids_array = bindparam("effective_ids", effective_ids, type_=ARRAY(PGUUID(as_uuid=True)), unique=True)
-    is_effective = AtomicTransaction.id == any_(effective_ids_array)
     match_is_effective = ReconciliationMatch.atomic_txn_id == any_(effective_ids_array)
 
     # Match status counts over the matches of the effective transactions
@@ -91,16 +88,9 @@ async def get_reconciliation_stats(
         )
     )
     posted_source_ids = posted_statement_source_ids(user_id)
-    matched_result = await db.execute(
-        select(func.count(distinct(AtomicTransaction.id)))
-        .where(is_effective)
-        .where(
-            or_(
-                AtomicTransaction.id.in_(accepted_match_ids),
-                AtomicTransaction.id.in_(posted_source_ids),
-            )
-        )
-    )
+    accepted_rows = set((await db.execute(accepted_match_ids)).scalars().all())
+    posted_rows = set((await db.execute(posted_source_ids)).scalars().all())
+    matched = len((accepted_rows | posted_rows) & set(effective_ids))
     pending_result = await db.execute(
         select(func.count(distinct(ReconciliationMatch.atomic_txn_id)))
         .where(match_is_effective)
@@ -111,7 +101,6 @@ async def get_reconciliation_stats(
     )
     auto_result = await db.execute(match_base.where(ReconciliationMatch.status == ReconciliationStatus.AUTO_ACCEPTED))
 
-    matched = matched_result.scalar_one()
     pending = pending_result.scalar_one()
     auto = auto_result.scalar_one()
     unmatched = max(total - matched - pending, 0)

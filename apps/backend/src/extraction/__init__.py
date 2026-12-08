@@ -71,7 +71,9 @@ from src.extraction.base.run_vocabulary import (
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
     AtomicPositionFact,
+    AtomicTransactionAnomalyMetrics,
     AtomicTransactionView,
+    StatementConfidenceRow,
     StatementDataQualityRow,
     StatementSummaryView,
     UploadedDocumentView,
@@ -170,15 +172,34 @@ from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_promp
 from src.extraction.extension.prompts.statement import SYSTEM_PROMPT, get_parsing_prompt, hints_apply_to_file_type
 from src.extraction.extension.read_ports import (
     atomic_position_column_limits,
+    atomic_position_max_snapshot_date_scalar,
     batch_latest_atomic_positions_by_asset,
+    count_effective_atomic_transactions,
     count_pending_statement_summaries,
+    filter_owned_atomic_transaction_ids,
+    find_statement_by_uploaded_doc_ids,
+    find_statement_for_document_ids,
+    get_atomic_transaction_anomaly_metrics,
+    get_atomic_transaction_user_ids,
+    get_atomic_transactions_by_ids,
     get_latest_atomic_position_for_asset,
+    get_owned_atomic_transaction,
+    get_owned_statement_summary,
     insert_atomic_position_if_absent,
     list_active_statement_summaries_for_data_quality,
     list_atomic_positions_for_user,
     list_atomic_transaction_ids_in_date_range,
+    list_effective_atomic_transaction_ids,
+    list_effective_atomic_transactions,
+    list_effective_atomic_transactions_page,
     list_latest_atomic_positions_by_asset_broker,
-    atomic_position_max_snapshot_date_scalar,
+    list_matching_description_atomic_transactions,
+    list_statement_confidence_rows,
+    list_uploaded_doc_account_map,
+    list_user_atomic_transaction_ids,
+    lock_atomic_transaction,
+    lock_effective_atomic_transaction,
+    lock_effective_transaction_statements,
 )
 from src.extraction.extension.review_queue import (
     StatementEntryRequest,
@@ -294,11 +315,8 @@ from src.extraction.extension.uploaded_document_reads import (
     get_uploaded_document_filenames,
 )
 
-# Remaining root ORM classes exported temporarily until PR 3C-2B2 migrates
-# reconciliation callers; all extraction mappers are registered via register_orm().
-from src.extraction.orm.layer1 import UploadedDocument
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.statement_summary import StatementSummary
+# All extraction ORM classes live under ``src.extraction.orm.*`` and register
+# through ``register_orm()``; root ``__all__`` exports zero ORM table classes.
 from src.extraction.data import (
     DEFAULT_STALE_AFTER_DAYS,
     StatementCoverageRow,
@@ -315,7 +333,7 @@ __all__ = [
     "AssetType",
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
-    "AtomicTransaction",
+    "AtomicTransactionAnomalyMetrics",
     "AtomicTransactionView",
     "BankStatementStatus",
     "BrokerageImportRejectedError",
@@ -381,6 +399,7 @@ __all__ = [
     "StatementStatusChanged",
     "StatementIngestionUseCase",
     "StatementBalanceFact",
+    "StatementConfidenceRow",
     "StatementCoverageRow",
     "StatementDataQualityRow",
     "StatementEvidenceType",
@@ -391,21 +410,38 @@ __all__ = [
     "StatementSourceType",
     "StatementTransaction",
     "StatementEventSource",
-    "StatementSummary",
     "StatementSummaryView",
     "TransactionDirection",
-    "UploadedDocument",
     "UploadedDocumentView",
     "atomic_position_column_limits",
+    "atomic_position_max_snapshot_date_scalar",
     "batch_latest_atomic_positions_by_asset",
+    "count_effective_atomic_transactions",
     "count_pending_statement_summaries",
+    "filter_owned_atomic_transaction_ids",
+    "find_statement_by_uploaded_doc_ids",
+    "find_statement_for_document_ids",
+    "get_atomic_transaction_anomaly_metrics",
+    "get_atomic_transaction_user_ids",
+    "get_atomic_transactions_by_ids",
     "get_latest_atomic_position_for_asset",
+    "get_owned_atomic_transaction",
+    "get_owned_statement_summary",
     "insert_atomic_position_if_absent",
     "list_active_statement_summaries_for_data_quality",
     "list_atomic_positions_for_user",
     "list_atomic_transaction_ids_in_date_range",
+    "list_effective_atomic_transaction_ids",
+    "list_effective_atomic_transactions",
+    "list_effective_atomic_transactions_page",
     "list_latest_atomic_positions_by_asset_broker",
-    "atomic_position_max_snapshot_date_scalar",
+    "list_matching_description_atomic_transactions",
+    "list_statement_confidence_rows",
+    "list_uploaded_doc_account_map",
+    "list_user_atomic_transaction_ids",
+    "lock_atomic_transaction",
+    "lock_effective_atomic_transaction",
+    "lock_effective_transaction_statements",
     "BROKERAGE_IMPORT_FAILED_MESSAGE",
     "BROKERAGE_IMPORT_FAILURE_KEY",
     "BROKERAGE_IMPORTABLE_STATUSES",
@@ -551,6 +587,19 @@ from src.extraction.extension.custody_binding import (
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,
 )
+
+
+def __getattr__(name: str) -> object:
+    # TEMP compat shim for open PR #3216 locked `_statement_run_helpers.py`; NOT in `__all__`.
+    if name == "StatementSummary":
+        from src.extraction.orm.statement_summary import StatementSummary
+
+        return StatementSummary
+    if name == "UploadedDocument":
+        from src.extraction.orm.layer1 import UploadedDocument
+
+        return UploadedDocument
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def register_orm() -> None:

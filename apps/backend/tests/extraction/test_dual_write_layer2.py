@@ -14,10 +14,10 @@ from src.extraction import (
     DocumentType,
     Stage1Status,
     TransactionDirection,
-    UploadedDocument,
     load_evidence_lineage,
     register_statement_source,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary

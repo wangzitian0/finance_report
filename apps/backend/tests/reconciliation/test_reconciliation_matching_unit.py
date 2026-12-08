@@ -15,7 +15,8 @@ from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
 from src.composition import compose_reviewed_disposition_dependencies
-from src.extraction import BankStatementStatus, DocumentType, EconomicIntent, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentType, EconomicIntent
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.source_vocabulary import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary

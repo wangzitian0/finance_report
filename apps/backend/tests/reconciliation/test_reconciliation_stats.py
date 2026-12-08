@@ -14,7 +14,7 @@ from src.reconciliation import (
     ReconciliationStatus,
     execute_matching,
     get_reconciliation_stats,
-    unmatched_atomic_txn_query,
+    list_unmatched_transactions,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.data import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE
@@ -150,7 +150,7 @@ async def test_get_reconciliation_stats_dedup_distribution_and_unmatched_alignme
         dist_stats.pending_review,
         dist_stats.unmatched_transactions,
     ) == (12, 10, 1, 1)
-    assert [r.id for r in (await db.execute(unmatched_atomic_txn_query(uid2))).scalars().all()] == [t_u.id]
+    assert [r.id for r in await list_unmatched_transactions(db, uid2)] == [t_u.id]
 
 
 async def test_AC_reconciliation_2465_and_2826_posted_and_stage2_scope(db, test_user) -> None:
@@ -181,7 +181,7 @@ async def test_AC_reconciliation_2465_and_2826_posted_and_stage2_scope(db, test_
         after.match_rate,
         after.auto_accepted,
     ) == (1, 1, 0, 100.0, 0)
-    assert (await db.execute(unmatched_atomic_txn_query(uid))).scalars().all() == []
+    assert await list_unmatched_transactions(db, uid) == []
     repo = SqlReconciliationRepository(db)
     assert {
         c.source_id

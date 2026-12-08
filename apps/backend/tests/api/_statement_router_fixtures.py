@@ -17,8 +17,8 @@ from src.extraction import (
     ExtractionMethod,
     StatementEvidenceType,
     TransactionDirection,
-    UploadedDocument,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.result_contract import build_statement_extraction_result

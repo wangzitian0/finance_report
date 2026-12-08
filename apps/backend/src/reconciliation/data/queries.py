@@ -8,15 +8,21 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import selectinload
 
 from src.extraction import (
-    AtomicTransaction,
+    AtomicTransactionView,
     BankStatementStatus,
-    StatementSummary,
-    effective_statement_transaction_filter,
+    StatementSummaryView,
+    count_effective_atomic_transactions,
+    get_atomic_transactions_by_ids,
+    get_owned_atomic_transaction,
+    get_owned_statement_summary,
+    list_effective_atomic_transactions,
+    list_effective_atomic_transactions_page,
+    list_user_atomic_transaction_ids,
 )
 from src.ledger import Account, JournalEntry
 from src.observability import get_logger
@@ -51,29 +57,38 @@ def build_entry_summary(entry: JournalEntry) -> ReconciledEntrySummary:
     )
 
 
-def unmatched_atomic_txn_query(user_id: UUID, *, include_pending_stage1: bool = False):
-    """Build the SQL query for unmatched, unposted effective atomic transactions of a user."""
-    matched_txn = aliased(AtomicTransaction)
-    matched_subquery = (
-        select(ReconciliationMatch.atomic_txn_id)
-        .join(matched_txn, matched_txn.id == ReconciliationMatch.atomic_txn_id)
-        .where(
-            matched_txn.user_id == user_id,
-            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
-            ReconciliationMatch.superseded_by_id.is_(None),
-            ReconciliationMatch.atomic_txn_id.is_not(None),
+async def _excluded_unmatched_txn_ids(db: AsyncSession, user_id: UUID) -> set[UUID]:
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return set()
+    return set(
+        (
+            await db.execute(
+                select(ReconciliationMatch.atomic_txn_id).where(
+                    ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
+                    ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+                    ReconciliationMatch.superseded_by_id.is_(None),
+                    ReconciliationMatch.atomic_txn_id.is_not(None),
+                )
+            )
         )
-    )
-    return select(AtomicTransaction).where(
-        effective_statement_transaction_filter(user_id, include_pending_stage1=include_pending_stage1),
-        AtomicTransaction.id.notin_(matched_subquery),
-        AtomicTransaction.id.notin_(posted_statement_source_ids(user_id)),
+        .scalars()
+        .all()
     )
 
 
-def statement_atomic_txn_ids_query(statement: StatementSummary) -> Select[tuple[UUID]]:
-    """Build the SQL query selecting effective atomic transaction IDs for a statement."""
-    return select(AtomicTransaction.id).where(effective_statement_transaction_filter(statement.user_id, statement.id))
+async def list_unmatched_transactions(
+    db: AsyncSession, user_id: UUID, *, include_pending_stage1: bool = False
+) -> list[AtomicTransactionView]:
+    """Return unmatched, unposted effective atomic transactions of a user."""
+    excluded_ids = await _excluded_unmatched_txn_ids(db, user_id)
+    return await list_effective_atomic_transactions(
+        db,
+        user_id,
+        include_pending_stage1=include_pending_stage1,
+        exclude_ids=excluded_ids,
+        exclude_subqueries=(posted_statement_source_ids(user_id),),
+    )
 
 
 async def load_entry_summaries_for_matches(
@@ -107,8 +122,8 @@ async def load_entry_summaries_for_matches(
 
 async def load_transactions_for_matches(
     db: AsyncSession, matches: Sequence[ReconciliationMatch], user_id: UUID | None = None
-) -> dict[UUID, AtomicTransaction]:
-    """Batch-load ``AtomicTransaction`` rows referenced by ``matches``."""
+) -> dict[UUID, AtomicTransactionView]:
+    """Batch-load ``AtomicTransactionView`` rows referenced by ``matches``."""
     if not matches:
         return {}
     txn_ids = {m.atomic_txn_id for m in matches}
@@ -117,14 +132,9 @@ async def load_transactions_for_matches(
 
 async def load_transactions_by_ids(
     db: AsyncSession, txn_ids: set[UUID], *, user_id: UUID | None = None
-) -> dict[UUID, AtomicTransaction]:
-    """Batch-load ``AtomicTransaction`` rows keyed by ID, optionally scoped to ``user_id``."""
-    if not txn_ids:
-        return {}
-    stmt = select(AtomicTransaction).where(AtomicTransaction.id.in_(txn_ids))
-    if user_id is not None:
-        stmt = stmt.where(AtomicTransaction.user_id == user_id)
-    return {t.id: t for t in (await db.execute(stmt)).scalars().all()}
+) -> dict[UUID, AtomicTransactionView]:
+    """Batch-load ``AtomicTransactionView`` rows keyed by ID, optionally scoped to ``user_id``."""
+    return await get_atomic_transactions_by_ids(db, txn_ids, user_id=user_id)
 
 
 async def load_journal_entry_summary_by_id(db: AsyncSession, entry_id: UUID) -> ReconciledEntrySummary:
@@ -137,17 +147,21 @@ async def load_journal_entry_summary_by_id(db: AsyncSession, entry_id: UUID) -> 
     return build_entry_summary(entry_with_lines)
 
 
-async def get_active_reconciliation_statement(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummary:
+async def get_active_reconciliation_statement(
+    db: AsyncSession, statement_id: UUID, user_id: UUID
+) -> StatementSummaryView:
     """Return an owned non-retired statement, or raise ``ResourceNotFoundError``."""
-    statement = await get_owned_or_raise(db, StatementSummary, statement_id, user_id, name="Statement")
+    statement = await get_owned_statement_summary(db, statement_id, user_id)
     if statement.status is BankStatementStatus.RETIRED:
         raise ResourceNotFoundError("Statement not found")
     return statement
 
 
-async def get_owned_reconciliation_transaction(db: AsyncSession, txn_id: UUID, user_id: UUID) -> AtomicTransaction:
-    """Return an owned ``AtomicTransaction`` or raise ``ResourceNotFoundError``."""
-    return await get_owned_or_raise(db, AtomicTransaction, txn_id, user_id, name="Transaction")
+async def get_owned_reconciliation_transaction(db: AsyncSession, txn_id: UUID, user_id: UUID) -> AtomicTransactionView:
+    """Return an owned ``AtomicTransactionView`` or raise ``ResourceNotFoundError``."""
+    txn = await get_owned_atomic_transaction(db, txn_id, user_id, raise_if_missing=True)
+    assert txn is not None
+    return txn
 
 
 async def get_owned_adjustment_account(db: AsyncSession, account_id: UUID, user_id: UUID) -> Account:
@@ -159,13 +173,18 @@ async def count_unmatched_transactions(
     db: AsyncSession,
     *,
     user_id: UUID,
-    statement: StatementSummary | None = None,
+    statement: StatementSummaryView | None = None,
 ) -> int:
     """Count unmatched effective transactions for a user, optionally scoped to one statement."""
-    unmatched_query = unmatched_atomic_txn_query(user_id, include_pending_stage1=statement is not None)
-    if statement is not None:
-        unmatched_query = unmatched_query.where(AtomicTransaction.id.in_(statement_atomic_txn_ids_query(statement)))
-    return int((await db.execute(select(func.count()).select_from(unmatched_query.subquery()))).scalar_one())
+    excluded_ids = await _excluded_unmatched_txn_ids(db, user_id)
+    return await count_effective_atomic_transactions(
+        db,
+        user_id,
+        statement_id=statement.id if statement is not None else None,
+        include_pending_stage1=statement is not None,
+        exclude_ids=excluded_ids,
+        exclude_subqueries=(posted_statement_source_ids(user_id),),
+    )
 
 
 async def list_reconciliation_matches_page(
@@ -177,14 +196,13 @@ async def list_reconciliation_matches_page(
     offset: int = 0,
 ) -> tuple[Sequence[ReconciliationMatch], int]:
     """Return one paginated slice of user-owned reconciliation matches."""
-    clauses = [AtomicTransaction.user_id == user_id]
+    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
+    if not user_txn_ids:
+        return [], 0
+    clauses = [ReconciliationMatch.atomic_txn_id.in_(user_txn_ids)]
     if status is not None:
         clauses.append(ReconciliationMatch.status == status)
-    query = (
-        select(ReconciliationMatch)
-        .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
-        .where(*clauses)
-    )
+    query = select(ReconciliationMatch).where(*clauses)
     return await paginate(db, query, limit=limit, offset=offset, order_by=(ReconciliationMatch.created_at.desc(),))
 
 
@@ -195,10 +213,18 @@ async def list_unmatched_transactions_page(
     statement_id: UUID | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[Sequence[AtomicTransaction], int]:
+) -> tuple[Sequence[AtomicTransactionView], int]:
     """Return one paginated slice of unmatched effective atomic transactions."""
-    query = unmatched_atomic_txn_query(user_id, include_pending_stage1=statement_id is not None)
     if statement_id is not None:
-        statement = await get_owned_or_raise(db, StatementSummary, statement_id, user_id, name="Statement")
-        query = query.where(AtomicTransaction.id.in_(statement_atomic_txn_ids_query(statement)))
-    return await paginate(db, query, limit=limit, offset=offset, order_by=(AtomicTransaction.txn_date.desc(),))
+        await get_owned_statement_summary(db, statement_id, user_id)
+    excluded_ids = await _excluded_unmatched_txn_ids(db, user_id)
+    return await list_effective_atomic_transactions_page(
+        db,
+        user_id,
+        statement_id=statement_id,
+        include_pending_stage1=statement_id is not None,
+        exclude_ids=excluded_ids,
+        exclude_subqueries=(posted_statement_source_ids(user_id),),
+        limit=limit,
+        offset=offset,
+    )

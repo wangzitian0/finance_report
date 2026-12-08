@@ -24,15 +24,20 @@ from sqlalchemy.orm import aliased
 import src.config
 from src.extraction import (
     JSON_MAX_TOKENS,
-    AtomicTransaction,
+    AtomicTransactionView,
     EconomicIntent,
     RunHints,
     TransactionDirection,
     auto_accept_enabled,
     classification_enabled,
-    effective_statement_transaction_filter,
+    filter_owned_atomic_transaction_ids,
+    get_atomic_transactions_by_ids,
     get_or_create_account,
+    get_owned_atomic_transaction,
     hints_block,
+    list_effective_atomic_transaction_ids,
+    list_user_atomic_transaction_ids,
+    lock_atomic_transaction,
     same_prompt_classify_run_ids,
     scan_balanced_json_candidates,
 )
@@ -309,13 +314,13 @@ def _proposal_from_item(item: object) -> CategoryProposal | None:
     return CategoryProposal(category=category, confidence=confidence, reason=str(item.get("reason", ""))[:500])
 
 
-def model_batches(rows: Sequence[AtomicTransaction]) -> list[Sequence[AtomicTransaction]]:
+def model_batches(rows: Sequence[AtomicTransactionView]) -> list[Sequence[AtomicTransactionView]]:
     """Split rows into the groups that one model call answers."""
     return [rows[start : start + CLASSIFICATION_BATCH_SIZE] for start in range(0, len(rows), CLASSIFICATION_BATCH_SIZE)]
 
 
 async def propose_categories(
-    transactions: Sequence[AtomicTransaction],
+    transactions: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy,
     *,
     hints: RunHints | None = None,
@@ -335,7 +340,7 @@ async def propose_categories(
 
 
 def build_classification_prompt(
-    transactions: Sequence[AtomicTransaction],
+    transactions: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy,
     *,
     hints: RunHints | None = None,
@@ -371,7 +376,7 @@ def build_classification_prompt(
 
 
 async def ask_model(
-    rows: Sequence[AtomicTransaction],
+    rows: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy | None,
     *,
     hints: RunHints | None = None,
@@ -397,7 +402,7 @@ async def ask_model(
 
 
 async def _propose_batch(
-    transactions: Sequence[AtomicTransaction],
+    transactions: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy,
     *,
     hints: RunHints | None = None,
@@ -511,7 +516,7 @@ async def _resolve_category_account(db: AsyncSession, user_id: UUID, category: T
     return await _get_default_account(db, user_id, name, account_type, currency)
 
 
-async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransaction) -> Account:
+async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransactionView) -> Account:
     account_type = AccountType.EXPENSE if txn.direction is TransactionDirection.OUT else AccountType.INCOME
     return await _get_default_account(
         db, user_id, general_account_name(account_type, txn.currency), account_type, txn.currency
@@ -526,7 +531,7 @@ async def _balance_sheet_account(
 
 
 async def _promote_drafts(
-    db: AsyncSession, user_id: UUID, policy: ClassificationPolicy, transactions: Sequence[AtomicTransaction]
+    db: AsyncSession, user_id: UUID, policy: ClassificationPolicy, transactions: Sequence[AtomicTransactionView]
 ) -> None:
     """Promote eligible review drafts to APPLIED when auto-accept is enabled."""
     by_id = {txn.id: txn for txn in transactions}
@@ -739,9 +744,9 @@ class ClassificationPlan:
 
     user_id: UUID
     policy: ClassificationPolicy | None  # None: the model is off for this user
-    rows: Sequence[AtomicTransaction]
+    rows: Sequence[AtomicTransactionView]
     already: frozenset[UUID]  # row ids with an answer under this policy version, or a decision of the user
-    to_propose: list[AtomicTransaction]  # the rows that the model answers
+    to_propose: list[AtomicTransactionView]  # the rows that the model answers
     auto_accept: bool
     run: RunAsk | None = None  # the run whose answers these are: its id goes into the tags of each answer it writes
 
@@ -771,7 +776,7 @@ class ClassificationPlan:
 async def plan_classification(
     db: AsyncSession,
     user_id: UUID,
-    rows: Sequence[AtomicTransaction],
+    rows: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy | None,
     *,
     run: RunAsk | None = None,
@@ -801,7 +806,7 @@ async def settle_drafts(db: AsyncSession, plan: ClassificationPlan) -> None:
 
 
 async def promote_drafts_for_auto_accept(
-    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransaction], *, check_setting: bool = True
+    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransactionView], *, check_setting: bool = True
 ) -> None:
     """Promote eligible DRAFT classifications when auto-accept is enabled at posting time (#3029)."""
     if not transactions or (check_setting and not await auto_accept_enabled(db, user_id)):
@@ -814,7 +819,7 @@ async def promote_drafts_for_auto_accept(
 async def write_answers(
     db: AsyncSession,
     plan: ClassificationPlan,
-    rows: Sequence[AtomicTransaction],
+    rows: Sequence[AtomicTransactionView],
     proposals: Sequence[CategoryProposal | None],
 ) -> list[ClassificationOutcome]:
     """Decide and write the answer of each row: the one write phase. Rows answered since the plan are skipped."""
@@ -847,7 +852,7 @@ async def write_answers(
     outcomes: list[ClassificationOutcome] = []
 
     async def add(
-        txn: AtomicTransaction, account_id: UUID | None, tags: dict, score: int, status: ClassificationStatus
+        txn: AtomicTransactionView, account_id: UUID | None, tags: dict, score: int, status: ClassificationStatus
     ):
         nonlocal policy_rule
         if plan.run_id is not None:
@@ -865,7 +870,7 @@ async def write_answers(
             )
         )
 
-    def outcome(txn: AtomicTransaction, disposition: Disposition, proposal: CategoryProposal | None = None):
+    def outcome(txn: AtomicTransactionView, disposition: Disposition, proposal: CategoryProposal | None = None):
         return ClassificationOutcome(
             atomic_txn_id=txn.id,
             disposition=disposition,
@@ -1060,7 +1065,7 @@ def parse_corrected_category(corrected_value: dict | None) -> TransactionCategor
     return category
 
 
-def _validate_corrected_category(value: dict | None, txn: AtomicTransaction) -> TransactionCategory:
+def _validate_corrected_category(value: dict | None, txn: AtomicTransactionView) -> TransactionCategory:
     category = parse_corrected_category(value)
     if not category_fits_direction(category, txn.direction):
         raise SuggestionCorrectionError(
@@ -1092,14 +1097,11 @@ async def _retire_model_rows(db: AsyncSession, user_id: UUID, txn_id: UUID, *, k
 async def _raise_if_not_pending_draft(db: AsyncSession, user_id: UUID, suggestion_id: UUID) -> None:
     """Raise ConflictError when a suggestion is superseded or no longer a pending DRAFT (#3056, #3279)."""
     row = (
-        await db.execute(
-            select(TransactionClassification)
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .where(TransactionClassification.id == suggestion_id)
-            .where(AtomicTransaction.user_id == user_id)
-        )
+        await db.execute(select(TransactionClassification).where(TransactionClassification.id == suggestion_id))
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or row.atomic_txn_id not in await filter_owned_atomic_transaction_ids(
+        db, user_id, [row.atomic_txn_id]
+    ):
         raise ConflictError("Classification suggestion is no longer pending.")
     if row.status is ClassificationStatus.SUPERSEDED and row.superseded_by_id is not None:
         direct_successor = row.superseded_by_id
@@ -1136,27 +1138,22 @@ async def apply_suggestion_feedback(
     action: str,
     corrected_value: dict | None,
 ) -> FeedbackEffect:
-    pending = (
-        select(TransactionClassification, AtomicTransaction)
-        .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-        .where(TransactionClassification.id == suggestion_id)
-        .where(AtomicTransaction.user_id == user_id)
-        .where(TransactionClassification.status == ClassificationStatus.DRAFT)
+    pending_stmt = select(TransactionClassification).where(
+        TransactionClassification.id == suggestion_id,
+        TransactionClassification.status == ClassificationStatus.DRAFT,
     )
-    row = (await db.execute(pending)).first()
-    if row is None:
+    draft = (await db.execute(pending_stmt)).scalar_one_or_none()
+    txn = await get_owned_atomic_transaction(db, draft.atomic_txn_id, user_id) if draft is not None else None
+    if draft is None or txn is None:
         await _raise_if_not_pending_draft(db, user_id, suggestion_id)
         raise ConflictError("Classification suggestion is no longer pending.")
     # Lock order: ClassificationRule -> AtomicTransaction -> TransactionClassification -> Account (#2994, #3055).
-    await _lock_policy_rule(db, user_id, policy_for(row[1].txn_date))
-    await db.execute(
-        select(AtomicTransaction.id).where(AtomicTransaction.id == row[1].id).with_for_update(key_share=True)
-    )
-    row = (await db.execute(pending.with_for_update(of=TransactionClassification))).first()
-    if row is None:
+    await _lock_policy_rule(db, user_id, policy_for(txn.txn_date))
+    await lock_atomic_transaction(db, txn.id)
+    classification = (await db.execute(pending_stmt.with_for_update(of=TransactionClassification))).scalar_one_or_none()
+    if classification is None:
         await _raise_if_not_pending_draft(db, user_id, suggestion_id)
         raise ConflictError("Classification suggestion is no longer pending.")
-    classification, txn = row
     previous = classification.tags if isinstance(classification.tags, dict) else {}
     if action == "reject":
         classification.tags = {**previous, "rejected_by_user": True}
@@ -1235,14 +1232,12 @@ async def record_classification_feedback(
     corrected_value: dict[str, Any] | None,
 ) -> tuple[AiFeedback, FeedbackEffect] | None:
     """Persist AI feedback for an owned classification suggestion and apply its effect."""
-    owned = await db.scalar(
-        select(TransactionClassification.id)
-        .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-        .where(TransactionClassification.id == suggestion_id)
-        .where(AtomicTransaction.user_id == user_id)
-        .limit(1)
-    )
-    if owned is None:
+    cls_txn_id = (
+        await db.execute(
+            select(TransactionClassification.atomic_txn_id).where(TransactionClassification.id == suggestion_id)
+        )
+    ).scalar_one_or_none()
+    if cls_txn_id is None or cls_txn_id not in await filter_owned_atomic_transaction_ids(db, user_id, [cls_txn_id]):
         return None
     effect = await apply_suggestion_feedback(db, user_id, suggestion_id, action, corrected_value)
     feedback = AiFeedback(
@@ -1259,7 +1254,7 @@ async def apply_user_transaction_correction(
     db: AsyncSession,
     *,
     user_id: UUID,
-    txn: AtomicTransaction,
+    txn: AtomicTransactionView,
     corrected_category: str,
     corrected_account_id: UUID | None = None,
 ) -> tuple[str | None, UUID | None]:
@@ -1267,7 +1262,7 @@ async def apply_user_transaction_correction(
     policy = policy_for(txn.txn_date)
     await _lock_policy_rule(db, user_id, policy)
     rule = await _ensure_policy_rule(db, user_id, policy)
-    await db.execute(select(AtomicTransaction.id).where(AtomicTransaction.id == txn.id).with_for_update(key_share=True))
+    await lock_atomic_transaction(db, txn.id)
     prior = (await classification_suggestions(db, [txn.id])).get(txn.id)
     original_category = prior.category if prior is not None else None
 
@@ -1364,13 +1359,13 @@ async def settle_drafts_after_posting(
 
 
 async def policy_buckets(
-    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransaction]
-) -> list[tuple[ClassificationPolicy | None, list[AtomicTransaction]]]:
+    db: AsyncSession, user_id: UUID, transactions: Sequence[AtomicTransactionView]
+) -> list[tuple[ClassificationPolicy | None, list[AtomicTransactionView]]]:
     """Group transactions by effective policy date. With the model off there is one bucket and no policy."""
     if not await classification_enabled(db, user_id):
         return [(None, list(transactions))]
 
-    by_version: dict[int, list[AtomicTransaction]] = {}
+    by_version: dict[int, list[AtomicTransactionView]] = {}
     policies: dict[int, ClassificationPolicy] = {}
     skipped = 0
     for txn in transactions:
@@ -1394,36 +1389,39 @@ async def list_pending_classification_suggestions_page(
     statement_id: UUID | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[list[tuple[TransactionClassification, AtomicTransaction]], int]:
+) -> tuple[list[tuple[TransactionClassification, AtomicTransactionView]], int]:
     """Return paginated pending AI classification suggestions in the 60-84 confidence band."""
-    scope_filter = (
-        effective_statement_transaction_filter(user_id, statement_id)
+    scoped_txn_ids = (
+        await list_effective_atomic_transaction_ids(db, user_id, statement_id=statement_id)
         if statement_id is not None
-        else (AtomicTransaction.user_id == user_id)
+        else await list_user_atomic_transaction_ids(db, user_id)
     )
+    if not scoped_txn_ids:
+        return [], 0
     cls_filters = (
+        TransactionClassification.atomic_txn_id.in_(scoped_txn_ids),
         TransactionClassification.status == ClassificationStatus.DRAFT,
         TransactionClassification.confidence_score >= 60,
         TransactionClassification.confidence_score < 85,
         func.coalesce(TransactionClassification.tags["corrected_by_user"].astext, "false") != "true",
     )
-    total_stmt = (
-        select(func.count(TransactionClassification.id))
-        .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-        .where(scope_filter, *cls_filters)
-    )
+    total_stmt = select(func.count(TransactionClassification.id)).where(*cls_filters)
     total = int((await db.execute(total_stmt)).scalar_one() or 0)
-    rows = (
-        await db.execute(
-            select(TransactionClassification, AtomicTransaction)
-            .join(AtomicTransaction, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
-            .where(scope_filter, *cls_filters)
-            .order_by(TransactionClassification.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+    cls_rows = (
+        (
+            await db.execute(
+                select(TransactionClassification)
+                .where(*cls_filters)
+                .order_by(TransactionClassification.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
         )
-    ).all()
-    return [(cls, txn) for cls, txn in rows], total
+        .scalars()
+        .all()
+    )
+    txns_by_id = await get_atomic_transactions_by_ids(db, [cls.atomic_txn_id for cls in cls_rows], user_id=user_id)
+    return [(cls, txns_by_id[cls.atomic_txn_id]) for cls in cls_rows if cls.atomic_txn_id in txns_by_id], total
 
 
 async def list_applied_classification_stats_by_account(

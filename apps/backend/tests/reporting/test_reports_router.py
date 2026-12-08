@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.extraction import BankStatementStatus, StatementSourceType, StatementSummary
+from src.extraction import BankStatementStatus, StatementSourceType
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import AccountType
 from src.pricing.orm.market_data import StockPrice

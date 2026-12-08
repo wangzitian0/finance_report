@@ -60,10 +60,29 @@ class StatementDataQualityRow:
         return self.effective_opening_balance_amount
 
 
+@dataclass(frozen=True, slots=True)
+class StatementConfidenceRow:
+    """Read projection of statement summary confidence fields for feedback replay."""
+
+    status: BankStatementStatus
+    confidence_score: int | None
+    balance_validated: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class AtomicTransactionAnomalyMetrics:
+    """Aggregated history metrics for transaction anomaly detection."""
+
+    avg_amount: Decimal | None
+    same_day_desc_count: int
+    recent_desc_count: int
+
+
 class AtomicTransactionView(Protocol):
-    """Structural view of an atomic transaction exposed to transport composition."""
+    """Structural view of an atomic transaction exposed to consumers."""
 
     id: UUID
+    user_id: UUID
     txn_date: date
     description: str
     amount: Decimal
@@ -71,6 +90,7 @@ class AtomicTransactionView(Protocol):
     reference: str | None
     currency: str
     balance_after: Decimal | None
+    source_documents: Any
     created_at: datetime
     updated_at: datetime
 
@@ -114,7 +134,9 @@ class StatementSummaryView(Protocol):
 __all__ = [
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
+    "AtomicTransactionAnomalyMetrics",
     "AtomicTransactionView",
+    "StatementConfidenceRow",
     "StatementDataQualityRow",
     "StatementSummaryView",
     "UploadedDocumentView",

@@ -6,7 +6,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, StatementSummary
+from src.extraction import BankStatementStatus
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.layer1 import DocumentStatus, DocumentType, UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity.extension.sql import User

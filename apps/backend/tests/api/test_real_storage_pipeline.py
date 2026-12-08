@@ -10,10 +10,10 @@ from src.extraction import (
     RunActorKind,
     RunKind,
     RunTrigger,
-    StatementSummary,
     list_runs,
     resolve_statement_transactions,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension import statement_pipeline
 from src.runtime import StorageService
 

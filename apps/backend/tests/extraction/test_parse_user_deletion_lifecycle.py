@@ -7,7 +7,8 @@ import structlog
 from sqlalchemy import delete, select
 from sqlalchemy.exc import PendingRollbackError
 
-from src.extraction import BankStatementStatus, ParseJob, UploadedDocument
+from src.extraction import BankStatementStatus, ParseJob
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.statement_parsing import _ensure_failed_document_lineage, handle_parse_failure
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User

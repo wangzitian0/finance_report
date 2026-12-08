@@ -1,14 +1,12 @@
 """Anomaly detection for reconciliation."""
 
 from dataclasses import dataclass
-from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransaction, effective_statement_transaction_filter
+from src.extraction import AtomicTransactionView, get_atomic_transaction_anomaly_metrics
 from src.reconciliation.extension.scoring import extract_merchant_tokens
 
 
@@ -23,7 +21,7 @@ class AnomalyResult:
 
 async def detect_anomalies(
     db: AsyncSession,
-    txn: AtomicTransaction,
+    txn: AtomicTransactionView,
     *,
     user_id: UUID,
     limit: int | None = None,
@@ -31,22 +29,23 @@ async def detect_anomalies(
 ) -> list[AnomalyResult]:
     """Detect anomalies for a transaction."""
     anomalies: list[AnomalyResult] = []
-    lookback_start = txn.txn_date - timedelta(days=30)
-    effective_filter = effective_statement_transaction_filter(user_id)
+    merchant_tokens = extract_merchant_tokens(txn.description)
+    pattern: str | None = None
+    if merchant_tokens:
+        token = merchant_tokens[0]
+        safe_token = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{safe_token}%"
 
-    avg_query = (
-        select(func.avg(AtomicTransaction.amount))
-        .where(effective_filter)
-        .where(AtomicTransaction.currency == txn.currency)
-        .where(AtomicTransaction.txn_date >= lookback_start)
-        .where(AtomicTransaction.txn_date <= txn.txn_date)
-        .where(AtomicTransaction.direction == txn.direction)
+    metrics = await get_atomic_transaction_anomaly_metrics(
+        db,
+        user_id,
+        txn_id=getattr(txn, "id", None),
+        txn_date=txn.txn_date,
+        currency=txn.currency,
+        direction=txn.direction,
+        description_pattern=pattern,
     )
-    if getattr(txn, "id", None) is not None:
-        avg_query = avg_query.where(AtomicTransaction.id != txn.id)
-    avg_result = await db.execute(avg_query)
-    avg_value = avg_result.scalar_one_or_none()
-    avg_amount = Decimal(str(avg_value)) if avg_value is not None else Decimal("0")
+    avg_amount = metrics.avg_amount if metrics.avg_amount is not None else Decimal("0")
 
     if avg_amount and txn.amount > avg_amount * Decimal("10"):
         anomalies.append(
@@ -57,20 +56,8 @@ async def detect_anomalies(
             )
         )
 
-    merchant_tokens = extract_merchant_tokens(txn.description)
-    if merchant_tokens:
-        token = merchant_tokens[0]
-        safe_token = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{safe_token}%"
-        daily_count_result = await db.execute(
-            select(func.count(AtomicTransaction.id))
-            .where(effective_filter)
-            .where(AtomicTransaction.currency == txn.currency)
-            .where(AtomicTransaction.txn_date == txn.txn_date)
-            .where(AtomicTransaction.description.ilike(pattern, escape="\\"))
-        )
-        daily_count = daily_count_result.scalar_one_or_none() or 0
-        if daily_count > 5:
+    if pattern is not None:
+        if metrics.same_day_desc_count > 5:
             anomalies.append(
                 AnomalyResult(
                     anomaly_type="FREQUENCY_SPIKE",
@@ -78,18 +65,7 @@ async def detect_anomalies(
                     message="More than 5 transactions for this merchant today.",
                 )
             )
-
-        history_start = txn.txn_date - timedelta(days=90)
-        history_result = await db.execute(
-            select(func.count(AtomicTransaction.id))
-            .where(effective_filter)
-            .where(AtomicTransaction.currency == txn.currency)
-            .where(AtomicTransaction.txn_date >= history_start)
-            .where(AtomicTransaction.txn_date <= txn.txn_date)
-            .where(AtomicTransaction.description.ilike(pattern, escape="\\"))
-        )
-        history_count = history_result.scalar_one_or_none() or 0
-        if history_count <= 1:
+        if metrics.recent_desc_count <= 1:
             anomalies.append(
                 AnomalyResult(
                     anomaly_type="NEW_MERCHANT",

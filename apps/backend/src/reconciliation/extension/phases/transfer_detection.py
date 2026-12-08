@@ -6,8 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import resolve_custody_account_id
-from src.extraction import AtomicTransaction
+from src.extraction import AtomicTransactionView, resolve_custody_account_id
 from src.ledger import (
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
@@ -26,7 +25,7 @@ logger = get_logger(__name__)
 async def run_transfer_detection_phase(
     db: AsyncSession,
     *,
-    transactions: list[AtomicTransaction],
+    transactions: list[AtomicTransactionView],
     matched_txn_ids: set[UUID],
     repository: ReconciliationRepository,
     user_id: UUID,
@@ -107,7 +106,7 @@ async def post_transfer_leg(
     *,
     repository: ReconciliationRepository,
     user_id: UUID,
-    txn: AtomicTransaction,
+    txn: AtomicTransactionView,
     custody_account_id: UUID,
     status: ReconciliationStatus,
     match_score: int,

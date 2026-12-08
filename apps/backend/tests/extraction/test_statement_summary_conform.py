@@ -4,7 +4,8 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.statement_summary import resolve_custody_account_id
 from src.extraction.orm.layer2 import AtomicTransaction
 from tests.extraction._statement_run_helpers import make_account

@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction import BankStatementStatus, DocumentSource, DocumentType, TransactionDirection, UploadedDocument
+from src.extraction import BankStatementStatus, DocumentSource, DocumentType, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary

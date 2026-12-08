@@ -23,12 +23,12 @@ from src.extraction import (
     RunKind,
     RunState,
     RunTrigger,
-    StatementSummary,
     TransactionDirection,
     claim_run,
     create_run,
     finish_run,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.extraction.orm.statement_run import StatementRun

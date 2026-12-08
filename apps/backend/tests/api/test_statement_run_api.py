@@ -17,7 +17,6 @@ from src.extraction import (
     RunHints,
     RunKind,
     RunTrigger,
-    StatementSummary,
     claim_run,
     create_run,
     fail_run,
@@ -25,6 +24,7 @@ from src.extraction import (
     hints_apply_to_file_type,
     list_runs,
 )
+from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension import statement_pipeline
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION

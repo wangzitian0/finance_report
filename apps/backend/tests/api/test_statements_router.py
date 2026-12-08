@@ -25,10 +25,10 @@ from src.extraction import (
     ParseJob,
     Stage1Status,
     TransactionDirection,
-    UploadedDocument,
     get_current_statement_extraction_result,
     load_evidence_lineage,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension import (
     statement_parsing as statement_parsing_mod,
     statement_pipeline,

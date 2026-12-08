@@ -11,22 +11,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, TraceEmitter, canonical_json_digest
 from src.extraction import (
+    AtomicTransactionView,
     DispositionContext,
     DispositionMode,
     DispositionPolicy,
     DispositionStatus,
     IntentProposal,
     IntentProposalOrigin,
-    StatementSummary,
     StatementTransaction,
-    UploadedDocument,
     assign_statement_account,
     build_disposition_trace_records,
     create_entry_from_txn,
-    effective_statement_transaction_filter,
     emit_disposition_trace_records,
+    find_statement_by_uploaded_doc_ids,
+    lock_effective_atomic_transaction,
+    lock_effective_transaction_statements,
 )
-from src.extraction import AtomicTransaction
 from src.platform import ResourceNotFoundError
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
@@ -61,7 +61,7 @@ def _command_digest(command: ReviewedDispositionCommand) -> str:
     return canonical_json_digest(payload)
 
 
-def _statement_transaction(txn: AtomicTransaction) -> StatementTransaction:
+def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
     return StatementTransaction(
         transaction_id=txn.id,
         transaction_date=txn.txn_date,
@@ -75,7 +75,7 @@ def _statement_transaction(txn: AtomicTransaction) -> StatementTransaction:
 async def _ensure_statement_custody_account(
     db: AsyncSession,
     *,
-    txn: AtomicTransaction,
+    txn: AtomicTransactionView,
     user_id: UUID,
 ) -> None:
     doc_ids = [
@@ -83,14 +83,7 @@ async def _ensure_statement_custody_account(
         for entry in (txn.source_documents or [])
         if isinstance(entry, dict) and entry.get("doc_id")
     ]
-    result = await db.execute(
-        select(StatementSummary)
-        .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
-        .where(StatementSummary.user_id == user_id)
-        .where(UploadedDocument.id.in_(doc_ids))
-        .limit(1)
-    )
-    statement = result.scalar_one_or_none()
+    statement = await find_statement_by_uploaded_doc_ids(db, user_id, doc_ids)
     if statement is None or statement.account_id is not None:
         return
 
@@ -158,28 +151,7 @@ async def _find_legacy_source_entry(
 
 async def _lock_txn_statements(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
     """Acquire StatementSummary locks before AtomicTransaction to keep global lock order (#3055)."""
-    source_docs = await db.scalar(
-        select(AtomicTransaction.source_documents)
-        .where(AtomicTransaction.id == transaction_id)
-        .where(effective_statement_transaction_filter(user_id))
-    )
-    doc_ids: list[UUID] = []
-    for entry in source_docs or []:
-        if isinstance(entry, dict) and entry.get("doc_id"):
-            try:
-                doc_ids.append(UUID(str(entry["doc_id"])))
-            except (TypeError, ValueError):
-                continue
-    if not doc_ids:
-        return
-    await db.execute(
-        select(StatementSummary.id)
-        .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
-        .where(StatementSummary.user_id == user_id)
-        .where(UploadedDocument.id.in_(doc_ids))
-        .order_by(StatementSummary.id)
-        .with_for_update(key_share=True)
-    )
+    await lock_effective_transaction_statements(db, user_id, transaction_id)
 
 
 async def submit_reviewed_disposition(
@@ -197,14 +169,8 @@ async def submit_reviewed_disposition(
     ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
     postings to one shared counter account never deadlock, #3055).
     """
-    await _lock_txn_statements(db, user_id=user_id, transaction_id=transaction_id)
-    transaction_result = await db.execute(
-        select(AtomicTransaction)
-        .where(AtomicTransaction.id == transaction_id)
-        .where(effective_statement_transaction_filter(user_id))
-        .with_for_update(key_share=True)  # a classify run inserts an answer for this row and takes FOR KEY SHARE on it
-    )
-    txn = transaction_result.scalar_one_or_none()
+    await lock_effective_transaction_statements(db, user_id, transaction_id)
+    txn = await lock_effective_atomic_transaction(db, user_id, transaction_id)
     if txn is None:
         raise ResourceNotFoundError("Transaction not found")
 

@@ -21,7 +21,7 @@ from src.audit import (
 )
 from src.extraction import (
     AUTO_ACCEPT_POLICY_VERSION,
-    AtomicTransaction,
+    AtomicTransactionView,
     DispositionContext,
     DispositionDecision,
     DispositionMode,
@@ -35,7 +35,7 @@ from src.extraction import (
     StatementIngestionConfigurationError,
     StatementPostingOutcome,
     StatementPostingStatus,
-    StatementSummary,
+    StatementSummaryView,
     StatementTransaction,
     auto_accept_enabled,
     clear_statement_economic_review_notice,
@@ -95,14 +95,14 @@ logger = get_logger(__name__)
 MIN_AUTO_DISPOSITION_CONFIDENCE = Decimal("0.60")
 
 TransferExclusionsProvider = Callable[[AsyncSession, Sequence[UUID]], Awaitable[set[UUID]]]
-NamedTransferPoster = Callable[[AsyncSession, UUID, Sequence[AtomicTransaction]], Awaitable[int]]
+NamedTransferPoster = Callable[[AsyncSession, UUID, Sequence[AtomicTransactionView]], Awaitable[int]]
 
 
 @dataclass(frozen=True, slots=True)
 class NamedTransfer:
     """Statement transaction named as an own-account transfer."""
 
-    transaction: AtomicTransaction
+    transaction: AtomicTransactionView
     category: str
     score: int
     decided_by_user: bool = False
@@ -263,7 +263,7 @@ async def submit_split_disposition(
     db: AsyncSession,
     *,
     user_id: UUID,
-    transaction: AtomicTransaction,
+    transaction: AtomicTransactionView,
     bank_account: Account,
     base_currency: str,
     memo: str,
@@ -422,7 +422,7 @@ def _applied_proposal(
 
 async def applied_rows_the_policy_accepts(
     db: AsyncSession,
-    transactions: Sequence[AtomicTransaction],
+    transactions: Sequence[AtomicTransactionView],
     *,
     mode: DispositionMode,
     policy: DispositionPolicy | None = None,
@@ -469,11 +469,11 @@ async def applied_rows_the_policy_accepts(
 async def orchestrate_statement_disposition(
     db: AsyncSession,
     *,
-    statement: StatementSummary,
+    statement: StatementSummaryView,
     user_id: UUID,
     disposition_mode: DispositionMode,
     trace_emitter: TraceEmitter,
-    transactions: list[AtomicTransaction] | None = None,
+    transactions: Sequence[AtomicTransactionView] | None = None,
     preloaded_bank_account: Account | None = None,
     base_currency: str,
     transfer_exclusions: TransferExclusionsProvider | None = None,
@@ -536,7 +536,7 @@ async def orchestrate_statement_disposition(
     policy = await statement_disposition_policy_for_user(db, user_id)
     policy_snapshot = current_statement_disposition_policy_snapshot(mode=disposition_mode, policy=policy)
     planned: list[
-        tuple[AtomicTransaction, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
+        tuple[AtomicTransactionView, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
     ] = []
 
     include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
