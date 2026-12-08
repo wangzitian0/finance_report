@@ -977,7 +977,7 @@
           "invariant": "Report Line drilldown traces to underlying journal entries and source statement metadata",
           "backend_test_ref": "apps/backend/tests/reporting/test_reports_router.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/provenanceBadge.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_institution_statement_journeys.py",
+          "e2e_test_ref": "tests/e2e/test_gxs_browser_journey.py",
           "benchmark_cases": [
             "1",
             "5"
