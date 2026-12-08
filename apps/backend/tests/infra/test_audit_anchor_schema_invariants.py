@@ -48,9 +48,7 @@ async def _reject_integrity(db: AsyncSession, *objects: object) -> None:
     await db.rollback()
 
 
-async def test_AC18_11_1_reconciliation_links_reject_missing_and_cross_user_entries(
-    db: AsyncSession, test_user: User
-) -> None:
+async def test_reconciliation_links_reject_missing_and_cross_user_entries(db: AsyncSession, test_user: User) -> None:
     other = await UserFactory.create_async(db)
     atomic = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, source_documents=[])
     entry = await JournalEntryFactory.create_async(db, user_id=test_user.id, status=JournalEntryStatus.DRAFT)
@@ -77,9 +75,7 @@ async def test_AC18_11_1_reconciliation_links_reject_missing_and_cross_user_entr
         await _reject_integrity(db, ReconciliationMatchJournalEntry(match_id=mid, journal_entry_id=bad))
 
 
-async def test_AC18_11_2_atomic_source_links_reject_missing_and_cross_user_documents(
-    db: AsyncSession, test_user: User
-) -> None:
+async def test_atomic_source_links_reject_missing_and_cross_user_documents(db: AsyncSession, test_user: User) -> None:
     other = await UserFactory.create_async(db)
     txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, source_documents=[])
     pos = AtomicPosition(
@@ -129,7 +125,7 @@ async def test_AC18_11_2_atomic_source_links_reject_missing_and_cross_user_docum
     )
 
 
-async def test_AC18_11_4_and_5_account_refs_and_legacy_source_ids(db: AsyncSession, test_user: User) -> None:
+async def test_account_refs_and_legacy_source_ids(db: AsyncSession, test_user: User) -> None:
     other = await UserFactory.create_async(db)
     uid = test_user.id
     own_acc, other_acc = (

@@ -86,7 +86,7 @@ export function buildContentSecurityPolicy() {
         "base-uri 'self'",
         "object-src 'none'",
         "frame-ancestors 'none'",
-        // #963 / AC16.33.5: the Stage 1 review embeds the statement document
+        // #963: the Stage 1 review embeds the statement document
         // as a same-origin `blob:` object URL (fetched with auth), so the
         // iframe needs an explicit frame-src. Without it the iframe falls
         // back to `default-src 'self'`, which excludes `blob:` and renders

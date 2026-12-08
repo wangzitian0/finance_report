@@ -117,7 +117,7 @@ def test_map_l2_line_errors(line: dict, stmt: str, match: str) -> None:
         _map_l2_line(line, {}, PersonalReportingFrameworkId.US_GAAP_LIKE, stmt)
 
 
-async def test_AC20_9_1_framework_balance_sheet_and_income_aggregation(db: AsyncSession, test_user: User) -> None:
+async def test_framework_balance_sheet_and_income_aggregation(db: AsyncSession, test_user: User) -> None:
     as_of = date(2026, 5, 31)
     cash, equity, salary, brokerage = await seed_accounts(
         db,

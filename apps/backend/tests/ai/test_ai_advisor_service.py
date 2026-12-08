@@ -483,7 +483,7 @@ async def test_get_financial_context_handles_report_errors(
     )
 
 
-async def test_AC21_2_1_advisor_context_sources_and_degradation(
+async def test_advisor_context_sources_and_degradation(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = AIAdvisorService()
@@ -587,7 +587,7 @@ async def test_AC21_2_1_advisor_context_sources_and_degradation(
     )
 
 
-def test_AC21_2_2_prompt_consumes_structured_advisor_facts_without_trusting_blocked_state() -> None:
+def test_prompt_consumes_structured_advisor_facts_without_trusting_blocked_state() -> None:
     prompt = get_ai_advisor_prompt(
         {
             "total_assets": "SGD 100.00",
@@ -612,7 +612,7 @@ def test_AC21_2_2_prompt_consumes_structured_advisor_facts_without_trusting_bloc
     ) == {"amounts": ["12.34"], "as_of": "2026-01-31", "account_type": "ASSET"}
 
 
-async def test_AC21_2_3_chat_stream_redacts_sensitive_numbers_before_provider_and_persistence(
+async def test_chat_stream_redacts_sensitive_numbers_before_provider_and_persistence(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, captured_messages = AIAdvisorService(), []
@@ -642,7 +642,7 @@ async def test_AC21_2_3_chat_stream_redacts_sensitive_numbers_before_provider_an
 
 
 @pytest.mark.no_db
-def test_AC22_14_grounding_metadata_and_confidence_rollup() -> None:
+def test_grounding_metadata_and_confidence_rollup() -> None:
     service = AIAdvisorService()
     metadata = service.build_chat_grounding_metadata(
         {
@@ -993,7 +993,7 @@ async def test_get_financial_context_user_isolation_rollforward_and_active_month
 
 
 @pytest.mark.no_db
-async def test_AC_advisor_2598_1_financial_context_derives_confidence_tiers_from_line_provenance(
+async def test_advisor_2598_1_financial_context_derives_confidence_tiers_from_line_provenance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_db = MagicMock(

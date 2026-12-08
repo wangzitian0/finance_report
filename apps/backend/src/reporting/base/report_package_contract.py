@@ -130,21 +130,21 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
         _sec(
             "balance_sheet",
             "Balance Sheet",
-            "EPIC-005",
+            "reporting",
             "as_of",
             ["total_assets", "total_liabilities", "total_equity", "equation_delta"],
         ),
         _sec(
             "income_statement",
             "Income Statement",
-            "EPIC-005",
+            "reporting",
             "period",
             ["total_income", "total_expenses", "net_income"],
         ),
         _sec(
             "cash_flow",
             "Cash Flow",
-            "EPIC-005",
+            "reporting",
             "period",
             [
                 "operating_activities",
@@ -158,7 +158,7 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
         _sec(
             "investment_performance",
             "Investment Performance",
-            "EPIC-017",
+            "portfolio",
             "period_and_as_of",
             [
                 "xirr",
@@ -172,7 +172,7 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
         _sec(
             "annualized_income_long_term",
             "Annualized Income & Long-Term Compensation",
-            "EPIC-011",
+            "pricing",
             "trailing_12_months_and_as_of",
             [
                 "annualized_salary",
@@ -183,8 +183,8 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
             ],
             has_blocking=True,
         ),
-        _sec("notes", "Notes & Disclosures", "EPIC-005", "package", [], has_blocking=True),
-        _sec("traceability_appendix", "Traceability Appendix", "EPIC-018", "package", [], has_blocking=True),
+        _sec("notes", "Notes & Disclosures", "reporting", "package", [], has_blocking=True),
+        _sec("traceability_appendix", "Traceability Appendix", "reconciliation", "package", [], has_blocking=True),
     ],
     "export_contract": {
         "formats": ["json", "csv"],
@@ -218,7 +218,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "basis-of-preparation",
             "Basis of Preparation",
-            "EPIC-005",
+            "reporting",
             "personal_management_report_package_contract",
             "package_contract",
             _ALL_FIN_SECTIONS,
@@ -228,7 +228,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "reporting-period-and-currency",
             "Reporting Period and Currency",
-            "EPIC-005",
+            "reporting",
             "package_period_semantics",
             "request_parameters",
             _ALL_FIN_SECTIONS,
@@ -238,7 +238,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "valuation-basis",
             "Valuation Basis",
-            "EPIC-011",
+            "pricing",
             "manual_valuation_component_rules",
             "manual_valuation_snapshots",
             ["balance_sheet", "annualized_income_long_term"],
@@ -248,7 +248,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "investment-market-data",
             "Investment Market Data",
-            "EPIC-017",
+            "portfolio",
             "investment_performance_schedule",
             "brokerage_imports_and_market_data",
             ["investment_performance", "balance_sheet"],
@@ -258,7 +258,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "source-confidence-review",
             "Source Confidence and Review",
-            "EPIC-018",
+            "reconciliation",
             "trusted_or_reviewed_source_state",
             "reviewed_journal_and_statement_links",
             ["balance_sheet", "income_statement", "cash_flow"],
@@ -268,7 +268,7 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "restricted-asset-treatment",
             "Restricted Asset Treatment",
-            "EPIC-011",
+            "pricing",
             "restricted_compensation_liquidity_policy",
             "manual_valuation_snapshots",
             ["balance_sheet", "annualized_income_long_term"],

@@ -41,7 +41,7 @@ async def _seed_and_open_home(client, db: AsyncSession, user_id) -> None:
     await db.commit()
 
 
-async def test_AC_advisor_context_6_sql_budgets_at_year_scale(
+async def test_advisor_context_6_sql_budgets_at_year_scale(
     client, db: AsyncSession, db_engine, test_user, monkeypatch: pytest.MonkeyPatch, advisor_warnings: list[str]
 ) -> None:
     monkeypatch.setattr(chat_router, "SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS", 120.0)

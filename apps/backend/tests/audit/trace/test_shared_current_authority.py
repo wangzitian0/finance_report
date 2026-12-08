@@ -12,9 +12,7 @@ from tests.audit.trace.conftest import decision as _dec, decision_policy, observ
 from tests.query_budget import capture_sql
 
 
-async def test_AC_audit_trace_record_8_shared_block_reads_projection_once_and_invalidates_on_write(
-    db, db_engine
-) -> None:
+async def test_audit_trace_record_8_shared_block_reads_projection_once_and_invalidates_on_write(db, db_engine) -> None:
     repository, parent = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((decision_policy(),))), observation()
     await repository.append(parent)
     dec = _dec([parent])

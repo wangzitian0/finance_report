@@ -28,10 +28,10 @@ describe("Parsing attempts & Run again", () => {
   beforeEach(() => { api.mockReset(); showToastMock.mockReset(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("AC2994.56 attempts newest first", () => F.runVerifyAttempts(api, P));
-  it("AC2994.57/63/80 hints & invalidation", () => F.runHintChecks(api, P, kw, note, post));
-  it("AC2994.58/74 active, heartbeat_lost, polling", () => F.runPollCases(api, P));
-  it("AC2994.60/72 limits, control chars, ZWJ", () => F.runCtrlChecks(api, P, kw, note));
+  it("attempts newest first", () => F.runVerifyAttempts(api, P));
+  it("hints & invalidation", () => F.runHintChecks(api, P, kw, note, post));
+  it("active, heartbeat_lost, polling", () => F.runPollCases(api, P));
+  it("limits, control chars, ZWJ", () => F.runCtrlChecks(api, P, kw, note));
 
   it.each(F.runErrCases(ApiError))("fixed %s", async (_l, mkErr, exp) => {
     m({ runs: () => R.s1Fail, post: () => Promise.reject(mkErr()) }); await fTid(R.panel);
@@ -39,7 +39,7 @@ describe("Parsing attempts & Run again", () => {
     eq(screen.queryAllByText(/SECRET-KEYWORD/).filter((e) => e.tagName !== "TEXTAREA"), []);
   });
 
-  it("AC2994.61/62/81/82 reject, maxLength, approved", () =>
+  it("reject, maxLength, approved", () =>
     F.runRejectChecks(api, P, <ConfirmDialog isOpen title="T" message="M" onConfirm={vi.fn()} onCancel={vi.fn()} />, showToastMock, ApiError));
 });
 
@@ -47,7 +47,7 @@ describe("Classify again on statement page", () => {
   beforeEach(() => { api.mockReset(); showToastMock.mockReset(); });
   const exR = () => role("radio", "Extract again"), clR = () => role("radio", "Classify again");
 
-  it("AC2994.134/135 extract vs classify", async () => {
+  it("extract vs classify", async () => {
     m({ status: "parsed", runs: () => [mkUserRun({ seq: 1 })] }); await fTid(R.panel);
     F.chk(exR()); F.chk(clR(), false); fireEvent.click(clR()); post("rent, salary", "Credits are salary.");
     await F.wFor(() => eq(callsOf(api, OP.RUN_POST)[0][1], R.clsReq)); await wCall(showToastMock, R.clsOk, "success"); await wValIs(kw, "");
@@ -55,13 +55,13 @@ describe("Classify again on statement page", () => {
     await F.wFor(() => mObj(callsOf(api, OP.RUN_POST)[1][1], R.extReq)); await wCall(showToastMock, R.parseOk, "success");
   });
 
-  it.each(R.clsChoices)("AC2994.134 %s %s", async (status, filename, hasR, k, exp) => {
+  it.each(R.clsChoices)("%s %s", async (status, filename, hasR, k, exp) => {
     m({ status, filename, runs: () => [] }); await fTid(R.panel);
     if (hasR) F.chk(clR()); else F.isNull(screen.queryByRole("radio"));
     if (k) chgEl(kw(), k); clk(RA); await wCnt(api, OP.RUN_POST, 1); mObj(callsOf(api, OP.RUN_POST)[0][1], exp);
   });
 
-  it("AC2994.136 active classify & 409/422", async () => {
+  it("active classify & 409/422", async () => {
     const v1 = m({ status: "parsed", runs: () => R.clsRunning }); await see(R.activeTxt);
     fireEvent.click(clR()); clk(RA); await act(async () => { await Promise.resolve(); });
     eq(cnt(api, OP.RUN_POST), 0); dis(RA); v1.unmount();

@@ -12,7 +12,7 @@ Scope of this slice: the corpus (derived from the provenance substrate, not a
 sidecar) and the deterministic measurable replay. Wiring the priors into live
 extraction/classification generation, and calibrating the promotion-gate
 thresholds (#930) from the corpus, are follow-ups; the runtime that dispatches AI
-attempts is a separate EPIC.
+attempts is a separate workflow concern.
 """
 
 from collections.abc import Iterable, Sequence

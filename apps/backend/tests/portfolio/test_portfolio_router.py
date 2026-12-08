@@ -291,7 +291,7 @@ async def test_get_holdings_explicit_date_uses_historical_snapshot_quantity(
     ) == (200, 1, "VWRA", Decimal("10.000000"), Decimal("1200.00"))
 
 
-async def test_AC_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnings(
+async def test_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnings(
     client: AsyncClient, db: AsyncSession, test_user
 ):
     snap_date = date(2025, 1, 31)
@@ -324,7 +324,7 @@ async def test_AC_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnin
     )
 
 
-async def test_AC17_10_1_AC17_10_2_get_investment_performance_report_schedule(
+async def test_get_investment_performance_report_schedule(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):
     pos = portfolio_with_data["position"]
@@ -418,7 +418,7 @@ async def test_AC17_10_1_AC17_10_2_get_investment_performance_report_schedule(
     )
 
 
-async def test_AC17_10_1_investment_schedule_publishes_the_exact_market_observation_it_uses(
+async def test_investment_schedule_publishes_the_exact_market_observation_it_uses(
     client: AsyncClient, db: AsyncSession, portfolio_with_data
 ):
     as_of = date.today()
@@ -469,7 +469,7 @@ async def test_AC17_10_1_investment_schedule_publishes_the_exact_market_observat
     )
 
 
-async def test_AC17_10_6_investment_performance_schedule_converts_mixed_currency_amounts(
+async def test_investment_performance_schedule_converts_mixed_currency_amounts(
     client: AsyncClient, db: AsyncSession, test_user, investment_account
 ):
     p_start, sell_d, div_d, as_of = date(2026, 1, 1), date(2026, 3, 1), date(2026, 4, 1), date(2026, 5, 20)
@@ -542,7 +542,7 @@ async def test_AC17_10_6_investment_performance_schedule_converts_mixed_currency
     )
 
 
-async def test_AC17_10_4_report_schedule_marks_stale_when_any_holding_price_is_stale(
+async def test_report_schedule_marks_stale_when_any_holding_price_is_stale(
     client: AsyncClient, db: AsyncSession, test_user, investment_account, portfolio_with_data
 ):
     stale_date = date.today() - timedelta(days=7)
@@ -578,7 +578,7 @@ async def test_AC17_10_4_report_schedule_marks_stale_when_any_holding_price_is_s
     assert (resp.status_code, freshness["stale"], freshness["stale_holdings"]) == (200, True, ["MSFT"])
 
 
-async def test_AC17_10_1_report_schedule_uses_manual_override_after_period_end(
+async def test_report_schedule_uses_manual_override_after_period_end(
     client: AsyncClient, db: AsyncSession, test_user, investment_account
 ):
     p_start, p_end, ov_date = date(2026, 5, 2), date(2026, 5, 19), date(2026, 5, 31)
@@ -688,7 +688,7 @@ async def test_portfolio_endpoints_require_auth(public_client: AsyncClient):
         assert (await public_client.get(ep)).status_code == 401
 
 
-async def test_AC_portfolio_2673_1_create_holding_dividend_posts_balanced_journal_entry(
+async def test_portfolio_2673_1_create_holding_dividend_posts_balanced_journal_entry(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):
     pay_date = date(date.today().year, 3, 15)
@@ -767,7 +767,7 @@ def _override_holdings_default_limit(monkeypatch: pytest.MonkeyPatch, new_defaul
     raise AssertionError("Could not locate holdings route 'limit' query parameter")
 
 
-async def test_AC17_30_holdings_pagination_and_cap(
+async def test_holdings_pagination_and_cap(
     client: AsyncClient, db: AsyncSession, test_user, investment_account, monkeypatch: pytest.MonkeyPatch
 ):
     objs = [
@@ -811,7 +811,7 @@ async def test_AC17_30_holdings_pagination_and_cap(
         assert (await client.get(f"/portfolio/holdings?{bad}")).status_code == 422
 
 
-async def test_AC17_30_4_5_6_dividends_realized_allocation_pagination(
+async def test_dividends_realized_allocation_pagination(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):
     pos = portfolio_with_data["position"]

@@ -165,7 +165,7 @@ async def test_ac18_5_6_pagination_and_tenant_scope(client: AsyncClient, db: Asy
 
 
 @pytest.mark.parametrize("limit", [10000, 0])
-async def test_AC_extraction_classification_suggestions_1_list_rejects_unbounded_limit(
+async def test_extraction_classification_suggestions_1_list_rejects_unbounded_limit(
     client: AsyncClient, limit: int
 ) -> None:
     assert (await client.get("/statements/classification-suggestions", params={"limit": limit})).status_code == 422

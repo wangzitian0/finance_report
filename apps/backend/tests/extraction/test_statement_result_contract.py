@@ -78,7 +78,7 @@ def _complete_result() -> StatementExtractionResult:
     )
 
 
-def test_AC_extraction_result_envelope_1_rejects_unknown_versions_and_defaults():
+def test_extraction_result_envelope_1_rejects_unknown_versions_and_defaults():
     payload = _complete_result().to_payload()
     payload["schema_version"] = "999"
     with pytest.raises(ValueError, match="schema version"):
@@ -94,7 +94,7 @@ def test_AC_extraction_result_envelope_1_rejects_unknown_versions_and_defaults()
         StatementExtractionResult.from_payload(incomplete_balance)
 
 
-def test_AC_extraction_result_envelope_2_round_trips_and_missing_facts():
+def test_extraction_result_envelope_2_round_trips_and_missing_facts():
     result = _complete_result()
     restored = StatementExtractionResult.from_payload(result.to_payload())
     assert (
@@ -192,7 +192,7 @@ def test_AC_extraction_result_envelope_2_round_trips_and_missing_facts():
     assert (multi_ccy.to_payload()["statement_currency"], multi_ccy.missing_required_facts) == (None, ())
 
 
-def test_AC_extraction_11_1_2_period_guards():
+def test_extraction_11_1_2_period_guards():
     with pytest.raises(ValueError, match="period bounds must both be present or both be absent"):
         replace(_complete_result(), period_start=None)
     result = replace(_complete_result(), period_start=None, period_end=None)
@@ -205,7 +205,7 @@ def test_AC_extraction_11_1_2_period_guards():
     ) == (date(2026, 1, 12), None, None, ("period",), True)
 
 
-async def test_AC_extraction_11_3_missing_transaction_date_rejects_and_unqualified_needs_review():
+async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_needs_review():
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(
         return_value={
@@ -248,7 +248,7 @@ async def test_AC_extraction_11_3_missing_transaction_date_rejects_and_unqualifi
     )
 
 
-def test_AC_extraction_source_capability_1_declares_semantics_not_test_paths():
+def test_extraction_source_capability_1_declares_semantics_not_test_paths():
     by_id = {c.capability_id: c for c in SOURCE_CAPABILITIES}
     assert len(by_id) == len(SOURCE_CAPABILITIES) and "pytest" not in repr(SOURCE_CAPABILITIES).lower()
     assert {cid: c.status for cid, c in by_id.items()} == {
@@ -273,7 +273,7 @@ def test_AC_extraction_source_capability_1_declares_semantics_not_test_paths():
     assert completed.returncode == 0, completed.stderr
 
 
-def test_AC_extraction_result_envelope_1_rejects_malformed_source_facts():
+def test_extraction_result_envelope_1_rejects_malformed_source_facts():
     complete = _complete_result()
     checks = [
         (

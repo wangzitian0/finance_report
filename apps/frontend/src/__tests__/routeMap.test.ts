@@ -79,7 +79,7 @@ describe("route map", () => {
     );
   });
 
-  it("AC19.6.2 AC19.8.5 AC22.1-2 AC22.21 AC16.19.4 AC22.18.1 navigation", () => {
+  it("2 navigation", () => {
     X.checkNavigationRoutes(N, routeMapJson.routes);
   });
 });

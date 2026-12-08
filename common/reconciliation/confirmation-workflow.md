@@ -33,7 +33,7 @@ Stage 1 endpoints are documented in [`common/extraction/readme.md`](../extractio
 | Test | File | Verifies |
 |---|---|---|
 | `test_stage2_queue_checks_and_resolution` | `reconciliation/test_stage2_review_router.py` | Stage 2 queue checks, filters, and consistency check resolution |
-| `test_AC16_32_3_and_AC19_11_1_queue_and_run_id_scoping` | `reconciliation/test_stage2_review_router.py` | Pending checks queue completeness and `run_id`-scoped Stage 2 review isolation |
+| `test_queue_and_run_id_scoping` | `reconciliation/test_stage2_review_router.py` | Pending checks queue completeness and `run_id`-scoped Stage 2 review isolation |
 | `test_batch_accept_reject_idempotency_errors_and_evidence_graph` | `reconciliation/test_stage2_review_router.py` | Batch match accept/reject reconciliation, idempotent repeat handling, and unresolved-check 400 guard |
 
 Stage 1 state-machine spec: [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-workflow.md#state-machine).

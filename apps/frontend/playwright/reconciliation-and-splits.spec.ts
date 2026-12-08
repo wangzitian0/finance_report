@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { gotoReady, installApiMocks, noHScroll, tid, vis } from "./helpers";
 
-test.describe("Phase 3 reconciliation adjustment, payroll split, and valuation SHA-256", () => {
+test.describe("Reconciliation adjustment, payroll split, and valuation SHA-256", () => {
   test("executes UC-31 micro-delta adjustment, UC-24 payroll split, and UC-36 appraisal upload", async ({ page }) => {
     const adjustmentBodies: Array<Record<string, unknown>> = [];
     const journalBodies: Array<Record<string, unknown>> = [];

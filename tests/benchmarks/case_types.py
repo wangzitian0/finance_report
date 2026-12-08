@@ -7,9 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-FLOWS_SSOT_PATH = (
-    Path(__file__).resolve().parents[2] / "common/meta/flows/user_cases_ssot.json"
-)
+FLOWS_SSOT_PATH = Path(__file__).resolve().parents[2] / "common/meta/flows/user_cases_ssot.json"
 
 
 @dataclass
@@ -29,9 +27,7 @@ def _read_registry(path: Path) -> list[dict[str, Any]]:
             raise TypeError("domains must be a list")
         return domains
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(
-            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
 
 
 def load_uc_to_domain(path: Path = FLOWS_SSOT_PATH) -> dict[str, str]:
@@ -44,9 +40,7 @@ def load_uc_to_domain(path: Path = FLOWS_SSOT_PATH) -> dict[str, str]:
                 out[uc_id] = str(uc.get("driving_domain") or domain_id)
         return out
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(
-            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
 
 
 def load_uc_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
@@ -56,18 +50,14 @@ def load_uc_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
             for uc in d.get("user_cases", ()):
                 uc_id = str(uc["uc_id"])
                 cases = uc["benchmark_cases"]
-                if not isinstance(cases, list) or not all(
-                    isinstance(c, str) and c for c in cases
-                ):
+                if not isinstance(cases, list) or not all(isinstance(c, str) and c for c in cases):
                     raise ValueError(f"Invalid benchmark_cases for item {uc_id}")
                 if not cases:
                     continue
                 out[uc_id] = list(cases)
         return out
     except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(
-            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
 
 
 def load_domain_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
@@ -80,14 +70,10 @@ def load_domain_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
                 for c in uc.get("benchmark_cases", ()):
                     if isinstance(c, str) and c:
                         collected.add(c)
-            out[domain_id] = sorted(
-                collected, key=lambda c: (int(c), "") if c.isdigit() else (10**9, c)
-            )
+            out[domain_id] = sorted(collected, key=lambda c: (int(c), "") if c.isdigit() else (10**9, c))
         return out
     except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(
-            f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
 
 
 UC_TO_DOMAIN: dict[str, str] = load_uc_to_domain()

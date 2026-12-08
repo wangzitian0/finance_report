@@ -343,7 +343,7 @@ async def test_anchored_sink_failure_rollback_and_single_persistence_boundary(
 
 
 @pytest.mark.parametrize("change", ["user_override", "operator_default"])
-async def test_AC_ledger_79_9_post_uses_the_base_currency_stored_on_the_draft(
+async def test_ledger_79_9_post_uses_the_base_currency_stored_on_the_draft(
     client: AsyncClient, db: AsyncSession, test_user, change: str
 ) -> None:
     created_base = Currency(settings.base_currency).code

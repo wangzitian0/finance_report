@@ -18,7 +18,7 @@ from tests.statement_ingestion import run_for
 pytestmark = pytest.mark.asyncio
 
 
-async def test_AC13_23_2_failed_lineage_skips_when_user_deleted(db, test_user):
+async def test_failed_lineage_skips_when_user_deleted(db, test_user):
     statement = await StatementSummaryFactory.create_async(db, user_id=test_user.id, status=BankStatementStatus.PARSING)
     await db.commit()
     file_hash = statement.file_hash
@@ -38,7 +38,7 @@ async def test_AC13_23_2_failed_lineage_skips_when_user_deleted(db, test_user):
     ).scalar_one_or_none() is None
 
 
-async def test_AC13_23_3_failure_handler_rollback_order_and_error_logging(db, test_user):
+async def test_failure_handler_rollback_order_and_error_logging(db, test_user):
     statement = await StatementSummaryFactory.create_async(db, user_id=test_user.id, status=BankStatementStatus.PARSING)
     await db.commit()
     real_id, order, original_rollback = statement.id, [], db.rollback

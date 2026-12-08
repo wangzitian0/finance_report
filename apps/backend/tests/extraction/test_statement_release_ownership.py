@@ -120,7 +120,7 @@ async def _seed_shared_pair(db: AsyncSession, user_id: UUID, *, duplicate_status
         ("retire", "both", BankStatementStatus.APPROVED, True),
     ],
 )
-async def test_AC_extraction_2888_1_release_ownership_matrix(
+async def test_extraction_2888_1_release_ownership_matrix(
     db: AsyncSession, test_user, action, target, duplicate_status, expect_void
 ):
     shared, deps = await _seed_shared_pair(db, test_user.id, duplicate_status=duplicate_status), posting_dependencies()
@@ -339,7 +339,7 @@ async def _seed_matched_transfer(db: AsyncSession, user_id: UUID):
     return out_stmt_id, out_txn.id, in_txn.id, by_txn[out_txn.id], by_txn[in_txn.id]
 
 
-async def test_AC_extraction_2888_2_and_AC_reconciliation_2888_1_retire_releases_leg_and_breaks_pair(
+async def test_extraction_2888_2_and_reconciliation_2888_1_retire_releases_leg_and_breaks_pair(
     db: AsyncSession, test_user
 ):
     out_stmt_id, out_txn_id, in_txn_id, out_m, in_m = await _seed_matched_transfer(db, test_user.id)

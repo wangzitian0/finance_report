@@ -60,7 +60,7 @@ _CREATORS = [
 
 
 @pytest.mark.parametrize(("create", "count_filter"), _CREATORS)
-async def test_AC_ledger_71_5_a_second_request_neither_waits_for_the_open_transaction_nor_creates_a_row(
+async def test_ledger_71_5_a_second_request_neither_waits_for_the_open_transaction_nor_creates_a_row(
     db_engine, create, count_filter
 ):
     sessions, user_id = await _committed_user(db_engine)
@@ -79,7 +79,7 @@ async def test_AC_ledger_71_5_a_second_request_neither_waits_for_the_open_transa
 
 
 @pytest.mark.parametrize(("create", "count_filter"), _CREATORS)
-async def test_AC_ledger_71_5_eight_requests_at_once_create_one_account(db_engine, create, count_filter):
+async def test_ledger_71_5_eight_requests_at_once_create_one_account(db_engine, create, count_filter):
     sessions, user_id = await _committed_user(db_engine)
 
     async def request():
@@ -94,7 +94,7 @@ async def test_AC_ledger_71_5_eight_requests_at_once_create_one_account(db_engin
         assert await check.scalar(select(func.count(Account.id)).where(Account.user_id == user_id, count_filter)) == 1
 
 
-async def test_AC_ledger_71_5_two_requests_that_create_two_accounts_in_opposite_order_never_wait(db_engine):
+async def test_ledger_71_5_two_requests_that_create_two_accounts_in_opposite_order_never_wait(db_engine):
     sessions, user_id = await _committed_user(db_engine)
     first_done = {"Account A": asyncio.Event(), "Account B": asyncio.Event()}
 
@@ -118,7 +118,7 @@ async def test_AC_ledger_71_5_two_requests_that_create_two_accounts_in_opposite_
     assert sorted(names) == ["Account A", "Account B"]
 
 
-async def test_AC_ledger_71_5_account_creation_transaction_boundaries(db_engine, db):
+async def test_ledger_71_5_account_creation_transaction_boundaries(db_engine, db):
     sessions, user_id = await _committed_user(db_engine)
     async with sessions() as caller:
         created_id = (await _processing(caller, user_id)).id
@@ -136,9 +136,7 @@ async def test_AC_ledger_71_5_account_creation_transaction_boundaries(db_engine,
         assert await other.get(Account, account_id) is None
 
 
-async def test_AC_ledger_71_5_without_an_own_session_the_caller_creates_the_account_under_the_lock(
-    db_engine, monkeypatch
-):
+async def test_ledger_71_5_without_an_own_session_the_caller_creates_the_account_under_the_lock(db_engine, monkeypatch):
     monkeypatch.setattr(
         account_service,
         "create_session_maker_from_db",
@@ -160,9 +158,7 @@ async def test_AC_ledger_71_5_without_an_own_session_the_caller_creates_the_acco
     assert second_account.id == first_account.id
 
 
-async def test_AC_ledger_71_5_a_lock_that_the_caller_holds_makes_the_creation_fail_instead_of_hang(
-    db_engine, monkeypatch
-):
+async def test_ledger_71_5_a_lock_that_the_caller_holds_makes_the_creation_fail_instead_of_hang(db_engine, monkeypatch):
     monkeypatch.setattr(account_service, "ACCOUNT_CREATION_LOCK_TIMEOUT", "300ms")
     sessions, user_id = await _committed_user(db_engine)
     caller = sessions()
@@ -175,7 +171,7 @@ async def test_AC_ledger_71_5_a_lock_that_the_caller_holds_makes_the_creation_fa
         await caller.close()
 
 
-async def test_AC_ledger_2674_1_all_default_and_system_account_creators_route_through_find_or_create_account(
+async def test_ledger_2674_1_all_default_and_system_account_creators_route_through_find_or_create_account(
     db, test_user, monkeypatch
 ) -> None:
     calls: list[UUID] = []

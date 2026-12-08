@@ -13,7 +13,7 @@ describe("HoldingDetail drawer", () => {
 
   it("renders loading, error retry, and not-found states", () => F.runHdErrorStates(api, HoldingDetail));
 
-  it("AC17.7.1 AC17.7.2 AC17.7.3 AC17.7.4 AC17.7.6 renders tabs, lots, dividends, realized P&L, and updates cost basis", async () => {
+  it("renders tabs, lots, dividends, realized P&L, and updates cost basis", async () => {
     F.mockDetailApi(api, [{ ...F.HD_ACTIVE, quantity: "10.123456789" }, F.HD_DISPOSED]);
     render(<HoldingDetail ticker="AAPL" />);
     await waitFor(() => expect(screen.getAllByText("Market Value").length).toBeGreaterThanOrEqual(1));

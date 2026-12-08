@@ -35,7 +35,7 @@ from uuid import UUID
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = ROOT_DIR / "apps" / "backend"
-# Wrapper contract (AC8.13.56): repo root stays at sys.path[0] when a common/
+# Wrapper contract: repo root stays at sys.path[0] when a common/
 # module runs directly; the backend package root rides behind it.
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))

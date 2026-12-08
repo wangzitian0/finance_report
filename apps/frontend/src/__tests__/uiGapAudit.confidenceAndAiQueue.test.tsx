@@ -28,7 +28,7 @@ describe("Confidence + AI UI", () => {
     vi.unstubAllGlobals();
   });
 
-  it("AC18.5.1/2 Badge & Journal LOW", async () => {
+  it("Badge & Journal LOW", async () => {
     const { unmount } = ren(
       <div>
         {A.tiers.map((t) => (
@@ -52,10 +52,10 @@ describe("Confidence + AI UI", () => {
     F.inDoc(txt("LOW"));
   });
 
-  it("AC18.5.3/4 AC16.25.2 queue & lock", () =>
+  it("queue & lock", () =>
     F.aiQueueLockFlow(api, <AiSuggestionsQueue />));
 
-  it("AC18.5.5/7 test_AC8_13_48 errors, AiSettings", async () => {
+  it("errors, AiSettings", async () => {
     api.mockRejectedValueOnce(new Error(A.sugErrMsg));
     const v1 = ren(<AiSuggestionsQueue />);
     await see(A.sugErrMsg);

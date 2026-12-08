@@ -67,7 +67,7 @@ def _comp(ctype, lclass, source) -> ValuationComponentItem:
     )
 
 
-def test_AC_pricing_manualvaluation_12_scope_excludes_a_liability_with_its_asset() -> None:
+def test_pricing_manualvaluation_12_scope_excludes_a_liability_with_its_asset() -> None:
     prop = _comp(ManualValuationComponentType.PROPERTY_VALUE, ManualValuationLiquidityClass.ILLIQUID, "Condo")
     mort = _comp(ManualValuationComponentType.MORTGAGE_BALANCE, ManualValuationLiquidityClass.LIABILITY, "Condo loan")
     esop = _comp(ManualValuationComponentType.ESOP, ManualValuationLiquidityClass.RESTRICTED, "ESOP")
@@ -100,7 +100,7 @@ def test_AC_pricing_manualvaluation_12_scope_excludes_a_liability_with_its_asset
     )
 
 
-async def test_AC_pricing_manualvaluation_13_excluded_line_errors_by_type(
+async def test_pricing_manualvaluation_13_excluded_line_errors_by_type(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db.add(

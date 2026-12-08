@@ -77,7 +77,7 @@ async def _stmt_with_txn(db, user_id, file_hash: str, *, description: str, amoun
     return stmt, txn, record.payload
 
 
-async def test_AC_extraction_transaction_identity_6_reparse_leg_and_posted_guards(db, test_user):
+async def test_extraction_transaction_identity_6_reparse_leg_and_posted_guards(db, test_user):
     stmt_leg, txn_leg, old_payload_leg = await _stmt_with_txn(
         db, test_user.id, "reparse_leg", description="Credit Card Repayment", amount=Decimal("1200.00")
     )

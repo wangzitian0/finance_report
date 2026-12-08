@@ -268,7 +268,7 @@ owners:
   confirmed -> reconciled -> trusted -> reports) is owned by
   `common/extraction/confirmation-workflow.md`; supported source classes by
   [`SOURCE_CAPABILITIES`](apps/backend/src/extraction/base/source_capability.py).
-- **Delivery scope & status** → `docs/project/` (EPICs) and `README.md`.
+- **Delivery scope & status** → `docs/project/` and `README.md`.
 - **Agent process & governance** → `AGENTS.md` and `docs/agents/`.
 
 Vision changes should be rare and directional. Implementation belongs in

@@ -69,7 +69,7 @@ function AppShellContent({ children }: AppShellProps) {
                 </main>
             </div>
 
-            {/*  AC22.21.2: mobile/PWA-first bottom tab bar. */}
+            {/* mobile/PWA-first bottom tab bar. */}
             <BottomTabBar />
         </div>
     );
@@ -145,7 +145,7 @@ export function InstallAppPrompt() {
     return <InstallAppPromptView state={installState} />;
 }
 
-// AC22.21.2: the mobile/PWA-first bottom tab bar. Home · Chat · ⊕ Add ·
+// the mobile/PWA-first bottom tab bar. Home · Chat · ⊕ Add ·
 // Audit · More, with the center Add as an action (opens AddSheet), not a route.
 // The desktop sidebar mirrors the same targets, so this renders on small screens
 // only.

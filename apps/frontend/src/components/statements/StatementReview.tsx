@@ -662,7 +662,7 @@ type PreviewState =
 /**
  * Renders the statement's original document inside the Stage 1 review.
  *
- * #963 / AC16.33.5: the document is fetched from the authenticated, same-origin
+ * #963: the document is fetched from the authenticated, same-origin
  * `/api/statements/{id}/document` endpoint (which carries the Bearer token) and
  * embedded as a `blob:` object URL. A raw iframe pointed at the cross-origin
  * object-storage URL is blocked by the CSP (`frame-src 'self' blob:`), and an

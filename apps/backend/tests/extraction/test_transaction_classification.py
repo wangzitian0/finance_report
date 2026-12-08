@@ -124,7 +124,7 @@ def _rule(user_id, *, name: str, category: str) -> ClassificationRule:
     )
 
 
-def test_AC18_15_1_policy_is_effective_dated_and_immutable_and_static_boundaries():
+def test_policy_is_effective_dated_and_immutable_and_static_boundaries():
     v1, v2 = _policy(version=1, effective_from=date(2020, 1, 1)), _policy(version=2, effective_from=date(2026, 7, 1))
     assert (
         policy_for(date(2026, 6, 30), registry=(v1, v2)),
@@ -163,7 +163,7 @@ def test_AC18_15_1_policy_is_effective_dated_and_immutable_and_static_boundaries
     assert all(policy_for(as_of).version == 2 for as_of in (date.min, date(2019, 1, 1), date(2026, 3, 1)))
 
 
-async def test_AC18_15_5_model_never_touches_money(db, test_user, enabled_flag):
+async def test_model_never_touches_money(db, test_user, enabled_flag):
     imported = {
         alias.name
         for node in ast.walk(ast.parse(MODULE_PATH.read_text(encoding="utf-8")))
@@ -189,7 +189,7 @@ async def test_AC18_15_5_model_never_touches_money(db, test_user, enabled_flag):
     assert txn.amount == Decimal("1234.56") and isinstance(txn.amount, Decimal)
 
 
-def test_AC18_15_statement_context_and_amount_date_in_prompt():
+def test_statement_context_and_amount_date_in_prompt():
     txn = AtomicTransactionFactory.build(
         description="PAYNOW TRANSFER TO JANE",
         amount=Decimal("250.00"),
@@ -224,7 +224,7 @@ def test_AC18_15_statement_context_and_amount_date_in_prompt():
 
 
 @pytest.mark.usefixtures("review_path")
-async def test_AC18_15_2_7_8_no_keyword_rule_bypass_flag_off_and_idempotent_rerun(db, test_user, monkeypatch):
+async def test_no_keyword_rule_bypass_flag_off_and_idempotent_rerun(db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     unruled = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="ACME PAYROLL")
     proposer = _stub_proposer(
@@ -278,7 +278,7 @@ async def test_AC18_15_2_7_8_no_keyword_rule_bypass_flag_off_and_idempotent_reru
 
 
 @pytest.mark.usefixtures("review_path")
-async def test_AC_extraction_ai_classification_default_1_new_user_gets_model_proposals(db, test_user, monkeypatch):
+async def test_extraction_ai_classification_default_1_new_user_gets_model_proposals(db, test_user, monkeypatch):
     monkeypatch.delenv("ENABLE_AI_CLASSIFICATION", raising=False)
     monkeypatch.delenv("ENABLE_AI_RECONCILIATION", raising=False)
     defaults = Settings(_env_file=None)
@@ -295,7 +295,7 @@ async def test_AC_extraction_ai_classification_default_1_new_user_gets_model_pro
     ] == ["applied"] and len(p2.calls) == 1
 
 
-async def test_AC18_15_3_proposer_parsing_clamping_recovery_and_non_pnl_prompts(monkeypatch):
+async def test_proposer_parsing_clamping_recovery_and_non_pnl_prompts(monkeypatch):
     cases = [
         (
             "test-key",
@@ -363,7 +363,7 @@ async def test_AC18_15_3_proposer_parsing_clamping_recovery_and_non_pnl_prompts(
 
 @pytest.mark.parametrize("category", (*NON_PNL_NAMES, "OTHER_INCOME", "OTHER_EXPENSE"))
 @pytest.mark.usefixtures("review_path")
-async def test_AC_extraction_non_pnl_and_other_categories_stay_draft(db, test_user, enabled_flag, category):
+async def test_extraction_non_pnl_and_other_categories_stay_draft(db, test_user, enabled_flag, category):
     txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="MOVEMENT BETWEEN PRODUCTS")
     outcomes = await classify_transactions(
         db,
@@ -387,7 +387,7 @@ async def test_AC_extraction_non_pnl_and_other_categories_stay_draft(db, test_us
 
 
 @pytest.mark.usefixtures("review_path")
-async def test_AC_extraction_accept_ai_suggestions_4_reader_returns_latest_per_txn(db, test_user, enabled_flag):
+async def test_extraction_accept_ai_suggestions_4_reader_returns_latest_per_txn(db, test_user, enabled_flag):
     txn_draft, txn_applied, txn_untagged = [
         await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description=d)
         for d in ("DRAFT ROW", "APPLIED ROW", "UNTAGGED ROW")
@@ -431,7 +431,7 @@ async def test_AC_extraction_accept_ai_suggestions_4_reader_returns_latest_per_t
     ) == ({txn_draft.id, txn_applied.id}, True, "DINING", 75, False, False, "GROCERIES", 95, True, {})
 
 
-async def test_AC_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
+async def test_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
     from src.reconciliation.extension.transaction_classification import promote_drafts_for_auto_accept
     from src.identity.extension.sql import User
 

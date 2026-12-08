@@ -46,14 +46,18 @@ class StatementFixture:
 
 
 def _pos(
-    symbol: str, desc: str, qty: str, price: str, value: str, currency: str, asset_type: str = "stock"
+    symbol: str,
+    desc: str,
+    qty: str,
+    price: str,
+    value: str,
+    currency: str,
+    asset_type: str = "stock",
 ) -> Position:
     return Position(symbol, desc, Decimal(qty), Decimal(price), Decimal(value), currency, asset_type)
 
 
-def _tx(
-    dt: str, desc: str, amt: str, direction: str, cat: str, conf: str
-) -> Transaction:
+def _tx(dt: str, desc: str, amt: str, direction: str, cat: str, conf: str) -> Transaction:
     return Transaction(dt, desc, Decimal(amt), direction, None, cat, Decimal(conf))
 
 
@@ -725,7 +729,15 @@ STATEMENT_FIXTURES: tuple[StatementFixture, ...] = (
         ),
         positions=(
             ("NVDA", "NVIDIA Corp", "50.00", "120.00", "6000.00", "USD", "stock"),
-            ("VOO", "Vanguard S&P 500 ETF", "20.00", "510.00", "10200.00", "USD", "etf"),
+            (
+                "VOO",
+                "Vanguard S&P 500 ETF",
+                "20.00",
+                "510.00",
+                "10200.00",
+                "USD",
+                "etf",
+            ),
         ),
     ),
     _sf(
@@ -782,8 +794,24 @@ STATEMENT_FIXTURES: tuple[StatementFixture, ...] = (
             ),
         ),
         positions=(
-            ("00700.HK", "Tencent Holdings Ltd", "200.00", "450.00", "90000.00", "HKD", "stock"),
-            ("02800.HK", "Tracker Fund of Hong Kong", "1000.00", "22.50", "22500.00", "HKD", "etf"),
+            (
+                "00700.HK",
+                "Tencent Holdings Ltd",
+                "200.00",
+                "450.00",
+                "90000.00",
+                "HKD",
+                "stock",
+            ),
+            (
+                "02800.HK",
+                "Tracker Fund of Hong Kong",
+                "1000.00",
+                "22.50",
+                "22500.00",
+                "HKD",
+                "etf",
+            ),
         ),
     ),
 )

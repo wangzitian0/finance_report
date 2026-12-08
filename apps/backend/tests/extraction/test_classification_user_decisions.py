@@ -115,7 +115,7 @@ def _propose(category: str | None, confidence: int = 75):
         ("reject", None, "rejected", (ClassificationStatus.SUPERSEDED, "DINING")),
     ],
 )
-async def test_AC_extraction_classification_hardening_7_user_feedback_survives_newer_policy(
+async def test_extraction_classification_hardening_7_user_feedback_survives_newer_policy(
     db, test_user, action, value, expected_effect, expected_state
 ):
     txn = await _txn(db, test_user)
@@ -125,9 +125,7 @@ async def test_AC_extraction_classification_hardening_7_user_feedback_survives_n
     assert (effect, await _states(db, txn)) == (expected_effect, {(tc.POLICY_RULE_NAME, 1): expected_state})
 
 
-async def test_AC_extraction_classification_hardening_7_reject_retires_all_and_correction_logs_and_reader(
-    db, test_user
-):
+async def test_extraction_classification_hardening_7_reject_retires_all_and_correction_logs_and_reader(db, test_user):
     txn1 = await _txn(db, test_user, "SHOP 1")
     await _row(db, test_user, txn1, version=1, status=ClassificationStatus.APPLIED, category="DINING", score=92)
     draft1 = await _row(db, test_user, txn1, version=2, status=ClassificationStatus.DRAFT, category="SHOPPING")
@@ -177,7 +175,7 @@ async def test_AC_extraction_classification_hardening_7_reject_retires_all_and_c
 
 
 @pytest.mark.usefixtures("review_path")
-async def test_AC_extraction_classification_hardening_3_sweep_repairs_and_respects_correction_and_rules(db, test_user):
+async def test_extraction_classification_hardening_3_sweep_repairs_and_respects_correction_and_rules(db, test_user):
     txn1 = await _txn(db, test_user, "PAIR")
     older = await _row(db, test_user, txn1, version=1, status=ClassificationStatus.APPLIED, category="DINING", score=92)
     newer = await _row(db, test_user, txn1, version=2, status=ClassificationStatus.DRAFT, category="SHOPPING")

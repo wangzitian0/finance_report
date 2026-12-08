@@ -137,9 +137,7 @@ async def _make_brokerage_statement(
 
 
 @pytest.mark.parametrize("with_positions", [True, False])
-async def test_AC1_AC6_parse_routing_imports_no_positions_and_marks_pending_review(
-    db: AsyncSession, test_user, with_positions
-):
+async def test_parse_routing_imports_no_positions_and_marks_pending_review(db: AsyncSession, test_user, with_positions):
     stmt = await _make_brokerage_statement(db, test_user.id, stage1=None, with_positions=with_positions)
     await route_brokerage_for_review_if_present(
         summary=stmt,
@@ -162,7 +160,7 @@ async def test_AC1_AC6_parse_routing_imports_no_positions_and_marks_pending_revi
     ) == (0, Stage1Status.PENDING_REVIEW, True)
 
 
-async def test_AC1_AC2_pending_review_absent_from_holdings_until_explicit_import(
+async def test_pending_review_absent_from_holdings_until_explicit_import(
     client: AsyncClient, db: AsyncSession, test_user
 ):
     stmt = await _make_brokerage_statement(db, test_user.id, stage1=Stage1Status.PENDING_REVIEW)

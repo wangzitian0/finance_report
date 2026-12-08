@@ -86,7 +86,7 @@ def _write_lockfile(path: Path, packages: dict[str, dict[str, object]]) -> Path:
     return path
 
 
-def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
+def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
@@ -119,7 +119,7 @@ def test_AC_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     assert "+DEBUG=true" in capsys.readouterr().out
 
 
-def test_AC_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> None:
+def test_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> None:
     """"""
     fields = gen.collect_backend_fields()
     by_env_manifest = {entry["env"]: entry for entry in _committed_manifest()["fields"]}
@@ -249,10 +249,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         assert "HOOK_ARTIFACTS_DIR" in cmd
 
 
-def test_AC8_13_39_toolchain_contract_consistency_and_drift_detection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """AC8.13.39 """
+def test_toolchain_contract_consistency_and_drift_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert toolchain_contract.run_contract(ROOT) == 0
 
     drift_cases = [
@@ -348,7 +345,7 @@ def test_minio_image_formatting_variants_are_accepted(tmp_path: Path, quote: str
     assert toolchain_contract.run_contract(action_dir) == 0
 
 
-def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
+def test_testing_preflight_1_lockfile_registry_and_preflight_wiring(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
@@ -421,7 +418,7 @@ def test_AC_testing_preflight_1_lockfile_registry_and_preflight_wiring(
     assert "node_modules/corp-pkg" in err
 
 
-def test_AC_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
+def test_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
@@ -598,10 +595,9 @@ def test_background_jobs_dependencies_and_cli() -> None:
     assert missing == [], f"DEPENDENCY_MANIFEST entries with zero runtime consumers: {missing}"
 
 
-def test_AC1_10_4_csp_script_src_allows_external_hosts_and_blocks_unsafe_eval(
+def test_csp_script_src_allows_external_hosts_and_blocks_unsafe_eval(
     tmp_path: Path,
 ) -> None:
-    """AC1.10.4"""
     cfg = tmp_path / "apps/frontend/next.config.mjs"
     clients = tmp_path / "apps/frontend/src/components/RootClients.tsx"
     cfg.parent.mkdir(parents=True)

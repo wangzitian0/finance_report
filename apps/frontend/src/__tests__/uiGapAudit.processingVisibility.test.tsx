@@ -30,7 +30,7 @@ describe("ProcessingTransfers", () => {
     mockedApi.mockReset();
   });
 
-  it("AC15.7.3/4 renders pending transfers, >7d warning, errors, and empty state", async () => {
+  it("renders pending transfers, >7d warning, errors, and empty state", async () => {
     mockedApi.mockResolvedValueOnce({
       items: [
         xf("e1", "Bank A", "Bank B", "500.00", 2),

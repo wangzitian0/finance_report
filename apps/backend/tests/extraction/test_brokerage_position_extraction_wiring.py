@@ -63,7 +63,7 @@ def _synthetic_ibkr_multicurrency_payload():
     }
 
 
-def test_AC_B1_looks_like_brokerage_document_routes_by_filename_and_institution():
+def test_B1_looks_like_brokerage_document_routes_by_filename_and_institution():
     assert all(
         looks_like_brokerage_document(filename=fn, institution=inst)
         for fn, inst in [
@@ -92,7 +92,7 @@ def test_AC_B1_looks_like_brokerage_document_routes_by_filename_and_institution(
         ("DBS", "dbs-statement.png", {"institution": "DBS", "transactions": []}, SYSTEM_PROMPT),
     ],
 )
-async def test_AC_B1_extract_financial_data_selects_prompt_by_document_kind(
+async def test_B1_extract_financial_data_selects_prompt_by_document_kind(
     monkeypatch, institution, filename, payload, expected_prefix
 ):
     service, captured = ExtractionService(), {}
@@ -112,7 +112,7 @@ async def test_AC_B1_extract_financial_data_selects_prompt_by_document_kind(
     assert captured["prompt"].startswith(expected_prefix)
 
 
-def test_AC_B2_positions_prompt_payload_and_ticker_preference():
+def test_B2_positions_prompt_payload_and_ticker_preference():
     snapshots = parse_brokerage_positions(
         {
             "institution": "Moomoo",
@@ -157,7 +157,7 @@ def test_AC_B2_positions_prompt_payload_and_ticker_preference():
     assert (len(preferred), preferred[0].asset_identifier) == (1, "SYNC")
 
 
-async def test_AC_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, test_user):
+async def test_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, test_user):
     statement_id = uuid4()
     db.add(
         StatementSummaryFactory.build(
@@ -189,7 +189,7 @@ async def test_AC_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, 
     )
 
 
-async def test_AC_B4_AC_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
+async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
     fixture, statement_id, user_id, file_hash = (
         _synthetic_moomoo_positions_payload(),
         uuid4(),
@@ -291,7 +291,7 @@ async def test_AC_B4_AC_B6_moomoo_positions_table_extracts_and_imports(client, d
         )
 
 
-async def test_AC_B6_positions_payload_imports_via_service(db, test_user):
+async def test_B6_positions_payload_imports_via_service(db, test_user):
     fixture = _synthetic_moomoo_positions_payload()
     res = await BrokeragePositionImportService().import_positions(
         db,
@@ -314,7 +314,7 @@ async def test_AC_B6_positions_payload_imports_via_service(db, test_user):
     )
 
 
-async def test_AC_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypatch):
+async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypatch):
     payload = _synthetic_ibkr_multicurrency_payload()
     assert brokerage_currency_balances(payload, filename="ibkr-multicurrency-2506.pdf") == []
 

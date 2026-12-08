@@ -10,19 +10,19 @@ from tests.reconciliation import _reconciliation_audit_harness as audit
 pytestmark = pytest.mark.no_db
 
 
-def test_AC4_10_1_backend_reconciliation_audit_writes_reports(tmp_path) -> None:
+def test_backend_reconciliation_audit_writes_reports(tmp_path) -> None:
     report = audit.build_report(benchmark_size=3)
     json_path, markdown_path = audit.write_report(report, tmp_path)
     assert json_path.exists() and markdown_path.exists()
-    assert (report["metadata"]["epic"], report["targets"]["passed"], report["summary"]["failed"]) == (
-        "",
+    assert ("epic" not in report["metadata"], report["targets"]["passed"], report["summary"]["failed"]) == (
+        True,
         True,
         0,
     )
     assert "Target gate passed" in markdown_path.read_text(encoding="utf-8")
 
 
-def test_AC4_10_2_backend_reconciliation_audit_classifies_failure_modes() -> None:
+def test_backend_reconciliation_audit_classifies_failure_modes() -> None:
     uid = audit._stable_uuid("user:backend-failure-modes")
     bank = audit._account(uid, "Backend Audit Bank", AccountType.ASSET)
     expense = audit._account(uid, "Backend Audit Expense", AccountType.EXPENSE)
@@ -117,11 +117,11 @@ def test_AC4_10_2_backend_reconciliation_audit_classifies_failure_modes() -> Non
         (audit.DEFAULT_CONFIG.pending_review - 1, audit.UNMATCHED),
     ],
 )
-def test_AC4_10_3_backend_reconciliation_audit_score_route_boundaries(score: int, expected_route: str) -> None:
+def test_backend_reconciliation_audit_score_route_boundaries(score: int, expected_route: str) -> None:
     assert audit._route_for_score(score, audit.DEFAULT_CONFIG) == expected_route
 
 
-def test_AC4_10_1_and_3_cli_and_runtime_target_failure(
+def test_cli_and_runtime_target_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)

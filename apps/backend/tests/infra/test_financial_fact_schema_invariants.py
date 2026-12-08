@@ -60,7 +60,7 @@ async def _make_rule(db: AsyncSession, user_id, *, version: int = 1) -> Classifi
 _source_documents = lambda: {"documents": [{"doc_id": str(uuid4()), "doc_type": "test"}]}
 
 
-async def test_AC11_18_1_positive_source_fact_constraints(db: AsyncSession, test_user) -> None:
+async def test_positive_source_fact_constraints(db: AsyncSession, test_user) -> None:
     user_id = test_user.id
     await _expect_integrity_error(
         db,
@@ -117,7 +117,7 @@ async def test_AC11_18_1_positive_source_fact_constraints(db: AsyncSession, test
     )
 
 
-async def test_AC11_18_2_statement_summary_approved_completeness_and_period_order(db: AsyncSession, test_user) -> None:
+async def test_statement_summary_approved_completeness_and_period_order(db: AsyncSession, test_user) -> None:
     user_id = test_user.id
     account = await _make_account(db, user_id)
     account_id = account.id
@@ -196,9 +196,7 @@ async def test_AC11_18_2_statement_summary_approved_completeness_and_period_orde
     await db.commit()
 
 
-async def test_AC11_18_3_portfolio_fact_constraints_and_managed_position_uniqueness(
-    db: AsyncSession, test_user
-) -> None:
+async def test_portfolio_fact_constraints_and_managed_position_uniqueness(db: AsyncSession, test_user) -> None:
     user_id = test_user.id
     account = await _make_account(db, user_id)
     account_id = account.id
@@ -318,7 +316,7 @@ async def test_AC11_18_3_portfolio_fact_constraints_and_managed_position_uniquen
     )
 
 
-async def test_AC11_18_4_report_snapshot_latest_scope_and_date_constraints(db: AsyncSession, test_user) -> None:
+async def test_report_snapshot_latest_scope_and_date_constraints(db: AsyncSession, test_user) -> None:
     user_id = test_user.id
     rule = await _make_rule(db, user_id, version=1)
     second_rule = await _make_rule(db, user_id, version=2)
@@ -378,7 +376,7 @@ async def test_AC11_18_4_report_snapshot_latest_scope_and_date_constraints(db: A
     )
 
 
-async def test_AC11_18_5_market_data_constraints_and_stock_price_uniqueness(db: AsyncSession, test_user) -> None:
+async def test_market_data_constraints_and_stock_price_uniqueness(db: AsyncSession, test_user) -> None:
     user_id = test_user.id
     await _expect_integrity_error(
         db,
@@ -438,7 +436,7 @@ async def test_AC11_18_5_market_data_constraints_and_stock_price_uniqueness(db: 
 
 
 @pytest.mark.no_db
-def test_AC11_18_6_migration_preflights_and_risk_contract_are_declared() -> None:
+def test_migration_preflights_and_risk_contract_are_declared() -> None:
     migration_source = MIGRATION_PATH.read_text()
     risk_source = RISK_PATH.read_text()
     assert all(

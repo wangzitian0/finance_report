@@ -68,7 +68,7 @@ async def _parse(tmp_path, payload: dict):
         )
 
 
-async def test_AC_extraction_2987_4_balanced_extraction_passes_and_misread_amount_holds_drafts(tmp_path):
+async def test_extraction_2987_4_balanced_extraction_passes_and_misread_amount_holds_drafts(tmp_path):
     clean = await _parse(tmp_path, _payload())
     assert clean.review_reasons == () and clean.confidence >= Decimal("0.85")
 
@@ -79,7 +79,7 @@ async def test_AC_extraction_2987_4_balanced_extraction_passes_and_misread_amoun
     assert any("balance mismatch" in reason.lower() for reason in flagged.review_reasons)
 
 
-async def test_AC_extraction_2987_6_a_direction_that_the_balance_contradicts_is_repaired_and_logged(tmp_path):
+async def test_extraction_2987_6_a_direction_that_the_balance_contradicts_is_repaired_and_logged(tmp_path):
     """The row takes the direction of the balance step, and one log line counts the conflict."""
     with structlog.testing.capture_logs() as clean_logs:
         clean = await _parse(tmp_path, _payload())

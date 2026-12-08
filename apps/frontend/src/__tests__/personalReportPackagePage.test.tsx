@@ -43,11 +43,11 @@ describe("PersonalReportPackagePage", () => {
 
   it("period URL, start refresh, and snapshot reopen", () =>
     F.assertPkgPeriodAndReopen(mockedApi, readReportFilters, ReportsPage));
-  it("AC8.13.92 AC20.6.1 AC22.8.3 loading, unmount, errors, abort, skeleton, print", () =>
+  it("loading, unmount, errors, abort, skeleton, print", () =>
     F.assertPkgLoadUnmountAbortPrint(mockedApi, ReportsPage));
-  it("AC20.6.1 AC20.7.1 AC22.8.1 AC22.8.2 AC22.13.3 #2645 framework gate, TOC, leap year, scope", () =>
+  it("#2645 framework gate, TOC, leap year, scope", () =>
     F.assertPkgGateTocLeapScope(mockedApi, ReportsPage));
-  it("AC5.17.2 AC5.19.4 AC22.18.3 snapshots, exports, analytics, errors, timestamps", () =>
+  it("snapshots, exports, analytics, errors, timestamps", () =>
     F.assertPkgSnapshotsExports(
       mockedApi,
       mockedDl,
@@ -55,17 +55,17 @@ describe("PersonalReportPackagePage", () => {
       ANALYTICS_EVENTS.REPORT_GENERATED,
       ReportsPage,
     ));
-  it("AC20.6.1 HK-like package and stale aborted US-like guard", () =>
+  it("HK-like package and stale aborted US-like guard", () =>
     F.assertPkgHkAbortGuard(mockedApi, ReportsPage));
   it(
-    "AC19.5.4 AC19.5.5 AC19.9.2 AC22.19.1 AC22.19.2 AC22.19.3 AC5.9.4 AC5.11.2 AC5.12.3 AC5.13.3 #2727 sections, basis, disclosures",
+    "#2727 sections, basis, disclosures",
     () => F.assertPkgSectionsAndAudit(mockedApi, ReportsPage),
   );
   it(
     "lazy line-details, manifest paging, empty/errors",
     () => F.assertPkgLazyDetailsManifest(mockedApi, ReportsPage),
   );
-  it("AC18.9.4 AC18.9.5 AC18.9.6 AC18.9.3 Evidence Lineage dialog, missing anchor, error, source mapping", () =>
+  it("Evidence Lineage dialog, missing anchor, error, source mapping", () =>
     F.assertPkgLineageAndMapping(mockedApi, ReportsPage));
   it("policy decisions lazy load, paging, errors, empty, no-anchor, snapshot", () =>
     F.assertPkgPolicyPaging(mockedApi, ReportsPage));

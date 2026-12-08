@@ -24,7 +24,7 @@ _api_routes = lambda: [c for c in iter_route_contexts(app.routes) if isinstance(
 
 
 @pytest.mark.no_db
-def test_AC12_29_4_no_route_or_tag_collisions() -> None:
+def test_no_route_or_tag_collisions() -> None:
     routes, seen, collisions, untagged, multi_tagged = _api_routes(), {}, [], [], []
     for route in routes:
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
@@ -44,7 +44,7 @@ def test_AC12_29_4_no_route_or_tag_collisions() -> None:
 
 
 @pytest.mark.no_db
-def test_AC12_29_1_async_statements_uses_202(openapi_schema: dict[str, Any]) -> None:
+def test_async_statements_uses_202(openapi_schema: dict[str, Any]) -> None:
     assert "202" in openapi_schema["paths"]["/statements"]["post"]["responses"]
 
 
@@ -60,7 +60,7 @@ FINITE_COLLECTION_GET_PATHS = frozenset(
 
 
 @pytest.mark.no_db
-def test_AC12_29_2_and_AC_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
+def test_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     schemas = openapi_schema.get("components", {}).get("schemas", {})
     for path in ("/reconciliation/transactions/{txn_id}/anomalies", "/reports/package/snapshots"):
@@ -128,7 +128,7 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
 
 
 @pytest.mark.no_db
-def test_AC_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema: dict[str, Any]) -> None:
+def test_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     gen = paths["/reports/package/snapshots"]["post"]
     body_ref = gen["requestBody"]["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
@@ -153,7 +153,7 @@ def test_AC_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema
         ] is expected
 
 
-async def test_AC12_29_3_pagination_convention_is_enforced(client: AsyncClient) -> None:
+async def test_pagination_convention_is_enforced(client: AsyncClient) -> None:
     checks = await client.get("/reconciliation/consistency-checks")
     assert checks.status_code == status.HTTP_200_OK and "items" in checks.json()
     assert (
@@ -165,7 +165,7 @@ async def test_AC12_29_3_pagination_convention_is_enforced(client: AsyncClient) 
 
 
 @pytest.mark.no_db
-def test_AC12_29_5_AC12_29_6_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -> None:
+def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     renamed = {
         "/reconciliation/run": "/reconciliation/runs",
@@ -304,7 +304,7 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
     assert _resolve_app_version() == "9.8.7"
 
 
-async def test_AC12_27_1_http_error_has_structured_error_id(client: AsyncClient) -> None:
+async def test_http_error_has_structured_error_id(client: AsyncClient) -> None:
     resp = await client.patch("/reconciliation/matches/00000000-0000-0000-0000-000000000000", json={"action": "accept"})
     body = resp.json()
     assert resp.status_code == status.HTTP_404_NOT_FOUND and body["error_id"] == "not_found"
@@ -312,7 +312,7 @@ async def test_AC12_27_1_http_error_has_structured_error_id(client: AsyncClient)
 
 
 @pytest.mark.no_db
-def test_AC12_27_2_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]) -> None:
+def test_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]) -> None:
     assert "ErrorResponse" in openapi_schema["components"]["schemas"]
     assert {"error_id", "detail", "request_id"} <= set(
         openapi_schema["components"]["schemas"]["ErrorResponse"]["properties"]
@@ -361,9 +361,7 @@ def test_AC12_27_2_openapi_declares_error_response_contract(openapi_schema: dict
         ),
     ],
 )
-async def test_AC4_12_AC16_35_AC17_31_typed_contract_routes(
-    client: AsyncClient, method, url, payload, expected_status, expected_body
-) -> None:
+async def test_typed_contract_routes(client: AsyncClient, method, url, payload, expected_status, expected_body) -> None:
     resp = await client.request(method, url, json=payload)
     assert resp.status_code == expected_status
     if expected_body is not None:

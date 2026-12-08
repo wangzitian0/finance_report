@@ -175,7 +175,7 @@ async def test_manual_valuation_snapshot_filter_errors_and_components_api(client
 
 
 @pytest.mark.no_db
-async def test_AC22_13_1_AC11_19_1_provenance_type_schema_and_row_lock() -> None:
+async def test_provenance_type_schema_and_row_lock() -> None:
     assert ValuationComponentItem.__dataclass_fields__["provenance"].type == DataProvenance
     assert (
         ManualValuationSnapshotCreate(
@@ -227,7 +227,7 @@ async def test_manual_valuation_snapshot_router_rolls_back_on_service_errors(cli
     assert resp.status_code == 500
 
 
-async def test_AC11_19_manual_valuation_service_history_dedup_and_scope(db, test_user):
+async def test_manual_valuation_service_history_dedup_and_scope(db, test_user):
     service = ValuationService()
     ident = dict(
         component_type=ManualValuationComponentType.PROPERTY_VALUE,
@@ -316,7 +316,7 @@ async def test_manual_valuation_snapshot_latest_components_and_restricted_toggle
     )
 
 
-async def test_AC11_9_5_valuation_basis_api_and_superseding_head(client, db, test_user):
+async def test_valuation_basis_api_and_superseding_head(client, db, test_user):
     with_basis = await client.post(
         "/pricing/manual-valuations",
         json={

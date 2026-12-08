@@ -17,7 +17,7 @@ describe("ConflictResolutionDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(4);
   });
 
-  it("AC16.34.3 renders one confirmation for all candidates, links nothing, and disables while resolving (#2958)", () => {
+  it("renders one confirmation for all candidates, links nothing, and disables while resolving (#2958)", () => {
     const onResolve = vi.fn();
     const dups = [1, 2, 3].map((n) => ({ id: `d${n}`, description: `Dup ${n}`, txn_date: "2024-01-01", amount: "10.00" }));
     const xfers = [1, 2].map((n) => ({ id: `x${n}`, description: `Transfer ${n}`, txn_date: "2024-01-02", amount: "20.00" }));

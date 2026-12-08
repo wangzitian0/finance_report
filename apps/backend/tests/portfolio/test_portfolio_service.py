@@ -157,7 +157,7 @@ async def test_get_holdings_provenance_imported_with_source_document(db, test_us
     assert (len(holdings), holdings[0].provenance) == (1, "imported")
 
 
-async def test_AC22_13_1_explicit_as_of_holdings_preserve_snapshot_provenance(db, test_user, svc, account):
+async def test_explicit_as_of_holdings_preserve_snapshot_provenance(db, test_user, svc, account):
     as_of = date(2025, 1, 31)
     await _flush(
         db,
@@ -785,7 +785,7 @@ class TestPositionService:
         assert (result.skipped, result.skipped_assets) == (1, ["BROKEN-ASSET"])
         db.flush.assert_awaited_once()
 
-    async def test_AC_portfolio_brokerage_import_13_reconcile_normalizes_cnh_and_rejects_invalid_currency(
+    async def test_portfolio_brokerage_import_13_reconcile_normalizes_cnh_and_rejects_invalid_currency(
         self, db, test_user
     ):
         res, positions, _ = await _reconcile(

@@ -59,7 +59,7 @@ async def _seed_transfer(db: AsyncSession, user_id, *, with_conversion_row: bool
     await db.commit()
 
 
-async def test_AC2_raw_ledger_internal_transfer_autodiscovered_e2e(db: AsyncSession, test_user) -> None:
+async def test_raw_ledger_internal_transfer_autodiscovered_e2e(db: AsyncSession, test_user) -> None:
     await _seed_transfer(db, test_user.id, with_conversion_row=False)
     assert (await db.execute(select(FxConversion).where(FxConversion.user_id == test_user.id))).scalars().all() == []
     rep = await generate_income_statement(
@@ -77,7 +77,7 @@ async def test_AC2_raw_ledger_internal_transfer_autodiscovered_e2e(db: AsyncSess
     )["net_income"] == _SALARY_SGD
 
 
-async def test_AC4_same_day_round_trip_nets_zero_pnl_through_live_report(db: AsyncSession, test_user) -> None:
+async def test_same_day_round_trip_nets_zero_pnl_through_live_report(db: AsyncSession, test_user) -> None:
     await seed_fx_rates(
         db,
         ("USD", "SGD", _RATE, _TXN_DATE),
@@ -108,7 +108,7 @@ async def test_AC4_same_day_round_trip_nets_zero_pnl_through_live_report(db: Asy
     )
 
 
-async def test_AC3_internal_transfer_excluded_and_fee_only_e2e(db: AsyncSession, test_user) -> None:
+async def test_internal_transfer_excluded_and_fee_only_e2e(db: AsyncSession, test_user) -> None:
     await _seed_transfer(db, test_user.id, with_conversion_row=True)
     rep = await generate_income_statement(
         db, test_user.id, start_date=_PERIOD_START, end_date=_REPORT_DATE, currency="SGD"

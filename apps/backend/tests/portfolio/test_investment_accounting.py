@@ -97,7 +97,7 @@ def _order(
     )
 
 
-async def test_AC_portfolio_posting_inputs_1_value_objects_bound_the_write_signature(chart) -> None:
+async def test_portfolio_posting_inputs_1_value_objects_bound_the_write_signature(chart) -> None:
     order = _order(date(2026, 1, 5), "VWRA", Decimal("10"), Decimal("100.00"))
     accounts = _accounts(chart, with_pnl=True)
     dividend = DividendEvent.create(
@@ -387,7 +387,7 @@ async def _async_val(val):
     return val
 
 
-async def test_AC_portfolio_2427_1_balance_sheet_disposition_honors_trade_account_and_skips_duplicate_trade(
+async def test_portfolio_2427_1_balance_sheet_disposition_honors_trade_account_and_skips_duplicate_trade(
     db: AsyncSession, test_user, svc: InvestmentAccountingService, chart: dict[str, Account]
 ):
     default_loan = await _get_or_create_default_counter_account(

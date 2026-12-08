@@ -1,4 +1,4 @@
-"""Phase 3 tests for StatementApproved event, disposition_orchestrator, and multi-account splits."""
+"""Tests for StatementApproved event, disposition_orchestrator, and multi-account splits."""
 
 from datetime import UTC, date, datetime
 from decimal import Decimal

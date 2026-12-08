@@ -4,7 +4,7 @@ import { DELETE, GET, PATCH, POST, PUT } from "@/app/api/[...path]/route";
 import { GET as versionGET } from "@/app/frontend-version.json/route";
 
 describe("API catch-all route", () => {
-  it("AC16.17.7 returns 503 JSON for all supported methods", async () => {
+  it("returns 503 JSON for all supported methods", async () => {
     const responses = await Promise.all([
       GET(),
       POST(),
@@ -24,7 +24,7 @@ describe("API catch-all route", () => {
 });
 
 describe("frontend version route", () => {
-  it("AC8.13.90 returns deployed frontend version metadata for deploy readiness", async () => {
+  it("returns deployed frontend version metadata for deploy readiness", async () => {
     const previousSha = process.env.GIT_COMMIT_SHA;
     process.env.GIT_COMMIT_SHA = "test-sha-123";
     try {
@@ -50,7 +50,7 @@ describe("API URL and CSP configuration", () => {
   beforeEach(() => vi.stubEnv("NEXT_PUBLIC_API_URL", original));
   afterEach(() => vi.unstubAllEnvs());
 
-  it("AC7.9.5 AC1.10.4 avoids localhost rewrites in production and sets security headers", async () => {
+  it("avoids localhost rewrites in production and sets security headers", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://report.example.com");
     vi.stubEnv("NODE_ENV", "production");
     const { default: cfg } = await import("../../next.config.mjs");

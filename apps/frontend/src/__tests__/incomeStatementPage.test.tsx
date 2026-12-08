@@ -16,11 +16,11 @@ describe("IncomeStatementPage", () => {
   const api = vi.mocked(apiOperation), dl = vi.mocked(apiOperationDownload);
   beforeEach(() => { dl.mockReset(); api.mockReset(); setTestUrl("/reports?tab=income-statement"); });
 
-  it("AC16.14.4 renders loading and error retry states", () => F.assertReportLoadingError(api, ReportsPage, "Loading income statement", "income failed"));
-  it("AC16.14.5 / test_AC8_13_48 renders string KPI cards, FX warning, provenance, and categories", () => F.assertIsFilled(api, ReportsPage));
-  it("AC16.14.6 AC16.14.10 AC16.14.11 / test_AC8_13_48 handles tags, empty states, account type, and dates", () => F.assertIsTagsDates(api, ReportsPage));
+  it("renders loading and error retry states", () => F.assertReportLoadingError(api, ReportsPage, "Loading income statement", "income failed"));
+  it("renders string KPI cards, FX warning, provenance, and categories", () => F.assertIsFilled(api, ReportsPage));
+  it("handles tags, empty states, account type, and dates", () => F.assertIsTagsDates(api, ReportsPage));
 
-  it("AC22.3.4 opens source drill-down from category name or dotted amount", async () => {
+  it("opens source drill-down from category name or dotted amount", async () => {
     api.mockImplementation(((op: string) => Promise.resolve(op === "account_lineage_reports_account_lineage_get" ? F.IS_LINEAGE : F.IS_FILLED())) as never);
     render(<ReportsPage />);
     await F.see("Salary");

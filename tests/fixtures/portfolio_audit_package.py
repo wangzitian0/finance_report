@@ -55,30 +55,20 @@ class PortfolioAuditFixture:
 
     @property
     def report_package_positions(self) -> tuple[PortfolioExpectedPosition, ...]:
-        return tuple(
-            p
-            for p in self.expected_positions
-            if p.source_document_id == "synthetic-moomoo-statement-2026-01"
-        )
+        return tuple(p for p in self.expected_positions if p.source_document_id == "synthetic-moomoo-statement-2026-01")
 
     @property
     def report_package_market_value_sgd(self) -> Decimal:
         return money_amount(
             sum(
-                (
-                    p.market_value
-                    for p in self.report_package_positions
-                    if p.currency == "SGD"
-                ),
+                (p.market_value for p in self.report_package_positions if p.currency == "SGD"),
                 Decimal("0.00"),
             ),
             currency="SGD",
         )
 
 
-def _margin_row(
-    qty: str, amt: str, total: str, fee: str, fill_time: str
-) -> dict[str, str]:
+def _margin_row(qty: str, amt: str, total: str, fee: str, fill_time: str) -> dict[str, str]:
     return {
         "Side": "BUY",
         "Symbol": "PONY",
@@ -104,9 +94,7 @@ _MARKET_VALUE_BY_CURRENCY = {
 PORTFOLIO_AUDIT_FIXTURE = PortfolioAuditFixture(
     period_start=date(2026, 1, 1),
     period_end=date(2026, 1, 31),
-    source_bases=frozenset(
-        {"moomoo_margin_history", "moomoo_statement", "futu_statement"}
-    ),
+    source_bases=frozenset({"moomoo_margin_history", "moomoo_statement", "futu_statement"}),
     margin_history_payload={
         "institution": "Moomoo",
         "statement": {"period_end": "2026-01-02", "currency": "USD"},

@@ -1,4 +1,4 @@
-# gitleaks configuration for finance_report (AC8.13.132).
+# gitleaks configuration for finance_report.
 # Extends the upstream default ruleset and adds a TIGHTLY-SCOPED allowlist for
 # known non-secret matches. Allowlisting is by value/regex (not blanket path
 # ignores), so a real credential later introduced into the same files is still

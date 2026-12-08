@@ -175,7 +175,7 @@ describe("StatementReviewPage", () => {
     );
   });
 
-  it("AC2477.1 / AC2826.2 account & custody", async () => {
+  it("account & custody", async () => {
     mv.inlineAcc();
     const v1 = renP(),
       cb = await fBtn(R.createAcc);

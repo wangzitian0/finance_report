@@ -36,7 +36,7 @@ OPENING_STOCK_LINE_ID = "opening_stock"
 _json = lambda v: json.loads(json.dumps(v, default=str))
 
 
-async def test_AC_reporting_cash_flow_6_year_scale_preview_is_bounded(
+async def test_reporting_cash_flow_6_year_scale_preview_is_bounded(
     client, db: AsyncSession, db_engine, test_user
 ) -> None:
     await seed_year_of_journal_entries(db, test_user.id, first_day=YEAR_START, entry_count=1000)
@@ -163,7 +163,7 @@ async def _seed_every_line_kind(db: AsyncSession, user_id) -> None:
     )
 
 
-async def test_AC_reporting_cash_flow_7_line_events_pages_equal_document(client, db: AsyncSession, test_user) -> None:
+async def test_reporting_cash_flow_7_line_events_pages_equal_document(client, db: AsyncSession, test_user) -> None:
     await _seed_every_line_kind(db, test_user.id)
     doc = await generate_cash_flow(
         db, test_user.id, start_date=date(2026, 1, 1), end_date=date(2026, 1, 31), currency="SGD"

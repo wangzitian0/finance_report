@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { gotoReady, hdg, installApiMocks, noHScroll, vis } from "./helpers";
 
-test.describe("Phase 5 balance-sheet diagnostics and AI advisor grounding", () => {
+test.describe("Balance-sheet diagnostics and AI advisor grounding", () => {
   test("verifies UC-43 equation imbalance diagnostics on /reports and UC-50 /chat advisor page", async ({
     page,
   }) => {

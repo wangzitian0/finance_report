@@ -63,9 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .generators.pingan_generator import PinganGenerator
     except ImportError as e:
         print(f"❌ Error importing generators: {e}")
-        print(
-            "Make sure tests.fixtures.pdf is importable from the repository root."
-        )
+        print("Make sure tests.fixtures.pdf is importable from the repository root.")
         return 1
 
     # Template paths
@@ -73,9 +71,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Generate period: 30 days ending now, or ending on --period-end
     period_end = (
-        datetime.combine(args.period_end, time(12, 0), tzinfo=UTC)
-        if args.period_end is not None
-        else datetime.now(UTC)
+        datetime.combine(args.period_end, time(12, 0), tzinfo=UTC) if args.period_end is not None else datetime.now(UTC)
     )
     period_start = period_end - timedelta(days=30)
 

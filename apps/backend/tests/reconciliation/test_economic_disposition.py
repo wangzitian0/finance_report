@@ -39,7 +39,7 @@ def _atomic(
     )
 
 
-async def test_AC_reconciliation_economic_disposition_1_normal_precedes_transfer(db: AsyncSession, test_user) -> None:
+async def test_reconciliation_economic_disposition_1_normal_precedes_transfer(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     txn = await AtomicTransactionFactory.create_async(
         db,
@@ -83,7 +83,7 @@ async def test_AC_reconciliation_economic_disposition_1_normal_precedes_transfer
     )
 
 
-async def test_AC_reconciliation_economic_disposition_7_processing_uses_typed_ledger_boundary(monkeypatch) -> None:
+async def test_reconciliation_economic_disposition_7_processing_uses_typed_ledger_boundary(monkeypatch) -> None:
     from src.reconciliation.extension.phases import transfer_detection
 
     events: list[str] = []

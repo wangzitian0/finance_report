@@ -1,6 +1,6 @@
 "use client";
 
-// AC22.5.5: a tiny, dependency-free affordance that attaches a
+// a tiny, dependency-free affordance that attaches a
 // plain-language explanation to the accounting/system jargon an everyday user
 // would otherwise meet unexplained. Mirrors the existing `title`-attribute
 // convention used by ConfidenceBadge, and exposes the same text to assistive

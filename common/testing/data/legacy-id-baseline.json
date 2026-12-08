@@ -1,7 +1,15 @@
 {
-  "description": "Shrink-only legacy AC-/EPIC- baseline per file (#3327). New occurrences or unbaselined files fail preflight.",
+  "description": "Shrink-only legacy AC-/AC-nodash/EPIC- baseline per file (#3327, #3354). New occurrences or unbaselined files fail preflight.",
   "rules": {
     "ac_dash": {},
+    "ac_nodash": {
+      "apps/backend/migrations/versions/0036_confidence_metric_snapshots.py": 1,
+      "apps/backend/migrations/versions/0040_retire_bank_stmt_source.py": 1,
+      "apps/backend/migrations/versions/0041_stmt_currency_balances.py": 4,
+      "apps/backend/migrations/versions/0042_fx_conversions.py": 1,
+      "apps/backend/migrations/versions/0044_llm_config_per_user.py": 2,
+      "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4
+    },
     "epic_id": {
       "apps/backend/migrations/versions/0014_add_correction_logs.py": 1,
       "apps/backend/migrations/versions/0028_statement_summaries.py": 1,
@@ -10,12 +18,7 @@
       "apps/backend/migrations/versions/0043_llm_provider_config.py": 1,
       "apps/backend/migrations/versions/0044_llm_config_per_user.py": 1,
       "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4,
-      "apps/backend/src/extraction/orm/layer2.py": 3,
-      "apps/backend/src/reporting/base/report_package_contract.py": 13,
-      "apps/backend/src/reporting/extension/package_document.py": 1,
-      "apps/backend/tests/fixtures/package_document_main_shape.json": 14,
-      "apps/backend/tests/reporting/test_personal_report_package_contract.py": 5,
-      "apps/frontend/src/__tests__/helpers/packageTestFixtures.ts": 3
+      "apps/backend/tests/fixtures/package_document_main_shape.json": 14
     }
   },
   "version": 1

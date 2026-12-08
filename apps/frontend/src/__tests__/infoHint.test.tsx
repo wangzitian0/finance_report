@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { InfoHint, GLOSSARY } from "@/components/ui/InfoHint";
 describe("InfoHint", () => {
-  it("AC22.5.5 exposes the plain-language glossary text to assistive tech", () => {
+  it("exposes the plain-language glossary text to assistive tech", () => {
     render(<InfoHint term="transfer_pair" label="Transfer pair" />);
     const hint = screen.getByRole("img");
     expect(hint.getAttribute("aria-label")).toContain(GLOSSARY.transfer_pair);
@@ -11,11 +11,11 @@ describe("InfoHint", () => {
       GLOSSARY.transfer_pair,
     );
   });
-  it("AC22.5.5 is keyboard focusable so the hint is not mouse-only", () => {
+  it("is keyboard focusable so the hint is not mouse-only", () => {
     render(<InfoHint term="match_score" />);
     expect(screen.getByRole("img")).toHaveAttribute("tabindex", "0");
   });
-  it("AC22.5.5 covers the core jargon terms", () => {
+  it("covers the core jargon terms", () => {
     for (const term of [
       "drift",
       "needs_review",
@@ -26,7 +26,7 @@ describe("InfoHint", () => {
       expect(GLOSSARY[term]).toBeTruthy();
     }
   });
-  it("AC22.9.2 exposes a single reconciliation-coverage term for the unified label", () => {
+  it("exposes a single reconciliation-coverage term for the unified label", () => {
     expect(GLOSSARY.reconciliation_coverage).toBeTruthy();
     render(
       <InfoHint

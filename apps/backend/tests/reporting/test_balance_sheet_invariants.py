@@ -94,7 +94,7 @@ async def test_balance_sheet_multicurrency_cta_and_equity_variance(db: AsyncSess
     ) == Decimal("25.00")
 
 
-async def test_AC2_16_4_opening_balance_gate_warning_and_clearing(db: AsyncSession, test_user) -> None:
+async def test_opening_balance_gate_warning_and_clearing(db: AsyncSession, test_user) -> None:
     cash, income = await seed_accounts(db, test_user.id, ("Bank", AccountType.ASSET), ("Salary", AccountType.INCOME))
     await post_pair(
         db,

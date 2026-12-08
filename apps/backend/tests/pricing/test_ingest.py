@@ -48,7 +48,7 @@ async def _rows(db) -> list[StatementPriceObservation]:
 
 
 @pytest.mark.parametrize("redeliver", [False, True])
-async def test_AC_pricing_ingest_1_2_relay_lands_once_and_dedups(db, test_user, redeliver):
+async def test_pricing_ingest_1_2_relay_lands_once_and_dedups(db, test_user, redeliver):
     fact_id, occurred_at = uuid4(), datetime.now(UTC)
     bus = OutboxEventBus(db, source_pkg="extraction")
     ev = _event(fact_id=fact_id, user_id=test_user.id, occurred_at=occurred_at)
@@ -86,7 +86,7 @@ async def test_AC_pricing_ingest_1_2_relay_lands_once_and_dedups(db, test_user, 
     )
 
 
-async def test_AC_pricing_ingest_2_3_direct_ingest_idempotent_resolvable_and_scoped(db, test_user):
+async def test_pricing_ingest_2_3_direct_ingest_idempotent_resolvable_and_scoped(db, test_user):
     ev = _event(fact_id=uuid4(), user_id=test_user.id)
     first = await ingest_statement_price(db, ev)
     again = await ingest_statement_price(db, ev)

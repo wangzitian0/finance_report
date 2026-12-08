@@ -275,7 +275,7 @@ async def test_list_ai_suggestions_includes_direction_filters_statement_and_hand
     )
 
 
-async def test_AC_extraction_classification_hardening_3056_superseded_draft_returns_409_with_live_successor(
+async def test_extraction_classification_hardening_3056_superseded_draft_returns_409_with_live_successor(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     """#3056: Feedback against a draft superseded by a re-ask returns 409 with live_suggestion_id and writes no AiFeedback."""
@@ -315,7 +315,7 @@ async def test_AC_extraction_classification_hardening_3056_superseded_draft_retu
     assert live.tags["category"] == "GROCERIES"
 
 
-async def test_AC_extraction_classification_hardening_3056_accept_persists_accepted_by_user_tag(
+async def test_extraction_classification_hardening_3056_accept_persists_accepted_by_user_tag(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     """#3056: Accept persists accepted_by_user=True so re-ask recognizes user confirmation."""

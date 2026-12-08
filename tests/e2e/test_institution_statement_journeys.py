@@ -27,21 +27,13 @@ from tests.e2e.description_fidelity import description_misreads, format_misread_
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 from tests.e2e.transport_retry import ReconnectCount, get_with_reconnect
 
-EXPECTED_DIR = (
-    Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "pdf" / "generated"
-)
+EXPECTED_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "pdf" / "generated"
 PINGAN_KNOWN_DESCRIPTION_MISREADS = 2
 
 CMB_DISPOSITIONS = {
-    "工资入账": FixtureDisposition(
-        "income", "INCOME", "The CMB fixture declares salary income.", "SALARY"
-    ),
-    "转账-房租": FixtureDisposition(
-        "expense", "EXPENSE", "The CMB fixture declares rent expense.", "RENT"
-    ),
-    "微信支付-超市": FixtureDisposition(
-        "expense", "EXPENSE", "The CMB fixture declares grocery expense.", "GROCERIES"
-    ),
+    "工资入账": FixtureDisposition("income", "INCOME", "The CMB fixture declares salary income.", "SALARY"),
+    "转账-房租": FixtureDisposition("expense", "EXPENSE", "The CMB fixture declares rent expense.", "RENT"),
+    "微信支付-超市": FixtureDisposition("expense", "EXPENSE", "The CMB fixture declares grocery expense.", "GROCERIES"),
     "转账-父母": FixtureDisposition(
         "expense",
         "EXPENSE",
@@ -54,15 +46,9 @@ CMB_DISPOSITIONS = {
         "The CMB fixture declares an expense reimbursement.",
         "REIMBURSEMENT",
     ),
-    "水电费代扣": FixtureDisposition(
-        "expense", "EXPENSE", "The CMB fixture declares utility expense.", "UTILITIES"
-    ),
-    "利息收入": FixtureDisposition(
-        "income", "INCOME", "The CMB fixture declares interest income.", "INTEREST"
-    ),
-    "交易": FixtureDisposition(
-        "expense", "EXPENSE", "CMB generic transaction", "SHOPPING"
-    ),
+    "水电费代扣": FixtureDisposition("expense", "EXPENSE", "The CMB fixture declares utility expense.", "UTILITIES"),
+    "利息收入": FixtureDisposition("income", "INCOME", "The CMB fixture declares interest income.", "INTEREST"),
+    "交易": FixtureDisposition("expense", "EXPENSE", "CMB generic transaction", "SHOPPING"),
 }
 MARIBANK_DISPOSITIONS = {
     "PayNow to KOPI SHOP PTE LTD": FixtureDisposition(
@@ -96,9 +82,7 @@ MARIBANK_DISPOSITIONS = {
     ),
 }
 PINGAN_DISPOSITIONS = {
-    "工资代发": FixtureDisposition(
-        "income", "INCOME", "The Pingan fixture declares salary income.", "SALARY"
-    ),
+    "工资代发": FixtureDisposition("income", "INCOME", "The Pingan fixture declares salary income.", "SALARY"),
     "转账汇款": FixtureDisposition(
         "expense",
         "EXPENSE",
@@ -116,9 +100,7 @@ PINGAN_DISPOSITIONS = {
         "LIABILITY",
         "The Pingan fixture declares a credit-card repayment.",
     ),
-    "账户结息": FixtureDisposition(
-        "income", "INCOME", "The Pingan fixture declares interest income.", "INTEREST"
-    ),
+    "账户结息": FixtureDisposition("income", "INCOME", "The Pingan fixture declares interest income.", "INTEREST"),
     "账户信息": FixtureDisposition(
         "income",
         "INCOME",
@@ -130,9 +112,7 @@ PINGAN_DISPOSITIONS = {
         "ASSET",
         "The Pingan fixture declares an investment purchase.",
     ),
-    "基金赎回": FixtureDisposition(
-        "investment_sale", "ASSET", "The Pingan fixture declares an investment sale."
-    ),
+    "基金赎回": FixtureDisposition("investment_sale", "ASSET", "The Pingan fixture declares an investment sale."),
 }
 
 
@@ -162,9 +142,7 @@ async def _run_institution_journey(
     known_description_misreads: int = 0,
 ) -> dict:
     active_reconnects = reconnects or ReconnectCount()
-    async with httpx.AsyncClient(
-        headers=headers, verify=e2e_tls_verify(), timeout=120.0
-    ) as client:
+    async with httpx.AsyncClient(headers=headers, verify=e2e_tls_verify(), timeout=120.0) as client:
         pdf_copy = unique_pdf_copy(pdf_path)
         statement_id = await upload_statement(
             client,
@@ -187,11 +165,7 @@ async def _run_institution_journey(
         )
         if expected_events is not None:
             misreads = description_misreads(transactions, expected_events)
-            print(
-                format_misread_line(
-                    misreads, known_description_misreads, len(transactions)
-                )
-            )
+            print(format_misread_line(misreads, known_description_misreads, len(transactions)))
             if record_property:
                 record_property("description_misreads", len(misreads))
             assert len(misreads) <= known_description_misreads, format_misread_line(
@@ -227,11 +201,9 @@ async def _run_institution_journey(
         if record_property:
             for k, v in props.items():
                 record_property(k, v)
-        assert (
-            await get_json(
-                client, "/reports/balance-sheet", reconnects=active_reconnects
-            )
-        ).get("is_balanced") is True
+        assert (await get_json(client, "/reports/balance-sheet", reconnects=active_reconnects)).get(
+            "is_balanced"
+        ) is True
         return parsed
 
 
@@ -243,9 +215,7 @@ async def _run_reported_journey(
 ) -> dict:
     reconnects = ReconnectCount()
     try:
-        return await _run_institution_journey(
-            headers, record_property=record_property, reconnects=reconnects, **kwargs
-        )
+        return await _run_institution_journey(headers, record_property=record_property, reconnects=reconnects, **kwargs)
     finally:
         record_property("get_reconnects", reconnects.value)
         print(f"{label} journey: GET reconnects = {reconnects.value}")
@@ -255,12 +225,8 @@ async def _run_reported_journey(
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_cmb_statement_journey(
-    auth_headers_unique: dict[str, str], record_property
-) -> None:
-    expected = json.loads(
-        (EXPECTED_DIR / "cmb_statement_fixture_expected.json").read_text()
-    )
+async def test_cmb_statement_journey(auth_headers_unique: dict[str, str], record_property) -> None:
+    expected = json.loads((EXPECTED_DIR / "cmb_statement_fixture_expected.json").read_text())
     await _run_reported_journey(
         auth_headers_unique,
         record_property,
@@ -269,9 +235,7 @@ async def test_cmb_statement_journey(
         institution="CMB E2E Institution Journey",
         min_transactions=len(expected["events"]),
         dispositions=CMB_DISPOSITIONS,
-        envelope=_fixture_envelope(
-            expected, "The CMB fixture JSON declares these source facts."
-        ),
+        envelope=_fixture_envelope(expected, "The CMB fixture JSON declares these source facts."),
     )
 
 
@@ -279,12 +243,8 @@ async def test_cmb_statement_journey(
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_maribank_statement_journey(
-    auth_headers_unique: dict[str, str], record_property
-) -> None:
-    expected = json.loads(
-        (EXPECTED_DIR / "maribank_statement_fixture_expected.json").read_text()
-    )
+async def test_maribank_statement_journey(auth_headers_unique: dict[str, str], record_property) -> None:
+    expected = json.loads((EXPECTED_DIR / "maribank_statement_fixture_expected.json").read_text())
     await _run_reported_journey(
         auth_headers_unique,
         record_property,
@@ -293,9 +253,7 @@ async def test_maribank_statement_journey(
         institution="MariBank E2E Institution Journey",
         min_transactions=len(expected["events"]),
         dispositions=MARIBANK_DISPOSITIONS,
-        envelope=_fixture_envelope(
-            expected, "The MariBank fixture JSON declares these source facts."
-        ),
+        envelope=_fixture_envelope(expected, "The MariBank fixture JSON declares these source facts."),
     )
 
 
@@ -303,12 +261,8 @@ async def test_maribank_statement_journey(
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_pingan_statement_journey(
-    auth_headers_unique: dict[str, str], record_property
-) -> None:
-    expected = json.loads(
-        (EXPECTED_DIR / "pingan_statement_fixture_expected.json").read_text()
-    )
+async def test_pingan_statement_journey(auth_headers_unique: dict[str, str], record_property) -> None:
+    expected = json.loads((EXPECTED_DIR / "pingan_statement_fixture_expected.json").read_text())
     await _run_reported_journey(
         auth_headers_unique,
         record_property,
@@ -317,9 +271,7 @@ async def test_pingan_statement_journey(
         institution="Pingan E2E Institution Journey",
         min_transactions=len(expected["events"]),
         dispositions=PINGAN_DISPOSITIONS,
-        envelope=_fixture_envelope(
-            expected, "The Pingan fixture JSON declares these source facts."
-        ),
+        envelope=_fixture_envelope(expected, "The Pingan fixture JSON declares these source facts."),
         expected_events=expected["events"],
         known_description_misreads=PINGAN_KNOWN_DESCRIPTION_MISREADS,
     )

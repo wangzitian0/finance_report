@@ -94,7 +94,7 @@ def _describe(migrated: dict[str, str], orm: dict[str, str], migration_only: fro
     return problems
 
 
-async def test_AC_ledger_14_7_alembic_and_orm_schemas_hold_the_same_functions_and_triggers(
+async def test_ledger_14_7_alembic_and_orm_schemas_hold_the_same_functions_and_triggers(
     test_database_url: str, scratch_databases: tuple[str | None, str]
 ) -> None:
     migrated_name, orm_name = scratch_databases
@@ -149,7 +149,7 @@ async def test_AC_ledger_14_7_alembic_and_orm_schemas_hold_the_same_functions_an
     ],
     ids=["equal", "differ", "migrated-only", "orm-only", "listed", "listed-but-orm-has-it", "listed-but-absent"],
 )
-def test_AC_ledger_14_7_the_comparison_names_each_difference(
+def test_ledger_14_7_the_comparison_names_each_difference(
     migrated: dict[str, str], orm: dict[str, str], migration_only: frozenset[str], expected: list[str]
 ) -> None:
     assert [p.splitlines()[0] for p in _describe(migrated, orm, migration_only)] == expected

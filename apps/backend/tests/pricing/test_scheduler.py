@@ -42,7 +42,7 @@ def test_scheduler_has_no_forbidden_imports() -> None:
     assert imported == []
 
 
-async def test_AC_pricing_marketdata_12_daily_sync_uses_injected_scope_provider(
+async def test_pricing_marketdata_12_daily_sync_uses_injected_scope_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created_sessions: list[object] = []

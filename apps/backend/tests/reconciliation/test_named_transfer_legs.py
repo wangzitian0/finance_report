@@ -76,7 +76,7 @@ def _fail_ledger(monkeypatch) -> None:
         ("IN", "Wallet refund", "5000.00", "TRANSFER", 70),
     ],
 )
-async def test_AC_reconciliation_named_transfer_legs_1_direction_posts_leg(
+async def test_reconciliation_named_transfer_legs_1_direction_posts_leg(
     db, test_user, direction, desc, amt, cat, score
 ):
     s, bank = await _stmt(db, test_user.id, f"named_leg_{direction}")
@@ -110,7 +110,7 @@ async def test_AC_reconciliation_named_transfer_legs_1_direction_posts_leg(
     assert {(item.account_id, item.direction, item.amount) for item in entry.lines} == expected_lines
 
 
-async def test_AC_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_refusals(db, test_user, monkeypatch):
+async def test_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_refusals(db, test_user, monkeypatch):
     uid = test_user.id
     s, _ = await _stmt(db, uid, "named_leg_twice")
     txn = await add_txn(
@@ -181,7 +181,7 @@ async def test_AC_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_
 
 
 @pytest.mark.parametrize("currency", ["CNY", "XXX", ""])
-async def test_AC_reconciliation_named_transfer_legs_2_currency_guards(db, test_user, currency, monkeypatch):
+async def test_reconciliation_named_transfer_legs_2_currency_guards(db, test_user, currency, monkeypatch):
     _fail_ledger(monkeypatch)
     s, _ = await _stmt(db, test_user.id, f"foreign_{currency or 'blank'}")
     s.currency = currency or "SGD"
@@ -220,7 +220,7 @@ async def test_AC_reconciliation_named_transfer_legs_2_currency_guards(db, test_
 
 
 @pytest.mark.parametrize(("direction", "bank_dir"), [("OUT", Direction.CREDIT), ("IN", Direction.DEBIT)])
-async def test_AC_reconciliation_named_transfer_legs_3_two_identical_rows(db, test_user, direction, bank_dir):
+async def test_reconciliation_named_transfer_legs_3_two_identical_rows(db, test_user, direction, bank_dir):
     s, bank = await _stmt(db, test_user.id, f"identical_{direction}")
     rows = [
         await add_txn(
@@ -246,7 +246,7 @@ async def test_AC_reconciliation_named_transfer_legs_3_two_identical_rows(db, te
     ) == Decimal("100.00")
 
 
-async def test_AC_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_keywords(db, test_user):
+async def test_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_keywords(db, test_user):
     uid = test_user.id
     s_usd, _ = await _stmt(db, uid, "kw_usd", account_name="Bank USD", currency="USD")
     t_usd = await add_txn(
@@ -349,7 +349,7 @@ async def test_AC_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_key
         (ReconciliationStatus.AUTO_ACCEPTED, True),
     ],
 )
-async def test_AC_reconciliation_named_transfer_legs_2_existing_match_ownership(db, test_user, status, owned):
+async def test_reconciliation_named_transfer_legs_2_existing_match_ownership(db, test_user, status, owned):
     s, _ = await _stmt(db, test_user.id, f"own_{status.value}")
     t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
     db.add(
@@ -376,7 +376,7 @@ async def test_AC_reconciliation_named_transfer_legs_2_existing_match_ownership(
     )
 
 
-async def test_AC_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_user, db_engine):
+async def test_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_user, db_engine):
     s, _ = await _stmt(db, test_user.id, "lock")
     t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
     await db.commit()
@@ -403,7 +403,7 @@ async def test_AC_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_
         ("system", True, ReconciliationStatus.ACCEPTED),
     ],
 )
-async def test_AC_reconciliation_named_transfer_legs_1_the_status_names_who_decided(
+async def test_reconciliation_named_transfer_legs_1_the_status_names_who_decided(
     db, test_user, accepted_by, decided_by_user, expected
 ):
     s, _ = await _stmt(db, test_user.id, f"status_{accepted_by}_{decided_by_user}")

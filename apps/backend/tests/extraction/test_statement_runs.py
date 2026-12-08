@@ -52,7 +52,7 @@ HINTS = RunHints(keywords=["DBS", "savings"], note="Interest lines are credits.\
 PROMPT_DIGEST = "c" * 64
 
 
-async def test_AC_extraction_2994_1_active_run_and_create_race(db, test_user):
+async def test_extraction_2994_1_active_run_and_create_race(db, test_user):
     statement = await make_run_statement(db, test_user)
     first = await create_test_run(db, statement)
     with pytest.raises(ActiveRunExists) as same_session:
@@ -99,7 +99,7 @@ async def test_AC_extraction_2994_1_active_run_and_create_race(db, test_user):
     )
 
 
-async def test_AC_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, test_user):
+async def test_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, test_user):
     maker, race_ids = create_session_maker_from_db(db), set()
     for _ in range(5):
         statement = await make_run_statement(db, test_user)
@@ -155,7 +155,7 @@ async def test_AC_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, 
 
 
 @pytest.mark.parametrize("actor", list(RunActorKind), ids=lambda actor: actor.value)
-async def test_AC_extraction_2994_5_user_ai_and_system_actors_give_the_same_transition_sequence(db, test_user, actor):
+async def test_extraction_2994_5_user_ai_and_system_actors_give_the_same_transition_sequence(db, test_user, actor):
     statement = await make_run_statement(db, test_user)
     result, run = (
         await make_result_record(db, statement),
@@ -177,7 +177,7 @@ async def test_AC_extraction_2994_5_user_ai_and_system_actors_give_the_same_tran
     ]
 
 
-async def test_AC_extraction_2994_6_7_hints_row_isolation_and_requested_trace_record(db, test_user):
+async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_record(db, test_user):
     statement = await make_run_statement(db, test_user)
     result = await make_result_record(db, statement)
     for extra in ({}, {"actor_kind": RunActorKind.USER, "trigger": RunTrigger.RERUN, "hints": HINTS}):
@@ -272,7 +272,7 @@ async def test_AC_extraction_2994_6_7_hints_row_isolation_and_requested_trace_re
 
 
 @pytest.mark.no_db
-def test_AC_extraction_2994_8_9_run_hints_validation_bounds():
+def test_extraction_2994_8_9_run_hints_validation_bounds():
     valid = [
         ({}, {"keywords": [], "note": None}),
         ({"keywords": [f"k{i}" for i in range(20)]}, {"keywords": [f"k{i}" for i in range(20)], "note": None}),
@@ -311,7 +311,7 @@ def test_AC_extraction_2994_8_9_run_hints_validation_bounds():
 
 
 @pytest.mark.parametrize("mode", ["heartbeat", "requested", "transitions", "logging_digest", "worker_retry"])
-async def test_AC_extraction_2994_delegated_run_checks(db, db_engine, test_user, monkeypatch, mode):
+async def test_extraction_2994_delegated_run_checks(db, db_engine, test_user, monkeypatch, mode):
     if mode in ("heartbeat", "requested"):
         await verify_reaper_threshold_case(db, test_user, mode)
     elif mode == "transitions":
@@ -322,7 +322,7 @@ async def test_AC_extraction_2994_delegated_run_checks(db, db_engine, test_user,
         await verify_worker_retry_reaper_and_user_start(db, db_engine, test_user)
 
 
-async def test_AC_extraction_2983_sub_account_key_allows_sibling_summaries_and_blocks_duplicate(db, test_user) -> None:
+async def test_extraction_2983_sub_account_key_allows_sibling_summaries_and_blocks_duplicate(db, test_user) -> None:
     """#2983: uq_statement_summaries_user_file_hash_sub_account allows sibling sub_account_key rows and blocks duplicates."""
     from sqlalchemy.exc import IntegrityError
     from src.extraction import BankStatementStatus
@@ -504,7 +504,7 @@ async def test_statement_run_record_backfills_reaped_failure_code_in_diagnostics
     assert r2.diagnostics is not None and r2.diagnostics.failure_code == "heartbeat_lost"
 
 
-async def test_AC_extraction_3029_classify_prompt_digest_includes_few_shot_examples(db, test_user) -> None:
+async def test_extraction_3029_classify_prompt_digest_includes_few_shot_examples(db, test_user) -> None:
     """#3029: CorrectionLog few-shot examples change RunKind.CLASSIFY prompt_digest so reruns re-ask undecided rows."""
     from src.extraction import RunActorKind, RunHints, RunKind, RunTrigger, create_run
     from src.reconciliation.orm.correction import CorrectionLog

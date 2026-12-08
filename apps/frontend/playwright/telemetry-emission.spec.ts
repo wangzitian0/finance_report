@@ -3,8 +3,8 @@ import { installApiMocks } from "./helpers";
 
 const STUB = `(function(){function e(n,a){try{fetch("/openpanel-api/track",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:n,args:a}),keepalive:true});}catch(_){}}var q=(window.op&&window.op.q)||[];window.op=function(){var a=[].slice.call(arguments);e(a[0],a.slice(1));};q.forEach(function(c){e(c[0],c.slice(1));if(c[0]==="init")e("screen_view",[{__path:location.pathname,__title:document.title}]);});})();`;
 
-test.describe("AC24.2 FE telemetry + analytics emission (#1169)", () => {
-  test("emits a browser OTel span as an OTLP POST to the /v1/traces endpoint (AC24.2.1) and dispatches an OpenPanel event via window.op (AC24.2.2)", async ({
+test.describe("FE telemetry + analytics emission (#1169)", () => {
+  test("emits a browser OTel span as an OTLP POST to the /v1/traces endpoint and dispatches an OpenPanel event via window.op", async ({
     page,
   }) => {
     const otlp: Request[] = [],

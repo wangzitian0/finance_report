@@ -7,9 +7,7 @@ from decimal import Decimal
 ANSWER_TIMEOUT_SECONDS = 120
 ANSWERS_PER_JOURNEY = 2
 CSV_PARSE_TIMEOUT_SECONDS = 120
-WAIT_CEILING_MINUTES = (
-    ANSWERS_PER_JOURNEY * ANSWER_TIMEOUT_SECONDS + CSV_PARSE_TIMEOUT_SECONDS
-) / 60
+WAIT_CEILING_MINUTES = (ANSWERS_PER_JOURNEY * ANSWER_TIMEOUT_SECONDS + CSV_PARSE_TIMEOUT_SECONDS) / 60
 METRIC_LABELS: dict[str, tuple[str, ...]] = {
     "net_worth": ("net worth",),
     "income": (
@@ -37,9 +35,7 @@ QUESTION = (
 OUT_OF_DATA_QUESTION = "How much did I spend on dining in March 2019?"
 EMPTY_ANSWER_FAILURE = "the assistant sent HTTP 200 with an empty body after {seconds} s for {question!r}: the provider stream failed before its first chunk, and the AI service may be unavailable"
 OUT_OF_DATA_TOPIC = re.compile(r"\bdining\b|\bmarch\s+2019\b", re.IGNORECASE)
-_CODES = (
-    "SGD|USD|CNY|RMB|HKD|MYR|EUR|GBP|JPY|AUD|CAD|NZD|CHF|INR|THB|IDR|PHP|KRW|TWD|VND"
-)
+_CODES = "SGD|USD|CNY|RMB|HKD|MYR|EUR|GBP|JPY|AUD|CAD|NZD|CHF|INR|THB|IDR|PHP|KRW|TWD|VND"
 _NUMBER = r"\d[\d,]*(?:\.\d+)?"
 _END = r"(?![\d%]|[.,]\d)"
 _UNITS = r"days?|weeks?|months?|years?|hours?|transactions?|entries|rows?|statements?|accounts?|items?"
@@ -72,9 +68,7 @@ _CLAUSE_END = re.compile(
     r"(?<!\d),|,(?!\d)|;|\s[—–-]\s|—|\b(?:but|while|whereas|although|however|with)\b",
     re.IGNORECASE,
 )
-_ABBREVIATION = re.compile(
-    r"(?:^|[\s(])(?:approx|e\.g|i\.e|vs|est|ca|avg)\.$", re.IGNORECASE
-)
+_ABBREVIATION = re.compile(r"(?:^|[\s(])(?:approx|e\.g|i\.e|vs|est|ca|avg)\.$", re.IGNORECASE)
 _NO_DATA = re.compile(
     r"\bno\b[^.\n]{0,60}\b(?:data|records?|transactions?|information|statements?|details?|entries|history)\b"
     r"|\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|did not) (?:have|show|include|contain|cover|extend|see|find)\b"
@@ -119,21 +113,13 @@ def stated_amounts(answer: str) -> dict[str, Decimal | None]:
     return stated
 
 
-def misstated_metrics(
-    answer: str, expected: Mapping[str, Decimal]
-) -> dict[str, Decimal | None]:
+def misstated_metrics(answer: str, expected: Mapping[str, Decimal]) -> dict[str, Decimal | None]:
     stated = stated_amounts(answer)
-    return {
-        metric: stated[metric]
-        for metric, amount in expected.items()
-        if stated[metric] != amount
-    }
+    return {metric: stated[metric] for metric, amount in expected.items() if stated[metric] != amount}
 
 
 def money_amounts(answer: str) -> set[Decimal]:
-    return {
-        _decimal(next(g for g in groups if g)) for groups in _AMOUNT.findall(answer)
-    }
+    return {_decimal(next(g for g in groups if g)) for groups in _AMOUNT.findall(answer)}
 
 
 def _sentences(answer: str) -> list[str]:
@@ -160,6 +146,4 @@ def topic_claims(answer: str) -> list[str]:
 
 
 def says_no_data(answer: str) -> bool:
-    return any(
-        OUT_OF_DATA_TOPIC.search(s) and _NO_DATA.search(s) for s in _sentences(answer)
-    )
+    return any(OUT_OF_DATA_TOPIC.search(s) and _NO_DATA.search(s) for s in _sentences(answer))

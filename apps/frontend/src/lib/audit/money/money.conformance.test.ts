@@ -85,4 +85,3 @@ it("money", () => {
   // @ts-expect-error non-ExchangeRate rejected
   E(() => convert(M("100.00"), "1.35")).toThrow(FloatNotAllowedError);
 });
-// AC2.21.1

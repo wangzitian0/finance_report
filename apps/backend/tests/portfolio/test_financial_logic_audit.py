@@ -40,11 +40,11 @@ async def _investment_position(db: AsyncSession, test_user, asset_identifier: st
     return position
 
 
-def test_AC17_11_4_source_document_links_ignore_non_structured_payloads():
+def test_source_document_links_ignore_non_structured_payloads():
     assert _source_document_links("legacy-import") == []
 
 
-async def test_AC17_11_1_3_returns_exclude_unrelated_bank_transactions(db: AsyncSession, test_user):
+async def test_returns_exclude_unrelated_bank_transactions(db: AsyncSession, test_user):
     pos = await _investment_position(db, test_user, "XIRRAUDIT")
     today = date.today()
     start_year, start_30 = today - timedelta(days=365), today - timedelta(days=30)
@@ -116,9 +116,7 @@ async def test_AC17_11_1_3_returns_exclude_unrelated_bank_transactions(db: Async
     assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), mwr == xirr, twr) == (True, True, Decimal("10.0"))
 
 
-async def test_AC17_11_2_summary_ytd_amounts_convert_to_presentation_currency(
-    client: AsyncClient, db: AsyncSession, test_user
-):
+async def test_summary_ytd_amounts_convert_to_presentation_currency(client: AsyncClient, db: AsyncSession, test_user):
     pos = await _investment_position(db, test_user, "USDAUDIT")
     today = date.today()
     jan1 = date(today.year, 1, 1)

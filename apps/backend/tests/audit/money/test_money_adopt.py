@@ -23,12 +23,12 @@ pytestmark = pytest.mark.no_db
         (Decimal("10"), Decimal("19"), Decimal("9"), None),
     ],
 )
-def test_AC2_22_2_balance_check_is_byte_identical(opening, closing, net, currency) -> None:
+def test_balance_check_is_byte_identical(opening, closing, net, currency) -> None:
     expected_legacy = opening + net
     assert balance_check(opening, closing, net, currency) == (expected_legacy, abs(closing - expected_legacy))
 
 
-def test_AC2_22_money_adoption_boundaries() -> None:
+def test_money_adoption_boundaries() -> None:
     result = validate_balance_per_currency(
         {
             "balances": [

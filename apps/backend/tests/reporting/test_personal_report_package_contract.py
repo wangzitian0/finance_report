@@ -130,7 +130,7 @@ def _make_pair_entry(
     return entry
 
 
-def test_AC5_9_AC5_11_AC5_12_package_contract_and_notes():
+def test_package_contract_and_notes():
     payload = _package_contract_fixture().model_dump(mode="json")
     sections = {s["section_id"]: s for s in payload["sections"]}
     assert (payload["package_id"], payload["version"]) == ("personal-financial-report-package", "1.0") and list(
@@ -156,7 +156,7 @@ def test_AC5_9_AC5_11_AC5_12_package_contract_and_notes():
         "as_of",
         "period",
         "period",
-        "EPIC-017",
+        "portfolio",
         ["total_assets", "total_liabilities", "total_equity", "equation_delta"],
     )
     assert "annualized_total" in sections["annualized_income_long_term"]["decimal_total_fields"] and all(
@@ -210,7 +210,7 @@ def test_AC5_9_AC5_11_AC5_12_package_contract_and_notes():
         notes["source-confidence-review"]["owner_epic"],
         notes["basis-of-preparation"]["source_state"],
         notes["valuation-basis"]["source_state"],
-    ) == ("EPIC-005", "EPIC-011", "EPIC-017", "EPIC-018", "package_contract", "manual_valuation_snapshots")
+    ) == ("reporting", "pricing", "portfolio", "reconciliation", "package_contract", "manual_valuation_snapshots")
 
 
 @pytest.mark.parametrize(
@@ -220,7 +220,7 @@ def test_AC5_9_AC5_11_AC5_12_package_contract_and_notes():
         (PersonalReportPackageDocumentLifecycle.FROZEN, "identity does not match"),
     ],
 )
-def test_AC5_12_2_package_snapshot_document_version_guards(lifecycle, match_msg):
+def test_package_snapshot_document_version_guards(lifecycle, match_msg):
     created_at = datetime(2026, 7, 19, tzinfo=UTC)
     legacy = ReportSnapshot(
         id=uuid4(),
@@ -266,7 +266,7 @@ def test_AC5_12_2_package_snapshot_document_version_guards(lifecycle, match_msg)
         ),
     ],
 )
-def test_AC5_12_2_package_document_lifecycle_validation(overrides, match_msg):
+def test_package_document_lifecycle_validation(overrides, match_msg):
     frozen = _package_document(
         readiness_state="ready",
         blocking_count=0,
@@ -448,7 +448,7 @@ async def _install_trace_anchored_package_fixture(
     return disp_txn.id
 
 
-async def test_AC5_19_1_package_generate_creates_draft_or_trusted_snapshot(
+async def test_package_generate_creates_draft_or_trusted_snapshot(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):
     await _patch_package_snapshot_inputs(monkeypatch, readiness_state="blocked", blocking_count=1)
@@ -497,7 +497,7 @@ async def test_AC5_19_1_package_generate_creates_draft_or_trusted_snapshot(
     ) and trusted.document.package_decision_id is not None
 
 
-async def test_AC_extraction_disposition_7_frozen_package_persists_trace_bound_policy_snapshot(
+async def test_extraction_disposition_7_frozen_package_persists_trace_bound_policy_snapshot(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(settings, "enable_ai_classification", False)
@@ -544,7 +544,7 @@ async def test_AC_extraction_disposition_7_frozen_package_persists_trace_bound_p
     )
 
 
-async def test_AC_reporting_package_document_5_trace_and_snapshot_rollback_together(
+async def test_reporting_package_document_5_trace_and_snapshot_rollback_together(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):
     await _install_trace_anchored_package_fixture(db, test_user, monkeypatch, fault_after_trace_flush=True)
@@ -567,7 +567,7 @@ async def test_AC_reporting_package_document_5_trace_and_snapshot_rollback_toget
     )
 
 
-async def test_AC5_19_2_and_export_snapshot_user_scoped_and_immutable(
+async def test_export_snapshot_user_scoped_and_immutable(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):
     await _patch_package_snapshot_inputs(
@@ -635,7 +635,7 @@ async def test_AC5_19_2_and_export_snapshot_user_scoped_and_immutable(
     )
 
 
-async def test_AC5_13_1_AC5_13_2_package_traceability_endpoints(db: AsyncSession, test_user: User):
+async def test_package_traceability_endpoints(db: AsyncSession, test_user: User):
     today = date.today()
     payload = PersonalReportPackageTraceabilityResponse.model_validate(
         await _traceability_payload(db, user_id=test_user.id, start_date=today, end_date=today, as_of_date=today)
@@ -683,9 +683,7 @@ async def test_AC5_13_1_AC5_13_2_package_traceability_endpoints(db: AsyncSession
     )
 
 
-async def test_AC5_13_5_package_traceability_returns_dynamic_current_user_identifiers(
-    db: AsyncSession, test_user: User
-):
+async def test_package_traceability_returns_dynamic_current_user_identifiers(db: AsyncSession, test_user: User):
     rdate, stmt_txn_id, other = date(2026, 5, 31), uuid4(), await UserFactory.create_async(db)
     bank, income, inv = [
         await AccountFactory.create_async(db, user_id=test_user.id, name=n, type=t)
@@ -828,7 +826,7 @@ async def test_AC5_13_5_package_traceability_returns_dynamic_current_user_identi
     )
 
 
-async def test_AC11_9_10_package_traceability_surfaces_manual_valuation_basis(db: AsyncSession, test_user: User):
+async def test_package_traceability_surfaces_manual_valuation_basis(db: AsyncSession, test_user: User):
     rdate = date(2026, 5, 31)
     with_b = ManualValuationSnapshot(
         user_id=test_user.id,
@@ -878,9 +876,7 @@ async def test_AC11_9_10_package_traceability_surfaces_manual_valuation_basis(db
         (AccountType.ASSET, Direction.DEBIT, "balance_sheet.total_assets", True),
     ],
 )
-async def test_AC19_10_1_traceability_renders_only_ledger_owned_source_membership(
-    account_type, direction, line_id, dedup
-):
+async def test_traceability_renders_only_ledger_owned_source_membership(account_type, direction, line_id, dedup):
     jl = JournalLineContribution(
         line_id=uuid4(),
         account_id=uuid4(),
@@ -926,7 +922,7 @@ async def test_AC19_10_1_traceability_renders_only_ledger_owned_source_membershi
     ) == ("decision_anchored_journal", "unproven")
 
 
-async def test_AC18_8_4_AC18_8_7_and_AC19_10_1_ledger_decision_boundary(db: AsyncSession, test_user: User):
+async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
     rdate, unk_id = date(2026, 5, 31), uuid4()
     bank, income = (
         await AccountFactory.create_async(db, user_id=test_user.id, name="Evidence Trace Bank", type=AccountType.ASSET),

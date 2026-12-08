@@ -40,12 +40,8 @@ EXPECTED_NET_INCOME = EXPECTED_TOTAL_INCOME - EXPECTED_TOTAL_EXPENSES
 EXPECTED_ENDING_CASH = INITIAL_OPENING_BALANCE + EXPECTED_NET_INCOME
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
 DISPOSITIONS = {
-    "salary credit acme": FixtureDisposition(
-        "income", "INCOME", "Monthly salary credit", "SALARY"
-    ),
-    "rent payment landlord": FixtureDisposition(
-        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
-    ),
+    "salary credit acme": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY"),
+    "rent payment landlord": FixtureDisposition("expense", "EXPENSE", "Monthly rent expense", "HOUSING"),
 }
 
 
@@ -59,12 +55,8 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
         async with httpx.AsyncClient(
             headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
         ) as client:
-            await assert_pinned_via_client(
-                client, record_property, reconnects=reconnects
-            )
-            account_id = await create_account(
-                client, "Twelve Month Proof Savings", currency=CURRENCY
-            )
+            await assert_pinned_via_client(client, record_property, reconnects=reconnects)
+            account_id = await create_account(client, "Twelve Month Proof Savings", currency=CURRENCY)
             await create_opening_balances(
                 client,
                 entry_date="2025-12-31",
@@ -136,8 +128,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                 bs["is_balanced"] is True
                 and Decimal(str(bs["equation_delta"])) == Decimal("0.00")
                 and Decimal(str(bs["total_assets"])) == EXPECTED_ENDING_CASH
-                and Decimal(str(bs["total_equity"])) + Decimal(str(bs["net_income"]))
-                == EXPECTED_ENDING_CASH
+                and Decimal(str(bs["total_equity"])) + Decimal(str(bs["net_income"])) == EXPECTED_ENDING_CASH
             )
             inc = await get_json(
                 client,
@@ -184,9 +175,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                 len(
                     [
                         s
-                        for s in (
-                            await get_json(client, "/statements", reconnects=reconnects)
-                        )["items"]
+                        for s in (await get_json(client, "/statements", reconnects=reconnects))["items"]
                         if s["status"] == "approved"
                     ]
                 )
@@ -199,11 +188,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                 as_of=YEAR_END,
             )
             acct_cov = next(
-                (
-                    item
-                    for item in coverage.get("items", [])
-                    if str(item.get("account_id")) == str(account_id)
-                ),
+                (item for item in coverage.get("items", []) if str(item.get("account_id")) == str(account_id)),
                 None,
             )
             assert (
@@ -218,13 +203,9 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
             wait_until="domcontentloaded",
         )
         for sel in ("#assets", "#equity"):
-            await expect(page.locator(sel)).to_contain_text(
-                f"{EXPECTED_ENDING_CASH:,.2f}", timeout=30000
-            )
+            await expect(page.locator(sel)).to_contain_text(f"{EXPECTED_ENDING_CASH:,.2f}", timeout=30000)
         await page.goto(
-            get_url(
-                f"/reports?tab=income-statement&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"
-            ),
+            get_url(f"/reports?tab=income-statement&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"),
             wait_until="domcontentloaded",
         )
         for label, val in (
@@ -232,30 +213,22 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
             ("Total Expenses", EXPECTED_TOTAL_EXPENSES),
             ("Net Income", EXPECTED_NET_INCOME),
         ):
-            await expect(page.locator(".card").filter(has_text=label)).to_contain_text(
-                f"{val:,.2f}", timeout=30000
-            )
+            await expect(page.locator(".card").filter(has_text=label)).to_contain_text(f"{val:,.2f}", timeout=30000)
         await page.goto(
-            get_url(
-                f"/reports?tab=cash-flow&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"
-            ),
+            get_url(f"/reports?tab=cash-flow&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"),
             wait_until="domcontentloaded",
         )
         for caption, val in (
             ("Net Cash Flow", EXPECTED_NET_INCOME),
             ("Ending Cash", EXPECTED_ENDING_CASH),
         ):
-            await expect(
-                page.locator(".card").filter(has=page.get_by_text(caption, exact=True))
-            ).to_contain_text(f"{val:,.2f}", timeout=30000)
-            await expect(page.get_by_label("Cash reconciliation")).to_contain_text(
+            await expect(page.locator(".card").filter(has=page.get_by_text(caption, exact=True))).to_contain_text(
                 f"{val:,.2f}", timeout=30000
             )
+            await expect(page.get_by_label("Cash reconciliation")).to_contain_text(f"{val:,.2f}", timeout=30000)
         await page.goto(get_url("/statements"), wait_until="domcontentloaded")
         await page.locator("main").wait_for(state="visible", timeout=30000)
-        await expect(page.get_by_text(f"{TOTAL_MONTHS} total")).to_be_visible(
-            timeout=30000
-        )
+        await expect(page.get_by_text(f"{TOTAL_MONTHS} total")).to_be_visible(timeout=30000)
         for expected_filename in uploaded_filenames:
             row = page.locator(".relative.block").filter(has_text=expected_filename)
             await expect(row).to_be_visible(timeout=30000)

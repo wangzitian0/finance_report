@@ -43,12 +43,8 @@ CURRENCY, OPENING, SALARY, RENT = (
 CLOSING = OPENING + SALARY - RENT
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
 DISPOSITIONS = {
-    "Salary Credit ACME": FixtureDisposition(
-        "income", "INCOME", "Monthly salary credit", "SALARY"
-    ),
-    "Rent Payment Landlord": FixtureDisposition(
-        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
-    ),
+    "Salary Credit ACME": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY"),
+    "Rent Payment Landlord": FixtureDisposition("expense", "EXPENSE", "Monthly rent expense", "HOUSING"),
 }
 REPORT_CITATIONS = {
     "balance_sheet.total_equity": "/reports?tab=balance-sheet",
@@ -68,17 +64,11 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
             timeout=ANSWER_TIMEOUT_SECONDS,
         )
     except TimeoutError:
-        pytest.fail(
-            f"the assistant gave no full answer within {ANSWER_TIMEOUT_SECONDS} s: {question!r}"
-        )
+        pytest.fail(f"the assistant gave no full answer within {ANSWER_TIMEOUT_SECONDS} s: {question!r}")
     seconds = round(time.monotonic() - started, 1)
-    assert resp.status_code == 200, EMPTY_ANSWER_FAILURE.format(
-        seconds=seconds, question=question
-    )
+    assert resp.status_code == 200, EMPTY_ANSWER_FAILURE.format(seconds=seconds, question=question)
     parsed = parse_chat_sse_stream(resp.text, resp.headers)
-    assert parsed.text.strip(), EMPTY_ANSWER_FAILURE.format(
-        seconds=seconds, question=question
-    )
+    assert parsed.text.strip(), EMPTY_ANSWER_FAILURE.format(seconds=seconds, question=question)
     assert parsed.advisor_metadata is not None, (
         f"the answer has no X-Advisor-Metadata header or SSE metadata: {resp.text}"
     )
@@ -97,19 +87,13 @@ async def test_assistant_answers_from_the_data_of_the_user(
         verify=e2e_tls_verify(),
         timeout=120.0,
     ) as client:
-        health = await assert_pinned_via_client(
-            client, record_property, reason="the assistant chat proof"
-        )
+        health = await assert_pinned_via_client(client, record_property, reason="the assistant chat proof")
         today = datetime.fromisoformat(health["timestamp"]).date()
         month_start = today.replace(day=1)
-        month_end = month_start.replace(
-            day=calendar.monthrange(month_start.year, month_start.month)[1]
-        )
+        month_end = month_start.replace(day=calendar.monthrange(month_start.year, month_start.month)[1])
         record_property("server_today", today.isoformat())
 
-        account_id = await create_account(
-            client, "Assistant Journey Savings", currency=CURRENCY
-        )
+        account_id = await create_account(client, "Assistant Journey Savings", currency=CURRENCY)
         await create_opening_balances(
             client,
             entry_date=(month_start - timedelta(days=1)).isoformat(),
@@ -121,10 +105,7 @@ async def test_assistant_answers_from_the_data_of_the_user(
         csv_text = "\n".join(
             [
                 CSV_HEADER,
-                *(
-                    f"{CURRENCY},{month_start},{month_end},{OPENING},{CLOSING},{month_start},{d},{a}"
-                    for d, a in rows
-                ),
+                *(f"{CURRENCY},{month_start},{month_end},{OPENING},{CLOSING},{month_start},{d},{a}" for d, a in rows),
                 "",
             ]
         )
@@ -160,8 +141,7 @@ async def test_assistant_answers_from_the_data_of_the_user(
             currency=CURRENCY,
         )
         oracle = {
-            "net_worth": Decimal(str(bs["total_assets"]))
-            - Decimal(str(bs["total_liabilities"])),
+            "net_worth": Decimal(str(bs["total_assets"])) - Decimal(str(bs["total_liabilities"])),
             "income": Decimal(str(inc["total_income"])),
             "expenses": Decimal(str(inc["total_expenses"])),
         }
@@ -173,27 +153,14 @@ async def test_assistant_answers_from_the_data_of_the_user(
             "assistant_citations",
             ",".join(c.get("source_ref", "") for c in metadata.get("citations", [])),
         )
-        assert (
-            datetime.fromisoformat(
-                (await get_json(client, "/health"))["timestamp"]
-            ).date()
-            == today
-        )
+        assert datetime.fromisoformat((await get_json(client, "/health"))["timestamp"]).date() == today
         assert not (misstated := misstated_metrics(answer, oracle)), (
             f"expected {oracle}, found {misstated}. Answer: {answer[:1200]}"
         )
-        cited = {
-            c.get("source_ref"): c
-            for c in metadata.get("citations", [])
-            if isinstance(c, dict)
-        }
+        cited = {c.get("source_ref"): c for c in metadata.get("citations", []) if isinstance(c, dict)}
         for source_ref, href in REPORT_CITATIONS.items():
             citation = cited.get(source_ref)
-            assert (
-                citation
-                and citation.get("href") == href
-                and citation.get("confidence_tier") != "UNAVAILABLE"
-            )
+            assert citation and citation.get("href") == href and citation.get("confidence_tier") != "UNAVAILABLE"
 
         refusal, _, refusal_seconds = await _ask(client, OUT_OF_DATA_QUESTION)
         record_property("out_of_data_answer_seconds", refusal_seconds)

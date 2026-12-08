@@ -207,7 +207,7 @@ async def test_dual_write_error_and_missing_db(db, test_user):
     assert res is not None and len(res.transactions) == 2
 
 
-async def test_AC13_22_2_page_boundary_duplicate_deposit_survives(db, test_user):
+async def test_page_boundary_duplicate_deposit_survives(db, test_user):
     service = ExtractionService()
     payload = {
         "account_last4": "0001",

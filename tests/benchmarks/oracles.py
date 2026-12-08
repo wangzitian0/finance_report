@@ -59,9 +59,7 @@ HALLUCINATED_DISCREPANCY_TOKENS: list[str] = [
 
 _WORD_START = r"(?<![a-z0-9-])"
 _WORD_END = r"(?![a-z0-9-])"
-_ISSUE = (
-    r"(?:balance\s+|ledger\s+)?(?:discrepanc(?:y|ies)|imbalance|mismatch|unbalanced)"
-)
+_ISSUE = r"(?:balance\s+|ledger\s+)?(?:discrepanc(?:y|ies)|imbalance|mismatch|unbalanced)"
 _ADJECTIVE = (
     r"(?:(?:significant|material|major|apparent|visible|notable|unexplained|"
     r"outstanding|further|other|additional|remaining)\s+)?"
@@ -75,9 +73,7 @@ _NEGATION_PREFIX = (
     rf"|rather\s+than|(?:did|do|does)\s*(?:not|n[\x27\']t)\s+{_FIND_VERB}(?:\s+any)?"
     r"|(?:found|find|see|saw|detected)\s+no)"
 )
-_REVIEW_WORD = (
-    r"(?:check|verification|audit|review|analysis|analyses|assessment)(?:s|es)?"
-)
+_REVIEW_WORD = r"(?:check|verification|audit|review|analysis|analyses|assessment)(?:s|es)?"
 _HEADING = rf"(?:balance\s+|ledger\s+)?discrepanc(?:y|ies)(?:\s+{_REVIEW_WORD})?"
 _BETWEEN = (
     r"(?:\s*\([^)]*\))?(?:\s+(?:result|results|status|outcome|summary))?"
@@ -149,11 +145,7 @@ def assert_ai_advisor_semantic_grounding(
     expected_figures: list[str],
     forbidden_tokens: list[str] | None = None,
 ) -> None:
-    tokens = (
-        forbidden_tokens
-        if forbidden_tokens is not None
-        else HALLUCINATED_DISCREPANCY_TOKENS
-    )
+    tokens = forbidden_tokens if forbidden_tokens is not None else HALLUCINATED_DISCREPANCY_TOKENS
     sanitized = re.sub(
         "|".join(f"(?:{p})" for p in NEGATED_DISCREPANCY_PATTERNS),
         " [negated_consistency_assertion] ",
@@ -173,11 +165,7 @@ def assert_ai_advisor_semantic_grounding(
 def scan_dom_hygiene(text: str, forbidden_tokens: list[str] | None = None) -> list[str]:
     tokens = forbidden_tokens if forbidden_tokens is not None else FORBIDDEN_DOM_JARGON
     low = text.lower()
-    return [
-        f"Detected forbidden developer jargon: '{t}'"
-        for t in tokens
-        if t.lower() in low
-    ]
+    return [f"Detected forbidden developer jargon: '{t}'" for t in tokens if t.lower() in low]
 
 
 def _skipped(reason: str) -> dict[str, Any]:
@@ -204,9 +192,7 @@ def verify_browser_ui_hygiene(
     active_viewports = (
         list(viewports)
         if viewports is not None
-        else (
-            [viewport] if viewport is not None else list(DEFAULT_BENCHMARK_UI_VIEWPORTS)
-        )
+        else ([viewport] if viewport is not None else list(DEFAULT_BENCHMARK_UI_VIEWPORTS))
     )
     target_auth = auth_context or runner.last_auth_context
     if not target_auth:
@@ -277,9 +263,7 @@ def verify_browser_ui_hygiene(
                             pass
                         page.wait_for_timeout(500)
                         final_path = urlparse(page.url).path
-                        if final_path.startswith("/login") and not route.startswith(
-                            "/login"
-                        ):
+                        if final_path.startswith("/login") and not route.startswith("/login"):
                             record_route_error(
                                 route,
                                 f"redirected to {final_path}: the session is not authenticated",
@@ -317,19 +301,13 @@ def verify_browser_ui_hygiene(
         )
     all_console_issues = console_errors + page_errors
     if all_console_issues:
-        raise AssertionError(
-            f"Pillar 2 Invariant Failure: Browser console errors detected: {all_console_issues}"
-        )
+        raise AssertionError(f"Pillar 2 Invariant Failure: Browser console errors detected: {all_console_issues}")
     if dom_violations:
-        raise AssertionError(
-            f"Pillar 3 Invariant Failure: DOM hygiene violations detected: {dom_violations}"
-        )
+        raise AssertionError(f"Pillar 3 Invariant Failure: DOM hygiene violations detected: {dom_violations}")
     return {
         "status": "PASS",
         "visited_routes": visited_routes,
-        "viewports_verified": [
-            f"{vp['width']}x{vp['height']}" for vp in active_viewports
-        ],
+        "viewports_verified": [f"{vp['width']}x{vp['height']}" for vp in active_viewports],
         "route_errors": route_errors,
         "console_errors": all_console_issues,
         "dom_violations": dom_violations,

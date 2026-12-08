@@ -64,9 +64,7 @@ class AuthState:
 def e2e_tls_verify(app_url: str = APP_URL) -> bool:
     """Verify TLS certificates for remote E2E targets unless localhost or explicitly overridden."""
     host = (urlparse(app_url).hostname or "").lower()
-    insecure = host in {"localhost", "127.0.0.1"} or os.getenv(
-        "E2E_INSECURE_TLS", ""
-    ).lower() in {
+    insecure = host in {"localhost", "127.0.0.1"} or os.getenv("E2E_INSECURE_TLS", "").lower() in {
         "1",
         "true",
         "yes",
@@ -97,9 +95,7 @@ def verify_session_target(
     health_url, ctx = api_url("/health", app_url), ssl.create_default_context()
     if os.getenv("E2E_INSECURE_TLS", "").lower() in {"1", "true", "yes"}:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-    req = urllib.request.Request(
-        health_url, headers={"User-Agent": HANDSHAKE_USER_AGENT}
-    )
+    req = urllib.request.Request(health_url, headers={"User-Agent": HANDSHAKE_USER_AGENT})
     last_exc: Exception | None = None
     live_sha: str | None = None
     cf_ray: str | None = None
@@ -129,38 +125,23 @@ def verify_session_target(
     report_path_quality(
         api_url("/livez", app_url),
         ctx,
-        lambda line: (
-            reporter.write_line(line) if reporter else print(line, file=sys.stderr)
-        ),
+        lambda line: (reporter.write_line(line) if reporter else print(line, file=sys.stderr)),
         fetch=(lambda: cf_ray) if cf_ray is not None else None,
     )
 
 
-async def capture_page_failure_diagnostics(
-    item: object, page: object | None = None
-) -> Path | None:
+async def capture_page_failure_diagnostics(item: object, page: object | None = None) -> Path | None:
     if getattr(item, "_e2e_diagnostics_captured", False):
         return getattr(item, "_e2e_diagnostics_dir", None)
     pages = list(getattr(item, "_e2e_pages", []))
-    target = page or next(
-        (p for p in reversed(pages) if not p.is_closed()), pages[-1] if pages else None
-    )
+    target = page or next((p for p in reversed(pages) if not p.is_closed()), pages[-1] if pages else None)
     if target is None:
         return None
     setattr(item, "_e2e_diagnostics_captured", True)
     nodeid = (
-        _NODEID_UNSAFE_RE.sub(
-            "__", str(getattr(item, "nodeid", "unknown_test")).strip()
-        ).strip("._-")
-        or "unknown_test"
+        _NODEID_UNSAFE_RE.sub("__", str(getattr(item, "nodeid", "unknown_test")).strip()).strip("._-") or "unknown_test"
     )
-    artifact_dir = (
-        Path(
-            os.getenv("E2E_FAILURE_ARTIFACT_DIR")
-            or ROOT / "test-results" / "e2e-failures"
-        )
-        / nodeid
-    )
+    artifact_dir = Path(os.getenv("E2E_FAILURE_ARTIFACT_DIR") or ROOT / "test-results" / "e2e-failures") / nodeid
     artifact_dir.mkdir(parents=True, exist_ok=True)
     setattr(item, "_e2e_diagnostics_dir", artifact_dir)
     raw_text = ""
@@ -173,15 +154,11 @@ async def capture_page_failure_diagnostics(
     except Exception:
         pass
     (artifact_dir / "page-text.txt").write_text(
-        redact_playwright_auth_headers(raw_text)
-        .encode("utf-8")[:PAGE_TEXT_MAX_BYTES]
-        .decode("utf-8", errors="ignore"),
+        redact_playwright_auth_headers(raw_text).encode("utf-8")[:PAGE_TEXT_MAX_BYTES].decode("utf-8", errors="ignore"),
         encoding="utf-8",
     )
     (artifact_dir / "page-errors.txt").write_text(
-        redact_playwright_auth_headers(
-            "\n".join(getattr(item, "_e2e_diagnostic_errors", []))
-        ),
+        redact_playwright_auth_headers("\n".join(getattr(item, "_e2e_diagnostic_errors", []))),
         encoding="utf-8",
     )
     return artifact_dir
@@ -191,11 +168,7 @@ def scrub_report_longrepr(report: object) -> None:
     longrepr = getattr(report, "longrepr", None)
     if isinstance(longrepr, str):
         report.longrepr = redact_playwright_auth_headers(longrepr)  # type: ignore[attr-defined]
-    elif (
-        isinstance(longrepr, tuple)
-        and len(longrepr) == 3
-        and isinstance(longrepr[2], str)
-    ):
+    elif isinstance(longrepr, tuple) and len(longrepr) == 3 and isinstance(longrepr[2], str):
         report.longrepr = (
             longrepr[0],
             longrepr[1],
@@ -220,27 +193,17 @@ async def register_e2e_user(
         f"{prefix}-{uuid.uuid4().hex[:8]}@test.example.com",
         "E2ETestPassword123!",
     )
-    skip_ai = (
-        disable_auto_accept
-        if disable_ai_classification is None
-        else disable_ai_classification
-    )
+    skip_ai = disable_auto_accept if disable_ai_classification is None else disable_ai_classification
     try:
-        async with httpx.AsyncClient(
-            verify=e2e_tls_verify(base_url), timeout=30.0
-        ) as client:
+        async with httpx.AsyncClient(verify=e2e_tls_verify(base_url), timeout=30.0) as client:
             resp = await client.post(
                 api_url("/auth/register", base_url),
                 json={"email": state.email, "password": state.password},
             )
-            assert resp.status_code in (200, 201), (
-                f"Failed to register {prefix} user: {resp.status_code} - {resp.text}"
-            )
+            assert resp.status_code in (200, 201), f"Failed to register {prefix} user: {resp.status_code} - {resp.text}"
             data = resp.json()
             state.user_id, state.access_token = data.get("id"), data.get("access_token")
-            assert state.user_id and state.access_token, (
-                f"Registration response invalid: {data}"
-            )
+            assert state.user_id and state.access_token, f"Registration response invalid: {data}"
             settings_patch: dict[str, bool] = {}
             if disable_auto_accept:
                 settings_patch["auto_accept_ai_suggestions"] = False
@@ -290,19 +253,13 @@ async def open_authenticated_page(
     await page.goto(f"{base_url}/", wait_until="domcontentloaded")
     await page.wait_for_load_state("domcontentloaded")
     if "/login" in page.url:
-        pytest.fail(
-            f"authenticated_page fixture failed: redirected to login. URL: {page.url}"
-        )
+        pytest.fail(f"authenticated_page fixture failed: redirected to login. URL: {page.url}")
     return page
 
 
 async def auth_headers(page: Page, base_url: str = APP_URL) -> dict[str, str]:
     cookie = next(
-        (
-            c
-            for c in await page.context.cookies(base_url)
-            if c["name"] == "finance_access_token"
-        ),
+        (c for c in await page.context.cookies(base_url) if c["name"] == "finance_access_token"),
         None,
     )
     assert cookie, "authenticated Playwright context is missing auth cookie"
@@ -337,9 +294,7 @@ async def post_json(
     label: str = "",
 ) -> Any:
     resp = await client.post(api_url(path, base_url), json=json)
-    assert resp.status_code in expected_status, (
-        f"POST {label or path} failed: {resp.status_code} {resp.text}"
-    )
+    assert resp.status_code in expected_status, f"POST {label or path} failed: {resp.status_code} {resp.text}"
     return resp.json()
 
 
@@ -357,9 +312,7 @@ async def assert_pinned_via_client(
     health = await get_json(client, "/health", base_url=base_url, reconnects=reconnects)
     fe_url = get_url("/frontend-version.json", base_url)
     fe_resp = (
-        await get_with_reconnect(client, fe_url, reconnects)
-        if reconnects is not None
-        else await client.get(fe_url)
+        await get_with_reconnect(client, fe_url, reconnects) if reconnects is not None else await client.get(fe_url)
     )
     assert fe_resp.status_code == 200, "frontend deployment version must be observable"
     fe_json = fe_resp.json()
@@ -405,10 +358,7 @@ async def assert_default_ai_settings(client: httpx.AsyncClient) -> None:
 
 
 def unique_pdf_copy(src: Path) -> Path:
-    dest = (
-        Path(tempfile.mkdtemp())
-        / f"{src.stem}_{int(time.time() * 1000) % 1000000}{src.suffix}"
-    )
+    dest = Path(tempfile.mkdtemp()) / f"{src.stem}_{int(time.time() * 1000) % 1000000}{src.suffix}"
     shutil.copy2(src, dest)
     with dest.open("ab") as fh:
         fh.write(f"\n%% E2E test run {uuid.uuid4()}\n".encode())
@@ -476,9 +426,7 @@ async def wait_for_statement(
                     f"{gate_name} gate rejected statement {statement_id}: {last_payload.get('validation_error')}",
                     statement=last_payload,
                 )
-            pytest.fail(
-                f"statement {statement_id} ended in {status}: {last_payload.get('validation_error')}"
-            )
+            pytest.fail(f"statement {statement_id} ended in {status}: {last_payload.get('validation_error')}")
         if status in target_statuses:
             assert not require_transactions or last_payload.get("transactions"), (
                 f"parsed statement {statement_id} has no transactions: {last_payload}"
@@ -503,17 +451,13 @@ async def poll_statement_via_page(
 ) -> dict[str, Any]:
     deadline, last = asyncio.get_running_loop().time() + timeout_ms / 1000, None
     while asyncio.get_running_loop().time() < deadline:
-        resp = await page.request.get(
-            get_url(f"/api/statements/{statement_id}", base_url)
-        )
+        resp = await page.request.get(get_url(f"/api/statements/{statement_id}", base_url))
         assert resp.status == 200, await resp.text()
         last = await resp.json()
         if last.get("status") in target_statuses:
             return last
         await page.wait_for_timeout(poll_ms)
-    pytest.fail(
-        f"statement {statement_id} never reached {target_statuses} within {timeout_ms}ms; last={last}"
-    )
+    pytest.fail(f"statement {statement_id} never reached {target_statuses} within {timeout_ms}ms; last={last}")
 
 
 async def upload_parse_and_approve_csv(
@@ -576,37 +520,22 @@ async def upload_statement_via_ui(
     from playwright.async_api import expect
 
     await page.goto(get_url("/upload", base_url), wait_until="domcontentloaded")
-    container = (
-        page.locator("details").filter(has_text="CSV import") if csv_mode else page
-    )
+    container = page.locator("details").filter(has_text="CSV import") if csv_mode else page
     if csv_mode:
         await container.locator("summary").click()
-        await container.locator('[data-testid="uploader-institution-csv"]').fill(
-            institution
-        )
+        await container.locator('[data-testid="uploader-institution-csv"]').fill(institution)
         await page.set_input_files('[data-testid="uploader-file-csv"]', str(file_path))
     else:
-        await page.locator('[data-testid="uploader-institution-statement"]').fill(
-            institution
-        )
-        await page.set_input_files(
-            '[data-testid="uploader-file-statement"]', str(file_path)
-        )
-    await expect(
-        container.locator("p.font-medium", has_text=file_path.name)
-    ).to_be_visible(timeout=10000)
+        await page.locator('[data-testid="uploader-institution-statement"]').fill(institution)
+        await page.set_input_files('[data-testid="uploader-file-statement"]', str(file_path))
+    await expect(container.locator("p.font-medium", has_text=file_path.name)).to_be_visible(timeout=10000)
     async with page.expect_response(
-        lambda r: (
-            r.request.method == "POST"
-            and r.url.split("?", 1)[0].endswith("/api/statements")
-        ),
+        lambda r: (r.request.method == "POST" and r.url.split("?", 1)[0].endswith("/api/statements")),
         timeout=60000,
     ) as info:
         await container.get_by_role("button", name="Upload & Parse Statement").click()
     resp = await info.value
-    assert resp.status in (200, 201, 202) and (sid := (await resp.json()).get("id")), (
-        f"Upload failed: {resp.status}"
-    )
+    assert resp.status in (200, 201, 202) and (sid := (await resp.json()).get("id")), f"Upload failed: {resp.status}"
     return str(sid)
 
 
@@ -629,9 +558,7 @@ async def setup_runner_page(
         stmt_id = runner.upload_statement(client, csv_bytes, "operations.csv")
         runner.wait_for_statement_parsed(client, stmt_id)
     assert runner.last_auth_context is not None
-    await BenchUiBridge.inject_runner_session_to_browser(
-        page, runner.last_auth_context, base_url
-    )
+    await BenchUiBridge.inject_runner_session_to_browser(page, runner.last_auth_context, base_url)
     return stmt_id
 
 
@@ -743,22 +670,14 @@ async def import_brokerage_and_holdings(
         label="brokerage import",
     )
     assert imp["parsed_positions"] > 0, f"no brokerage positions imported: {imp}"
-    holdings = (await get_json(client, "/portfolio/holdings", base_url=base_url))[
-        "items"
-    ]
-    assert len(holdings) >= imp["parsed_positions"], (
-        f"missing imported holdings: {holdings}"
-    )
+    holdings = (await get_json(client, "/portfolio/holdings", base_url=base_url))["items"]
+    assert len(holdings) >= imp["parsed_positions"], f"missing imported holdings: {holdings}"
     return imp["parsed_positions"], holdings
 
 
 def line_total(lines: list[dict[str, Any]], token: str | None = None) -> Decimal:
     filtered = (
-        lines
-        if token is None
-        else [
-            line for line in lines if token.lower() in str(line.get("name", "")).lower()
-        ]
+        lines if token is None else [line for line in lines if token.lower() in str(line.get("name", "")).lower()]
     )
     return money_amount(
         sum(
@@ -768,16 +687,10 @@ def line_total(lines: list[dict[str, Any]], token: str | None = None) -> Decimal
     )
 
 
-def assert_statement_rows_equal(
-    actual_txns: list[dict[str, Any]], expected_events: list[dict[str, Any]]
-) -> None:
+def assert_statement_rows_equal(actual_txns: list[dict[str, Any]], expected_events: list[dict[str, Any]]) -> None:
     assert sorted(
-        (t["txn_date"], Decimal(str(t["amount"])), t["direction"], t["currency"])
-        for t in actual_txns
-    ) == sorted(
-        (e["date"], Decimal(e["amount"]), e["direction"], e["currency"])
-        for e in expected_events
-    )
+        (t["txn_date"], Decimal(str(t["amount"])), t["direction"], t["currency"]) for t in actual_txns
+    ) == sorted((e["date"], Decimal(e["amount"]), e["direction"], e["currency"]) for e in expected_events)
 
 
 @dataclass(frozen=True)
@@ -804,9 +717,7 @@ async def wait_for_no_active_statement_runs(
     """Poll GET /statements/{statement_id}/runs until no extract/classify run is requested or running."""
     deadline = time.monotonic() + timeout_seconds
     while True:
-        payload = await get_json(
-            client, f"/statements/{statement_id}/runs", base_url=base_url
-        )
+        payload = await get_json(client, f"/statements/{statement_id}/runs", base_url=base_url)
         runs = payload.get("runs") or []
         if not any(run.get("state") in {"requested", "running"} for run in runs):
             return runs

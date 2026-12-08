@@ -80,7 +80,7 @@ async def _count_users(engine, user_id) -> int:
 
 
 @pytest.mark.parametrize("through", ["the engine of the test", "a second engine"])
-async def test_AC_test_infra_3176_a_committed_row_is_cleaned_before_the_next_test(
+async def test_test_infra_3176_a_committed_row_is_cleaned_before_the_next_test(
     db_engine, test_database_url, through: str
 ) -> None:
     """The cleanup knows every table that a test wrote, whichever engine wrote it."""

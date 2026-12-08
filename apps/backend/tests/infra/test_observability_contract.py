@@ -96,7 +96,7 @@ def test_otel_settings_and_telemetry_contract(monkeypatch) -> None:
         ("staging", " STAGING", True),
     ],
 )
-def test_AC_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, declared: str, ok: bool) -> None:
+def test_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, declared: str, ok: bool) -> None:
     _set_env(
         monkeypatch,
         ENVIRONMENT=env,
@@ -162,7 +162,7 @@ def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> N
 
 
 @pytest.mark.parametrize("debug", [True, False])
-def test_AC10_8_4_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
+def test_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
     from src import database
 
     monkeypatch.setattr(database.settings, "debug", debug)
@@ -179,7 +179,7 @@ def test_AC10_8_4_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
         )
 
 
-def test_AC10_9_and_AC10_11_status_startup_redaction_and_callsites(monkeypatch) -> None:
+def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
     _set_otel(
         monkeypatch,
         endpoint="http://platform-otel-collector:4318",
@@ -281,7 +281,7 @@ def test_AC10_9_and_AC10_11_status_startup_redaction_and_callsites(monkeypatch) 
     assert "error_body=" not in extraction and "safe_error_message=" in extraction
 
 
-async def test_AC10_9_3_and_10_4_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> None:
+async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> None:
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from src import main as main_module

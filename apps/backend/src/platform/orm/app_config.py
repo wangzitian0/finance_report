@@ -1,6 +1,6 @@
 """Application-level configuration persisted in the database.
 
-Phase D of the currency strong-type EPIC (#1340) makes the base reporting
+The currency strong-type design (#1340) makes the base reporting
 currency editable at runtime. ``settings.base_currency`` (``src.config``) is an
 env-only default; this single-row, key/value ``app_config`` table lets an
 operator override app-level settings (starting with the base currency) without

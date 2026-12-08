@@ -160,7 +160,7 @@ async def _run_concurrent(db_engine, step1, step2):
     return (sm, r1, r2)
 
 
-def test_AC19_1_and_8_workflow_model_and_schema_contracts() -> None:
+def test_workflow_model_and_schema_contracts() -> None:
     st, et = WorkflowSession.__table__, WorkflowEvent.__table__
     uqs = lambda tbl: {
         tuple(c.columns.keys()): c.name for c in tbl.constraints if c.__class__.__name__ == "UniqueConstraint"
@@ -290,7 +290,7 @@ def test_statement_rejection_emits_warning_severity_and_rejected_title() -> None
     )
 
 
-async def test_AC19_8_9_active_workflow_session_concurrency_and_reactivation(db, db_engine, test_user) -> None:
+async def test_active_workflow_session_concurrency_and_reactivation(db, db_engine, test_user) -> None:
     sm, first, second = await _run_concurrent(
         db_engine,
         lambda s: get_or_create_active_workflow_session(s, user_id=test_user.id),
@@ -321,7 +321,7 @@ async def test_AC19_8_9_active_workflow_session_concurrency_and_reactivation(db,
     )
 
 
-async def test_AC19_1_and_3_statement_upsert_refresh_and_user_isolation(db, test_user) -> None:
+async def test_statement_upsert_refresh_and_user_isolation(db, test_user) -> None:
     statement, document = await _make_statement(db, test_user.id, original_filename="demo.csv", file_hash="a" * 64)
     first = await _sync_fetch(db, test_user.id, family=WorkflowEventFamily.SOURCE_UPLOADED, source_id=statement.id)
     assert (first.severity, first.status, first.action_href, first.report_impact, first.session_id is not None) == (
@@ -371,7 +371,7 @@ async def test_AC19_1_and_3_statement_upsert_refresh_and_user_isolation(db, test
     )
 
 
-async def test_AC19_12_2_review_lifecycle_and_null_stage1_derivation(db, test_user) -> None:
+async def test_review_lifecycle_and_null_stage1_derivation(db, test_user) -> None:
     stmt, _ = await _make_statement(
         db,
         test_user.id,
@@ -461,7 +461,7 @@ async def test_AC19_12_2_review_lifecycle_and_null_stage1_derivation(db, test_us
     )
 
 
-async def test_AC19_12_3_and_4_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
+async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
     blocker_payload = {
         "state": "blocked",
         "action_href": "/audit",
@@ -587,7 +587,7 @@ async def test_AC19_12_3_and_4_readiness_transitions_and_blocker_scopes(db, test
     )
 
 
-async def test_AC19_3_1_sync_uses_bounded_workflow_event_lookup(db, db_engine, test_user) -> None:
+async def test_sync_uses_bounded_workflow_event_lookup(db, db_engine, test_user) -> None:
     for index in range(3):
         await _make_statement(db, test_user.id, original_filename=f"bulk-{index}.csv", file_hash=f"{index}" * 64)
     await db.commit()
@@ -596,7 +596,7 @@ async def test_AC19_3_1_sync_uses_bounded_workflow_event_lookup(db, db_engine, t
     assert len(stmts) <= 3 and "source_id in (" in stmts[0]
 
 
-async def test_AC19_3_2_and_22_4_badge_aggregate_and_pending_recon(db, db_engine, test_user) -> None:
+async def test_badge_aggregate_and_pending_recon(db, db_engine, test_user) -> None:
     await _seed_workflow_event(
         db,
         user_id=test_user.id,
@@ -651,7 +651,7 @@ async def test_AC19_3_2_and_22_4_badge_aggregate_and_pending_recon(db, db_engine
     )
 
 
-async def test_AC19_14_concurrent_upsert_sync_and_duplicate_conflict_safe(db, db_engine, test_user) -> None:
+async def test_concurrent_upsert_sync_and_duplicate_conflict_safe(db, db_engine, test_user) -> None:
     payload = build_uploaded_statement_event_payload(
         SimpleNamespace(id=uuid4(), created_at=datetime.now(UTC)), "concurrent.pdf"
     )
@@ -723,7 +723,7 @@ async def test_AC19_14_concurrent_upsert_sync_and_duplicate_conflict_safe(db, db
     assert len(uploaded) == 1
 
 
-async def test_AC19_2_7_events_session_summary_agrees_with_status_and_reads_once(db, test_user) -> None:
+async def test_events_session_summary_agrees_with_status_and_reads_once(db, test_user) -> None:
     call_count = 0
 
     async def counting_readiness(_db, **_kwargs):

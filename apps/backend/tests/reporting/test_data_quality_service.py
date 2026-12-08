@@ -291,7 +291,7 @@ async def test_compute_personal_data_quality_reconciliation_stats(
         assert title_substr in next(a for a in res.action_items if a.action_type == "RECONCILE_TRANSACTIONS").title
 
 
-async def test_AC_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
+async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
     db: AsyncSession, test_user: User
 ) -> None:
     [acc] = await seed_accounts(db, test_user.id, ("DBS Checking", AccountType.ASSET))
@@ -362,7 +362,7 @@ async def test_AC_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1
     assert "REVIEW_STATEMENT" in act_types and "RECONCILE_TRANSACTIONS" not in act_types
 
 
-async def test_AC_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranked_by_delta(
+async def test_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranked_by_delta(
     db: AsyncSession, test_user: User
 ) -> None:
     dormant, small, large = await seed_accounts(
@@ -475,7 +475,7 @@ async def test_AC_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ra
     )
 
 
-async def test_AC_reporting_2832_3_tiny_plug_and_missing_boundary_balances_branches(
+async def test_reporting_2832_3_tiny_plug_and_missing_boundary_balances_branches(
     db: AsyncSession, test_user: User
 ) -> None:
     [citi] = await seed_accounts(db, test_user.id, ("Citibank", AccountType.ASSET))

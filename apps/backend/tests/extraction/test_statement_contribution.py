@@ -142,7 +142,7 @@ async def _seed_current_result(db, test_user, *, result: StatementExtractionResu
     return statement, source_record, emitter, doc
 
 
-async def test_AC_extraction_statement_contribution_1_preserves_exact_position_source_result(db, test_user):
+async def test_extraction_statement_contribution_1_preserves_exact_position_source_result(db, test_user):
     result = _result(source_digest="a" * 64, evidence_type=StatementEvidenceType.POSITION_SNAPSHOT)
     statement, source_record, _emitter, document = await _seed_current_result(db, test_user, result=result)
     contribution = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
@@ -170,7 +170,7 @@ async def test_AC_extraction_statement_contribution_1_preserves_exact_position_s
     )
 
 
-async def test_AC_extraction_statement_contribution_2_4_reviewed_envelope_and_custody(db, test_user):
+async def test_extraction_statement_contribution_2_4_reviewed_envelope_and_custody(db, test_user):
     result = _result(source_digest="b" * 64, evidence_type=StatementEvidenceType.TRANSACTION_LEDGER)
     statement, source_record, emitter, document = await _seed_current_result(db, test_user, result=result)
     account = await make_account(db, test_user.id, name="Example Bank - SGD", type=AccountType.ASSET)
@@ -226,7 +226,7 @@ async def test_AC_extraction_statement_contribution_2_4_reviewed_envelope_and_cu
     )
 
 
-async def test_AC_extraction_statement_contribution_3_fails_closed_and_rejects_contradictions(db, test_user):
+async def test_extraction_statement_contribution_3_fails_closed_and_rejects_contradictions(db, test_user):
     result = _result(source_digest="c" * 64, evidence_type=StatementEvidenceType.TRANSACTION_LEDGER)
     statement, source_record, _emitter, _document = await _seed_current_result(db, test_user, result=result)
     missing_review = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)

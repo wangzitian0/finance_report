@@ -20,7 +20,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 describe("ReportToolbar", () => {
-  it("AC5.33.4 renders the AI prompt and the caller-provided export control, without a Home link", () => {
+  it("renders the AI prompt and the caller-provided export control, without a Home link", () => {
     const onExport = vi.fn();
     render(
       <ReportToolbar
@@ -43,7 +43,7 @@ describe("ReportToolbar", () => {
     fireEvent.click(exportButton);
     expect(onExport).toHaveBeenCalledTimes(1);
   });
-  it("AC5.33.5 links to chat with url-encoded prompt", () => {
+  it("links to chat with url-encoded prompt", () => {
     render(
       <AiPromptAction prompt="Summarize income from 2026-01-01 to 2026-06-30" />,
     );

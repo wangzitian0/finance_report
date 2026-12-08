@@ -27,7 +27,7 @@ export interface AttentionItem {
   title: string;
   detail: string;
   /**
-   * AC22.11.2 — plain-language explanation of *why* the system flagged this,
+   * — plain-language explanation of *why* the system flagged this,
    * so the user understands the blocker rather than just seeing a low score.
    */
   reason: string;

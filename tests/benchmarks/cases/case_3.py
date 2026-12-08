@@ -26,9 +26,7 @@ def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
     def _body(details: dict[str, Any]) -> None:
         client, _, _ = runner.create_ephemeral_client("case3_card_liability")
         runner.set_auto_accept_ai_suggestions(client, enabled=False)
-        cc_acc = runner.create_account(
-            client, name="Citi Rewards Visa Card", type="LIABILITY", currency="SGD"
-        )
+        cc_acc = runner.create_account(client, name="Citi Rewards Visa Card", type="LIABILITY", currency="SGD")
         exp_acc = runner.create_account(
             client,
             name="Card Operating Expenses - Dining & SaaS",
@@ -51,9 +49,7 @@ def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
 
         stmt_id = runner.upload_statement(
             client,
-            generate_credit_card_repayment_bank_csv(
-                opening_balance=Decimal("10000.00")
-            ),
+            generate_credit_card_repayment_bank_csv(opening_balance=Decimal("10000.00")),
             "dbs_bank_cc_repayment.csv",
             institution="DBS Bank",
         )
@@ -69,9 +65,7 @@ def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
         set_verdict(details, "bank_repayment", True)
 
         bs = runner.get_balance_sheet(client, as_of_date="2025-04-30")
-        inc = runner.get_income_statement(
-            client, start_date="2025-04-01", end_date="2025-04-30"
-        )
+        inc = runner.get_income_statement(client, start_date="2025-04-01", end_date="2025-04-30")
         total_assets = Decimal(bs["total_assets"])
         total_liab = Decimal(bs["total_liabilities"])
         total_eq = Decimal(bs["total_equity"])
@@ -95,23 +89,17 @@ def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
                 "is_balanced": balanced,
             }
         )
-        set_verdict(
-            details, "credit_card_liability_cleared", total_liab == Decimal("0.00")
-        )
+        set_verdict(details, "credit_card_liability_cleared", total_liab == Decimal("0.00"))
         set_verdict(details, "ending_bank_cash", total_assets == Decimal("8800.00"))
         set_verdict(
             details,
             "net_income",
-            total_inc == Decimal("0.00")
-            and total_exp == Decimal("1200.00")
-            and net_inc == Decimal("-1200.00"),
+            total_inc == Decimal("0.00") and total_exp == Decimal("1200.00") and net_inc == Decimal("-1200.00"),
         )
         set_verdict(
             details,
             "equation_delta",
-            balanced is True
-            and delta == Decimal("0.00")
-            and total_eq == Decimal("10000.00"),
+            balanced is True and delta == Decimal("0.00") and total_eq == Decimal("10000.00"),
         )
         assert (
             balanced is True
@@ -142,14 +130,9 @@ def execute_case_3(runner: ScenarioBenchmarkRunner) -> CaseResult:
             bank_balance="0.02",
             book_balance="0.00",
         )
-        assert (
-            Decimal(str(adj["difference"])) == Decimal("0.02")
-            and adj.get("journal_entry_id") is not None
-        )
+        assert Decimal(str(adj["difference"])) == Decimal("0.02") and adj.get("journal_entry_id") is not None
         bs_after = runner.get_balance_sheet(client, as_of_date="2025-04-30")
-        post_ok = bs_after["is_balanced"] is True and Decimal(
-            str(bs_after["equation_delta"])
-        ) == Decimal("0.00")
+        post_ok = bs_after["is_balanced"] is True and Decimal(str(bs_after["equation_delta"])) == Decimal("0.00")
         if not post_ok:
             set_verdict(details, "equation_delta", False)
         assert post_ok

@@ -37,7 +37,7 @@ async def _report(db: AsyncSession, user_id, cash_ids):
     )
 
 
-async def test_AC_reporting_cash_events_1_and_2_touch_and_authoritative_classification(
+async def test_reporting_cash_events_1_and_2_touch_and_authoritative_classification(
     db: AsyncSession, test_user
 ) -> None:
     cash, recv, pay, inc, exp, equip, liab = await seed_accounts(
@@ -118,7 +118,7 @@ async def test_AC_reporting_cash_events_1_and_2_touch_and_authoritative_classifi
     ) == ("Investing", "system", "anchored", inv.decision_anchor_id, ["investment_buy"])
 
 
-async def test_AC_reporting_cash_events_3_and_4_internal_transfers_and_fx_bridge(db: AsyncSession, test_user) -> None:
+async def test_reporting_cash_events_3_and_4_internal_transfers_and_fx_bridge(db: AsyncSession, test_user) -> None:
     cash_a, cash_b, proc = await seed_accounts(
         db,
         test_user.id,
@@ -192,7 +192,7 @@ async def test_AC_reporting_cash_events_3_and_4_internal_transfers_and_fx_bridge
     }
 
 
-async def test_AC_reporting_cash_events_5_dual_tenant_predicates_reject_hostile_entries(
+async def test_reporting_cash_events_5_dual_tenant_predicates_reject_hostile_entries(
     db: AsyncSession, test_user
 ) -> None:
     foreign_user = User(email=f"foreign-{uuid4()}@example.com", hashed_password="hashed")
@@ -258,7 +258,7 @@ async def test_AC_reporting_cash_events_5_dual_tenant_predicates_reject_hostile_
     ) == (own.id, "Operating", None)
 
 
-async def test_AC_reporting_cash_events_6_and_7_one_projection_and_proof_state(db: AsyncSession, test_user) -> None:
+async def test_reporting_cash_events_6_and_7_one_projection_and_proof_state(db: AsyncSession, test_user) -> None:
     cash, income = await seed_accounts(
         db,
         test_user.id,
@@ -290,7 +290,7 @@ async def test_AC_reporting_cash_events_6_and_7_one_projection_and_proof_state(d
     assert (unanchored["proof_state"], unanchored["proof_reasons"]) == ("unproven", ["cash_event_decision_unproven"])
 
 
-async def test_AC_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision_anchors(
+async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision_anchors(
     db: AsyncSession, test_user
 ) -> None:
     cash, inc, liab = await seed_accounts(
@@ -338,7 +338,7 @@ async def test_AC_reporting_cash_events_8_event_lineage_exposes_ledger_and_decis
     assert ev["journal_entry_id"] != voided.id
 
 
-async def test_AC_reporting_cash_events_12_statement_balance_sheet_categories_classify(
+async def test_reporting_cash_events_12_statement_balance_sheet_categories_classify(
     db: AsyncSession, test_user
 ) -> None:
     cash, loans, invs, broker_cash = await seed_accounts(
@@ -448,7 +448,7 @@ async def test_AC_reporting_cash_events_12_statement_balance_sheet_categories_cl
     ) == ("Financing", "Investing", None, None)
 
 
-async def test_AC_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_adjustment(
+async def test_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_adjustment(
     db: AsyncSession, test_user
 ) -> None:
     cash, salary = await seed_accounts(

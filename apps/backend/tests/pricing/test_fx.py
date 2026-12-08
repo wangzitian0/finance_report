@@ -142,7 +142,7 @@ async def test_average_rate_warnings_and_convert_windows(db: AsyncSession):
     )
 
 
-async def test_AC12_31_2_convert_amount_money_boundary(db: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+async def test_convert_amount_money_boundary(db: AsyncSession, monkeypatch: pytest.MonkeyPatch):
     await _add_rates(db, ("USD", "SGD", "1.200000", date(2026, 1, 1), "test"))
     calls: list[tuple[Money, ExchangeRate]] = []
     monkeypatch.setattr(
@@ -162,7 +162,7 @@ async def test_AC12_31_2_convert_amount_money_boundary(db: AsyncSession, monkeyp
         await convert_amount(db, Decimal("0.50"), "BTC", "USD", date(2026, 1, 1))
 
 
-async def test_AC_pricing_fx_2_prefetch_serves_and_errors(db: AsyncSession):
+async def test_pricing_fx_2_prefetch_serves_and_errors(db: AsyncSession):
     prefetched = PrefetchedFxRates()
     await prefetched.prefetch(db, [])
     assert prefetched.get_rate("USD", "SGD", date(2026, 6, 15)) is None
@@ -186,7 +186,7 @@ async def test_AC_pricing_fx_2_prefetch_serves_and_errors(db: AsyncSession):
     ) == (Decimal("1.40"), Decimal("1.35"), Decimal("1"), None)
 
 
-async def test_AC_pricing_fx_4_6_rate_series_lookup_and_inverse_non_shadowing(db: AsyncSession, monkeypatch):
+async def test_pricing_fx_4_6_rate_series_lookup_and_inverse_non_shadowing(db: AsyncSession, monkeypatch):
     await _add_rates(
         db,
         ("SGD", "HKD", "5.800000", date(2026, 6, 1), "test"),

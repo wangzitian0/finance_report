@@ -72,7 +72,7 @@ def _proposal(
     )
 
 
-def test_AC_extraction_disposition_1_2_never_uses_direction_and_separates_pnl():
+def test_extraction_disposition_1_2_never_uses_direction_and_separates_pnl():
     policy = DispositionPolicy()
     incoming, outgoing = (
         policy.decide(_transaction(TransactionDirection.IN), proposal=None, context=DispositionContext()),
@@ -130,7 +130,7 @@ def test_AC_extraction_disposition_1_2_never_uses_direction_and_separates_pnl():
         ), desc
 
 
-def test_AC_extraction_disposition_rollout_and_trace_authority():
+def test_extraction_disposition_rollout_and_trace_authority():
     policy, cid = DispositionPolicy(), uuid4()
     txn = _transaction(TransactionDirection.IN)
     decisions = {
@@ -225,9 +225,7 @@ def test_AC_extraction_disposition_rollout_and_trace_authority():
         (IntentProposalOrigin.REVIEWED_RULE, EconomicIntent.EXPENSE, TransactionDirection.OUT, "DINING"),
     ],
 )
-def test_AC_extraction_disposition_transfer_fact_1_accepted_match_outranks_non_manual(
-    origin, intent, direction, category
-):
+def test_extraction_disposition_transfer_fact_1_accepted_match_outranks_non_manual(origin, intent, direction, category):
     dec = DispositionPolicy().decide(
         _transaction(direction),
         proposal=_proposal(intent, category=category, origin=origin, confidence=Decimal("0.95")),
@@ -241,7 +239,7 @@ def test_AC_extraction_disposition_transfer_fact_1_accepted_match_outranks_non_m
     )
 
 
-def test_AC_extraction_disposition_transfer_fact_2_3_and_auto_accept_snapshot():
+def test_extraction_disposition_transfer_fact_2_3_and_auto_accept_snapshot():
     p_dec = DispositionPolicy().decide(
         _transaction(TransactionDirection.OUT),
         proposal=_proposal(
@@ -264,7 +262,7 @@ def test_AC_extraction_disposition_transfer_fact_2_3_and_auto_accept_snapshot():
     )
 
 
-async def test_AC_extraction_auto_accept_8_snapshot_records_user_classification_setting(db, test_user, monkeypatch):
+async def test_extraction_auto_accept_8_snapshot_records_user_classification_setting(db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     test_user.ai_settings = {"enable_ai_classification": False}
     await db.flush()

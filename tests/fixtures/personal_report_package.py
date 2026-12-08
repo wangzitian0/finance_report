@@ -69,9 +69,7 @@ class RepresentativePackageFixture:
 
     @property
     def restricted_components(self) -> tuple[ManualComponentFixture, ...]:
-        return tuple(
-            c for c in self.manual_components if c.liquidity_class == "restricted"
-        )
+        return tuple(c for c in self.manual_components if c.liquidity_class == "restricted")
 
     def component(self, component_type: str, source: str) -> ManualComponentFixture:
         for c in self.manual_components:
@@ -80,9 +78,7 @@ class RepresentativePackageFixture:
         raise KeyError(f"Unknown package fixture component: {component_type}/{source}")
 
 
-def _expected_outputs(
-    csv_path: Path, manual_components: tuple[ManualComponentFixture, ...]
-) -> ExpectedPackageOutputs:
+def _expected_outputs(csv_path: Path, manual_components: tuple[ManualComponentFixture, ...]) -> ExpectedPackageOutputs:
     with csv_path.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:
@@ -92,9 +88,7 @@ def _expected_outputs(
     expenses = sum((-a for a in amounts if a < 0), Decimal("0.00"))
     periods = {(r["Statement Period Start"], r["Statement Period End"]) for r in rows}
     if len(periods) != 1:
-        raise ValueError(
-            "Representative package fixture has conflicting statement periods"
-        )
+        raise ValueError("Representative package fixture has conflicting statement periods")
     start_s, end_s = periods.pop()
     by_class = lambda cls_set: sum(  # noqa: E731
         (c.value for c in manual_components if c.liquidity_class in cls_set),

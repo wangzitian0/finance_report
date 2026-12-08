@@ -117,7 +117,7 @@ _MOVED_SYMBOLS = frozenset({"ManagedPosition", "PositionStatus", "CostBasisMetho
 
 
 @pytest.mark.no_db
-def test_AC_portfolio_managed_position_ownership() -> None:
+def test_portfolio_managed_position_ownership() -> None:
     """ManagedPosition, PositionStatus, and CostBasisMethod live in portfolio, not extraction."""
     import src.extraction as extraction_pkg
 
@@ -158,7 +158,7 @@ def _dotted_name(node: ast.expr) -> str | None:
 
 
 @pytest.mark.no_db
-def test_AC_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() -> None:
+def test_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() -> None:
     repo_root = Path(__file__).resolve().parents[4]
     assert (
         ManualValuationSnapshot.__tablename__,

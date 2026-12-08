@@ -4,7 +4,7 @@ beforeEach(() => {
   window.localStorage.clear();
   vi.unstubAllGlobals();
 });
-it("AC19.3.3 fetches workflow status, lists events, and patches lifecycle state", async () => {
+it("fetches workflow status, lists events, and patches lifecycle state", async () => {
   const body = {
     primary_state: "needs_action",
     next_action: {

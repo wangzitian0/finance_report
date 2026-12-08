@@ -525,7 +525,7 @@ async def test_import_interactive_brokers_positions_idempotently_reconciles(db, 
     ) == (1, 1, 0, 0, 1, "AAPL", "Technology", 1, "AAPL", Decimal("10"))
 
 
-async def test_AC17_33_3_broker_account_currency_and_normalization(db, test_user):
+async def test_broker_account_currency_and_normalization(db, test_user):
     await _import_svc().import_positions(
         db,
         user_id=test_user.id,
@@ -559,7 +559,7 @@ async def test_AC17_33_3_broker_account_currency_and_normalization(db, test_user
     assert (futu_acct.currency, lower.currency, blank.currency) == ("HKD", "HKD", "USD")
 
 
-async def test_AC17_34_1_brokerage_import_persists_short_positions_with_negative_market_value(db, test_user):
+async def test_brokerage_import_persists_short_positions_with_negative_market_value(db, test_user):
     payload = {
         "institution": "Interactive Brokers",
         "statement": {"period_end": "2026-05-18", "currency": "USD"},
@@ -601,7 +601,7 @@ async def test_AC17_34_1_brokerage_import_persists_short_positions_with_negative
     ) == (2, 2, 0, {"AAPL", "NIO270115P7000"}, True, True, True, None)
 
 
-async def test_AC17_4_8_brokerage_import_survives_concurrent_auto_and_manual_import(db_engine, test_user):
+async def test_brokerage_import_survives_concurrent_auto_and_manual_import(db_engine, test_user):
     service = BrokeragePositionImportService()
     payload = {
         "institution": "Moomoo",
@@ -962,7 +962,7 @@ async def test_brokerage_import_validation_404_and_json_float_guards(client):
     )
 
 
-async def test_AC_extraction_2661_1_positions_csv_with_date_column_imports_without_422(client, db, test_user):
+async def test_extraction_2661_1_positions_csv_with_date_column_imports_without_422(client, db, test_user):
     headers = ["Symbol", "Quantity", "Market Value", "Currency", "As-Of Date"]
     rows = [
         {"Symbol": "AAPL", "Quantity": "10", "Market Value": "1900.25", "Currency": "USD", "As-Of Date": "2026-05-15"},

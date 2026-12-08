@@ -61,7 +61,7 @@ from tests.extraction._statement_run_helpers import (
         ),
     ],
 )
-async def test_AC_extraction_source_lifecycle_1_approval_is_per_currency(
+async def test_extraction_source_lifecycle_1_approval_is_per_currency(
     db: AsyncSession, test_user, file_hash, declared, txns, check_key
 ) -> None:
     doc = _document(test_user.id, file_hash=file_hash)
@@ -84,7 +84,7 @@ async def test_AC_extraction_source_lifecycle_1_approval_is_per_currency(
         _raise_if_balance_chain_invalid(result)
 
 
-async def test_AC_extraction_source_lifecycle_2_3_conflict_preserves_outer_session(
+async def test_extraction_source_lifecycle_2_3_conflict_preserves_outer_session(
     db: AsyncSession, db_engine, test_user
 ) -> None:
     await verify_two_sessions_share_identity_and_result(db, db_engine, test_user)
@@ -102,7 +102,7 @@ async def test_AC_extraction_source_lifecycle_2_3_conflict_preserves_outer_sessi
         assert (created, observed.id, summary.id is not None) == (False, winner.id, True)
 
 
-async def test_AC_extraction_source_lifecycle_4_5_retire_history_and_storage(
+async def test_extraction_source_lifecycle_4_5_retire_history_and_storage(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     statement, document = await _history_fixture(db, test_user.id)
@@ -134,7 +134,7 @@ async def test_AC_extraction_source_lifecycle_4_5_retire_history_and_storage(
     assert (await db.get(StatementSummary, statement2.id)).status is BankStatementStatus.RETIRED
 
 
-async def test_AC_extraction_source_lifecycle_6_7_8_10_guards_and_unsupported_types(
+async def test_extraction_source_lifecycle_6_7_8_10_guards_and_unsupported_types(
     db: AsyncSession, db_engine, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await verify_failure_and_retry_convergence(db, db_engine, test_user, monkeypatch)

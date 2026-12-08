@@ -228,7 +228,7 @@ def test_domain_packages_do_not_import_config_app() -> None:
 
 
 @pytest.mark.no_db
-def test_AC_audit_39_7_only_boundary_modules_read_settings_base_currency() -> None:
+def test_audit_39_7_only_boundary_modules_read_settings_base_currency() -> None:
     assert not (_SRC_DIR / "config_app.py").exists()
     allowed = {"src/identity/extension/settings.py", "src/ledger/orm/journal.py", "src/ledger/extension/repository.py"}
     violators: set[str] = set()
@@ -295,7 +295,7 @@ def test_api_tests_do_not_import_src_routers() -> None:
 
 
 @pytest.mark.no_db
-def test_AC25_5_1_no_router_imports_another_router() -> None:
+def test_no_router_imports_another_router() -> None:
     offenders: list[str] = []
     for path in _router_files():
         rel = path.relative_to(ROUTER_DIR)
@@ -327,7 +327,7 @@ def test_AC25_5_1_no_router_imports_another_router() -> None:
 
 
 @pytest.mark.no_db
-def test_AC12_29_1_routers_use_status_constants() -> None:
+def test_routers_use_status_constants() -> None:
     raw_re = re.compile(r"status_code\s*=\s*\d")
     offenders = [
         f"{py.relative_to(ROUTER_DIR).as_posix()}:{ln}"
@@ -339,7 +339,7 @@ def test_AC12_29_1_routers_use_status_constants() -> None:
 
 
 @pytest.mark.no_db
-def test_AC12_29_2_routers_have_no_in_memory_pagination() -> None:
+def test_routers_have_no_in_memory_pagination() -> None:
     slice_offenders: list[str] = []
     for py in _router_files():
         rel = py.relative_to(ROUTER_DIR).as_posix()
@@ -371,7 +371,7 @@ def _top_models(path: Path) -> set[str]:
 
 
 @pytest.mark.no_db
-def test_AC_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
+def test_platform_29_8_delivery_helpers_have_one_honest_home() -> None:
     dishonest_re = re.compile(r"(?:DbSession|CurrentUserId)\s*=\s*None")
     dishonest, norm_defs, req_defs = [], [], []
     for path in sorted(_SRC_DIR.rglob("*.py")):

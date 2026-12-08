@@ -41,11 +41,7 @@ def register_chinese_fonts() -> Optional[str]:
                     # Try subfontIndex 0 first (most common)
                     for subfont_idx in [0, 1]:
                         try:
-                            pdfmetrics.registerFont(
-                                TTFont(
-                                    "ChineseFont", font_path, subfontIndex=subfont_idx
-                                )
-                            )
+                            pdfmetrics.registerFont(TTFont("ChineseFont", font_path, subfontIndex=subfont_idx))
                             # Test if the font actually works by checking if it's registered
                             if "ChineseFont" in pdfmetrics.getRegisteredFontNames():
                                 return "ChineseFont"

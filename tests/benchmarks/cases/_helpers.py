@@ -12,15 +12,11 @@ from tests.benchmarks.oracles import assert_triple_accounting_articulation
 
 def set_verdict(details: dict[str, Any] | None, key: str, passed: bool) -> bool:
     if details is not None:
-        details.setdefault("assertion_verdicts", {})[key] = (
-            "passed" if passed else "failed"
-        )
+        details.setdefault("assertion_verdicts", {})[key] = "passed" if passed else "failed"
     return passed
 
 
-def check_verdict(
-    details: dict[str, Any] | None, key: str, passed: bool, message: str = ""
-) -> None:
+def check_verdict(details: dict[str, Any] | None, key: str, passed: bool, message: str = "") -> None:
     set_verdict(details, key, passed)
     assert passed, message
 
@@ -64,9 +60,7 @@ def run_case(
     body: Callable[[dict[str, Any]], None],
 ) -> CaseResult:
     start_time = time.time()
-    details: dict[str, Any] = {
-        "assertion_verdicts": {k: "not_run" for k in verdict_keys}
-    }
+    details: dict[str, Any] = {"assertion_verdicts": {k: "not_run" for k in verdict_keys}}
     try:
         body(details)
         return CaseResult(

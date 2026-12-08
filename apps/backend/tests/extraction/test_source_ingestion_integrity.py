@@ -287,7 +287,7 @@ async def test_transaction_identity_rejects_unproven_adoption(db, test_user, fai
     await verify_identity_rejection_case(db, test_user, failure)
 
 
-async def test_AC_extraction_2983_consolidated_multi_account_pdf_creates_independent_statement_summaries(db, test_user):
+async def test_extraction_2983_consolidated_multi_account_pdf_creates_independent_statement_summaries(db, test_user):
     """#2983: A consolidated multi-account PDF splits into N StatementSummary rows anchored to 1 UploadedDocument."""
     from io import BytesIO
     from reportlab.pdfgen import canvas
@@ -395,7 +395,7 @@ async def test_AC_extraction_2983_consolidated_multi_account_pdf_creates_indepen
     assert len({s.account_id for s in summaries if s.account_id is not None}) == 2
 
 
-async def test_AC_extraction_2983_paged_multiple_accounts_splits_without_rejecting(db, test_user):
+async def test_extraction_2983_paged_multiple_accounts_splits_without_rejecting(db, test_user):
     """#2983: Paged extraction batches with distinct account_last4 split into separate StatementExtractionResults."""
     from io import BytesIO
     from reportlab.pdfgen import canvas

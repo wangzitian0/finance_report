@@ -42,7 +42,7 @@ async def _insert_graph_directly(db, row: TraceRecordRow, parent_link: TraceReco
     await db.flush()
 
 
-async def test_AC_audit_trace_record_4_repository_is_append_only_and_fail_closed(db) -> None:
+async def test_audit_trace_record_4_repository_is_append_only_and_fail_closed(db) -> None:
     record = observation()
     repository = SqlTraceRecordRepository(db)
     first, duplicate = await repository.append(record), await repository.append(record)

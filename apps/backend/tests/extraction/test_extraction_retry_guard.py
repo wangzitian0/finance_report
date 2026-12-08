@@ -58,7 +58,7 @@ async def _run(attempts: list, *, max_attempts: int = 2):
     ],
     ids=lambda error: type(error).__name__,
 )
-async def test_AC_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(error, caplog):
+async def test_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(error, caplog):
     """A failed model call or a reading of the wrong shape in a later pass keeps the earlier pass, and the log says that the loop ended on a failure."""
     first = _bank("12.50")
     result, mock = await _run([first, error])
@@ -68,7 +68,7 @@ async def test_AC_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(
     assert "'ended_on_failure': True" in messages[0] and f"'failed_pass': '{type(error).__name__}'" in messages[0]
 
 
-async def test_AC_extraction_log_says_ended_on_failure_only_when_the_last_pass_failed(caplog):
+async def test_extraction_log_says_ended_on_failure_only_when_the_last_pass_failed(caplog):
     """Review of #3202: a failed pass 2 followed by a completed pass 3 is not a loop that ended on a failure."""
     result, mock = await _run([_bank("12.50"), ExtractionError("model failed"), _bank("4.00")], max_attempts=3)
     assert mock.await_count == 3 and result["transactions"][0]["amount"] == "96.00"
@@ -81,13 +81,13 @@ async def test_AC_extraction_log_says_ended_on_failure_only_when_the_last_pass_f
     [RuntimeError("bug"), AssertionError("bug"), OSError("disk"), NameError("bug"), ImportError("bug")],
     ids=lambda error: type(error).__name__,
 )
-async def test_AC_extraction_later_pass_bug_ends_the_loop_with_its_error(error):
+async def test_extraction_later_pass_bug_ends_the_loop_with_its_error(error):
     """An error of another class is a bug: it does not hide behind the kept pass."""
     with pytest.raises(type(error), match="bug|disk"):
         await _run([_bank("12.50"), error])
 
 
-async def test_AC_extraction_retry_guard_cases():
+async def test_extraction_retry_guard_cases():
     first = _bank("12.50")
     res1, m1 = await _run([first, ValueError("Multiple accounts in one extraction require separate source review")])
     with pytest.raises(ValueError, match="Duplicate currency"):
@@ -112,7 +112,7 @@ async def test_AC_extraction_retry_guard_cases():
     ) == (True, 2, True, 1, True, 2, True, 2)
 
 
-def test_AC_extraction_merge_and_balance_evaluable():
+def test_extraction_merge_and_balance_evaluable():
     merged = merge_paged_extractions(
         [
             {"account_last4": "21001", "transactions": [{"amount": "1.00"}]},
@@ -130,7 +130,7 @@ def test_AC_extraction_merge_and_balance_evaluable():
     ) == (2, True, True, False, False)
 
 
-def test_AC_extraction_3039_prefect_worker_poll_interval_is_bounded():
+def test_extraction_3039_prefect_worker_poll_interval_is_bounded():
     """#3039: Worker entrypoint bounds Prefect poll wait <= 2s and keeps worker concurrency limit."""
     from pathlib import Path
 
@@ -143,7 +143,7 @@ def test_AC_extraction_3039_prefect_worker_poll_interval_is_bounded():
     assert "PREFECT_WORKER_CONCURRENCY_LIMIT:-2" in script
 
 
-def test_AC_extraction_page_checkpoints_and_targeted_prompts_include_rules():
+def test_extraction_page_checkpoints_and_targeted_prompts_include_rules():
     from src.extraction.base.paged_extraction import build_page_checkpoints_prompt, build_targeted_page_prompt
 
     cp = build_page_checkpoints_prompt("BASE", page_numbers=[1, 2, 3, 4], total_pages=4)
@@ -158,7 +158,7 @@ def test_AC_extraction_page_checkpoints_and_targeted_prompts_include_rules():
     assert "TARGETED PAGE VERIFICATION" in tp and "Page 3 mismatch" in tp and "FIRST image is page 1" in tp
 
 
-async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_page_ranges():
+async def test_extraction_media_batches_run_bounded_parallel_with_accurate_page_ranges():
     import asyncio
     import re
 
@@ -209,7 +209,7 @@ async def test_AC_extraction_media_batches_run_bounded_parallel_with_accurate_pa
     assert sorted(seen_ranges) == [(1, 15), (16, 16), (17, 17), (18, 18), (19, 19)]
 
 
-async def test_AC_extraction_vision_stops_when_second_pass_does_not_improve():
+async def test_extraction_vision_stops_when_second_pass_does_not_improve():
     """Vision retries stop once a subsequent pass no longer improves over the best kept reading."""
     service = ExtractionService()
     tampered_payload = _bank("12.50")
@@ -242,7 +242,7 @@ async def test_AC_extraction_vision_stops_when_second_pass_does_not_improve():
     assert service._active_modality == "pdf_vision"
 
 
-async def test_AC_extraction_pre_model_diagnostics_flushed_even_when_cancelled():
+async def test_extraction_pre_model_diagnostics_flushed_even_when_cancelled():
     """PRE_MODEL diagnostics reach on_diagnostics before the first model response completes."""
     import asyncio
 
@@ -278,7 +278,7 @@ async def test_AC_extraction_pre_model_diagnostics_flushed_even_when_cancelled()
     assert flushed[0]["batch_count"] == 1
 
 
-async def test_AC_extraction_duplicate_currency_triggers_pass2_accounts_feedback():
+async def test_extraction_duplicate_currency_triggers_pass2_accounts_feedback():
     """DuplicateCurrencyError in Pass 1 retries Pass 2 with 'accounts' feedback before rejecting."""
     service = ExtractionService()
     seen_feedback: list[str] = []
@@ -335,7 +335,7 @@ async def test_AC_extraction_duplicate_currency_triggers_pass2_accounts_feedback
     assert len(seen_feedback) == 2 and '"accounts"' in seen_feedback[1]
 
 
-def test_AC_extraction_paged_merge_unnests_nested_accounts_across_batches():
+def test_extraction_paged_merge_unnests_nested_accounts_across_batches():
     """Batch parts carrying nested accounts[] trigger MultipleAccountsError and merge cleanly per sub-account."""
     from src.extraction.base.paged_extraction import MultipleAccountsError, split_paged_extractions_by_account
 
@@ -377,7 +377,7 @@ def test_AC_extraction_paged_merge_unnests_nested_accounts_across_batches():
     assert len(by_last4["3216"]["transactions"]) == 1
 
 
-async def test_AC_extraction_cancelled_error_preserves_partial_diagnostics():
+async def test_extraction_cancelled_error_preserves_partial_diagnostics():
     """Wall-clock CancelledError preserves partial modality, pass durations, and balance_gap."""
     import asyncio
 

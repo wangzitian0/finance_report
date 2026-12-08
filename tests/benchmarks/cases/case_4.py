@@ -52,9 +52,7 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
                 "HKD",
             ),
         ):
-            stmt_id = runner.upload_statement(
-                client, csv_bytes, fname, institution=inst, currency=curr
-            )
+            stmt_id = runner.upload_statement(client, csv_bytes, fname, institution=inst, currency=curr)
             data = runner.wait_for_statement_parsed(client, stmt_id)
             details[f"{tag}_closing_balance"] = str(data["closing_balance"])
             check_verdict(
@@ -66,12 +64,8 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
             runner.adjudicate_unmatched_items(client, stmt_id)
             runner.approve_statement(client, stmt_id)
 
-        bs_sgd = runner.get_balance_sheet(
-            client, as_of_date="2025-04-30", currency="SGD"
-        )
-        bs_usd = runner.get_balance_sheet(
-            client, as_of_date="2025-04-30", currency="USD"
-        )
+        bs_sgd = runner.get_balance_sheet(client, as_of_date="2025-04-30", currency="SGD")
+        bs_usd = runner.get_balance_sheet(client, as_of_date="2025-04-30", currency="USD")
         assets_sgd = Decimal(bs_sgd["total_assets"])
         delta_sgd = Decimal(bs_sgd["equation_delta"])
         bal_sgd = bs_sgd["is_balanced"]
@@ -101,32 +95,16 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
         set_verdict(
             details,
             "equation_delta_usd",
-            assets_usd > Decimal("0.00")
-            and bal_usd is True
-            and delta_usd == Decimal("0.00"),
+            assets_usd > Decimal("0.00") and bal_usd is True and delta_usd == Decimal("0.00"),
         )
-        assert (
-            assets_sgd > Decimal("12800.00")
-            and bal_sgd is True
-            and delta_sgd == Decimal("0.00")
-        )
+        assert assets_sgd > Decimal("12800.00") and bal_sgd is True and delta_sgd == Decimal("0.00")
         articulate(bs_sgd, None, details, "equation_delta_sgd")
-        assert (
-            assets_usd > Decimal("0.00")
-            and bal_usd is True
-            and delta_usd == Decimal("0.00")
-        )
+        assert assets_usd > Decimal("0.00") and bal_usd is True and delta_usd == Decimal("0.00")
         articulate(bs_usd, None, details, "equation_delta_usd")
 
-        fx_src = runner.create_account(
-            client, name="USD Wire Outflow Clearing", type="ASSET", currency="USD"
-        )
-        fx_tgt = runner.create_account(
-            client, name="SGD Wire Receiving Account", type="ASSET", currency="SGD"
-        )
-        fx_gain = runner.create_account(
-            client, name="Realized FX Gain on Wire", type="INCOME", currency="SGD"
-        )
+        fx_src = runner.create_account(client, name="USD Wire Outflow Clearing", type="ASSET", currency="USD")
+        fx_tgt = runner.create_account(client, name="SGD Wire Receiving Account", type="ASSET", currency="SGD")
+        fx_gain = runner.create_account(client, name="Realized FX Gain on Wire", type="INCOME", currency="SGD")
         runner.post_manual_journal_entry(
             client,
             memo="Multi-Currency Wire Transfer with Realized FX Gain",
@@ -138,12 +116,8 @@ def execute_case_4(runner: ScenarioBenchmarkRunner) -> CaseResult:
             ],
             rationale="USD 1000 @ 1.34 (1340.00 SGD) + RealizedGain (10.00 SGD) == SGD Inflow (1350.00 SGD)",
         )
-        bs_post = runner.get_balance_sheet(
-            client, as_of_date="2025-05-31", currency="SGD"
-        )
-        post_ok = bs_post["is_balanced"] is True and Decimal(
-            str(bs_post["equation_delta"])
-        ) == Decimal("0.00")
+        bs_post = runner.get_balance_sheet(client, as_of_date="2025-05-31", currency="SGD")
+        post_ok = bs_post["is_balanced"] is True and Decimal(str(bs_post["equation_delta"])) == Decimal("0.00")
         if not post_ok:
             set_verdict(details, "equation_delta_sgd", False)
         assert post_ok

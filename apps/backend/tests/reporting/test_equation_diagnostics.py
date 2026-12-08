@@ -46,7 +46,7 @@ def test_flow_24_diagnostics_categories(
         assert res.details == {"delta": str(delta)}
 
 
-async def test_AC_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_reports_unclassified_discrepancy(
+async def test_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_reports_unclassified_discrepancy(
     client: AsyncClient, db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import src.pricing.extension.market_data.service as md_service

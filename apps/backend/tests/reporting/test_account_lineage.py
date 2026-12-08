@@ -10,7 +10,7 @@ from src.reporting import ReportError, get_account_lineage
 from tests.reporting._report_fixtures import post_pair, seed_accounts
 
 
-async def test_AC22_3_3_account_lineage_returns_posted_contributing_lines(db: AsyncSession, test_user) -> None:
+async def test_account_lineage_returns_posted_contributing_lines(db: AsyncSession, test_user) -> None:
     cash, income, expense = await seed_accounts(
         db,
         test_user.id,

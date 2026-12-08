@@ -42,12 +42,12 @@ def _autovacuum_enabled(options: dict[str, str]) -> list[str]:
     return sorted(n for n, v in options.items() if "autovacuum_enabled=false" not in v)
 
 
-async def test_AC_testing_backend_test_planner_1_worker_tables_have_autovacuum_disabled(db: AsyncSession) -> None:
+async def test_testing_backend_test_planner_1_worker_tables_have_autovacuum_disabled(db: AsyncSession) -> None:
     options = await _autovacuum_options(db)
     assert set(YEAR_TABLES) <= set(options) and _autovacuum_enabled(options) == [], _autovacuum_enabled(options)
 
 
-async def test_AC_testing_backend_test_planner_3_a_recreated_table_has_autovacuum_disabled(db: AsyncSession) -> None:
+async def test_testing_backend_test_planner_3_a_recreated_table_has_autovacuum_disabled(db: AsyncSession) -> None:
     table = BankCustodyBinding.__table__
     await db.run_sync(lambda s: table.drop(s.connection()))
     await db.run_sync(lambda s: table.create(s.connection()))
@@ -88,7 +88,7 @@ async def _database_exists(worker_url: URL, database: str) -> bool:
         await admin.dispose()
 
 
-async def test_AC_testing_backend_test_planner_4_the_guard_passes_in_the_session_after_a_table_was_recreated(
+async def test_testing_backend_test_planner_4_the_guard_passes_in_the_session_after_a_table_was_recreated(
     test_database_url: str,
 ) -> None:
     # A branch namespace: the session teardown must drop its database too (#3184).
@@ -112,8 +112,8 @@ async def test_AC_testing_backend_test_planner_4_the_guard_passes_in_the_session
         "-o",
         "addopts=",
         "-q",
-        f"{here}::test_AC_testing_backend_test_planner_3_a_recreated_table_has_autovacuum_disabled",
-        f"{here}::test_AC_testing_backend_test_planner_1_worker_tables_have_autovacuum_disabled",
+        f"{here}::test_testing_backend_test_planner_3_a_recreated_table_has_autovacuum_disabled",
+        f"{here}::test_testing_backend_test_planner_1_worker_tables_have_autovacuum_disabled",
     ]
     try:
         res = subprocess.run(cmd, cwd=BACKEND_DIR, env=env, check=False, capture_output=True, text=True, timeout=40)
@@ -135,7 +135,7 @@ async def _seed_year(session: AsyncSession, *, entry_count: int = 1000) -> User:
 
 
 @pytest.mark.db
-async def test_AC_testing_backend_test_planner_2_a_year_load_keeps_true_size_estimates_and_a_fast_cash_flow(
+async def test_testing_backend_test_planner_2_a_year_load_keeps_true_size_estimates_and_a_fast_cash_flow(
     db_engine,
     test_database_url: str,
 ) -> None:

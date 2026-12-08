@@ -21,7 +21,7 @@ def _months_before(value: date, months: int) -> date:
     return date(year, month_index + 1, min(value.day, monthrange(year, month_index + 1)[1]))
 
 
-async def test_AC5_20_year_scale_reporting_ties_out_within_budget(db: AsyncSession, test_user) -> None:
+async def test_year_scale_reporting_ties_out_within_budget(db: AsyncSession, test_user) -> None:
     await seed_year_of_journal_entries(
         db, test_user.id, first_day=date(2026, 1, 1), entry_count=ENTRY_COUNT, amount=AMOUNT
     )
@@ -49,7 +49,7 @@ async def test_AC5_20_year_scale_reporting_ties_out_within_budget(db: AsyncSessi
     assert elapsed < LATENCY_BUDGET_SECONDS
 
 
-async def test_AC_reporting_net_worth_timeseries_4_six_month_daily_series_within_budget(
+async def test_reporting_net_worth_timeseries_4_six_month_daily_series_within_budget(
     client, db: AsyncSession, db_engine, test_user
 ) -> None:
     today = date.today()

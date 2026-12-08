@@ -96,7 +96,7 @@ def _obs(*, scope, target, reason_code: str = "fixture_input"):
     )
 
 
-def test_AC_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
+def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
     schema = PersonalReportPackageDocument.model_json_schema()
     assert {
         "schema_version",
@@ -207,7 +207,7 @@ def test_AC_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
     )
 
 
-def test_AC_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None:
+def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None:
     scope, input_t, pkg_t = (
         TraceScope.tenant(uuid4()),
         VersionedTraceRef("journal_command", "entry-1", "1"),
@@ -340,7 +340,7 @@ def test_AC_reporting_package_document_3_trust_is_one_trace_decision_fold() -> N
     assert (gap_blocker.count, gap_blocker.action_href) == (2, "/upload?month=2026-02")
 
 
-def test_AC_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
+def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
     from src.reporting.extension import cash_flow as cash_flow_module
     from src.reporting.extension.cash_flow import (
         CASH_FLOW_PROOF_REASON_TEXT,
@@ -449,7 +449,7 @@ def test_AC_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> No
     ] == [("unsupported_policy_domain", 1)]
 
 
-async def test_AC_reporting_package_document_9_requires_exact_decision_coordinates() -> None:
+async def test_reporting_package_document_9_requires_exact_decision_coordinates() -> None:
     t_ok, a_ok = (
         VersionedTraceRef("journal_command", "expected", "v1"),
         VersionedTraceRef("ledger_authority", "expected", "v1"),
@@ -520,7 +520,7 @@ async def _async_val(v):
     return v
 
 
-def test_AC_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults() -> None:
+def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults() -> None:
     sid, did = UUID("10000000-0000-0000-0000-000000000001"), UUID("20000000-0000-0000-0000-000000000002")
     sem = {
         "context": {
@@ -684,7 +684,7 @@ def test_AC_reporting_package_document_10_and_2667_1_coordinates_and_bound_defau
     }
 
 
-async def test_AC_extraction_auto_accept_8_and_package_doc_13_and_2623_1(db, test_user, monkeypatch) -> None:
+async def test_extraction_auto_accept_8_and_package_doc_13_and_2623_1(db, test_user, monkeypatch) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     monkeypatch.setattr(settings, "auto_accept_ai_suggestions", True)
     auto = await _package_statement_disposition_policy(db, test_user.id)

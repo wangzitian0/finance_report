@@ -82,7 +82,7 @@ def test_resolve_selection_rules_and_tie_breakers():
         ResolutionPolicy(max_age_days=2, min_authority=Authority.MANUAL),
     ],
 )
-def test_AC_pricing_fx_4_resolve_series_equals_one_resolve_per_date(policy: ResolutionPolicy):
+def test_pricing_fx_4_resolve_series_equals_one_resolve_per_date(policy: ResolutionPolicy):
     rng, start = random.Random(2583), date(2026, 6, 1)
     cands = [
         _obs(

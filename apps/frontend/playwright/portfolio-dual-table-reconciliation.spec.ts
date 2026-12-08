@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { gotoReady, hdg, installApiMocks, noHScroll, vis } from "./helpers";
 
-test.describe("Phase 4 portfolio dual-table verification and dividend withholding", () => {
+test.describe("Portfolio dual-table verification and dividend withholding", () => {
   test("verifies UC-32 dual-table badges and UC-34 dividend withholding POST /portfolio/{ticker}/dividends", async ({
     page,
   }) => {

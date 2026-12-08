@@ -90,7 +90,7 @@ async def _approve_and_count(client: AsyncClient, db_engine, statement_id: str) 
     return response.json(), statements
 
 
-async def test_AC_extraction_statement_approve_2_3_sql_budget_and_scaling(
+async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
     client: AsyncClient, db: AsyncSession, db_engine, test_user: User
 ) -> None:
     small_id = await _seed_reviewed_statement(db, test_user.id, count=APPROVE_SMALL_ROWS, first_day=date(2026, 1, 1))

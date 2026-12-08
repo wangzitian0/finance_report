@@ -83,7 +83,7 @@ async function checkPage(
   if (text) await expect(page.getByText(text)).toBeVisible();
 }
 
-test.describe("AC16.30.5 visual smoke", () => {
+test.describe("visual smoke", () => {
   test.beforeEach(({ page }) => installApiMocks(page, "v", routes));
   test("captures representative app-shell, accounts, statements, and review pages", async ({
     page,

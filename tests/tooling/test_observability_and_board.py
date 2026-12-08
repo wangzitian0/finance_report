@@ -96,9 +96,7 @@ def _timing_main_with(
 
     def fake_run(args, *, check, text, capture_output):
         if args[:3] == ["gh", "issue", "view"]:
-            return subprocess.CompletedProcess(
-                args, 0, stdout=existing_comments, stderr=""
-            )
+            return subprocess.CompletedProcess(args, 0, stdout=existing_comments, stderr="")
         if args[:3] == ["gh", "issue", "list"]:
             gh_calls.append(args)
             return subprocess.CompletedProcess(args, 0, stdout=open_issue, stderr="")
@@ -123,9 +121,7 @@ def _timing_main_with(
     return code, gh_calls, summary_path
 
 
-def test_AC8_13_34_timing_summary_parsing_formatting_and_budgets(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_timing_summary_parsing_formatting_and_budgets(monkeypatch, tmp_path: Path) -> None:
     """"""
     assert parse_github_time(None) is None
     assert parse_github_time("") is None
@@ -162,9 +158,7 @@ def test_AC8_13_34_timing_summary_parsing_formatting_and_budgets(
     assert "- Queue delay: `2m 0s`" in m1_summary
     assert "- Execution window: `5m 20s`" in m1_summary
     assert "- Run wall time: `7m 20s`" in m1_summary
-    assert (
-        "- Longest completed job: `Backend Tests (Shard 1/5)` at `5m 10s`" in m1_summary
-    )
+    assert "- Longest completed job: `Backend Tests (Shard 1/5)` at `5m 10s`" in m1_summary
     assert "| `Classify Changes` | `success` | `4s` |" in m1_summary
 
     m2_run = {
@@ -192,50 +186,35 @@ def test_AC8_13_34_timing_summary_parsing_formatting_and_budgets(
     assert "- Queue delay: `1m 0s`" in m2_summary
     assert "- Execution window: `1m 0s`" in m2_summary
     assert "Longest completed job" not in m2_summary
-    assert (
-        "| `Pending Backend` | `in_progress` | `n/a` | `2026-05-20T10:01:00Z` | `n/a` |"
-        in m2_summary
-    )
+    assert "| `Pending Backend` | `in_progress` | `n/a` | `2026-05-20T10:01:00Z` | `n/a` |" in m2_summary
     assert "| `Queued Backend` | `queued` | `n/a` | `n/a` | `n/a` |" in m2_summary
 
     assert timing_summary.PIPELINE_BUDGET_SECONDS == _expected_budgets()
-    m4_verdict = timing_summary.budget_verdict(
-        _run_taking(180, queue_seconds=20 * 60), "pr"
-    )
+    m4_verdict = timing_summary.budget_verdict(_run_taking(180, queue_seconds=20 * 60), "pr")
     assert m4_verdict.execution_seconds == 180 and m4_verdict.exceeded is False
 
     main_budget = timing_summary.PIPELINE_BUDGET_SECONDS["main"]
     assert (
         f"execution window `{format_duration(main_budget + 60)}` of `{format_duration(main_budget)}` (OVER)"
-        in format_timing_summary(
-            _run_taking(main_budget + 60), title="Main CI Budget", budget_kind="main"
-        )
+        in format_timing_summary(_run_taking(main_budget + 60), title="Main CI Budget", budget_kind="main")
     )
     assert (
         f"execution window `{format_duration(main_budget - 60)}` of `{format_duration(main_budget)}` (within)"
-        in format_timing_summary(
-            _run_taking(main_budget - 60), title="Main CI Budget", budget_kind="main"
-        )
+        in format_timing_summary(_run_taking(main_budget - 60), title="Main CI Budget", budget_kind="main")
     )
-    assert "- Budget `" not in format_timing_summary(
-        _run_taking(main_budget + 60), title="Main CI Budget"
-    )
+    assert "- Budget `" not in format_timing_summary(_run_taking(main_budget + 60), title="Main CI Budget")
 
     calls = []
 
     class _RunResult:
-        stdout = json.dumps(
-            {"url": "https://github.example/actions/runs/3", "jobs": []}
-        )
+        stdout = json.dumps({"url": "https://github.example/actions/runs/3", "jobs": []})
 
     def _fake_load(args, *, check, text, capture_output):
         calls.append((args, check, text, capture_output))
         return _RunResult()
 
     monkeypatch.setattr(timing_summary.subprocess, "run", _fake_load)
-    assert (
-        load_run("owner/repo", "123")["url"] == "https://github.example/actions/runs/3"
-    )
+    assert load_run("owner/repo", "123")["url"] == "https://github.example/actions/runs/3"
     assert calls == [
         (
             [
@@ -298,15 +277,9 @@ def test_AC8_13_34_timing_summary_parsing_formatting_and_budgets(
     assert timing_summary.main() == 0
     assert "## Post-merge Timing Summary" in summary_path.read_text(encoding="utf-8")
     payload = json.loads(json_out.read_text(encoding="utf-8"))
-    assert (
-        payload["schema_version"] == 1
-        and payload["execution_seconds"] == 4
-        and payload["queue_seconds"] == 1
-    )
+    assert payload["schema_version"] == 1 and payload["execution_seconds"] == 4 and payload["queue_seconds"] == 1
     assert payload["budget"]["kind"] == "main"
-    assert (
-        payload["budget"]["budget_seconds"] == CELL_POLICIES["ci.post"].budget_seconds
-    )
+    assert payload["budget"]["budget_seconds"] == CELL_POLICIES["ci.post"].budget_seconds
     assert payload["budget"]["state"] == "within"
     assert len(payload["jobs"]) == 1 and payload["jobs"][0]["name"] == "Lint"
 
@@ -328,9 +301,7 @@ def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert timing_summary.PIPELINE_BUDGET_SECONDS == _expected_budgets()
     for text in (docs, workflow):
-        assert not re.search(
-            r"\b(240|480|780|900)\b|\b4 minutes?\b|\b8 minutes?\b", text
-        )
+        assert not re.search(r"\b(240|480|780|900)\b|\b4 minutes?\b|\b8 minutes?\b", text)
     assert "Pipeline time contract" in docs and "pipeline-budget" not in workflow + docs
 
     main_budget = timing_summary.PIPELINE_BUDGET_SECONDS["main"]
@@ -348,11 +319,7 @@ def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
     assert len(create) == 1 and create[0][create[0].index("--label") + 1] == "ci-budget"
     body = create[0][-1]
     assert format_duration(over) in body and format_duration(main_budget) in body
-    assert (
-        body.index("Backend Tests (Shard 1/6)")
-        < body.index("Fast")
-        < body.index("Tooling")
-    )
+    assert body.index("Backend Tests (Shard 1/6)") < body.index("Fast") < body.index("Tooling")
     assert "Lint" not in body and "(OVER)" in summary_path.read_text(encoding="utf-8")
 
     code2, gh_calls2, _ = _timing_main_with(
@@ -381,9 +348,7 @@ def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
         "--pr",
         "12",
     )
-    assert code3 == 0 and [c[:6] for c in gh_calls3] == [
-        ["gh", "issue", "comment", "12", "--repo", "owner/repo"]
-    ]
+    assert code3 == 0 and [c[:6] for c in gh_calls3] == [["gh", "issue", "comment", "12", "--repo", "owner/repo"]]
 
     code4, gh_calls4, _ = _timing_main_with(
         monkeypatch,
@@ -396,12 +361,7 @@ def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
     assert code4 == 0 and gh_calls4 == []
 
     empty = {"url": "u", "createdAt": _iso(T0), "updatedAt": _iso(T0), "jobs": []}
-    assert (
-        _timing_main_with(
-            monkeypatch, tmp_path / "empty_b", empty, "--budget", "release"
-        )[0]
-        == 1
-    )
+    assert _timing_main_with(monkeypatch, tmp_path / "empty_b", empty, "--budget", "release")[0] == 1
     assert _timing_main_with(monkeypatch, tmp_path / "empty_p", empty)[0] == 0
 
     def _failing_gh(args, *, check, text, capture_output):
@@ -410,9 +370,7 @@ def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
     monkeypatch.setattr(
         timing_summary,
         "load_run",
-        lambda repo, run_id: _run_taking(
-            timing_summary.PIPELINE_BUDGET_SECONDS["release"] + 60
-        ),
+        lambda repo, run_id: _run_taking(timing_summary.PIPELINE_BUDGET_SECONDS["release"] + 60),
     )
     monkeypatch.setattr(timing_summary.subprocess, "run", _failing_gh)
     assert (
@@ -524,9 +482,7 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
         invariant_core={"status": "pass", "passed": 12, "total": 12, "failed": 0},
         generated_at_utc="2026-11-25T05:00:00Z",
     )
-    assert (
-        payload["schema_version"] == 1 and payload["timing"]["execution_seconds"] == 310
-    )
+    assert payload["schema_version"] == 1 and payload["timing"]["execution_seconds"] == 310
     assert payload["coverage"]["backend"] == {
         "percent_covered": 96.43,
         "covered_lines": 9643,
@@ -655,10 +611,7 @@ def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
 
     ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "--fail-under=" not in ci_yml
-    assert (
-        "coverage-backend-summary.json" in ci_yml
-        and "name: ci-coverage-backend" in ci_yml
-    )
+    assert "coverage-backend-summary.json" in ci_yml and "name: ci-coverage-backend" in ci_yml
     vitest_cfg = (ROOT / "apps/frontend/vitest.config.ts").read_text(encoding="utf-8")
     assert "thresholds:" not in vitest_cfg and "'json-summary'" in vitest_cfg
     assert not (ROOT / "apps/frontend/src/__tests__/coverageBaseline.test.ts").exists()
@@ -696,9 +649,7 @@ def test_quality_board_freshness_security_hardening_and_rendering(
 ) -> None:
     manifest_path = ROOT / "runtime-hooks.manifest.json"
     sdk_ids = [
-        c.id
-        for c in RuntimeHooksManifest.from_file(manifest_path).checks
-        if "scheduled_audit" in c.resolve_cells()
+        c.id for c in RuntimeHooksManifest.from_file(manifest_path).checks if "scheduled_audit" in c.resolve_cells()
     ]
     assert list(qb.expected_scheduled_audit_checks(manifest_path)) == sdk_ids
 
@@ -815,9 +766,7 @@ def test_quality_board_freshness_security_hardening_and_rendering(
             ci_post=fresh_ci,
             scheduled_audit=fresh_audit,
             runtime_health=healthy_pair,
-            benchmark_ratchet={
-                "pdf_corpus_oracle": {"measurement_state": "measured_stale"}
-            },
+            benchmark_ratchet={"pdf_corpus_oracle": {"measurement_state": "measured_stale"}},
         )["status"]
         == "STALE_WARN"
     )
@@ -893,10 +842,7 @@ def test_quality_board_freshness_security_hardening_and_rendering(
     )
     assert "javascript:" not in rendered
     assert "data:text/html" not in rendered
-    assert (
-        'href="#"' in rendered
-        and 'href="https://github.com/o/r/actions/runs/5"' in rendered
-    )
+    assert 'href="#"' in rendered and 'href="https://github.com/o/r/actions/runs/5"' in rendered
     assert rendered.count('<td class="num">n/a</td>') >= 3
     assert "Trues" not in rendered
     # Pre-escape slicing preserves well-formed entities even when truncation cuts across '&' / '<'
@@ -912,9 +858,7 @@ def test_quality_board_freshness_security_hardening_and_rendering(
             seen_headers.append((self.path, self.headers.get("Authorization")))
             if self.path == "/artifact.zip":
                 self.send_response(302)
-                self.send_header(
-                    "Location", f"http://127.0.0.1:{self.server.server_port}/signed.zip"
-                )
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/signed.zip")
                 self.end_headers()
                 return
             self.send_response(200)
@@ -996,9 +940,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
             ).encode("utf-8")
         }
     )
-    expected_audit_checks = qb.expected_scheduled_audit_checks(
-        ROOT / "runtime-hooks.manifest.json"
-    )
+    expected_audit_checks = qb.expected_scheduled_audit_checks(ROOT / "runtime-hooks.manifest.json")
     audit_zip = _zip_bytes(
         {
             "scheduled-audit-result.json": json.dumps(
@@ -1010,10 +952,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             "status": "pass",
                             "summary": f"all {len(expected_audit_checks)} passed",
                             "duration_seconds": 320.0,
-                            "checks": [
-                                {"name": name, "ok": True, "seconds": 45}
-                                for name in expected_audit_checks
-                            ],
+                            "checks": [{"name": name, "ok": True, "seconds": 45} for name in expected_audit_checks],
                             "oracle_summaries": {
                                 "pdf_corpus_oracle_summary": {
                                     "fixtures_passed": 20,
@@ -1047,11 +986,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
         }
     )
     stage_zip = _zip_bytes(
-        {
-            "stage.json": json.dumps(
-                {"env": "staging.provider_regression", "verdict": "pass"}
-            ).encode("utf-8")
-        }
+        {"stage.json": json.dumps({"env": "staging.provider_regression", "verdict": "pass"}).encode("utf-8")}
     )
 
     def fake_opener(request: Any, _timeout: float) -> _FakeResp:
@@ -1064,9 +999,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             {
                                 "id": 11,
                                 "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(hours=1)
-                                ),
+                                "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=1)),
                                 "archive_download_url": "https://api.github.com/ci.zip",
                                 "workflow_run": {"id": 101, "head_branch": "main"},
                             }
@@ -1086,9 +1019,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             {
                                 "id": 22,
                                 "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(hours=2)
-                                ),
+                                "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=2)),
                                 "archive_download_url": "https://api.github.com/audit.zip",
                                 "workflow_run": {"id": 202},
                             }
@@ -1150,9 +1081,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
         raise AssertionError(f"unexpected URL in fake_opener: {url}")
 
     out_dir = tmp_path / "board"
-    data = qb.write_dashboard(
-        output_dir=out_dir, repo_root=ROOT, opener=fake_opener, now=BOARD_NOW
-    )
+    data = qb.write_dashboard(output_dir=out_dir, repo_root=ROOT, opener=fake_opener, now=BOARD_NOW)
     assert data["freshness"]["status"] == "FRESH"
     assert data["capability_verdict"]["status"] == "PASS"
     assert data["freshness"]["completeness"] == {
@@ -1162,19 +1091,13 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     # Current ratchet_policy.json floors override stale artifact floors (12 -> 17, 3 -> 6)
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 17
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["artifact_floor_passed"] == 12
-    assert (
-        data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 6
-    )
+    assert data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 6
 
-    ssot = json.loads(
-        (ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8")
-    )
+    ssot = json.loads((ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8"))
     expected_domains = summarize_domain_contracts(ssot["domains"])
     expected_totals = summarize_registry_contracts(ssot["domains"])
     assert data["user_cases"]["total"] == expected_totals["total"]
-    for got_dom, exp_dom in zip(
-        data["user_cases"]["domains"], expected_domains, strict=True
-    ):
+    for got_dom, exp_dom in zip(data["user_cases"]["domains"], expected_domains, strict=True):
         for k, v in exp_dom.items():
             if k in {"READY", "PARTIAL", "GAP"}:
                 assert got_dom["contract_statuses"][k] == v
@@ -1246,17 +1169,15 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     assert "2026-11-25 20:00:00 UTC+8" in html_text
     assert "2026-11-25T12:00:00Z" in html_text
     assert (
-        f"Nightly Completeness: <strong>{len(expected_audit_checks)}/{len(expected_audit_checks)}</strong>"
-        in html_text
+        f"Nightly Completeness: <strong>{len(expected_audit_checks)}/{len(expected_audit_checks)}</strong>" in html_text
     )
     assert "<script>alert(1)</script>" not in html_text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_text
 
 
-def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
+def test_openpanel_query_cli_payloads_security_and_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AC24.1.4"""
     parser = op_cli.build_parser()
     assert isinstance(parser, argparse.ArgumentParser)
     with pytest.raises(SystemExit) as help_exc:
@@ -1268,28 +1189,20 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
     with pytest.raises(SystemExit):
         op_cli.resolve_api_key({})
 
-    events_ns = argparse.Namespace(
-        command="events", env="staging", limit=50, event="upload_clicked", api_url=None
-    )
+    events_ns = argparse.Namespace(command="events", env="staging", limit=50, event="upload_clicked", api_url=None)
     assert op_cli.build_payload(events_ns) == {
         "event": "upload_clicked",
         "limit": 50,
         "filters": [{"name": "environment", "operator": "is", "value": ["staging"]}],
     }
-    funnel_ns = argparse.Namespace(
-        command="funnel", env=None, limit=10, steps="a, b , ,c", api_url=None
-    )
+    funnel_ns = argparse.Namespace(command="funnel", env=None, limit=10, steps="a, b , ,c", api_url=None)
     funnel_payload = op_cli.build_payload(funnel_ns)
-    assert (
-        funnel_payload["steps"] == ["a", "b", "c"] and "filters" not in funnel_payload
-    )
+    assert funnel_payload["steps"] == ["a", "b", "c"] and "filters" not in funnel_payload
 
     monkeypatch.setenv("OPENPANEL_API_KEY", "secret-key")
     captured: dict[str, object] = {}
 
-    def _fake_transport(
-        url: str, key: str, payload: dict[str, object]
-    ) -> dict[str, object]:
+    def _fake_transport(url: str, key: str, payload: dict[str, object]) -> dict[str, object]:
         captured.update({"url": url, "key": key, "payload": payload})
         return {"ok": True}
 
@@ -1301,30 +1214,20 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
         api_url="https://op.example/api/",
     )
     assert op_cli.run(run_ns, transport=_fake_transport) == {"ok": True}
-    assert (
-        captured["url"] == "https://op.example/api/events"
-        and captured["key"] == "secret-key"
-    )
+    assert captured["url"] == "https://op.example/api/events" and captured["key"] == "secret-key"
 
     monkeypatch.delenv("OPENPANEL_API_URL", raising=False)
     assert op_cli.resolve_api_url(None) == op_cli.DEFAULT_API_URL
     monkeypatch.setenv("OPENPANEL_API_URL", "https://env.example/api")
     assert op_cli.resolve_api_url(None) == "https://env.example/api"
-    assert (
-        op_cli.resolve_api_url("https://flag.example/api") == "https://flag.example/api"
-    )
-    assert (
-        op_cli.resolve_api_url("http://localhost:3000/api")
-        == "http://localhost:3000/api"
-    )
+    assert op_cli.resolve_api_url("https://flag.example/api") == "https://flag.example/api"
+    assert op_cli.resolve_api_url("http://localhost:3000/api") == "http://localhost:3000/api"
     assert op_cli.resolve_api_url("http://127.0.0.1/api") == "http://127.0.0.1/api"
     for bad_url in ("http://op.example.com/api", "ftp://op.example.com/api"):
         with pytest.raises(SystemExit):
             op_cli.resolve_api_url(bad_url)
 
-    monkeypatch.setattr(
-        op_cli, "post_json", lambda url, key, payload: {"events": [], "url": url}
-    )
+    monkeypatch.setattr(op_cli, "post_json", lambda url, key, payload: {"events": [], "url": url})
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert op_cli.main(["--env", "staging", "events"]) == 0
@@ -1355,9 +1258,7 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
     with pytest.raises(SystemExit):
         op_cli.resolve_funnel_steps(argparse.Namespace(steps="only_one", preset=None))
     with pytest.raises(SystemExit):
-        op_cli.resolve_funnel_steps(
-            argparse.Namespace(steps=None, preset="unknown-preset")
-        )
+        op_cli.resolve_funnel_steps(argparse.Namespace(steps=None, preset="unknown-preset"))
 
     monkeypatch.setattr(
         op_cli,
@@ -1401,17 +1302,11 @@ def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
     )
     assert op_cli.main(["--env", "staging", "--format", "markdown", "events"]) == 0
     assert "Total returned: 2" in out_events.getvalue()
-    assert "| 1 |" not in op_cli.format_markdown_summary(
-        {"steps": ["not-a-dict"]}, command="funnel"
-    )
-    assert "(no funnel steps returned)" in op_cli.format_markdown_summary(
-        {"steps": []}, command="funnel"
-    )
+    assert "| 1 |" not in op_cli.format_markdown_summary({"steps": ["not-a-dict"]}, command="funnel")
+    assert "(no funnel steps returned)" in op_cli.format_markdown_summary({"steps": []}, command="funnel")
 
 
-def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratchet() -> (
-    None
-):
+def test_quality_board_decouples_freshness_from_capability_pass_and_renders_ratchet() -> None:
     """Freshness and capability are tracked separately; failed/below-floor/stale never yield green."""
     healthy_pair = {
         "staging": {"reachable": True, "status": "healthy"},
@@ -1634,9 +1529,7 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
     assert ratchet["pdf_corpus_oracle"]["floor_passed"] == 17
     assert ratchet["pdf_corpus_oracle"]["hard_invariant_ok"] is True
     assert ratchet["pdf_corpus_oracle"]["last_completed_at_utc"] is not None
-    assert (
-        ratchet["financial_scenario_benchmark"]["measurement_state"] == "measured_stale"
-    )
+    assert ratchet["financial_scenario_benchmark"]["measurement_state"] == "measured_stale"
     assert ratchet["financial_scenario_benchmark"]["passed"] == 6
     # Missing ratchet metadata fails closed!
     assert ratchet["financial_scenario_benchmark"]["hard_invariant_ok"] is False
@@ -1664,14 +1557,9 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
     bad_ratchet = qb._extract_benchmark_ratchet(ROOT, bad_ts_audit, now=BOARD_NOW)
     assert bad_ratchet["pdf_corpus_oracle"]["measurement_state"] == "unmeasured"
     assert bad_ratchet["pdf_corpus_oracle"]["hard_invariant_ok"] is False
-    assert (
-        bad_ratchet["financial_scenario_benchmark"]["measurement_state"]
-        == "measured_stale"
-    )
+    assert bad_ratchet["financial_scenario_benchmark"]["measurement_state"] == "measured_stale"
 
-    unmeasured = qb._extract_benchmark_ratchet(
-        ROOT, {"latest": {}, "runs": []}, now=BOARD_NOW
-    )
+    unmeasured = qb._extract_benchmark_ratchet(ROOT, {"latest": {}, "runs": []}, now=BOARD_NOW)
     assert unmeasured["pdf_corpus_oracle"]["measurement_state"] == "unmeasured"
     assert unmeasured["pdf_corpus_oracle"]["hard_invariant_ok"] is False
     html_text = qb.render_html(
@@ -1780,9 +1668,7 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
                     "run_url": "https://github.com/o/f/actions/runs/902",
                     "sha": "abcdef1234",
                     "ref": "refs/heads/main",
-                    "generated_at_utc": qb.format_utc(
-                        BOARD_NOW - timedelta(minutes=30)
-                    ),
+                    "generated_at_utc": qb.format_utc(BOARD_NOW - timedelta(minutes=30)),
                     "timing": {
                         "execution_seconds": 180,
                         "budget": {"budget_seconds": 480, "state": "within"},
@@ -1809,9 +1695,7 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
                             {
                                 "id": 1,
                                 "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(hours=1)
-                                ),
+                                "created_at": qb.format_utc(BOARD_NOW - timedelta(hours=1)),
                                 "archive_download_url": "https://api.github.com/audit-fail.zip",
                                 "workflow_run": {"id": 46342462543},
                             }
@@ -1889,9 +1773,7 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
                             {
                                 "id": 2001,
                                 "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(minutes=30)
-                                ),
+                                "created_at": qb.format_utc(BOARD_NOW - timedelta(minutes=30)),
                                 "archive_download_url": "https://api.github.com/ci-page2.zip",
                                 "workflow_run": {"id": 902, "head_branch": "main"},
                             }
@@ -1911,9 +1793,7 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     )
-    audit = qb.collect_scheduled_audit(
-        "wangzitian0/infra2", expected_checks=expected, opener=fake_opener
-    )
+    audit = qb.collect_scheduled_audit("wangzitian0/infra2", expected_checks=expected, opener=fake_opener)
     assert audit["completeness"] == {"completed": 1, "expected": 4, "ratio": 0.25}
 
     prod_rec = qb._latest_stage_record_for(
@@ -1968,10 +1848,7 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
         encoding="utf-8",
     )
     ic_json = tmp_path / "invariant-core-summary.json"
-    assert (
-        invariant_core.main(["--junit-dir", str(junit_dir), "--output", str(ic_json), "--fail-on-error"])
-        == 0
-    )
+    assert invariant_core.main(["--junit-dir", str(junit_dir), "--output", str(ic_json), "--fail-on-error"]) == 0
     ic_summary = json.loads(ic_json.read_text(encoding="utf-8"))
     assert ic_summary["passed"] == 4
     assert ic_summary["failed"] == 0
@@ -2244,8 +2121,18 @@ def test_probe_runtime_health_and_collect_scheduled_audit_support_nested_and_sdk
                             "status": "pass",
                             "version_ref": "v0.3.99",
                             "checks": [
-                                {"name": "ai_provider_connectivity", "ok": True, "skipped": False, "seconds": 5.0},
-                                {"name": "market_data_e2e", "ok": True, "skipped": False, "seconds": 9.0},
+                                {
+                                    "name": "ai_provider_connectivity",
+                                    "ok": True,
+                                    "skipped": False,
+                                    "seconds": 5.0,
+                                },
+                                {
+                                    "name": "market_data_e2e",
+                                    "ok": True,
+                                    "skipped": False,
+                                    "seconds": 9.0,
+                                },
                             ],
                         }
                     ]

@@ -45,13 +45,9 @@ def generated_pdf_path(source: str, period_end: date | None = None) -> Path:
         return built
     if (prebuilt := source_dir / f"test_{source}_{datetime.now():%y%m}.pdf").exists():
         return prebuilt
-    if source_dir.exists() and (
-        pdfs := sorted(source_dir.glob(f"test_{source}_*.pdf"))
-    ):
+    if source_dir.exists() and (pdfs := sorted(source_dir.glob(f"test_{source}_*.pdf"))):
         return pdfs[-1]
     _run_generator(source)
-    if not source_dir.exists() or not (
-        pdfs := sorted(source_dir.glob(f"test_{source}_*.pdf"))
-    ):
+    if not source_dir.exists() or not (pdfs := sorted(source_dir.glob(f"test_{source}_*.pdf"))):
         pytest.fail(f"PDF generation for {source} produced no files in {source_dir}")
     return pdfs[-1]

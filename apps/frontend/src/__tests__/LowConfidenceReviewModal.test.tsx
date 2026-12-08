@@ -16,7 +16,7 @@ const sel = () => F.lbl(L.cat) as HTMLSelectElement;
 describe("LowConfidenceReviewModal", () => {
   beforeEach(() => { vi.clearAllMocks(); api.mockReset(); sessionStorage.clear(); });
 
-  it("AC27 states & badges", () => {
+  it("states & badges", () => {
     const { rerender } = ren(M({ isOpen: false })); noDlg(); rerender(M({ transaction: null })); noDlg();
     for (const [p, t] of L.states) { rerender(M(p)); has([...t]); }
     rerender(M({ transaction: L.unratedTxn }));

@@ -67,7 +67,7 @@ it.each([
     ["https://custom.script.test"],
     ["'unsafe-eval'"],
   ],
-] as const)("AC1.10.4 CSP #%#", (env, inc, exc) => {
+] as const)("CSP #%#", (env, inc, exc) => {
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
   const csp =
     middleware(new NextRequest("http://localhost:3000/")).headers.get(

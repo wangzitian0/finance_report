@@ -50,11 +50,7 @@ def format_path_quality_line(verdict: PathVerdict) -> str:
     if verdict.samples == 0:
         return "WARNING e2e path quality: 0 samples were taken, so the path quality is unknown. A transport error (ReadError, connect timeout) in this run may come from the network path (#2911)."
     if verdict.stable:
-        place = (
-            f"edge location {', '.join(sorted(verdict.locations))}"
-            if verdict.locations
-            else "no cf-ray header"
-        )
+        place = f"edge location {', '.join(sorted(verdict.locations))}" if verdict.locations else "no cf-ray header"
         return f"e2e path quality: {verdict.samples} new connections, {verdict.failures} failed, {place}"
     seen = ", ".join(sorted(verdict.locations)) or "none"
     return f"WARNING e2e path quality: the path to the target is not stable. Edge locations seen: {seen}. Failures: {verdict.failures} of {verdict.samples} new connections. A transport error (ReadError, connect timeout) in this run has this path as its probable cause (#2911)."
@@ -64,13 +60,9 @@ def make_cf_ray_fetcher(
     url: str, context: ssl.SSLContext, timeout: float = SAMPLE_TIMEOUT_SECONDS
 ) -> Callable[[], str | None]:
     def fetch() -> str | None:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": HANDSHAKE_USER_AGENT}
-        )
+        request = urllib.request.Request(url, headers={"User-Agent": HANDSHAKE_USER_AGENT})
         try:
-            with urllib.request.urlopen(
-                request, timeout=timeout, context=context
-            ) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
                 return response.headers.get("cf-ray")
         except urllib.error.HTTPError as error:
             try:

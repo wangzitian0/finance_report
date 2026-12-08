@@ -11,7 +11,7 @@ import {
   percentNumberFromRatioValue,
 } from "./format";
 describe("ratio percent formatting helpers", () => {
-  it("test_AC12_9_3_ratio_format_helpers_use_canonical_percent_policy", () => {
+  it("ratio_format_helpers_use_canonical_percent_policy", () => {
     expect(formatPercentFromRatioValue("0.12005")).toBe("12.01%");
     expect(formatPercentFromPercentValue("12.005")).toBe("12.01%");
     expect(formatPercentFromPercentValue("12.005", { dp: 1 })).toBe("12.0%");
@@ -23,7 +23,7 @@ describe("ratio percent formatting helpers", () => {
     expect(percentNumberFromParts("4", "7", { dp: 0 })).toBe(57);
     expect(percentNumberFromParts("4", "0", { dp: 0, fallback: 0 })).toBe(0);
   });
-  it("test_AC12_9_3_ratio_format_helpers_guard_invalid_or_missing_inputs", () => {
+  it("ratio_format_helpers_guard_invalid_or_missing_inputs", () => {
     expect(formatPercentFromRatioValue("")).toBe("—");
     expect(formatPercentFromRatioValue("not-a-number")).toBe("—");
     expect(formatPercentFromRatioValue(0.125 as never)).toBe("—");
@@ -31,7 +31,7 @@ describe("ratio percent formatting helpers", () => {
     expect(formatPercentFromPercentValue(12.5 as never)).toBe("N/A");
     expect(formatSignedPercentFromPercentValue("not-a-number")).toBe("N/A");
   });
-  it("test_AC12_9_3_ratio_format_helpers_return_chart_boundary_numbers", () => {
+  it("ratio_format_helpers_return_chart_boundary_numbers", () => {
     expect(percentNumberFromRatioValue("0.125")).toBe(12.5);
     expect(percentNumberFromPercentValue("79.5", { dp: 0 })).toBe(80);
     expect(clampPercentWidthFromPercentValue("-150.00")).toBe("100%");

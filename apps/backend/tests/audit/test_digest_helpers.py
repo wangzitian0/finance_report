@@ -12,7 +12,7 @@ from src.audit import canonical_json_digest, text_digest
 pytestmark = pytest.mark.no_db
 
 
-def test_AC_audit_44_1_canonical_json_digest_keeps_the_old_bytes() -> None:
+def test_audit_44_1_canonical_json_digest_keeps_the_old_bytes() -> None:
     flat, text_input = (
         {"package": "pricing", "policy": "valuation-attestation", "producer_version": "1"},
         "reviewed-statement-envelope:CODE-ONLY:exact:v1",

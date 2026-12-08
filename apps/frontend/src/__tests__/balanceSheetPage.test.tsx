@@ -32,7 +32,7 @@ describe("BalanceSheetPage", () => {
     setTestUrl("/reports?tab=balance-sheet");
   });
 
-  it("AC16.14.1 renders loading and error retry states", () =>
+  it("renders loading and error retry states", () =>
     F.assertReportLoadingError(
       api,
       ReportsPage,
@@ -40,11 +40,11 @@ describe("BalanceSheetPage", () => {
       "balance failed",
       12,
     ));
-  it("AC16.14.2 AC8.13.42 / test_AC8_13_48 renders vector totals, provenance, scope, and refetches by date", () =>
+  it("renders vector totals, provenance, scope, and refetches by date", () =>
     F.assertBsVectorAndDate(api, ReportsPage));
   it("#2645 renders valuation equity line and excluded holdings with FX warnings", () =>
     F.assertBsValuationAndExcluded(api, ReportsPage));
-  it("AC16.14.3 #1486 renders transit transfers, tree collapse, opening warning, CTA, and equation detail", () =>
+  it("#1486 renders transit transfers, tree collapse, opening warning, CTA, and equation detail", () =>
     F.assertBsTransitCollapseCta(api, ReportsPage));
 
   it("opens lineage from account/amount and routes manual valuations to /portfolio", async () => {
