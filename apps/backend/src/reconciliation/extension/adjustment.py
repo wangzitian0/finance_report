@@ -11,10 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.ledger import (
-    Account,
+    AccountLike,
     AccountType,
     BalancedPostingCommand,
-    JournalEntry,
+    JournalEntryLike,
     account_service,
     calculate_reconciliation_adjustment,
     submit_balanced_posting_command,
@@ -32,13 +32,13 @@ class ReconciliationAdjustmentResult:
     difference: Decimal
     is_gain: bool
     journal_entry_id: UUID | None
-    entry: JournalEntry | None
+    entry: JournalEntryLike | None
 
 
 async def apply_reconciliation_adjustment(
     db: AsyncSession,
     *,
-    account: Account,
+    account: AccountLike,
     base_currency: str,
     bank_balance: Decimal,
     book_balance: Decimal,

@@ -41,7 +41,7 @@ from src.extraction import (
     same_prompt_classify_run_ids,
     scan_balanced_json_candidates,
 )
-from src.ledger import Account, AccountType, general_account_name
+from src.ledger import AccountLike, AccountType, general_account_name
 from src.observability import get_logger
 from src.platform import ConflictError, ValidationFailedError
 from src.reconciliation.base.classification_vocabulary import (
@@ -516,7 +516,7 @@ async def _resolve_category_account(db: AsyncSession, user_id: UUID, category: T
     return await _get_default_account(db, user_id, name, account_type, currency)
 
 
-async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransactionView) -> Account:
+async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransactionView) -> AccountLike:
     account_type = AccountType.EXPENSE if txn.direction is TransactionDirection.OUT else AccountType.INCOME
     return await _get_default_account(
         db, user_id, general_account_name(account_type, txn.currency), account_type, txn.currency
@@ -525,7 +525,7 @@ async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransacti
 
 async def _balance_sheet_account(
     db: AsyncSession, user_id: UUID, category: TransactionCategory, currency: str
-) -> Account:
+) -> AccountLike:
     template, account_type = BALANCE_SHEET_ACCOUNTS[category]
     return await _get_default_account(db, user_id, template.format(currency=currency), account_type, currency)
 
@@ -847,7 +847,7 @@ async def write_answers(
             late |= await plan.run.covered_by(db, ids)
 
     policy_rule: ClassificationRule | None = None
-    category_account_cache: dict[tuple[TransactionCategory, str], Account] = {}
+    category_account_cache: dict[tuple[TransactionCategory, str], AccountLike] = {}
     new_rows: list[TransactionClassification] = []
     outcomes: list[ClassificationOutcome] = []
 

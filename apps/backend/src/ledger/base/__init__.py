@@ -14,6 +14,7 @@ from src.ledger.base.opening import OpeningPosition
 from src.ledger.base.read_models import (
     AccountLike,
     AccountView,
+    AssetJournalLegView,
     DividendJournalLineView,
     JournalEntryLike,
     JournalEntryView,
@@ -86,6 +87,7 @@ __all__ = [
     "AccountUpdate",
     "AccountView",
     "AccountingError",
+    "AssetJournalLegView",
     "CodeStr",
     "DescStr",
     "DecisionAnchor",

@@ -4,17 +4,16 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import JournalEntrySourceType
 from src.extraction import AtomicTransactionView
-from src.ledger import JournalEntry, JournalEntryStatus
+from src.ledger import JournalEntryStatus, mark_journal_entries_reconciled_by_ids
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import _normal_entry_combinations, prune_candidates
 from src.reconciliation.extension.entry_reads import _candidate_is_better
 from src.reconciliation.extension.matching import (
     MatchingContext,
-    _mark_auto_accepted_entry_reconciled,
     auto_accept,
     score_single,
 )
@@ -112,10 +111,10 @@ async def run_normal_matching_phase(
 
         if status == ReconciliationStatus.AUTO_ACCEPTED and best_match.journal_entry_ids:
             entry_ids = [UUID(entry_id) for entry_id in best_match.journal_entry_ids]
-            result = await db.execute(
-                select(JournalEntry).where(JournalEntry.id.in_(entry_ids)).where(JournalEntry.user_id == user_id)
+            await mark_journal_entries_reconciled_by_ids(
+                db,
+                user_id=user_id,
+                entry_ids=entry_ids,
+                promote_source_type=JournalEntrySourceType.AUTO_MATCHED,
             )
-            for entry in result.scalars():
-                if entry.status != JournalEntryStatus.VOID:
-                    _mark_auto_accepted_entry_reconciled(entry)
     return created_matches

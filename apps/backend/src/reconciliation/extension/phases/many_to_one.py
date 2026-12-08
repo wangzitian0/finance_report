@@ -7,8 +7,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import JournalEntrySourceType
 from src.extraction import AtomicTransactionView
-from src.ledger import JournalEntryStatus
+from src.ledger import JournalEntryStatus, JournalEntryView, mark_journal_entries_reconciled_by_ids
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import build_many_to_one_groups, prune_candidates
 from src.reconciliation.extension.entry_reads import _candidate_is_better, is_entry_balanced
@@ -116,5 +117,13 @@ async def run_many_to_one_phase(
                 created_matches.append(match)
                 matched_txn_ids.add(txn.id)
                 if status == ReconciliationStatus.AUTO_ACCEPTED and best_entry.status != JournalEntryStatus.VOID:
-                    _mark_auto_accepted_entry_reconciled(best_entry)
+                    if isinstance(best_entry, JournalEntryView):
+                        await mark_journal_entries_reconciled_by_ids(
+                            db,
+                            user_id=user_id,
+                            entry_ids=[best_entry.id],
+                            promote_source_type=JournalEntrySourceType.AUTO_MATCHED,
+                        )
+                    else:
+                        _mark_auto_accepted_entry_reconciled(best_entry)
     return created_matches

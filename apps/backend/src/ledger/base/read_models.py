@@ -11,6 +11,7 @@ from uuid import UUID
 from dataclasses import dataclass
 
 from src.audit import JournalEntrySourceType
+from src.audit.money import Currency, Money
 from src.ledger.base.vocabulary import AccountType, Direction, JournalEntryStatus
 
 
@@ -40,6 +41,10 @@ class JournalLineLike(Protocol):
     fx_rate: Decimal | None
     event_type: str | None
     tags: dict[str, Any] | None
+    account: AccountLike | None
+
+    @property
+    def money(self) -> Money: ...
 
 
 class JournalEntryLike(Protocol):
@@ -85,6 +90,25 @@ class JournalLineView:
     fx_rate: Decimal | None = None
     event_type: str | None = None
     tags: dict[str, Any] | None = None
+    account: AccountView | None = None
+
+    @property
+    def money(self) -> Money:
+        """Return ``amount`` paired with validated ``currency``."""
+        return Money(self.amount, Currency.of(self.currency))
+
+
+@dataclass(frozen=True)
+class AssetJournalLegView:
+    """Immutable projection of an active asset-account journal leg."""
+
+    line_id: UUID
+    account_id: UUID
+    direction: Direction
+    amount: Decimal
+    currency: str
+    entry_date: date
+    journal_entry_id: UUID
 
 
 @dataclass(frozen=True)
@@ -124,6 +148,7 @@ class DividendJournalLineView:
 __all__ = [
     "AccountLike",
     "AccountView",
+    "AssetJournalLegView",
     "DividendJournalLineView",
     "JournalEntryLike",
     "JournalEntryView",
