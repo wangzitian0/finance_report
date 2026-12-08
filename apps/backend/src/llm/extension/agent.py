@@ -276,6 +276,22 @@ def _agent(
         raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, str(redact_llm_error(exc))) from exc
 
 
+def load_model_client() -> bool:
+    """Build one agent at process start, so that no request waits for the import of the provider client (#3358).
+
+    The first ``create_llm_agent`` of a process imports the provider packages (646 modules at ``v0.3.24``). An import
+    is synchronous: in a coroutine it stops each request of the event loop (7.6 s and 26.5 s on Staging). Returns
+    False and builds no agent when the AI key is empty or the model settings are refused; the AI features are then off.
+    """
+    if not src.config.settings.ai_api_key:
+        return False
+    try:
+        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, None, 1)
+    except ModelCallFailed:
+        return False
+    return True
+
+
 async def complete_text(
     call_site: CallSite,
     role: Role,
