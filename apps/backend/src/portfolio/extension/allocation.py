@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import AtomicPositionFact
 from src.portfolio.orm.portfolio import ManagedPosition
-from src.ledger import Account
+from src.ledger import account_name_scalar_subquery, owned_account_ids_subquery
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.portfolio.base.valuation_calculator import AllocationItem, calculate_allocation_breakdown
@@ -61,10 +61,12 @@ async def _get_active_positions_with_atomics(
     (asset_identifier, broker), not asset_identifier alone -- the same ticker
     held at two different brokers must not collapse into one.
     """
-    query = (
-        select(ManagedPosition.asset_identifier, Account.name)
-        .join(Account, ManagedPosition.account_id == Account.id)
-        .where(ManagedPosition.user_id == user_id)
+    query = select(
+        ManagedPosition.asset_identifier,
+        account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
+    ).where(
+        ManagedPosition.user_id == user_id,
+        ManagedPosition.account_id.in_(owned_account_ids_subquery(user_id)),
     )
     result = await db.execute(query)
     position_keys = result.all()

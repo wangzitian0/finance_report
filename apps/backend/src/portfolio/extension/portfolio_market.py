@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Unit
 from src.audit.unit_price import UnitPrice
-from src.ledger import Account, AccountType
+from src.ledger import AccountLike, AccountType, list_accounts_by_ids
 from src.observability import get_logger
 from src.portfolio.base.errors import AssetNotFoundError
 from src.portfolio.extension.holdings import PortfolioService
@@ -46,15 +46,17 @@ def held_on(position: ManagedPosition, eval_date: date) -> bool:
     )
 
 
-async def load_portfolio_positions(db: AsyncSession, user_id: UUID) -> list[tuple[ManagedPosition, Account]]:
+async def load_portfolio_positions(db: AsyncSession, user_id: UUID) -> list[tuple[ManagedPosition, AccountLike]]:
     """Return every position of the user with its broker account."""
-    result = await db.execute(
-        select(ManagedPosition, Account)
-        .join(Account, ManagedPosition.account_id == Account.id)
-        .where(ManagedPosition.user_id == user_id)
-        .where(Account.user_id == user_id)
+    positions = list(
+        (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == user_id))).scalars().all()
     )
-    return [(position, account) for position, account in result.all()]
+    if not positions:
+        return []
+    accounts = await list_accounts_by_ids(
+        db, user_id=user_id, account_ids={position.account_id for position in positions}
+    )
+    return [(position, accounts[position.account_id]) for position in positions if position.account_id in accounts]
 
 
 async def portfolio_market_basis_by_account(
@@ -67,23 +69,32 @@ async def portfolio_market_basis_by_account(
 ) -> dict[UUID, dict[str, Any]]:
     """Return converted portfolio market/cost-basis totals by broker account."""
     eval_date = await portfolio_eval_date(db, user_id, as_of_date)
-    result = await db.execute(
-        select(ManagedPosition, Account)
-        .join(Account, ManagedPosition.account_id == Account.id)
-        .where(ManagedPosition.user_id == user_id)
-        .where(ManagedPosition.acquisition_date <= eval_date)
-        .where(
-            or_(
-                ManagedPosition.disposal_date.is_(None),
-                ManagedPosition.disposal_date > eval_date,
+    positions = list(
+        (
+            await db.execute(
+                select(ManagedPosition)
+                .where(ManagedPosition.user_id == user_id)
+                .where(ManagedPosition.acquisition_date <= eval_date)
+                .where(
+                    or_(
+                        ManagedPosition.disposal_date.is_(None),
+                        ManagedPosition.disposal_date > eval_date,
+                    )
+                )
             )
         )
-        .where(Account.user_id == user_id)
+        .scalars()
+        .all()
+    )
+    if not positions:
+        return {}
+    accounts = await list_accounts_by_ids(
+        db, user_id=user_id, account_ids={position.account_id for position in positions}
     )
     return await portfolio_basis_for_positions(
         db,
         user_id,
-        [(position, account) for position, account in result.all()],
+        [(position, accounts[position.account_id]) for position in positions if position.account_id in accounts],
         eval_date=eval_date,
         target_currency=target_currency,
         warnings=warnings,
@@ -93,7 +104,7 @@ async def portfolio_market_basis_by_account(
 async def portfolio_basis_for_positions(
     db: AsyncSession,
     user_id: UUID,
-    positions: Sequence[tuple[ManagedPosition, Account]],
+    positions: Sequence[tuple[ManagedPosition, AccountLike]],
     *,
     eval_date: date,
     target_currency: str,
@@ -146,7 +157,8 @@ async def portfolio_basis_for_positions(
         basis = basis_by_account.setdefault(
             position.account_id,
             {
-                "account": account,
+                "account_name": account.name,
+                "account_parent_id": account.parent_id,
                 "market_value": Decimal("0"),
                 "cost_basis": Decimal("0"),
                 "source_currencies": set(),
@@ -214,13 +226,12 @@ def portfolio_market_adjustment_lines_from_basis(
         if adjustment == Decimal("0.00"):
             continue
 
-        account = basis["account"]
         adjustment_lines.append(
             {
                 "account_id": account_id,
-                "name": f"{account.name} market valuation adjustment",
+                "name": f"{basis['account_name']} market valuation adjustment",
                 "type": AccountType.ASSET,
-                "parent_id": account.parent_id,
+                "parent_id": basis["account_parent_id"],
                 "amount": adjustment,
                 "provenance": "derived",
                 "source_currency": _single_source_currency(basis["source_currencies"], target_currency),

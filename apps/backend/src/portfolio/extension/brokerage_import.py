@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import text_digest
@@ -22,7 +21,7 @@ from src.extraction import (
     insert_atomic_position_if_absent,
     parse_brokerage_positions,
 )
-from src.ledger import Account, AccountType
+from src.ledger import AccountType, find_account_id_by_name
 
 BROKERAGE_SNAPSHOT_DATE_MISSING = "brokerage_snapshot_date_missing"
 BROKERAGE_POSITION_OUT_OF_RANGE = "brokerage_position_out_of_range"
@@ -230,11 +229,11 @@ class BrokeragePositionImportService:
         brokers = {snapshot.broker for snapshot in snapshots}
         if reconcile_result is not None and len(brokers) == 1:
             (single_broker,) = brokers
-            account_id = await db.scalar(
-                select(Account.id)
-                .where(Account.user_id == user_id)
-                .where(Account.name == single_broker)
-                .where(Account.type == AccountType.ASSET)
+            account_id = await find_account_id_by_name(
+                db,
+                user_id=user_id,
+                name=single_broker,
+                account_type=AccountType.ASSET,
             )
 
         return BrokerageImportResult(

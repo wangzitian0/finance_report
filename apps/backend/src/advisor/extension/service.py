@@ -18,7 +18,7 @@ from uuid import UUID
 
 from infra2_sdk.llm import DecodingSpec
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -38,11 +38,8 @@ from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import to_money
 from src.ledger import (
-    Account,
     AccountType,
-    JournalEntry,
-    JournalLine,
-    active_journal_entry_filter,
+    latest_income_expense_entry_date_before,
     worst_confidence_tier,
 )
 from src.llm import (
@@ -306,17 +303,10 @@ class AIAdvisorService:
                 start_date, today, ending_unrealized_fx
             )
             if monthly_income == Decimal("0") and monthly_expenses == Decimal("0"):
-                latest_pnl_date = await db.scalar(
-                    select(func.max(JournalEntry.entry_date))
-                    .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
-                    .join(Account, JournalLine.account_id == Account.id)
-                    .where(
-                        JournalEntry.user_id == user_id,
-                        Account.user_id == user_id,
-                        Account.type.in_((AccountType.INCOME, AccountType.EXPENSE)),
-                        active_journal_entry_filter(JournalEntry),
-                        JournalEntry.entry_date < start_date,
-                    )
+                latest_pnl_date = await latest_income_expense_entry_date_before(
+                    db,
+                    user_id=user_id,
+                    before_date=start_date,
                 )
                 if latest_pnl_date is not None:
                     hist_end = latest_pnl_date.replace(

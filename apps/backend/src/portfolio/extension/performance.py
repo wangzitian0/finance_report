@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.ratio import Ratio
 from src.extraction import AtomicPositionFact, list_latest_atomic_positions_by_asset_broker
 from src.portfolio.orm.portfolio import ManagedPosition
-from src.ledger import Account
+from src.ledger import account_name_scalar_subquery, owned_account_ids_subquery
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.portfolio.base.errors import InsufficientDataError, XIRRCalculationError
@@ -389,10 +389,12 @@ async def _get_portfolio_value(
     base_currency: str | None = None,
 ) -> Decimal:
     """Get total portfolio value as of a specific date in base currency."""
-    query = (
-        select(ManagedPosition.asset_identifier, Account.name)
-        .join(Account, ManagedPosition.account_id == Account.id)
-        .where(ManagedPosition.user_id == user_id)
+    query = select(
+        ManagedPosition.asset_identifier,
+        account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
+    ).where(
+        ManagedPosition.user_id == user_id,
+        ManagedPosition.account_id.in_(owned_account_ids_subquery(user_id)),
     )
     result = await db.execute(query)
     position_keys = result.all()

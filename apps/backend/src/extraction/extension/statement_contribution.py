@@ -27,7 +27,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import active_asset_account_ids_subquery
 
 
 def _unproven(
@@ -65,12 +65,9 @@ async def _load_asset_bindings_by_identity(
                 BankCustodyBinding.account_last4,
                 BankCustodyBinding.currency,
                 BankCustodyBinding.account_id,
-            )
-            .join(Account, Account.id == BankCustodyBinding.account_id)
-            .where(
+            ).where(
                 BankCustodyBinding.user_id == user_id,
-                Account.type == AccountType.ASSET,
-                Account.is_active.is_(True),
+                BankCustodyBinding.account_id.in_(active_asset_account_ids_subquery(user_id)),
             )
         )
     ).all()

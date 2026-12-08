@@ -26,7 +26,7 @@ from src.extraction.extension.transaction_identity import (
 )
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, account_service
+from src.ledger import account_name_scalar_subquery, account_service
 from src.platform import ConflictError, ResourceNotFoundError, ValidationFailedError
 
 BALANCE_TOLERANCE = STATEMENT_BALANCE_TOLERANCE
@@ -544,11 +544,14 @@ async def find_other_account_statement_matches(
         return []
     others = (
         await db.execute(
-            select(StatementSummary, Account.name)
-            .join(Account, Account.id == StatementSummary.account_id)
+            select(
+                StatementSummary,
+                account_name_scalar_subquery(StatementSummary.account_id, user_id=statement.user_id),
+            )
             .where(
                 StatementSummary.user_id == statement.user_id,
                 StatementSummary.id != statement.id,
+                StatementSummary.account_id.is_not(None),
                 StatementSummary.account_id != statement.account_id,
                 StatementSummary.status == BankStatementStatus.APPROVED,
                 func.upper(StatementSummary.currency) == currency,
@@ -561,6 +564,8 @@ async def find_other_account_statement_matches(
     mine = Counter(_row_key(txn) for txn in transactions)
     matches: list[OtherStatementMatch] = []
     for other, account_name in others:
+        if account_name is None:
+            continue
         theirs = Counter(_row_key(txn) for txn in await resolve_statement_transactions(db, other))
         matched = sum((mine & theirs).values())
         smaller = min(len(transactions), sum(theirs.values()))

@@ -30,7 +30,7 @@ from src.extraction import (
 )
 from src.identity import get_effective_base_currency, get_operator_base_currency
 from src.ledger import (
-    JournalEntry,
+    JournalEntryLike,
     account_service,
     initialize_opening_positions,
     ledger_trace_policy_registry,
@@ -64,7 +64,7 @@ async def post_guided_opening_balances(
     balances: dict[UUID, Decimal],
     currency: str | None,
     memo: str,
-) -> JournalEntry | None:
+) -> JournalEntryLike | None:
     base_currency = await get_effective_base_currency(db, user_id=user_id)
     currencies = await account_service.opening_balance_currencies(db, user_id, list(balances), currency)
     fx_rates = {

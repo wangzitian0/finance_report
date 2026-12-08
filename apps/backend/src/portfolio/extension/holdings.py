@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
@@ -29,7 +29,12 @@ from src.extraction import (
     get_latest_atomic_position_for_asset,
     list_latest_atomic_positions_by_asset_broker,
 )
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine, active_journal_entry_filter
+from src.ledger import (
+    Direction,
+    account_name_scalar_subquery,
+    list_account_names_by_ids,
+    list_dividend_income_lines,
+)
 from src.observability import get_logger
 from src.platform import paginate, require_base_currency
 from src.portfolio.base.errors import (
@@ -76,14 +81,7 @@ async def _account_names_by_id(
     account_ids: set[UUID],
 ) -> dict[UUID, str]:
     """Resolve account display names for a set of ManagedPosition.account_ids (#1675 D4)."""
-    if not account_ids:
-        return {}
-    rows = (
-        await db.execute(
-            select(Account.id, Account.name).where(Account.user_id == user_id, Account.id.in_(account_ids))
-        )
-    ).all()
-    return {aid: name for aid, name in rows}
+    return await list_account_names_by_ids(db, user_id=user_id, account_ids=account_ids)
 
 
 def _derive_provenance(source_documents: object) -> DataProvenance | None:
@@ -467,8 +465,10 @@ class PortfolioService:
 
         eval_date = await self._default_holdings_eval_date(db, user_id)
         positions_query = (
-            select(ManagedPosition, Account.name)
-            .outerjoin(Account, and_(Account.id == ManagedPosition.account_id, Account.user_id == user_id))
+            select(
+                ManagedPosition,
+                account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
+            )
             .where(
                 ManagedPosition.user_id == user_id,
                 *(() if include_disposed else (ManagedPosition.status == PositionStatus.ACTIVE,)),
@@ -1140,40 +1140,30 @@ class PortfolioService:
         )
         dividend_total = sum(dividend_by_asset.values(), Decimal("0.00"))
         if dividend_total == Decimal("0.00"):
-            rows = (
-                await db.execute(
-                    select(JournalLine, Account, JournalEntry.entry_date)
-                    .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-                    .join(Account, JournalLine.account_id == Account.id)
-                    .where(
-                        JournalEntry.user_id == user_id,
-                        Account.user_id == user_id,
-                        active_journal_entry_filter(JournalEntry),
-                        Account.type == AccountType.INCOME,
-                        func.lower(Account.name).like("%dividend%"),
-                        JournalEntry.entry_date >= year_start,
-                        JournalEntry.entry_date <= report_date,
-                    )
-                )
-            ).all()
+            rows = await list_dividend_income_lines(
+                db,
+                user_id=user_id,
+                start_date=year_start,
+                end_date=report_date,
+            )
             fx_pairs: list[tuple[str, str, date, date | None, date | None]] = [
                 (
-                    normalize_currency_code(str(line.currency or account.currency or summary_currency)),
+                    normalize_currency_code(str(row.line_currency or row.account_currency or summary_currency)),
                     summary_currency,
-                    entry_date,
+                    row.entry_date,
                     None,
                     None,
                 )
-                for line, account, entry_date in rows
-                if normalize_currency_code(str(line.currency or account.currency or summary_currency))
+                for row in rows
+                if normalize_currency_code(str(row.line_currency or row.account_currency or summary_currency))
                 != summary_currency
             ]
             fx_rates = PrefetchedFxRates(lazy_load=True)
             await fx_rates.prefetch(db, fx_pairs)
-            for line, account, entry_date in rows:
-                ccy = (line.currency or account.currency or summary_currency).upper()
-                amt = line.amount if line.direction == Direction.CREDIT else -line.amount
-                dividend_total += _convert_amount_with_prefetched(amt, ccy, summary_currency, entry_date, fx_rates)
+            for row in rows:
+                ccy = (row.line_currency or row.account_currency or summary_currency).upper()
+                amt = row.amount if row.direction == Direction.CREDIT else -row.amount
+                dividend_total += _convert_amount_with_prefetched(amt, ccy, summary_currency, row.entry_date, fx_rates)
             dividend_total = max(dividend_total, Decimal("0.00"))
 
         return PortfolioSummaryDashboardResponse(
