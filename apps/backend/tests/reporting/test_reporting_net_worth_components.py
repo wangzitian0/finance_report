@@ -245,7 +245,7 @@ async def test_balance_sheet_restricted_exclusion_and_valuation_gap_warning(db: 
     )
 
 
-async def test_AC11_20_retirement_and_benefit_assets_and_AC17_14_2_allocation(db: AsyncSession, test_user) -> None:
+async def test_retirement_and_benefit_assets_and_allocation(db: AsyncSession, test_user) -> None:
     rep_date, svc = date(2026, 6, 18), ValuationService()
     snaps = [
         await svc.create_valuation_snapshot(

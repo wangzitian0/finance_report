@@ -8,7 +8,7 @@ describe("ExportCsvButton", () => {
   beforeEach(() => {
     mockedApiDownload.mockReset();
   });
-  it("AC5.17.1 surfaces authenticated CSV export failures", async () => {
+  it("surfaces authenticated CSV export failures", async () => {
     mockedApiDownload.mockRejectedValue(new Error("export denied"));
     render(
       <ExportCsvButton request={{ query: { report_type: "cash-flow" } }} />,

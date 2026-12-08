@@ -144,7 +144,7 @@ async def _wait_for_beat(maker, run_id, since: datetime, timeout: float = 20.0) 
         await asyncio.sleep(0.01)
 
 
-async def test_AC_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_stops(db, test_user):
+async def test_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_stops(db, test_user):
     from src.extraction.orm.statement_summary import StatementSummary
     from src.extraction.extension.statement_parsing_supervisor import (
         PARSING_HEARTBEAT_INTERVAL_SECONDS,
@@ -171,7 +171,7 @@ async def test_AC_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_sto
     )
 
 
-async def test_AC_extraction_2960_6_the_heartbeat_does_not_touch_a_row_that_left_parsing(db, test_user):
+async def test_extraction_2960_6_the_heartbeat_does_not_touch_a_row_that_left_parsing(db, test_user):
     from src.extraction import fail_run
     from src.extraction.extension.statement_parsing_supervisor import parsing_heartbeat
     from src.extraction.extension.statement_runs import StaleRun
@@ -193,7 +193,7 @@ async def test_AC_extraction_2960_6_the_heartbeat_does_not_touch_a_row_that_left
     assert (await _run_row(maker, failed_run_id)).heartbeat_at == failed_before
 
 
-async def test_AC_extraction_2960_9_the_use_case_beats_while_parse_document_runs(db, test_user, monkeypatch):
+async def test_extraction_2960_9_the_use_case_beats_while_parse_document_runs(db, test_user, monkeypatch):
     from src.composition import compose_statement_posting_dependencies
     from src.extraction import ParseJob, StatementIngestionUseCase
     from src.extraction.extension import statement_parsing_supervisor as supervisor

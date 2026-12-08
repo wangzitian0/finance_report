@@ -10,7 +10,7 @@ import {
 } from "@/lib/reporting/lineage";
 const U = "11111111-1111-4111-8111-111111111111",
   E = expect;
-it("AC22.3.4 lineage helpers", () => {
+it("lineage helpers", () => {
   for (const [s, e] of [
     [`journal_line:${U}`, { type: "journal_line", id: U }],
     ["no-separator", null],

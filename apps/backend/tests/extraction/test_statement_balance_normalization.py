@@ -78,7 +78,7 @@ def _directions(payload: dict) -> list[str]:
     return [txn["direction"] for txn in payload["transactions"]]
 
 
-def test_AC_extraction_2987_13_14_card_inversion_and_multicurrency_balances():
+def test_extraction_2987_13_14_card_inversion_and_multicurrency_balances():
     assert not hasattr(validation_mod, "normalize_statement_balance_payload")
     plain = analyze_statement_balance_payload(_card_payload()).payload
     listed = analyze_statement_balance_payload(
@@ -103,7 +103,7 @@ def test_AC_extraction_2987_13_14_card_inversion_and_multicurrency_balances():
 
 
 @pytest.mark.parametrize("flipped", [0, 2, 5])
-def test_AC_extraction_2987_15_a_direction_that_the_running_balance_contradicts_is_repaired(flipped):
+def test_extraction_2987_15_a_direction_that_the_running_balance_contradicts_is_repaired(flipped):
     payload = _running_balance_payload(SPEC, "1000.00")
     truth = _directions(payload)
     payload["transactions"][flipped]["direction"] = "OUT" if truth[flipped] == "IN" else "IN"
@@ -119,7 +119,7 @@ def test_AC_extraction_2987_15_a_direction_that_the_running_balance_contradicts_
     ) == (truth, None, True)
 
 
-def test_AC_extraction_2987_16_17_18_unrepaired_direction_cases():
+def test_extraction_2987_16_17_18_unrepaired_direction_cases():
     owed = _running_balance_payload(SPEC, "1000.00")
     for txn in owed["transactions"]:
         txn["direction"] = "OUT" if txn["direction"] == "IN" else "IN"
@@ -208,7 +208,7 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
     )
 
 
-async def test_AC_extraction_3112_missing_printed_opening_never_self_validates_or_auto_approves():
+async def test_extraction_3112_missing_printed_opening_never_self_validates_or_auto_approves():
     """#3112: A statement without printed opening_balance must not derive opening from row 1 and mark balance_validated=True."""
     from pathlib import Path
     from unittest.mock import AsyncMock
@@ -265,7 +265,7 @@ async def test_AC_extraction_3112_missing_printed_opening_never_self_validates_o
     assert result.confidence <= Decimal("0.59")
 
 
-def test_AC_extraction_3112_multicurrency_without_printed_balances_stays_hint_only():
+def test_extraction_3112_multicurrency_without_printed_balances_stays_hint_only():
     """#3112: Multi-currency rows with balance_after but no printed balances must not synthesize printed balances."""
     payload = {
         "institution": "MultiBank",
@@ -288,7 +288,7 @@ def test_AC_extraction_3112_multicurrency_without_printed_balances_stays_hint_on
     assert analysis.payload.get("balances") is None
 
 
-def test_AC_extraction_2983_single_row_positive_owed_inverts_reserve_not_checking():
+def test_extraction_2983_single_row_positive_owed_inverts_reserve_not_checking():
     """#2983: 1-row reserve/credit statement with positive balances inverts cleanly; normal checking never inverts."""
     reserve = analyze_statement_balance_payload(
         {

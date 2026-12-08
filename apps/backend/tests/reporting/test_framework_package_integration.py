@@ -27,7 +27,7 @@ from tests.reporting._report_fixtures import seed_accounts, seed_valuations
 
 
 @pytest.mark.no_db
-def test_AC5_14_1_and_AC20_5_1_contract_and_domain_mappings() -> None:
+def test_contract_and_domain_mappings() -> None:
     payload = dict(PERSONAL_REPORT_PACKAGE_CONTRACT) | {
         "selected_framework_id": PersonalReportingFrameworkId.HKFRS_LIKE.value
     }
@@ -90,7 +90,7 @@ def test_AC5_14_1_and_AC20_5_1_contract_and_domain_mappings() -> None:
         assert _account_domain_and_instrument(SimpleNamespace(type=acct_t)) == exp
 
 
-async def test_AC20_5_1_package_policy_api_and_market_price_sources(db: AsyncSession, test_user: User) -> None:
+async def test_package_policy_api_and_market_price_sources(db: AsyncSession, test_user: User) -> None:
     rep_date = date(2026, 5, 31)
     pos1 = AtomicPosition(
         user_id=test_user.id,
@@ -159,7 +159,7 @@ async def test_AC20_5_1_package_policy_api_and_market_price_sources(db: AsyncSes
     )
 
 
-async def test_AC20_5_1_framework_facts_include_ledger_manual_position_and_dividend_sources(
+async def test_framework_facts_include_ledger_manual_position_and_dividend_sources(
     db: AsyncSession, test_user: User
 ) -> None:
     rep_date = date(2026, 5, 31)

@@ -20,9 +20,7 @@ from src.pricing.orm.market_data import FxRate
 pytestmark = pytest.mark.asyncio
 
 
-async def test_AC_pricing_manualvaluation_3_4_lines_split_fx_miss_and_future_warning(
-    db: AsyncSession, test_user
-) -> None:
+async def test_pricing_manualvaluation_3_4_lines_split_fx_miss_and_future_warning(db: AsyncSession, test_user) -> None:
     await record_manual_valuation(
         db,
         test_user.id,
@@ -132,7 +130,7 @@ async def test_AC_pricing_manualvaluation_3_4_lines_split_fx_miss_and_future_war
     )
 
 
-async def test_AC_pricing_manualvaluation_11_series_equals_one_build_per_date(
+async def test_pricing_manualvaluation_11_series_equals_one_build_per_date(
     db: AsyncSession, test_user, monkeypatch
 ) -> None:
     await record_manual_valuation(

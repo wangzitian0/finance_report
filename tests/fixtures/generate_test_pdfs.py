@@ -40,9 +40,7 @@ def ensure_output_dir(output_dir: Path = OUTPUT_DIR) -> None:
         gitkeep.write_text("", encoding="utf-8")
 
 
-def compute_balances(
-    opening_balance: Decimal, txns: tuple[Transaction, ...]
-) -> list[Decimal]:
+def compute_balances(opening_balance: Decimal, txns: tuple[Transaction, ...]) -> list[Decimal]:
     running = opening_balance
     balances: list[Decimal] = []
     for txn in txns:
@@ -65,9 +63,7 @@ def de_date_str(iso_date: str) -> str:
 
 
 def money_de_str(value: Decimal) -> str:
-    return (
-        money_with_commas(value).replace(",", "_").replace(".", ",").replace("_", ".")
-    )
+    return money_with_commas(value).replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def dbs_raw_text(txn: Transaction) -> str:
@@ -203,9 +199,7 @@ def _draw_table(
         y -= 17
 
 
-def draw_cmb_table(
-    pdf: canvas.Canvas, fixture: StatementFixture, balances: list[Decimal], y: float
-) -> None:
+def draw_cmb_table(pdf: canvas.Canvas, fixture: StatementFixture, balances: list[Decimal], y: float) -> None:
     _, height = A4
 
     def _hdr(cur_y: float, page_num: int) -> float:
@@ -365,9 +359,7 @@ _TABLE_SPECS: dict[
 _TABLE_SPECS["HSBC HK"] = _TABLE_SPECS["GXS"]
 
 
-def write_fixture_pdf_and_json(
-    fixture: StatementFixture, output_dir: Path = OUTPUT_DIR
-) -> None:
+def write_fixture_pdf_and_json(fixture: StatementFixture, output_dir: Path = OUTPUT_DIR) -> None:
     balances = compute_balances(fixture.opening_balance, fixture.transactions)
     pdf_path = output_dir / fixture.pdf_name
     json_path = output_dir / fixture.json_name
@@ -378,16 +370,12 @@ def write_fixture_pdf_and_json(
     pdf.setCreator("generate_test_pdfs.py")
     pdf.setSubject("Deterministic extraction test fixture")
 
-    font_name = (
-        "STSong-Light" if fixture.institution in ("CMB", "ICBC") else "Helvetica"
-    )
+    font_name = "STSong-Light" if fixture.institution in ("CMB", "ICBC") else "Helvetica"
     y = draw_common_header(pdf, fixture, balances[-1], font_name)
     if fixture.institution == "CMB":
         draw_cmb_table(pdf, fixture, balances, y)
     else:
-        headers, row_fn, h_font, b_font = _TABLE_SPECS.get(
-            fixture.institution, _TABLE_SPECS["DEFAULT"]
-        )
+        headers, row_fn, h_font, b_font = _TABLE_SPECS.get(fixture.institution, _TABLE_SPECS["DEFAULT"])
         _draw_table(pdf, fixture, balances, y, headers, row_fn, h_font, b_font)
 
     if fixture.positions:
@@ -396,7 +384,14 @@ def write_fixture_pdf_and_json(
         pdf.drawString(48, pos_y, f"Holdings / Positions (As of {fixture.period_end})")
         pos_y -= 18
         pdf.setFont("Helvetica-Bold", 9)
-        for x, label in ((48, "Symbol"), (116, "Description"), (310, "Qty"), (380, "Price"), (465, "Market Value"), (525, "CCY")):
+        for x, label in (
+            (48, "Symbol"),
+            (116, "Description"),
+            (310, "Qty"),
+            (380, "Price"),
+            (465, "Market Value"),
+            (525, "CCY"),
+        ):
             pdf.drawString(x, pos_y, label)
         pdf.line(48, pos_y - 4, 545, pos_y - 4)
         pos_y -= 18

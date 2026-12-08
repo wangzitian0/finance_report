@@ -33,7 +33,7 @@ async def _account(db, user_id, *, active: bool, age_days: int = 0) -> Account:
     return account
 
 
-async def test_AC_extraction_default_account_1_resolution_and_approval_consistency(db, test_user):
+async def test_extraction_default_account_1_resolution_and_approval_consistency(db, test_user):
     inactive = await _account(db, test_user.id, active=False)
     created = await get_or_create_account(
         db, name=NAME, account_type=AccountType.EXPENSE, currency="SGD", user_id=test_user.id
@@ -48,7 +48,7 @@ async def test_AC_extraction_default_account_1_resolution_and_approval_consisten
     ) == (True, True, created.id, 2)
 
 
-async def test_AC_extraction_default_account_1_oldest_wins_and_reports_duplicates(db, test_user, monkeypatch):
+async def test_extraction_default_account_1_oldest_wins_and_reports_duplicates(db, test_user, monkeypatch):
     newer = await _account(db, test_user.id, active=True, age_days=1)
     older = await _account(db, test_user.id, active=True, age_days=10)
     error = Mock()

@@ -13,11 +13,11 @@ beforeEach(() => {
   mockedApiOperation.mockReset();
 });
 describe("useSessionBootstrap", () => {
-  it("AC22.15.3 does not call /auth/me when there is no local session", async () => {
+  it("does not call /auth/me when there is no local session", async () => {
     renderHook(() => useSessionBootstrap());
     expect(mockedApiOperation).not.toHaveBeenCalled();
   });
-  it("AC22.15.3 consumes /auth/me on mount and refreshes the cached identity", async () => {
+  it("consumes /auth/me on mount and refreshes the cached identity", async () => {
     setUser("stale-id", "stale@example.com");
     mockedApiOperation.mockResolvedValue({
       id: "fresh-id",
@@ -32,7 +32,7 @@ describe("useSessionBootstrap", () => {
     await waitFor(() => expect(getUserId()).toBe("fresh-id"));
     expect(getUserEmail()).toBe("fresh@example.com");
   });
-  it("AC22.15.3 clears the stale local identity when /auth/me rejects it", async () => {
+  it("clears the stale local identity when /auth/me rejects it", async () => {
     setUser("stale-id", "stale@example.com");
     mockedApiOperation.mockRejectedValue(new ApiError("User not found", 404));
     renderHook(() => useSessionBootstrap());
@@ -62,7 +62,7 @@ describe("useSessionBootstrap", () => {
     expect(getUserId()).toBe("kept-id");
     expect(getUserEmail()).toBe("kept@example.com");
   });
-  it("AC22.15.3 is a no-op after the session was cleared", () => {
+  it("is a no-op after the session was cleared", () => {
     setUser("id", "e@example.com");
     clearUser();
     renderHook(() => useSessionBootstrap());

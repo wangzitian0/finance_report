@@ -1,7 +1,7 @@
 """Prompt-driven semantic similarity scoring (moved from ``reconciliation``, #1859).
 
 ``ai_semantic_score`` was originally defined in
-``src/reconciliation/extension/scoring.py`` ( Phase 3), but its entire
+``src/reconciliation/extension/scoring.py``, but its entire
 job is "call the LLM and parse its JSON reply" — a genuine LLM call, which is
 disallowed inside ``reconciliation`` (declared ``CODE-ONLY``; see
 ``common/meta/readme.md``'s "Cross-tier MUST rules", rule 2: a CODE-ONLY

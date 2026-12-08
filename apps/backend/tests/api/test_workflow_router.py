@@ -122,7 +122,7 @@ async def _make_statement(
     )
 
 
-async def test_AC19_2_1_and_AC19_2_6_workflow_contract_and_routes() -> None:
+async def test_workflow_contract_and_routes() -> None:
     model = WorkflowStatusResponse(
         primary_state=WorkflowPrimaryState.NEEDS_ACTION,
         next_action={
@@ -153,7 +153,7 @@ async def test_AC19_2_1_and_AC19_2_6_workflow_contract_and_routes() -> None:
     }
 
 
-async def test_AC19_2_2_workflow_status_endpoint_returns_priority_summaries(
+async def test_workflow_status_endpoint_returns_priority_summaries(
     public_client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     empty = (await _req_as_user(public_client, test_user.id, "GET", "/workflow/status")).json()
@@ -287,7 +287,7 @@ async def test_AC19_2_2_workflow_status_endpoint_returns_priority_summaries(
     )
 
 
-async def test_AC19_2_2_workflow_status_consumes_package_readiness_fact_source(
+async def test_workflow_status_consumes_package_readiness_fact_source(
     public_client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     acc = await AccountFactory.create_async(db, user_id=test_user.id, name="Workflow Cash", type=AccountType.ASSET)
@@ -368,7 +368,7 @@ async def test_AC19_2_2_workflow_status_consumes_package_readiness_fact_source(
     )
 
 
-async def test_AC19_2_3_workflow_events_endpoint_lists_bounded_user_events(
+async def test_workflow_events_endpoint_lists_bounded_user_events(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     other, now = await UserFactory.create_async(db), datetime.now(UTC)
@@ -446,7 +446,7 @@ async def test_AC19_2_3_workflow_events_endpoint_lists_bounded_user_events(
     )
 
 
-async def test_AC19_2_4_workflow_event_patch_is_user_scoped(
+async def test_workflow_event_patch_is_user_scoped(
     client: AsyncClient, public_client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     other = await UserFactory.create_async(db)
@@ -478,9 +478,7 @@ async def test_AC19_2_4_workflow_event_patch_is_user_scoped(
     )
 
 
-async def test_AC19_2_5_and_AC19_8_3_sync_derived_events_and_session_timeline(
-    client: AsyncClient, db: AsyncSession, test_user: User
-) -> None:
+async def test_sync_derived_events_and_session_timeline(client: AsyncClient, db: AsyncSession, test_user: User) -> None:
     stmt = await _make_statement(db, test_user.id, original_filename="idempotent.csv", file_hash="d" * 64)
     await db.commit()
     active = (await client.get("/workflow/status")).json()["active_session"]

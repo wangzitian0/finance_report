@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ProvenanceBadge } from "@/components/ui";
 describe("ProvenanceBadge", () => {
-  it("AC22.13.2 renders normalized Imported, Manual, and Derived badges", () => {
+  it("renders normalized Imported, Manual, and Derived badges", () => {
     render(
       <div>
         {" "}

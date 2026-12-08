@@ -26,20 +26,13 @@ from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
 from tests.e2e.journey_checkpoint import checkpoint
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 
-EXPECTED_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "tests/fixtures/pdf/generated/gxs_statement_fixture_expected.json"
-)
+EXPECTED_PATH = Path(__file__).resolve().parents[2] / "tests/fixtures/pdf/generated/gxs_statement_fixture_expected.json"
 LIVE_ENTRY_STATUSES = {"posted", "reconciled"}
 
 
-def _live_entries_by_source(
-    entries: list[dict], transaction_ids: set[str]
-) -> Counter[str]:
+def _live_entries_by_source(entries: list[dict], transaction_ids: set[str]) -> Counter[str]:
     return Counter(
-        e["source_id"]
-        for e in entries
-        if e["source_id"] in transaction_ids and e["status"] in LIVE_ENTRY_STATUSES
+        e["source_id"] for e in entries if e["source_id"] in transaction_ids and e["status"] in LIVE_ENTRY_STATUSES
     )
 
 
@@ -50,11 +43,7 @@ async def _wait_until_every_row_has_its_effect(
         payload = await get_json(client, "/journal-entries", limit=100)
         assert payload["total"] == len(payload["items"])
         entries = payload["items"]
-        return len(
-            _live_entries_by_source(
-                entries, {t["id"] for t in statement["transactions"]}
-            )
-        ) == rows, entries
+        return len(_live_entries_by_source(entries, {t["id"] for t in statement["transactions"]})) == rows, entries
 
     return await wait_for_auto_approved_statement(
         client,
@@ -89,9 +78,7 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         timeout=120.0,
         event_hooks={"request": [recording_hook(requests)]},
     ) as client:
-        await assert_pinned_via_client(
-            client, record_property, reason="the zero-click proof"
-        )
+        await assert_pinned_via_client(client, record_property, reason="the zero-click proof")
         await assert_default_ai_settings(client)
         pdf = tmp_path / "gxs-zero-click.pdf"
         pdf.write_bytes(
@@ -107,19 +94,14 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         )
         checkpoint(record_property, "U1")
 
-        statement, entries = await _wait_until_every_row_has_its_effect(
-            client, statement_id, rows=len(events)
-        )
-        record_property(
-            "seconds_from_upload_to_posted", round(time.monotonic() - started, 1)
-        )
+        statement, entries = await _wait_until_every_row_has_its_effect(client, statement_id, rows=len(events))
+        record_property("seconds_from_upload_to_posted", round(time.monotonic() - started, 1))
         assert_statement_rows_equal(statement["transactions"], events)
         assert (
             statement["status"] == "approved"
             and statement["validation_error"] is None
             and statement["account_id"]
-            and expected["institution"].lower()
-            in (statement.get("institution") or "").lower()
+            and expected["institution"].lower() in (statement.get("institution") or "").lower()
         )
         assert (
             Decimal(str(statement["opening_balance"])) == opening
@@ -151,22 +133,9 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
             statement["period_start"],
             statement["period_end"],
         )
-        accounts = (await get_json(client, "/accounts", include_balance="true"))[
-            "items"
-        ]
-        assert (
-            Decimal(
-                str(
-                    next(a for a in accounts if a["id"] == statement["account_id"])[
-                        "balance"
-                    ]
-                )
-            )
-            == closing
-        )
-        bs = await get_json(
-            client, "/reports/balance-sheet", as_of_date=end, currency=currency
-        )
+        accounts = (await get_json(client, "/accounts", include_balance="true"))["items"]
+        assert Decimal(str(next(a for a in accounts if a["id"] == statement["account_id"])["balance"])) == closing
+        bs = await get_json(client, "/reports/balance-sheet", as_of_date=end, currency=currency)
         inc = await get_json(
             client,
             "/reports/income-statement",
@@ -197,8 +166,7 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         assert (
             Decimal(cf_sum["beginning_cash"]) == opening
             and cf["cash_bridge"]["reconciles"] is True
-            and Decimal(cf_sum["beginning_cash"]) + Decimal(cf_sum["net_cash_flow"])
-            == Decimal(cf_sum["ending_cash"])
+            and Decimal(cf_sum["beginning_cash"]) + Decimal(cf_sum["net_cash_flow"]) == Decimal(cf_sum["ending_cash"])
         )
 
         names, by_txn = (

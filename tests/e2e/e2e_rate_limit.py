@@ -29,9 +29,7 @@ def record_rate_limit_response(response: Any, hits: list[RateLimitHit]) -> None:
                 limit=_MAX_METHOD_LENGTH,
                 fallback="UNKNOWN",
             ),
-            path=_bounded_single_line(
-                urlsplit(response.url).path, limit=_MAX_PATH_LENGTH, fallback="/"
-            ),
+            path=_bounded_single_line(urlsplit(response.url).path, limit=_MAX_PATH_LENGTH, fallback="/"),
         )
     )
 
@@ -39,17 +37,13 @@ def record_rate_limit_response(response: Any, hits: list[RateLimitHit]) -> None:
 def fail_report_for_rate_limits(report: Any, hits: list[RateLimitHit]) -> bool:
     if not hits:
         return False
-    evidence = "\n".join(
-        f"  - HTTP 429 {h.method} {h.path}" for h in hits[:_MAX_EVIDENCE_LINES]
-    )
+    evidence = "\n".join(f"  - HTTP 429 {h.method} {h.path}" for h in hits[:_MAX_EVIDENCE_LINES])
     if (remaining := len(hits) - _MAX_EVIDENCE_LINES) > 0:
         evidence += f"\n  - {remaining} additional HTTP 429 response(s)"
-    diagnostic = f"E2E_RATE_LIMIT_EXHAUSTED: the browser received HTTP 429; the journey result is not trustworthy.\n{evidence}"
-    report.longrepr = (
-        f"{report.longrepr}\n\n{diagnostic}"
-        if report.longrepr is not None
-        else diagnostic
+    diagnostic = (
+        f"E2E_RATE_LIMIT_EXHAUSTED: the browser received HTTP 429; the journey result is not trustworthy.\n{evidence}"
     )
+    report.longrepr = f"{report.longrepr}\n\n{diagnostic}" if report.longrepr is not None else diagnostic
     report.outcome = "failed"
     return True
 

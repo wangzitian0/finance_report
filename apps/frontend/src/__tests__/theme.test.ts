@@ -19,7 +19,7 @@ beforeEach(() => {
   document.documentElement.className = "";
   vi.restoreAllMocks();
 });
-it("AC16.7.1 AC16.7.2 AC16.7.3 AC16.7.4 theme helpers", () => {
+it("theme helpers", () => {
   for (const [s, d, e] of [
     ["dark", false, "dark"],
     ["light", true, "light"],

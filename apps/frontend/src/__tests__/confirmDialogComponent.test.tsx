@@ -4,7 +4,7 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btn, clk, has } from "./helpers/statementTestFixtures";
 
 describe("ConfirmDialog component", () => {
-  it("AC16.19.7 handles required/optional input and confirm/cancel", () => {
+  it("handles required/optional input and confirm/cancel", () => {
     const onConfirm = vi.fn(),
       onCancel = vi.fn();
     const { rerender } = render(
@@ -48,7 +48,7 @@ describe("ConfirmDialog component", () => {
     expect(onConfirm).toHaveBeenCalledWith("note");
   });
 
-  it("AC16.19.8/16/17 AC16.30.4 handles ARIA, danger, children, loading lock, closed, and focus trap", () => {
+  it("handles ARIA, danger, children, loading lock, closed, and focus trap", () => {
     const onCancel = vi.fn();
     const { container, rerender } = render(
       <ConfirmDialog

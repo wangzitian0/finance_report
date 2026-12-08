@@ -69,7 +69,7 @@ def test_env_aliases_and_closed_modes(monkeypatch) -> None:
         Settings(_env_file=None)
 
 
-def test_AC_runtime_env_empty_values_2_settings_empty_env_resolution(monkeypatch, tmp_path) -> None:
+def test_runtime_env_empty_values_2_settings_empty_env_resolution(monkeypatch, tmp_path) -> None:
     import src.config
 
     for k in ("LLM_API_KEY", "CORS_ORIGINS", "API_RATE_LIMIT_REQUESTS"):
@@ -179,7 +179,7 @@ def _ai_alias_settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
 
 
 @pytest.mark.no_db
-def test_AC_runtime_env_ai_key_alias_1_resolution_and_probe(monkeypatch, tmp_path: Path) -> None:
+def test_runtime_env_ai_key_alias_1_resolution_and_probe(monkeypatch, tmp_path: Path) -> None:
     assert _ai_alias_settings(monkeypatch, LLM_API_KEY="canonical").ai_api_key == "canonical"
     assert _ai_alias_settings(monkeypatch, AI_API_KEY="legacy-ai", ZAI_API_KEY="legacy-zai").ai_api_key == ""
     assert _ai_alias_settings(monkeypatch, LLM_API_KEY="", ZAI_API_KEY="old").ai_api_key == ""
@@ -224,7 +224,7 @@ def _llm_settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
 
 
 @pytest.mark.no_db
-def test_AC_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> None:
+def test_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> None:
     default = _llm_settings(monkeypatch)
     legacy = _llm_settings(monkeypatch, AI_PROVIDER="legacy-provider", AI_BASE_URL="https://legacy.example/v1")
     assert legacy.ai_provider == default.ai_provider
@@ -239,6 +239,6 @@ def test_AC_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> 
 
 
 @pytest.mark.no_db
-def test_AC_runtime_env_llm_api_key_store_key_is_llm_api_key() -> None:
+def test_runtime_env_llm_api_key_store_key_is_llm_api_key() -> None:
     assert Settings.model_fields["ai_api_key"].json_schema_extra["store_key"] == "LLM_API_KEY"
     assert ENV_SOURCE_CLASSES["ai_api_key"] == {"sensitive": True, "empty_ok": True}

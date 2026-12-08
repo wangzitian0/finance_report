@@ -20,7 +20,7 @@ const wb = (ov?: Parameters<typeof F.mockWbApi>[1]) => F.mockWbApi(api, ov);
 describe("ReconciliationWorkbench", () => {
   beforeEach(() => { api.mockReset(); showToastMock.mockReset(); nav.searchParams = new URLSearchParams("tab=matches"); });
 
-  it("AC16.20.1/2/6 stats, anomalies, actions", async () => {
+  it("stats, anomalies, actions", async () => {
     wb(F.wbPresets.anom); const v1 = ren(<P />);
     gt((await F.fAllTxt("Transfer")).length, 0); await see("Score 88"); has(W.hdr); await see(W.anomTitle);
     await wFor(() => {
@@ -33,7 +33,7 @@ describe("ReconciliationWorkbench", () => {
     for (const [b, op, payload] of W.actions) { clk(b); await wCall(api, op, payload); }
   });
 
-  it("AC8_13_48 failures, refresh, links", () => F.wbErrRefreshLinksFlows(api, <P />));
+  it("failures, refresh, links", () => F.wbErrRefreshLinksFlows(api, <P />));
 
   it.each(W.inv)(" %s", async (flow, btnName, op, payload) => {
     wb(); const { probe } = F.renProbe(flow, <P />);

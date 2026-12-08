@@ -57,7 +57,7 @@ def _atomic(db, user_id, *, source_documents, dedup_hash: str) -> AtomicTransact
     return txn
 
 
-async def test_AC1_currency_balances_jsonb_round_trips(db, test_user):
+async def test_currency_balances_jsonb_round_trips(db, test_user):
     summary = await StatementSummaryFactory.create_async(
         db,
         test_user.id,

@@ -90,7 +90,7 @@ SEEDS = {
 
 
 @pytest.mark.parametrize("fixture", sorted(SEEDS))
-async def test_AC_reporting_package_document_14_readiness_path_equals_full_assembly(
+async def test_reporting_package_document_14_readiness_path_equals_full_assembly(
     db, test_user, monkeypatch, fixture
 ) -> None:
     seed, expected_state, expected_blockers = SEEDS[fixture]
@@ -132,7 +132,7 @@ def _projection_reads(db_engine, user_id: UUID) -> Iterator[tuple[list[int], lis
         event.remove(db_engine.sync_engine, "after_cursor_execute", _record)
 
 
-async def test_AC_reporting_package_document_15_one_evaluation_reads_the_authority_projection_at_most_twice(
+async def test_reporting_package_document_15_one_evaluation_reads_the_authority_projection_at_most_twice(
     client, db: AsyncSession, db_engine, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await seed_reviewed_statement(db, test_user.id, monkeypatch)
@@ -162,7 +162,7 @@ async def test_AC_reporting_package_document_15_one_evaluation_reads_the_authori
         assert 1 <= len(rows) <= PROJECTION_RUN_BUDGET and max(rows) <= dec_cnt, (label, rows, captured)
 
 
-async def test_AC_reporting_package_document_15_first_evaluation_sees_the_decisions_it_writes(
+async def test_reporting_package_document_15_first_evaluation_sees_the_decisions_it_writes(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await seed_reviewed_statement(db, test_user.id, monkeypatch)
@@ -272,7 +272,7 @@ async def _assert_prior_period_lifecycle(db, user_id: UUID, monkeypatch: pytest.
     return req
 
 
-async def test_AC_reporting_package_document_11_prior_period_package_lifecycle(db, test_user, monkeypatch) -> None:
+async def test_reporting_package_document_11_prior_period_package_lifecycle(db, test_user, monkeypatch) -> None:
     await _assert_prior_period_lifecycle(db, test_user.id, monkeypatch, date(2026, 5, 1))
     second_user = await UserFactory.create_async(db)
     req = await _assert_prior_period_lifecycle(db, second_user.id, monkeypatch, date(2025, 12, 1))

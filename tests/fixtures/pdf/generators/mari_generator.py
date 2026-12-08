@@ -77,16 +77,12 @@ class MariGenerator(BasePDFGenerator):
                     f"SGD {closing_balance:,.2f}",
                 ],
             ]
-            summary_table = Table(
-                summary_data, colWidths=self._get_column_widths(summary_config)
-            )
+            summary_table = Table(summary_data, colWidths=self._get_column_widths(summary_config))
             summary_table.setStyle(self._create_table_style(summary_config))
             elements.append(summary_table)
             elements.append(Spacer(1, 20))
 
-        interest_transactions = [
-            txn for txn in txns if "interest" in str(txn["description"]).lower()
-        ]
+        interest_transactions = [txn for txn in txns if "interest" in str(txn["description"]).lower()]
         if interest_transactions and "interest_details" in self.template["tables"]:
             elements.append(Paragraph("INTEREST DETAILS", styles["Heading2"]))
             elements.append(Spacer(1, 10))

@@ -35,7 +35,7 @@ class RequiredManifestPolicy:
         return TraceDecisionOutcome(result=TraceResult.AUTHORITATIVE, reason_code="manifest_complete")
 
 
-def test_AC_audit_trace_record_3_and_5_causality_and_code_parent() -> None:
+def test_audit_trace_record_3_and_5_causality_and_code_parent() -> None:
     parent = observation()
     assert _decision([parent]).parent_ids == (parent.record_id,)
     for bad in (

@@ -35,7 +35,7 @@ def _stub_health(monkeypatch, *, s3_status: str) -> None:
     ("s3_status", "paths", "expected_code"),
     [("ok", ("/livez", "/health?full=1"), 200), ("error", ("/health?full=1",), 503)],
 )
-async def test_AC_observability_19_1_and_2_health_probes(
+async def test_observability_19_1_and_2_health_probes(
     app_client: AsyncClient, monkeypatch, s3_status: str, paths: tuple[str, ...], expected_code: int
 ) -> None:
     _stub_health(monkeypatch, s3_status=s3_status)
@@ -44,7 +44,7 @@ async def test_AC_observability_19_1_and_2_health_probes(
         assert resp.status_code == expected_code and resp.headers["X-Request-ID"]
 
 
-def test_AC_observability_19_1_and_3_probe_access_filter_and_routes() -> None:
+def test_observability_19_1_and_3_probe_access_filter_and_routes() -> None:
     flt = next(f for f in logging.getLogger("uvicorn.access").filters if getattr(f, "_infra2_probe_filter", False))
     make_rec = lambda p: logging.LogRecord(
         "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("127.0.0.1", "GET", p, "1.1", 200), None

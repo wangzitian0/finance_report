@@ -99,7 +99,7 @@ async def _add_leg(db: AsyncSession, txn: AtomicTransaction, entry: JournalEntry
     return m
 
 
-async def test_AC_reconciliation_economic_disposition_2_and_3_uniqueness_and_concurrency(
+async def test_reconciliation_economic_disposition_2_and_3_uniqueness_and_concurrency(
     db: AsyncSession, db_engine, test_user
 ) -> None:
     uid = test_user.id
@@ -171,7 +171,7 @@ async def test_AC_reconciliation_economic_disposition_2_and_3_uniqueness_and_con
         ) == (1, 1)
 
 
-async def test_AC_reconciliation_economic_disposition_4_and_5_transfer_pair_round_trip(
+async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_trip(
     db: AsyncSession, test_user
 ) -> None:
     uid = test_user.id
@@ -260,7 +260,7 @@ async def test_AC_reconciliation_economic_disposition_4_and_5_transfer_pair_roun
         entry_total_amount(mixed)
 
 
-async def test_AC_reconciliation_economic_disposition_6_retry_and_phase_permutation_are_idempotent(
+async def test_reconciliation_economic_disposition_6_retry_and_phase_permutation_are_idempotent(
     db: AsyncSession, db_engine, test_user
 ) -> None:
     txn = await AtomicTransactionFactory.create_async(

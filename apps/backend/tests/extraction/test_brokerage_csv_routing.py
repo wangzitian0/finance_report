@@ -48,7 +48,7 @@ def test_classify_brokerage_csv_distinguishes_schemas():
         parse_brokerage_csv_payload(trade_headers, [], institution="Interactive Brokers")
 
 
-async def test_AC17_32_brokerage_csv_and_bank_csv_routing():
+async def test_brokerage_csv_and_bank_csv_routing():
     service = ExtractionService()
     payload = await service._parse_csv_content(BROKERAGE_POSITIONS_CSV, "Interactive Brokers")
     snapshots = parse_brokerage_positions(payload, institution="Interactive Brokers")

@@ -67,7 +67,7 @@ async def test_handle_parse_failure_error_paths(db, test_user):
     assert persisted is not None and persisted.status == BankStatementStatus.PARSING
 
 
-async def test_AC_safe_error_ssot_2_handle_parse_failure_redacts_pii(db, test_user):
+async def test_safe_error_ssot_2_handle_parse_failure_redacts_pii(db, test_user):
     doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
     summary = await StatementSummaryFactory.create_async(
         db,

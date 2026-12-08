@@ -174,7 +174,7 @@ async def test_returns_with_portfolio_transactions(db: AsyncSession, test_user, 
     ) == (True, True, True, True, True, True, True)
 
 
-async def test_AC5_6_1_AC5_6_6_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, investment_account):
+async def test_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, investment_account):
     start = date.today() - timedelta(days=365)
     await _flush(
         db,
@@ -187,7 +187,7 @@ async def test_AC5_6_1_AC5_6_6_xirr_and_mwr_single_year_match(db: AsyncSession, 
     assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), mwr == xirr) == (True, True)
 
 
-async def test_AC5_6_2_time_weighted_return_matches_snapshot_period(db: AsyncSession, test_user, investment_account):
+async def test_time_weighted_return_matches_snapshot_period(db: AsyncSession, test_user, investment_account):
     start, end = date.today() - timedelta(days=30), date.today()
     await _flush(
         db,
@@ -199,7 +199,7 @@ async def test_AC5_6_2_time_weighted_return_matches_snapshot_period(db: AsyncSes
 
 
 @pytest.mark.parametrize("disposed_after_as_of", [False, True])
-async def test_AC5_6_3_dividend_yield_active_and_disposed_after_as_of(
+async def test_dividend_yield_active_and_disposed_after_as_of(
     db: AsyncSession, test_user, investment_account, disposed_after_as_of
 ):
     today = date.today()
@@ -237,9 +237,7 @@ async def test_AC5_6_3_dividend_yield_active_and_disposed_after_as_of(
     )
 
 
-async def test_AC5_6_3_dividend_yield_with_income_requires_current_value(
-    db: AsyncSession, test_user, investment_account
-):
+async def test_dividend_yield_with_income_requires_current_value(db: AsyncSession, test_user, investment_account):
     today = date.today()
     pos = _pos(test_user.id, investment_account.id, "DIV-ZERO", today - timedelta(days=400), qty=Decimal("120"))
     await _flush(db, pos)

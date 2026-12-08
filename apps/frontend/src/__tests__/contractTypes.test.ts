@@ -9,7 +9,7 @@ import type { DecimalValue, ListResponse } from "@/lib/types";
 const srcRoot = resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(resolve(srcRoot, rel), "utf8");
 
-// Compile-time type contract check (#1004, , AC12.28.3); never invoked at runtime.
+// Compile-time type contract check (#1004, ); never invoked at runtime.
 export function _compileTimeOpenApiContracts(): void {
   void apiOperation("health_health_get");
   void apiOperation("delete_account_accounts__account_id__delete", {
@@ -21,7 +21,7 @@ export function _compileTimeOpenApiContracts(): void {
   void apiOperation("create_account_accounts_post");
 }
 
-it("AC25.3.1 AC25.3.2  AC12.28.3 ListResponse SSOT, OpenAPI types, and single fetch boundary", () => {
+it("ListResponse SSOT, OpenAPI types, and single fetch boundary", () => {
   expectTypeOf<
     Schemas["ListResponse_AccountResponse_"]
   >().toEqualTypeOf<ListResponse<Schemas["AccountResponse"]>>();
@@ -126,4 +126,3 @@ it("keeps DecimalValue and frontend money contracts Decimal-serializable", () =>
     .map((file) => file.replace(srcRoot + "/", ""));
   expect(offenders).toEqual([]);
 });
-// AC12.28.3

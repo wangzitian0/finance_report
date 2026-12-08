@@ -45,7 +45,7 @@ async def _persisted(db, scope: TraceScope) -> tuple[list[dict], list[tuple]]:
     )
 
 
-async def test_AC_audit_trace_record_9_batch_parity_idempotence_and_statement_budget(db) -> None:
+async def test_audit_trace_record_9_batch_parity_idempotence_and_statement_budget(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))
     scope = TraceScope.tenant(uuid4())
@@ -82,7 +82,7 @@ async def test_AC_audit_trace_record_9_batch_parity_idempotence_and_statement_bu
     assert len(large.texts) == len(small.texts) <= 6 and len(seq.texts) >= 10 * len(large.texts)
 
 
-async def test_AC_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> None:
+async def test_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))
     repository = SqlTraceRecordRepository(db, registry)
@@ -128,7 +128,7 @@ async def test_AC_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> Non
     )
 
 
-async def test_AC_audit_trace_record_9_batch_failures_and_head_chunks(db) -> None:
+async def test_audit_trace_record_9_batch_failures_and_head_chunks(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))
     repository = SqlTraceRecordRepository(db, registry)
@@ -261,7 +261,7 @@ async def test_AC_audit_trace_record_9_batch_failures_and_head_chunks(db) -> Non
         await SqlTraceRecordRepository(ambiguous_db).lineages_with_decision_head(chunk_scope, [absent])
 
 
-async def test_AC_audit_trace_record_9_collision_and_emitter_dispatch() -> None:
+async def test_audit_trace_record_9_collision_and_emitter_dispatch() -> None:
     record = observation()
     forged = MagicMock(content_digest="0" * 64, record_id=record.record_id)
     with pytest.raises(TraceRecordPersistenceError, match="record id collision"):
@@ -297,7 +297,7 @@ async def _aret(val):
     return val
 
 
-async def test_AC_audit_trace_record_10_proof_cache_invalidation_and_transactions(db) -> None:
+async def test_audit_trace_record_10_proof_cache_invalidation_and_transactions(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))
     repository = SqlTraceRecordRepository(db, registry)

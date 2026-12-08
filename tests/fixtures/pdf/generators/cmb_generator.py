@@ -32,11 +32,7 @@ class CMBGenerator(BasePDFGenerator):
 
         # Header - Force Chinese font if available
         font_family, font_size = self._get_font("header")
-        header_font = (
-            self.chinese_font
-            if self.chinese_font
-            else get_safe_font(font_family, self.chinese_font)
-        )
+        header_font = self.chinese_font if self.chinese_font else get_safe_font(font_family, self.chinese_font)
 
         header_style = ParagraphStyle(
             "Header",
@@ -51,9 +47,7 @@ class CMBGenerator(BasePDFGenerator):
         # Account Info - Force Chinese font if available
         account_no = f"6214 **** **** {account_last4}"
         body_font = (
-            self.chinese_font
-            if self.chinese_font
-            else get_safe_font(self._get_font("body")[0], self.chinese_font)
+            self.chinese_font if self.chinese_font else get_safe_font(self._get_font("body")[0], self.chinese_font)
         )
         body_style = ParagraphStyle(
             "Body",
@@ -64,9 +58,7 @@ class CMBGenerator(BasePDFGenerator):
         elements.append(Paragraph(f"账户: {account_no}", body_style))
 
         # Period
-        period_str = (
-            f"{period_start.strftime('%Y-%m-%d')} 至 {period_end.strftime('%Y-%m-%d')}"
-        )
+        period_str = f"{period_start.strftime('%Y-%m-%d')} 至 {period_end.strftime('%Y-%m-%d')}"
         elements.append(Paragraph(f"账期: {period_str}", body_style))
         elements.append(Spacer(1, 20))
 
@@ -117,9 +109,7 @@ class CMBGenerator(BasePDFGenerator):
             if self.chinese_font
             else get_safe_font(self._get_font("table_body")[0], self.chinese_font)
         )
-        table_style.add(
-            "FONTNAME", (0, 0), (-1, -1), table_body_font
-        )  # Apply to all rows including header
+        table_style.add("FONTNAME", (0, 0), (-1, -1), table_body_font)  # Apply to all rows including header
         table.setStyle(table_style)
         elements.append(table)
 

@@ -31,7 +31,7 @@ pytestmark = pytest.mark.asyncio
 SECRET, FACTOR = "test-anonymizer-secret", 3
 
 
-def test_AC_runtime_snapshot_anonymizer_1_every_live_column_is_classified() -> None:
+def test_runtime_snapshot_anonymizer_1_every_live_column_is_classified() -> None:
     plan = classify_columns(Base.metadata)
     expected = {
         "journal_lines.amount": Action.SCALE,
@@ -103,7 +103,7 @@ async def _seed(db: AsyncSession, uid) -> tuple:
     return entry.id, pos.id, txn.id, val.id, bnd.id, acc.id
 
 
-async def test_AC_runtime_snapshot_anonymizer_2_to_4_all_invariants(db: AsyncSession, test_user) -> None:
+async def test_runtime_snapshot_anonymizer_2_to_4_all_invariants(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     conn = await db.connection()
     with pytest.raises(ValueError, match="scale_factor"):

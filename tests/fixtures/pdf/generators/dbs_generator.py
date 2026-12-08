@@ -38,9 +38,7 @@ class DBSGenerator(BasePDFGenerator):
         elements.append(Paragraph("DBS Bank - E-Statement", header_style))
 
         # Statement Period
-        period_str = (
-            f"{period_start.strftime('%d %b %Y')} to {period_end.strftime('%d %b %Y')}"
-        )
+        period_str = f"{period_start.strftime('%d %b %Y')} to {period_end.strftime('%d %b %Y')}"
         elements.append(Paragraph(f"Statement Period: {period_str}", styles["Normal"]))
         elements.append(Spacer(1, 20))
 
@@ -58,9 +56,7 @@ class DBSGenerator(BasePDFGenerator):
         )
 
         # Opening Balance
-        elements.append(
-            Paragraph(f"Opening Balance: SGD {opening_balance:,.2f}", styles["Normal"])
-        )
+        elements.append(Paragraph(f"Opening Balance: SGD {opening_balance:,.2f}", styles["Normal"]))
         elements.append(Spacer(1, 10))
 
         # Transaction Details Table
@@ -94,9 +90,7 @@ class DBSGenerator(BasePDFGenerator):
         elements.append(Spacer(1, 20))
 
         # Closing Balance
-        elements.append(
-            Paragraph(f"Closing Balance: SGD {closing_balance:,.2f}", styles["Normal"])
-        )
+        elements.append(Paragraph(f"Closing Balance: SGD {closing_balance:,.2f}", styles["Normal"]))
 
         # Build PDF
         doc.build(elements)

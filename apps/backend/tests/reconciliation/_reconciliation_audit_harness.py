@@ -431,7 +431,6 @@ def build_report(
         "metadata": {
             "generated_at": datetime.now(UTC).isoformat(),
             "issue": "#665",
-            "epic": "",
             "macro_outcome": "source-ledger-report-traceability",
         },
         "thresholds": {
@@ -466,7 +465,6 @@ def render_markdown(report: dict) -> str:
     lines = [
         "# Reconciliation Accuracy Audit",
         "",
-        f"- EPIC: {m['epic']}",
         f"- Issue: {m['issue']}",
         f"- Macro outcome: `{m['macro_outcome']}`",
         f"- Generated at: {m['generated_at']}",

@@ -42,7 +42,7 @@ from tests.factories import UserFactory
 pytestmark = pytest.mark.asyncio
 
 
-async def test_AC_extraction_reviewed_envelope_1_preserves_source_absence_until_typed_command(db, test_user):
+async def test_extraction_reviewed_envelope_1_preserves_source_absence_until_typed_command(db, test_user):
     statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="a" * 64)
     raw_payload = result.to_payload()
     envelope = await _confirm(
@@ -62,7 +62,7 @@ async def test_AC_extraction_reviewed_envelope_1_preserves_source_absence_until_
     ) == (raw_payload, ("statement_currency", "period", "balances"), True, envelope.id, "SGD", Decimal("100.00"))
 
 
-async def test_AC_extraction_reviewed_envelope_2_rejects_invalid_or_stale_commands_atomically(db, test_user):
+async def test_extraction_reviewed_envelope_2_rejects_invalid_or_stale_commands_atomically(db, test_user):
     statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="b" * 64)
     with pytest.raises(ValueError, match="current source result"):
         await _confirm(
@@ -167,7 +167,7 @@ async def test_AC_extraction_reviewed_envelope_2_rejects_invalid_or_stale_comman
     ) == (0, True, None, None)
 
 
-async def test_AC_extraction_reviewed_envelope_3_5_7_trace_reparse_and_append_only(db, test_user):
+async def test_extraction_reviewed_envelope_3_5_7_trace_reparse_and_append_only(db, test_user):
     statement, account, result, source_record = await _seed_statement_source_and_account(
         db, test_user, source_digest="d" * 64
     )

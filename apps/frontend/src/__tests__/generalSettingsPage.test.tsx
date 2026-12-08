@@ -27,7 +27,7 @@ beforeEach(() => {
   api.mockReset();
   mockOp();
 });
-it("AC12.39.3 GeneralSettingsPanel", async () => {
+it("GeneralSettingsPanel", async () => {
   mockOp({ base_currency: "EUR" });
   const r1 = render(<GeneralSettingsPanel />);
   await waitFor(() => E(S.getByText("General Settings")).toBeInTheDocument());

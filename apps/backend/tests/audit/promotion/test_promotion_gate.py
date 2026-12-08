@@ -18,7 +18,7 @@ import pytest
 pytestmark = pytest.mark.no_db
 
 
-def test_AC18_13_promotion_gate_verdicts_and_thresholds() -> None:
+def test_promotion_gate_verdicts_and_thresholds() -> None:
     rejected = evaluate_promotion(
         [
             InvariantResult(

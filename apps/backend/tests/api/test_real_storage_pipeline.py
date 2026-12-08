@@ -53,7 +53,7 @@ async def _upload_csv(client: AsyncClient) -> dict:
     return resp.json()
 
 
-async def test_AC8_26_1_upload_parses_through_real_storage_round_trip(real_s3, client: AsyncClient, db):
+async def test_upload_parses_through_real_storage_round_trip(real_s3, client: AsyncClient, db):
     result = await _upload_csv(client)
     await statement_pipeline.wait_for_parse_tasks()
     db.expire_all()
@@ -69,7 +69,7 @@ async def test_AC8_26_1_upload_parses_through_real_storage_round_trip(real_s3, c
     assert gross == EXPECTED_TOTAL_INCOME + EXPECTED_TOTAL_EXPENSES
 
 
-async def test_AC8_26_2_retry_loads_source_back_through_real_storage(real_s3, client: AsyncClient, db, test_user):
+async def test_retry_loads_source_back_through_real_storage(real_s3, client: AsyncClient, db, test_user):
     user_id = test_user.id
     result = await _upload_csv(client)
     await statement_pipeline.wait_for_parse_tasks()

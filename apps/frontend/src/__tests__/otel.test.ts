@@ -90,7 +90,7 @@ describe("otel", () => {
   it("hooks", () => F.runOtelSpanAndErrorChecks(O));
 });
 
-describe("FrontendTelemetry (AC24.1.1)", () => {
+describe("FrontendTelemetry", () => {
   beforeEach(() => {
     O.resetOtelForTests();
     vi.clearAllMocks();
@@ -99,7 +99,7 @@ describe("FrontendTelemetry (AC24.1.1)", () => {
   });
   afterEach(() => O.resetOtelForTests());
 
-  it("AC24.1.1 renders nothing and forwards runtime props to initOtel as the env map", () => {
+  it("renders nothing and forwards runtime props to initOtel as the env map", () => {
     const { container } = render(
       createElement(FrontendTelemetry, {
         endpoint: "https://otel.zitian.party/v1/traces",
@@ -117,7 +117,7 @@ describe("FrontendTelemetry (AC24.1.1)", () => {
     });
   });
 
-  it("AC24.1.1 stays a no-op when no endpoint prop is supplied (gated)", () => {
+  it("stays a no-op when no endpoint prop is supplied (gated)", () => {
     const { container } = render(createElement(FrontendTelemetry, {}));
     E(container).toBeEmptyDOMElement();
     E(M.reg).not.toHaveBeenCalled();

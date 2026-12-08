@@ -213,7 +213,7 @@ async def test_static_config_basics_exceptions_and_aliases(monkeypatch, mock_set
 
 @pytest.mark.parametrize("trigger", sorted(_GUARD_TRIGGERS))
 @pytest.mark.parametrize("field", sorted(_GUARD_DEV))
-def test_AC_runtime_guard_proofs_1_every_default_is_rejected_under_every_protected_trigger(
+def test_runtime_guard_proofs_1_every_default_is_rejected_under_every_protected_trigger(
     mock_settings, field: str, trigger: str
 ) -> None:
     env, app_url = _GUARD_TRIGGERS[trigger]
@@ -222,7 +222,7 @@ def test_AC_runtime_guard_proofs_1_every_default_is_rejected_under_every_protect
 
 
 @pytest.mark.parametrize("environment", ("development", "test", "ci"))
-def test_AC_runtime_guard_proofs_2_development_defaults_accepted_in_local_environments(
+def test_runtime_guard_proofs_2_development_defaults_accepted_in_local_environments(
     mock_settings, environment: str
 ) -> None:
     _configure(mock_settings, environment, "http://localhost:3000", **_GUARD_DEV)
@@ -244,7 +244,7 @@ _PINNED = {
 
 @pytest.mark.parametrize("environment", ("staging", "ci", "preview", "prod-eu", "pr-123", "testing"))
 @pytest.mark.parametrize("role", sorted(_PINNED))
-def test_AC_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_production(
+def test_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_production(
     mock_settings, environment: str, role: str
 ) -> None:
     _configure(mock_settings, environment, "http://localhost:3000", **{role: _PINNED[role]})
@@ -259,19 +259,19 @@ def test_AC_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_pr
 
 
 @pytest.mark.parametrize("environment", ("production", "development", "test", " Production ", "DEVELOPMENT"))
-def test_AC_llm_2953_production_and_local_runs_may_pin_every_model_role(mock_settings, environment: str) -> None:
+def test_llm_2953_production_and_local_runs_may_pin_every_model_role(mock_settings, environment: str) -> None:
     _configure(mock_settings, environment, "http://localhost:3000", **_PINNED)
     assert Bootloader._check_static_config() is True
 
 
 @pytest.mark.parametrize("environment", ("staging", "ci", "production", "development"))
-def test_AC_llm_2953_the_sdk_default_roles_pass_in_every_environment(mock_settings, environment: str) -> None:
+def test_llm_2953_the_sdk_default_roles_pass_in_every_environment(mock_settings, environment: str) -> None:
     _configure(mock_settings, environment, "http://localhost:3000")
     assert Bootloader._check_static_config() is True
 
 
 @pytest.mark.parametrize("environment", ("production", "development"))
-def test_AC_llm_2953_the_start_builds_the_llm_settings_of_the_sdk(mock_settings, environment: str) -> None:
+def test_llm_2953_the_start_builds_the_llm_settings_of_the_sdk(mock_settings, environment: str) -> None:
     """A role that the SDK refuses stops the start in every environment, not at the first model call."""
     _configure(mock_settings, environment, "http://localhost:3000")
     mock_settings.to_llm_settings.side_effect = ValueError("large_model must be non-empty")
@@ -279,7 +279,7 @@ def test_AC_llm_2953_the_start_builds_the_llm_settings_of_the_sdk(mock_settings,
 
 
 @pytest.mark.parametrize("blank", ("", "   "))
-def test_AC_llm_2953_a_blank_role_variable_is_refused_by_the_real_settings(monkeypatch, blank: str) -> None:
+def test_llm_2953_a_blank_role_variable_is_refused_by_the_real_settings(monkeypatch, blank: str) -> None:
     monkeypatch.setenv("LLM_LARGE_MODEL", blank)
     real = Settings(_env_file=None)
     assert real.large_model == blank
@@ -287,7 +287,7 @@ def test_AC_llm_2953_a_blank_role_variable_is_refused_by_the_real_settings(monke
         assert Bootloader._check_llm_roles("production") is False
 
 
-def test_AC_llm_2953_a_blank_base_url_variable_is_refused_by_the_real_settings(monkeypatch) -> None:
+def test_llm_2953_a_blank_base_url_variable_is_refused_by_the_real_settings(monkeypatch) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "")
     real = Settings(_env_file=None)
     assert real.ai_base_url == ""
@@ -309,7 +309,7 @@ def test_AC_llm_2953_a_blank_base_url_variable_is_refused_by_the_real_settings(m
         ("development", "https://127.0.0.1:8443", False),
     ],
 )
-def test_AC_runtime_guard_proofs_3_protected_runtime_classification(
+def test_runtime_guard_proofs_3_protected_runtime_classification(
     mock_settings, environment: str, app_url: str, expected: bool
 ) -> None:
     mock_settings.next_public_app_url = app_url

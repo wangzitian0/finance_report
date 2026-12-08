@@ -72,7 +72,7 @@ def _fact(
     )
 
 
-def test_AC20_3_1_policy_schema_validation_errors() -> None:
+def test_policy_schema_validation_errors() -> None:
     with pytest.raises(ValidationError, match="missing required policy dimensions"):
         FrameworkPolicyDecision(
             domain=PolicyFactDomain.CASH,
@@ -139,7 +139,7 @@ def test_AC20_3_1_policy_schema_validation_errors() -> None:
 
 
 @pytest.mark.parametrize("framework_id", list(PersonalReportingFrameworkId))
-def test_AC20_3_1_policy_matrix_covers_all_domains_and_dimensions(framework_id: PersonalReportingFrameworkId) -> None:
+def test_policy_matrix_covers_all_domains_and_dimensions(framework_id: PersonalReportingFrameworkId) -> None:
     matrix = get_framework_policy_matrix(framework_id)
     assert _REQUIRED_DOMAINS <= {rule.domain for rule in matrix.rules}
     assert all(
@@ -152,7 +152,7 @@ def test_AC20_3_1_policy_matrix_covers_all_domains_and_dimensions(framework_id: 
     )
 
 
-def test_AC20_3_1_policy_derivation_determinism_and_gaps() -> None:
+def test_policy_derivation_determinism_and_gaps() -> None:
     facts = [
         _fact(PolicyFactDomain.CASH),
         _fact(PolicyFactDomain.LISTED_SECURITY, instrument_type="listed_equity"),
@@ -193,7 +193,7 @@ def test_AC20_3_1_policy_derivation_determinism_and_gaps() -> None:
     assert "market value" not in gap.remediation.lower()
 
 
-def test_AC20_7_1_same_settlement_fixture_drives_us_hk_report_policy_outputs() -> None:
+def test_same_settlement_fixture_drives_us_hk_report_policy_outputs() -> None:
     facts = [
         _fact(PolicyFactDomain.CASH, instrument_type="bank_account"),
         _fact(PolicyFactDomain.LISTED_SECURITY, instrument_type="listed_equity"),
@@ -240,7 +240,7 @@ def test_AC20_7_1_same_settlement_fixture_drives_us_hk_report_policy_outputs() -
         (_manual_domain_and_instrument, ManualValuationComponentType, "component_type"),
     ],
 )
-def test_AC20_8_1_every_instrument_and_component_maps_to_l1_line(
+def test_every_instrument_and_component_maps_to_l1_line(
     framework: PersonalReportingFrameworkId, resolver, enum_cls, attr: str
 ) -> None:
     matrix = get_framework_policy_matrix(framework)

@@ -19,27 +19,19 @@ async def _open_new_entry_modal(
     line1_amount: str,
     line2_amount: str,
 ) -> None:
-    await setup_runner_page(
-        page, prefix, (("Operating Cash", "ASSET"), ("Owner Capital", "EQUITY"))
-    )
+    await setup_runner_page(page, prefix, (("Operating Cash", "ASSET"), ("Owner Capital", "EQUITY")))
     await page.goto(get_url("/journal"), wait_until="domcontentloaded")
     assert "/login" not in page.url
-    await expect(
-        page.get_by_role("heading", name="Journal Entries", exact=True)
-    ).to_be_visible(timeout=15000)
+    await expect(page.get_by_role("heading", name="Journal Entries", exact=True)).to_be_visible(timeout=15000)
     await page.get_by_role("button", name="New Entry").click()
-    await expect(
-        page.get_by_role("heading", name="New Journal Entry", exact=True)
-    ).to_be_visible(timeout=10000)
+    await expect(page.get_by_role("heading", name="New Journal Entry", exact=True)).to_be_visible(timeout=10000)
     await page.locator('input[placeholder="Description"]').fill(description)
     await page.locator('input[placeholder="Why this entry is correct"]').fill(rationale)
     line1_acc = page.get_by_role("combobox", name="Line 1 account")
     await expect(line1_acc).to_be_visible()
     await line1_acc.select_option(label="Operating Cash")
     await page.get_by_role("spinbutton", name="Line 1 amount").fill(line1_amount)
-    await page.get_by_role("combobox", name="Line 2 account").select_option(
-        label="Owner Capital"
-    )
+    await page.get_by_role("combobox", name="Line 2 account").select_option(label="Owner Capital")
     await page.get_by_role("spinbutton", name="Line 2 amount").fill(line2_amount)
 
 
@@ -71,16 +63,14 @@ async def test_journal_unbalanced_rejection_then_balanced_post(page: Page) -> No
                 body = (await response.text())[:200]
             except Exception as exc:
                 body = f"<{type(exc).__name__}>"
-            calls.append(
-                f"{response.request.method} {response.url} -> {response.status} {body}"
-            )
+            calls.append(f"{response.request.method} {response.url} -> {response.status} {body}")
 
     page.on("response", lambda r: asyncio.ensure_future(_record(r)))
     await submit_btn.click()
     try:
-        await expect(
-            page.get_by_role("heading", name="New Journal Entry", exact=True)
-        ).not_to_be_visible(timeout=MODAL_CLOSE_TIMEOUT_MS)
+        await expect(page.get_by_role("heading", name="New Journal Entry", exact=True)).not_to_be_visible(
+            timeout=MODAL_CLOSE_TIMEOUT_MS
+        )
     except AssertionError as exc:
         raise AssertionError(
             f"Journal modal stayed open {MODAL_CLOSE_TIMEOUT_MS}ms. Calls: {calls}. Alerts: {await page.locator('[role="alert"], [role="status"]').all_inner_texts()}"

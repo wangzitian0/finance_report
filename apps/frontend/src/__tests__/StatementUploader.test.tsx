@@ -17,7 +17,7 @@ const { clk, cN, eq, lbl, noLbl, ren, see } = F;
 const P = () => <StatementUploader />, inp = (k = "all") => F.tid(`uploader-file-${k}`);
 const put = (f: File | File[], k = "all") => userEvent.upload(inp(k), f);
 
-describe("AC3.5.3 StatementUploader", () => {
+describe("StatementUploader", () => {
   beforeEach(() => { up.mockReset(); tr.mockReset(); showToastMock.mockReset(); });
   afterEach(() => { vi.unstubAllGlobals(); });
 

@@ -36,13 +36,10 @@ async def wait_for_auto_approved_statement(
     statement_id: str,
     timeout_ms: int,
     poll_seconds: float,
-    fetch_entries: Callable[
-        [dict[str, Any]], Awaitable[tuple[bool, list[dict[str, Any]]]]
-    ],
+    fetch_entries: Callable[[dict[str, Any]], Awaitable[tuple[bool, list[dict[str, Any]]]]],
     terminal_fail_statuses: frozenset[str] = frozenset({"rejected"}),
     failure_prefix: str = "the statement did not post by itself",
-    timeout_message: Callable[[dict[str, Any], list[dict[str, Any]]], str]
-    | None = None,
+    timeout_message: Callable[[dict[str, Any], list[dict[str, Any]]], str] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Poll until an auto-approve candidate reaches ``approved`` with expected entries, waiting through active classify runs."""
     deadline = time.monotonic() + timeout_ms / 1000
@@ -61,9 +58,7 @@ async def wait_for_auto_approved_statement(
                 f"balance_validated={statement.get('balance_validated')} validation_error={statement.get('validation_error')!r}"
             )
         if status == "parsed":
-            active, latest_classify = await has_active_classify_run(
-                client, api_url, statement_id
-            )
+            active, latest_classify = await has_active_classify_run(client, api_url, statement_id)
             if not active:
                 pytest.fail(
                     f"{failure_prefix}: status={status} confidence_score={statement.get('confidence_score')} "

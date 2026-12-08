@@ -21,7 +21,7 @@ class _FakeCounter:
         self.add_calls.append((value, attributes))
 
 
-def test_AC26_8_1_dedup_collapse_and_invariant_recorder(monkeypatch) -> None:
+def test_dedup_collapse_and_invariant_recorder(monkeypatch) -> None:
     assert [
         count_within_document_dedup_collapse(c)
         for c in (
@@ -61,7 +61,7 @@ def test_AC26_8_1_dedup_collapse_and_invariant_recorder(monkeypatch) -> None:
     telemetry_metrics.record_financial_invariant_violation(kind="chain_break")
 
 
-async def test_AC26_8_1_balance_invalid_parse_quarantines_and_emits_metric(monkeypatch) -> None:
+async def test_balance_invalid_parse_quarantines_and_emits_metric(monkeypatch) -> None:
     service = ExtractionService()
     payload = {
         "institution": "DBS",

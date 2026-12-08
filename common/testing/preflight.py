@@ -1223,9 +1223,7 @@ def _gate_e2e_ref_no_mock(repo_root: Path) -> int:
             text = target.read_text(encoding="utf-8", errors="ignore")
             for marker in _E2E_MOCK_MARKERS:
                 if marker in text:
-                    errors.append(
-                        f"{uc.get('uc_id')}: e2e_test_ref {rel_file} uses {marker}"
-                    )
+                    errors.append(f"{uc.get('uc_id')}: e2e_test_ref {rel_file} uses {marker}")
     if checked < 15:
         print(
             f"ERROR: e2e-ref-no-mock inspected only {checked} UCs (< 15)",
@@ -1264,12 +1262,18 @@ _ZERO_LEGACY_RULES: tuple[tuple[str, re.Pattern[str], tuple[str, ...] | None], .
     (
         "legacy_goal_tag",
         re.compile(r"\bG" + r"[1-4]\b"),
-        ("docs/project/", "common/meta/"),
+        ("docs/project/", "common/meta/", ".github/workflows/"),
+    ),
+    (
+        "test_ac_name",
+        re.compile(r"\btest_A" + r"C(?:_[A-Za-z0-9_]+|\d+[A-Za-z0-9_]*)\b"),
+        None,
     ),
 )
 
 _RATCHET_LEGACY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ac_dash", re.compile(r"\bA" + r"C-[A-Za-z0-9._-]+")),
+    ("ac_nodash", re.compile(r"\bA" + r"C\d+(?:[._]\d+)*")),
     ("epic_id", re.compile(r"\bE" + r"PIC-\d+")),
 )
 
@@ -1335,9 +1339,7 @@ def _gate_legacy_id_ratchet(repo_root: Path) -> int:
         for path, cnt in sorted(actual_map.items()):
             exp = expected_map.get(path, 0)
             if cnt > exp:
-                errors.append(
-                    f"{rule_name}: {path} increased from baseline {exp} to {cnt} (new legacy IDs forbidden)"
-                )
+                errors.append(f"{rule_name}: {path} increased from baseline {exp} to {cnt} (new legacy IDs forbidden)")
         for path, exp in sorted(expected_map.items()):
             cnt = actual_map.get(path, 0)
             if cnt < exp:

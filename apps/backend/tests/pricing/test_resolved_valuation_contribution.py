@@ -103,7 +103,7 @@ async def _supersede_decision_parent(db, *, user_id, decision_id) -> None:
     )
 
 
-async def test_AC_pricing_valuation_contribution_1_2_emit_supersede_and_pin(db, test_user):
+async def test_pricing_valuation_contribution_1_2_emit_supersede_and_pin(db, test_user):
     prop_sub, as_of = PriceableSubject.component("property_value"), date(2026, 6, 1)
     first = await record_manual_valuation(
         db,
@@ -203,7 +203,7 @@ async def test_AC_pricing_valuation_contribution_1_2_emit_supersede_and_pin(db, 
     )
 
 
-async def test_AC_pricing_valuation_contribution_3_missing_or_stale_decision_is_unproven(db, test_user):
+async def test_pricing_valuation_contribution_3_missing_or_stale_decision_is_unproven(db, test_user):
     db.add_all(
         [
             ManualValuationSnapshot(
@@ -276,7 +276,7 @@ async def test_AC_pricing_valuation_contribution_3_missing_or_stale_decision_is_
     )
 
 
-async def test_AC_pricing_valuation_contribution_4_rollback_is_atomic(db, test_user):
+async def test_pricing_valuation_contribution_4_rollback_is_atomic(db, test_user):
     user_id = test_user.id
     await record_manual_valuation(
         db,
@@ -298,7 +298,7 @@ async def test_AC_pricing_valuation_contribution_4_rollback_is_atomic(db, test_u
     ) == ([], [])
 
 
-async def test_AC_pricing_valuation_contribution_5_resolves_each_manual_lineage_without_shadow_trust(db, test_user):
+async def test_pricing_valuation_contribution_5_resolves_each_manual_lineage_without_shadow_trust(db, test_user):
     obs = [
         await record_manual_valuation(
             db,
@@ -332,7 +332,7 @@ async def test_AC_pricing_valuation_contribution_5_resolves_each_manual_lineage_
     ) == ({i.id for i in obs}, 2, True, {"property_value"}, {"illiquid"}, {None}, 2, True, True)
 
 
-async def test_AC_pricing_valuation_contribution_6_selected_market_input_requires_exact_schedule_observation(
+async def test_pricing_valuation_contribution_6_selected_market_input_requires_exact_schedule_observation(
     db, test_user
 ):
     as_of = date(2026, 12, 31)

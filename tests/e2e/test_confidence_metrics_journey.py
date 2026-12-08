@@ -25,27 +25,19 @@ from tests.e2e.journey_checkpoint import checkpoint
 
 CURRENCY = "SGD"
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
-LOW_CONFIDENCE_CSV_HEADER = "Statement Currency,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
-DISPOSITIONS = {
-    "salary credit acme": FixtureDisposition(
-        "income", "INCOME", "Monthly salary credit", "SALARY"
-    )
-}
+LOW_CONFIDENCE_CSV_HEADER = (
+    "Statement Currency,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
+)
+DISPOSITIONS = {"salary credit acme": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY")}
 
 
 @pytest.mark.e2e
 @pytest.mark.journey
-async def test_proportion_of_low_confidence_data_is_measured(
-    authenticated_page_unique: Page, record_property
-) -> None:
+async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_unique: Page, record_property) -> None:
     page = authenticated_page_unique
-    async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
-    ) as client:
+    async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0) as client:
         await assert_pinned_via_client(client, record_property)
-        account_id = await create_account(
-            client, "Confidence Metrics Savings", currency=CURRENCY
-        )
+        account_id = await create_account(client, "Confidence Metrics Savings", currency=CURRENCY)
         valid_filename = f"confidence_valid_{uuid.uuid4().hex[:6]}.csv"
         valid_csv = "\n".join(
             [
@@ -72,10 +64,7 @@ async def test_proportion_of_low_confidence_data_is_measured(
                 rationale="The generated CSV declares these source facts.",
             ),
         )
-        assert (
-            valid_parsed["balance_validated"] is True
-            and valid_parsed["confidence_score"] >= 50
-        )
+        assert valid_parsed["balance_validated"] is True and valid_parsed["confidence_score"] >= 50
         assert await post_json(
             client,
             "/reconciliation/runs",
@@ -145,21 +134,17 @@ async def test_proportion_of_low_confidence_data_is_measured(
             match_rate,
         ) == (2, 2, 0, Decimal("100.00"))
 
-        scoped = await get_json(
-            client, "/reconciliation/unmatched", statement_id=low_id
-        )
+        scoped = await get_json(client, "/reconciliation/unmatched", statement_id=low_id)
         assert (
             scoped["total"] == 1
-            and [i["id"] for i in scoped["items"]]
-            == [low_parsed["transactions"][0]["id"]]
+            and [i["id"] for i in scoped["items"]] == [low_parsed["transactions"][0]["id"]]
             and (await get_json(client, "/reconciliation/unmatched"))["total"] == 0
         )
         stmts = (await get_json(client, "/statements"))["items"]
         low_count = sum(
             1
             for s in stmts
-            if (s["confidence_score"] is not None and s["confidence_score"] < 50)
-            or s["balance_validated"] is False
+            if (s["confidence_score"] is not None and s["confidence_score"] < 50) or s["balance_validated"] is False
         )
         ratio = Decimal(low_count) / Decimal(len(stmts))
         assert len(stmts) == 2 and low_count == 1 and ratio == Decimal("0.5")

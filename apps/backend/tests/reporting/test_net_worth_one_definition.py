@@ -132,7 +132,7 @@ async def _assemble(db: AsyncSession, user_id: UUID, *, include_restricted: bool
     [(None, FULL_NET_WORTH), (True, FULL_NET_WORTH), (False, LIQUID_NET_WORTH)],
     ids=["route-default", "include-restricted", "exclude-restricted"],
 )
-async def test_AC_reporting_net_worth_scope_1_every_surface_reads_one_net_worth(
+async def test_reporting_net_worth_scope_1_every_surface_reads_one_net_worth(
     client: AsyncClient, db: AsyncSession, test_user, include_restricted: bool | None, expected: Decimal
 ) -> None:
     await _seed_issue_2645_account(db, test_user.id)
@@ -143,7 +143,7 @@ async def test_AC_reporting_net_worth_scope_1_every_surface_reads_one_net_worth(
 @pytest.mark.parametrize(
     ("include_restricted", "expected_val_net"), [(True, PROPERTY + ESOP - MORTGAGE), (False, Decimal("0.00"))]
 )
-async def test_AC_reporting_net_worth_scope_2_manual_valuations_stay_out_of_fx_and_cta(
+async def test_reporting_net_worth_scope_2_manual_valuations_stay_out_of_fx_and_cta(
     client: AsyncClient, db: AsyncSession, test_user, include_restricted: bool, expected_val_net: Decimal
 ) -> None:
     await _seed_issue_2645_account(db, test_user.id)
@@ -160,7 +160,7 @@ async def test_AC_reporting_net_worth_scope_2_manual_valuations_stay_out_of_fx_a
     ) == (Decimal("0.00"), Decimal("0.00"), expected_val_net, True)
 
 
-async def test_AC_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocation_sources(
+async def test_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocation_sources(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
     await _seed_issue_2645_account(db, test_user.id)
@@ -208,7 +208,7 @@ async def test_AC_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocat
     )
 
 
-async def test_AC_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
+async def test_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
     await _seed_issue_2645_account(db, test_user.id)
@@ -275,7 +275,7 @@ async def test_AC_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate
     )
 
 
-async def test_AC_reporting_net_worth_scope_11_12_20_package_scope_and_disclosures(
+async def test_reporting_net_worth_scope_11_12_20_package_scope_and_disclosures(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
     await _seed_issue_2645_account(db, test_user.id)
@@ -319,7 +319,7 @@ async def test_AC_reporting_net_worth_scope_11_12_20_package_scope_and_disclosur
     ] == ["real_estate", "restricted_comp"]
 
 
-def test_AC_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() -> None:
+def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() -> None:
     unconv = ExcludedHoldingRow(
         asset_class="restricted_comp",
         total_assets=None,
@@ -384,7 +384,7 @@ def test_AC_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape
         (None, ValueError("unsupported period"), [True], None, "unsupported period"),
     ],
 )
-async def test_AC_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_errors(
+async def test_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_errors(
     db: AsyncSession,
     test_user,
     monkeypatch: pytest.MonkeyPatch,

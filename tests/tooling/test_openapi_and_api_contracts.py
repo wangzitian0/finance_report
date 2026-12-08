@@ -31,7 +31,7 @@ from common.testing import preflight
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_AC12_28_1_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
+def test_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
     """"""
     fake = {
         "openapi": "3.1.0",
@@ -46,9 +46,7 @@ def test_AC12_28_1_openapi_generator_emits_deterministic_schema(monkeypatch) -> 
     assert gen.render(fake) == gen.render(dict(reversed(list(fake.items()))))
 
 
-def test_AC12_28_1_load_openapi_imports_backend_app(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_load_openapi_imports_backend_app(monkeypatch, tmp_path: Path) -> None:
     """"""
     monkeypatch.setattr(sys, "path", list(sys.path))
     fake_main = ModuleType("src.main")
@@ -62,7 +60,7 @@ def test_AC12_28_1_load_openapi_imports_backend_app(
     assert str(tmp_path) in sys.path
 
 
-def test_AC12_28_2_openapi_staleness_gate_and_json_pointer_diff(
+def test_openapi_staleness_gate_and_json_pointer_diff(
     monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
@@ -77,9 +75,7 @@ def test_AC12_28_2_openapi_staleness_gate_and_json_pointer_diff(
 
     current = {"paths": {"/api/health": {"get": {"description": "old"}}}}
     rendered = {"paths": {"/api/health": {"get": {"description": "new"}}}}
-    assert gen.diff_json_paths(current, rendered) == [
-        "/paths/~1api~1health/get/description"
-    ]
+    assert gen.diff_json_paths(current, rendered) == ["/paths/~1api~1health/get/description"]
 
     large_doc = {
         "openapi": "3.1.0",
@@ -152,9 +148,7 @@ def test_compact_api_types_patterns(raw: str, expected: str) -> None:
     assert compact_api_types(raw) == expected
 
 
-def test_compact_api_types_repo_file_idempotent_and_cli(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_compact_api_types_repo_file_idempotent_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """"""
     api_types_path = ROOT / "apps/frontend/src/lib/api-types.ts"
     assert api_types_path.is_file(), f"Missing generated API types file: {api_types_path}"
@@ -266,30 +260,16 @@ export interface operations {
 }
 """
     compacted = compact_api_types(sample)
-    assert (
-        '"/items": _P<{ get: _O["list_items"]; post: _O["create_item"] }>;' in compacted
-    )
+    assert '"/items": _P<{ get: _O["list_items"]; post: _O["create_item"] }>;' in compacted
     assert 'ListResponse_Item_: _LR<_S["Item"]>;' in compacted
-    assert (
-        'list_items: _Op<_S["ListResponse_Item_"], _QP<{ limit?: number }>>;'
-        in compacted
-    )
-    assert (
-        'create_item: _Op<_S["Item"], _QPR<{ strict: boolean }>, _S["ItemCreate"], 201>;'
-        in compacted
-    )
-    assert (
-        'get_item: _OpN<_S["Item"], _PQP<{ id: string }, { full?: boolean }>>;'
-        in compacted
-    )
+    assert 'list_items: _Op<_S["ListResponse_Item_"], _QP<{ limit?: number }>>;' in compacted
+    assert 'create_item: _Op<_S["Item"], _QPR<{ strict: boolean }>, _S["ItemCreate"], 201>;' in compacted
+    assert 'get_item: _OpN<_S["Item"], _PQP<{ id: string }, { full?: boolean }>>;' in compacted
     assert "responses: _R204;" in compacted
     assert compact_api_types(compacted) == compacted
 
 
-def test_api_reference_render_and_cli(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """AC8.13.53"""
+def test_api_reference_render_and_cli(monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     schema = {
         "info": {"title": "Demo API", "version": "1.2.3"},
         "paths": {
@@ -309,11 +289,7 @@ def test_api_reference_render_and_cli(
                     "responses": {
                         "200": {
                             "content": {
-                                "application/json": {
-                                    "schema": {
-                                        "$ref": "#/components/schemas/JournalEntryList"
-                                    }
-                                }
+                                "application/json": {"schema": {"$ref": "#/components/schemas/JournalEntryList"}}
                             }
                         }
                     },
@@ -326,20 +302,12 @@ def test_api_reference_render_and_cli(
                     "security": [],
                     "requestBody": {
                         "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ReconciliationRunRequest"
-                                }
-                            }
+                            "application/json": {"schema": {"$ref": "#/components/schemas/ReconciliationRunRequest"}}
                         }
                     },
                     "responses": {
                         "200": {"content": {}},
-                        "404": {
-                            "content": {
-                                "application/json": {"schema": {"type": "object"}}
-                            }
-                        },
+                        "404": {"content": {"application/json": {"schema": {"type": "object"}}}},
                     },
                 }
             },
@@ -371,9 +339,7 @@ def test_api_reference_render_and_cli(
                 }
             },
         },
-        "components": {
-            "schemas": {"JournalEntryList": {}, "ReconciliationRunRequest": {}}
-        },
+        "components": {"schemas": {"JournalEntryList": {}, "ReconciliationRunRequest": {}}},
     }
     rendered = gar.render_openapi_reference(schema)
     assert "API title: `Demo API`" in rendered
@@ -382,36 +348,21 @@ def test_api_reference_render_and_cli(
     assert "array[`A` \\| string + enum]" in rendered
     assert "PUT /api/journal-entries" not in rendered
 
-    ordered_schema = {
-        "paths": {
-            "/p": {m: {"tags": ["t"]} for m in ("trace", "head", "delete", "get")}
-        }
-    }
+    ordered_schema = {"paths": {"/p": {m: {"tags": ["t"]} for m in ("trace", "head", "delete", "get")}}}
     ordered_text = gar.render_openapi_reference(ordered_schema)
-    rows = [
-        line.split("`")[1] for line in ordered_text.splitlines() if "| `/p` |" in line
-    ]
+    rows = [line.split("`")[1] for line in ordered_text.splitlines() if "| `/p` |" in line]
     assert rows == ["GET", "DELETE", "HEAD", "TRACE"]
 
     committed = gar.OUTPUT_PATH.read_text(encoding="utf-8")
-    assert (
-        "Generated by `python -m common.platform.generate_api_reference`" in committed
-    )
+    assert "Generated by `python -m common.platform.generate_api_reference`" in committed
     assert "| `POST` | `/reconciliation/runs`" in committed
     assert "`ReconciliationRunRequest`" in committed
     assert "`account_id` (query)" not in committed
-    assert (
-        "`start_date` (query)"
-        not in committed.split("`/reconciliation/runs`", 1)[1].split("\n", 1)[0]
-    )
+    assert "`start_date` (query)" not in committed.split("`/reconciliation/runs`", 1)[1].split("\n", 1)[0]
     assert "`PUT` | `/journal-entries/{entry_id}`" not in committed
 
-    monkeypatch.setattr(
-        gen, "load_openapi", lambda: {"info": {"title": "Loader Probe"}, "paths": {}}
-    )
-    assert gar.generate() == gar.render_openapi_reference(
-        {"info": {"title": "Loader Probe"}, "paths": {}}
-    )
+    monkeypatch.setattr(gen, "load_openapi", lambda: {"info": {"title": "Loader Probe"}, "paths": {}})
+    assert gar.generate() == gar.render_openapi_reference({"info": {"title": "Loader Probe"}, "paths": {}})
 
     monkeypatch.setattr(gar, "generate", lambda: "# API\n")
     out = tmp_path / "nested" / "api.md"
@@ -431,9 +382,7 @@ def test_api_reference_render_and_cli(
     assert "---" in stale_err and "+++" in stale_err
 
 
-def test_AC14_1_17_db_schema_reference_render_and_cli(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_db_schema_reference_render_and_cli(monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """"""
     metadata = MetaData()
     Table(
@@ -456,18 +405,12 @@ def test_AC14_1_17_db_schema_reference_render_and_cli(
     assert "Enum type count: `1`" in rendered
     assert "| `journal_entries` | 3 | `id` | 1 | 1 |" in rendered
     assert "| `status` | `entry_status` | no | no | - | - |" in rendered
-    assert (
-        "| `entry_status` | yes | `draft`, `posted` | `journal_entries.status` |"
-        in rendered
-    )
+    assert "| `entry_status` | yes | `draft`, `posted` | `journal_entries.status` |" in rendered
     assert "| `journal_entries.user_id` | `users.id` |" in rendered
     assert "ck_journal_entries_status_non_empty" in rendered
 
     real_text = gdsr.generate()
-    assert (
-        "Generated by `python -m common.meta.extension.generate_db_schema_reference`"
-        in real_text
-    )
+    assert "Generated by `python -m common.meta.extension.generate_db_schema_reference`" in real_text
     assert "Do not edit by hand" in real_text
     assert "| `accounts` |" in real_text
     assert "| `journal_entries` |" in real_text
@@ -475,17 +418,13 @@ def test_AC14_1_17_db_schema_reference_render_and_cli(
     assert "`journal_entry_status_enum`" in real_text
     assert "## Foreign Keys" in real_text
 
-    assert "docs/reference/db-schema.md" in (gdsr.REPO_ROOT / ".gitignore").read_text(
-        encoding="utf-8"
-    )
+    assert "docs/reference/db-schema.md" in (gdsr.REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
     mkdocs = (gdsr.REPO_ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     assert "hooks:" in mkdocs and "docs/hooks.py" in mkdocs
-    assert "generate_db_schema_reference.py" not in (
-        gdsr.REPO_ROOT / "docs/hooks.py"
-    ).read_text(encoding="utf-8")
-    assert "common.meta.extension.generate_db_schema_reference" in (
-        gdsr.REPO_ROOT / "docs/hooks.py"
-    ).read_text(encoding="utf-8")
+    assert "generate_db_schema_reference.py" not in (gdsr.REPO_ROOT / "docs/hooks.py").read_text(encoding="utf-8")
+    assert "common.meta.extension.generate_db_schema_reference" in (gdsr.REPO_ROOT / "docs/hooks.py").read_text(
+        encoding="utf-8"
+    )
 
     real_metadata = gdsr._load_metadata()
     for table_name in ("accounts", "journal_entries", "statement_summaries"):
@@ -561,9 +500,7 @@ def test_retired_package_routes_absent_across_frontend_docs_and_e2e() -> None:
         text = (ROOT / rel).read_text(encoding="utf-8")
         for route in retired:
             assert route not in text, f"{rel} still references retired {route}"
-    journey = (ROOT / "tests/e2e/test_personal_financial_report_package.py").read_text(
-        encoding="utf-8"
-    )
+    journey = (ROOT / "tests/e2e/test_personal_financial_report_package.py").read_text(encoding="utf-8")
     assert all(r.removeprefix("/api") not in journey for r in retired)
 
 
@@ -580,15 +517,10 @@ def test_cross_layer_next_config_and_ci_contracts() -> None:
         None,
     )
     assert next_cfg is not None and any(
-        tok in next_cfg.read_text(encoding="utf-8")
-        for tok in ("rewrites", "env", "destination", "BACKEND_URL")
+        tok in next_cfg.read_text(encoding="utf-8") for tok in ("rewrites", "env", "destination", "BACKEND_URL")
     )
     ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert (
-        "backend:" in ci_yml
-        and "frontend-vitest:" in ci_yml
-        and "ac-traceability:" not in ci_yml
-    )
+    assert "backend:" in ci_yml and "frontend-vitest:" in ci_yml and "ac-traceability:" not in ci_yml
     assert (ROOT / "common/testing/preflight.py").exists()
 
 
@@ -603,9 +535,7 @@ def test_api_operations_have_live_frontend_callers_or_allowlist(
     assert len(_NON_UI_OPERATION_ALLOWLIST) <= 10
     # Comments mentioning an op_id must not count as live callers.
     assert (
-        preflight.strip_js_comments(
-            '/* opFoo */ // opBar\nconst x = "https://x"; apiOperation("opBaz")'
-        ).strip()
+        preflight.strip_js_comments('/* opFoo */ // opBar\nconst x = "https://x"; apiOperation("opBaz")').strip()
         == 'const x = "https://x"; apiOperation("opBaz")'
     )
     fe_src = tmp_path / "apps/frontend/src"
@@ -631,9 +561,7 @@ def test_api_operations_have_live_frontend_callers_or_allowlist(
             ("DELETE", "/stale-unknown"): "should be flagged as stale_unknown",
         },
     )
-    unexpected, stale_unknown, now_used = preflight.find_api_operation_caller_issues(
-        tmp_path
-    )
+    unexpected, stale_unknown, now_used = preflight.find_api_operation_caller_issues(tmp_path)
     assert unexpected == ["POST /comment-only (op_comment_only)"]
     assert stale_unknown == [("DELETE", "/stale-unknown")]
     assert ("GET", "/allowed-used") in now_used

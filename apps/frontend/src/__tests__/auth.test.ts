@@ -28,10 +28,10 @@ describe("auth utilities", () => {
     vi.restoreAllMocks();
   });
   describe("getUserId", () => {
-    it("AC16.5.1/AC16.5.2 returns null when key is not set", () => {
+    it("returns null when key is not set", () => {
       expect(getUserId()).toBeNull();
     });
-    it("AC16.5.2 returns stored userId from localStorage", () => {
+    it("returns stored userId from localStorage", () => {
       localStorage.setItem("finance_user_id", "user-123");
       expect(getUserId()).toBe("user-123");
     });
@@ -46,7 +46,7 @@ describe("auth utilities", () => {
     });
   });
   describe("setUser", () => {
-    it("AC16.5.3 stores userId and email", () => {
+    it("stores userId and email", () => {
       setUser("user-456", "alice@example.com");
       expect(localStorage.getItem("finance_user_id")).toBe("user-456");
       expect(localStorage.getItem("finance_user_email")).toBe(
@@ -55,7 +55,7 @@ describe("auth utilities", () => {
     });
   });
   describe("clearUser", () => {
-    it("AC16.5.4 removes all auth keys from localStorage", () => {
+    it("removes all auth keys from localStorage", () => {
       setUser("user-789", "bob@example.com");
       clearUser();
       expect(localStorage.getItem("finance_user_id")).toBeNull();
@@ -63,10 +63,10 @@ describe("auth utilities", () => {
     });
   });
   describe("isAuthenticated", () => {
-    it("AC16.5.5 returns false when no local session marker is stored", () => {
+    it("returns false when no local session marker is stored", () => {
       expect(isAuthenticated()).toBe(false);
     });
-    it("AC16.5.5 returns true when non-secret user session metadata exists", () => {
+    it("returns true when non-secret user session metadata exists", () => {
       setUser("user-456", "alice@example.com");
       expect(isAuthenticated()).toBe(true);
     });

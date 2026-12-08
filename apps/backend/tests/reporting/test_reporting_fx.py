@@ -375,7 +375,7 @@ async def test_reports_lazy_resolve_missing_hkd_sgd_from_bridge_rates(db: AsyncS
     assert (derived.rate, derived.source) == (Decimal("0.173077"), "derived:bridge:USD")
 
 
-async def test_AC_reporting_2728_1_balance_sheet_exposes_native_amount_when_fx_rate_missing(
+async def test_reporting_2728_1_balance_sheet_exposes_native_amount_when_fx_rate_missing(
     db: AsyncSession, test_user_id
 ) -> None:
     cmb, equity = await seed_accounts(

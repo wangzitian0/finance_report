@@ -35,7 +35,7 @@ describe("ChatPage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("AC16.16.3 renders ChatPageClient over fetch wire boundary", async () => {
+  it("renders ChatPageClient over fetch wire boundary", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/chat/suggestions")) {

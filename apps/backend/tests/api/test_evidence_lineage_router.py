@@ -30,7 +30,7 @@ from src.schemas.evidence import (
 from tests.factories import UserFactory
 
 
-async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_directions(
+async def test_lineage_api_resolves_owned_anchor_and_both_directions(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
     bank = Account(user_id=test_user.id, name="Lineage Bank", type=AccountType.ASSET, currency="SGD")
@@ -142,7 +142,7 @@ async def test_AC18_9_1_AC18_9_2_lineage_api_resolves_owned_anchor_and_both_dire
     }
 
 
-async def test_AC18_9_3_lineage_api_returns_blocker_for_missing_or_cross_user_anchor(
+async def test_lineage_api_returns_blocker_for_missing_or_cross_user_anchor(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
     other_user_id = (await UserFactory.create_async(db)).id
@@ -172,7 +172,7 @@ async def test_AC18_9_3_lineage_api_returns_blocker_for_missing_or_cross_user_an
     ]
 
 
-async def test_AC18_10_3_AC18_10_4_lineage_api_lazily_materializes_historical_journal_line(
+async def test_lineage_api_lazily_materializes_historical_journal_line(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
     bank = Account(user_id=test_user.id, name="Lazy API Bank", type=AccountType.ASSET, currency="SGD")
@@ -259,14 +259,14 @@ async def test_AC18_10_3_AC18_10_4_lineage_api_lazily_materializes_historical_jo
     assert {(n["node_kind"], n["entity_type"], n["entity_id"]) for n in second.json()["nodes"]} == node_keys
 
 
-def test_AC18_10_7_lazy_materialization_requires_supported_entity_type_and_matching_node_kind() -> None:
+def test_lazy_materialization_requires_supported_entity_type_and_matching_node_kind() -> None:
     assert should_resolve_entity_lineage(entity_type="journal_line", node_kind="ledger_line") is True
     assert should_resolve_entity_lineage(entity_type="journal_line", node_kind=None) is True
     assert should_resolve_entity_lineage(entity_type="future_table", node_kind="ledger_line") is False
     assert should_resolve_entity_lineage(entity_type="journal_line", node_kind="source_document") is False
 
 
-def test_AC18_31_1_node_properties_are_typed_and_round_trip() -> None:
+def test_node_properties_are_typed_and_round_trip() -> None:
     raw = {
         "journal_entry_id": str(uuid4()),
         "account_id": str(uuid4()),
@@ -292,7 +292,7 @@ def test_AC18_31_1_node_properties_are_typed_and_round_trip() -> None:
     assert _m2_typed.dedup_hash == "abc"
 
 
-def test_AC18_31_2_failure_status_distinguishes_genuine_failure_from_empty() -> None:
+def test_failure_status_distinguishes_genuine_failure_from_empty() -> None:
     assert failure_status([]) is None
     assert failure_status([EvidenceLineageBlocker(code="graph_node_missing", message="x")]) is None
     assert failure_status([EvidenceLineageBlocker(code="entity_missing", message="x")]) is None
@@ -310,7 +310,7 @@ def test_AC18_31_2_failure_status_distinguishes_genuine_failure_from_empty() -> 
     )
 
 
-async def test_AC18_31_2_lineage_api_returns_non_200_on_materialization_failure(
+async def test_lineage_api_returns_non_200_on_materialization_failure(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):
     other_user = await UserFactory.create_async(db)
@@ -358,7 +358,7 @@ async def test_AC18_31_2_lineage_api_returns_non_200_on_materialization_failure(
     assert any((blocker["code"] == "cross_user_lineage_blocked" for blocker in detail["blockers"]))
 
 
-async def test_AC18_31_2_lineage_api_keeps_200_for_empty_graph(client: AsyncClient, db: AsyncSession, test_user: User):
+async def test_lineage_api_keeps_200_for_empty_graph(client: AsyncClient, db: AsyncSession, test_user: User):
     response = await client.get(
         "/statements/evidence-lineage",
         params={"entity_type": "uploaded_document", "entity_id": str(uuid4()), "direction": "downstream"},

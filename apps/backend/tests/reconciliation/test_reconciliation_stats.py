@@ -153,7 +153,7 @@ async def test_get_reconciliation_stats_dedup_distribution_and_unmatched_alignme
     assert [r.id for r in await list_unmatched_transactions(db, uid2)] == [t_u.id]
 
 
-async def test_AC_reconciliation_2465_and_2826_posted_and_stage2_scope(db, test_user) -> None:
+async def test_reconciliation_2465_and_2826_posted_and_stage2_scope(db, test_user) -> None:
     uid = test_user.id
     bank = await create_statement_account(db, uid, "DBS Stats Posted")
     stmt = build_statement(uid, "hash_stats_posted_2465", 90)

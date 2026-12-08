@@ -405,7 +405,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             extracted = slice_obj.payload
             sub_account_key = slice_obj.sub_account_key
             if slice_obj.analysis.directions_repaired:
-                # The model direction of these rows contradicted the printed running balance (#2987 AC6).
+                # The model direction of these rows contradicted the printed running balance (#2987).
                 logger.warning(
                     "statement.extraction.directions_repaired",
                     row_count=len(extracted.get("transactions") or []),

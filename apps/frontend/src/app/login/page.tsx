@@ -34,7 +34,7 @@ export default function LoginPage() {
             });
 
       setUser(data.id, data.email);
-      // AC22.18.3 (#1109): instrument the signup funnel step. Only
+      // (#1109): instrument the signup funnel step. Only
       // the register success path is a new-user signup; plain login is not.
       if (mode === "register") {
         track(ANALYTICS_EVENTS.SIGNUP);

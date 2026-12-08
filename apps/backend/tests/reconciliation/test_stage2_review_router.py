@@ -149,7 +149,7 @@ async def test_stage2_queue_checks_and_resolution(db, test_user):
         ([("Transfer out", "20.00", "OUT"), ("Transfer in", "20.00", "IN")], "100.00"),
     ],
 )
-async def test_AC16_32_1_stage1_approval_blocks_unresolved_conflicts(db, test_user, txns_spec, closing):
+async def test_stage1_approval_blocks_unresolved_conflicts(db, test_user, txns_spec, closing):
     acc = await create_statement_account(db, test_user.id, f"Stage1 Conflict {uuid4().hex[:4]}")
     stmt = build_statement(test_user.id, f"hash_{uuid4().hex[:8]}", 90)
     stmt.status, stmt.stage1_status, stmt.account_id, stmt.opening_balance, stmt.closing_balance = (
@@ -189,7 +189,7 @@ async def test_conflict_confirmation_has_no_action_field_and_needs_no_body(clien
     assert stmt.stage1_conflicts_resolved_at is not None
 
 
-async def test_AC16_34_resolve_conflicts_and_reject_reset(db, test_user):
+async def test_resolve_conflicts_and_reject_reset(db, test_user):
     uid, ctx = test_user.id, RequestContext(db, test_user.id)
     acc = await create_statement_account(db, uid, "Resolve Conflict Account")
     stmt = build_statement(uid, "hash_stage1_resolve", 90)
@@ -251,7 +251,7 @@ async def test_AC16_34_resolve_conflicts_and_reject_reset(db, test_user):
     assert stmt2.stage1_conflicts_resolved_at is None
 
 
-async def test_AC16_32_3_and_AC19_11_1_queue_and_run_id_scoping(db, test_user):
+async def test_queue_and_run_id_scoping(db, test_user):
     ctx = RequestContext(db, test_user.id)
     db.add_all([_chk(test_user.id, run_id="run-queue", related=[f"txn-{i}"]) for i in range(55)])
     db.add_all(

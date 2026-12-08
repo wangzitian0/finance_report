@@ -32,7 +32,7 @@ const src: AttentionSources = {
   stats: stats(),
   processing: [{ days_outstanding: 9 }, { days_outstanding: 2 }] as any,
 };
-it("AC22.6.1 AC22.11.2  attention", () => {
+it("attention", () => {
   const items = buildAttentionItems(src),
     byId = Object.fromEntries(items.map((i) => [i.id, i]));
   E(items.map((i) => i.id)).toEqual([

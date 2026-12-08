@@ -62,9 +62,7 @@ class BasePDFGenerator:
             font_info.get("size", 10),
         )
 
-    def _create_table_style(
-        self, table_config: Dict[str, Any], table_font: str = None
-    ) -> TableStyle:
+    def _create_table_style(self, table_config: Dict[str, Any], table_font: str = None) -> TableStyle:
         """Create table style from template."""
         header_style = table_config.get("header_style", {})
         row_style = table_config.get("row_style", {})

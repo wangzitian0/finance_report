@@ -36,7 +36,7 @@ describe("GuidedEvidenceForm", () => {
     });
   });
 
-  it("AC11.9.6 validation", () => {
+  it("validation", () => {
     E(validateEvidenceForm(V.empty).blockers).toEqual(
       E.arrayContaining(V.blockers),
     );
@@ -70,7 +70,7 @@ describe("GuidedEvidenceForm", () => {
     eq(F.cnt(api, OP.VAL_POST), 0);
   });
 
-  it("AC11.9.4/7 submit, invalidate, error", async () => {
+  it("submit, invalidate, error", async () => {
     mv();
     const { probe, unmount } = F.renProbe(
       "assets.guided-evidence-create",
@@ -100,7 +100,7 @@ describe("GuidedEvidenceForm", () => {
     await wCall(showToastMock, V.saveErr, "error");
   });
 
-  it("AC11.9.8/9 manual-trusted, mobile, unknown", () =>
+  it("manual-trusted, mobile, unknown", () =>
     F.evPanelMobileFlow(
       api,
       mv,

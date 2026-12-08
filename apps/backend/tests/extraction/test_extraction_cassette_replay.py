@@ -47,7 +47,7 @@ def _loads_tolerant(content: str) -> dict:
     ],
     ids=["plain", "duplicate-rows"],
 )
-async def test_AC23_6_extraction_text_happy_path_via_replay(
+async def test_extraction_text_happy_path_via_replay(
     vcr_llm, statement: str, expected_open: Decimal, expected_close: Decimal, dup_count: int
 ) -> None:
     data = _loads_tolerant(
@@ -78,7 +78,7 @@ async def test_AC23_6_extraction_text_happy_path_via_replay(
 
 
 @pytest.mark.vcr
-async def test_AC23_6_extraction_of_a_text_pdf_through_the_service_via_replay(vcr_llm) -> None:
+async def test_extraction_of_a_text_pdf_through_the_service_via_replay(vcr_llm) -> None:
     """The production request of the extraction service for a text PDF, answered by the recorded reply."""
     service = ExtractionService()
     res = await service.extract_financial_data(
@@ -97,7 +97,7 @@ async def test_AC23_6_extraction_of_a_text_pdf_through_the_service_via_replay(vc
     assert len(res["transactions"]) == 3 and bal["balance_valid"] is True
 
 
-async def test_AC_llm_14_1_missing_period_remains_review_only_via_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_llm_14_1_missing_period_remains_review_only_via_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "institution": "ACME",
         "account_last4": "5678",
@@ -131,7 +131,7 @@ async def test_AC_llm_14_1_missing_period_remains_review_only_via_stub(monkeypat
 
 
 @pytest.mark.vcr
-async def test_AC_llm_14_2_3_replay_failure_paths(db, test_user, monkeypatch: pytest.MonkeyPatch, vcr_llm) -> None:
+async def test_llm_14_2_3_replay_failure_paths(db, test_user, monkeypatch: pytest.MonkeyPatch, vcr_llm) -> None:
     monkeypatch.setattr(settings, "ai_extract_max_attempts", 1)
     service = ExtractionService()
     no_dates_pdf = _VISION_DIR / "unhappy_no_dates_at_all.pdf"

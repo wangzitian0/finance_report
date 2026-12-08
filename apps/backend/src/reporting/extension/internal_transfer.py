@@ -29,7 +29,7 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class _InternalTransferAdjustment:
-    """Net-income correction for matched internal (own-account) transfers (#1123 AC3).
+    """Net-income correction for matched internal (own-account) transfers (#1123).
 
     A matched internal transfer is one economic event spanning two legs, not two
     independent income/expense transactions. Its legs must not double-count as
@@ -65,7 +65,7 @@ async def _internal_transfer_adjustment(
     *,
     start_date: date | None = None,
 ) -> _InternalTransferAdjustment:
-    """Resolve matched internal transfers into a net-income correction (#1123 AC3).
+    """Resolve matched internal transfers into a net-income correction (#1123).
 
     Loads the recorded :class:`FxConversion` rows for ``user_id`` whose
     ``conversion_date`` falls in ``[start_date, as_of_date]`` and that anchor BOTH
@@ -88,7 +88,7 @@ async def _internal_transfer_adjustment(
         )
     )
 
-    # AC2 live (#1123): also auto-discover internal-transfer leg pairs straight
+    # live (#1123): also auto-discover internal-transfer leg pairs straight
     # from the RAW ledger, so a real cross-currency transfer booked only as journal
     # lines (no pre-seeded ``fx_conversions`` row) is netted out too. Discovered
     # conversions are in-memory only and deduplicated against recorded rows by the

@@ -86,7 +86,7 @@ async def _fresh(db, statement_id) -> StatementSummary:
     )
 
 
-async def test_AC_extraction_2994_83_a_normal_approve_of_a_parsed_statement_still_posts(client, db, test_user):
+async def test_extraction_2994_83_a_normal_approve_of_a_parsed_statement_still_posts(client, db, test_user):
     statement_id = await _approvable_statement(db, test_user)
 
     response = await client.post(f"/statements/{statement_id}/approvals", json={})
@@ -97,9 +97,7 @@ async def test_AC_extraction_2994_83_a_normal_approve_of_a_parsed_statement_stil
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
 
-async def test_AC_extraction_2994_83_an_approve_after_a_committed_rerun_posts_nothing(
-    client, db, monkeypatch, test_user
-):
+async def test_extraction_2994_83_an_approve_after_a_committed_rerun_posts_nothing(client, db, monkeypatch, test_user):
     statement_id = await _approvable_statement(db, test_user)
     maker = create_session_maker_from_db(db)
     original = real_approve_statement_workflow
@@ -138,9 +136,7 @@ async def test_AC_extraction_2994_83_an_approve_after_a_committed_rerun_posts_no
     assert [run.state for run in runs] == [RunState.REQUESTED]
 
 
-async def test_AC_extraction_2994_84_a_parse_failure_leaves_an_approved_statement_and_its_entries(
-    client, db, test_user
-):
+async def test_extraction_2994_84_a_parse_failure_leaves_an_approved_statement_and_its_entries(client, db, test_user):
     statement_id = await _approvable_statement(db, test_user)
     approved = await client.post(f"/statements/{statement_id}/approvals", json={})
     assert approved.status_code == 200, approved.text
@@ -200,7 +196,7 @@ async def _running_run(db, statement_id, user):
     return run.id
 
 
-async def test_AC_extraction_2994_87_an_approve_refuses_a_statement_with_an_active_run(client, db, test_user):
+async def test_extraction_2994_87_an_approve_refuses_a_statement_with_an_active_run(client, db, test_user):
     statement_id = await _approvable_statement(db, test_user)
     run_id = await _running_run(
         db, statement_id, test_user
@@ -225,7 +221,7 @@ async def _candidate_for_auto_approve(db, user):
     return statement_id
 
 
-async def test_AC_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still_posts(db, test_user):
+async def test_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still_posts(db, test_user):
     statement_id = await _candidate_for_auto_approve(db, test_user)
     run_id = await _running_run(db, statement_id, test_user)
 
@@ -240,7 +236,7 @@ async def test_AC_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_st
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
 
-async def test_AC_extraction_2994_87_the_auto_approve_of_a_still_running_run_posts_nothing(db, test_user):
+async def test_extraction_2994_87_the_auto_approve_of_a_still_running_run_posts_nothing(db, test_user):
     statement_id = await _candidate_for_auto_approve(db, test_user)
     run_id = await _running_run(db, statement_id, test_user)
     user_id = test_user.id

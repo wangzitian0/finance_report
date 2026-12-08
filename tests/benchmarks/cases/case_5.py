@@ -21,12 +21,8 @@ if TYPE_CHECKING:
     )
 
 
-def _import_brokerage_and_update_prices(
-    runner: ScenarioBenchmarkRunner, client: httpx.Client
-) -> None:
-    brokerage_csv = (
-        "Symbol,Quantity,Market Value,Currency\nAAPL,10,2000.00,USD\nVT,50,5500.00,USD\n"
-    ).encode("utf-8")
+def _import_brokerage_and_update_prices(runner: ScenarioBenchmarkRunner, client: httpx.Client) -> None:
+    brokerage_csv = ("Symbol,Quantity,Market Value,Currency\nAAPL,10,2000.00,USD\nVT,50,5500.00,USD\n").encode("utf-8")
     stmt_id = runner.upload_statement(
         client,
         brokerage_csv,
@@ -35,9 +31,7 @@ def _import_brokerage_and_update_prices(
     )
     stmt = runner.wait_for_statement_parsed(client, stmt_id)
     if stmt.get("status") != "parsed":
-        raise RuntimeError(
-            f"Expected brokerage CSV statement status 'parsed', got {stmt.get('status')}"
-        )
+        raise RuntimeError(f"Expected brokerage CSV statement status 'parsed', got {stmt.get('status')}")
     runner.assert_brokerage_import_requires_snapshot_date(client, stmt_id)
     import_resp = runner.import_brokerage_positions(
         client,
@@ -69,24 +63,13 @@ def _import_brokerage_and_update_prices(
         source_document_id=stmt_id,
     )
     runner.retire_statement(client, stmt_id)
-    assert (
-        import_resp.get("created_atomic_positions", 0) >= 2
-        or import_resp.get("parsed_positions", 0) >= 2
-    )
-    initial_items = runner.get_holdings(client, as_of_date="2025-04-30").get(
-        "items", []
-    )
+    assert import_resp.get("created_atomic_positions", 0) >= 2 or import_resp.get("parsed_positions", 0) >= 2
+    initial_items = runner.get_holdings(client, as_of_date="2025-04-30").get("items", [])
     initial_aapl = next(
-        (
-            i
-            for i in initial_items
-            if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"
-        ),
+        (i for i in initial_items if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"),
         None,
     )
-    assert initial_aapl is not None and Decimal(
-        str(initial_aapl["market_value"])
-    ) == Decimal("2000.00"), initial_aapl
+    assert initial_aapl is not None and Decimal(str(initial_aapl["market_value"])) == Decimal("2000.00"), initial_aapl
 
     runner.update_market_prices(
         client,
@@ -114,39 +97,27 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
 
         items = runner.get_holdings(client, as_of_date="2025-04-30").get("items", [])
         aapl_after = next(
-            (
-                i
-                for i in items
-                if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"
-            ),
+            (i for i in items if (i.get("asset_identifier") or i.get("symbol")) == "AAPL"),
             None,
         )
-        assert aapl_after is not None and Decimal(
-            str(aapl_after["market_value"])
-        ) == Decimal("2250.00"), aapl_after
+        assert aapl_after is not None and Decimal(str(aapl_after["market_value"])) == Decimal("2250.00"), aapl_after
         symbols = [item.get("asset_identifier") or item.get("symbol") for item in items]
         details["holdings_count"] = len(items)
         details["symbols"] = ", ".join(str(s) for s in symbols if s is not None)
         symbols_ok = "AAPL" in symbols and "VT" in symbols
-        snap_states_ok = all(
-            item.get("verification_state") == "SNAPSHOT_ONLY" for item in items
-        )
+        snap_states_ok = all(item.get("verification_state") == "SNAPSHOT_ONLY" for item in items)
         set_verdict(details, "symbols", symbols_ok and snap_states_ok)
         set_verdict(details, "holdings_count", len(items) >= 2 and symbols_ok)
         assert symbols_ok and snap_states_ok
 
-        cash_acc = runner.create_account(
-            client, name="Payroll Cash Account", type="ASSET", currency="SGD"
-        )
+        cash_acc = runner.create_account(client, name="Payroll Cash Account", type="ASSET", currency="SGD")
         tax_exp_acc = runner.create_account(
             client,
             name="Payroll Tax Withholding Expense",
             type="EXPENSE",
             currency="SGD",
         )
-        salary_inc_acc = runner.create_account(
-            client, name="Gross Salary Income", type="INCOME", currency="SGD"
-        )
+        salary_inc_acc = runner.create_account(client, name="Gross Salary Income", type="INCOME", currency="SGD")
         runner.post_manual_journal_entry(
             client,
             memo="Monthly Payroll with Tax Withholding",
@@ -182,26 +153,18 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
         )
         prop_items = [
             i
-            for i in runner.get_valuation_components(
-                client, as_of_date="2025-04-30"
-            ).get("items", [])
+            for i in runner.get_valuation_components(client, as_of_date="2025-04-30").get("items", [])
             if i.get("component_type") == "property_value"
         ]
         if prop_items:
             details["property_valuation_usd"] = str(prop_items[0]["value"])
             details["appraisal_source"] = "DocuBench FHA 1004 (KpewWz3R)"
-        prop_ok = bool(prop_items) and Decimal(prop_items[0]["value"]) == Decimal(
-            "350000.00"
-        )
+        prop_ok = bool(prop_items) and Decimal(prop_items[0]["value"]) == Decimal("350000.00")
         set_verdict(details, "property_valuation_usd", prop_ok)
         assert prop_ok
 
-        bs_liq = runner.get_balance_sheet(
-            client, as_of_date="2025-04-30", include_restricted=False
-        )
-        bs = runner.get_balance_sheet(
-            client, as_of_date="2025-04-30", include_restricted=True
-        )
+        bs_liq = runner.get_balance_sheet(client, as_of_date="2025-04-30", include_restricted=False)
+        bs = runner.get_balance_sheet(client, as_of_date="2025-04-30", include_restricted=True)
         liquid_assets = Decimal(bs_liq["total_assets"])
         total_assets = Decimal(bs["total_assets"])
         total_equity = Decimal(bs["total_equity"])
@@ -229,20 +192,16 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
             and has_illiquid
         )
         set_verdict(details, "total_assets", assets_ok)
-        set_verdict(
-            details, "equation_delta", balanced is True and delta == Decimal("0.00")
-        )
+        set_verdict(details, "equation_delta", balanced is True and delta == Decimal("0.00"))
         assert assets_ok and balanced is True and delta == Decimal("0.00")
         articulate(bs, None, details, "equation_delta")
 
-        lineage_lines = runner.get_account_lineage(
-            client, account_id=payroll_cash_acc_id, as_of_date="2025-04-30"
-        ).get("lines", [])
+        lineage_lines = runner.get_account_lineage(client, account_id=payroll_cash_acc_id, as_of_date="2025-04-30").get(
+            "lines", []
+        )
         assert len(lineage_lines) > 0
 
-        div_inc_acc = runner.create_account(
-            client, name="Gross Dividend Income", type="INCOME", currency="SGD"
-        )
+        div_inc_acc = runner.create_account(client, name="Gross Dividend Income", type="INCOME", currency="SGD")
         div_tax_acc = runner.create_account(
             client,
             name="Dividend Withholding Tax Expense",
@@ -281,19 +240,13 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
             ],
             rationale="Total Mortgage Payment (3500.00) == Principal (2100.00) + Interest (1400.00)",
         )
-        bs_may = runner.get_balance_sheet(
-            client, as_of_date="2025-05-31", include_restricted=True
-        )
-        may_ok = bs_may["is_balanced"] is True and Decimal(
-            str(bs_may["equation_delta"])
-        ) == Decimal("0.00")
+        bs_may = runner.get_balance_sheet(client, as_of_date="2025-05-31", include_restricted=True)
+        may_ok = bs_may["is_balanced"] is True and Decimal(str(bs_may["equation_delta"])) == Decimal("0.00")
         if not may_ok:
             set_verdict(details, "equation_delta", False)
         assert may_ok
 
-        archive_files = runner.export_annual_tax_archive(
-            client, year=2025, currency="SGD"
-        ).get("files", [])
+        archive_files = runner.export_annual_tax_archive(client, year=2025, currency="SGD").get("files", [])
         assert len(archive_files) > 0
         details.update(
             {

@@ -1,4 +1,4 @@
-"""FX / cross-currency transfer pairing and net-worth classification (#1123 AC2-AC4)."""
+"""FX / cross-currency transfer pairing and net-worth classification (#1123)."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ class FxLegPair:
 
 @dataclass
 class TransferClassification:
-    """Net-worth classification of a matched internal transfer (#1123 AC3)."""
+    """Net-worth classification of a matched internal transfer (#1123)."""
 
     is_internal_transfer: bool
     income_amount: Decimal = field(default_factory=lambda: Decimal("0.00"))

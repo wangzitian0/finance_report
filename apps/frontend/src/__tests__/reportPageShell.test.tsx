@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ReportPageShell } from "@/components/reports/ReportShell";
 describe("ReportPageShell", () => {
-  it("AC5.33.1 renders title, description, toolbar, and body content", () => {
+  it("renders title, description, toolbar, and body content", () => {
     render(
       <ReportPageShell
         title="Balance Sheet"
@@ -25,7 +25,7 @@ describe("ReportPageShell", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Report body")).toBeInTheDocument();
   });
-  it("AC5.33.2 shows loading skeleton while loading", () => {
+  it("shows loading skeleton while loading", () => {
     render(
       <ReportPageShell
         title="Cash Flow"
@@ -41,7 +41,7 @@ describe("ReportPageShell", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Report body")).not.toBeInTheDocument();
   });
-  it("AC5.33.3 shows error message and retries on click", () => {
+  it("shows error message and retries on click", () => {
     const onRetry = vi.fn();
     render(
       <ReportPageShell

@@ -37,7 +37,7 @@ async def _processing_count(db, user_id) -> int:
 
 
 @pytest.mark.parametrize("path", ["/reconciliation/transfers/summary", "/reconciliation/transfers/pending"])
-async def test_AC_ledger_71_6_a_page_view_creates_no_processing_account(client, db, test_user, path):
+async def test_ledger_71_6_a_page_view_creates_no_processing_account(client, db, test_user, path):
     response = await client.get(path)
     assert response.status_code == 200
     body = response.json()
@@ -48,7 +48,7 @@ async def test_AC_ledger_71_6_a_page_view_creates_no_processing_account(client, 
     assert await _processing_count(db, test_user.id) == 0
 
 
-async def test_AC_ledger_71_6_the_ledger_reads_create_no_processing_account(db, test_user):
+async def test_ledger_71_6_the_ledger_reads_create_no_processing_account(db, test_user):
     assert await get_processing_balance(db, test_user.id, currency="SGD") == Decimal("0")
     assert await get_unpaired_transfers(db, test_user.id, currency="SGD") == []
     assert await list_processing_transfer_legs(db, test_user.id, currency="SGD") == []
@@ -57,7 +57,7 @@ async def test_AC_ledger_71_6_the_ledger_reads_create_no_processing_account(db, 
     assert await _processing_count(db, test_user.id) == 0
 
 
-async def test_AC_ledger_71_6_a_view_does_not_fix_the_currency_before_the_first_leg(client, db, test_user):
+async def test_ledger_71_6_a_view_does_not_fix_the_currency_before_the_first_leg(client, db, test_user):
     await client.get("/reconciliation/transfers/summary")
     await set_base_currency(db, "USD", user_id=test_user.id)
     bank = await make_account(db, test_user.id, "USD bank", AccountType.ASSET, "USD", commit=True)
@@ -73,7 +73,7 @@ async def test_AC_ledger_71_6_a_view_does_not_fix_the_currency_before_the_first_
     assert entry is not None and (await find_processing_account(db, test_user.id)).currency == "USD"
 
 
-async def test_AC_ledger_71_6_two_processing_accounts_resolve_to_the_oldest_and_say_so(db, test_user, monkeypatch):
+async def test_ledger_71_6_two_processing_accounts_resolve_to_the_oldest_and_say_so(db, test_user, monkeypatch):
     user = await UserFactory.create_async(db, email=f"dup-{uuid4()}@example.invalid")
     now = datetime.now(UTC)
     rows = [

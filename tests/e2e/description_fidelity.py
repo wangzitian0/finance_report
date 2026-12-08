@@ -80,7 +80,5 @@ def format_misread_line(misreads: Sequence[Misread], known: int, rows: int) -> s
     line = f"description fidelity: {len(misreads)} of {rows} rows differ from the fixture (known {known})"
     if not misreads:
         return line
-    listed = [_describe(m) for m in misreads[:MAX_LISTED]] + (
-        ["..."] if len(misreads) > MAX_LISTED else []
-    )
+    listed = [_describe(m) for m in misreads[:MAX_LISTED]] + (["..."] if len(misreads) > MAX_LISTED else [])
     return f"{line}: {', '.join(listed)}"

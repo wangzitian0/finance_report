@@ -94,7 +94,7 @@ def _obs_vals(obs) -> list[object]:
     return [item[0] if isinstance(item, tuple) else getattr(item, "value") for item in obs]
 
 
-def test_AC10_10_1_configure_metrics_lifecycle_and_import_failure(monkeypatch) -> None:
+def test_configure_metrics_lifecycle_and_import_failure(monkeypatch) -> None:
     monkeypatch.setattr(telemetry_metrics.settings, "otel_exporter_otlp_endpoint", None)
     telemetry_metrics.mark_metrics_export_active(True)
     telemetry_metrics.configure_otel_metrics()
@@ -130,7 +130,7 @@ def test_AC10_10_1_configure_metrics_lifecycle_and_import_failure(monkeypatch) -
     assert not telemetry_metrics.is_metrics_export_active() and telemetry_metrics._instruments == {}
 
 
-async def test_AC10_10_2_red_metrics_record_low_cardinality_labels(monkeypatch) -> None:
+async def test_red_metrics_record_low_cardinality_labels(monkeypatch) -> None:
     from httpx import ASGITransport, AsyncClient
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -169,7 +169,7 @@ async def test_AC10_10_2_red_metrics_record_low_cardinality_labels(monkeypatch) 
     assert not any(a.get("http.route") == "/health" for a in attrs)
 
 
-def test_AC10_10_2_to_10_4_endpoints_gauges_and_record_metrics(monkeypatch) -> None:
+def test_endpoints_gauges_and_record_metrics(monkeypatch) -> None:
     pipeline = (REPO_ROOT / "apps/backend/src/extraction/extension/statement_pipeline.py").read_text(encoding="utf-8")
     flow = (REPO_ROOT / "apps/backend/src/statement_flow.py").read_text(encoding="utf-8")
     assert all(
@@ -221,7 +221,7 @@ def test_AC10_10_2_to_10_4_endpoints_gauges_and_record_metrics(monkeypatch) -> N
     )
 
 
-async def test_AC10_10_3_and_AC10_12_1_async_parse_tracking_success_and_failure(monkeypatch) -> None:
+async def test_async_parse_tracking_success_and_failure(monkeypatch) -> None:
     observed: list[list[object]] = []
 
     async def ok_work() -> None:
@@ -265,9 +265,7 @@ async def test_AC10_10_3_and_AC10_12_1_async_parse_tracking_success_and_failure(
     ("error_type", "status", "stage1"),
     [("ExtractionError", "rejected", "rejected"), ("TransactionIdentityReviewRequired", "parsed", "pending_review")],
 )
-async def test_AC10_12_3_parse_failure_state_and_log_contract_are_preserved(
-    monkeypatch, error_type, status, stage1
-) -> None:
+async def test_parse_failure_state_and_log_contract_are_preserved(monkeypatch, error_type, status, stage1) -> None:
     from src.extraction import BankStatementStatus
     from src.extraction.extension import statement_parsing
     from src.extraction.orm.statement_summary import StatementSummary

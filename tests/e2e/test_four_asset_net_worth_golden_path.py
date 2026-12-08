@@ -61,17 +61,9 @@ def _report_amount(amount: Decimal) -> str:
     return f"{amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
 
 
-def _line_total_matching(
-    lines: list[dict], *, key: str, value: str, exact: bool = False
-) -> Decimal:
+def _line_total_matching(lines: list[dict], *, key: str, value: str, exact: bool = False) -> Decimal:
     matches = [
-        ln
-        for ln in lines
-        if (
-            str(ln.get(key)) == value
-            if exact
-            else value.lower() in str(ln.get(key, "")).lower()
-        )
+        ln for ln in lines if (str(ln.get(key)) == value if exact else value.lower() in str(ln.get(key, "")).lower())
     ]
     assert matches, f"missing balance-sheet line for {key}={value!r}; lines={lines}"
     return line_total(matches)
@@ -81,9 +73,7 @@ def _line_total_matching(
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_four_asset_as_of_net_worth_golden_path(
-    authenticated_page_unique: Page, tmp_path: Path
-) -> None:
+async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique: Page, tmp_path: Path) -> None:
     page, report_date = (
         authenticated_page_unique,
         date.today().replace(day=1) - timedelta(days=1),
@@ -97,9 +87,7 @@ async def test_four_asset_as_of_net_worth_golden_path(
             "",
         ]
     ).encode("utf-8")
-    async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
-    ) as client:
+    async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0) as client:
         bank_id = await upload_statement(
             client,
             filename="four_asset_bank_statement.csv",
@@ -132,19 +120,14 @@ async def test_four_asset_as_of_net_worth_golden_path(
                 rationale="The four-asset bank CSV header declares these source facts.",
             ),
         )
-        assert (
-            approval["journal_entries_created"] + approval["reviewed_dispositions"] == 2
-        )
-        bank_account_id = (await get_json(client, f"/statements/{bank_id}")).get(
-            "account_id"
-        )
+        assert approval["journal_entries_created"] + approval["reviewed_dispositions"] == 2
+        bank_account_id = (await get_json(client, f"/statements/{bank_id}")).get("account_id")
         assert bank_account_id
         journal_payload = await get_json(client, "/journal-entries?limit=6")
         assert (
             journal_payload["total"] == 2
             and {i["status"].lower() for i in journal_payload["items"]} == {"posted"}
-            and {i["memo"] for i in journal_payload["items"]}
-            == {"Four Asset Salary", "Four Asset Rent"}
+            and {i["memo"] for i in journal_payload["items"]} == {"Four Asset Salary", "Four Asset Rent"}
         )
         await reconcile_twice_and_assert_clean(client, bank_id)
 
@@ -164,9 +147,7 @@ async def test_four_asset_as_of_net_worth_golden_path(
             target_statuses=("parsed",),
             gate_name="brokerage PDF",
         )
-        _, holdings = await import_brokerage_and_holdings(
-            client, parsed_brokerage["id"]
-        )
+        _, holdings = await import_brokerage_and_holdings(client, parsed_brokerage["id"])
         brokerage_value = money_amount(
             sum(
                 (money_amount(item["market_value"]) for item in holdings),
@@ -197,8 +178,7 @@ async def test_four_asset_as_of_net_worth_golden_path(
         assert (
             money_amount(components["total_assets"]) == PROPERTY_VALUE + ESOP_VALUE
             and money_amount(components["total_liabilities"]) == MORTGAGE_BALANCE
-            and money_amount(components["net_worth_delta"])
-            == PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE
+            and money_amount(components["net_worth_delta"]) == PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE
         )
 
         bs = await get_json(
@@ -209,31 +189,18 @@ async def test_four_asset_as_of_net_worth_golden_path(
             [ln for ln in bs.get("assets", []) if isinstance(ln, dict)],
             [ln for ln in bs.get("liabilities", []) if isinstance(ln, dict)],
         )
-        expected_assets = money_amount(
-            BANK_CASH + brokerage_value + PROPERTY_VALUE + ESOP_VALUE
-        )
+        expected_assets = money_amount(BANK_CASH + brokerage_value + PROPERTY_VALUE + ESOP_VALUE)
         expected_net_worth = money_amount(expected_assets - MORTGAGE_BALANCE)
         assert (
-            _line_total_matching(
-                asset_lines, key="account_id", value=str(bank_account_id), exact=True
-            )
-            == BANK_CASH
-            and line_total(asset_lines, "market valuation adjustment")
-            == brokerage_value
-            and _line_total_matching(asset_lines, key="name", value="Four Asset Condo")
-            == PROPERTY_VALUE
-            and _line_total_matching(asset_lines, key="name", value="Four Asset ESOP")
-            == ESOP_VALUE
-            and _line_total_matching(
-                liability_lines, key="name", value="Four Asset Mortgage"
-            )
-            == MORTGAGE_BALANCE
+            _line_total_matching(asset_lines, key="account_id", value=str(bank_account_id), exact=True) == BANK_CASH
+            and line_total(asset_lines, "market valuation adjustment") == brokerage_value
+            and _line_total_matching(asset_lines, key="name", value="Four Asset Condo") == PROPERTY_VALUE
+            and _line_total_matching(asset_lines, key="name", value="Four Asset ESOP") == ESOP_VALUE
+            and _line_total_matching(liability_lines, key="name", value="Four Asset Mortgage") == MORTGAGE_BALANCE
             and money_amount(bs["total_assets"]) == expected_assets
             and money_amount(bs["total_liabilities"]) == MORTGAGE_BALANCE
             and money_amount(bs["net_worth_adjustment_gain_loss"])
-            == money_amount(
-                brokerage_value + PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE
-            )
+            == money_amount(brokerage_value + PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE)
             and money_amount(bs["equation_delta"]) == Decimal("0.00")
             and bs["is_balanced"] is True
         )
@@ -254,9 +221,7 @@ async def test_four_asset_as_of_net_worth_golden_path(
 
     await page.goto(get_url("/dashboard"))
     await page.wait_for_load_state("domcontentloaded")
-    await expect(
-        page.get_by_label("Three-statement cockpit", exact=True)
-    ).to_be_visible(timeout=10000)
+    await expect(page.get_by_label("Three-statement cockpit", exact=True)).to_be_visible(timeout=10000)
     include_cb = page.get_by_label("Include restricted holdings")
     await expect(include_cb).to_be_visible(timeout=10000)
     if not await include_cb.is_checked():
@@ -267,23 +232,15 @@ async def test_four_asset_as_of_net_worth_golden_path(
         (DASHBOARD_NET_WORTH_LABEL, expected_net_worth),
     ):
         await expect(
-            page.locator(".card")
-            .filter(has_text=label)
-            .filter(has_text=_dashboard_amount(amount))
+            page.locator(".card").filter(has_text=label).filter(has_text=_dashboard_amount(amount))
         ).to_be_visible(timeout=15000)
-    await page.goto(
-        get_url(
-            f"/reports?tab=balance-sheet&end={d}&currency=SGD&include_restricted=true"
-        )
-    )
+    await page.goto(get_url(f"/reports?tab=balance-sheet&end={d}&currency=SGD&include_restricted=true"))
     await page.wait_for_load_state("domcontentloaded")
-    await expect(page.get_by_role("heading", name="Balance Sheet")).to_be_visible(
-        timeout=10000
-    )
+    await expect(page.get_by_role("heading", name="Balance Sheet")).to_be_visible(timeout=10000)
     for label, amount in (
         ("Assets", expected_assets),
         ("Liabilities", MORTGAGE_BALANCE),
     ):
-        await expect(
-            page.locator(".card").filter(has_text=label).filter(has_text="Total:")
-        ).to_contain_text(_report_amount(amount), timeout=15000)
+        await expect(page.locator(".card").filter(has_text=label).filter(has_text="Total:")).to_contain_text(
+            _report_amount(amount), timeout=15000
+        )

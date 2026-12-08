@@ -462,7 +462,7 @@ async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_
     ],
     ids=["499", "500", "501", "600-ascii", "600-chinese", "space-at-the-cut", "edge-spaces"],
 )
-async def test_AC_extraction_statement_memo_1_a_long_description_posts_one_entry_with_a_cut_memo(
+async def test_extraction_statement_memo_1_a_long_description_posts_one_entry_with_a_cut_memo(
     db, test_user, description, expected_length, auto_post
 ):
     linked = await AccountFactory.create_async(db, user_id=test_user.id, name="Mapped Bank")
@@ -478,9 +478,7 @@ async def test_AC_extraction_statement_memo_1_a_long_description_posts_one_entry
     assert len(entry.memo) == expected_length and entry.memo == description[:500]
 
 
-async def test_AC_extraction_statement_memo_1_the_anchor_covers_the_stored_memo_and_a_retry_finds_the_entry(
-    db, test_user
-):
+async def test_extraction_statement_memo_1_the_anchor_covers_the_stored_memo_and_a_retry_finds_the_entry(db, test_user):
     linked = await AccountFactory.create_async(db, user_id=test_user.id, name="Mapped Bank")
     _, txn = await _seed_txn(
         db,

@@ -28,9 +28,7 @@ from tests.extraction._statement_run_helpers import make_account
 pytestmark = pytest.mark.asyncio
 
 
-async def test_AC_extraction_2723_1_same_digest_retry_and_reconfirm_preserve_reviewed_envelope_projection(
-    db, test_user
-):
+async def test_extraction_2723_1_same_digest_retry_and_reconfirm_preserve_reviewed_envelope_projection(db, test_user):
     source_digest = "7" * 64
     statement = StatementSummary(
         user_id=test_user.id,

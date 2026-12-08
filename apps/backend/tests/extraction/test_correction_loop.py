@@ -24,7 +24,7 @@ def _correction(*, description=None, original=None, corrected="Office Supplies")
     )
 
 
-def test_AC18_14_1_2_corpus_and_replay_low_confidence_reduction():
+def test_corpus_and_replay_low_confidence_reduction():
     corpus = build_corpus_from_corrections(
         [
             _correction(description="  Starbucks  COFFEE ", original="Travel", corrected="Meals"),
@@ -64,7 +64,7 @@ def test_AC18_14_1_2_corpus_and_replay_low_confidence_reduction():
     ) == (2, 1, Decimal("1"), Decimal("0.5"), True, 0, True, False)
 
 
-async def test_AC18_14_3_4_service_builds_corpus_and_replays(client, db, test_user):
+async def test_service_builds_corpus_and_replays(client, db, test_user):
     empty_resp = await client.get("/statements/correction-loop/replay")
     assert (
         empty_resp.status_code,
@@ -127,7 +127,7 @@ async def test_AC18_14_3_4_service_builds_corpus_and_replays(client, db, test_us
     ) == (2, 2, True, True, 1, 1, 1, Decimal("0.33333"), 200, 2, True)
 
 
-async def test_AC_extraction_2926_replay_emits_low_confidence_telemetry(db, test_user, monkeypatch):
+async def test_extraction_2926_replay_emits_low_confidence_telemetry(db, test_user, monkeypatch):
     """#2926: CorrectionLoopService.replay emits low-confidence tier counts and proportion telemetry."""
     from src.observability import telemetry_metrics
 

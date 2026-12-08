@@ -37,7 +37,7 @@ describe("CashFlowPage", () => {
     F.stubUrlAssign();
   });
 
-  it("AC16.14.7 renders loading and error retry states", () =>
+  it("renders loading and error retry states", () =>
     F.assertReportLoadingError(
       api,
       ReportsPage,
@@ -46,15 +46,15 @@ describe("CashFlowPage", () => {
       10,
       "cash_flow_reports_cash_flow_get",
     ));
-  it("AC16.14.8 AC16.14.9 / test_AC8_13_48 renders summary, activity sections, FX warning, and sankey", () =>
+  it("renders summary, activity sections, FX warning, and sankey", () =>
     F.assertCfFullAndSankey(api, ReportsPage));
-  it("AC22.7.1  drills account lineage and lazy-loads/pages line events", () =>
+  it("drills account lineage and lazy-loads/pages line events", () =>
     F.assertCfLineageAndPaging(api, ReportsPage));
-  it("AC5.17.1 AC16.14.10 / test_AC8_13_48 exports CSV and refetches on currency and period changes", () =>
+  it("exports CSV and refetches on currency and period changes", () =>
     F.assertCfExportAndPeriod(api, dl, ReportsPage));
 
   it.each(F.CF_RECON_CASES)(
-    "AC22.7.3 renders cash reconciliation proof/mismatch disclosures",
+    "renders cash reconciliation proof/mismatch disclosures",
     async (overrides, hasTexts, msgRegex, absentTexts) => {
       api.mockResolvedValue(
         F.makeCashFlow({

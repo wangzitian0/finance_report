@@ -2,25 +2,25 @@
 
 
 
-Phase E of the currency strong-type invariant. A transaction's currency must be
+Currency resolution at the ingest boundary. A transaction's currency must be
 
 established **at the ingest boundary**, never silent-defaulted:
 
 
 
-* **AC12.40.1** — when the currency is determinable (statement metadata / linked
+* **Rule 1** — when the currency is determinable (statement metadata / linked
 
   account), attach it explicitly.
 
-* **AC12.40.2** — when it is unknown/ambiguous, flag the row ``currency_unresolved``
+* **Rule 2** — when it is unknown/ambiguous, flag the row ``currency_unresolved``
 
   and route it to human review; it cannot be promoted to a ``JournalLine``.
 
-* **AC12.40.3** — a reviewer specifies the currency (ISO-4217 validated via
+* **Rule 3** — a reviewer specifies the currency (ISO-4217 validated via
 
   ``src.audit.money.Currency``); the resolution is audited (who / when / chosen value).
 
-* **AC12.40.4** — the promotion gate blocks ``currency_unresolved`` items (enforced
+* **Rule 4** — the promotion gate blocks ``currency_unresolved`` items (enforced
 
   in ``review_queue.create_entry_from_txn``).
 
@@ -125,7 +125,7 @@ def resolve_ingest_currency(
 
     silently defaulting to the base currency — the row is then routed to human
 
-    review (AC12.40.2).
+    review.
 
     """
 

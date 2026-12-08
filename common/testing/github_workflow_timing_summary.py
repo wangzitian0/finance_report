@@ -37,7 +37,7 @@ def parse_github_time(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-# Derived from infra2-sdk's stages.yaml (`CELL_POLICIES`) (#3215 Slice 2B). Docs link
+# Derived from infra2-sdk's stages.yaml (`CELL_POLICIES`) (#3215). Docs link
 # `Pipeline time contract` and repeat no number. Each value is an upper bound.
 PIPELINE_BUDGET_SECONDS: dict[str, int] = {
     "pr": CELL_POLICIES["ci.pre"].budget_seconds,

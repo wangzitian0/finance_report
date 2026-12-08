@@ -71,7 +71,7 @@ async def _status(db, statement_id) -> BankStatementStatus:
 
 
 @pytest.mark.parametrize(("replay", "parsing", "digest"), [(False, True, "b"), (True, True, "c"), (False, False, "e")])
-async def test_AC_extraction_2994_86_active_extract_blocks_confirm(db, test_user, replay, parsing, digest):
+async def test_extraction_2994_86_active_extract_blocks_confirm(db, test_user, replay, parsing, digest):
     statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest=digest * 64)
     statement_id, user_id = statement.id, test_user.id
     command = _command(account_id=account.id, source_result_digest=result.content_digest)
@@ -89,7 +89,7 @@ async def test_AC_extraction_2994_86_active_extract_blocks_confirm(db, test_user
         assert await current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement_id) is None
 
 
-async def test_AC_extraction_2994_86_a_confirmation_still_works_after_a_finished_run(db, test_user):
+async def test_extraction_2994_86_a_confirmation_still_works_after_a_finished_run(db, test_user):
     statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="d" * 64)
     statement_id, user_id = statement.id, test_user.id
     run = await create_run(
@@ -115,7 +115,7 @@ async def test_AC_extraction_2994_86_a_confirmation_still_works_after_a_finished
 
 
 @pytest.mark.parametrize("running", [False, True])
-async def test_AC_extraction_2994_110_a_confirmation_passes_while_a_classify_run_is_active(db, test_user, running):
+async def test_extraction_2994_110_a_confirmation_passes_while_a_classify_run_is_active(db, test_user, running):
     statement, account, result, _ = await _seed_statement_source_and_account(
         db, test_user, source_digest=("1" if running else "2") * 64
     )
@@ -135,7 +135,7 @@ async def test_AC_extraction_2994_110_a_confirmation_passes_while_a_classify_run
     ) == (True, BankStatementStatus.PARSED, True, RunState.RUNNING if running else RunState.REQUESTED)
 
 
-async def test_AC_extraction_2994_110_the_replay_of_a_confirmed_envelope_passes_while_a_classify_run_is_active(
+async def test_extraction_2994_110_the_replay_of_a_confirmed_envelope_passes_while_a_classify_run_is_active(
     db, test_user
 ):
     statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="3" * 64)
@@ -228,7 +228,7 @@ async def test_persisting_the_same_result_again_writes_nothing_after_the_review_
     assert _projection(await _stored(db, statement_id)) == (ended, stage1, "kept", Decimal("5.00"), False)
 
 
-async def test_AC_extraction_2994_110_the_route_answers_200_during_a_classify_run_and_409_during_an_extract_run(
+async def test_extraction_2994_110_the_route_answers_200_during_a_classify_run_and_409_during_an_extract_run(
     client, db, test_user
 ):
     c_stmt, c_acct, c_res, _ = await _seed_statement_source_and_account(db, test_user, source_digest="5" * 64)

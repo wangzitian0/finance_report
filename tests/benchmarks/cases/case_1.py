@@ -144,18 +144,11 @@ def _verify_flow_7_and_24_mismatch_and_diagnostics(
     )
     bad_stmt = runner.wait_for_statement_parsed(client, bad_id)
     if bad_stmt.get("balance_validated") is not False:
-        raise RuntimeError(
-            f"Expected balance_validated=False for tampered statement {bad_id}, got: {bad_stmt}"
-        )
+        raise RuntimeError(f"Expected balance_validated=False for tampered statement {bad_id}, got: {bad_stmt}")
     wait_for_statement_runs_sync(client, f"/api/statements/{bad_id}/runs")
     runner.assert_approval_blocked_by_balance_mismatch(client, bad_id)
-    dq_pending = runner.get_data_quality_health(
-        client, as_of_date="2025-04-30", currency="SGD"
-    )
-    if not any(
-        item.get("id") == "review_pending_statements"
-        for item in dq_pending.get("action_items", [])
-    ):
+    dq_pending = runner.get_data_quality_health(client, as_of_date="2025-04-30", currency="SGD")
+    if not any(item.get("id") == "review_pending_statements" for item in dq_pending.get("action_items", [])):
         raise RuntimeError(
             f"Expected review_pending_statements in data-quality action_items while statement {bad_id} is pending, got: {dq_pending}"
         )
@@ -166,9 +159,7 @@ def _verify_flow_7_and_24_mismatch_and_diagnostics(
 def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
     def _body(details: dict[str, Any]) -> None:
         client, _, _ = runner.create_ephemeral_client("case1")
-        _, m1_data, m1_account_id, m1_institution = _upload_month1_statement(
-            runner, client, details=details
-        )
+        _, m1_data, m1_account_id, m1_institution = _upload_month1_statement(runner, client, details=details)
         _ingest_chained_months(
             runner,
             client,
@@ -182,12 +173,8 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         details["flow_24_pending_triage_verified"] = f24
 
         bs_q1 = runner.get_balance_sheet(client, as_of_date="2025-03-31")
-        inc_q1 = runner.get_income_statement(
-            client, start_date="2025-01-01", end_date="2025-03-31"
-        )
-        cf_q1 = runner.get_cash_flow(
-            client, start_date="2025-01-01", end_date="2025-03-31"
-        ).get("summary", {})
+        inc_q1 = runner.get_income_statement(client, start_date="2025-01-01", end_date="2025-03-31")
+        cf_q1 = runner.get_cash_flow(client, start_date="2025-01-01", end_date="2025-03-31").get("summary", {})
         q1_assets = Decimal(bs_q1["total_assets"])
         q1_ni = Decimal(inc_q1["net_income"])
         q1_beg = Decimal(cf_q1.get("beginning_cash", "0"))
@@ -210,12 +197,8 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         articulate(bs_q1, inc_q1, details, "q1_net_income")
 
         bs_m4 = runner.get_balance_sheet(client, as_of_date="2025-04-30")
-        inc_4m = runner.get_income_statement(
-            client, start_date="2025-01-01", end_date="2025-04-30"
-        )
-        cf_4m = runner.get_cash_flow(
-            client, start_date="2025-01-01", end_date="2025-04-30"
-        ).get("summary", {})
+        inc_4m = runner.get_income_statement(client, start_date="2025-01-01", end_date="2025-04-30")
+        cf_4m = runner.get_cash_flow(client, start_date="2025-01-01", end_date="2025-04-30").get("summary", {})
         total_assets = Decimal(bs_m4["total_assets"])
         total_equity = Decimal(bs_m4["total_equity"])
         cum_ni = Decimal(inc_4m["net_income"])
@@ -263,21 +246,13 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         )
         articulate(bs_m4, inc_4m, details, "equation_delta")
 
-        cov = str(
-            runner.get_report_coverage(client, as_of_date="2025-04-30")[
-                "coverage_start"
-            ]
-        )
+        cov = str(runner.get_report_coverage(client, as_of_date="2025-04-30")["coverage_start"])
         assert cov == "2025-01-01"
         details["coverage_start"] = cov
 
         stmt_cov = runner.get_statements_coverage(client, as_of="2025-04-30")
         acct_cov = next(
-            (
-                item
-                for item in stmt_cov.get("items", [])
-                if str(item.get("account_id")) == str(m1_account_id)
-            ),
+            (item for item in stmt_cov.get("items", []) if str(item.get("account_id")) == str(m1_account_id)),
             None,
         )
         assert (
@@ -288,9 +263,7 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         ), stmt_cov
         details["uc06_statement_coverage_complete"] = True
 
-        inc_apr = runner.get_income_statement(
-            client, start_date="2025-04-01", end_date="2025-04-30"
-        )
+        inc_apr = runner.get_income_statement(client, start_date="2025-04-01", end_date="2025-04-30")
         apr_ni = Decimal(inc_apr["net_income"])
         assert apr_ni == Decimal("2900.00") and q1_ni + apr_ni == cum_ni, (
             inc_apr,
@@ -300,15 +273,10 @@ def execute_case_1(runner: ScenarioBenchmarkRunner) -> CaseResult:
         details["apr_net_income"] = str(apr_ni)
 
         diag = runner.get_balance_sheet_diagnostics(client, as_of_date="2025-04-30")
-        assert (
-            diag.get("is_balanced") is True
-            and str(diag.get("primary_category") or "").lower() == "balanced"
-        )
+        assert diag.get("is_balanced") is True and str(diag.get("primary_category") or "").lower() == "balanced"
         details["flow_24_diagnostics_balanced"] = True
 
-        lineage = runner.get_account_lineage(
-            client, account_id=str(m1_account_id), as_of_date="2025-04-30"
-        )
+        lineage = runner.get_account_lineage(client, account_id=str(m1_account_id), as_of_date="2025-04-30")
         lines = lineage.get("lines", [])
         assert len(lines) > 0
         details["flow_27_lineage_lines"] = len(lines)

@@ -14,7 +14,7 @@ import {
 } from "@/components/ui";
 const S = screen,
   E = expect;
-it("AC16.28.1 AC16.28.2 AC16.28.4 AC16.30.1 AC16.30.4 AC22.12.6 UI primitives", () => {
+it("UI primitives", () => {
   const r1 = render(
     <div>
       <Button variant="primary">Create</Button>

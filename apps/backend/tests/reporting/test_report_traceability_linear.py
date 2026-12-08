@@ -92,7 +92,7 @@ def _without_line_tracer():
         sys.settrace(tracer)
 
 
-async def test_AC_reporting_package_traceability_5_structure_and_ordering() -> None:
+async def test_reporting_package_traceability_5_structure_and_ordering() -> None:
     empty = await build_personal_report_package_traceability_payload(contributions=())
     assert empty["lines"] and all(
         not (line.get("ledger_anchor") or {}).get("details") and not line.get("input_refs") for line in empty["lines"]
@@ -176,7 +176,7 @@ async def test_AC_reporting_package_traceability_5_structure_and_ordering() -> N
     assert lines["annualized_income_long_term.restricted_fair_value_total"]["anchor_count"] >= 1
 
 
-async def test_AC_reporting_package_traceability_6_builder_is_linear_in_contributions() -> None:
+async def test_reporting_package_traceability_6_builder_is_linear_in_contributions() -> None:
     contribs = tuple(
         _journal(10000 + i, ((20000 + i, AccountType.ASSET, "1.00"),), ("balance_sheet",))
         for i in range(LINEAR_CONTRIBUTIONS)

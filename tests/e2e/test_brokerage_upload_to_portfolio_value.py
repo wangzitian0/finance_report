@@ -25,9 +25,7 @@ from tests.e2e.pdf_fixture_paths import generated_pdf_path
 
 def _balance_sheet_asset_lines(balance_sheet: dict) -> list[dict]:
     assets = balance_sheet.get("assets")
-    assert isinstance(assets, list), (
-        f"balance sheet missing asset lines: {balance_sheet}"
-    )
+    assert isinstance(assets, list), f"balance sheet missing asset lines: {balance_sheet}"
     return [line for line in assets if isinstance(line, dict)]
 
 
@@ -39,13 +37,10 @@ def _market_valuation_lines(balance_sheet: dict) -> list[dict]:
     ]
 
 
-def _statement_poll_failure_message(
-    statement_id: str, last_payload: dict | None
-) -> str:
+def _statement_poll_failure_message(statement_id: str, last_payload: dict | None) -> str:
     if not last_payload:
         return (
-            f"statement {statement_id} did not reach parsed within "
-            f"{PARSING_TIMEOUT_MS}ms; no poll payload was returned"
+            f"statement {statement_id} did not reach parsed within {PARSING_TIMEOUT_MS}ms; no poll payload was returned"
         )
     status, progress, txns = (
         last_payload.get("status"),
@@ -55,10 +50,7 @@ def _statement_poll_failure_message(
     tx_count = len(txns) if isinstance(txns, list) else None
     reason = (
         "internal state-transition failure after OCR extraction"
-        if status in {"uploaded", "parsing"}
-        and progress == 100
-        and tx_count
-        and tx_count > 0
+        if status in {"uploaded", "parsing"} and progress == 100 and tx_count and tx_count > 0
         else "provider parsing completed without importable transactions"
         if progress == 100 and tx_count == 0
         else "provider parsing did not complete before timeout"
@@ -108,9 +100,7 @@ def _portfolio_valuation_failure_message(
 def _assert_portfolio_market_valuation_covered(
     *, holdings: list[dict], imported_positions: Decimal, balance_sheet: dict
 ) -> None:
-    total_mv = money_amount(
-        sum((money_amount(item["market_value"]) for item in holdings), Decimal("0.00"))
-    )
+    total_mv = money_amount(sum((money_amount(item["market_value"]) for item in holdings), Decimal("0.00")))
     assert total_mv > Decimal("0.00")
     val_lines = _market_valuation_lines(balance_sheet)
     msg = _portfolio_valuation_failure_message(
@@ -122,8 +112,7 @@ def _assert_portfolio_market_valuation_covered(
     assert (
         val_lines
         and line_total(val_lines) >= total_mv
-        and money_amount(balance_sheet["net_worth_adjustment_gain_loss"])
-        > Decimal("0.00")
+        and money_amount(balance_sheet["net_worth_adjustment_gain_loss"]) > Decimal("0.00")
     ), msg
 
 
@@ -131,9 +120,7 @@ def _assert_portfolio_market_valuation_covered(
 @pytest.mark.tier3
 @pytest.mark.critical
 @pytest.mark.llm
-async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_portfolio_value() -> (
-    None
-):
+async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_portfolio_value() -> None:
     app_url = TestConfig.APP_URL
     state = await register_e2e_user(
         app_url,
@@ -176,20 +163,15 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
             ]
             imported_positions, holdings = Decimal("0"), []
             for st in parsed:
-                count, holdings = await import_brokerage_and_holdings(
-                    client, st["id"], base_url=app_url
-                )
+                count, holdings = await import_brokerage_and_holdings(client, st["id"], base_url=app_url)
                 imported_positions += Decimal(str(count))
             assert len(holdings) >= int(imported_positions) and all(
-                money_amount(h["market_value"]) > Decimal("0.00")
-                and Decimal(str(h["quantity"])) > Decimal("0")
+                money_amount(h["market_value"]) > Decimal("0.00") and Decimal(str(h["quantity"])) > Decimal("0")
                 for h in holdings
             )
             # A statement import records no purchase: cost and profit are empty, not the market value (#2920),
             # and its dual-table verification state starts in SNAPSHOT_ONLY.
-            assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {
-                (None, None)
-            }
+            assert {(h["cost_basis"], h["unrealized_pnl"]) for h in holdings} == {(None, None)}
             assert {h["verification_state"] for h in holdings} == {"SNAPSHOT_ONLY"}
             _assert_portfolio_market_valuation_covered(
                 holdings=holdings,

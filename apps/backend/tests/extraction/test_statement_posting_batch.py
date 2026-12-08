@@ -145,7 +145,7 @@ async def _rollback_run(db: AsyncSession, coro, *, capture_sql: bool = False):
     return res, sql_run
 
 
-async def test_AC_extraction_statement_approve_4_batch_disposition_records_and_lineage(db, test_user):
+async def test_extraction_statement_approve_4_batch_disposition_records_and_lineage(db, test_user):
     items = [item for item, _, _ in await _inputs(db, test_user.id, await _transactions(db, test_user.id, 4))]
     batch, batch_sql = await _rollback_run(
         db,
@@ -261,7 +261,7 @@ async def _authorize_each(emitter: TraceEmitter, user_id: UUID, requests: list[F
     ]
 
 
-async def test_AC_extraction_statement_approve_5_batch_command_anchors_and_edge_cases(db, test_user):
+async def test_extraction_statement_approve_5_batch_command_anchors_and_edge_cases(db, test_user):
     requests, emitter = await _requests(db, test_user.id, await _transactions(db, test_user.id, 4))
     batch, batch_sql = await _rollback_run(
         db,
@@ -383,7 +383,7 @@ async def _facts(db: AsyncSession, entries: list[JournalEntry], bank: Account) -
     ]
 
 
-async def test_AC_extraction_statement_approve_6_batch_entries_and_checks(db, test_user):
+async def test_extraction_statement_approve_6_batch_entries_and_checks(db, test_user):
     b_bank, b_reqs, b_common = await _posting_context(db, test_user.id, 4)
     s_bank, s_reqs, s_common = await _posting_context(db, test_user.id, 4)
     batch = await create_entries_from_txns(db, b_reqs, **b_common)

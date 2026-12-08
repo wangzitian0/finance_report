@@ -18,7 +18,7 @@ describe("HoldingsTable", () => {
     has(["0.00%", /Technology/, "Unknown"]);
   });
 
-  it("AC22.10.1 AC22.13.2 #1487 renders provenance badges and native-currency notes", () => {
+  it("#1487 renders provenance badges and native-currency notes", () => {
     render(<HoldingsTable holdings={HT_PROVENANCE} />);
     expect(screen.getAllByText("Imported")).toHaveLength(1);
     expect(txt("Manual")).toHaveClass("badge-warning");

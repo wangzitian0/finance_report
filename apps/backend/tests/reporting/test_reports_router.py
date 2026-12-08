@@ -54,7 +54,7 @@ async def test_core_report_endpoints(
         assert resp.json()[expected_key] == expected_val
 
 
-async def test_AC5_16_1_balance_sheet_scope_and_export(client, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_balance_sheet_scope_and_export(client, monkeypatch: pytest.MonkeyPatch) -> None:
     received: list[bool] = []
     fake = {
         "as_of_date": date(2026, 1, 31),
@@ -96,7 +96,7 @@ async def _rec_bs(received: list[bool], kw: dict, fake: dict) -> dict:
     return fake
 
 
-async def test_AC5_16_2_and_AC5_17_1_cash_flow_warnings_and_csv(client, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cash_flow_warnings_and_csv(client, monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "start_date": date(2026, 1, 1),
         "end_date": date(2026, 1, 31),
@@ -168,9 +168,7 @@ async def test_net_worth_timeseries_endpoint_does_not_commit(
         )
 
 
-async def test_AC17_14_2_net_worth_allocation_endpoint_returns_contract(
-    client, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_net_worth_allocation_endpoint_returns_contract(client, monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "as_of_date": date(2026, 1, 31),
         "currency": "SGD",

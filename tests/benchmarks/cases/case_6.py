@@ -22,21 +22,11 @@ if TYPE_CHECKING:
 def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
     def _body(details: dict[str, Any]) -> None:
         client, _, _ = runner.create_ephemeral_client("case6_overdraft")
-        checking = runner.create_account(
-            client, name="Primary Checking Account", type="ASSET", currency="SGD"
-        )
-        emergency_exp = runner.create_account(
-            client, name="Emergency Medical Expense", type="EXPENSE", currency="SGD"
-        )
-        owner_equity = runner.create_account(
-            client, name="Owner Capital Equity", type="EQUITY", currency="SGD"
-        )
-        art_asset = runner.create_account(
-            client, name="Collectible Art Investment", type="ASSET", currency="SGD"
-        )
-        capital_gain = runner.create_account(
-            client, name="Realized Capital Gain on Art", type="INCOME", currency="SGD"
-        )
+        checking = runner.create_account(client, name="Primary Checking Account", type="ASSET", currency="SGD")
+        emergency_exp = runner.create_account(client, name="Emergency Medical Expense", type="EXPENSE", currency="SGD")
+        owner_equity = runner.create_account(client, name="Owner Capital Equity", type="EQUITY", currency="SGD")
+        art_asset = runner.create_account(client, name="Collectible Art Investment", type="ASSET", currency="SGD")
+        capital_gain = runner.create_account(client, name="Realized Capital Gain on Art", type="INCOME", currency="SGD")
 
         runner.post_manual_journal_entry(
             client,
@@ -59,9 +49,7 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
             rationale="Overdraft expenditure",
         )
 
-        bs_od = runner.get_balance_sheet(
-            client, as_of_date="2025-05-10", currency="SGD"
-        )
+        bs_od = runner.get_balance_sheet(client, as_of_date="2025-05-10", currency="SGD")
         details["overdraft_cash"] = str(bs_od["total_assets"])
         od_ok = (
             Decimal(bs_od["total_assets"]) == Decimal("-1500.00")
@@ -137,17 +125,13 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert assets_ok and equity_ok and ni_ok and delta_ok
         articulate(bs, None, details, "equation_delta")
 
-        diag = runner.get_balance_sheet_diagnostics(
-            client, as_of_date="2025-05-31", currency="SGD"
-        )
+        diag = runner.get_balance_sheet_diagnostics(client, as_of_date="2025-05-31", currency="SGD")
         if diag.get("is_balanced") is not True:
             set_verdict(details, "equation_delta", False)
         assert diag.get("is_balanced") is True
         details["flow_24_diagnostics_balanced"] = True
 
-        cf = runner.get_cash_flow(
-            client, start_date="2025-05-01", end_date="2025-05-31"
-        ).get("summary", {})
+        cf = runner.get_cash_flow(client, start_date="2025-05-01", end_date="2025-05-31").get("summary", {})
         operating = Decimal(str(cf["operating_activities"]))
         investing = Decimal(str(cf["investing_activities"]))
         financing = Decimal(str(cf["financing_activities"]))
@@ -162,9 +146,7 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
         ), cf
         details["uc45_cash_flow_activities_verified"] = True
 
-        zwl_asset = runner.create_account(
-            client, name="Unconvertible ZWL Reserve", type="ASSET", currency="ZWL"
-        )
+        zwl_asset = runner.create_account(client, name="Unconvertible ZWL Reserve", type="ASSET", currency="ZWL")
         runner.post_manual_journal_entry(
             client,
             memo="Missing-FX ZWL asset acquisition to exercise equation diagnostics",
@@ -175,15 +157,11 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
             ],
             rationale="Induce non-zero equation_delta on 2025-06-30 when ZWL/SGD FX rate is absent",
         )
-        diag_unbal = runner.get_balance_sheet_diagnostics(
-            client, as_of_date="2025-06-30", currency="SGD"
-        )
+        diag_unbal = runner.get_balance_sheet_diagnostics(client, as_of_date="2025-06-30", currency="SGD")
         assert (
             diag_unbal.get("is_balanced") is False
-            and Decimal(str(diag_unbal.get("equation_delta") or "0.00"))
-            != Decimal("0.00")
-            and str(diag_unbal.get("primary_category") or "").lower()
-            == "fx_rounding_drift"
+            and Decimal(str(diag_unbal.get("equation_delta") or "0.00")) != Decimal("0.00")
+            and str(diag_unbal.get("primary_category") or "").lower() == "fx_rounding_drift"
         ), diag_unbal
         details["flow_24_imbalance_detected"] = True
 

@@ -31,7 +31,7 @@ pytestmark = pytest.mark.no_db
         (("US", ""), UNRESOLVED_PLACEHOLDER, True),
     ],
 )
-def test_AC12_40_1_and_2_resolve_ingest_currency(candidates, expected_code: str, expected_unresolved: bool) -> None:
+def test_resolve_ingest_currency(candidates, expected_code: str, expected_unresolved: bool) -> None:
     resolved = resolve_ingest_currency(*candidates)
     assert (resolved.code, resolved.unresolved) == (expected_code, expected_unresolved) and (
         not expected_unresolved or resolved.code != "SGD"
@@ -39,7 +39,7 @@ def test_AC12_40_1_and_2_resolve_ingest_currency(candidates, expected_code: str,
 
 
 @pytest.mark.parametrize(("unresolved", "currency"), [(True, UNRESOLVED_PLACEHOLDER), (False, "USD")])
-async def test_AC12_40_2_and_4_placeholder_and_promotion_guard(unresolved: bool, currency: str) -> None:
+async def test_placeholder_and_promotion_guard(unresolved: bool, currency: str) -> None:
     with pytest.raises(InvalidCurrencyError):
         Currency(UNRESOLVED_PLACEHOLDER)
     user_id = uuid4()

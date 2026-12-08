@@ -77,17 +77,17 @@ migrations:
     file: 0032_ledger_invariants.py
     risk: medium
     issue: "#844"
-    proof: Adds preflight checks, PostgreSQL ledger invariant triggers, an FX-rate check, and void reversal FK; covered by AC2.14 direct DB-bypass tests and the PR Alembic contract.
+    proof: Adds preflight checks, PostgreSQL ledger invariant triggers, an FX-rate check, and void reversal FK; covered by direct DB-bypass tests and the PR Alembic contract.
   0033_financial_fact_constraints:
     file: 0033_financial_fact_constraints.py
     risk: medium
     issue: "#845"
-    proof: Adds preflight checks plus database CHECK/UNIQUE/partial-index guards for financial facts, statement envelopes, market prices, managed positions, and latest report snapshots; covered by AC11.18 direct DB invariant tests and the PR Alembic contract.
+    proof: Adds preflight checks plus database CHECK/UNIQUE/partial-index guards for financial facts, statement envelopes, market prices, managed positions, and latest report snapshots; covered by direct DB invariant tests and the PR Alembic contract.
   0034_audit_anchor_ri:
     file: 0034_audit_anchor_referential_integrity.py
     risk: high
     issue: "#846"
-    proof: Adds normalized audit-anchor link tables, backfills resolvable legacy JSONB anchors, preserves unresolved legacy hints for blocker reporting, and enforces tenant-scoped anchor/account references; covered by AC18.11 direct DB invariant tests and the PR Alembic contract.
+    proof: Adds normalized audit-anchor link tables, backfills resolvable legacy JSONB anchors, preserves unresolved legacy hints for blocker reporting, and enforces tenant-scoped anchor/account references; covered by direct DB invariant tests and the PR Alembic contract.
     staging_validation: Deploy to staging and exercise upload -> parse -> evidence materialization -> reconciliation accept against normalized anchor links; confirm unresolved legacy anchors produce blockers instead of trusted source nodes.
     production_preflight: Count legacy JSONB audit anchors and cross-tenant/account references before upgrade; abort if any preflight query in revision 0034_audit_anchor_ri returns rows.
     rollback_strategy: Restore from pre-migration snapshot if the tenant-scope constraints reject existing data unexpectedly; normalized links are derived from legacy anchors and can be rebuilt after correcting source data.
@@ -203,7 +203,7 @@ migrations:
     risk: critical
     issue: "#3011"
     destructive_confirmation: Confirmed destructive drop of the ping_state demo table; it holds only the demo ping-pong toggle state, no financial data, and no client or document references it.
-    proof: Slice 2 of the #3009 URL-surface diet retires the demo GET /ping route, the PingState model, and its schema surface in the same change. A repo-wide grep shows no client, job, or document consumed the route or the table; the table holds only the demo ping-pong toggle state.
+    proof: The #3009 URL-surface diet retires the demo GET /ping route, the PingState model, and its schema surface in the same change. A repo-wide grep shows no client, job, or document consumed the route or the table; the table holds only the demo ping-pong toggle state.
     staging_validation: Deploy the pinned release to staging. Confirm the app boots, the health probe passes, and GET /api/ping returns 404. Confirm no other endpoint references the ping_state table.
     production_preflight: Take a database backup. Confirm the ping_state table exists and note its row count (the demo toggle history) as release evidence; the drop loses only that demo state.
     rollback_strategy: The upgrade is transactional. Roll back the application and keep the dropped table absent, or run the downgrade, which recreates the empty ping_state table (the demo toggle history is not restored). Restore the pre-upgrade backup only for a full database rollback.
@@ -219,7 +219,7 @@ migrations:
     file: 0077_stmt_summary_sub_account.py
     risk: high
     issue: "#2983"
-    proof: Adds sub_account_key (NOT NULL server_default '') to statement_summaries and replaces uq_statement_summaries_user_file_hash with uq_statement_summaries_user_file_hash_sub_account (user_id, file_hash, sub_account_key). Revision 0077 already landed; schema-migrations (`alembic check`) and tests/extraction/test_statement_runs.py::test_AC_extraction_2983_sub_account_key_allows_sibling_summaries_and_blocks_duplicate prove model parity and widened uniqueness.
+    proof: Adds sub_account_key (NOT NULL server_default '') to statement_summaries and replaces uq_statement_summaries_user_file_hash with uq_statement_summaries_user_file_hash_sub_account (user_id, file_hash, sub_account_key). Revision 0077 already landed; schema-migrations (`alembic check`) and tests/extraction/test_statement_runs.py::test_extraction_2983_sub_account_key_allows_sibling_summaries_and_blocks_duplicate prove model parity and widened uniqueness.
     staging_validation: Deploy to staging, verify statement_summaries row count before and after upgrade matches, confirm uq_statement_summaries_user_file_hash_sub_account exists, and upload a multi-account consolidated PDF confirming sibling StatementSummary rows share uploaded_document_id.
     production_preflight: Take a database backup and record statement_summaries row count. All existing rows receive sub_account_key='' via server_default without table rewrite data loss. Run during normal deploy window; uniqueness check uses (user_id, file_hash, sub_account_key).
     rollback_strategy: Upgrade is transactional. Roll back the application and keep the additive column and widened unique constraint, or delete secondary sub_account_key rows (sub_account_key <> '') before running alembic downgrade 0076_txn_classif_live_unique.

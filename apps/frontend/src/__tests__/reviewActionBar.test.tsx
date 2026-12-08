@@ -8,12 +8,12 @@ describe("ReviewActionBar in-place unblock", () => {
     actionLoading: false,
     balanceValid: true,
   };
-  it("AC22.5.2 enables Approve and shows no blocker when nothing is wrong", () => {
+  it("enables Approve and shows no blocker when nothing is wrong", () => {
     render(<ReviewActionBar {...baseProps} />);
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
     expect(screen.queryByText(/Approve is paused/i)).not.toBeInTheDocument();
   });
-  it("AC22.5.2 explains a balance block and offers in-place re-parse", () => {
+  it("explains a balance block and offers in-place re-parse", () => {
     const onReparse = vi.fn();
     render(
       <ReviewActionBar
@@ -32,7 +32,7 @@ describe("ReviewActionBar in-place unblock", () => {
     );
     expect(onReparse).toHaveBeenCalledTimes(1);
   });
-  it("AC22.5.2 explains a conflict block and offers to open the resolver", () => {
+  it("explains a conflict block and offers to open the resolver", () => {
     const onResolveConflicts = vi.fn();
     render(
       <ReviewActionBar
@@ -52,7 +52,7 @@ describe("ReviewActionBar in-place unblock", () => {
     );
     expect(onResolveConflicts).toHaveBeenCalledTimes(1);
   });
-  it("AC22.5.2 suppresses closing balance mismatch when statement is still parsing", () => {
+  it("suppresses closing balance mismatch when statement is still parsing", () => {
     render(
       <ReviewActionBar
         {...baseProps}

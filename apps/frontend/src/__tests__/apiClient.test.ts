@@ -79,7 +79,7 @@ const EXP =
   "export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get";
 const UP = "upload_statement_statements_post";
 
-describe("apiErrorStructured (AC12.27.3)", () => {
+describe("apiErrorStructured", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.unstubAllGlobals();
@@ -166,7 +166,7 @@ describe("apiErrorStructured (AC12.27.3)", () => {
     ],
     [500, "plain text failure", null, null, "plain text failure"],
   ] as const)(
-    "test_AC12_27_3 status=%d",
+    "api_error_carries_error_id status=%d",
     async (status, body, errorId, requestId, msg) => {
       stubStructuredFetch(status, body);
       let caught: unknown;
@@ -188,7 +188,7 @@ describe("apiErrorStructured (AC12.27.3)", () => {
       expect(err.message).toBe(msg ?? body);
     },
   );
-}); // AC12.27.3 test_AC12_27_3_api_error_carries_error_id
+}); // api_error_carries_error_id
 
 describe("apiOperationAllPages (#3156)", () => {
   beforeEach(() => {

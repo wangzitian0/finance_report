@@ -48,7 +48,7 @@ describe("workflow notification surfaces", () => {
     upd.mockResolvedValue(F.WF_EVS.items[0]);
   });
 
-  it("AC19.3.4 AC22.2.3 AC22.6.3 AC19.3.5 AC19.8.4 notification center & invalidation", () =>
+  it("notification center & invalidation", () =>
     F.assertWfNotifCenter(
       fSt,
       fEv,
@@ -56,12 +56,12 @@ describe("workflow notification surfaces", () => {
       WorkflowNotificationCenter,
       createInvalidationProbe("workflow.event-lifecycle"),
     ));
-  it("AC19.8.4 AC19.3.6 AC19.12.5 AC8.13.92 AC19.4.8 WorkflowInbox & WorkflowStatusFeed", () =>
+  it("WorkflowInbox & WorkflowStatusFeed", () =>
     F.assertWfInboxAndFeed(
       WorkflowInbox as never,
       WorkflowStatusFeed as never,
     ));
-  it("AC19.3.5 WorkflowNotices & humanizeWorkflowText", () =>
+  it("WorkflowNotices & humanizeWorkflowText", () =>
     F.assertWfNoticesHumanize(
       fSt,
       fEv,

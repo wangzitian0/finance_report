@@ -1,6 +1,6 @@
 """FX conversion model: a cross-currency transfer as a linked multi-leg event.
 
-#1123 AC2. A cross-currency transfer (money leaves ``from_account`` in
+#1123. A cross-currency transfer (money leaves ``from_account`` in
 ``currency_from`` and arrives in ``to_account`` as ``currency_to`` at a
 conversion ``rate``) is **one economic event**, not two independent
 income/expense transactions. This additive linking table records the paired

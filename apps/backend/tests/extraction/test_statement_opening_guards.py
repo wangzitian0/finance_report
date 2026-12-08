@@ -242,5 +242,5 @@ async def test_void_equity_and_ssot_constants(db, test_user):
         verify_foreign_currency_opening_and_retire,
     ],
 )
-async def test_AC_extraction_2832_reconcile_chain_helpers(db, test_user, verify):
+async def test_extraction_2832_reconcile_chain_helpers(db, test_user, verify):
     await verify(db, test_user)

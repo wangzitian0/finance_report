@@ -32,18 +32,14 @@ BANNED_MODEL_RE = preflight.BANNED_MODEL_RE
 RECORDED_DATA = preflight.RECORDED_DATA_PREFIX
 
 
-def _make_pkg(
-    backend_src: Path, name: str, all_symbols: list[str], internal_body: str = ""
-) -> None:
+def _make_pkg(backend_src: Path, name: str, all_symbols: list[str], internal_body: str = "") -> None:
     pkg = backend_src / name
     (pkg / "extension").mkdir(parents=True, exist_ok=True)
     (pkg / "__init__.py").write_text(f"__all__ = {all_symbols!r}\n", encoding="utf-8")
-    (pkg / "extension" / "internal.py").write_text(
-        internal_body or "SECRET = 1\n", encoding="utf-8"
-    )
+    (pkg / "extension" / "internal.py").write_text(internal_body or "SECRET = 1\n", encoding="utf-8")
 
 
-def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
+def test_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
     """"""
     assert tier_gate.missing_protected_globs(ROOT) == []
     assert tier_gate.resolve_protected_files(ROOT), "protected set resolved to nothing"
@@ -75,9 +71,7 @@ def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
 
     money_dir = tmp_path / "apps" / "backend" / "src" / "audit" / "money"
     money_dir.mkdir(parents=True)
-    (money_dir / "money.py").write_text(
-        "from src.llm.extension.client import LLMClient\n", encoding="utf-8"
-    )
+    (money_dir / "money.py").write_text("from src.llm.extension.client import LLMClient\n", encoding="utf-8")
     for glob in tier_gate.PROTECTED_MODULE_GLOBS:
         target = tmp_path / glob.replace("/**/*.py", "/__init__.py")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -94,35 +88,25 @@ def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
 
     empty_root = tmp_path / "_empty"
     empty_root.mkdir()
-    assert set(tier_gate.missing_protected_globs(empty_root)) == set(
-        tier_gate.PROTECTED_MODULE_GLOBS
-    )
+    assert set(tier_gate.missing_protected_globs(empty_root)) == set(tier_gate.PROTECTED_MODULE_GLOBS)
     assert tier_gate.main(["--repo-root", str(empty_root)]) == 1
 
 
-def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
+def test_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
     tmp_path: Path,
 ) -> None:
     """"""
     (tmp_path / "apps/backend/src").mkdir(parents=True)
-    (tmp_path / "apps/backend/src/ok.py").write_text(
-        "MODEL = 'glm-5.3-flash'\n", encoding="utf-8"
-    )
+    (tmp_path / "apps/backend/src/ok.py").write_text("MODEL = 'glm-5.3-flash'\n", encoding="utf-8")
     (tmp_path / "docs").mkdir(parents=True)
     banned_model = "glm-" + "4.6v"
-    (tmp_path / "docs/bad.md").write_text(
-        f"legacy {banned_model} reference\n", encoding="utf-8"
-    )
-    (tmp_path / "docs/untracked.md").write_text(
-        f"untracked {banned_model} reference\n", encoding="utf-8"
-    )
+    (tmp_path / "docs/bad.md").write_text(f"legacy {banned_model} reference\n", encoding="utf-8")
+    (tmp_path / "docs/untracked.md").write_text(f"untracked {banned_model} reference\n", encoding="utf-8")
     (tmp_path / "assets").mkdir(parents=True)
     (tmp_path / "assets/sample.png").write_bytes(b"\x89PNG\r\n")
     truth_dir = tmp_path / "tests/fixtures/readings/ground_truth"
     truth_dir.mkdir(parents=True)
-    (truth_dir / "sample.truth.json").write_text(
-        f'{{"model": "{banned_model}"}}\n', encoding="utf-8"
-    )
+    (truth_dir / "sample.truth.json").write_text(f'{{"model": "{banned_model}"}}\n', encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(
         [
@@ -166,9 +150,7 @@ def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
         assert not BANNED_MODEL_RE.search(allowed), allowed
 
 
-def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(tmp_path: Path, monkeypatch) -> None:
     """"""
     src = tmp_path / "apps/backend/src"
     (src / "services").mkdir(parents=True)
@@ -188,9 +170,7 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
     ok_src = ok_tmp / "apps/backend/src"
     (ok_src / "services").mkdir(parents=True)
     _make_pkg(ok_src, "extraction", ["PublicThing"])
-    (ok_src / "services" / "ok.py").write_text(
-        "from src.extraction import PublicThing\n", encoding="utf-8"
-    )
+    (ok_src / "services" / "ok.py").write_text("from src.extraction import PublicThing\n", encoding="utf-8")
     assert (
         cross_boundary_edges(
             backend_src=ok_src,
@@ -204,18 +184,10 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
     deep_src = tmp_path / "_deep/apps/backend/src"
     (deep_src / "routers").mkdir(parents=True)
     (deep_src / "audit").mkdir(parents=True)
-    (deep_src / "routers" / "reports.py").write_text(
-        "from src.audit.money import Money\n", encoding="utf-8"
-    )
-    (deep_src / "routers" / "health.py").write_text(
-        "from src.audit import Money\n", encoding="utf-8"
-    )
-    assert l4_deep_import_edges(deep_src, {"audit"}) == [
-        "routers/reports.py::from src.audit.money import Money"
-    ]
-    (deep_src / "routers" / "imports.py").write_text(
-        "import src.audit.money\n", encoding="utf-8"
-    )
+    (deep_src / "routers" / "reports.py").write_text("from src.audit.money import Money\n", encoding="utf-8")
+    (deep_src / "routers" / "health.py").write_text("from src.audit import Money\n", encoding="utf-8")
+    assert l4_deep_import_edges(deep_src, {"audit"}) == ["routers/reports.py::from src.audit.money import Money"]
+    (deep_src / "routers" / "imports.py").write_text("import src.audit.money\n", encoding="utf-8")
     assert l4_deep_import_edges(deep_src, {"audit"}) == [
         "routers/imports.py::import src.audit.money",
         "routers/reports.py::from src.audit.money import Money",
@@ -246,10 +218,7 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
         published={"extraction": {"PublicThing"}},
         repo_root=out_tmp,
     )
-    assert any(
-        e.startswith("out::") and "src.composition::compose_thing" in e
-        for e in comp_edges
-    )
+    assert any(e.startswith("out::") and "src.composition::compose_thing" in e for e in comp_edges)
 
     infra_tmp = tmp_path / "_infra"
     infra_src = infra_tmp / "apps/backend/src"
@@ -275,33 +244,21 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
         carved={"ledger": "ledger"},
         published={"ledger": {"Account"}},
         repo_root=infra_tmp,
-    ) == [
-        "out::apps/backend/src/ledger/extension/bad_schema_import.py::src.schemas.account::AccountCreate"
-    ]
+    ) == ["out::apps/backend/src/ledger/extension/bad_schema_import.py::src.schemas.account::AccountCreate"]
 
-    assert APP_REMAINDER_SUBDIRS == frozenset(
-        {"services", "routers", "prompts", "schemas"}
-    )
-    assert APP_ENTRYPOINT_MODULES == frozenset(
-        {"composition", "statement_flow", "main", "deps"}
-    )
+    assert APP_REMAINDER_SUBDIRS == frozenset({"services", "routers", "prompts", "schemas"})
+    assert APP_ENTRYPOINT_MODULES == frozenset({"composition", "statement_flow", "main", "deps"})
     assert not (ROOT / "common/meta/data/delivery-layer-baseline.json").exists()
 
     monkeypatch.setattr(
         check_app_boundary,
         "discover_and_compute_edges",
-        lambda _root: [
-            "in::apps/backend/src/services/new_leak.py::src.extraction.extension.x::SECRET"
-        ],
+        lambda _root: ["in::apps/backend/src/services/new_leak.py::src.extraction.extension.x::SECRET"],
     )
-    monkeypatch.setattr(
-        check_app_boundary, "discover_l4_deep_import_edges", lambda _root: []
-    )
+    monkeypatch.setattr(check_app_boundary, "discover_l4_deep_import_edges", lambda _root: [])
     assert check_app_boundary.main(["--repo-root", str(tmp_path)]) == 1
 
-    monkeypatch.setattr(
-        check_app_boundary, "discover_and_compute_edges", lambda _root: []
-    )
+    monkeypatch.setattr(check_app_boundary, "discover_and_compute_edges", lambda _root: [])
     monkeypatch.setattr(
         check_app_boundary,
         "discover_l4_deep_import_edges",
@@ -310,19 +267,13 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
     assert check_app_boundary.main(["--repo-root", str(tmp_path)]) == 1
 
 
-def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) -> None:
+def test_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) -> None:
     """"""
     src = tmp_path / "apps/backend/src"
     (src / "ledger/base").mkdir(parents=True)
-    (src / "ledger/base/rule.py").write_text(
-        "from src.ledger.orm.journal import JournalEntry\n", encoding="utf-8"
-    )
-    (src / "ledger/base/pure.py").write_text(
-        "from decimal import Decimal\n", encoding="utf-8"
-    )
-    assert discover_impurities(src) == [
-        "ledger/base/rule.py::from src.ledger.orm.journal import JournalEntry"
-    ]
+    (src / "ledger/base/rule.py").write_text("from src.ledger.orm.journal import JournalEntry\n", encoding="utf-8")
+    (src / "ledger/base/pure.py").write_text("from decimal import Decimal\n", encoding="utf-8")
+    assert discover_impurities(src) == ["ledger/base/rule.py::from src.ledger.orm.journal import JournalEntry"]
     assert not (ROOT / "common/meta/data/base-purity-baseline.json").exists()
     assert len(BASELINE_BASE_IMPURITIES) == 0
 
@@ -331,9 +282,7 @@ def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) 
     stale_src.mkdir(parents=True)
     (stale_src / "rule.py").write_text("import src.config\n", encoding="utf-8")
     baseline = stale_tmp / "baseline.json"
-    baseline.write_text(
-        json.dumps(["retired/base.py::import src.config"]), encoding="utf-8"
-    )
+    baseline.write_text(json.dumps(["retired/base.py::import src.config"]), encoding="utf-8")
     findings = base_purity_violations(stale_tmp, baseline)
     assert any("new base impurity" in f for f in findings)
     assert any("stale base-purity baseline" in f for f in findings)
@@ -342,38 +291,27 @@ def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) 
     empty_tmp.mkdir()
     empty_baseline = empty_tmp / "baseline.json"
     empty_baseline.write_text("[]\n", encoding="utf-8")
-    assert any(
-        "cannot scan package base layers" in f
-        for f in base_purity_violations(empty_tmp, empty_baseline)
-    )
+    assert any("cannot scan package base layers" in f for f in base_purity_violations(empty_tmp, empty_baseline))
 
 
-def test_AC_meta_dependency_governance_5_ddd_shrink_only_guards(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_meta_dependency_governance_5_ddd_shrink_only_guards(tmp_path: Path, monkeypatch) -> None:
     """"""
     ddd_tmp = tmp_path / "_ddd"
     src = ddd_tmp / "apps/backend/src"
     (src / "extraction/orm").mkdir(parents=True)
-    (src / "extraction/__init__.py").write_text(
-        '__all__ = ["PublicDto", "_secret_helper"]\n', encoding="utf-8"
-    )
+    (src / "extraction/__init__.py").write_text('__all__ = ["PublicDto", "_secret_helper"]\n', encoding="utf-8")
     (src / "portfolio/extension").mkdir(parents=True)
     (src / "portfolio/__init__.py").write_text("__all__ = []\n", encoding="utf-8")
     (src / "portfolio/extension/reader.py").write_text(
         "from src.extraction.orm.layer2 import AtomicPosition\n", encoding="utf-8"
     )
     (src / "routers").mkdir(parents=True)
-    (src / "routers/reports.py").write_text(
-        "from sqlalchemy import select\n", encoding="utf-8"
-    )
+    (src / "routers/reports.py").write_text("from sqlalchemy import select\n", encoding="utf-8")
     assert discover_private_root_exports(ddd_tmp) == ["extraction::_secret_helper"]
     assert discover_l3_peer_internal_imports(ddd_tmp) == [
         "portfolio/extension/reader.py::src.extraction.orm.layer2::AtomicPosition"
     ]
-    assert discover_l4_inline_sql_imports(ddd_tmp) == [
-        "routers/reports.py::sqlalchemy.select"
-    ]
+    assert discover_l4_inline_sql_imports(ddd_tmp) == ["routers/reports.py::sqlalchemy.select"]
 
     fail_findings = shrink_only_violations(
         "l3-peer-internal-import",
@@ -427,18 +365,8 @@ def test_the_scan_of_test_only_imports_knows_each_import_form() -> None:
     assert [form for form in forms if not imports_of_test_doubles_in(form)] == []
     clean = "import json\nfrom infra2_sdk.llm import DecodingSpec\nx = 'vcrx'\ny = 'vcr.py cassette'\nz = 'openai-compatible'"
     assert imports_of_test_doubles_in(clean) == []
-    assert (
-        imports_of_test_doubles_in(
-            "from infra2_sdk.llm import create_llm_agent", entry_point=True
-        )
-        == []
-    )
-    assert (
-        imports_of_test_doubles_in(
-            "from pydantic_ai import BinaryContent, ImageUrl", entry_point=True
-        )
-        == []
-    )
+    assert imports_of_test_doubles_in("from infra2_sdk.llm import create_llm_agent", entry_point=True) == []
+    assert imports_of_test_doubles_in("from pydantic_ai import BinaryContent, ImageUrl", entry_point=True) == []
     assert imports_of_test_doubles_in("import vcr", entry_point=True) != []
 
 
@@ -448,9 +376,7 @@ def test_product_code_imports_no_model_test_double_and_no_recorder(
     """#3153: a fake model and a recording belong to tests; product code reaches a model through the entry point."""
     src = tmp_path / "apps/backend/src"
     (src / "llm/extension").mkdir(parents=True)
-    (src / "llm/extension/agent.py").write_text(
-        "from infra2_sdk.llm import create_llm_agent\n", encoding="utf-8"
-    )
+    (src / "llm/extension/agent.py").write_text("from infra2_sdk.llm import create_llm_agent\n", encoding="utf-8")
     for i in range(101):
         (src / f"m{i}.py").write_text("VALUE = 1\n", encoding="utf-8")
     assert preflight._gate_model_entry_boundary(tmp_path) == 0
@@ -480,9 +406,7 @@ def test_package_to_governance_domain_covers_all_non_app_packages() -> None:
     """Every non-app package in PACKAGE_LAYER maps to one canonical Domain in user_cases_ssot.json."""
     from common.meta.base.layering import PACKAGE_LAYER, PACKAGE_TO_GOVERNANCE_DOMAIN
 
-    ssot = json.loads(
-        (ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8")
-    )
+    ssot = json.loads((ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8"))
     canonical_domains = {d["id"] for d in ssot["domains"]}
     non_app_packages = {pkg for pkg, layer in PACKAGE_LAYER.items() if layer != "app"}
     assert set(PACKAGE_TO_GOVERNANCE_DOMAIN) == non_app_packages
@@ -503,13 +427,8 @@ def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) ->
     (src / "portfolio/extension/rel.py").write_text(
         "from ...extraction.orm.layer2 import AtomicPosition\n", encoding="utf-8"
     )
-    assert any(
-        "src.extraction.orm.layer2" in item
-        for item in discover_l3_peer_internal_imports(repo)
-    )
-    (src / "portfolio/base/rel_impure.py").write_text(
-        "from ..orm.holding import Holding\n", encoding="utf-8"
-    )
+    assert any("src.extraction.orm.layer2" in item for item in discover_l3_peer_internal_imports(repo))
+    (src / "portfolio/base/rel_impure.py").write_text("from ..orm.holding import Holding\n", encoding="utf-8")
     assert any("src.portfolio.orm.holding" in item for item in discover_impurities(src))
 
     # 2. Dynamic import bypass in L3, L4, and base_purity
@@ -517,10 +436,7 @@ def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) ->
         'import importlib\nimportlib.import_module("src.ledger.orm.journal")\n',
         encoding="utf-8",
     )
-    assert any(
-        "src.ledger.orm.journal" in item
-        for item in discover_l3_peer_internal_imports(repo)
-    )
+    assert any("src.ledger.orm.journal" in item for item in discover_l3_peer_internal_imports(repo))
     (src / "portfolio/base/dyn_impure.py").write_text(
         'import importlib\nimportlib.import_module("sqlalchemy")\n',
         encoding="utf-8",
@@ -556,12 +472,8 @@ def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) ->
     assert any("deps.py::db.delete" in item for item in l4_sql)
 
     # 5. LAYER_RANK upward violation (infra -> domain)
-    (src / "audit/upward.py").write_text(
-        "from src.ledger import AccountType\n", encoding="utf-8"
-    )
-    assert discover_layer_rank_violations(repo) == [
-        "audit/upward.py::audit(infra)->ledger(domain)"
-    ]
+    (src / "audit/upward.py").write_text("from src.ledger import AccountType\n", encoding="utf-8")
+    assert discover_layer_rank_violations(repo) == ["audit/upward.py::audit(infra)->ledger(domain)"]
 
     # 6. Cross-domain ORM import (allows platform.orm.base mixins only)
     (src / "platform/orm/base.py").write_text(
@@ -569,8 +481,7 @@ def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) ->
         encoding="utf-8",
     )
     (src / "portfolio/orm_user.py").write_text(
-        "from src.platform.orm.base import TimestampMixin\n"
-        "from src.ledger.orm.journal import JournalEntry\n",
+        "from src.platform.orm.base import TimestampMixin\nfrom src.ledger.orm.journal import JournalEntry\n",
         encoding="utf-8",
     )
     assert discover_cross_domain_orm_imports(repo) == [
@@ -580,12 +491,8 @@ def test_app_boundary_and_base_purity_fail_closed_blind_spots(tmp_path: Path) ->
     ]
 
     # 7. Root ORM export detection via AnnAssign / AugAssign / _LAZY_MODULES
-    (src / "audit/orm/models.py").write_text(
-        "class FakeTable:\n    __tablename__ = 'fake'\n", encoding="utf-8"
-    )
-    (src / "audit/__init__.py").write_text(
-        '__all__: list[str] = []\n__all__ += ["FakeTable"]\n', encoding="utf-8"
-    )
+    (src / "audit/orm/models.py").write_text("class FakeTable:\n    __tablename__ = 'fake'\n", encoding="utf-8")
+    (src / "audit/__init__.py").write_text('__all__: list[str] = []\n__all__ += ["FakeTable"]\n', encoding="utf-8")
     assert discover_root_orm_exports(repo) == ["audit::FakeTable"]
     (src / "audit/__init__.py").write_text(
         '__all__ = []\n_LAZY_MODULES = {"src.audit.orm.models": ("FakeTable",)}\n',

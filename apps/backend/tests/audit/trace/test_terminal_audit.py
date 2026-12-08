@@ -163,7 +163,7 @@ def _graph():
     return (_Repository((input_obs, input_dec, pkg_obs, pkg_dec)), spec, input_obs, input_dec, pkg_obs, pkg_dec)
 
 
-async def test_AC_audit_terminal_trace_1_verifies_exact_frozen_graph() -> None:
+async def test_audit_terminal_trace_1_verifies_exact_frozen_graph() -> None:
     repository, spec, input_obs, input_dec, _, package = _graph()
     rep_obs = _construct_from(
         input_obs, target=VersionedTraceRef("fixture_input", "input-1", "v2"), supersedes_id=input_obs.record_id
@@ -198,7 +198,7 @@ async def test_AC_audit_terminal_trace_1_verifies_exact_frozen_graph() -> None:
         ("disconnected", "reporting"),
     ],
 )
-async def test_AC_audit_terminal_trace_2_counterexamples_fail_closed(counterexample: str, expected_owner: str) -> None:
+async def test_audit_terminal_trace_2_counterexamples_fail_closed(counterexample: str, expected_owner: str) -> None:
     repo, spec, input_obs, input_dec, pkg_obs, pkg = _graph()
     if counterexample in ("missing", "parent_missing"):
         repo.records.pop(input_dec.record_id if counterexample == "missing" else pkg_obs.record_id)
@@ -257,7 +257,7 @@ def _executed_proof(spec: TerminalAuditSpec) -> TraceRecord:
     )
 
 
-async def test_AC_audit_terminal_trace_3_to_5_canonical_audit_and_redaction() -> None:
+async def test_audit_terminal_trace_3_to_5_canonical_audit_and_redaction() -> None:
     repository, spec, *_ = _graph()
     verifier = TerminalAuditVerifier(repository)
     proof = _executed_proof(spec)

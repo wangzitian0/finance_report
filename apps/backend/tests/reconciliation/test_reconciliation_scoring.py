@@ -291,7 +291,7 @@ def test_pure_scoring_engine_and_candidate_finders() -> None:
     )
 
 
-async def test_AC4_9_1_and_2548_1_bank_side_cjk_and_truncated_memo_scoring(db: AsyncSession) -> None:
+async def test_bank_side_cjk_and_truncated_memo_scoring(db: AsyncSession) -> None:
     uid = uuid4()
     bank, expense, clearing, payable = [
         Account(id=uuid4(), user_id=uid, name=n, type=t, currency="SGD")

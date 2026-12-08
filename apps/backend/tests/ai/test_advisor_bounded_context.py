@@ -67,7 +67,7 @@ def bounded_context_fakes(test_user, monkeypatch: pytest.MonkeyPatch):
     return {"workflow_calls": workflow_calls, "payload": payload}
 
 
-async def test_AC_advisor_context_1_bounded_read_set_and_citations(
+async def test_advisor_context_1_bounded_read_set_and_citations(
     db: AsyncSession, test_user, bounded_context_fakes
 ) -> None:
     service = AIAdvisorService()

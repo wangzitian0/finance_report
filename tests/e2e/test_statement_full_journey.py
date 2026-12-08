@@ -84,14 +84,10 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
 
     row = page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
     await expect(row).to_be_visible(timeout=15000)
-    last_statement = await poll_statement_via_page(
-        page, statement_id, timeout_ms=120000, poll_ms=3000
-    )
+    last_statement = await poll_statement_via_page(page, statement_id, timeout_ms=120000, poll_ms=3000)
     if (
         last_statement.get("status") == "rejected"
-        or await row.locator(
-            "span.badge", has_text=re.compile("^Rejected$", re.I)
-        ).is_visible()
+        or await row.locator("span.badge", has_text=re.compile("^Rejected$", re.I)).is_visible()
     ):
         fail_or_skip_ai_ocr_gate(
             "Statement parsing failed (status=rejected) — AI service may be unavailable or misconfigured on the test environment.",
@@ -108,9 +104,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
 
     await page.goto(get_url(f"/statements/{statement_id}"))
     await expect(page).to_have_url(re.compile("/statements/[^/]+$"), timeout=15000)
-    await expect(
-        page.get_by_role("heading", name="Transactions", exact=True)
-    ).to_be_visible(timeout=10000)
+    await expect(page.get_by_role("heading", name="Transactions", exact=True)).to_be_visible(timeout=10000)
     await expect(page.locator("table tbody tr").first).to_be_visible(timeout=10000)
     if last_statement.get("status") != "approved":
         await page.get_by_role("button", name="Approve", exact=True).click()
@@ -122,9 +116,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
             await dialog.get_by_role("button", name="Approve", exact=True).click()
         approval_resp = await approval_info.value
         if approval_resp.status == 409:
-            review_link = page.get_by_role(
-                "link", name="Review transaction classifications"
-            )
+            review_link = page.get_by_role("link", name="Review transaction classifications")
             await expect(review_link).to_be_visible(timeout=15000)
             await expect(review_link).to_have_attribute(
                 "href",
@@ -143,30 +135,20 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
             assert approval.get("status") == "approved"
             await page.goto(get_url(f"/statements/{statement_id}"))
         else:
-            assert approval_resp.status == 200, (
-                f"approve failed: {approval_resp.status}"
-            )
-            await expect(page).to_have_url(
-                re.compile("/statements/[^/?]+(?:\\?.*)?$"), timeout=15000
-            )
-    await expect(page.locator("span.badge", has_text="approved")).to_be_visible(
-        timeout=15000
-    )
+            assert approval_resp.status == 200, f"approve failed: {approval_resp.status}"
+            await expect(page).to_have_url(re.compile("/statements/[^/?]+(?:\\?.*)?$"), timeout=15000)
+    await expect(page.locator("span.badge", has_text="approved")).to_be_visible(timeout=15000)
 
     await page.goto(get_url("/upload"))
     await expect(page).to_have_url(re.compile("/upload$"), timeout=15000)
-    approved_row = (
-        page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
-    )
+    approved_row = page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
     await expect(approved_row).to_be_visible(timeout=15000)
-    await expect(
-        approved_row.locator("span.badge", has_text=re.compile("^Approved$", re.I))
-    ).to_be_visible(timeout=15000)
+    await expect(approved_row.locator("span.badge", has_text=re.compile("^Approved$", re.I))).to_be_visible(
+        timeout=15000
+    )
 
     expected = json.loads(DBS_EXPECTED_PATH.read_text(encoding="utf-8"))
-    detail = await (
-        await page.request.get(get_url(f"/api/statements/{statement_id}"))
-    ).json()
+    detail = await (await page.request.get(get_url(f"/api/statements/{statement_id}"))).json()
     account_id = detail.get("account_id")
     assert (
         account_id
@@ -175,9 +157,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
         and (detail.get("currency") or "").upper() == DBS_EXPECTED_CURRENCY
         and len(detail.get("transactions") or []) >= len(expected["events"])
     )
-    async with httpx.AsyncClient(
-        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
-    ) as client:
+    async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0) as client:
         await create_opening_balances(
             client,
             entry_date=expected["statement"]["period_start"],
@@ -202,20 +182,14 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
     await page.goto(get_url("/reports?tab=balance-sheet"))
     await page.wait_for_load_state("domcontentloaded")
     closing_str = f"{int(DBS_EXPECTED_CLOSING_BALANCE):,}"
-    await expect(page.get_by_text("Balance Sheet", exact=False).first).to_be_visible(
-        timeout=10000
-    )
-    await expect(page.get_by_text("Assets", exact=False).first).to_be_visible(
-        timeout=10000
-    )
+    await expect(page.get_by_text("Balance Sheet", exact=False).first).to_be_visible(timeout=10000)
+    await expect(page.get_by_text("Assets", exact=False).first).to_be_visible(timeout=10000)
     await expect(page.locator("body")).to_contain_text(closing_str, timeout=10000)
 
     await page.goto(get_url("/dashboard"))
     await page.wait_for_load_state("domcontentloaded")
     assert "/login" not in page.url
-    await expect(
-        page.get_by_label("Three-statement cockpit", exact=True)
-    ).to_be_visible(timeout=15000)
+    await expect(page.get_by_label("Three-statement cockpit", exact=True)).to_be_visible(timeout=15000)
     balance_card = page.locator('[data-testid="cockpit-card-balance-sheet"]')
     for text in ("Total assets", closing_str, "Net worth"):
         await expect(balance_card).to_contain_text(text, timeout=15000)
@@ -225,6 +199,4 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
     ):
         await page.goto(get_url(f"/reports?tab={tab}"))
         await page.wait_for_load_state("domcontentloaded")
-        await expect(page.get_by_text(text, exact=False).first).to_be_visible(
-            timeout=10000
-        )
+        await expect(page.get_by_text(text, exact=False).first).to_be_visible(timeout=10000)

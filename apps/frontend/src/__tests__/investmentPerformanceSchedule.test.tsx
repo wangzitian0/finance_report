@@ -4,7 +4,7 @@ import { InvestmentPerformanceSchedule } from "@/components/portfolio/Investment
 import { has, IPS_CURR, IPS_CURR_TEXTS, IPS_STALE, IPS_STALE_TEXTS, noTxt, txt } from "./helpers/packageTestFixtures";
 
 describe("InvestmentPerformanceSchedule", () => {
-  it("AC8.13.92 renders loading, error, stale, and current states", () => {
+  it("renders loading, error, stale, and current states", () => {
     const { rerender } = render(<InvestmentPerformanceSchedule isLoading />);
     expect(txt("Investment Performance Report Schedule")).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true']")).toBeInTheDocument();

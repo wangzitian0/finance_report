@@ -143,7 +143,7 @@ def _tooling_read_paths() -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
+def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     """"""
     assert preflight.TIERS == ("static",)
     assert {c.name for c in preflight.CHECKS} == {
@@ -268,7 +268,7 @@ def test_AC_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert missing == [], f"Broken literal watch path(s) in preflight.CHECKS: {missing}"
 
 
-def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
+def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     """"""
     route_files = _route_defining_backend_files()
     assert route_files, "the scan found no route-defining backend file"
@@ -349,7 +349,7 @@ def test_AC_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     assert referenced <= set(by_name), sorted(referenced - set(by_name))
 
 
-def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
+def test_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
     """"""
     backend_format = next(c for c in preflight.CHECKS if c.name == "backend-format")
     assert backend_format.commands == (
@@ -366,7 +366,7 @@ def test_AC_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
     assert "mirrors-mypy" not in precommit
 
 
-def test_AC_testing_preflight_3_run_list_cli_changed_files_and_only(
+def test_testing_preflight_3_run_list_cli_changed_files_and_only(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """"""
@@ -774,10 +774,9 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
 # ---------------------------------------------------------------------------
 
 
-def test_AC8_13_20_classifier_lightweight_image_build_outputs_and_workflow_gates(
+def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC8.13.20"""
     light = classify_changed_paths(["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"])
     assert (light.heavy_required, light.heavy_files, light.reason) == (
         False,
@@ -1103,7 +1102,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_AC_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
+def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """"""
@@ -1251,8 +1250,7 @@ def test_core_e2e_stages_run_in_xdist_workers(
     assert workers_flag not in calls[-1]
 
 
-def test_AC8_13_109_ai_ocr_gate_e2e_hygiene() -> None:
-    """AC8.13.109"""
+def test_ai_ocr_gate_e2e_hygiene() -> None:
     shared_user_fixtures = {"authenticated_page", "shared_auth_state"}
     forbidden_snippets = (
         "localStorage.getItem('finance_access_token')",
@@ -1340,10 +1338,9 @@ def _run_review_gate(payload: dict[str, Any]) -> int:
     return review_gate.run(pr_number=1, repo="o/r", fetch_threads=lambda _pr, _repo: payload)
 
 
-def test_AC8_20_review_threads_weights_blocking_pagination_and_docs(
+def test_review_threads_weights_blocking_pagination_and_docs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """AC8.20.1 AC8.20.2 AC8.20.3 """
     assert review_gate.thread_weight(_review_thread(body="severity: high\nbug")) == (
         "High",
         1.0,
@@ -1507,10 +1504,7 @@ def _write_mig_manifest(path: Path, migrations: dict[str, object]) -> None:
     path.write_text(yaml.safe_dump({"version": 1, "migrations": migrations}), encoding="utf-8")
 
 
-def test_AC7_11_migration_risk_contract_classification_and_ci(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """AC7.11.1 AC7.11.2 AC7.11.3 AC7.11.4 AC7.11.5"""
+def test_migration_risk_contract_classification_and_ci(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "common.testing.preflight" in ci
     assert any(c.name == "migration-risk" for c in preflight.CHECKS)
@@ -1638,7 +1632,7 @@ def test_AC7_11_migration_risk_contract_classification_and_ci(
     assert "Status: fail" in capsys.readouterr().err
 
 
-def test_AC_runtime_release_images_retries_and_validation() -> None:
+def test_runtime_release_images_retries_and_validation() -> None:
     """"""
     calls: list[str] = []
     digests = release_images.verify_release_images(
@@ -1715,7 +1709,7 @@ def test_AC_runtime_release_images_retries_and_validation() -> None:
     )
 
 
-def test_AC_testing_ci_structure_13_backend_shard_and_workflow(
+def test_testing_ci_structure_13_backend_shard_and_workflow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
@@ -2470,10 +2464,7 @@ def _find_unmarked_e2e_tests(source: str) -> list[str]:
     tree = ast.parse(source)
     has_module_pytestmark = any(
         isinstance(stmt, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "pytestmark"
-            for target in stmt.targets
-        )
+        and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in stmt.targets)
         and _has_execution_marker(stmt.value)
         for stmt in tree.body
     )
@@ -2481,47 +2472,33 @@ def _find_unmarked_e2e_tests(source: str) -> list[str]:
         return []
     unmarked: list[str] = []
     for stmt in tree.body:
-        if isinstance(
-            stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and stmt.name.startswith("test_"):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("test_"):
             if not any(_has_execution_marker(dec) for dec in stmt.decorator_list):
                 unmarked.append(f"{stmt.name}:{stmt.lineno}")
         elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
             if any(_has_execution_marker(dec) for dec in stmt.decorator_list):
                 continue
             for member in stmt.body:
-                if isinstance(
-                    member, (ast.FunctionDef, ast.AsyncFunctionDef)
-                ) and member.name.startswith("test_"):
-                    if not any(
-                        _has_execution_marker(dec) for dec in member.decorator_list
-                    ):
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test_"):
+                    if not any(_has_execution_marker(dec) for dec in member.decorator_list):
                         unmarked.append(f"{stmt.name}.{member.name}:{member.lineno}")
     return unmarked
 
 
 def test_all_e2e_tests_carry_execution_marker() -> None:
     """Merged from test_e2e_unit_invariants: reject unmarked tests under tests/e2e/."""
-    assert _find_unmarked_e2e_tests("def test_orphan():\n    pass\n") == [
-        "test_orphan:1"
-    ]
-    assert (
-        _find_unmarked_e2e_tests("@pytest.mark.e2e\ndef test_ok():\n    pass\n") == []
-    )
+    assert _find_unmarked_e2e_tests("def test_orphan():\n    pass\n") == ["test_orphan:1"]
+    assert _find_unmarked_e2e_tests("@pytest.mark.e2e\ndef test_ok():\n    pass\n") == []
 
     offenders: dict[str, list[str]] = {}
     for path in sorted((ROOT / "tests/e2e").glob("test_*.py")):
         unmarked = _find_unmarked_e2e_tests(path.read_text(encoding="utf-8"))
         if unmarked:
             offenders[path.relative_to(ROOT).as_posix()] = unmarked
-    assert offenders == {}, (
-        f"Unmarked tests in tests/e2e/ never run in CI/staging: {offenders}"
-    )
+    assert offenders == {}, f"Unmarked tests in tests/e2e/ never run in CI/staging: {offenders}"
 
 
-def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify legacy-id-ratchet and e2e-ref-no-mock reject newly introduced legacy taxonomy or mocked E2E specs."""
     spec = tmp_path / "tests/e2e/test_mocked.py"
     spec.parent.mkdir(parents=True, exist_ok=True)
@@ -2535,7 +2512,10 @@ def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
                     {
                         "id": "identity",
                         "user_cases": [
-                            {"uc_id": f"UC-{i:02d}", "e2e_test_ref": "tests/e2e/test_mocked.py"}
+                            {
+                                "uc_id": f"UC-{i:02d}",
+                                "e2e_test_ref": "tests/e2e/test_mocked.py",
+                            }
                             for i in range(1, 17)
                         ],
                     }
@@ -2548,12 +2528,31 @@ def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
 
     baseline = tmp_path / preflight.LEGACY_ID_BASELINE_REL
     baseline.parent.mkdir(parents=True, exist_ok=True)
-    baseline.write_text(json.dumps({"rules": {"ac_dash": {}, "epic_id": {}}}), encoding="utf-8")
+    baseline.write_text(
+        json.dumps({"rules": {"ac_dash": {}, "ac_nodash": {}, "epic_id": {}}}),
+        encoding="utf-8",
+    )
     sample = tmp_path / "sample.py"
     sample.write_text("# " + "A" + "C-new.1\n", encoding="utf-8")
-    fake_tracked = ["sample.py"] + [f"pad_{i}.py" for i in range(510)]
+    ci_wf = tmp_path / ".github/workflows/ci.yml"
+    ci_wf.parent.mkdir(parents=True, exist_ok=True)
+    ci_wf.write_text("name: CI\n", encoding="utf-8")
+    fake_tracked = ["sample.py", ".github/workflows/ci.yml"] + [f"pad_{i}.py" for i in range(510)]
     monkeypatch.setattr(preflight, "tracked_text_files", lambda _root=None: fake_tracked)
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
 
+    sample.write_text("# " + "A" + "C12.34\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    sample.write_text("def " + "test_A" + "C1_1_sample(): pass\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    sample.write_text("def " + "test_A" + "C_foo_bar_1(): pass\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
     sample.write_text("# " + "legacy_" + "flow_id\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    sample.write_text("# clean\n", encoding="utf-8")
+    ci_wf.write_text("# " + "G" + "1 gate\n", encoding="utf-8")
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1

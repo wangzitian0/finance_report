@@ -106,7 +106,7 @@ async def _parse(tmp_path, payload: dict, *, collapse: int = 0, db=None, user_id
     ],
     ids=["balance-mismatch-holds-rows", "dedup-collapse-holds-rows", "missing-closing", "balanced"],
 )
-async def test_AC20_9_non_destructive_hold_outcomes(
+async def test_non_destructive_hold_outcomes(
     tmp_path,
     payload: dict,
     collapse: int,
@@ -123,7 +123,7 @@ async def test_AC20_9_non_destructive_hold_outcomes(
         assert result.confidence <= max_confidence
 
 
-async def test_AC20_9_unreconciled_parse_persists_draft_rows_in_pending_review(tmp_path, db, test_user) -> None:
+async def test_unreconciled_parse_persists_draft_rows_in_pending_review(tmp_path, db, test_user) -> None:
     result = await _parse(
         tmp_path,
         _bank_payload(

@@ -1,4 +1,4 @@
-"""Phase 3: AI reconciliation prompt for semantic similarity scoring."""
+"""AI reconciliation prompt for semantic similarity scoring."""
 
 RECONCILIATION_SEMANTIC_PROMPT = """You are a financial transaction matching expert.
 Given two transaction descriptions, rate their semantic similarity on a 0-100 scale.

@@ -32,7 +32,7 @@ from src.reporting import generate_balance_sheet, generate_income_statement
 pytestmark = pytest.mark.asyncio
 
 
-async def test_AC12_39_2_effective_accessor_falls_back_to_env_default(db: AsyncSession, test_user: User) -> None:
+async def test_effective_accessor_falls_back_to_env_default(db: AsyncSession, test_user: User) -> None:
     import src.identity.extension.settings as identity_settings
 
     assert not hasattr(identity_settings, "_user_base_currency_cache")
@@ -56,13 +56,13 @@ async def test_AC12_39_2_effective_accessor_falls_back_to_env_default(db: AsyncS
         await set_base_currency(db, "USD", user_id=uuid4())
 
 
-async def test_AC12_39_1_get_returns_env_default_when_unset(client: AsyncClient) -> None:
+async def test_get_returns_env_default_when_unset(client: AsyncClient) -> None:
     response = await client.get("/users/me/settings/base-currency")
     assert response.status_code == 200
     assert response.json() == {"base_currency": Currency(settings.base_currency).code}
 
 
-async def test_AC12_39_4_update_persists_and_effective_accessor_returns_new_value(
+async def test_update_persists_and_effective_accessor_returns_new_value(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     target = "EUR" if Currency(settings.base_currency).code != "EUR" else "USD"
@@ -74,7 +74,7 @@ async def test_AC12_39_4_update_persists_and_effective_accessor_returns_new_valu
     assert get_response.json() == {"base_currency": target}
 
 
-async def test_AC12_39_1_invalid_currency_returns_422_and_is_not_persisted(
+async def test_invalid_currency_returns_422_and_is_not_persisted(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     response = await client.put("/users/me/settings/base-currency", json={"base_currency": "XYZ"})
@@ -82,7 +82,7 @@ async def test_AC12_39_1_invalid_currency_returns_422_and_is_not_persisted(
     assert await get_effective_base_currency(db, user_id=test_user.id) == Currency(settings.base_currency).code
 
 
-async def test_AC_audit_39_6_put_changes_only_the_callers_base_currency(client: AsyncClient, db: AsyncSession) -> None:
+async def test_audit_39_6_put_changes_only_the_callers_base_currency(client: AsyncClient, db: AsyncSession) -> None:
     default = Currency(settings.base_currency).code
     target = "EUR" if default != "EUR" else "USD"
     other = User(id=uuid4(), email=f"other-{uuid4()}@example.com", hashed_password="hashed")
@@ -98,7 +98,7 @@ async def test_AC_audit_39_6_put_changes_only_the_callers_base_currency(client: 
     assert operator_row is None
 
 
-async def test_AC_audit_39_8_usd_user_reports_and_revaluation_use_user_effective_base_currency(
+async def test_audit_39_8_usd_user_reports_and_revaluation_use_user_effective_base_currency(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     assert Currency(settings.base_currency).code == "SGD"

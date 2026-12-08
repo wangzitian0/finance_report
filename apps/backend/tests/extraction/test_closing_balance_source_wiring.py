@@ -105,7 +105,7 @@ async def _parse_multicaliber(
     ],
     ids=["caliber-mismatch-goes-review", "caliber-matched-keeps-high"],
 )
-async def test_AC_extraction_closing_balance_source_2_routing(tmp_path, header_closing, review_expected):
+async def test_extraction_closing_balance_source_2_routing(tmp_path, header_closing, review_expected):
     res = await _parse_multicaliber(
         tmp_path,
         header=_header_payload("2000.00", header_closing),
@@ -122,7 +122,7 @@ async def test_AC_extraction_closing_balance_source_2_routing(tmp_path, header_c
         assert res.review_reasons == ()
 
 
-async def test_AC_extraction_3112_header_rows_discrepancy_emits_caliber_discrepancy_metric(tmp_path):
+async def test_extraction_3112_header_rows_discrepancy_emits_caliber_discrepancy_metric(tmp_path):
     with patch("src.extraction.extension.service.record_financial_invariant_violation") as record:
         res = await _parse_multicaliber(
             tmp_path,
@@ -137,7 +137,7 @@ async def test_AC_extraction_3112_header_rows_discrepancy_emits_caliber_discrepa
     assert "caliber_discrepancy" in telemetry_metrics.INVARIANT_VIOLATION_KINDS
 
 
-async def test_AC_extraction_2918_image_upload_uses_multicaliber_verification(tmp_path):
+async def test_extraction_2918_image_upload_uses_multicaliber_verification(tmp_path):
     res = await _parse_multicaliber(
         tmp_path,
         header=_header_payload("2000.00", COMPUTED_CLOSING),
@@ -150,7 +150,7 @@ async def test_AC_extraction_2918_image_upload_uses_multicaliber_verification(tm
     assert len(res.transactions) == len(ROWS)
 
 
-async def test_AC_extraction_closing_balance_source_2_corrupt_pdf_fails_cleanly(tmp_path):
+async def test_extraction_closing_balance_source_2_corrupt_pdf_fails_cleanly(tmp_path):
     svc = ExtractionService()
     svc.api_key = "test-key"
     svc.multimodal_model = "test-vision-model"

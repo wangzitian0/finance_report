@@ -14,7 +14,7 @@ from src.reporting.extension.package_document import _cash_inputs_from_contribut
 from tests.reporting._report_fixtures import post_pair, seed_accounts
 
 
-async def test_AC5_10_and_package_doc_8_cash_flow_balances_signs_and_cash_inputs(db: AsyncSession, test_user) -> None:
+async def test_package_doc_8_cash_flow_balances_signs_and_cash_inputs(db: AsyncSession, test_user) -> None:
     cash, equity, rent = await seed_accounts(
         db,
         test_user.id,
