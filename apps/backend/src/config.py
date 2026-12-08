@@ -327,23 +327,27 @@ class Settings(BaseSettings):
         if not is_protected_tier(environment) or not self.otel_exporter_otlp_endpoint:
             return self
         attrs = parse_key_value_pairs(self.otel_resource_attributes)
-        raw_declared = attrs.get("deployment.environment.name") or attrs.get("deployment.environment")
-        if raw_declared is None:
+        tag_pairs = [
+            (k, attrs[k].strip().lower())
+            for k in ("deployment.environment.name", "deployment.environment")
+            if k in attrs
+        ]
+        if not tag_pairs:
             raise ValueError(
                 "Telemetry contract violation: OTEL export is enabled in a deployed "
                 "environment but OTEL_RESOURCE_ATTRIBUTES has no "
                 "deployment.environment.name / deployment.environment tag. infra2 must issue it; see "
                 "the canonical infra2 environment SSOT."
             )
-        declared = raw_declared.strip().lower()
-        if declared != environment:
-            raise ValueError(
-                "Telemetry contract violation: OTEL_RESOURCE_ATTRIBUTES declares "
-                f"deployment.environment={declared!r} but the running environment is "
-                f"{environment!r} — telemetry would be attributed to the wrong tier "
-                "(#1828 G-telemetry-tag-consistent). infra2 issues the tag at deploy; "
-                "see the canonical infra2 environment SSOT."
-            )
+        for tag_key, declared in tag_pairs:
+            if declared != environment:
+                raise ValueError(
+                    "Telemetry contract violation: OTEL_RESOURCE_ATTRIBUTES declares "
+                    f"{tag_key}={declared!r} but the running environment is "
+                    f"{environment!r} — telemetry would be attributed to the wrong tier "
+                    "(#1828 G-telemetry-tag-consistent). infra2 issues the tag at deploy; "
+                    "see the canonical infra2 environment SSOT."
+                )
         return self
 
     @cached_property

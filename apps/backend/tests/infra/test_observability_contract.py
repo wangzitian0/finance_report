@@ -119,6 +119,15 @@ def test_AC_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, de
     else:
         with pytest.raises(ValidationError, match="deployment.environment"):
             Settings(_env_file=None)
+    if env == "staging" and declared == "staging":
+        _set_env(
+            monkeypatch,
+            ENVIRONMENT="staging",
+            OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+            OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging,deployment.environment=production",
+        )
+        with pytest.raises(ValidationError, match="deployment.environment"):
+            Settings(_env_file=None)
 
 
 def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> None:
