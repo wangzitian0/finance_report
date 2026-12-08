@@ -61,15 +61,17 @@ from src.reconciliation.extension.transaction_classification import (
 )
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import (
-    Account,
+    AccountLike,
     BalancedPostingCommand,
-    JournalEntry,
+    JournalEntryLike,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
     find_processing_account,
     find_transfer_pairs,
+    get_account_by_id,
     get_processing_balance,
     get_unpaired_transfers,
+    list_accounts_by_ids,
     list_processing_transfer_legs,
     submit_balanced_posting_command,
 )
@@ -117,7 +119,7 @@ class SplitDispositionLeg:
     """One non-bank split leg (e.g. gross salary, tax, CPF, loan principal, or interest)."""
 
     role: str
-    account: Account
+    account: AccountLike
     amount: Decimal
     direction: Literal["DEBIT", "CREDIT"]
 
@@ -227,7 +229,7 @@ async def post_named_transfer_legs(
         if custody_id is None:
             logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
             continue
-        custody = await db.get(Account, custody_id)
+        custody = await get_account_by_id(db, custody_id)
         if custody is None or custody.user_id != user_id or custody.currency.upper() != resolved_base_currency:
             logger.info("Named transfer skipped: the linked account is not in the base currency", txn_id=str(txn.id))
             continue
@@ -264,12 +266,12 @@ async def submit_split_disposition(
     *,
     user_id: UUID,
     transaction: AtomicTransactionView,
-    bank_account: Account,
+    bank_account: AccountLike,
     base_currency: str,
     memo: str,
     legs: Sequence[SplitDispositionLeg],
     fx_rate: Decimal | None = None,
-) -> JournalEntry:
+) -> JournalEntryLike:
     """Validate V2 split conservation and post a multi-account split via BalancedPostingCommand."""
     if bank_account.user_id != user_id:
         raise AdjustmentValidationError("Bank account does not belong to user")
@@ -324,10 +326,14 @@ async def submit_split_disposition(
 
 
 async def _applied_classifications(
-    db: AsyncSession, txn_ids: Sequence[UUID], *, include_drafts: bool = False
-) -> tuple[dict[UUID, tuple[TransactionClassification, ClassificationRule]], dict[UUID, Account]]:
+    db: AsyncSession,
+    txn_ids: Sequence[UUID],
+    *,
+    user_id: UUID,
+    include_drafts: bool = False,
+) -> tuple[dict[UUID, tuple[TransactionClassification, ClassificationRule]], dict[UUID, AccountLike]]:
     classification_by_txn_id: dict[UUID, tuple[TransactionClassification, ClassificationRule]] = {}
-    accounts_by_id: dict[UUID, Account] = {}
+    accounts_by_id: dict[UUID, AccountLike] = {}
     if not txn_ids:
         return classification_by_txn_id, accounts_by_id
     allowed_statuses = (
@@ -355,12 +361,11 @@ async def _applied_classifications(
         cl.account_id for cl, _rule in classification_by_txn_id.values() if getattr(cl, "account_id", None) is not None
     }
     if account_ids:
-        accounts = (await db.execute(select(Account).where(Account.id.in_(account_ids)))).scalars().all()
-        accounts_by_id = {account.id: account for account in accounts}
+        accounts_by_id = dict(await list_accounts_by_ids(db, user_id=user_id, account_ids=account_ids))
     return classification_by_txn_id, accounts_by_id
 
 
-def _classification_intent(classification: TransactionClassification, counter_account: Account) -> EconomicIntent:
+def _classification_intent(classification: TransactionClassification, counter_account: AccountLike) -> EconomicIntent:
     tags = classification.tags if isinstance(classification.tags, dict) else {}
     tagged_intent = tags.get("intent")
     if tagged_intent is not None:
@@ -382,14 +387,14 @@ def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin
     raise StatementIngestionConfigurationError(f"Unsupported classification rule type: {rule_type}")
 
 
-def _is_misc_counter_account(account: Account | None) -> bool:
+def _is_misc_counter_account(account: AccountLike | None) -> bool:
     return account is not None and "misc" in account.name.strip().lower()
 
 
 def _applied_proposal(
     classification: TransactionClassification,
     rule: ClassificationRule,
-    counter_account: Account,
+    counter_account: AccountLike,
     *,
     covered_by_match: bool = False,
 ) -> IntentProposal:
@@ -428,7 +433,11 @@ async def applied_rows_the_policy_accepts(
     policy: DispositionPolicy | None = None,
 ) -> set[UUID]:
     """Return txn IDs whose applied classification is authoritative under the policy and >=60 confidence."""
-    classification_by_txn_id, accounts_by_id = await _applied_classifications(db, [txn.id for txn in transactions])
+    if not transactions:
+        return set()
+    classification_by_txn_id, accounts_by_id = await _applied_classifications(
+        db, [txn.id for txn in transactions], user_id=transactions[0].user_id
+    )
     policy = policy or DispositionPolicy()
     accepted: set[UUID] = set()
     for txn in transactions:
@@ -474,7 +483,7 @@ async def orchestrate_statement_disposition(
     disposition_mode: DispositionMode,
     trace_emitter: TraceEmitter,
     transactions: Sequence[AtomicTransactionView] | None = None,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     base_currency: str,
     transfer_exclusions: TransferExclusionsProvider | None = None,
     post_named_transfers: NamedTransferPoster | None = None,
@@ -536,12 +545,14 @@ async def orchestrate_statement_disposition(
     policy = await statement_disposition_policy_for_user(db, user_id)
     policy_snapshot = current_statement_disposition_policy_snapshot(mode=disposition_mode, policy=policy)
     planned: list[
-        tuple[AtomicTransactionView, IntentProposal | None, DispositionDecision, Account | None, StatementTransaction]
+        tuple[
+            AtomicTransactionView, IntentProposal | None, DispositionDecision, AccountLike | None, StatementTransaction
+        ]
     ] = []
 
     include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
     classification_by_txn_id, accounts_by_id = await _applied_classifications(
-        db, [txn.id for txn in txns_to_post], include_drafts=include_drafts
+        db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
     )
     if include_drafts:
         draft_txn_ids = {
@@ -552,7 +563,7 @@ async def orchestrate_statement_disposition(
                 db, user_id, [t for t in txns_to_post if t.id in draft_txn_ids], check_setting=False
             )
             classification_by_txn_id, accounts_by_id = await _applied_classifications(
-                db, [txn.id for txn in txns_to_post]
+                db, [txn.id for txn in txns_to_post], user_id=user_id
             )
     for txn in txns_to_post:
         pair = classification_by_txn_id.get(txn.id)

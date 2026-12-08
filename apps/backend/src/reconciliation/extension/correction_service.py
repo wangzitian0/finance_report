@@ -19,7 +19,11 @@ from src.extraction import (
     list_user_atomic_transaction_ids,
     lock_atomic_transaction,
 )
-from src.ledger import Account
+from src.ledger import (
+    get_owned_account_or_none,
+    list_non_void_entry_ids_for_transaction,
+    void_journal_entry,
+)
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
@@ -79,10 +83,7 @@ async def record_correction(
         raise ResourceNotFoundError(f"Transaction {transaction_id} not found")
 
     if corrected_account_id is not None:
-        account_result = await db.execute(
-            select(Account.id).where(Account.id == corrected_account_id).where(Account.user_id == user_id)
-        )
-        if account_result.scalar_one_or_none() is None:
+        if await get_owned_account_or_none(db, user_id=user_id, account_id=corrected_account_id) is None:
             raise ResourceNotFoundError(f"Account {corrected_account_id} not found")
 
     # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
@@ -104,11 +105,11 @@ async def record_correction(
     )
 
     if corrected_account_id is not None:
-        await db.execute(
-            select(Account.id)
-            .where(Account.id == corrected_account_id)
-            .where(Account.user_id == user_id)
-            .with_for_update(read=True, key_share=True)
+        await get_owned_account_or_none(
+            db,
+            user_id=user_id,
+            account_id=corrected_account_id,
+            for_key_share=True,
         )
 
     correction = CorrectionLog(
@@ -124,32 +125,12 @@ async def record_correction(
 
     # Reclassify posted entry / supersede transfer legs and repost if statement is approved (#2423)
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
-        from src.ledger import JournalEntry, JournalEntryStatus, current_anchored_journal_entries, void_journal_entry
-
-        existing_entries: list[JournalEntry] = []
-        anchored_stmt = current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_id=f"statement-transaction:{txn.id}",
-        ).where(JournalEntry.status != JournalEntryStatus.VOID)
-        for entry in (await db.execute(anchored_stmt)).scalars().all():
-            if entry not in existing_entries:
-                existing_entries.append(entry)
-
-        source_stmt = (
-            select(JournalEntry)
-            .where(JournalEntry.user_id == user_id)
-            .where(JournalEntry.source_id == txn.id)
-            .where(JournalEntry.status != JournalEntryStatus.VOID)
-        )
-        for entry in (await db.execute(source_stmt)).scalars().all():
-            if entry not in existing_entries:
-                existing_entries.append(entry)
-
-        for existing_entry in existing_entries:
+        for existing_entry_id in await list_non_void_entry_ids_for_transaction(
+            db, user_id=user_id, transaction_id=txn.id
+        ):
             await void_journal_entry(
                 db,
-                existing_entry.id,
+                existing_entry_id,
                 reason=f"Category corrected to {corrected_category}",
                 user_id=user_id,
                 allow_reconciled=True,

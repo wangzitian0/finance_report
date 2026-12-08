@@ -15,6 +15,7 @@ from src.audit import JournalEntrySourceType
 from src.ledger.base.read_models import (
     AccountLike,
     AccountView,
+    AssetJournalLegView,
     DividendJournalLineView,
     JournalEntryView,
     JournalLineEntryPairView,
@@ -28,11 +29,10 @@ from src.ledger.base.vocabulary import (
 from src.ledger.extension.anchored_posting import current_anchored_journal_entries
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
+from src.platform import get_owned_or_raise
 
 
-def _to_account_view(row: AccountLike) -> AccountLike:
-    if not isinstance(row, Account):
-        return row
+def _to_account_view(row: Account) -> AccountView:
     return AccountView(
         id=row.id,
         user_id=row.user_id,
@@ -47,7 +47,15 @@ def _to_account_view(row: AccountLike) -> AccountLike:
     )
 
 
-def _to_journal_line_view(row: JournalLine) -> JournalLineView:
+def _wrap_account_like(row: AccountLike) -> AccountLike:
+    if not isinstance(row, Account):
+        return row
+    return _to_account_view(row)
+
+
+def _to_journal_line_view(row: JournalLine, *, include_account: bool = False) -> JournalLineView:
+    account_obj = getattr(row, "account", None) if include_account else None
+    account_view = _to_account_view(account_obj) if isinstance(account_obj, Account) else None
     return JournalLineView(
         id=row.id,
         journal_entry_id=row.journal_entry_id,
@@ -58,12 +66,18 @@ def _to_journal_line_view(row: JournalLine) -> JournalLineView:
         fx_rate=getattr(row, "fx_rate", None),
         event_type=getattr(row, "event_type", None),
         tags=getattr(row, "tags", None),
+        account=account_view,
     )
 
 
-def _to_journal_entry_view(row: JournalEntry, *, include_lines: bool = False) -> JournalEntryView:
+def _to_journal_entry_view(
+    row: JournalEntry,
+    *,
+    include_lines: bool = False,
+    include_line_accounts: bool = False,
+) -> JournalEntryView:
     raw_lines = getattr(row, "lines", ()) if include_lines else ()
-    lines = tuple(_to_journal_line_view(line) for line in (raw_lines or ()))
+    lines = tuple(_to_journal_line_view(line, include_account=include_line_accounts) for line in (raw_lines or ()))
     return JournalEntryView(
         id=row.id,
         user_id=row.user_id,
@@ -120,7 +134,7 @@ def posted_journal_entry_ids_subquery(user_id: UUID) -> Select[tuple[UUID]]:
 async def get_account_by_id(db: AsyncSession, account_id: UUID) -> AccountView | None:
     """Return an account snapshot by ID without user filtering, or None."""
     row = await db.get(Account, account_id)
-    return _to_account_view(row) if row is not None else None
+    return _wrap_account_like(row) if row is not None else None
 
 
 async def get_owned_account_or_none(
@@ -138,7 +152,18 @@ async def get_owned_account_or_none(
         row = (await db.execute(stmt)).scalar_one_or_none()
     else:
         row = await db.scalar(stmt)
-    return _to_account_view(row) if row is not None else None
+    return _wrap_account_like(row) if row is not None else None
+
+
+async def get_owned_account_or_raise(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account_id: UUID,
+) -> AccountView:
+    """Return an owned account snapshot or raise the standard 404 error."""
+    row = await get_owned_or_raise(db, Account, account_id, user_id, name="Account")
+    return _to_account_view(row)
 
 
 async def find_account_id_by_name(
@@ -555,6 +580,284 @@ async def list_dividend_income_lines(
     ]
 
 
+async def list_owned_journal_entries_by_ids(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    entry_ids: Collection[UUID],
+    include_lines: bool = False,
+) -> list[JournalEntryView]:
+    """Return owned journal entry snapshots matching ``entry_ids``."""
+    if not entry_ids:
+        return []
+    stmt = select(JournalEntry).where(
+        JournalEntry.id.in_(entry_ids),
+        JournalEntry.user_id == user_id,
+    )
+    if include_lines:
+        stmt = stmt.options(selectinload(JournalEntry.lines))
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_to_journal_entry_view(row, include_lines=include_lines) for row in rows]
+
+
+async def list_journal_entry_owners_by_ids(
+    db: AsyncSession,
+    *,
+    entry_ids: Collection[UUID],
+) -> list[tuple[UUID, UUID]]:
+    """Return ``(entry_id, user_id)`` pairs for ``entry_ids``."""
+    if not entry_ids:
+        return []
+    rows = (await db.execute(select(JournalEntry.id, JournalEntry.user_id).where(JournalEntry.id.in_(entry_ids)))).all()
+    return [(eid, e_uid) for eid, e_uid in rows]
+
+
+async def list_non_void_entry_ids_for_transaction(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_id: UUID,
+) -> list[UUID]:
+    """Return non-VOID entry IDs linked to ``transaction_id`` via decision anchor or source_id."""
+    anchored_stmt = current_anchored_journal_entries(
+        user_id=user_id,
+        target_kind="journal_command",
+        target_id=f"statement-transaction:{transaction_id}",
+    ).where(JournalEntry.status != JournalEntryStatus.VOID)
+    source_stmt = (
+        select(JournalEntry)
+        .where(JournalEntry.user_id == user_id)
+        .where(JournalEntry.source_id == transaction_id)
+        .where(JournalEntry.status != JournalEntryStatus.VOID)
+    )
+    ordered_ids: list[UUID] = []
+    seen: set[UUID] = set()
+    for stmt in (anchored_stmt, source_stmt):
+        for entry in (await db.execute(stmt)).scalars().all():
+            if entry.id not in seen:
+                seen.add(entry.id)
+                ordered_ids.append(entry.id)
+    return ordered_ids
+
+
+async def list_asset_journal_legs(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    as_of_date: date,
+    start_date: date | None = None,
+) -> list[AssetJournalLegView]:
+    """Return posted/reconciled ASSET-account journal legs up to ``as_of_date``."""
+    stmt = (
+        select(
+            JournalLine.id,
+            JournalLine.account_id,
+            JournalLine.direction,
+            JournalLine.amount,
+            JournalLine.currency,
+            JournalEntry.entry_date,
+            JournalEntry.id,
+        )
+        .join(Account, JournalLine.account_id == Account.id)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            Account.user_id == user_id,
+            Account.type == AccountType.ASSET,
+            JournalEntry.user_id == user_id,
+            JournalEntry.status.in_((JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)),
+            JournalEntry.entry_date <= as_of_date,
+        )
+    )
+    if start_date is not None:
+        stmt = stmt.where(JournalEntry.entry_date >= start_date)
+    rows = (await db.execute(stmt)).all()
+    return [
+        AssetJournalLegView(
+            line_id=line_id,
+            account_id=account_id,
+            direction=line_dir,
+            amount=amount,
+            currency=currency,
+            entry_date=entry_date,
+            journal_entry_id=entry_id,
+        )
+        for line_id, account_id, line_dir, amount, currency, entry_date, entry_id in rows
+    ]
+
+
+def posted_statement_source_ids_subquery(
+    user_id: UUID,
+    *,
+    source_types: Sequence[JournalEntrySourceType],
+) -> Select[tuple[UUID | None]]:
+    """Select statement transaction IDs that already have a live statement-posted journal entry."""
+    return (
+        current_anchored_journal_entries(
+            user_id=user_id,
+            target_kind="journal_command",
+            target_id=func.concat("statement-transaction:", JournalEntry.source_id),
+        )
+        .with_only_columns(JournalEntry.source_id)
+        .where(JournalEntry.source_type.in_(source_types))
+        .where(JournalEntry.status != JournalEntryStatus.VOID)
+    )
+
+
+async def list_unreconciled_journal_candidates(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    start_date: date,
+    end_date: date,
+    exclude_entry_ids_query: Select[tuple[UUID]],
+) -> list[JournalEntryView]:
+    """Return unreconciled, unclaimed journal entry views with lines and line accounts."""
+    rows = (
+        (
+            await db.execute(
+                select(JournalEntry)
+                .where(JournalEntry.user_id == user_id)
+                .where(JournalEntry.entry_date.between(start_date, end_date))
+                .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
+                .where(JournalEntry.id.notin_(exclude_entry_ids_query))
+                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_to_journal_entry_view(row, include_lines=True, include_line_accounts=True) for row in rows]
+
+
+async def list_anchored_non_void_entries_for_transactions(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_ids: Collection[UUID],
+    for_update: bool = False,
+    include_lines_with_account: bool = False,
+) -> list[JournalEntryView]:
+    """Return anchored non-VOID journal entry views targeting ``transaction_ids``."""
+    if not transaction_ids:
+        return []
+    stmt = (
+        current_anchored_journal_entries(
+            user_id=user_id,
+            target_kind="journal_command",
+            target_ids=[f"statement-transaction:{tid}" for tid in transaction_ids],
+        )
+        .where(JournalEntry.status != JournalEntryStatus.VOID)
+        .order_by(JournalEntry.created_at, JournalEntry.id)
+    )
+    if include_lines_with_account:
+        stmt = stmt.options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+    if for_update:
+        stmt = stmt.with_for_update(of=JournalEntry)
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        _to_journal_entry_view(
+            row,
+            include_lines=include_lines_with_account,
+            include_line_accounts=include_lines_with_account,
+        )
+        for row in rows
+    ]
+
+
+async def list_anchored_entries_by_ids(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    entry_ids: Collection[UUID],
+    include_lines_with_account: bool = False,
+) -> list[JournalEntryView]:
+    """Return anchored journal entry views for ``entry_ids``."""
+    if not entry_ids:
+        return []
+    stmt = current_anchored_journal_entries(user_id=user_id).where(JournalEntry.id.in_(entry_ids))
+    if include_lines_with_account:
+        stmt = stmt.options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        _to_journal_entry_view(
+            row,
+            include_lines=include_lines_with_account,
+            include_line_accounts=include_lines_with_account,
+        )
+        for row in rows
+    ]
+
+
+async def list_non_void_processing_entry_ids(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    source_id: UUID,
+    processing_account_id: UUID,
+) -> list[UUID]:
+    """Return non-VOID entry IDs with a line touching ``processing_account_id`` for ``source_id``."""
+    rows = (
+        (
+            await db.execute(
+                select(JournalEntry.id)
+                .join(JournalLine, JournalEntry.id == JournalLine.journal_entry_id)
+                .where(JournalEntry.user_id == user_id)
+                .where(JournalEntry.source_id == source_id)
+                .where(JournalEntry.status != JournalEntryStatus.VOID)
+                .where(JournalLine.account_id == processing_account_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return list(rows)
+
+
+async def lock_anchored_non_void_entry_for_transaction(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_id: UUID,
+) -> JournalEntryView | None:
+    """Lock and return the current anchored non-VOID journal entry view for ``transaction_id``."""
+    row = (
+        await db.execute(
+            current_anchored_journal_entries(
+                user_id=user_id,
+                target_kind="journal_command",
+                target_id=f"statement-transaction:{transaction_id}",
+            )
+            .where(JournalEntry.status != JournalEntryStatus.VOID)
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    return _to_journal_entry_view(row, include_lines=False) if row is not None else None
+
+
+async def lock_legacy_unproven_source_entry(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_id: UUID,
+    source_types: Sequence[JournalEntrySourceType],
+) -> JournalEntryView | None:
+    """Lock and return the legacy unproven non-VOID statement entry view for ``transaction_id``."""
+    row = (
+        await db.execute(
+            select(JournalEntry)
+            .where(JournalEntry.user_id == user_id)
+            .where(JournalEntry.source_type.in_(source_types))
+            .where(JournalEntry.source_id == transaction_id)
+            .where(JournalEntry.decision_authority_state == JournalEntryAuthorityState.LEGACY_UNPROVEN)
+            .where(JournalEntry.status != JournalEntryStatus.VOID)
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    return _to_journal_entry_view(row, include_lines=False) if row is not None else None
+
+
 __all__ = [
     "account_name_scalar_subquery",
     "active_asset_account_ids_subquery",
@@ -564,6 +867,7 @@ __all__ = [
     "get_journal_entry_by_id",
     "get_journal_line_and_entry_by_line_id",
     "get_owned_account_or_none",
+    "get_owned_account_or_raise",
     "get_owned_journal_entry_view",
     "has_posted_entries_for_source_ids_query",
     "latest_income_expense_entry_date_before",
@@ -573,12 +877,23 @@ __all__ = [
     "list_active_custody_accounts",
     "list_active_gap_plug_lines_for_account",
     "list_active_statement_journal_entry_ids",
+    "list_anchored_entries_by_ids",
+    "list_anchored_non_void_entries_for_transactions",
+    "list_asset_journal_legs",
     "list_custody_accounts",
     "list_dividend_income_lines",
     "list_journal_entries_by_source_id",
+    "list_journal_entry_owners_by_ids",
     "list_legacy_unproven_statement_source_ids",
     "list_non_void_anchored_source_ids",
+    "list_non_void_entry_ids_for_transaction",
+    "list_non_void_processing_entry_ids",
     "list_non_void_source_ids",
+    "list_owned_journal_entries_by_ids",
+    "list_unreconciled_journal_candidates",
+    "lock_anchored_non_void_entry_for_transaction",
+    "lock_legacy_unproven_source_entry",
     "owned_account_ids_subquery",
     "posted_journal_entry_ids_subquery",
+    "posted_statement_source_ids_subquery",
 ]

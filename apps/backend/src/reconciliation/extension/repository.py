@@ -5,9 +5,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.audit import STATEMENT_SOURCE_TYPES
 from src.extraction import (
@@ -15,7 +14,11 @@ from src.extraction import (
     list_effective_atomic_transactions,
     lock_atomic_transaction,
 )
-from src.ledger import JournalEntry, JournalEntryStatus, JournalLine, current_anchored_journal_entries
+from src.ledger import (
+    JournalEntryLike,
+    list_unreconciled_journal_candidates,
+    posted_statement_source_ids_subquery,
+)
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
@@ -27,16 +30,7 @@ from src.reconciliation.orm.reconciliation import (
 
 def posted_statement_source_ids(user_id: UUID) -> Select:
     """Select statement transaction IDs that already have a live statement-posted journal entry."""
-    return (
-        current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_id=func.concat("statement-transaction:", JournalEntry.source_id),
-        )
-        .with_only_columns(JournalEntry.source_id)
-        .where(JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES))
-        .where(JournalEntry.status != JournalEntryStatus.VOID)
-    )
+    return posted_statement_source_ids_subquery(user_id, source_types=STATEMENT_SOURCE_TYPES)
 
 
 class SqlReconciliationRepository(ReconciliationRepository):
@@ -72,7 +66,7 @@ class SqlReconciliationRepository(ReconciliationRepository):
         user_id: UUID,
         start_date: date,
         end_date: date,
-    ) -> list[JournalEntry]:
+    ) -> list[JournalEntryLike]:
         claimed_journal_entries = (
             select(ReconciliationMatchJournalEntry.journal_entry_id)
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
@@ -82,15 +76,13 @@ class SqlReconciliationRepository(ReconciliationRepository):
                 ReconciliationMatch.superseded_by_id.is_(None),
             )
         )
-        result = await self._db.execute(
-            select(JournalEntry)
-            .where(JournalEntry.user_id == user_id)
-            .where(JournalEntry.entry_date.between(start_date, end_date))
-            .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
-            .where(JournalEntry.id.notin_(claimed_journal_entries))
-            .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+        return await list_unreconciled_journal_candidates(
+            self._db,
+            user_id=user_id,
+            start_date=start_date,
+            end_date=end_date,
+            exclude_entry_ids_query=claimed_journal_entries,
         )
-        return list(result.scalars().all())
 
     async def get_active_match(self, txn_id: UUID) -> ReconciliationMatch | None:
         result = await self._db.execute(

@@ -9,8 +9,8 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.extraction import (
     AtomicTransactionView,
@@ -24,9 +24,15 @@ from src.extraction import (
     list_effective_atomic_transactions_page,
     list_user_atomic_transaction_ids,
 )
-from src.ledger import Account, JournalEntry
+from src.ledger import (
+    AccountLike,
+    JournalEntryLike,
+    get_journal_entry_by_id,
+    get_owned_account_or_raise,
+    list_owned_journal_entries_by_ids,
+)
 from src.observability import get_logger
-from src.platform import ResourceNotFoundError, get_owned_or_raise, paginate
+from src.platform import ResourceNotFoundError, paginate
 from src.reconciliation.data.stats import posted_statement_source_ids
 from src.reconciliation.extension.entry_reads import entry_total_amount
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
@@ -45,8 +51,8 @@ class ReconciledEntrySummary:
     total_amount: Decimal
 
 
-def build_entry_summary(entry: JournalEntry) -> ReconciledEntrySummary:
-    """Project a loaded ``JournalEntry`` (with lines) into ``ReconciledEntrySummary``."""
+def build_entry_summary(entry: JournalEntryLike) -> ReconciledEntrySummary:
+    """Project a loaded ``JournalEntryLike`` (with lines) into ``ReconciledEntrySummary``."""
     lines = getattr(entry, "lines", None)
     return ReconciledEntrySummary(
         id=entry.id,
@@ -108,15 +114,12 @@ async def load_entry_summaries_for_matches(
         return {}
     return {
         str(e.id): build_entry_summary(e)
-        for e in (
-            await db.execute(
-                select(JournalEntry)
-                .where(JournalEntry.id.in_(entry_ids), JournalEntry.user_id == user_id)
-                .options(selectinload(JournalEntry.lines))
-            )
+        for e in await list_owned_journal_entries_by_ids(
+            db,
+            user_id=user_id,
+            entry_ids=entry_ids,
+            include_lines=True,
         )
-        .scalars()
-        .all()
     }
 
 
@@ -139,11 +142,9 @@ async def load_transactions_by_ids(
 
 async def load_journal_entry_summary_by_id(db: AsyncSession, entry_id: UUID) -> ReconciledEntrySummary:
     """Reload one journal entry with its lines and project to ``ReconciledEntrySummary``."""
-    entry_with_lines = (
-        await db.execute(
-            select(JournalEntry).options(selectinload(JournalEntry.lines)).where(JournalEntry.id == entry_id)
-        )
-    ).scalar_one()
+    entry_with_lines = await get_journal_entry_by_id(db, entry_id, include_lines=True)
+    if entry_with_lines is None:
+        raise NoResultFound(f"Journal entry {entry_id} not found")
     return build_entry_summary(entry_with_lines)
 
 
@@ -164,9 +165,9 @@ async def get_owned_reconciliation_transaction(db: AsyncSession, txn_id: UUID, u
     return txn
 
 
-async def get_owned_adjustment_account(db: AsyncSession, account_id: UUID, user_id: UUID) -> Account:
-    """Return an owned ``Account`` or raise ``ResourceNotFoundError``."""
-    return await get_owned_or_raise(db, Account, account_id, user_id, name="Account")
+async def get_owned_adjustment_account(db: AsyncSession, account_id: UUID, user_id: UUID) -> AccountLike:
+    """Return an owned ``AccountLike`` or raise ``ResourceNotFoundError``."""
+    return await get_owned_account_or_raise(db, user_id=user_id, account_id=account_id)
 
 
 async def count_unmatched_transactions(

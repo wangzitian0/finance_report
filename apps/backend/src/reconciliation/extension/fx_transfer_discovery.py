@@ -9,10 +9,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import Direction, list_asset_journal_legs
 from src.reconciliation.extension.fx_transfer import (
     DEFAULT_RATE_TOLERANCE,
     DEFAULT_TIME_WINDOW,
@@ -24,7 +23,6 @@ from src.reconciliation.extension.fx_transfer import (
 )
 from src.reconciliation.orm.fx_conversion import FxConversion
 
-_DISCOVERY_STATUSES = (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)
 MarketRateResolver = Callable[[str, str, date], Awaitable[Decimal | None]]
 
 
@@ -48,44 +46,27 @@ async def _load_asset_legs(
     as_of_date: date,
     start_date: date | None,
 ) -> list[_CandidateLeg]:
-    stmt = (
-        select(
-            JournalLine.id,
-            JournalLine.account_id,
-            JournalLine.direction,
-            JournalLine.amount,
-            JournalLine.currency,
-            JournalEntry.entry_date,
-            JournalEntry.id,
-        )
-        .join(Account, JournalLine.account_id == Account.id)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .where(
-            Account.user_id == user_id,
-            Account.type == AccountType.ASSET,
-            JournalEntry.user_id == user_id,
-            JournalEntry.status.in_(_DISCOVERY_STATUSES),
-            JournalEntry.entry_date <= as_of_date,
-        )
+    legs = await list_asset_journal_legs(
+        db,
+        user_id=user_id,
+        as_of_date=as_of_date,
+        start_date=start_date,
     )
-    if start_date is not None:
-        stmt = stmt.where(JournalEntry.entry_date >= start_date)
-
     candidates: list[_CandidateLeg] = []
-    for line_id, account_id, line_dir, amount, currency, entry_date, entry_id in (await db.execute(stmt)).all():
+    for row in legs:
         try:
             leg = TransferLeg(
                 user_id=user_id,
-                account_id=account_id,
-                direction="IN" if line_dir == Direction.DEBIT else "OUT",
-                amount=amount,
-                currency=currency,
-                occurred_at=datetime.combine(entry_date, time.min, tzinfo=UTC),
-                leg_id=line_id,
+                account_id=row.account_id,
+                direction="IN" if row.direction == Direction.DEBIT else "OUT",
+                amount=row.amount,
+                currency=row.currency,
+                occurred_at=datetime.combine(row.entry_date, time.min, tzinfo=UTC),
+                leg_id=row.line_id,
             )
         except FxTransferError:
             continue
-        candidates.append(_CandidateLeg(leg=leg, journal_entry_id=entry_id))
+        candidates.append(_CandidateLeg(leg=leg, journal_entry_id=row.journal_entry_id))
     return candidates
 
 

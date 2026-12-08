@@ -12,7 +12,7 @@ from decimal import Decimal
 from itertools import combinations
 
 from src.extraction import AtomicTransactionView
-from src.ledger import JournalEntry, JournalEntryStatus, fit_journal_memo
+from src.ledger import JournalEntryLike, JournalEntryStatus, fit_journal_memo
 from src.reconciliation.base.config import MAX_COMBINATION_CANDIDATES, MatchCandidate, ReconciliationConfig
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
 from src.reconciliation.extension.entry_reads import (
@@ -50,13 +50,13 @@ def _within_combination_tolerance(
 
 
 def prune_candidates(
-    candidates: list[JournalEntry],
+    candidates: list[JournalEntryLike],
     *,
     txn_date: date,
     target_amount: Decimal,
     currency: str,
     limit: int = MAX_COMBINATION_CANDIDATES,
-) -> list[JournalEntry]:
+) -> list[JournalEntryLike]:
     """Reduce candidates before combinational matching to avoid blow-ups.
 
     Prioritizes:
@@ -69,7 +69,7 @@ def prune_candidates(
 
     tolerance = target_amount * Decimal("0.01")  # 1% tolerance for "exact" match
 
-    scored: list[tuple[int, Decimal, int, JournalEntry]] = []
+    scored: list[tuple[int, Decimal, int, JournalEntryLike]] = []
     for entry in candidates:
         amount_diff = abs(entry_total_amount(entry, currency=currency) - target_amount)
         date_diff = abs((txn_date - entry.entry_date).days)
@@ -101,7 +101,7 @@ def build_many_to_one_groups(
 
 def _find_transfer_candidates(
     pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntry],
+    atomic_txns: list[JournalEntryLike],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
 ) -> list[tuple[AtomicTransactionView, MatchCandidate, AtomicTransactionView | None]]:
@@ -129,7 +129,7 @@ def _find_transfer_candidates(
 
 def _score_rule_candidate(
     transaction: AtomicTransactionView,
-    entries: list[JournalEntry],
+    entries: list[JournalEntryLike],
     config: ReconciliationConfig,
     *,
     amount: Decimal,
@@ -165,11 +165,11 @@ def _score_rule_candidate(
 
 def _normal_entry_combinations(
     transaction: AtomicTransactionView,
-    candidates: list[JournalEntry],
+    candidates: list[JournalEntryLike],
     config: ReconciliationConfig,
     *,
     base_currency: str,
-) -> Iterator[list[JournalEntry]]:
+) -> Iterator[list[JournalEntryLike]]:
     """Enumerate balanced singles and amount-eligible pairs/triples once."""
     balanced = [entry for entry in candidates if is_entry_balanced(entry, base_currency=base_currency)]
     for entry in balanced:
@@ -194,7 +194,9 @@ def _normal_entry_combinations(
             yield [e0, e1, e2]
 
 
-def _date_candidates(entries: list[JournalEntry], txn_date: date, config: ReconciliationConfig) -> list[JournalEntry]:
+def _date_candidates(
+    entries: list[JournalEntryLike], txn_date: date, config: ReconciliationConfig
+) -> list[JournalEntryLike]:
     start = txn_date - timedelta(days=config.date_days)
     end = txn_date + timedelta(days=config.date_days)
     return [entry for entry in entries if start <= entry.entry_date <= end]
@@ -207,7 +209,7 @@ def _history_score(transaction: AtomicTransactionView, pattern_scores: dict[str,
 
 def _find_many_to_one_candidates(
     pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntry],
+    atomic_txns: list[JournalEntryLike],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
     *,
@@ -249,7 +251,7 @@ def _find_many_to_one_candidates(
 
 def _find_normal_candidates(
     pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntry],
+    atomic_txns: list[JournalEntryLike],
     pattern_scores: dict[str, float],
     config: ReconciliationConfig,
     *,

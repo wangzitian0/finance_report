@@ -8,11 +8,11 @@ from typing import Any, cast
 
 from src.audit import source_type_rank
 from src.audit.money import Currency, Money
-from src.ledger import AccountType, Direction, JournalEntry, ValidationError, validate_journal_balance
+from src.ledger import AccountType, Direction, JournalEntryLike, ValidationError, validate_journal_balance
 from src.reconciliation.base.config import MatchCandidate
 
 
-def _candidate_source_rank(candidate: MatchCandidate, entries_by_id: dict[str, JournalEntry]) -> int:
+def _candidate_source_rank(candidate: MatchCandidate, entries_by_id: dict[str, JournalEntryLike]) -> int:
     """Return the highest source_type trust rank among a candidate's entries."""
     return max(
         (source_type_rank(entries_by_id[entry_id].source_type) for entry_id in candidate.journal_entry_ids), default=0
@@ -22,7 +22,7 @@ def _candidate_source_rank(candidate: MatchCandidate, entries_by_id: dict[str, J
 def _candidate_is_better(
     candidate: MatchCandidate,
     best: MatchCandidate | None,
-    entries_by_id: dict[str, JournalEntry],
+    entries_by_id: dict[str, JournalEntryLike],
 ) -> bool:
     """Prefer higher score, then higher source_type trust for deterministic conflict resolution."""
     if best is None:
@@ -42,7 +42,7 @@ def _candidate_is_better(
     return False
 
 
-def entry_total_amount(entry: JournalEntry, *, currency: str) -> Decimal:
+def entry_total_amount(entry: JournalEntryLike, *, currency: str) -> Decimal:
     """Return debit magnitude in one explicit transaction currency."""
     lines = getattr(entry, "lines", None)
     if lines is None:
@@ -54,7 +54,7 @@ def entry_total_amount(entry: JournalEntry, *, currency: str) -> Decimal:
 
 
 def entry_bank_side_amount(
-    entry: JournalEntry,
+    entry: JournalEntryLike,
     transaction_direction: str | None,
     *,
     currency: str,
@@ -81,7 +81,7 @@ def entry_bank_side_amount(
     return entry_total_amount(entry, currency=currency)
 
 
-def is_entry_balanced(entry: JournalEntry, *, base_currency: str) -> bool:
+def is_entry_balanced(entry: JournalEntryLike, *, base_currency: str) -> bool:
     """Return True if entry is balanced."""
     try:
         validate_journal_balance(cast(Sequence[Any], entry.lines), base_currency=base_currency)
