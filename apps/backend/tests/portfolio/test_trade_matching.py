@@ -77,7 +77,7 @@ async def test_has_matching_posted_investment_trade_respects_status_direction_an
 ) -> None:
     other_user = await UserFactory.create_async(db, email=f"trade-match-other-{uuid4()}@example.invalid")
     trade_date = date(2026, 2, 10)
-    posted_buy = await JournalEntryFactory.create_balanced_async(
+    posted_buy, _, _ = await JournalEntryFactory.create_balanced_async(
         db,
         test_user.id,
         entry_date=trade_date,
@@ -85,7 +85,7 @@ async def test_has_matching_posted_investment_trade_respects_status_direction_an
         source_type=JournalEntrySourceType.MANUAL,
         status=JournalEntryStatus.POSTED,
     )
-    reconciled_sell = await JournalEntryFactory.create_balanced_async(
+    reconciled_sell, _, _ = await JournalEntryFactory.create_balanced_async(
         db,
         test_user.id,
         entry_date=trade_date,
@@ -93,7 +93,7 @@ async def test_has_matching_posted_investment_trade_respects_status_direction_an
         source_type=JournalEntrySourceType.MANUAL,
         status=JournalEntryStatus.RECONCILED,
     )
-    draft_buy = await JournalEntryFactory.create_balanced_async(
+    draft_buy, _, _ = await JournalEntryFactory.create_balanced_async(
         db,
         test_user.id,
         entry_date=trade_date,
@@ -101,7 +101,7 @@ async def test_has_matching_posted_investment_trade_respects_status_direction_an
         source_type=JournalEntrySourceType.MANUAL,
         status=JournalEntryStatus.DRAFT,
     )
-    other_posted = await JournalEntryFactory.create_balanced_async(
+    other_posted, _, _ = await JournalEntryFactory.create_balanced_async(
         db,
         other_user.id,
         entry_date=trade_date,

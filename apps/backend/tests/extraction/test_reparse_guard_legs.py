@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+import hashlib
 
 import pytest
 from sqlalchemy import select
@@ -61,7 +62,7 @@ async def _stmt_with_txn(db, user_id, file_hash: str, *, description: str, amoun
     stmt.account_id = bank.id
     db.add(stmt)
     await db.flush()
-    old_result = _result("a" * 64, description=description)
+    old_result = _result(hashlib.sha256(file_hash.encode()).hexdigest(), description=description)
     traces = build_extraction_trace_records(
         old_result,
         user_id=user_id,
