@@ -151,7 +151,8 @@ def test_config_contracts_formats_pool_and_model_roles(monkeypatch) -> None:
     for k in ("NEXT_PUBLIC_APP_URL", "OTEL_RESOURCE_ATTRIBUTES"):
         monkeypatch.setenv(k, "")
     s, sdk = Settings(_env_file=None), LlmSettings()
-    assert (s.db_pool_size, s.db_pool_max_overflow) == (5, 10) and s.db_pool_size >= 1 and s.db_pool_max_overflow >= 0
+    # The pool keeps each connection that it opens: no overflow (#3347).
+    assert (s.db_pool_size, s.db_pool_max_overflow) == (15, 0)
     assert (s.large_model, s.small_model, s.multimodal_model) == (
         sdk.role_model("large"),
         sdk.role_model("small"),

@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.pool import QueuePool
 
 from src import database
 from src.database import (
@@ -98,3 +99,37 @@ async def test_AC_test_infra_3176_a_committed_row_is_cleaned_before_the_next_tes
         assert await _count_users(db_engine, user_id) == 0
     finally:
         await second.dispose()
+
+
+#: One page of the frontend sends about 10 API calls at the same time (measured in #3347).
+PAGE_REQUESTS = 10
+
+
+def test_the_pool_keeps_each_connection_that_one_page_opens() -> None:
+    """A second page load opens no database connection (#3347).
+
+    A `QueuePool` closes each connection above `pool_size` when its request ends, and the next
+    burst opens it again. On Staging, 30 requests in bursts of 10 opened 20 database sessions
+    and used 2 to 5 times the CPU of the same 30 requests in bursts of 5.
+    """
+    from src.database import pool_options
+
+    options = pool_options("postgresql+asyncpg://user:secret@db.invalid/app")
+    opened: list[Mock] = []
+
+    def _open() -> Mock:
+        opened.append(Mock())
+        return opened[-1]
+
+    pool = QueuePool(_open, pool_size=options["pool_size"], max_overflow=options["max_overflow"], timeout=1)
+
+    def _load_one_page() -> None:
+        held = [pool.connect() for _ in range(PAGE_REQUESTS)]
+        for connection in held:
+            connection.close()
+
+    _load_one_page()
+    assert len(opened) == PAGE_REQUESTS
+    _load_one_page()
+    assert len(opened) == PAGE_REQUESTS
+    assert pool_options("sqlite+aiosqlite:///:memory:") == {"pool_pre_ping": True}

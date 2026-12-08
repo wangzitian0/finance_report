@@ -20,12 +20,18 @@ class Base(DeclarativeBase):
     pass
 
 
-# SQLite (used in tests) does not support pool_size / max_overflow arguments.
-# Only pass them for PostgreSQL connections.
-_pool_kwargs: dict = {"pool_pre_ping": True}
-if not settings.database_url.startswith("sqlite"):
-    _pool_kwargs["pool_size"] = settings.db_pool_size
-    _pool_kwargs["max_overflow"] = settings.db_pool_max_overflow
+def pool_options(url: str) -> dict[str, object]:
+    """The pool options of the app engine for the database `url`.
+
+    The pool keeps `db_pool_size` connections open. It closes each connection above that size when its
+    request ends, and the next burst opens it again: a new connection costs CPU in the app and in Postgres
+    (#3347). Thus the default overflow is 0. SQLite (used in tests) does not accept the two size options.
+    """
+    options: dict[str, object] = {"pool_pre_ping": True}
+    if not url.startswith("sqlite"):
+        options["pool_size"] = settings.db_pool_size
+        options["max_overflow"] = settings.db_pool_max_overflow
+    return options
 
 
 def create_app_engine(url: str, **options: object) -> AsyncEngine:
@@ -37,7 +43,7 @@ def create_app_engine(url: str, **options: object) -> AsyncEngine:
     return create_async_engine(url, **{"echo": settings.debug, **options, "hide_parameters": True})
 
 
-engine = create_app_engine(settings.database_url, **_pool_kwargs)
+engine = create_app_engine(settings.database_url, **pool_options(settings.database_url))
 
 async_session_maker = async_sessionmaker(
     engine,
