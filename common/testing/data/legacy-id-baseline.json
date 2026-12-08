@@ -10,6 +10,7 @@
       "apps/backend/migrations/versions/0043_llm_provider_config.py": 1,
       "apps/backend/migrations/versions/0044_llm_config_per_user.py": 1,
       "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4,
+      "apps/backend/src/extraction/orm/layer2.py": 3,
       "apps/backend/src/reporting/base/report_package_contract.py": 13,
       "apps/backend/src/reporting/extension/package_document.py": 1,
       "apps/backend/tests/fixtures/package_document_main_shape.json": 14,

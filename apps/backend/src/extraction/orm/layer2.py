@@ -78,7 +78,7 @@ class AtomicTransaction(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         server_default=sa_false(),
         default=False,
         comment=(
-            " AC12.40: True when the ingest boundary could NOT determine the "
+            "EPIC-012 AC12.40: True when the ingest boundary could NOT determine the "
             "transaction currency (no statement/account metadata). The currency column then "
             "holds a non-authoritative placeholder and the row MUST NOT be promoted to a "
             "JournalLine until a reviewer specifies the currency. Never silent-default."
@@ -88,12 +88,12 @@ class AtomicTransaction(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         PGUUID(as_uuid=True),
         ForeignKey("users.id"),
         nullable=True,
-        comment=" AC12.40.3: user_id of the reviewer who specified the currency (audit: who).",
+        comment="EPIC-012 AC12.40.3: user_id of the reviewer who specified the currency (audit: who).",
     )
     currency_resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
-        comment=" AC12.40.3: timestamp the currency was specified by a reviewer (audit: when).",
+        comment="EPIC-012 AC12.40.3: timestamp the currency was specified by a reviewer (audit: when).",
     )
     balance_after: Mapped[Decimal | None] = mapped_column(
         Numeric(18, 2),
