@@ -25,7 +25,7 @@ from src.extraction.orm.layer2 import (
 )
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import JournalEntry, JournalEntryStatus, list_opening_positions
+from src.ledger import has_posted_entries_for_source_ids_query, list_opening_positions
 from src.observability import get_logger
 
 logger = get_logger(__name__)
@@ -361,19 +361,13 @@ async def _check_reparse_identity_conflicts(
         AtomicTransaction.user_id == user_id,
         AtomicTransaction.source_documents.contains([{"doc_id": str(prior.uploaded_document_id)}]),
     )
-    posted = await db.scalar(
-        select(JournalEntry.id)
-        .where(
-            JournalEntry.user_id == user_id,
-            # A Processing leg is a SYSTEM entry that carries the id of its source transaction (#2415).
-            JournalEntry.source_type.in_((*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.SYSTEM)),
-            JournalEntry.source_id.in_(prior_ids),
-            # A leg is reconciled from the moment that it exists.
-            JournalEntry.status.in_((JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)),
-        )
-        .limit(1)
+    posted = await has_posted_entries_for_source_ids_query(
+        db,
+        user_id=user_id,
+        source_types=(*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.SYSTEM),
+        source_ids_query=prior_ids,
     )
-    if posted is not None:
+    if posted:
         raise TransactionIdentityReviewRequired(
             "Changed posted source requires correction review before reparse; existing journal entries were preserved"
         )

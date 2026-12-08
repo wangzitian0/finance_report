@@ -10,7 +10,7 @@ from src.extraction.extension._base import ExtractionError
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account
+from src.ledger import get_account_by_id
 
 
 class TransactionIdentityReviewRequired(ExtractionError):
@@ -43,7 +43,7 @@ async def source_custody_scope(
         raise TransactionIdentityReviewRequired("Transaction identity requires review: source custody changed")
     account_id = account_id or source_account
     if account_id is not None:
-        account = await db.get(Account, account_id)
+        account = await get_account_by_id(db, account_id)
         if account is None or account.user_id != user_id:
             raise ValueError("Transaction custody account belongs to another user or is missing")
         return f"account:{account_id}"

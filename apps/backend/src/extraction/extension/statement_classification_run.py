@@ -37,7 +37,7 @@ from src.extraction.extension.statement_validation import resolve_statement_tran
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import get_account_by_id, list_active_custody_accounts
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.observability import (
     get_logger,
@@ -209,23 +209,8 @@ async def _build_statement_context(
 ) -> StatementClassificationContext:
     from src.reconciliation import StatementClassificationContext
 
-    custody = await session.get(Account, statement.account_id) if statement.account_id is not None else None
-    custody_accounts = (
-        (
-            await session.execute(
-                select(Account)
-                .where(
-                    Account.user_id == user_id,
-                    Account.is_active.is_(True),
-                    Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
-                )
-                .order_by(Account.name)
-                .limit(20)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    custody = await get_account_by_id(session, statement.account_id) if statement.account_id is not None else None
+    custody_accounts = await list_active_custody_accounts(session, user_id=user_id, limit=20)
     bindings = (
         (await session.execute(select(BankCustodyBinding).where(BankCustodyBinding.user_id == user_id).limit(20)))
         .scalars()

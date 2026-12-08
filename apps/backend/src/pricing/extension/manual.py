@@ -31,10 +31,10 @@ from src.audit import JournalEntrySourceType
 from src.audit.money import to_money
 from src.audit.money.currency import normalize_currency_code
 from src.ledger import (
-    Account,
     AccountType,
     BalancedPostingCommand,
     account_service,
+    get_owned_account_or_none,
     submit_balanced_posting_command,
 )
 from src.platform import OutboxEventBus, ValidationFailedError, require_base_currency
@@ -88,13 +88,12 @@ async def _post_manual_valuation_delta(
     target_account_id: UUID,
     base_currency: str | None,
 ) -> None:
-    target = (
-        await db.execute(
-            select(Account)
-            .where(Account.id == target_account_id, Account.user_id == user_id)
-            .with_for_update(read=True, key_share=True)
-        )
-    ).scalar_one_or_none()
+    target = await get_owned_account_or_none(
+        db,
+        user_id=user_id,
+        account_id=target_account_id,
+        for_key_share=True,
+    )
     if target is None or not target.is_active:
         raise ValidationFailedError("Valuation target account not found or inactive")
     if target.currency.upper() != snapshot.currency.upper():

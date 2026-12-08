@@ -8,24 +8,15 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_BALANCE_TOLERANCE
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType, account_service
+from src.ledger import AccountType, account_service, list_custody_accounts
 
 CUSTODY_ACCOUNT_TYPES = (AccountType.ASSET, AccountType.LIABILITY)
-
-
-def is_custody_account_clause():
-    """Return SQL predicate matching active non-system custody accounts."""
-    return and_(
-        Account.type.in_(CUSTODY_ACCOUNT_TYPES),
-        Account.is_system.is_(False),
-        Account.is_active.is_(True),
-    )
 
 
 from src.extraction.base.coverage_types import (
@@ -203,13 +194,7 @@ async def get_account_statement_coverage(
     """Return statement continuity status for every active account/currency pair."""
     coverage_as_of = as_of or date.today()
 
-    account_result = await db.execute(
-        select(Account)
-        .where(Account.user_id == user_id)
-        .where(is_custody_account_clause())
-        .order_by(Account.name, Account.id)
-    )
-    accounts = list(account_result.scalars().all())
+    accounts = await list_custody_accounts(db, user_id=user_id)
     account_by_id = {account.id: account for account in accounts}
     account_ids = set(account_by_id)
 

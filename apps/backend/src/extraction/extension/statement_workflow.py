@@ -31,7 +31,7 @@ from src.extraction.extension.statement_validation import (
     reject_statement,
 )
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account
+from src.ledger import AccountLike
 from src.observability import get_logger, safe_error_message
 
 logger = get_logger(__name__)
@@ -117,7 +117,7 @@ async def approve_statement_workflow(
     user_id: UUID,
     *,
     dependencies: StatementPostingDependencies,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     base_currency: str | None = None,
     expected_source_result_digest: str | None = None,
 ) -> StatementPostingOutcome:

@@ -48,19 +48,23 @@ from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    Account,
+    AccountLike,
     AccountType,
     Direction,
-    JournalEntry,
-    JournalEntryAuthorityState,
-    JournalEntryStatus,
-    JournalLine,
+    JournalLineEntryPairView,
+    JournalLineLike,
     ValidationError,
     account_service,
-    active_journal_entry_filter,
-    current_anchored_journal_entries,
     fit_journal_memo,
+    get_account_by_id,
+    get_journal_entry_by_id,
+    get_owned_account_or_none,
     initialize_opening_positions,
+    list_active_account_movement_lines_between,
+    list_active_gap_plug_lines_for_account,
+    list_active_statement_journal_entry_ids,
+    list_legacy_unproven_statement_source_ids,
+    list_non_void_anchored_source_ids,
     list_opening_positions,
     submit_system_journal_entry,
     void_journal_entry,
@@ -173,29 +177,26 @@ async def create_uploading_statement(
 
 
 async def posted_entry_txn_ids(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
-    result = await db.execute(
-        current_anchored_journal_entries(
-            user_id=user_id,
-            target_kind="journal_command",
-            target_ids={f"statement-transaction:{txn_id}" for txn_id in txn_ids},
-        ).where(JournalEntry.status != JournalEntryStatus.VOID)
+    anchored_ids = await list_non_void_anchored_source_ids(
+        db,
+        user_id=user_id,
+        target_kind="journal_command",
+        target_ids=[f"statement-transaction:{txn_id}" for txn_id in txn_ids],
     )
     wanted = set(txn_ids)
-    return {entry.source_id for entry in result.scalars().all() if entry.source_id in wanted}
+    return {source_id for source_id in anchored_ids if source_id in wanted}
 
 
 async def legacy_entry_txn_ids(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
     """The rows of a non-void entry that has no anchor of its own (the legacy kind)."""
-    result = await db.execute(
-        select(JournalEntry.source_id).where(
-            JournalEntry.user_id == user_id,
-            JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES),
-            JournalEntry.source_id.in_(list(txn_ids)),
-            JournalEntry.decision_authority_state == JournalEntryAuthorityState.LEGACY_UNPROVEN,
-            JournalEntry.status != JournalEntryStatus.VOID,
+    return set(
+        await list_legacy_unproven_statement_source_ids(
+            db,
+            user_id=user_id,
+            source_types=STATEMENT_SOURCE_TYPES,
+            source_ids=txn_ids,
         )
     )
-    return {source_id for source_id in result.scalars() if source_id is not None}
 
 
 async def ledger_covered_txn_ids(
@@ -235,7 +236,7 @@ async def auto_create_posted_entries_for_statement(
     *,
     dependencies: StatementPostingDependencies,
     transactions: list[AtomicTransaction] | None = None,
-    preloaded_bank_account: Account | None = None,
+    preloaded_bank_account: AccountLike | None = None,
     base_currency: str | None = None,
 ) -> StatementPostingOutcome:
     """Publish ``StatementApproved`` after Stage 1 validation and delegate economic disposition."""
@@ -277,7 +278,9 @@ async def auto_create_posted_entries_for_statement(
     )
 
 
-async def resolve_statement_posting_account(db: AsyncSession, statement: StatementSummary, user_id: UUID) -> Account:
+async def resolve_statement_posting_account(
+    db: AsyncSession, statement: StatementSummary, user_id: UUID
+) -> AccountLike:
     currency = normalize_currency_code(statement.currency or "")
     if not currency:
         raise ValidationFailedError(
@@ -306,9 +309,7 @@ async def resolve_statement_posting_account(db: AsyncSession, statement: Stateme
         return resolved_account
 
     if statement.account_id:
-        account = (
-            await db.execute(select(Account).where(Account.id == statement.account_id, Account.user_id == user_id))
-        ).scalar_one_or_none()
+        account = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
         if account is None:
             raise ValidationFailedError(
                 "Statement account mapping is invalid. Confirm the target account before posting."
@@ -339,7 +340,7 @@ async def resolve_statement_posting_account(db: AsyncSession, statement: Stateme
 
 async def create_statement_account_from_confirmation(
     db: AsyncSession, statement: StatementSummary, user_id: UUID
-) -> Account:
+) -> AccountLike:
     """Resolve or auto-create the statement custody/asset account upon user confirmation."""
     document = await resolve_uploaded_document(db, statement, user_id)
     source_filename = document.original_filename if document else statement.file_hash
@@ -367,9 +368,7 @@ async def create_statement_account_from_confirmation(
             await db.flush()
             return resolved
     if statement.account_id:
-        account = (
-            await db.execute(select(Account).where(Account.id == statement.account_id, Account.user_id == user_id))
-        ).scalar_one_or_none()
+        account = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
         if account:
             return account
         raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
@@ -445,7 +444,7 @@ async def validate_statement_period_unique(
         )
 
 
-def _signed_line_amount(line: JournalLine, *, debit_normal: bool) -> Decimal:
+def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:
     return line.amount if (line.direction == Direction.DEBIT) == debit_normal else -line.amount
 
 
@@ -531,26 +530,15 @@ async def _void_entries_of_transactions(
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
     )
-    active_entries = (
-        (
-            await db.execute(
-                select(JournalEntry)
-                .where(
-                    JournalEntry.user_id == user_id,
-                    JournalEntry.source_id.in_(txn_ids),
-                    JournalEntry.source_type.in_((*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.SYSTEM)),
-                    JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
-                    ~JournalEntry.memo.startswith("VOID: "),
-                )
-                .order_by(JournalEntry.entry_date, JournalEntry.id)
-            )
-        )
-        .scalars()
-        .all()
+    active_entry_ids = await list_active_statement_journal_entry_ids(
+        db,
+        user_id=user_id,
+        source_ids=txn_ids,
+        source_types=(*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.SYSTEM),
     )
-    for entry in active_entries:
-        await _void_reconciled_entry(db, entry.id, user_id=user_id, base_currency=resolved_base_currency, reason=reason)
-    return len(active_entries)
+    for entry_id in active_entry_ids:
+        await _void_reconciled_entry(db, entry_id, user_id=user_id, base_currency=resolved_base_currency, reason=reason)
+    return len(active_entry_ids)
 
 
 async def release_statement_ledger_effects(
@@ -584,29 +572,19 @@ async def release_statement_ledger_effects(
 
 async def _active_gap_plug_entries_for_account(
     db: AsyncSession, user_id: UUID, account_id: UUID
-) -> list[tuple[JournalEntry, JournalLine]]:
-    rows = (
-        await db.execute(
-            select(JournalEntry, JournalLine)
-            .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
-            .where(
-                JournalEntry.user_id == user_id,
-                JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
-                ~JournalEntry.memo.startswith("VOID: "),
-                JournalLine.account_id == account_id,
-                JournalLine.event_type == account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
-            )
-            .order_by(JournalEntry.entry_date, JournalEntry.id)
-        )
-    ).all()
-    return [(entry, line) for entry, line in rows]
+) -> list[JournalLineEntryPairView]:
+    return await list_active_gap_plug_lines_for_account(
+        db,
+        user_id=user_id,
+        account_id=account_id,
+        event_type=account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+    )
 
 
 async def _non_plug_account_movement_between(
     db: AsyncSession,
     user_id: UUID,
-    account: Account,
+    account: AccountLike,
     *,
     after_date: date,
     before_date: date,
@@ -614,25 +592,20 @@ async def _non_plug_account_movement_between(
 ) -> Decimal:
     if before_date <= after_date + timedelta(days=1):
         return Decimal("0")
-    rows = (
-        await db.execute(
-            select(JournalEntry, JournalLine)
-            .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
-            .where(
-                JournalEntry.user_id == user_id,
-                active_journal_entry_filter(JournalEntry),
-                JournalLine.account_id == account.id,
-                JournalEntry.entry_date > after_date,
-                JournalEntry.entry_date < before_date,
-            )
-        )
-    ).all()
+    rows = await list_active_account_movement_lines_between(
+        db,
+        user_id=user_id,
+        account_id=account.id,
+        after_date=after_date,
+        before_date=before_date,
+    )
     debit_normal = account.type in (AccountType.ASSET, AccountType.EXPENSE)
     return sum(
         (
-            _signed_line_amount(line, debit_normal=debit_normal)
-            for entry, line in rows
-            if entry.id not in opening_entry_ids and line.event_type != account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE
+            _signed_line_amount(pair.line, debit_normal=debit_normal)
+            for pair in rows
+            if pair.entry.id not in opening_entry_ids
+            and pair.line.event_type != account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE
         ),
         Decimal("0"),
     )
@@ -676,7 +649,7 @@ async def reconcile_account_statement_chain(
     from src.audit.money import to_money
     from src.extraction.extension.statement_contribution import resolve_statement_contribution
 
-    account = await db.get(Account, account_id)
+    account = await get_account_by_id(db, account_id)
     if account is None or account.user_id != user_id:
         return False
 
@@ -719,17 +692,17 @@ async def reconcile_account_statement_chain(
 
     if not approved_rows:
         changed = False
-        for entry, _line in existing_plugs:
+        for pair in existing_plugs:
             await _void_reconciled_entry(
                 db,
-                entry.id,
+                pair.entry.id,
                 user_id=user_id,
                 base_currency=base_currency,
                 reason="All statements for account retired or rejected",
             )
             changed = True
         if existing_opening is not None and existing_opening.journal_entry_id is not None:
-            entry_obj = await db.get(JournalEntry, existing_opening.journal_entry_id)
+            entry_obj = await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
             if existing_opening.source_decision is not None or (
                 entry_obj is not None and entry_obj.memo == "Opening balance (statement import)"
             ):
@@ -759,7 +732,7 @@ async def reconcile_account_statement_chain(
             raise ValidationFailedError("Opening balance authority needs review")
         if existing_opening.effective_date < earliest.period_start:
             existing_entry_obj = (
-                await db.get(JournalEntry, existing_opening.journal_entry_id)
+                await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
                 if existing_opening.journal_entry_id is not None
                 else None
             )
@@ -791,19 +764,19 @@ async def reconcile_account_statement_chain(
                 )
 
     if need_opening_post:
-        remaining_plugs: list[tuple[JournalEntry, JournalLine]] = []
-        for entry, line in existing_plugs:
-            if entry.entry_date < earliest.period_start:
+        remaining_plugs: list[JournalLineEntryPairView] = []
+        for pair in existing_plugs:
+            if pair.entry.entry_date < earliest.period_start:
                 await _void_reconciled_entry(
                     db,
-                    entry.id,
+                    pair.entry.id,
                     user_id=user_id,
                     base_currency=base_currency,
                     reason="Superseded by statement chain reconciliation",
                 )
                 changed = True
             else:
-                remaining_plugs.append((entry, line))
+                remaining_plugs.append(pair)
         existing_plugs = remaining_plugs
         source_decision_id = None
         if earliest.current_extraction_result_id is not None:
@@ -888,7 +861,8 @@ async def reconcile_account_statement_chain(
 
     debit_normal = account.type in (AccountType.ASSET, AccountType.EXPENSE)
     kept_pairs: set[tuple[str, str]] = set()
-    for entry, line in existing_plugs:
+    for pair in existing_plugs:
+        entry, line = pair.entry, pair.line
         tags = line.tags if isinstance(line.tags, dict) else {}
         pair_key = (str(tags.get("gap_from_statement_id") or ""), str(tags.get("gap_to_statement_id") or ""))
         signed_existing = _signed_line_amount(line, debit_normal=debit_normal)
@@ -1028,7 +1002,7 @@ async def try_auto_post_statement_opening_balance(
     )
     typed_balances = statement.typed_currency_balances()
     if len(typed_balances) > 1:
-        primary_account = await db.get(Account, statement.account_id)
+        primary_account = await get_account_by_id(db, statement.account_id)
         primary_currency = normalize_currency_code(
             (primary_account.currency if primary_account is not None else None) or statement.currency or ""
         )
