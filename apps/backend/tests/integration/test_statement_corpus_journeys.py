@@ -14,7 +14,7 @@ from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 from tests.api._statement_router_fixtures import approve_reviewed
 from tests.factories import AccountFactory, seed_parsed_statement
 
-pytestmark = [pytest.mark.integration, pytest.mark.e2e]
+pytestmark = [pytest.mark.integration]
 READINGS_DIR = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "readings"
 
 CORPUS_FINGERPRINTS: tuple[str, ...] = (

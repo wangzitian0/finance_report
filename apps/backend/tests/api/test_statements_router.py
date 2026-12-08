@@ -502,6 +502,15 @@ async def test_retry_statement_completion_and_failure(
         refreshed = await db.get(StatementSummary, stmt_id, populate_existing=True)
         assert resp.json()["state"] in ("requested", "running") and refreshed.status == BankStatementStatus.PARSING
     await statement_pipeline.wait_for_parse_tasks()
+    final = await db.get(StatementSummary, stmt_id, populate_existing=True)
+    assert final is not None
+    if fail_retry:
+        assert final.status == BankStatementStatus.REJECTED
+        assert "Retry failed" in (final.validation_error or "")
+    else:
+        assert final.status == BankStatementStatus.PARSED
+        assert final.confidence_score == 95
+        assert final.validation_error is None
 
 
 @pytest.mark.parametrize(
@@ -515,28 +524,42 @@ async def test_retry_statement_completion_and_failure(
 async def test_background_parse_error_logging(
     client: AsyncClient, db, monkeypatch, test_user, storage_stub, is_retry, exc
 ):
+    import structlog.testing
+
     started = time.monotonic()
     monkeypatch.setattr(statement_parsing_mod, "PARSE_RETRY_DELAY_SECONDS", 0)
     _patch_parse_document(monkeypatch, test_user.id, side_effect=exc)
-    if is_retry:
-        statement = await add_statement(
-            db, test_user.id, "hash_retry", confidence=80, status=BankStatementStatus.REJECTED
-        )
-        await seed_uploaded_document(db, statement, file_path="path")
-        await db.commit()
-        resp = await client.post(f"/statements/{statement.id}/runs", json={})
-        stmt_id = statement.id
-    else:
-        resp = await _post_upload(client, "statement.pdf", b"content")
-        stmt_id = resp.json()["id"]
-    assert resp.status_code == status.HTTP_202_ACCEPTED
-    await statement_pipeline.wait_for_parse_tasks()
+    with structlog.testing.capture_logs() as logs:
+        if is_retry:
+            statement = await add_statement(
+                db, test_user.id, "hash_retry", confidence=80, status=BankStatementStatus.REJECTED
+            )
+            await seed_uploaded_document(db, statement, file_path="path")
+            await db.commit()
+            resp = await client.post(f"/statements/{statement.id}/runs", json={})
+            stmt_id = statement.id
+        else:
+            resp = await _post_upload(client, "statement.pdf", b"content")
+            stmt_id = resp.json()["id"]
+        assert resp.status_code == status.HTTP_202_ACCEPTED
+        await statement_pipeline.wait_for_parse_tasks()
     refreshed = await db.get(StatementSummary, stmt_id, populate_existing=True)
     assert refreshed is not None and time.monotonic() - started < 5
     if isinstance(exc, ExtractionError):
         assert refreshed.status == BankStatementStatus.REJECTED
-    elif is_retry:
-        assert refreshed.status in (BankStatementStatus.PARSING, BankStatementStatus.REJECTED)
+        assert "Failed to parse PDF" in (refreshed.validation_error or "")
+        assert any(
+            entry.get("event") == "statement.parse.failed" and entry.get("statement_id") == str(stmt_id)
+            for entry in logs
+        ), logs
+    else:
+        assert refreshed.status == BankStatementStatus.PARSING
+        assert any(
+            entry.get("event") == "statement.parse.async_task.failed"
+            and entry.get("statement_id") == str(stmt_id)
+            and entry.get("error_type") == "Exception"
+            for entry in logs
+        ), logs
 
 
 @pytest.mark.parametrize("storage_fails", [False, True])

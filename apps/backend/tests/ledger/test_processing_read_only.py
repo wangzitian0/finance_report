@@ -18,12 +18,14 @@ from src.ledger import (
     get_processing_balance,
     get_unpaired_transfers,
     list_processing_transfer_legs,
+    list_processing_transfer_legs_page,
 )
 from src.ledger.orm.account import Account
 from src.ledger.extension import processing
 from src.reconciliation import score_description
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account
+from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
 
@@ -95,3 +97,48 @@ async def test_AC_ledger_71_6_two_processing_accounts_resolve_to_the_oldest_and_
     error.assert_called_once()
     assert error.call_args.kwargs["user_id"] == str(user.id)
     assert len(error.call_args.kwargs["account_ids"]) == 2
+
+
+async def test_list_processing_transfer_legs_page_uses_sql_limit_offset_and_exclusions(db, test_user):
+    bank = await make_account(db, test_user.id, "SGD bank", AccountType.ASSET, "SGD", commit=True)
+    e1 = await create_transfer_out_entry(
+        db,
+        user_id=test_user.id,
+        source_account_id=bank.id,
+        amount=Decimal("10.00"),
+        txn_date=date(2025, 1, 1),
+        description="Leg 1",
+        currency="SGD",
+    )
+    e2 = await create_transfer_out_entry(
+        db,
+        user_id=test_user.id,
+        source_account_id=bank.id,
+        amount=Decimal("20.00"),
+        txn_date=date(2025, 1, 2),
+        description="Leg 2",
+        currency="SGD",
+    )
+    e3 = await create_transfer_out_entry(
+        db,
+        user_id=test_user.id,
+        source_account_id=bank.id,
+        amount=Decimal("30.00"),
+        txn_date=date(2025, 1, 3),
+        description="Leg 3",
+        currency="SGD",
+    )
+    await db.commit()
+    with capture_sql(db) as sql:
+        page, total = await list_processing_transfer_legs_page(
+            db,
+            test_user.id,
+            currency="SGD",
+            exclude_entry_ids={e3.id},
+            limit=1,
+            offset=1,
+        )
+    assert total == 2
+    assert len(page) == 1 and page[0]["entry_id"] == e1.id
+    assert e2.id != page[0]["entry_id"]
+    assert any("LIMIT" in stmt.upper() and "OFFSET" in stmt.upper() for stmt in sql), sql

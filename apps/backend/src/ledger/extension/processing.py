@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -308,31 +308,7 @@ async def get_unpaired_transfers(
     ]
 
 
-async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, currency: str) -> list[dict]:
-    _ = currency
-    processing = await find_processing_account(db, user_id)
-    if processing is None:
-        return []
-    entries = (
-        (
-            await db.execute(
-                select(JournalEntry)
-                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
-                .where(
-                    JournalLine.account_id == processing.id,
-                    JournalEntry.user_id == user_id,
-                    active_journal_entry_filter(JournalEntry),
-                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                )
-                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
-                .order_by(JournalEntry.entry_date.desc())
-            )
-        )
-        .scalars()
-        .unique()
-        .all()
-    )
-
+def _format_processing_transfer_legs(entries: Sequence[JournalEntry], processing: Account) -> list[dict]:
     today = date.today()
     proc_ccy = Currency.of(processing.currency).code
     legs: list[dict] = []
@@ -363,6 +339,97 @@ async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, curr
             }
         )
     return legs
+
+
+async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, currency: str) -> list[dict]:
+    _ = currency
+    processing = await find_processing_account(db, user_id)
+    if processing is None:
+        return []
+    entries = (
+        (
+            await db.execute(
+                select(JournalEntry)
+                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(
+                    JournalLine.account_id == processing.id,
+                    JournalEntry.user_id == user_id,
+                    active_journal_entry_filter(JournalEntry),
+                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                )
+                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+                .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
+            )
+        )
+        .scalars()
+        .unique()
+        .all()
+    )
+    return _format_processing_transfer_legs(entries, processing)
+
+
+async def list_processing_transfer_legs_page(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    currency: str,
+    exclude_entry_ids: Collection[UUID] = (),
+    limit: int,
+    offset: int,
+) -> tuple[list[dict], int]:
+    """Return one SQL-paginated slice of Processing transfer legs and total matching count."""
+    _ = currency
+    processing = await find_processing_account(db, user_id)
+    if processing is None:
+        return [], 0
+    where = [
+        JournalLine.account_id == processing.id,
+        JournalEntry.user_id == user_id,
+        active_journal_entry_filter(JournalEntry),
+        JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+    ]
+    if exclude_entry_ids:
+        where.append(JournalEntry.id.not_in(exclude_entry_ids))
+    total = int(
+        (
+            await db.scalar(
+                select(func.count(func.distinct(JournalEntry.id)))
+                .select_from(JournalEntry)
+                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(*where)
+            )
+        )
+        or 0
+    )
+    page_ids = list(
+        (
+            await db.scalars(
+                select(JournalEntry.id)
+                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(*where)
+                .group_by(JournalEntry.id, JournalEntry.entry_date)
+                .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+    )
+    if not page_ids:
+        return [], total
+    entries = (
+        (
+            await db.execute(
+                select(JournalEntry)
+                .where(JournalEntry.id.in_(page_ids))
+                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+                .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
+            )
+        )
+        .scalars()
+        .unique()
+        .all()
+    )
+    return _format_processing_transfer_legs(entries, processing), total
 
 
 def _split_line_payload(
