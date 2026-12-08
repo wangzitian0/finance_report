@@ -7,13 +7,12 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ledger import Account, JournalEntry, JournalLine
+from src.ledger import get_owned_account_or_none, list_account_lineage_lines
 from src.observability import get_logger
 from src.pricing import FxWarning
-from src.reporting.extension._core import _get_fx_rates_map, _ledger_lines_query
+from src.reporting.extension._core import _get_fx_rates_map
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _normalize_currency,
@@ -40,24 +39,19 @@ async def get_account_lineage(
     a ``journal_line`` evidence anchor for drill-down. Amounts are signed using
     the same accounting rules and converted into the report currency.
     """
-    account = await db.scalar(select(Account).where(Account.id == account_id).where(Account.user_id == user_id))
+    account = await get_owned_account_or_none(db, user_id=user_id, account_id=account_id)
     if account is None:
         raise ReportError(f"Account {account_id} not found", status_code=404)
 
     target_currency = _normalize_currency(currency or account.currency)
 
-    line_stmt = _ledger_lines_query(
-        JournalLine,
-        JournalEntry,
-        user_id=user_id,
-        account_id=account_id,
-        start_date=start_date,
+    rows = await list_account_lineage_lines(
+        db,
+        user_id,
+        account_id,
         as_of_date=as_of_date,
-        join_account=False,
-        exclude_fx_revaluation=False,
-    ).order_by(JournalEntry.entry_date.desc(), JournalLine.created_at.desc())
-
-    rows = (await db.execute(line_stmt)).all()
+        start_date=start_date,
+    )
     currencies = {line.currency.upper() for line, _entry in rows}
     fx_warnings: list[FxWarning] = []
     fx_rates = (

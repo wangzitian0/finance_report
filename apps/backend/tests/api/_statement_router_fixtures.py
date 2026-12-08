@@ -25,7 +25,9 @@ from src.extraction.extension.result_contract import build_statement_extraction_
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType, JournalEntry
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.runtime import StorageError
 

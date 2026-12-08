@@ -15,14 +15,13 @@ from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     fit_journal_memo,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation.base import detect_transfer_pattern
 from src.reconciliation.base.config import DEFAULT_CONFIG, ReconciliationConfig
 from src.reconciliation.extension.candidate_policy import (

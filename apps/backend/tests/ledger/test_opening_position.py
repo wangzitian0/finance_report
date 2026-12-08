@@ -31,10 +31,8 @@ from src.extraction.extension.reviewed_statement_envelope import persist_stateme
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.ledger import (
-    Account,
     AccountType,
     JournalEntryStatus,
-    JournalLine,
     ValidationError,
     get_opening_balance_readiness,
     initialize_opening_positions,
@@ -43,6 +41,8 @@ from src.ledger import (
     validate_journal_balance,
     void_journal_entry,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalLine
 from src.ledger.extension.anchored_posting import SystemJournalCommandPolicy, submit_system_journal_entry
 from src.ledger.extension.opening_positions import record_opening_position
 from src.request_context import RequestContext

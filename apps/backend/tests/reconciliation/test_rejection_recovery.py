@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.composition import compose_reviewed_disposition_dependencies
 from src.extraction import BankStatementStatus, EconomicIntent, TransactionDirection
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import AccountType, JournalEntry
+from src.ledger import AccountType
+from src.ledger.orm.journal import JournalEntry
 from src.platform import ResourceNotFoundError
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch

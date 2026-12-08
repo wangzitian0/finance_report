@@ -10,7 +10,8 @@ from sqlalchemy import select
 pytestmark = pytest.mark.integration
 from src.extraction import BankStatementStatus, DocumentSource
 from src.extraction.extension.service import ExtractionService
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from tests._support.statement_fixtures import pdf_with_text
 from tests.statement_ingestion import parse_and_load_statement_projection
 

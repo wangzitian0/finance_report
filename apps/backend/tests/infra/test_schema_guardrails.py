@@ -272,6 +272,8 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
     assert len(Base.metadata.tables) == 50
     assert {"counter_tally", "report_snapshots", "users", "outbox"} <= set(Base.metadata.tables)
     assert "JournalAuditLog" not in ledger_pkg.__all__
+    assert not hasattr(ledger_pkg, "JournalLine")
+    assert not hasattr(ledger_pkg, "_OpeningPositionRecord")
     assert "AtomicPosition" not in extraction_pkg.__all__
     for hidden_attr in (
         "AtomicPosition",
@@ -288,6 +290,7 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
         "audit",
         "extraction",
         "identity",
+        "ledger",
         "platform",
         "portfolio",
         "pricing",

@@ -43,7 +43,8 @@ from src.reconciliation.extension.transaction_classification import (
     write_answers,
 )
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed
 
 

@@ -39,7 +39,12 @@ from src.reconciliation.extension.transaction_classification import CategoryProp
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
-from src.ledger import Account, AccountType, Entry, post_entry
+from src.ledger import (
+    AccountType,
+    Entry,
+    post_entry,
+)
+from src.ledger.orm.account import Account
 from src.runtime import StorageService
 from tests._support.fake_llm import install_fake_model
 from tests._support.trusted_year import TRUSTED_YEAR_SCENARIO

@@ -8,7 +8,6 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
@@ -17,7 +16,11 @@ from src.extraction import (
     StatementDataQualityRow,
     list_active_statement_summaries_for_data_quality,
 )
-from src.ledger import Account, JournalEntry, JournalEntryStatus, account_service
+from src.ledger import (
+    account_service,
+    count_posted_journal_entries,
+    list_account_names_by_ids,
+)
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.pricing import NoObservationError, PricingError
@@ -181,16 +184,7 @@ async def compute_personal_data_quality(
 
     account_ids = {s.account_id for s in raw_statements if s.account_id is not None}
     account_names_by_id: dict[UUID, str] = (
-        {
-            aid: name
-            for aid, name in (
-                await db.execute(
-                    select(Account.id, Account.name).where(Account.id.in_(account_ids), Account.user_id == user_id)
-                )
-            ).all()
-        }
-        if account_ids
-        else {}
+        await list_account_names_by_ids(db, user_id=user_id, account_ids=account_ids) if account_ids else {}
     )
 
     statements_by_account: dict[str, list[StatementDataQualityRow]] = {}
@@ -326,14 +320,7 @@ async def compute_personal_data_quality(
         first_gap_month = material_gaps[0].missing_months[0]
 
     stats = await get_reconciliation_stats(db, user_id)
-    posted_entry_count = (
-        await db.scalar(
-            select(func.count())
-            .select_from(JournalEntry)
-            .where(JournalEntry.user_id == user_id, JournalEntry.status == JournalEntryStatus.POSTED)
-        )
-        or 0
-    )
+    posted_entry_count = await count_posted_journal_entries(db, user_id)
     has_unanchored_activity = not raw_statements and (stats.total_transactions > 0 or posted_entry_count > 0)
     is_empty_ledger = not raw_statements and stats.total_transactions == 0 and posted_entry_count == 0
 

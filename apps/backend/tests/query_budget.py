@@ -19,14 +19,13 @@ from src.reconciliation.orm.classification import ClassificationRule, Transactio
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryAuthorityState,
     JournalEntryStatus,
-    JournalLine,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 

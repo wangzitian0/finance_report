@@ -31,7 +31,13 @@ from src.extraction.extension.disposition_trace import (
 )
 from src.extraction.extension.review_queue import StatementEntryRequest, create_entries_from_txns, create_entry_from_txn
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import Account, Direction, JournalEntry, JournalEntryStatus, JournalLine, ValidationError
+from src.ledger import (
+    Direction,
+    JournalEntryStatus,
+    ValidationError,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from tests.extraction._statement_run_helpers import make_account
 from tests.factories import AtomicTransactionFactory, seed_parsed_statement
 from tests.query_budget import capture_sql as _capture_sql

@@ -12,7 +12,12 @@ from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction import BankStatementStatus, EconomicIntent, Stage1Status, load_evidence_lineage
 from src.extraction.extension import statement_validation as statement_validation_mod
 from src.extraction.extension.review_queue import create_entry_from_txn
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.platform import DomainError
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch

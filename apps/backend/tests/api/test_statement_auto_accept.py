@@ -21,7 +21,12 @@ from src.extraction.extension.disposition_policy import (
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.reconciliation.extension.transaction_classification import CategoryProposal
 from src.reconciliation.orm.classification import TransactionClassification
-from src.ledger import PROCESSING_ACCOUNT_CODE, Account, Direction, JournalEntry
+from src.ledger import (
+    PROCESSING_ACCOUNT_CODE,
+    Direction,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 from tests.api._statement_router_fixtures import (
     add_txn,

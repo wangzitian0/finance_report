@@ -12,7 +12,8 @@ from sqlalchemy import select
 from src.audit import STATEMENT_SOURCE_TYPES
 from src.extraction import BankStatementStatus, resolve_statement_conflicts
 from src.identity import create_access_token
-from src.ledger import AccountType, JournalEntry
+from src.ledger import AccountType
+from src.ledger.orm.journal import JournalEntry
 from tests.api._statement_router_fixtures import (
     add_reviewed_disposition_rule,
     add_statement,

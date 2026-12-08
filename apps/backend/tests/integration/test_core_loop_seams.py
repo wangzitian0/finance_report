@@ -39,7 +39,13 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.llm import ModelFailureKind
 from src.llm.extension.agent import CallSite, model_call_failed
 from src.reconciliation.extension.review_queue import _get_locked_pending_match

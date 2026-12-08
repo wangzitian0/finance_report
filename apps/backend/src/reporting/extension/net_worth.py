@@ -7,11 +7,14 @@ from decimal import Decimal, localcontext
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
-from src.ledger import Account, AccountType, JournalEntry, JournalLine
+from src.ledger import (
+    AccountType,
+    aggregate_category_breakdown_buckets,
+    aggregate_net_worth_ledger_buckets,
+)
 from src.platform import require_base_currency
 from src.pricing import (
     ManualValuationLiquidityClass,
@@ -22,7 +25,6 @@ from src.pricing import (
 )
 from src.reporting.base.types import DEFAULT_INCLUDE_RESTRICTED
 from src.reporting.extension._core import (
-    _ledger_lines_query,
     _load_accounts,
     _prefetch_fx_rates,
     _require_prefetched_rate,
@@ -257,39 +259,22 @@ async def _ledger_net_worth_balances(
 ) -> list[tuple[dict[UUID, Decimal], dict[UUID, Decimal], list[str]]]:
     """Return asset/liability ledger balances and missing FX currencies for each point date."""
     first_point = point_dates[0]
-    signed_columns = (JournalLine.account_id, Account.type, Account.name, JournalLine.currency, JournalLine.direction)
-
-    def movement_query(
-        *extra_columns: Any,
-        as_of: date,
-        as_of_inclusive: bool = True,
-        start: date | None = None,
-    ) -> Any:
-        return _ledger_lines_query(
-            *signed_columns,
-            *extra_columns,
-            func.sum(JournalLine.amount).label("total"),
-            user_id=user_id,
-            account_types=(AccountType.ASSET, AccountType.LIABILITY),
-            start_date=start,
-            as_of_date=as_of,
-            as_of_inclusive=as_of_inclusive,
-        ).group_by(*signed_columns, *extra_columns)
-
-    opening_rows = (await db.execute(movement_query(as_of=first_point, as_of_inclusive=False))).all()
-    daily_rows = (
-        await db.execute(movement_query(JournalEntry.entry_date, start=first_point, as_of=point_dates[-1]))
-    ).all()
+    opening_rows = await aggregate_net_worth_ledger_buckets(
+        db, user_id, as_of_date=first_point, as_of_inclusive=False, group_by_entry_date=False
+    )
+    daily_rows = await aggregate_net_worth_ledger_buckets(
+        db, user_id, start_date=first_point, as_of_date=point_dates[-1], group_by_entry_date=True
+    )
 
     account_types: dict[UUID, AccountType] = {}
     running: dict[tuple[UUID, str], Decimal] = {}
 
     def apply(row: Any) -> None:
-        account_types[row.account_id] = row.type
-        if liability_names is not None and row.type == AccountType.LIABILITY:
-            liability_names[row.account_id] = row.name
+        account_types[row.account_id] = row.account_type
+        if liability_names is not None and row.account_type == AccountType.LIABILITY:
+            liability_names[row.account_id] = row.account_name
         key = (row.account_id, row.currency.upper())
-        running[key] = running.get(key, Decimal("0")) + _signed_amount(row.type, row.direction, row.total)
+        running[key] = running.get(key, Decimal("0")) + _signed_amount(row.account_type, row.direction, row.total)
 
     first_seen: dict[str, date] = {}
     for row in opening_rows:
@@ -514,18 +499,9 @@ async def get_category_breakdown(
     account_map = {account.id: account for account in accounts}
     balances: dict[UUID, Decimal] = {account.id: Decimal("0") for account in accounts}
 
-    agg_stmt = _ledger_lines_query(
-        Account.id.label("account_id"),
-        JournalLine.currency,
-        JournalLine.direction,
-        func.sum(JournalLine.amount).label("total"),
-        user_id=user_id,
-        account_types=(breakdown_type,),
-        start_date=start_date,
-        as_of_date=today,
-        exclude_fx_revaluation=False,
-    ).group_by(Account.id, JournalLine.currency, JournalLine.direction)
-    rows = (await db.execute(agg_stmt)).all()
+    rows = await aggregate_category_breakdown_buckets(
+        db, user_id, breakdown_type, start_date=start_date, as_of_date=today
+    )
     fx_needs = [
         (row.currency, target_currency, today, start_date, today)
         for row in rows

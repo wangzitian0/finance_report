@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.identity import create_access_token
 from src.identity.extension.sql import User
-from src.ledger import Account
+from src.ledger.orm.account import Account
 
 
 def _auth_headers(user_id: object) -> dict[str, str]:

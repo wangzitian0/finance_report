@@ -11,7 +11,8 @@ from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransacti
 from src.reconciliation.orm.classification import ClassificationRule
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio import DividendType, InvestmentTransactionType
 from src.portfolio.orm.portfolio import DividendIncome, InvestmentLot, InvestmentTransaction
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource

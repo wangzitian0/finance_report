@@ -6,7 +6,6 @@ from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
@@ -17,7 +16,14 @@ from src.audit import (
     normalize_currency_code,
     to_money,
 )
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine, active_journal_entry_filter
+from src.ledger import (
+    AccountLike,
+    AccountType,
+    Direction,
+    JournalLineLike,
+    latest_active_journal_entry_date,
+    list_active_ledger_lines_with_accounts,
+)
 from src.observability import ErrorIds, get_logger
 from src.platform import ValidationFailedError, require_base_currency
 from src.pricing import (
@@ -28,7 +34,6 @@ from src.pricing import (
     PricingError,
     list_current_manual_valuation_facts,
 )
-from src.reporting.extension._core import _ledger_lines_query
 from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
 from src.reporting.base.package_types import (
     AnnualizedIncomeScheduleHolding,
@@ -50,28 +55,20 @@ async def generate_annualized_income_schedule(
 ) -> AnnualizedIncomeScheduleResponse:
     """Return report-ready annualized income and restricted compensation."""
     if as_of_date is None:
-        latest_entry_date = await db.scalar(
-            select(func.max(JournalEntry.entry_date))
-            .where(JournalEntry.user_id == user_id)
-            .where(active_journal_entry_filter(JournalEntry))
-        )
+        latest_entry_date = await latest_active_journal_entry_date(db, user_id)
         report_date = latest_entry_date or date.today()
     else:
         report_date = as_of_date
     start_date = report_date - timedelta(days=365)
-    income_result = await db.execute(
-        _ledger_lines_query(
-            JournalLine,
-            Account,
-            user_id=user_id,
-            account_types=(AccountType.INCOME,),
-            start_date=start_date,
-            start_inclusive=False,
-            as_of_date=report_date,
-            exclude_fx_revaluation=False,
-        )
+    income_rows = await list_active_ledger_lines_with_accounts(
+        db,
+        user_id,
+        account_types=(AccountType.INCOME,),
+        start_date=start_date,
+        start_inclusive=False,
+        as_of_date=report_date,
+        exclude_fx_revaluation=False,
     )
-    income_rows = income_result.all()
 
     reporting_currency = normalize_currency_code(require_base_currency(currency))
     target_ccy = Currency(reporting_currency)
@@ -88,7 +85,7 @@ async def generate_annualized_income_schedule(
     )
 
     fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
-    resolved_lines: list[tuple[JournalLine, Account, Money]] = []
+    resolved_lines: list[tuple[JournalLineLike, AccountLike, Money]] = []
     for line, account in income_rows:
         line_money = (
             line.money

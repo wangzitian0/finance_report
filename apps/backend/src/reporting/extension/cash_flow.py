@@ -10,21 +10,19 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Select, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from src.audit import JournalEntrySourceType, text_digest
 from src.ledger import (
-    Account,
+    AccountLike,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryAuthorityState,
-    JournalLine,
     ProcessingAccount,
     account_service,
-    active_journal_entry_filter,
+    has_unbacked_asset_cash_lines as _has_unbacked_asset_cash_lines,
+    list_accounts_by_ids,
+    list_cash_event_rows,
 )
 from src.platform import require_base_currency
 from src.pricing import PrefetchedFxRates
@@ -141,8 +139,8 @@ def _gap_months_between(gap_start: str | None, gap_end: str | None) -> list[str]
 @dataclass(frozen=True, slots=True)
 class _CashEvent:
     entry: _EntryFacts
-    cash_lines: tuple[tuple[_LineFacts, Account], ...]
-    counterpart_lines: tuple[tuple[_LineFacts, Account], ...]
+    cash_lines: tuple[tuple[_LineFacts, AccountLike], ...]
+    counterpart_lines: tuple[tuple[_LineFacts, AccountLike], ...]
 
     @property
     def has_authoritative_decision(self) -> bool:
@@ -222,17 +220,14 @@ async def _load_cash_events(
     *,
     end_date: date,
     cash_account_ids: frozenset[UUID],
-    account_by_id: dict[UUID, Account],
+    account_by_id: dict[UUID, AccountLike],
 ) -> tuple[_CashEvent, ...]:
     """Load complete cash-touching entries belonging solely to the tenant (#2583)."""
-    rows = (
-        await db.execute(_cash_event_rows_statement(user_id, end_date=end_date, cash_account_ids=cash_account_ids))
-    ).all()
+    rows = await list_cash_event_rows(db, user_id, end_date=end_date, cash_account_ids=cash_account_ids)
     missing_account_ids = {row.account_id for row in rows}.difference(account_by_id)
     if missing_account_ids:
-        added = await db.scalars(select(Account).where(Account.user_id == user_id, Account.id.in_(missing_account_ids)))
-        account_by_id.update((account.id, account) for account in added)
-    grouped: dict[UUID, tuple[_EntryFacts, list[tuple[_LineFacts, Account]]]] = {}
+        account_by_id.update(await list_accounts_by_ids(db, user_id=user_id, account_ids=missing_account_ids))
+    grouped: dict[UUID, tuple[_EntryFacts, list[tuple[_LineFacts, AccountLike]]]] = {}
     for row in rows:
         group = grouped.get(row.entry_id)
         if group is None:
@@ -277,61 +272,6 @@ async def _load_cash_events(
             )
         )
     return tuple(events)
-
-
-def _cash_event_rows_statement(
-    user_id: UUID,
-    *,
-    end_date: date,
-    cash_account_ids: frozenset[UUID] | None = None,
-) -> Select[tuple[Any, ...]]:
-    """Build the complete-entry query so tenant predicates remain directly provable."""
-    foreign_line = aliased(JournalLine)
-    foreign_account = aliased(Account)
-    cash_line = aliased(JournalLine)
-    has_foreign_account = exists(
-        select(foreign_line.id)
-        .join(foreign_account, foreign_line.account_id == foreign_account.id)
-        .where(foreign_line.journal_entry_id == JournalEntry.id)
-        .where(foreign_account.user_id != user_id)
-    )
-    stmt = (
-        select(
-            JournalLine.id.label("line_id"),
-            JournalLine.direction,
-            JournalLine.amount,
-            JournalLine.currency,
-            JournalLine.event_type,
-            JournalLine.tags["economic_category"].astext.label("economic_category"),
-            JournalLine.tags["gap_start"].astext.label("gap_start"),
-            JournalLine.tags["gap_end"].astext.label("gap_end"),
-            Account.id.label("account_id"),
-            JournalEntry.id.label("entry_id"),
-            JournalEntry.entry_date,
-            JournalEntry.memo,
-            JournalEntry.source_type,
-            JournalEntry.source_id,
-            JournalEntry.decision_anchor_id,
-            JournalEntry.decision_authority_state,
-        )
-        .join(Account, JournalLine.account_id == Account.id)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .where(JournalEntry.user_id == user_id)
-        .where(Account.user_id == user_id)
-        .where(~has_foreign_account)
-        .where(active_journal_entry_filter(JournalEntry))
-        .where(JournalEntry.entry_date <= end_date)
-        .order_by(JournalEntry.entry_date, JournalEntry.id, JournalLine.id)
-    )
-    if cash_account_ids is not None:
-        has_cash_leg = exists(
-            select(cash_line.id).where(
-                cash_line.journal_entry_id == JournalEntry.id,
-                cash_line.account_id.in_(cash_account_ids),
-            )
-        )
-        stmt = stmt.where(has_cash_leg)
-    return stmt
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,7 +413,7 @@ def _line_record(event: _CashEvent, line_id: str, amount: Decimal, lineage: dict
 
 
 def _select_cash_account_ids(
-    accounts: Sequence[Account], cash_account_ids: frozenset[UUID] | None
+    accounts: Sequence[AccountLike], cash_account_ids: frozenset[UUID] | None
 ) -> tuple[frozenset[UUID], frozenset[UUID]]:
     """Return effective cash account IDs (including system Processing) and exact selected IDs."""
     account_ids = {account.id for account in accounts}
@@ -502,34 +442,6 @@ def _select_cash_account_ids(
             if account.is_system and account.code == _PROCESSING_ACCOUNT.code and account.type == AccountType.ASSET
         )
     return frozenset(selected_ids), frozenset(exact_selected_ids)
-
-
-async def _has_unbacked_asset_cash_lines(db: AsyncSession, user_id: UUID, *, end_date: date) -> bool:
-    foreign_line = aliased(JournalLine)
-    foreign_account = aliased(Account)
-    has_foreign_account = exists(
-        select(foreign_line.id)
-        .join(foreign_account, foreign_line.account_id == foreign_account.id)
-        .where(foreign_line.journal_entry_id == JournalEntry.id)
-        .where(foreign_account.user_id != user_id)
-    )
-    stmt = (
-        select(JournalLine.id)
-        .join(Account, JournalLine.account_id == Account.id)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .where(
-            JournalEntry.user_id == user_id,
-            Account.user_id == user_id,
-            ~has_foreign_account,
-            active_journal_entry_filter(JournalEntry),
-            JournalEntry.entry_date <= end_date,
-            Account.type == AccountType.ASSET,
-            Account.is_system.is_(False),
-            or_(Account.code.is_(None), Account.code != "1300"),
-        )
-        .limit(1)
-    )
-    return (await db.execute(stmt)).scalar_one_or_none() is not None
 
 
 async def cash_opening_positions(

@@ -43,7 +43,6 @@ from src.ledger import (
     DecisionAnchor,
     DecisionAnchorError,
     Direction,
-    JournalEntry,
     JournalEntryAuthorityState,
     JournalEntryStatus,
     ValidationError,
@@ -52,6 +51,7 @@ from src.ledger import (
     submit_anchored_journal_entry,
     submit_balanced_posting_command,
 )
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.base.decision_anchor import journal_command_target
 from tests.ledger._ledger_helpers import lines_pair, make_account, make_entry
 

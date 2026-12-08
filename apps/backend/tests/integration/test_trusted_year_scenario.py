@@ -59,13 +59,13 @@ from src.reconciliation.extension.transaction_classification import CategoryProp
 from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import (
-    Account,
     AccountType,
     Entry,
     initialize_opening_positions,
     ledger_trace_policy_registry,
     post_entry,
 )
+from src.ledger.orm.account import Account
 from src.pricing import (
     ManualValuationComponentType,
     ManualValuationLiquidityClass,

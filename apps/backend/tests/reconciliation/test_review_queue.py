@@ -30,7 +30,13 @@ from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.review_queue import create_entry_from_txn, get_or_create_account
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.ledger import AccountType, JournalEntry, JournalEntryStatus, ValidationError, journal_command_target
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+    ValidationError,
+    journal_command_target,
+)
+from src.ledger.orm.journal import JournalEntry
 from src.pricing import PricingError
 from src.reconciliation import AmountMismatchError, EntryCreationError, MatchNotFoundError, ReconciliationStatus
 from src.reconciliation.extension.review_queue import (

@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.orm.chat import ChatMessageRole, ChatSessionStatus
 from src.audit import JournalEntrySourceType
-from src.ledger import AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+)
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from tests.ledger._ledger_helpers import make_account, make_entry
 
 

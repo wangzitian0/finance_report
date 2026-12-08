@@ -23,7 +23,8 @@ from src.extraction import (
 from src.extraction.extension.extraction_trace import build_multi_caliber_extraction_traces
 from src.extraction.extension.reviewed_statement_envelope import ReviewedEnvelopeDecisionTracePolicy
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
-from src.ledger import JournalEntry, list_opening_positions
+from src.ledger import list_opening_positions
+from src.ledger.orm.journal import JournalEntry
 from tests.api._statement_router_fixtures import approve_reviewed
 from tests._support.statement_fixtures import pdf_with_text
 from tests.extraction._envelope_helpers import _missing_source_result

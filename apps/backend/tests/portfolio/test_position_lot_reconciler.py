@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.money import Currency, Money
 from src.audit.quantity import Quantity, Unit
 from src.audit.unit_price import UnitPrice
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio import (
     CostBasisMethod,
     InvestmentAccountingService,

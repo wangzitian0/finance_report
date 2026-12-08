@@ -20,12 +20,11 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     get_or_create_processing_account,
     get_processing_balance,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import ReconciliationStatus, execute_matching
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.extension.repository import SqlReconciliationRepository

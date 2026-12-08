@@ -8,11 +8,11 @@ from sqlalchemy import func, select
 from src.composition import compose_statement_posting_dependencies
 from src.ledger import (
     AccountType,
-    JournalEntry,
     ValidationError,
     initialize_opening_positions,
     list_opening_positions,
 )
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.ledger._ledger_helpers import make_account
 

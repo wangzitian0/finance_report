@@ -28,13 +28,12 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     account_service,
     calculate_account_balance,
     submit_system_journal_entry,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.splits import calculate_reconciliation_adjustment
 from src.pricing.base.manual_valuation import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.reconciliation.extension.anomaly import detect_anomalies

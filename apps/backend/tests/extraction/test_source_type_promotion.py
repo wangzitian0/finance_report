@@ -21,7 +21,8 @@ from src.audit import (
 )
 from src.extraction import BankStatementStatus, Stage1Status, TransactionDirection
 from src.identity.extension.sql import User
-from src.ledger import AccountType, JournalEntry
+from src.ledger import AccountType
+from src.ledger.orm.journal import JournalEntry
 from src.platform import DomainError
 from src.request_context import RequestContext
 from src.routers import statements as statements_router

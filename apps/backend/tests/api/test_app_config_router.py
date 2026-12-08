@@ -19,14 +19,13 @@ from src.identity.extension.sql import User
 from src.platform import BASE_CURRENCY_KEY, ResourceNotFoundError
 from src.platform.orm.app_config import AppConfig
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     calculate_unrealized_fx_gains,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.pricing.orm.market_data import FxRate
 from src.reporting import generate_balance_sheet, generate_income_statement
 

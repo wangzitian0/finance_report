@@ -10,13 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.config import settings
 from src.ledger import (
-    Account,
     AccountType,
     DecisionAnchorError,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     ValidationError,
     calculate_account_balance,
     calculate_account_balances,
@@ -28,6 +25,8 @@ from src.ledger import (
     verify_accounting_equation,
     void_journal_entry,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import (
     create_anchored_test_journal_entry as create_journal_entry,

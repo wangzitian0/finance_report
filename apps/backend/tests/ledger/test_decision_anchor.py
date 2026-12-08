@@ -39,9 +39,7 @@ from src.ledger import (
     DecisionAnchor,
     DecisionAnchorError,
     Direction,
-    JournalEntry,
     JournalEntryAuthorityState,
-    JournalLine,
     ResolvedJournalContribution,
     current_anchored_journal_entries,
     ledger_trace_policy_registry,
@@ -49,6 +47,7 @@ from src.ledger import (
     submit_anchored_journal_entry,
     worst_confidence_tier,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.base.decision_anchor import journal_command_target
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import anchored_posting

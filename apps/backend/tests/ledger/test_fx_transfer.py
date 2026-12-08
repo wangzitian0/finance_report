@@ -7,17 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     calculate_fx_transfer_split,
     get_processing_balance,
     post_fx_transfer_entries,
     verify_accounting_equation,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation.extension.fx_transfer import (
     REVALUATION_SOURCE_TYPE,
     FxTransferError,

@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.composition import market_data_scopes, observed_fx_pairs
 from src.extraction.orm.layer2 import AtomicPosition
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.portfolio import PortfolioService, active_stock_symbols
 from src.portfolio.orm.portfolio import (
     CostBasisMethod,

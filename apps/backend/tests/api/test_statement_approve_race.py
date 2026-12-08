@@ -32,7 +32,7 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.extraction.orm.statement_run import StatementRun
-from src.ledger import JournalEntry
+from src.ledger.orm.journal import JournalEntry
 from src.extraction.extension.statement_workflow import approve_statement_workflow as real_approve_statement_workflow
 from tests.api._statement_router_fixtures import create_statement_account
 from tests.factories import seed_parsed_statement

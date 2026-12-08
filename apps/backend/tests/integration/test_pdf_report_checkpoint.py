@@ -28,7 +28,7 @@ from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSource
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
-from src.ledger import JournalEntry
+from src.ledger.orm.journal import JournalEntry
 from src.runtime import StorageService
 from tests._support.statement_fixtures import PdfCheckpoint, generated_bank_pdf, uploaded_pdf  # noqa: F401
 from tests.factories import UserFactory

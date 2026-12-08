@@ -37,7 +37,8 @@ from src.extraction.extension import (
 from src.extraction.extension.deduplication import DeduplicationService
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import JournalEntryStatus
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.runtime import StorageError
 from tests.api._statement_router_fixtures import (
     _compose_mock_ingestion,

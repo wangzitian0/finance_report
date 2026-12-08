@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.extraction import BankStatementStatus, create_statement_account_from_confirmation
 from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.review_queue import get_or_create_account
-from src.ledger import PROCESSING_ACCOUNT_CODE, Account, AccountType, get_or_create_processing_account
+from src.ledger import (
+    PROCESSING_ACCOUNT_CODE,
+    AccountType,
+    get_or_create_processing_account,
+)
+from src.ledger.orm.account import Account
 from src.ledger.extension import account_service
 from src.portfolio.extension.positions import PositionService
 from src.request_context import RequestContext

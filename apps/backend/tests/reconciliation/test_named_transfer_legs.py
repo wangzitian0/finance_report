@@ -13,16 +13,16 @@ from sqlalchemy.orm import selectinload
 from src.audit import JournalEntrySourceType
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
     TransferAccountCurrencyMismatchError,
     create_transfer_out_entry,
     find_transfer_pairs,
     get_or_create_processing_account,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation import NamedTransfer, post_named_transfer_legs, score_description
 from src.reconciliation.extension import disposition_orchestrator as named_transfers
 from src.reconciliation.extension.phases.transfer_detection import run_transfer_detection_phase

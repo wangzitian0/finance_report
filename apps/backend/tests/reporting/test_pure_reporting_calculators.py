@@ -6,7 +6,12 @@ import pytest
 
 from src import reporting as reporting_service
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
-from src.ledger import Account, AccountType, Direction, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalLine
 from src.reconciliation import RECONCILIATION_SEMANTIC_PROMPT, build_reconciliation_prompt
 from src.reporting import ReportError
 from src.reporting.base.balance_sheet_calculator import (

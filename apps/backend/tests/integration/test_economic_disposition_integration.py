@@ -17,16 +17,15 @@ from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     TransferPair,
     create_transfer_in_entry,
     create_transfer_out_entry,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import DEFAULT_CONFIG, entry_bank_side_amount, entry_total_amount
 from src.reconciliation.extension.matching import MatchingContext
 from src.reconciliation.extension.phases.normal_matching import run_normal_matching_phase

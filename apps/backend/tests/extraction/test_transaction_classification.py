@@ -10,7 +10,8 @@ import pytest
 from sqlalchemy import select
 
 from src.config import Settings, settings
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.extension import transaction_classification as tc

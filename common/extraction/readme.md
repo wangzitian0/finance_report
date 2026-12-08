@@ -84,7 +84,7 @@
 ## Credit Card Liability Custody
 
 - Credit card statements (`is_credit_card_statement` via card markers or `opening_balance < 0` with `closing_balance <= 0`) bind `AUTO-CARD` `AccountType.LIABILITY` accounts instead of `AUTO-BANK` `ASSET` accounts.
-- `statement_balance_to_ledger_amount` negates statement debt balances into positive credit-normal `LIABILITY` ledger positions, and `resolve_cash_flow_custody_ids` returns `frozenset()` when approved statements exist only on non-cash `LIABILITY` / position-snapshot accounts (`None` only when zero custody/approved statements exist), while `is_custody_account_clause` limits `/statements/coverage` to active non-system `ASSET`/`LIABILITY` accounts and `_resolve_statement_summary` resolves both `BANK_STATEMENT` and `BROKERAGE_STATEMENT` custody links.
+- `statement_balance_to_ledger_amount` negates statement debt balances into positive credit-normal `LIABILITY` ledger positions, and `resolve_cash_flow_custody_ids` returns `frozenset()` when approved statements exist only on non-cash `LIABILITY` / position-snapshot accounts (`None` only when zero custody/approved statements exist), while `list_active_custody_accounts` limits `/statements/coverage` to active `ASSET`/`LIABILITY` accounts and `_resolve_statement_summary` resolves both `BANK_STATEMENT` and `BROKERAGE_STATEMENT` custody links.
 
 ## Statement run
 

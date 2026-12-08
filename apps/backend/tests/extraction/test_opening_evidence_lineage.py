@@ -27,13 +27,12 @@ from src.extraction.extension.reviewed_statement_envelope import (
 from src.extraction.extension.statement_posting import try_auto_post_statement_opening_balance
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
 from src.ledger import (
-    JournalEntry,
-    JournalLine,
     initialize_opening_positions,
     ledger_trace_policy_registry,
     list_opening_positions,
     void_journal_entry,
 )
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
 from src.request_context import RequestContext
 from src.routers.statements import get_evidence_lineage

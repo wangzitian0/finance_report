@@ -19,7 +19,13 @@ from src.audit import (
     VersionedTraceRef,
 )
 from src.config import settings
-from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEntryStatus, JournalLine
+from src.ledger import (
+    AccountType,
+    Direction,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.extension.anchored_posting import submit_manual_journal_entry, submit_system_journal_entry
 
 

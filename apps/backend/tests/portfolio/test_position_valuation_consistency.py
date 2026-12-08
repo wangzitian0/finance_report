@@ -2,7 +2,8 @@ from datetime import date
 from decimal import Decimal
 
 from src.extraction.orm.layer2 import AtomicPosition
-from src.ledger import Account, AccountType
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing.orm.market_data import FxRate
 

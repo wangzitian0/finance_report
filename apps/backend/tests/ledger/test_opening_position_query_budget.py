@@ -7,7 +7,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.ledger import AccountType, Direction, JournalEntry, initialize_opening_positions, list_opening_positions
+from src.ledger import (
+    AccountType,
+    Direction,
+    initialize_opening_positions,
+    list_opening_positions,
+)
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account

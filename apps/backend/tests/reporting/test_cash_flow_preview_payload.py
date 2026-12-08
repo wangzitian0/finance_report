@@ -8,15 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, Money
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
     Entry,
-    JournalEntry,
     initialize_opening_positions,
     post_entry,
     submit_system_journal_entry,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.ledger.base.types.entry import Leg
 from src.reporting import generate_cash_flow
 from src.reporting.base.cash_flow_types import CashFlowBridge

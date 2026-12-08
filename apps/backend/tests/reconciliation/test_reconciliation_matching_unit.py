@@ -21,14 +21,13 @@ from src.extraction.base.source_vocabulary import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
-    JournalLine,
     get_processing_balance,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE
 from src.ledger.orm.journal import JournalEntryAuthorityState
 from src.pricing.orm.market_data import FxRate

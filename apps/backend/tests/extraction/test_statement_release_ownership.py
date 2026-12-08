@@ -24,7 +24,12 @@ from src.extraction.extension.statement_workflow import reject_statement_workflo
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.reconciliation import (
     ReconciliationStatus,
     accepted_transfer_txn_ids,
