@@ -52,7 +52,7 @@ export function portfolioHoldingHref(ticker: string): string {
     return `${APP_ROUTES.PORTFOLIO}?ticker=${encodeURIComponent(ticker)}`;
 }
 
-// EPIC-022 AC22.21: mobile/PWA-first bottom tab bar, mirrored by the desktop
+// AC22.21: mobile/PWA-first bottom tab bar, mirrored by the desktop
 // sidebar. Exactly four routed tabs plus a center "Add" action (see ADD_ACTION).
 // The accounting machinery is no longer a set of nav verbs — it lives in the
 // on-demand `/audit` hub; low-frequency destinations live behind `/more`.

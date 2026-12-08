@@ -30,4 +30,3 @@ describe("AiSettingsPanel", () => {
     if (shown) E(note).toHaveTextContent("turned the automatic acceptance off for all accounts"); else E(note).toBeNull();
   });
 });
-// AC-llm.fe-ia-ai-settings.1 AC-reconciliation.fe-ia-reconciliation.1

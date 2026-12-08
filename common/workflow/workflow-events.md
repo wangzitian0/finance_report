@@ -17,7 +17,7 @@
 
 Workflow events answer: what happened, does the user need to act, where to go next, and how readiness is affected. PackageDocument readiness is owned by `common/reporting/readme.md` and read strictly via `current_package_readiness` (no secondary readiness calculation).
 
-WorkflowSession is the EPIC-019 product object for the upload-to-report journey. Each event timeline belongs to exactly one workflow session (`active-upload-to-report` synthetic session in v1). AI chat sessions are internal `/chat` UI state, not workflow session ownership.
+WorkflowSession is the  product object for the upload-to-report journey. Each event timeline belongs to exactly one workflow session (`active-upload-to-report` synthetic session in v1). AI chat sessions are internal `/chat` UI state, not workflow session ownership.
 
 ## 3. Event Families & Severity
 
@@ -55,7 +55,7 @@ Surfaces:
 
 ## 7. Workflow Navigation
 
-Product navigation IA is owned by EPIC-022 (`apps/frontend/frontend-patterns.md` §9, mobile/PWA bottom tab bar; the earlier multi-split nav model was superseded in #864). Navigation attention indicators must use `GET /api/workflow/status` through `lib/api.ts` rather than separate polling.
+Product navigation IA is owned by  (`apps/frontend/frontend-patterns.md` §9, mobile/PWA bottom tab bar; the earlier multi-split nav model was superseded in #864). Navigation attention indicators must use `GET /api/workflow/status` through `lib/api.ts` rather than separate polling.
 
 ## 12. Initial Derivation
 

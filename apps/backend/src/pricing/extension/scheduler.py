@@ -7,7 +7,7 @@ imports no other domain package). The composition root composes the three
 per-domain published reads into a :class:`MarketDataScopes` provider
 (``src/composition.py::market_data_scopes``) and injects it here — the same
 call-convention inversion as the sync services themselves taking explicit
-``pairs``/``symbols`` (meta Decision B, #1641; AC-pricing.marketdata.12).
+``pairs``/``symbols`` (meta Decision B, #1641; ).
 
 The one ``session.commit()`` per run finalizes only pricing's own aggregates
 (``fx_rates``/``stock_prices``/``market_data_sync_state`` rows written by

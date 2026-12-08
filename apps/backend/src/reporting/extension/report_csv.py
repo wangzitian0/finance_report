@@ -2,7 +2,7 @@
 
 The renderers read a report as a mapping or as a typed response. The reports router and the
 package archive use them. They moved out of the router with #2583 S11: the router keeps routing
-and serialization glue only (AC-meta.delivery.1).
+and serialization glue only.
 """
 
 from __future__ import annotations

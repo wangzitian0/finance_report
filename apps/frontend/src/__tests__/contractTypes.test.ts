@@ -9,7 +9,7 @@ import type { DecimalValue, ListResponse } from "@/lib/types";
 const srcRoot = resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(resolve(srcRoot, rel), "utf8");
 
-// Compile-time type contract check (#1004, AC-meta.public-boundary.3, AC12.28.3); never invoked at runtime.
+// Compile-time type contract check (#1004, , AC12.28.3); never invoked at runtime.
 export function _compileTimeOpenApiContracts(): void {
   void apiOperation("health_health_get");
   void apiOperation("delete_account_accounts__account_id__delete", {
@@ -21,7 +21,7 @@ export function _compileTimeOpenApiContracts(): void {
   void apiOperation("create_account_accounts_post");
 }
 
-it("AC25.3.1 AC25.3.2 AC-meta.public-boundary.3 AC12.28.3 ListResponse SSOT, OpenAPI types, and single fetch boundary", () => {
+it("AC25.3.1 AC25.3.2  AC12.28.3 ListResponse SSOT, OpenAPI types, and single fetch boundary", () => {
   expectTypeOf<
     Schemas["ListResponse_AccountResponse_"]
   >().toEqualTypeOf<ListResponse<Schemas["AccountResponse"]>>();
@@ -76,7 +76,7 @@ it("AC25.3.1 AC25.3.2 AC-meta.public-boundary.3 AC12.28.3 ListResponse SSOT, Ope
   ).toHaveLength(1);
 });
 
-it("AC-ledger.8.2 keeps DecimalValue and frontend money contracts Decimal-serializable", () => {
+it("keeps DecimalValue and frontend money contracts Decimal-serializable", () => {
   expectTypeOf<DecimalValue>().toEqualTypeOf<string>();
   const typesSource = read("lib/types.ts");
   const forbiddenBareNumberFields = [
@@ -126,4 +126,4 @@ it("AC-ledger.8.2 keeps DecimalValue and frontend money contracts Decimal-serial
     .map((file) => file.replace(srcRoot + "/", ""));
   expect(offenders).toEqual([]);
 });
-// AC-meta.fe-contract-types.1 AC-meta.fe-contract-types.2 AC-meta.fe-http-client.23 AC12.28.3
+// AC12.28.3

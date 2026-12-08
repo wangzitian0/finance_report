@@ -188,7 +188,7 @@ describe("apiErrorStructured (AC12.27.3)", () => {
       expect(err.message).toBe(msg ?? body);
     },
   );
-}); // AC-meta.fe-http-client.22 AC12.27.3 test_AC12_27_3_api_error_carries_error_id
+}); // AC12.27.3 test_AC12_27_3_api_error_carries_error_id
 
 describe("apiOperationAllPages (#3156)", () => {
   beforeEach(() => {
@@ -406,7 +406,7 @@ describe("apiOperation runtime", () => {
     resetRedirectGuard();
   });
 
-  it("AC-meta.public-boundary.3 runtime", async () => {
+  it("runtime", async () => {
     const fm1 = vi
       .fn()
       .mockResolvedValueOnce(res([], "application/json"))
@@ -493,4 +493,4 @@ describe("apiOperation runtime", () => {
       5,
     ]);
   });
-}); // AC-identity.fe-auth2.1 AC-meta.fe-http-client.1-21 AC-meta.fe-ia-nav.19
+});

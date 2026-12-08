@@ -107,4 +107,3 @@ test.describe("AC16.30.5 visual smoke", () => {
     await expect(tid(page, sel).getByText(VT)).toBeVisible();
   });
 });
-// AC-meta.fe-app-shell.34

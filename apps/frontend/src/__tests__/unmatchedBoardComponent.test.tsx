@@ -15,7 +15,7 @@ const load = () => F.mockApiSeq(api, ...S.scoped.slice(0, 2));
 describe("UnmatchedBoard", () => {
   beforeEach(() => { api.mockReset(); nav.searchParams = new URLSearchParams(); vi.stubGlobal("localStorage", F.memStorage()); });
 
-  it("AC-reconciliation.first-use.1 create & post", async () => {
+  it("create & post", async () => {
     nav.searchParams = new URLSearchParams("statement_id=s1"); F.mockApiSeq(api, ...S.s1);
     ren(<P />); await unmFill();
     const d = unmDlg("Create counter account", U.exp.name); valIs(within(d).getByLabelText("Type *"), "EXPENSE");

@@ -51,4 +51,4 @@ describe("HoldingsTable", () => {
     expect(txt("Verified Dual-Table")).toHaveClass("badge-success");
     expect(txt("Quantity Drift")).toHaveClass("badge-warning");
   });
-}); // AC-portfolio.fe-ia-portfolio.1
+});

@@ -1,6 +1,6 @@
 """``advisor`` — the backend implementation of the ``advisor`` package (#1425/#1671).
 
-The application-layer AI financial advisor (EPIC-006 / EPIC-021): a read-only
+The application-layer AI financial advisor: a read-only
 conversational interface over the user's financial state.  The advisor
 **never writes a ledger number**: the model has no tool, its rules (secrets,
 read-only, finance scope, data limits) stand in the system prompt in priority

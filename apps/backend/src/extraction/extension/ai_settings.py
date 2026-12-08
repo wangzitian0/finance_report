@@ -35,7 +35,7 @@ def effective_reconciliation(
     *,
     default: bool | None = None,
 ) -> bool:
-    """The EPIC-018 reconciliation flag, with the per-user ``ai_settings`` override on top (#2417)."""
+    """The reconciliation flag, with the per-user ``ai_settings`` override on top (#2417)."""
     return evaluate_reconciliation_enabled(
         overrides,
         default=settings.enable_ai_reconciliation if default is None else default,
@@ -43,7 +43,7 @@ def effective_reconciliation(
 
 
 def effective_classification(overrides: Mapping[str, object] | None) -> bool:
-    """The EPIC-018 flag, with the per-user ``ai_settings`` override on top."""
+    """The flag, with the per-user ``ai_settings`` override on top."""
     return evaluate_classification_enabled(overrides, default=settings.enable_ai_classification)
 
 

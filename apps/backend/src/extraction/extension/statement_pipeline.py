@@ -1,4 +1,4 @@
-"""Config-gated dispatch for the upload-to-report async pipeline (EPIC-019)."""
+"""Config-gated dispatch for the upload-to-report async pipeline."""
 
 from __future__ import annotations
 

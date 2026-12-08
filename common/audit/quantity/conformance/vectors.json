@@ -1,5 +1,5 @@
 {
-  "_comment": "Language-neutral quantity standard (EPIC-012 AC12.30). Both the Python reference impl (common/audit/quantity), backend runtime (src.quantity), and TypeScript frontend (apps/frontend/src/lib/audit/quantity) load THIS file and must reproduce every expected value. Values are decimal STRINGS, never JSON floats. Quantity storage/display quantum is 6 dp ROUND_HALF_UP.",
+  "_comment": "Language-neutral quantity standard. Both the Python reference impl (common/audit/quantity), backend runtime (src.quantity), and TypeScript frontend (apps/frontend/src/lib/audit/quantity) load THIS file and must reproduce every expected value. Values are decimal STRINGS, never JSON floats. Quantity storage/display quantum is 6 dp ROUND_HALF_UP.",
   "quantity_quantum": "0.000001",
   "quantity_dp": 6,
   "default_rounding": "ROUND_HALF_UP",

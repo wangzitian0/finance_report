@@ -10,7 +10,7 @@ Per boundary ruling 3: ``as_of`` (which day the value belongs to) and
 ``observed_at`` (when this fact was learned) are independent. A backfilled
 observation has ``observed_at`` later than its ``as_of``; this is normal, not
 an error — the bitemporal split is what lets a frozen ``ReportSnapshot`` stay
-reproducible even after later corrections arrive (AC-pricing.bitemporal.1).
+reproducible even after later corrections arrive.
 """
 
 from __future__ import annotations

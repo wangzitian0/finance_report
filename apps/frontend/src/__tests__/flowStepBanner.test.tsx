@@ -17,7 +17,7 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
-describe("FlowStepBanner (EPIC-022 AC22.5.1)", () => {
+describe("FlowStepBanner", () => {
   it("AC22.5.1 renders the Upload -> Review & approve -> Reports path", () => {
     render(<FlowStepBanner current="upload" />);
     expect(screen.getByRole("link", { name: /Upload/ })).toBeInTheDocument();
@@ -53,4 +53,4 @@ describe("FlowStepBanner (EPIC-022 AC22.5.1)", () => {
       "step",
     );
   });
-}); // AC-meta.fe-ia-nav.10
+});

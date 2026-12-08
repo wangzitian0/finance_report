@@ -100,4 +100,3 @@ it("statusLabels (#1609 #1868 S5 #2728)", () => {
     "1001",
   ]);
 });
-// AC-reporting.fe-report-surfaces.1

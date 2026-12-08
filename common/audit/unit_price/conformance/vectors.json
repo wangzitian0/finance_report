@@ -1,5 +1,5 @@
 {
-  "_comment": "Language-neutral unit-price standard (EPIC-012 AC12.32). The Python reference impl (common/audit/unit_price), backend runtime (src.unit_price), and any future TypeScript frontend (apps/frontend/src/lib/audit/unit_price) load THIS file and must reproduce every expected value. Values are decimal STRINGS, never JSON floats. A unit price is money-per-quantity: it carries a currency and a unit. Rate quantum is 6 dp ROUND_HALF_UP (the price/unit-rate quantum, NOT the 2-dp money quantum).",
+  "_comment": "Language-neutral unit-price standard. The Python reference impl (common/audit/unit_price), backend runtime (src.unit_price), and any future TypeScript frontend (apps/frontend/src/lib/audit/unit_price) load THIS file and must reproduce every expected value. Values are decimal STRINGS, never JSON floats. A unit price is money-per-quantity: it carries a currency and a unit. Rate quantum is 6 dp ROUND_HALF_UP (the price/unit-rate quantum, NOT the 2-dp money quantum).",
   "unit_price_quantum": "0.000001",
   "unit_price_dp": 6,
   "default_rounding": "ROUND_HALF_UP",

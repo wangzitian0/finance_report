@@ -1224,7 +1224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     case_arg = (
         args.case
         if args.case is not None
-        else ("" if (args.domain or args.flow) else "all")
+        else ("" if (args.domain or args.uc) else "all")
     )
     runner = ScenarioBenchmarkRunner(
         base_url=args.app_url,
@@ -1242,7 +1242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         partial_all_passed = _run_succeeded(partial_results, args.allow_skip)
         partial_full = (
             not args.domain
-            and not args.flow
+            and not args.uc
             and core_case_ids.issubset({r.case_id for r in partial_results})
         )
         partial_policy = _load_scenario_ratchet_policy() if partial_full else None

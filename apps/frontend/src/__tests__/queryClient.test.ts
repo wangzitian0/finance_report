@@ -7,7 +7,7 @@ import {
 } from "@/lib/queryClient";
 const PROBE = "__probe__";
 describe("app query client (#2583 S4)", () => {
-  it("AC-reporting.fe-fetch-budget.4 marks every ledger-derived read stale after a successful mutation", async () => {
+  it("marks every ledger-derived read stale after a successful mutation", async () => {
     const client = createAppQueryClient();
     const seeded = LEDGER_DERIVED_QUERY_KEYS.map((key) => [...key, PROBE]);
     expect(seeded.length).toBeGreaterThanOrEqual(8);
@@ -25,7 +25,7 @@ describe("app query client (#2583 S4)", () => {
     }
     expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
   });
-  it("AC-reporting.fe-fetch-budget.4 keeps the cache after a failed mutation", async () => {
+  it("keeps the cache after a failed mutation", async () => {
     const client = createAppQueryClient();
     const key = ["report", "balance-sheet", PROBE];
     client.setQueryData(key, { probe: true });
@@ -38,7 +38,7 @@ describe("app query client (#2583 S4)", () => {
     ).rejects.toThrow("rejected");
     expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   });
-  it("AC-reporting.fe-fetch-budget.4 invalidation covers the keys that the Home, Attention and report routes use", () => {
+  it("invalidation covers the keys that the Home, Attention and report routes use", () => {
     const prefixes = LEDGER_DERIVED_QUERY_KEYS.map((key) => key[0]);
     expect(prefixes).toEqual(
       expect.arrayContaining([

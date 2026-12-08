@@ -4,12 +4,12 @@
 
 ## Direction Matrix
 
-- **Source capture** (`Fact-forward`, EPIC-003/013): parsed statements/settlements.
-- **Evidence control** (`Fact-forward`, EPIC-019/004): readiness & review blockers.
-- **Canonical ledger** (`Fact-forward`, EPIC-002): framework-neutral journal entries.
-- **Portfolio subledger** (`Fact-forward`, EPIC-017): holdings, lots, dividends, valuations.
-- **Framework policy** (`Target-backward`, EPIC-020): derives `required statements and schedules`, `report line mappings`, and `disclosure requirements and blocker conditions`.
-- **Report assembly** (`Target-backward`, EPIC-005): renders assembled `PersonalReportPackageDocument`.
+- **Source capture** (`Fact-forward`, /013): parsed statements/settlements.
+- **Evidence control** (`Fact-forward`, /004): readiness & review blockers.
+- **Canonical ledger** (`Fact-forward`, ): framework-neutral journal entries.
+- **Portfolio subledger** (`Fact-forward`, ): holdings, lots, dividends, valuations.
+- **Framework policy** (`Target-backward`, ): derives `required statements and schedules`, `report line mappings`, and `disclosure requirements and blocker conditions`.
+- **Report assembly** (`Target-backward`, ): renders assembled `PersonalReportPackageDocument`.
 
 ## Read-Only Contract & Minimum V1 Policy Matrix
 

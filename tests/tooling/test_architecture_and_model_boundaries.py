@@ -41,7 +41,7 @@ def _make_pkg(
 
 
 def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
-    """AC-authority.7.1 EPIC-026"""
+    """"""
     assert tier_gate.missing_protected_globs(ROOT) == []
     assert tier_gate.resolve_protected_files(ROOT), "protected set resolved to nothing"
     assert tier_gate.violations(ROOT) == []
@@ -100,7 +100,7 @@ def test_AC26_7_1_tier_imports_real_and_synthetic(tmp_path: Path) -> None:
 def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
     tmp_path: Path,
 ) -> None:
-    """AC-llm.banned-models.1"""
+    """"""
     (tmp_path / "apps/backend/src").mkdir(parents=True)
     (tmp_path / "apps/backend/src/ok.py").write_text(
         "MODEL = 'glm-5.3-flash'\n", encoding="utf-8"
@@ -166,7 +166,7 @@ def test_AC_llm_banned_models_1_no_tracked_file_names_glm_4_6v(
 def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """AC-meta.dependency-governance.3"""
+    """"""
     src = tmp_path / "apps/backend/src"
     (src / "services").mkdir(parents=True)
     _make_pkg(src, "extraction", ["PublicThing"])
@@ -308,7 +308,7 @@ def test_AC_meta_dependency_governance_3_app_boundary_and_l4_deep_imports(
 
 
 def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) -> None:
-    """AC-meta.dependency-governance.4"""
+    """"""
     src = tmp_path / "apps/backend/src"
     (src / "ledger/base").mkdir(parents=True)
     (src / "ledger/base/rule.py").write_text(
@@ -348,7 +348,7 @@ def test_AC_meta_dependency_governance_4_base_impurity_is_exact(tmp_path: Path) 
 def test_AC_meta_dependency_governance_5_ddd_shrink_only_guards(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """AC-meta.dependency-governance.5"""
+    """"""
     ddd_tmp = tmp_path / "_ddd"
     src = ddd_tmp / "apps/backend/src"
     (src / "extraction/orm").mkdir(parents=True)
@@ -471,3 +471,14 @@ def test_each_literal_path_of_gitattributes_exists() -> None:
         if not any(char in pattern for char in "*?[") and not (ROOT / pattern).exists():
             missing.append(pattern)
     assert missing == []
+
+
+def test_package_to_governance_domain_covers_all_non_app_packages() -> None:
+    """Every non-app package in PACKAGE_LAYER maps to one canonical Domain in user_cases_ssot.json."""
+    from common.meta.base.layering import PACKAGE_LAYER, PACKAGE_TO_GOVERNANCE_DOMAIN
+
+    ssot = json.loads((ROOT / "common/meta/flows/user_cases_ssot.json").read_text(encoding="utf-8"))
+    canonical_domains = {d["id"] for d in ssot["domains"]}
+    non_app_packages = {pkg for pkg, layer in PACKAGE_LAYER.items() if layer != "app"}
+    assert set(PACKAGE_TO_GOVERNANCE_DOMAIN) == non_app_packages
+    assert set(PACKAGE_TO_GOVERNANCE_DOMAIN.values()).issubset(canonical_domains)

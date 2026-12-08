@@ -81,4 +81,3 @@ describe("JournalPage", () => {
     await W(() => E(S.getAllByText(msg).length).toBeGreaterThan(0));
   });
 });
-// AC-ledger.fe-accounts-journal.8-11

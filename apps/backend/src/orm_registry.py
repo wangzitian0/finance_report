@@ -7,7 +7,7 @@ can see the full schema, and before cross-module string relationships can be
 configured.
 
 This module replaces the former ``src.models._registry`` (issue #1461,
-AC-meta.facade.*, dissolved #1675 D6 — the final models-decentralization
+*, dissolved #1675 D6 — the final models-decentralization
 slice). Discovery sites import this module explicitly:
 
 * ``migrations/env.py``      — Alembic autogenerate target metadata

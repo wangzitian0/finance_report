@@ -126,7 +126,7 @@ def _timing_main_with(
 def test_AC8_13_34_timing_summary_parsing_formatting_and_budgets(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """AC-testing.ci-structure.4"""
+    """"""
     assert parse_github_time(None) is None
     assert parse_github_time("") is None
     parsed = parse_github_time("2026-05-20T10:02:00Z")
@@ -1256,7 +1256,7 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
 def test_AC23_1_4_openpanel_query_cli_payloads_security_and_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AC-observability.openpanel-query.1 AC24.1.4"""
+    """AC24.1.4"""
     parser = op_cli.build_parser()
     assert isinstance(parser, argparse.ArgumentParser)
     with pytest.raises(SystemExit) as help_exc:
@@ -2205,3 +2205,83 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
     assert "artifact floor: 18" in rendered
     assert "UC coverage: 27/27" in rendered
     assert '<span class="badge badge-ok">pass</span>' in rendered
+
+
+def test_probe_runtime_health_and_collect_scheduled_audit_support_nested_and_sdk415() -> None:
+    """probe_runtime_health handles ok=bool (v4.15+); collect_scheduled_audit reads nested result JSON."""
+    health = qb.probe_runtime_health(
+        "https://staging.example/api/health?full=1",
+        label="staging",
+        opener=lambda _req, _timeout=None: _FakeResp(
+            json.dumps(
+                {
+                    "status": "healthy",
+                    "version": "v0.3.99",
+                    "timestamp": "2026-12-08T04:00:00Z",
+                    "checks": {
+                        "postgres": {"ok": True, "detail": "ok", "duration_ms": 1.2},
+                        "redis": {"ok": False, "detail": "down", "duration_ms": 2.0},
+                    },
+                }
+            ).encode("utf-8")
+        ),
+    )
+    assert health["checks"]["postgres"]["status"] == "present"
+    assert health["checks"]["redis"]["status"] == "absent"
+
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "scheduled-audit-artifacts/scheduled-audit-result.json",
+            json.dumps(
+                {
+                    "scheduled_audit_results": [
+                        {
+                            "service": "finance_report/app",
+                            "status": "pass",
+                            "version_ref": "v0.3.99",
+                            "checks": [
+                                {"name": "ai_provider_connectivity", "ok": True, "skipped": False, "seconds": 5.0},
+                                {"name": "market_data_e2e", "ok": True, "skipped": False, "seconds": 9.0},
+                            ],
+                        }
+                    ]
+                }
+            ),
+        )
+    nested_zip = buf.getvalue()
+
+    def _opener(req, _timeout=None):
+        url = req.full_url
+        if "artifacts?name=scheduled-audit-results" in url:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "id": 1,
+                                "expired": False,
+                                "created_at": qb.format_utc(BOARD_NOW - timedelta(minutes=10)),
+                                "archive_download_url": "https://api.github.com/nested.zip",
+                                "workflow_run": {"id": 555},
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            )
+        if url == "https://api.github.com/nested.zip":
+            return _FakeResp(nested_zip)
+        if "/actions/runs/555/artifacts" in url:
+            return _FakeResp(b'{"artifacts": []}')
+        raise AssertionError(f"unexpected URL: {url}")
+
+    audit = qb.collect_scheduled_audit(
+        "wangzitian0/infra2",
+        expected_checks=("ai_provider_connectivity", "market_data_e2e"),
+        opener=_opener,
+    )
+    assert audit["completeness"] == {"completed": 2, "expected": 2, "ratio": 1.0}
+    assert audit["latest"]["version_ref"] == "v0.3.99"

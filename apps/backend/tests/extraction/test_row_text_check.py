@@ -127,7 +127,7 @@ async def test_AC_extraction_2987_4_balanced_extraction_passes_and_misread_amoun
 
 
 async def test_AC_extraction_2987_6_a_direction_that_the_balance_contradicts_is_repaired_and_logged(tmp_path):
-    """AC-extraction.2987.6: the row takes the direction of the balance step, and one log line counts the conflict."""
+    """the row takes the direction of the balance step, and one log line counts the conflict."""
     with structlog.testing.capture_logs() as clean_logs:
         clean = await _parse(tmp_path, _payload())
     assert [e for e in clean_logs if e["event"] == "statement.extraction.directions_repaired"] == []

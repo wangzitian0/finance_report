@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { MarkdownMessage } from "@/components/chat/MarkdownMessage";
 const S = screen,
   E = expect;
-it("AC-advisor.fe-chat.7 MarkdownMessage", () => {
+it("MarkdownMessage", () => {
   E(render(<MarkdownMessage content="" />).container.firstChild).toBeNull();
   const { container, rerender } = render(
     <MarkdownMessage content="Hi **$5** `SGD` *e*" className="cs" />,

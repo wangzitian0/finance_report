@@ -35,7 +35,7 @@ function AppShellContent({ children }: AppShellProps) {
             <Sidebar />
 
             {/* Main Content Area. On print, drop the sidebar offset so report
-                output uses the full page (EPIC-022 #867 readable export). */}
+                output uses the full page ( #867 readable export). */}
             <div
                 className={`transition-all duration-300 ease-in-out print:!ml-0 ${
                     isCollapsed ? "md:ml-16" : "md:ml-64"
@@ -69,7 +69,7 @@ function AppShellContent({ children }: AppShellProps) {
                 </main>
             </div>
 
-            {/* EPIC-022 AC22.21.2: mobile/PWA-first bottom tab bar. */}
+            {/*  AC22.21.2: mobile/PWA-first bottom tab bar. */}
             <BottomTabBar />
         </div>
     );
@@ -145,7 +145,7 @@ export function InstallAppPrompt() {
     return <InstallAppPromptView state={installState} />;
 }
 
-// EPIC-022 AC22.21.2: the mobile/PWA-first bottom tab bar. Home · Chat · ⊕ Add ·
+// AC22.21.2: the mobile/PWA-first bottom tab bar. Home · Chat · ⊕ Add ·
 // Audit · More, with the center Add as an action (opens AddSheet), not a route.
 // The desktop sidebar mirrors the same targets, so this renders on small screens
 // only.

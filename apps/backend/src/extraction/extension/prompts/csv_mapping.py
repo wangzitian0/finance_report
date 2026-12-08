@@ -1,4 +1,4 @@
-"""EPIC-018 Phase 4: AI prompt for CSV column mapping of unknown institutions."""
+"""Phase 4: AI prompt for CSV column mapping of unknown institutions."""
 
 CSV_MAPPING_PROMPT = """You are a financial CSV parser.
 Given a CSV header row and up to 5 sample data rows, identify which columns contain:

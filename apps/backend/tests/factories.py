@@ -13,7 +13,7 @@ from src.ledger import Account, AccountType, Direction, JournalEntry, JournalEnt
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 
-T = TypeVar("T")  # EPIC-008
+T = TypeVar("T")
 
 
 class AsyncFactoryMixin:

@@ -143,7 +143,7 @@ jobs:
             if ! changed_files="$(git diff --name-only "$base_sha...$head_sha" 2>/dev/null)"; then
               changed_files="$(git diff --name-only "$base_sha" "$head_sha")"
             fi
-            if ! printf '%s\n' "${changed_files}" | grep -Eq '^(apps/frontend/package(-lock)?\.json|package-lock\.json)$'; then
+            if ! grep -Eq '^(apps/frontend/package(-lock)?\.json|package-lock\.json)$' <<< "${changed_files}"; then
               echo "Skipping frontend security audit on PR: no frontend dependency files changed."
               exit 0
             fi
@@ -493,7 +493,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
-    # AC-testing.ci-structure.11: right-moved off PRs that touch no
+    # : right-moved off PRs that touch no
     # apps/frontend/** path, mirroring frontend-telemetry-e2e's
     # frontend_changed gate (#1689) -- this job's proof (typecheck + prod
     # build) is not coverage-scoped, so narrowing it costs nothing unified-
@@ -1039,7 +1039,7 @@ jobs:
             echo "::error::Tooling tests failed"
             exit 1
           fi
-          # AC-testing.ci-structure.11 / #1689: frontend-playwright (UI + telemetry
+          # / #1689: frontend-playwright (UI + telemetry
           # emission on a single next start server) runs when frontend-build succeeds on
           # frontend changes and workflow_dispatch, skipping redundant builds on backend-only commits.
           if [[ "${{ needs.frontend-playwright.result }}" != "success" && "${{ needs.frontend-playwright.result }}" != "skipped" ]]; then
@@ -1089,7 +1089,7 @@ jobs:
             if [[ "${{ github.event_name }}" != "pull_request" && "${{ needs.backend-coverage-gate.result }}" != "success" ]]; then
               echo "::warning::Backend coverage summary did not succeed (${{ needs.backend-coverage-gate.result }}); non-blocking telemetry only"
             fi
-            # AC-testing.ci-structure.11: frontend-build is right-moved off PRs
+            # : frontend-build is right-moved off PRs
             # that touch no apps/frontend/** path (frontend_changed=false),
             # which is a pass, not a gap — mirrors frontend-playwright's
             # skip-is-a-pass clause below.

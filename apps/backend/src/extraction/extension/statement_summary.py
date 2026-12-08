@@ -1,4 +1,4 @@
-"""DWD custody-account resolution (EPIC-011 PR-B).
+"""DWD custody-account resolution ( PR-B).
 
 ``resolve_custody_account_id`` is the DWD-native lookup the reconciliation
 transfer-detection path uses: given a Layer-2 ``AtomicTransaction``, resolve its

@@ -12,7 +12,7 @@ beforeEach(() => {
   localStorage.clear();
   mockedApiOperation.mockReset();
 });
-describe("useSessionBootstrap (EPIC-022 AC22.15.3 / #1010)", () => {
+describe("useSessionBootstrap", () => {
   it("AC22.15.3 does not call /auth/me when there is no local session", async () => {
     renderHook(() => useSessionBootstrap());
     expect(mockedApiOperation).not.toHaveBeenCalled();
@@ -38,7 +38,7 @@ describe("useSessionBootstrap (EPIC-022 AC22.15.3 / #1010)", () => {
     renderHook(() => useSessionBootstrap());
     await waitFor(() => expect(getUserId()).toBeNull());
   });
-  it("AC-identity.2478.1 keeps the local identity when /auth/me is aborted or the network fails", async () => {
+  it("keeps the local identity when /auth/me is aborted or the network fails", async () => {
     setUser("kept-id", "kept@example.com");
     let rejectCall: (err: unknown) => void = () => {};
     const settled = new Promise<void>((resolve) => {
@@ -68,4 +68,4 @@ describe("useSessionBootstrap (EPIC-022 AC22.15.3 / #1010)", () => {
     renderHook(() => useSessionBootstrap());
     expect(mockedApiOperation).not.toHaveBeenCalled();
   });
-}); // AC-identity.fe-ia-identity.1
+});

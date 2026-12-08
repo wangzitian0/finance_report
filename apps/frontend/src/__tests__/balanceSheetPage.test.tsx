@@ -44,10 +44,10 @@ describe("BalanceSheetPage", () => {
     F.assertBsVectorAndDate(api, ReportsPage));
   it("#2645 renders valuation equity line and excluded holdings with FX warnings", () =>
     F.assertBsValuationAndExcluded(api, ReportsPage));
-  it("AC-reporting.2728.2 AC16.14.3 #1486 renders transit transfers, tree collapse, opening warning, CTA, and equation detail", () =>
+  it("AC16.14.3 #1486 renders transit transfers, tree collapse, opening warning, CTA, and equation detail", () =>
     F.assertBsTransitCollapseCta(api, ReportsPage));
 
-  it("AC-reporting.2728.3 AC-reporting.2654.2 opens lineage from account/amount and routes manual valuations to /portfolio", async () => {
+  it("opens lineage from account/amount and routes manual valuations to /portfolio", async () => {
     api.mockImplementation(((op: string) =>
       Promise.resolve(
         op === "account_lineage_reports_account_lineage_get"
@@ -158,4 +158,4 @@ describe("BalanceSheetPage", () => {
       ),
     ).toBeInTheDocument();
   });
-}); // AC-reporting.api-vectors.2 AC-reporting.fe-report-surfaces.10 AC-reporting.fe-report-surfaces.11 AC-reporting.fe-report-surfaces.12 AC-reporting.fe-viz-reports.10 AC-reporting.fe-viz-reports.8 AC-reporting.fe-viz-reports.9 AC-reporting.net-worth-scope.6 AC-reporting.net-worth-scope.7
+});

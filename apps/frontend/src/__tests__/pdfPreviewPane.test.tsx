@@ -37,4 +37,4 @@ describe("PdfPreviewPane (BUG-04 resilience & fallback)", () => {
     });
     expect(screen.getByTestId("pdf-fallback-container")).toBeInTheDocument();
   });
-}); // AC-extraction.human-source-review.1
+});

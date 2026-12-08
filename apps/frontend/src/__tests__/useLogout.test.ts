@@ -73,4 +73,3 @@ it("coalesces logout, clears cache, isolates user (#2553)", async () => {
   });
   await waitFor(() => E(u2.result.current.baseCurrency).toBe("EUR"));
 });
-// AC-identity.fe-auth.15

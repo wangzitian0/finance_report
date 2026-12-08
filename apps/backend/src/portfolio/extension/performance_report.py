@@ -1,4 +1,4 @@
-"""Investment performance report-schedule assembly (EPIC-005)."""
+"""Investment performance report-schedule assembly."""
 
 from __future__ import annotations
 

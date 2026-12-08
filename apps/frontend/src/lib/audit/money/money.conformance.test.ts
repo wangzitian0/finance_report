@@ -24,7 +24,7 @@ const V = JSON.parse(
 const M = (a: string, c = "USD") => new Money(a, c),
   D = (v: string) => new Decimal(v),
   E = expect;
-it("AC-audit.20.1 AC-audit.20.2 AC-audit.19.1 AC-audit.19.2 AC-audit.30.3 money", () => {
+it("money", () => {
   E([V.money_quantum, V.default_rounding]).toEqual(["0.01", "ROUND_HALF_EVEN"]);
   for (const c of V.rounding)
     E(M(c.amount).quantize(c.rounding).amount.equals(D(c.expected))).toBe(true);

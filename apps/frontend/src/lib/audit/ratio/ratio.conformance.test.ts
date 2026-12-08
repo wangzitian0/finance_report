@@ -63,4 +63,3 @@ it("ratio conformance and value-type laws", () => {
     String(new Ratio("0.5")),
   ]).toEqual(["12.50%", "50.00%"]);
 });
-// AC-audit.9.1

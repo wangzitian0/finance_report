@@ -87,4 +87,4 @@ describe("auth utilities SSR", () => {
       vi.stubGlobal("localStorage", localStorageMock);
     }
   });
-}); // AC-identity.fe-auth.1 AC-identity.fe-auth.2 AC-identity.fe-auth.3 AC-identity.fe-auth.4 AC-identity.fe-auth.5
+});

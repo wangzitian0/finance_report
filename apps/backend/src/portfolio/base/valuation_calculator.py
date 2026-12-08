@@ -1,4 +1,4 @@
-"""AC-portfolio.valuation.1: Pure domain calculation core for portfolio allocation breakdown.
+"""Pure domain calculation core for portfolio allocation breakdown.
 
 Zero-DB, zero-mock, pure Python Decimal mathematical reductions.
 """

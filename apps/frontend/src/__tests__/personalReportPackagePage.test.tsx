@@ -41,7 +41,7 @@ describe("PersonalReportPackagePage", () => {
     vi.mocked(track).mockReset();
   });
 
-  it("AC-reporting.package-document.12 period URL, start refresh, and snapshot reopen", () =>
+  it("period URL, start refresh, and snapshot reopen", () =>
     F.assertPkgPeriodAndReopen(mockedApi, readReportFilters, ReportsPage));
   it("AC8.13.92 AC20.6.1 AC22.8.3 loading, unmount, errors, abort, skeleton, print", () =>
     F.assertPkgLoadUnmountAbortPrint(mockedApi, ReportsPage));
@@ -62,15 +62,15 @@ describe("PersonalReportPackagePage", () => {
     () => F.assertPkgSectionsAndAudit(mockedApi, ReportsPage),
   );
   it(
-    "AC-reporting.package-document.3 AC-reporting.fe-fetch-budget.7 lazy line-details, manifest paging, empty/errors",
+    "lazy line-details, manifest paging, empty/errors",
     () => F.assertPkgLazyDetailsManifest(mockedApi, ReportsPage),
   );
   it("AC18.9.4 AC18.9.5 AC18.9.6 AC18.9.3 Evidence Lineage dialog, missing anchor, error, source mapping", () =>
     F.assertPkgLineageAndMapping(mockedApi, ReportsPage));
-  it("AC-reporting.fe-fetch-budget.9 policy decisions lazy load, paging, errors, empty, no-anchor, snapshot", () =>
+  it("policy decisions lazy load, paging, errors, empty, no-anchor, snapshot", () =>
     F.assertPkgPolicyPaging(mockedApi, ReportsPage));
   it(
-    "AC-reporting.fe-fetch-budget.5 shared preview cache, stale period hold, framework switch, snapshot invalidation",
+    " shared preview cache, stale period hold, framework switch, snapshot invalidation",
     () =>
       F.assertPkgSharedCacheAndHold(
         mockedApi,
@@ -85,14 +85,3 @@ describe("PackageSectionCards", () => {
   it("#2645 discloses opening coverage, revoked evidence, excluded holdings, and missing scope", () =>
     F.assertPkgSectionCardsScope(PackageSectionCards as never));
 });
-// AC-portfolio.fe-assets2.10 AC-portfolio.fe-assets2.7 AC-portfolio.fe-assets2.8
-// AC-reporting.fe-ia-reports.14 AC-reporting.fe-ia-reports.15 AC-reporting.fe-ia-reports.16
-// AC-reporting.fe-ia-reports.23 AC-reporting.fe-ia-reports.24 AC-reporting.fe-ia-reports.25
-// AC-reporting.fe-remainder-reports.1 AC-reporting.fe-remainder-reports.11
-// AC-reporting.fe-remainder-reports.12 AC-reporting.fe-remainder-reports.14
-// AC-reporting.fe-remainder-reports.2 AC-reporting.fe-remainder-reports.3
-// AC-reporting.fe-viz-reports.1 AC-reporting.fe-viz-reports.10 AC-reporting.fe-viz-reports.11
-// AC-reporting.fe-viz-reports.12 AC-reporting.fe-viz-reports.3 AC-reporting.fe-viz-reports.4
-// AC-reporting.fe-viz-reports.5 AC-reporting.fe-viz-reports.6 AC-reporting.fe-viz-reports.7
-// AC-reporting.net-worth-scope.15 AC-reporting.net-worth-scope.17
-// AC-reporting.net-worth-scope.23 AC-reporting.report-integrity.3

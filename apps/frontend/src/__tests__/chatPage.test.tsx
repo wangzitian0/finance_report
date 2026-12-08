@@ -75,4 +75,3 @@ describe("ChatPage", () => {
     );
   });
 });
-// AC-advisor.fe-chat.1

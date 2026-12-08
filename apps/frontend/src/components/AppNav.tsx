@@ -11,7 +11,7 @@ import { getUserEmail, isAuthenticated } from "@/lib/auth";
 import { ADD_ACTION, bottomTabItems, isActive, type NavItem, getRouteConfig } from "@/components/navigation";
 import AddSheet from "@/components/shell/AddSheet";
 
-// EPIC-022 AC22.21.2: the desktop sidebar mirrors the mobile bottom tab bar —
+// AC22.21.2: the desktop sidebar mirrors the mobile bottom tab bar —
 // Home, Chat, a center-equivalent Add action, Audit, and More — so there is one
 // IA in two form factors.
 export function Sidebar() {

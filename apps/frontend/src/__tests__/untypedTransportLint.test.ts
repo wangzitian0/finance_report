@@ -41,7 +41,7 @@ const lint = async (c: string) =>
   )[0].messages
     .filter((m) => m.ruleId === "no-restricted-syntax")
     .map((m) => m.line);
-it("AC-meta.public-boundary.3 untyped transport lint", async () => {
+it("untyped transport lint", async () => {
   const bannedHelpers = [
     "apiFetch",
     "apiStream",

@@ -54,4 +54,4 @@ describe("ReportToolbar", () => {
       `/chat?prompt=${encodeURIComponent("Summarize income from 2026-01-01 to 2026-06-30")}`,
     );
   });
-}); // AC-reporting.fe-viz-reports.16 AC-reporting.fe-viz-reports.17
+});

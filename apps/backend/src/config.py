@@ -70,7 +70,7 @@ ai_base_url|ai|al:LLM_BASE_URL|AI provider base URL (provider-neutral; default t
 large_model|ai|al:LLM_LARGE_MODEL|Large-role AI model id for user-facing answers (advisor chat). Unset: the infra2 SDK default; set it only to customize production.
 small_model|ai|al:LLM_SMALL_MODEL|Small-role AI model id for text work: JSON extraction, statement summaries and transaction classification. Unset: the infra2 SDK default; set it only to customize production.
 multimodal_model|ai|al:LLM_MULTIMODAL_MODEL|Multimodal-role AI model id for vision and OCR (image, PDF and file input). Unset: the infra2 SDK default; set it only to customize production.
-prefect_api_url|ai||EPIC-019: set to the Prefect API URL to run upload->report parsing as durable Prefect flow runs (staging/prod). Leave unset for CI/local/preview -> in-process asyncio fallback (no Prefect needed).
+prefect_api_url|ai||: set to the Prefect API URL to run upload->report parsing as durable Prefect flow runs (staging/prod). Leave unset for CI/local/preview -> in-process asyncio fallback (no Prefect needed).
 ai_json_seed|ai||Fixed decoding seed for reproducible extraction; off by default (only set for seed-supporting models).
 ai_extract_max_attempts|ai||Max extraction passes for one bank statement; a later pass gets the failed checks (1 disables retry).
 s3_region|s3|na|S3 region.
@@ -81,10 +81,10 @@ otel_resource_attributes|obs|i|OpenTelemetry resource attributes (comma-separate
 openpanel_client_id|obs||Per-env OpenPanel project client-id for server-side events (empty = analytics off).
 openpanel_api_url|obs||OpenPanel API base URL (e.g. https://openpanel.zitian.party/api).
 openpanel_environment|obs||Canonical OpenPanel environment label (falls back to `environment`).
-enable_ai_reconciliation|ff||EPIC-018: enable AI-assisted reconciliation scoring (default true; a user can turn it off in the AI settings).
+enable_ai_reconciliation|ff||: enable AI-assisted reconciliation scoring (default true; a user can turn it off in the AI settings).
 reconciliation_auto_accept_threshold|ff||Optional override for reconciliation auto-accept score threshold.
 reconciliation_review_threshold|ff||Optional override for reconciliation pending-review score threshold.
-enable_ai_classification|ff||EPIC-018: enable AI-assisted transaction classification suggestions (default true). A user can turn it off in the AI settings.
+enable_ai_classification|ff||: enable AI-assisted transaction classification suggestions (default true). A user can turn it off in the AI settings.
 auto_accept_ai_suggestions|ff||Post every row of a statement without a person: the system accepts the AI suggestions at or above the review score, and a general account takes a row that the AI could not place (default true). A user can turn it off in the AI settings. Set false to turn it off for all users: this flag is a ceiling over the setting of each user. A compose file that does not set this variable keeps the code default. Needs enable_ai_classification.
 statement_disposition_mode|ff||Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.
 storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).

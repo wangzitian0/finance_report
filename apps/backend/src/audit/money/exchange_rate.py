@@ -11,7 +11,7 @@ from src.audit.money.errors import FloatNotAllowedError, InvalidExchangeRateErro
 
 
 def _coerce_rate(value: object) -> Decimal:
-    """Coerce via the shared codec (AC-audit.36.2); positivity stays FX-specific."""
+    """Coerce via the shared codec; positivity stays FX-specific."""
     rate = coerce_decimal(value, "FX rate", float_error=FloatNotAllowedError)
     if not rate.is_finite() or rate <= 0:
         raise InvalidExchangeRateError("FX rate must be finite and positive")

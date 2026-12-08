@@ -48,7 +48,7 @@ describe("CashFlowPage", () => {
     ));
   it("AC16.14.8 AC16.14.9 / test_AC8_13_48 renders summary, activity sections, FX warning, and sankey", () =>
     F.assertCfFullAndSankey(api, ReportsPage));
-  it("AC22.7.1 AC-reporting.fe-fetch-budget.8 drills account lineage and lazy-loads/pages line events", () =>
+  it("AC22.7.1  drills account lineage and lazy-loads/pages line events", () =>
     F.assertCfLineageAndPaging(api, ReportsPage));
   it("AC5.17.1 AC16.14.10 / test_AC8_13_48 exports CSV and refetches on currency and period changes", () =>
     F.assertCfExportAndPeriod(api, dl, ReportsPage));
@@ -127,4 +127,4 @@ describe("CashFlowPage", () => {
       "/upload?month=2026-02",
     );
   });
-}); // AC-reporting.fe-ia-reports.10 AC-reporting.fe-ia-reports.12 AC-reporting.fe-report-surfaces.16 AC-reporting.fe-report-surfaces.17 AC-reporting.fe-report-surfaces.18 AC-reporting.report-integrity.3
+});

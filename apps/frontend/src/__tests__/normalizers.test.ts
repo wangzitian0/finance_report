@@ -7,7 +7,7 @@ import {
 } from "../lib/normalizers";
 const ts = "2026-03-01T10:00:00Z",
   E = expect;
-it("AC-meta.fe-contract-types.3 normalizers", () => {
+it("normalizers", () => {
   const raw: Schemas["AtomicTransactionResponse"] = {
     id: "t1",
     statement_id: "s1",

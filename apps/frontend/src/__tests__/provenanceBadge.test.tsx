@@ -30,4 +30,4 @@ describe("ProvenanceBadge", () => {
       screen.getByText("Imported").className,
     );
   });
-}); // AC-portfolio.fe-ia-portfolio.4
+});

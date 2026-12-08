@@ -123,7 +123,7 @@ describe("the Run again limits follow the OpenAPI spec", () => {
   };
   const hints = openapi.components.schemas.RunHints.properties;
 
-  it("AC-extraction.2994.75 the keyword count, keyword length and note length match openapi.json", () => {
+  it("the keyword count, keyword length and note length match openapi.json", () => {
     expect(hints.keywords.maxItems).toBe(HINT_MAX_KEYWORDS);
     expect(hints.keywords.items?.maxLength).toBe(HINT_KEYWORD_MAX_LENGTH);
     const noteSchema = (hints.note.anyOf ?? []).find(

@@ -1,4 +1,4 @@
-"""Statement Stage-1 workflow contracts (EPIC-025 AC25.2.1 / #1158).
+"""Statement Stage-1 workflow contracts.
 
 Service-level orchestration for the Stage-1 state transition (approve/reject),
 flushing changes so the request/session boundary owns commit and rollback.
