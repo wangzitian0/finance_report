@@ -72,5 +72,8 @@ def install_fake_model(monkeypatch: pytest.MonkeyPatch, reply: Callable[[Any], s
         sent.roles.append(kwargs.get("role"))
         return _create_llm_agent(*args, **{**kwargs, "model": model})
 
+    monkeypatch.setattr(
+        agent_module.src.config.settings, "ai_api_key", agent_module.src.config.settings.ai_api_key or "fake-test-key"
+    )
     monkeypatch.setattr(agent_module, "create_llm_agent", create)
     return sent

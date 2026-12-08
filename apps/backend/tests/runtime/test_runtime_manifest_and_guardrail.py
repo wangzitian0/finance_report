@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import pytest
 from infra2_sdk.config import EnvironmentTier
-from infra2_sdk.service import Dependency, DependencyKind, DependencyManifest, DependencyStatus
+from infra2_sdk.service import ProbeResult
 
 from src.boot import Bootloader
 from src.config import Settings, settings
 from src.runtime import ADVISORY_DEPENDENCIES, ALL_DECLARED_DEPENDENCIES, DEPENDENCY_MANIFEST
+from src.runtime.base.manifest import Dependency, DependencyKind, DependencyManifest
 from tests.runtime._env_classification import (
     NON_DEPENDENCY_CATEGORIES,
     NON_DEPENDENCY_ENV_FIELDS,
@@ -58,7 +59,7 @@ def test_manifest_declares_the_known_external_dependencies() -> None:
     assert "workflow_engine" in DEPENDENCY_MANIFEST.required_for(
         EnvironmentTier.STAGING
     ) and "telemetry" in DEPENDENCY_MANIFEST.required_for(EnvironmentTier.PREVIEW)
-    assert {s.value for s in DependencyStatus} == {"present", "absent"}
+    assert isinstance(ProbeResult(name="x", ok=True).ok, bool)
 
 
 def test_every_config_env_var_is_classified() -> None:

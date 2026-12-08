@@ -14,10 +14,8 @@ from infra2_sdk.config import (
     EnvironmentTier,
     assert_env,
 )
-from infra2_sdk.llm import LlmSettings
-from infra2_sdk.service import DependencyStatus
 
-from src.config import ENV_SOURCE_CLASSES, PROTECTED_ENVIRONMENTS, Settings, settings
+from src.config import DEFAULT_LLM_ROLE_MODELS, ENV_SOURCE_CLASSES, PROTECTED_ENVIRONMENTS, Settings, settings
 from src.observability import get_logger
 from src.runtime import (
     ADVISORY_DEPENDENCIES,
@@ -95,7 +93,7 @@ class ServiceStatus:
 
 async def _probe_status(service: str, adapter: Any, *, include_duration: bool = True) -> ServiceStatus:
     result = await adapter.probe()
-    ok = getattr(result, "present", result.status is DependencyStatus.PRESENT)
+    ok = bool(result.ok)
     return ServiceStatus(
         service,
         "ok" if ok else "error",
@@ -209,10 +207,13 @@ class Bootloader:
             Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
         )
         effective_environ = dict(os.environ)
+        missing_injected: list[str] = []
         for field in manifest.fields:
-            if not field.injected:
+            extra = Settings.model_fields[field.field].json_schema_extra
+            injected = isinstance(extra, dict) and bool(extra.get("injected", False))
+            if not (field.required or injected):
                 continue
-            names = (field.env, *field.aliases)
+            names = (field.env,)
             if field.empty_ok:
                 if not any(effective_environ.get(name, "").strip() for name in names):
                     effective_environ[field.env] = "__empty_ok__"
@@ -222,16 +223,25 @@ class Bootloader:
                 if not val.strip():
                     for candidate in names:
                         effective_environ.pop(candidate, None)
+                    if is_protected and injected:
+                        missing_injected.append(field.env)
                 elif field.env not in effective_environ:
                     effective_environ[field.env] = val.strip()
             elif val is None:
                 for candidate in names:
                     effective_environ.pop(candidate, None)
+                if is_protected and injected:
+                    missing_injected.append(field.env)
             else:
                 effective_environ.setdefault(field.env, str(val))
+        if missing_injected:
+            raise RuntimeError(
+                f"environment lacks {len(missing_injected)} value(s) manifest declares: "
+                f"{', '.join(sorted(missing_injected))} -- names only; the deployment must inject them (#759)"
+            )
         try:
-            assert_env(manifest, environ=effective_environ, require_injected=is_protected)
-        except RuntimeError as exc:
+            assert_env(manifest, environ=effective_environ)
+        except (RuntimeError, ValueError) as exc:
             _, _, missing_part = str(exc).partition(" variable(s): ")
             missing = [item.strip() for item in missing_part.split(",") if item.strip()]
             if not missing:
@@ -245,15 +255,16 @@ class Bootloader:
     def _check_llm_roles(environment: str) -> bool:
         """Refuse an invalid model role at start, and a pinned role outside production, development and test."""
         try:
-            settings.to_llm_settings()  # the SDK refuses an empty provider or role model and a bad base URL
+            settings.to_llm_settings(allow_empty_api_key=True)
         except ValueError as exc:
             logger.error("LLM settings are invalid", error=str(exc))
             return False
         if environment.strip().lower() in MODEL_PIN_ENVIRONMENTS:
             return True
-        defaults = LlmSettings()
         pinned = [
-            _env_names(field)[0] for field in MODEL_ROLE_FIELDS if getattr(settings, field) != getattr(defaults, field)
+            _env_names(field)[0]
+            for field in MODEL_ROLE_FIELDS
+            if getattr(settings, field) != DEFAULT_LLM_ROLE_MODELS[field]
         ]
         if pinned:
             logger.error(

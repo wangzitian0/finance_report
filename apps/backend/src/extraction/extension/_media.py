@@ -496,6 +496,6 @@ class _MediaMixin:
 
 
 def _redact_presigned_url(url: str) -> str | None:
-    from infra2_sdk.storage import redact_presigned_url
+    from src.runtime.extension.storage import redact_presigned_url
 
     return redact_presigned_url(url)

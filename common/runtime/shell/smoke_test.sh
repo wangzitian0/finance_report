@@ -176,18 +176,21 @@ if expected_ref:
         unresolved = expected_commit or "unresolved"
         raise SystemExit(f"git_sha mismatch: expected={expected_ref} commit={unresolved} got={actual_sha!r}")
 checks = data.get("checks")
+advisory_checks = data.get("advisory_checks") if isinstance(data.get("advisory_checks"), dict) else {}
 if not isinstance(checks, dict) or not checks:
     raise SystemExit("health response contains no checks")
+def _entry_ok(entry: object) -> bool:
+    return isinstance(entry, dict) and (entry.get("ok") is True or entry.get("status") == "present")
 for dep in ("database", "object_storage"):
     entry = checks.get(dep)
-    if not isinstance(entry, dict) or entry.get("status") != "present":
+    if not _entry_ok(entry):
         raise SystemExit(f"mandatory check {dep!r} not present: {entry!r}")
 for name, entry in checks.items():
-    if isinstance(entry, dict) and entry.get("required") is True and entry.get("status") != "present":
+    if isinstance(entry, dict) and entry.get("required", True) is True and not _entry_ok(entry):
         raise SystemExit(f"required check {name!r} failed: {entry!r}")
 if env_name == "staging":
-    md = checks.get("market_data")
-    if not isinstance(md, dict) or md.get("status") != "present":
+    md = checks.get("market_data") or advisory_checks.get("market_data")
+    if not _entry_ok(md):
         raise SystemExit(f"staging market_data check not present: {md!r}")
 git_sha = data.get("git_sha", "n/a")
 print(f"git_sha={git_sha} checks={len(checks)}")

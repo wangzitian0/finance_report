@@ -19,9 +19,7 @@ PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(
 
 
 def _sdk_large_model() -> str:
-    from infra2_sdk.llm import LlmSettings
-
-    return LlmSettings().role_model("large")
+    return (os.getenv("LLM_LARGE_MODEL") or "glm-5.3-flash").strip()
 
 
 @pytest.mark.e2e

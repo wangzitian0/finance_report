@@ -962,7 +962,6 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
     from infra2_sdk.delivery import (
         CELL_POLICIES,
         RuntimeHooksManifest,
-        resolve_check_cells,
     )
 
     from common.runtime.env_manifests import runtime_hooks_gate_errors
@@ -977,7 +976,7 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
     if by_id["prod_readonly_smoke"].writes is not False:
         print("ERROR: prod_readonly_smoke must set writes=false", file=sys.stderr)
         return 1
-    audit_checks = [c for c in hooks.checks if "scheduled_audit" in resolve_check_cells(c)]
+    audit_checks = [c for c in hooks.checks if "scheduled_audit" in c.resolve_cells()]
     total_timeout = sum(c.timeout_seconds for c in audit_checks)
     budget = CELL_POLICIES["scheduled_audit"].budget_seconds
     if total_timeout > budget:
@@ -994,7 +993,6 @@ PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/health"),
         ("GET", "/livez"),
-        ("GET", "/readyz"),
     }
 )
 

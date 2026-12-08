@@ -70,16 +70,16 @@ ai_base_url|ai|al:LLM_BASE_URL|AI provider base URL (provider-neutral; default t
 large_model|ai|al:LLM_LARGE_MODEL|Large-role AI model id for user-facing answers (advisor chat). Unset: the infra2 SDK default; set it only to customize production.
 small_model|ai|al:LLM_SMALL_MODEL|Small-role AI model id for text work: JSON extraction, statement summaries and transaction classification. Unset: the infra2 SDK default; set it only to customize production.
 multimodal_model|ai|al:LLM_MULTIMODAL_MODEL|Multimodal-role AI model id for vision and OCR (image, PDF and file input). Unset: the infra2 SDK default; set it only to customize production.
-prefect_api_url|ai||: set to the Prefect API URL to run upload->report parsing as durable Prefect flow runs (staging/prod). Leave unset for CI/local/preview -> in-process asyncio fallback (no Prefect needed).
+prefect_api_url|ai|i|: set to the Prefect API URL to run upload->report parsing as durable Prefect flow runs (staging/prod). Leave unset for CI/local/preview -> in-process asyncio fallback (no Prefect needed).
 ai_json_seed|ai||Fixed decoding seed for reproducible extraction; off by default (only set for seed-supporting models).
 ai_extract_max_attempts|ai||Max extraction passes for one bank statement; a later pass gets the failed checks (1 disables retry).
 s3_region|s3|na|S3 region.
-s3_presign_expiry_seconds|s3|na|Presigned URL TTL (seconds) for general S3 access.
+s3_presign_expiry_seconds|s3|i,na|Presigned URL TTL (seconds) for general S3 access.
 otel_exporter_otlp_endpoint|obs|i|OTLP exporter endpoint. Optional: set in production to ship telemetry to the OTLP collector (infra2-owned).
 otel_service_name|obs|i|OpenTelemetry service name.
 otel_resource_attributes|obs|i|OpenTelemetry resource attributes (comma-separated key=value pairs).
 openpanel_client_id|obs||Per-env OpenPanel project client-id for server-side events (empty = analytics off).
-openpanel_api_url|obs||OpenPanel API base URL (e.g. https://openpanel.zitian.party/api).
+openpanel_api_url|obs|i|OpenPanel API base URL (e.g. https://openpanel.zitian.party/api).
 openpanel_environment|obs||Canonical OpenPanel environment label (falls back to `environment`).
 enable_ai_reconciliation|ff||: enable AI-assisted reconciliation scoring (default true; a user can turn it off in the AI settings).
 reconciliation_auto_accept_threshold|ff||Optional override for reconciliation auto-accept score threshold.
@@ -88,10 +88,10 @@ enable_ai_classification|ff||: enable AI-assisted transaction classification sug
 auto_accept_ai_suggestions|ff||Post every row of a statement without a person: the system accepts the AI suggestions at or above the review score, and a general account takes a row that the AI could not place (default true). A user can turn it off in the AI settings. Set false to turn it off for all users: this flag is a ceiling over the setting of each user. A compose file that does not set this variable keeps the code default. Needs enable_ai_classification.
 statement_disposition_mode|ff||Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.
 storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).
-git_commit_sha|dep||Deployment commit SHA (set by CI, not manually).
+git_commit_sha|dep|i|Deployment commit SHA (set by CI, not manually).
 configuration_sha256|dep||SHA-256 of the deployed configuration. infra2 sets it at deploy time.
 prefect_worker_query_seconds|ai||Interval (seconds) between work-pool queries of the Prefect worker. scripts/prefect_worker_entrypoint.sh reads it.
-api_rate_limit_requests|rl||Global API rate-limit request count (applies to all endpoints except /health, /livez, /readyz, /docs, /docs/oauth2-redirect, /openapi.json, /redoc). Default 300 allows E2E test suites and power users.
+api_rate_limit_requests|rl|i|Global API rate-limit request count (applies to all endpoints except /health, /livez, /docs, /docs/oauth2-redirect, /openapi.json, /redoc). Default 300 allows E2E test suites and power users.
 api_rate_limit_window|rl||Global API rate-limit window in seconds.
 register_rate_limit_requests|rl||Per-IP registration rate-limit request count on /api/auth/register. Default 10/600s is strict; set to 10000 in test envs.
 register_rate_limit_window|rl||Per-IP registration rate-limit window in seconds.
@@ -175,7 +175,14 @@ def parse_key_value_pairs(value: str | None) -> dict[str, str]:
     return pairs
 
 
-_SDK_LLM_DEFAULTS = LlmSettings()
+DEFAULT_LLM_PROVIDER = "zai"
+DEFAULT_LLM_BASE_URL = "https://api.z.ai/api/coding/paas/v4"
+DEFAULT_LLM_MODEL = "glm-5.3-flash"
+DEFAULT_LLM_ROLE_MODELS: dict[str, str] = {
+    "large_model": DEFAULT_LLM_MODEL,
+    "small_model": DEFAULT_LLM_MODEL,
+    "multimodal_model": DEFAULT_LLM_MODEL,
+}
 
 
 class Settings(BaseSettings):
@@ -220,7 +227,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = _f("jwt_algorithm", "HS256")
     access_token_expire_minutes: int = _f("access_token_expire_minutes", 1440)
     trust_proxy: bool = _f("trust_proxy", False)
-    ai_provider: str = _f("ai_provider", "zai")
+    ai_provider: str = _f("ai_provider", DEFAULT_LLM_PROVIDER)
     ai_api_key: str = _f("ai_api_key", "", store_key="LLM_API_KEY")
     environment: str = _f("environment", "development")
     debug: bool = _f("debug", False, ex="true")
@@ -232,10 +239,10 @@ class Settings(BaseSettings):
     next_public_app_url: str = _f("next_public_app_url", "http://localhost:3000")
     cors_origins_str: str | None = _f("cors_origins_str", None, ex="http://localhost:3000,http://localhost:3001")
     cors_origin_regex: str = _f("cors_origin_regex", "^$", ex='r"https://report(-pr-\\d+|-staging)?\\.zitian\\.party"')
-    ai_base_url: str = _f("ai_base_url", "https://api.z.ai/api/coding/paas/v4")
-    large_model: str = _f("large_model", _SDK_LLM_DEFAULTS.large_model)
-    small_model: str = _f("small_model", _SDK_LLM_DEFAULTS.small_model)
-    multimodal_model: str = _f("multimodal_model", _SDK_LLM_DEFAULTS.multimodal_model)
+    ai_base_url: str = _f("ai_base_url", DEFAULT_LLM_BASE_URL)
+    large_model: str = _f("large_model", DEFAULT_LLM_ROLE_MODELS["large_model"])
+    small_model: str = _f("small_model", DEFAULT_LLM_ROLE_MODELS["small_model"])
+    multimodal_model: str = _f("multimodal_model", DEFAULT_LLM_ROLE_MODELS["multimodal_model"])
     prefect_api_url: str | None = _f("prefect_api_url", None)
     ai_json_seed: int | None = _f("ai_json_seed", None)
     ai_extract_max_attempts: int = _f("ai_extract_max_attempts", 3, ge=1, le=5)
@@ -324,49 +331,29 @@ class Settings(BaseSettings):
             self.cors_origins_str, ["http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000"]
         )
 
-    def to_llm_settings(self) -> LlmSettings:
-        return LlmSettings(
+    def to_llm_settings(self, *, allow_empty_api_key: bool = False) -> LlmSettings:
+        if not str(self.ai_base_url or "").strip():
+            raise ValueError("LLM_BASE_URL must not be blank")
+        cfg = LlmSettings(
             provider=self.ai_provider,
             base_url=self.ai_base_url,
-            api_key=self.ai_api_key or "",
+            api_key=(self.ai_api_key or ("validation-placeholder" if allow_empty_api_key else "")),
             large_model=self.large_model,
             small_model=self.small_model,
             multimodal_model=self.multimodal_model,
         )
+        for role in ("large", "small", "multimodal"):
+            cfg.role_model(role)
+        return cfg
 
 
 settings = Settings()
 
 ENV_SOURCE_CLASSES: dict[str, dict[str, object]] = {
-    "database_url": {
-        "source": "runtime",
-        "sensitive": True,
-        "provided_by": "finance_report/postgres:POSTGRES_PASSWORD",
-        "composed_from": "postgresql+asyncpg://postgres:{POSTGRES_PASSWORD}@finance_report-postgres{env:ENV_SUFFIX}:5432/finance_report",
-    },
-    "redis_url": {
-        "source": "runtime",
-        "sensitive": True,
-        "provided_by": "finance_report/redis:PASSWORD",
-        "composed_from": "redis://:{PASSWORD}@finance_report-redis{env:ENV_SUFFIX}:6379/0",
-    },
-    "ai_api_key": {"source": "human", "sensitive": True, "empty_ok": True, "store_key": "LLM_API_KEY"},
-    **{k: {"source": "release"} for k in ("git_commit_sha", "configuration_sha256")},
-    **{k: {"source": "runtime", "sensitive": True} for k in ("s3_access_key", "s3_secret_key", "secret_key")},
-    **{
-        k: {"source": "runtime", "sensitive": True, "empty_ok": True}
-        for k in ("s3_public_access_key", "s3_public_secret_key")
-    },
-    **{
-        k: {"source": "decision"}
-        for k in (
-            "environment debug cors_origins_str next_public_app_url s3_endpoint s3_bucket "
-            "s3_public_endpoint s3_presign_expiry_seconds prefect_api_url api_rate_limit_requests "
-            "otel_exporter_otlp_endpoint otel_service_name otel_resource_attributes openpanel_api_url"
-        ).split()
-    },
-    **{
-        k: {"source": "decision", "empty_ok": True}
-        for k in ("s3_public_bucket", "openpanel_client_id", "openpanel_environment")
-    },
+    "database_url": {"sensitive": True, "required": True},
+    "redis_url": {"sensitive": True, "empty_ok": True},
+    "ai_api_key": {"sensitive": True, "empty_ok": True},
+    **{k: {"sensitive": True, "required": True} for k in ("s3_access_key", "s3_secret_key", "secret_key")},
+    **{k: {"sensitive": True, "empty_ok": True} for k in ("s3_public_access_key", "s3_public_secret_key")},
+    **{k: {"empty_ok": True} for k in ("s3_public_bucket", "openpanel_client_id", "openpanel_environment")},
 }
