@@ -11,12 +11,12 @@ from src.extraction import BankStatementStatus, TransactionDirection
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.ledger import AccountType
 from src.reconciliation import (
-    ReconciliationMatch,
     ReconciliationStatus,
     execute_matching,
     get_reconciliation_stats,
     unmatched_atomic_txn_query,
 )
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.data import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reporting.extension.data_quality_service import compute_personal_data_quality

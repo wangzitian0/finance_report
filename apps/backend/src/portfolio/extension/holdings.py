@@ -42,13 +42,15 @@ from src.portfolio.orm.portfolio import (
     PositionStatus,
 )
 from src.pricing import (
-    MarketDataOverride,
     NoObservationError,
     PrefetchedFxRates,
-    PriceSource,
     PricingError,
-    StockPrice,
+    StockPriceFact,
     convert_amount,
+    get_latest_synced_stock_price,
+    get_manual_override_price_on_date,
+    list_latest_synced_stock_prices,
+    list_manual_override_prices_on_date,
 )
 
 from src.portfolio.base.performance_types import (
@@ -174,58 +176,25 @@ async def _batch_manual_overrides(
     eval_date: date,
 ) -> dict[str, Decimal]:
     """Load manual price overrides on eval_date for a batch of asset identifiers."""
-    if not asset_identifiers:
-        return {}
-    rows = (
-        await db.execute(
-            select(MarketDataOverride.asset_identifier, MarketDataOverride.price).where(
-                MarketDataOverride.user_id == user_id,
-                MarketDataOverride.asset_identifier.in_(asset_identifiers),
-                MarketDataOverride.price_date == eval_date,
-                MarketDataOverride.source == PriceSource.MANUAL,
-            )
-        )
-    ).all()
-    overrides: dict[str, Decimal] = {}
-    for asset_identifier, price in rows:
-        overrides.setdefault(asset_identifier, price)
-    return overrides
+    return await list_manual_override_prices_on_date(
+        db,
+        user_id=user_id,
+        asset_identifiers=asset_identifiers,
+        price_date=eval_date,
+    )
 
 
 async def _batch_latest_synced_stock_prices(
     db: AsyncSession,
     asset_identifiers: set[str],
     eval_date: date,
-) -> dict[str, StockPrice]:
+) -> dict[str, StockPriceFact]:
     """Load latest synced StockPrice on or before eval_date per normalized symbol."""
-    normalized_symbols = {
-        asset_identifier.strip().upper() for asset_identifier in asset_identifiers if asset_identifier.strip()
-    }
-    if not normalized_symbols:
-        return {}
-    ranked = (
-        select(
-            StockPrice.id,
-            func.row_number()
-            .over(
-                partition_by=StockPrice.symbol,
-                order_by=[
-                    StockPrice.price_date.desc(),
-                    StockPrice.created_at.desc(),
-                    StockPrice.source.asc(),
-                    StockPrice.currency.asc(),
-                    StockPrice.id.asc(),
-                ],
-            )
-            .label("rn"),
-        )
-        .where(StockPrice.symbol.in_(normalized_symbols), StockPrice.price_date <= eval_date)
-        .subquery()
+    return await list_latest_synced_stock_prices(
+        db,
+        symbols=asset_identifiers,
+        as_of_date=eval_date,
     )
-    rows = (
-        await db.scalars(select(StockPrice).join(ranked, StockPrice.id == ranked.c.id).where(ranked.c.rn == 1))
-    ).all()
-    return {sp.symbol: sp for sp in rows}
 
 
 async def _batch_latest_atomic_positions(
@@ -989,16 +958,14 @@ class PortfolioService:
         user_id: UUID,
     ) -> Decimal:
         """Resolve per-unit price in position currency (override > synced price > snapshot)."""
-        override = await db.scalar(
-            select(MarketDataOverride).where(
-                MarketDataOverride.user_id == user_id,
-                MarketDataOverride.asset_identifier == position.asset_identifier,
-                MarketDataOverride.price_date == eval_date,
-                MarketDataOverride.source == PriceSource.MANUAL,
-            )
+        override_price = await get_manual_override_price_on_date(
+            db,
+            user_id=user_id,
+            asset_identifier=position.asset_identifier,
+            price_date=eval_date,
         )
-        if override:
-            return override.price
+        if override_price is not None:
+            return override_price
 
         synced_price = await self._get_latest_synced_stock_price(db, position.asset_identifier, eval_date)
         if synced_price is not None:
@@ -1057,20 +1024,9 @@ class PortfolioService:
         db: AsyncSession,
         asset_identifier: str,
         eval_date: date,
-    ) -> StockPrice | None:
+    ) -> StockPriceFact | None:
         """Return the latest synced daily stock price on or before eval_date."""
-        return await db.scalar(
-            select(StockPrice)
-            .where(StockPrice.symbol == asset_identifier.strip().upper(), StockPrice.price_date <= eval_date)
-            .order_by(
-                StockPrice.price_date.desc(),
-                StockPrice.created_at.desc(),
-                StockPrice.source.asc(),
-                StockPrice.currency.asc(),
-                StockPrice.id.asc(),
-            )
-            .limit(1)
-        )
+        return await get_latest_synced_stock_price(db, symbol=asset_identifier, as_of_date=eval_date)
 
     async def _default_holdings_eval_date(self, db: AsyncSession, user_id: UUID) -> date:
         """Use today unless the latest imported portfolio snapshot or trade is newer."""

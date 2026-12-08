@@ -32,4 +32,10 @@ __all__ = [
     "increment",
     "read_count",
     "record_increment",
+    "register_orm",
 ]
+
+
+def register_orm() -> None:
+    """Register counter ORM mappers on Base.metadata."""
+    from src.counter.extension import sql as _sql  # noqa: F401

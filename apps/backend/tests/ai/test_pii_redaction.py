@@ -5,10 +5,10 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.advisor import ChatMessage, ChatSession
+from src.advisor.orm.chat import ChatMessage, ChatSession
 from src.advisor.base.guardrails import StreamRedactor, redact_sensitive
 from src.config import settings
-from src.identity import User
+from src.identity.extension.sql import User
 from src.observability import pii_redaction
 from src.observability.audit import _redact_detected_pii
 from src.observability.pii_redaction import PIIType, detect_pii

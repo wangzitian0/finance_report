@@ -159,10 +159,17 @@ __all__ = [
     "normalize_source_type",
     "promote_entries_source_type",
     "promote_entry_source_type",
+    "register_orm",
     "source_type_rank",
     "source_type_tiebreak_key",
     "statement_source_values",
 ]
+
+
+def register_orm() -> None:
+    """Register audit ORM mappers on Base.metadata."""
+    from src.audit import orm as _orm  # noqa: F401
+
 
 _SOURCE_TYPE_NAMES = {
     "STATEMENT_SOURCE_TYPES",

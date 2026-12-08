@@ -59,7 +59,8 @@ from src.ledger.extension.anchored_posting import (
     validate_decision_anchor,
 )
 from src.ledger.extension.opening_positions import OpeningPositionPolicy
-from src.platform import BASE_CURRENCY_KEY, AppConfig
+from src.platform import BASE_CURRENCY_KEY
+from src.platform.orm.app_config import AppConfig
 from src.reconciliation.extension.reviewed_disposition import _find_existing_entry
 from tests.ledger._ledger_helpers import _Policy, _TraceRepository, _decision_records, lines_pair, make_account
 

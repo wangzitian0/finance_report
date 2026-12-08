@@ -14,7 +14,7 @@ from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import Account
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 from tests.extraction._statement_run_helpers import make_account

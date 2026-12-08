@@ -13,7 +13,7 @@ pure behind the ports these adapters satisfy.
 from __future__ import annotations
 
 from src.platform.extension.bus import OutboxEventBus, RecordingEventBus
-from src.platform.extension.queries import get_owned_or_raise, paginate
+from src.platform.extension.queries import get_app_config_value, get_owned_or_raise, paginate
 from src.platform.extension.rate_limit import (
     RateLimitConfig,
     RateLimiter,
@@ -39,6 +39,7 @@ __all__ = [
     "STATUS_PENDING",
     "STATUS_PUBLISHED",
     "SqlOutboxRepository",
+    "get_app_config_value",
     "get_client_ip",
     "get_owned_or_raise",
     "paginate",

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from enum import IntEnum, StrEnum
+from enum import Enum, IntEnum, StrEnum
 from uuid import UUID, uuid4
 
 from src.audit import canonical_json_digest
@@ -104,3 +104,34 @@ class PriceObservation:
                 "observed_at must be timezone-aware — a naive datetime would raise "
                 "TypeError the moment resolve() compares it against an aware one"
             )
+
+
+class PriceSource(str, Enum):
+    """Source of market price override data."""
+
+    MANUAL = "manual"
+    API = "api"
+
+
+@dataclass(frozen=True, slots=True)
+class MarketDataOverrideFact:
+    """Read-only projection of a market data override row."""
+
+    id: UUID
+    asset_identifier: str
+    price: Decimal
+    currency: str
+    price_date: date
+    source: PriceSource
+
+
+@dataclass(frozen=True, slots=True)
+class StockPriceFact:
+    """Read-only projection of a synced stock price row."""
+
+    id: UUID
+    symbol: str
+    price: Decimal
+    currency: str
+    price_date: date
+    source: str

@@ -85,6 +85,13 @@ from src.pricing.extension.market_data._util import (
     _stooq_stock_symbol,
     _yahoo_stock_symbol,
 )
+from src.pricing.extension.market_data.read_ports import (
+    get_latest_synced_stock_price,
+    get_manual_override_price_on_date,
+    list_latest_synced_stock_prices,
+    list_manual_override_prices_on_date,
+    list_market_data_overrides,
+)
 from src.pricing.extension.market_data.service import (
     brokerage_import_end_date,
     ensure_market_data_fresh,
@@ -184,7 +191,12 @@ __all__ = [
     "fetch_planned_freshness",
     "fetch_planned_fx_sync",
     "fetch_planned_stock_sync",
+    "get_latest_synced_stock_price",
+    "get_manual_override_price_on_date",
     "get_market_data_status",
+    "list_latest_synced_stock_prices",
+    "list_manual_override_prices_on_date",
+    "list_market_data_overrides",
     "persist_fetched_freshness",
     "persist_fetched_fx_sync",
     "persist_fetched_stock_sync",

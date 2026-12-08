@@ -19,7 +19,13 @@ from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, Positi
 from src.ledger import Account, AccountType, Direction, Entry, JournalEntry, Leg, account_service, post_entry
 from src.platform import require_base_currency
 from src.portfolio.base.errors import InvestmentAccountingValidationError, PortfolioNotFoundError
-from src.portfolio.base.types import CostBasisMethodValue, DividendEvent, TradeAccounts, TradeOrder
+from src.portfolio.base.types import (
+    CostBasisMethodValue,
+    DividendEvent,
+    DividendIncomeFact,
+    TradeAccounts,
+    TradeOrder,
+)
 from src.portfolio.orm.portfolio import (
     DividendIncome,
     DividendType,
@@ -814,3 +820,31 @@ class InvestmentAccountingService:
     def _validate_non_negative(self, value: Decimal, field: str) -> None:
         if value < Decimal("0"):
             raise InvestmentAccountingValidationError(f"{field} cannot be negative")
+
+
+async def list_dividend_incomes_in_period(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    start_date: date,
+    end_date: date,
+) -> list[DividendIncomeFact]:
+    """Return user-owned dividend income facts paid within ``[start_date, end_date]``."""
+    rows = (
+        await db.scalars(
+            select(DividendIncome).where(
+                DividendIncome.user_id == user_id,
+                DividendIncome.payment_date >= start_date,
+                DividendIncome.payment_date <= end_date,
+            )
+        )
+    ).all()
+    return [
+        DividendIncomeFact(
+            id=row.id,
+            amount=Decimal(row.amount),
+            currency=row.currency,
+            payment_date=row.payment_date,
+        )
+        for row in rows
+    ]

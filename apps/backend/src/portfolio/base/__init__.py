@@ -41,6 +41,7 @@ from src.portfolio.base.position_lot_reconciler import (
 from src.portfolio.base.types import (
     CostBasisMethod,
     DividendEvent,
+    DividendIncomeFact,
     PositionStatus,
     TradeAccounts,
     TradeOrder,
@@ -50,6 +51,7 @@ __all__ = [
     "AssetNotFoundError",
     "CostBasisMethod",
     "DividendEvent",
+    "DividendIncomeFact",
     "HoldingResponse",
     "InsufficientDataError",
     "InvestmentAccountingError",

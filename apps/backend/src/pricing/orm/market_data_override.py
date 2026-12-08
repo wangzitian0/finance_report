@@ -8,20 +8,13 @@ resolves over (see ``common/pricing/readme.md``), so ``pricing`` — not
 
 from datetime import date
 from decimal import Decimal
-from enum import Enum
 
 from sqlalchemy import CheckConstraint, Date, Enum as SQLEnum, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database import Base
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
-
-
-class PriceSource(str, Enum):
-    """Source of market price data."""
-
-    MANUAL = "manual"
-    API = "api"
+from src.pricing.base.observation import PriceSource
 
 
 class MarketDataOverride(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):

@@ -38,9 +38,7 @@ from src.platform.base import (
     validate_internal_action_href,
 )
 
-# ORM models owned by this package (moved from src/models, #1675); imported
-# eagerly so importing the package registers the mappers on Base.metadata.
-from src.platform.orm.app_config import BASE_CURRENCY_KEY, AppConfig
+from src.platform.orm.app_config import BASE_CURRENCY_KEY
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 
 _EXTENSION_EXPORTS = {
@@ -51,13 +49,14 @@ _EXTENSION_EXPORTS = {
     "RateLimitState",
     "RecordingEventBus",
     "STATUS_FAILED",
+    "get_app_config_value",
+    "get_app_config_value",
     "get_client_ip",
     "get_owned_or_raise",
     "paginate",
 }
 
 __all__ = [
-    "AppConfig",
     "BASE_CURRENCY_KEY",
     "BadGatewayError",
     "BaseAppException",
@@ -97,12 +96,20 @@ __all__ = [
     "ValidationFailedError",
     "default_list",
     "default_obj",
+    "get_app_config_value",
     "get_client_ip",
     "get_owned_or_raise",
     "paginate",
+    "register_orm",
     "require_base_currency",
     "validate_internal_action_href",
 ]
+
+
+def register_orm() -> None:
+    """Register platform ORM mappers on Base.metadata."""
+    from src.platform.extension import sql as _sql  # noqa: F401
+    from src.platform.orm import app_config as _app_config  # noqa: F401
 
 
 def __getattr__(name: str) -> object:
@@ -123,6 +130,7 @@ if TYPE_CHECKING:
         RateLimitState,
         RecordingEventBus,
         STATUS_FAILED,
+        get_app_config_value,
         get_client_ip,
         get_owned_or_raise,
         paginate,

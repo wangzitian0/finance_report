@@ -16,7 +16,15 @@ from src.pricing.base.errors import (
     PricingError,
 )
 from src.pricing.base.events import ManualValuationRecorded, PriceObserved
-from src.pricing.base.observation import Authority, ObservationSource, PriceObservation, pricing_valuation_lineage_id
+from src.pricing.base.observation import (
+    Authority,
+    MarketDataOverrideFact,
+    ObservationSource,
+    PriceObservation,
+    PriceSource,
+    StockPriceFact,
+    pricing_valuation_lineage_id,
+)
 from src.pricing.base.policy import ResolutionPolicy
 from src.pricing.base.repository import ObservationRepository
 from src.pricing.base.subject import PriceableSubject, SubjectKind
@@ -26,15 +34,18 @@ __all__ = [
     "InvalidObservationError",
     "InvalidSubjectError",
     "ManualValuationRecorded",
+    "MarketDataOverrideFact",
     "NoObservationError",
     "ObservationRepository",
     "ObservationSource",
     "PriceObservation",
     "PriceObserved",
+    "PriceSource",
     "PriceableSubject",
     "PricingError",
     "ResolutionPolicy",
     "ResolvedValuationContribution",
+    "StockPriceFact",
     "SubjectKind",
     "pricing_valuation_lineage_id",
     "resolution_policy_identity",

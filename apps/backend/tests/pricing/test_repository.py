@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.identity import User
-from src.pricing import MarketDataOverride
+from src.identity.extension.sql import User
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.base.observation import Authority, ObservationSource
 from src.pricing.base.subject import PriceableSubject
 from src.pricing.extension.repository import SqlObservationRepository

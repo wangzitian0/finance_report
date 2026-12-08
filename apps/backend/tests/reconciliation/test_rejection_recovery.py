@@ -13,7 +13,8 @@ from src.extraction import BankStatementStatus, EconomicIntent, TransactionDirec
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType, JournalEntry
 from src.platform import ResourceNotFoundError
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.base.errors import ReviewedDispositionError
 from src.reconciliation.base.reviewed_disposition import ReviewedDispositionCommand
 from src.reconciliation.extension.repository import SqlReconciliationRepository

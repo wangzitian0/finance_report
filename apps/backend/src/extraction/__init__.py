@@ -507,6 +507,7 @@ __all__ = [
     "scan_balanced_json_candidates",
     "snapshot_currencies",
     "PENDING_PARSE_TASKS",
+    "register_orm",
     "resolve_uploaded_document",
     "submit_classify_run",
     "submit_parse_pipeline",
@@ -525,3 +526,15 @@ from src.extraction.extension.custody_binding import (
     resolve_cash_flow_custody_ids,
 )
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding as _BankCustodyBinding  # noqa: F401
+
+
+def register_orm() -> None:
+    """Register extraction ORM mappers on Base.metadata."""
+    from src.extraction.orm import (  # noqa: F401
+        bank_custody_binding as _bank_custody_binding,
+        layer1 as _layer1,
+        layer2 as _layer2,
+        reviewed_statement_envelope as _reviewed_statement_envelope,
+        statement_run as _statement_run,
+        statement_summary as _statement_summary,
+    )

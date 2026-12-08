@@ -16,13 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.extraction import BankStatementStatus, EconomicIntent, StatementSummary, TransactionDirection
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope
-from src.identity import User, create_access_token
+from src.identity import create_access_token
+from src.identity.extension.sql import User
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
 from src.main import app
-from src.portfolio import CostBasisMethod, DividendIncome, ManagedPosition
+from src.portfolio import CostBasisMethod
+from src.portfolio.orm.portfolio import DividendIncome, ManagedPosition
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data_override import MarketDataOverride
-from src.reconciliation import CheckStatus, CheckType, ConsistencyCheck, ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import CheckStatus, CheckType, ReconciliationStatus
+from src.reconciliation.orm.consistency_check import ConsistencyCheck
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.workflow.base.types import WorkflowEventFamily, WorkflowEventSeverity, WorkflowEventStatus
 from src.workflow.orm.models import WorkflowEvent
 from tests.factories import (

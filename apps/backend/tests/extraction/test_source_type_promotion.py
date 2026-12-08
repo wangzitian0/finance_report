@@ -20,7 +20,7 @@ from src.audit import (
     statement_source_values,
 )
 from src.extraction import BankStatementStatus, Stage1Status, TransactionDirection
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import AccountType, JournalEntry
 from src.platform import DomainError
 from src.request_context import RequestContext

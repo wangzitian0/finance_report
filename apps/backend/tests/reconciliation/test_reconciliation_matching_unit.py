@@ -35,7 +35,6 @@ from src.reconciliation import (
     DEFAULT_CONFIG,
     MatchCandidate,
     ReconciliationConfig,
-    ReconciliationMatch,
     ReconciliationStatus,
     ReviewedDispositionCommand,
     build_many_to_one_groups,
@@ -53,6 +52,7 @@ from src.reconciliation import (
     submit_reviewed_disposition,
     weighted_total,
 )
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.extension.anomaly import detect_anomalies
 from src.reconciliation.extension.candidate_policy import (
     _find_normal_candidates,

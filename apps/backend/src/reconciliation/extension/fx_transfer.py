@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, normalize_currency_code
 from src.audit.money import Currency, Money, to_money
 from src.reconciliation.base.transfer_fx_verifier import TransferFxVerdict, verify_fx_transfer_conservation
+from src.reconciliation.base.types import FxConversionFact
 from src.reconciliation.orm.fx_conversion import FxConversion
 
 DEFAULT_RATE_TOLERANCE = Decimal("0.005")
@@ -187,3 +191,41 @@ def build_fx_conversion(
         fee_currency=normalize_currency_code(fee_currency) if fee_currency else None,
         conversion_date=pair.out_leg.occurred_at.date(),
     )
+
+
+async def list_anchored_fx_conversions(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    as_of_date: date,
+    start_date: date | None = None,
+) -> list[FxConversionFact]:
+    """Return recorded journal-anchored FX conversions for ``user_id`` in the requested window."""
+    stmt = (
+        select(FxConversion)
+        .where(FxConversion.user_id == user_id)
+        .where(FxConversion.conversion_date <= as_of_date)
+        .where(FxConversion.from_journal_entry_id.is_not(None))
+        .where(FxConversion.to_journal_entry_id.is_not(None))
+    )
+    if start_date:
+        stmt = stmt.where(FxConversion.conversion_date >= start_date)
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        FxConversionFact(
+            user_id=row.user_id,
+            from_account_id=row.from_account_id,
+            to_account_id=row.to_account_id,
+            amount_from=row.amount_from,
+            currency_from=row.currency_from,
+            amount_to=row.amount_to,
+            currency_to=row.currency_to,
+            rate=row.rate,
+            fee=row.fee,
+            fee_currency=row.fee_currency,
+            conversion_date=row.conversion_date,
+            from_journal_entry_id=row.from_journal_entry_id,
+            to_journal_entry_id=row.to_journal_entry_id,
+        )
+        for row in rows
+    ]

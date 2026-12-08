@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.orm.chat import ChatMessage, ChatSession, ChatSessionStatus
+from src.platform import get_owned_or_raise
 
 
 async def get_active_chat_session_with_messages(
@@ -91,7 +92,15 @@ async def list_chat_sessions_with_previews(
     ]
 
 
+async def soft_delete_chat_session(db: AsyncSession, session_id: UUID, user_id: UUID) -> None:
+    """Soft-delete an owned chat session and flush within the caller's transaction."""
+    session = await get_owned_or_raise(db, ChatSession, session_id, user_id, name="Chat session")
+    session.status = ChatSessionStatus.DELETED
+    await db.flush()
+
+
 __all__ = [
     "get_active_chat_session_with_messages",
     "list_chat_sessions_with_previews",
+    "soft_delete_chat_session",
 ]

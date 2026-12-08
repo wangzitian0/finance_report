@@ -108,7 +108,6 @@ from src.ledger.orm.account import Account, AccountType
 from src.ledger.orm.journal import (
     ConfidenceTier,
     Direction,
-    JournalAuditLog,
     JournalEntry,
     JournalEntryAuthorityState,
     JournalEntryStatus,
@@ -151,7 +150,6 @@ __all__ = [
     "DecisionAnchorError",
     "Direction",
     "Entry",
-    "JournalAuditLog",
     "JournalEntry",
     "JournalEntryAuthorityState",
     "JournalEntryStatus",
@@ -219,7 +217,18 @@ __all__ = [
     "validate_line_account_ownership",
     "verify_accounting_equation",
     "void_journal_entry",
+    "register_orm",
 ]
+
+
+def register_orm() -> None:
+    """Register ledger ORM mappers on Base.metadata."""
+    from src.ledger.orm import (  # noqa: F401
+        account as _account,
+        journal as _journal,
+        opening_position as _opening_position,
+    )
+
 
 _LAZY_MODULES: dict[str, tuple[str, ...]] = {
     "src.ledger.base": (

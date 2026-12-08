@@ -6,6 +6,7 @@ from src.portfolio.base import (
     AssetNotFoundError,
     CostBasisMethod,
     DividendEvent,
+    DividendIncomeFact,
     HoldingResponse,
     InsufficientDataError,
     InvestmentAccountingError,
@@ -31,12 +32,8 @@ from src.portfolio.base import (
     reconcile_position_and_lots,
 )
 from src.portfolio.orm.portfolio import (
-    DividendIncome,
     DividendType,
-    InvestmentLot,
-    InvestmentTransaction,
     InvestmentTransactionType,
-    ManagedPosition,
 )
 from src.portfolio.extension import (
     BrokerageImportResult,
@@ -58,6 +55,7 @@ from src.portfolio.extension import (
     held_on,
     import_payload_brokerage_positions,
     known_user_asset_identifiers,
+    list_dividend_incomes_in_period,
     load_portfolio_positions,
     portfolio_basis_for_positions,
     portfolio_eval_date,
@@ -74,8 +72,8 @@ __all__ = [
     "BrokerageImportResult",
     "BrokeragePositionImportService",
     "CostBasisMethod",
-    "DividendIncome",
     "DividendEvent",
+    "DividendIncomeFact",
     "DividendType",
     "HoldingResponse",
     "InsufficientDataError",
@@ -83,15 +81,12 @@ __all__ = [
     "InvestmentAccountingResult",
     "InvestmentAccountingService",
     "InvestmentAccountingValidationError",
-    "InvestmentLot",
     "InvestmentPerformanceAllocationRow",
     "InvestmentPerformanceDataFreshness",
     "InvestmentPerformanceHoldingRow",
     "InvestmentPerformanceMarketValuationSelection",
     "InvestmentPerformanceReportScheduleResponse",
-    "InvestmentTransaction",
     "InvestmentTransactionType",
-    "ManagedPosition",
     "NonNegInt",
     "OptionalRate",
     "PerformanceError",
@@ -123,6 +118,7 @@ __all__ = [
     "held_on",
     "import_payload_brokerage_positions",
     "known_user_asset_identifiers",
+    "list_dividend_incomes_in_period",
     "load_portfolio_positions",
     "portfolio_basis_for_positions",
     "portfolio_eval_date",
@@ -131,5 +127,11 @@ __all__ = [
     "portfolio_service",
     "position_currencies",
     "reconcile_position_and_lots",
+    "register_orm",
     "split_cost_basis_and_residual",
 ]
+
+
+def register_orm() -> None:
+    """Register portfolio ORM mappers on Base.metadata."""
+    from src.portfolio.orm import portfolio as _portfolio  # noqa: F401

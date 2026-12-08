@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import canonical_json_digest
@@ -22,13 +22,15 @@ from src.ledger import (
     ProcessingAccount,
     active_journal_entry_filter,
 )
-from src.portfolio import DividendIncome
+from src.portfolio import list_dividend_incomes_in_period
 from src.pricing import (
     ManualValuationComponentType,
     ManualValuationFact,
-    MarketDataOverride,
-    StockPrice,
+    MarketDataOverrideFact,
+    StockPriceFact,
     list_current_manual_valuation_facts,
+    list_latest_synced_stock_prices,
+    list_market_data_overrides,
 )
 from src.reporting.base.l1_registry import EXPENSE_CATEGORY_LINES, INCOME_CATEGORY_LINES, L1_REGISTRY
 from src.reporting.base.types import PersonalReportingFrameworkId, PolicyDimension
@@ -507,34 +509,27 @@ async def framework_policy_facts_for_user(
         latest_by_ident.setdefault(position.asset_identifier.strip().upper(), position)
     seen_positions = set(latest_by_ident)
 
-    overrides: dict[str, MarketDataOverride] = {}
-    stock_prices: dict[str, StockPrice] = {}
+    overrides: dict[str, MarketDataOverrideFact] = {}
+    stock_prices: dict[str, StockPriceFact] = {}
     if seen_positions:
-        for ov in (
-            await db.scalars(
-                select(MarketDataOverride)
-                .where(
-                    MarketDataOverride.user_id == user_id,
-                    func.upper(MarketDataOverride.asset_identifier).in_(seen_positions),
-                    MarketDataOverride.price_date <= as_of_date,
-                )
-                .order_by(MarketDataOverride.price_date.desc(), MarketDataOverride.created_at.desc())
-            )
-        ).all():
+        for ov in await list_market_data_overrides(
+            db,
+            user_id=user_id,
+            as_of_date=as_of_date,
+            asset_identifiers=seen_positions,
+            case_insensitive_assets=True,
+        ):
             overrides.setdefault(ov.asset_identifier.strip().upper(), ov)
-        for sp in (
-            await db.scalars(
-                select(StockPrice)
-                .where(StockPrice.symbol.in_(sorted(seen_positions)), StockPrice.price_date <= as_of_date)
-                .order_by(StockPrice.price_date.desc(), StockPrice.created_at.desc())
-            )
-        ).all():
-            stock_prices.setdefault(sp.symbol.strip().upper(), sp)
+        stock_prices = await list_latest_synced_stock_prices(
+            db,
+            symbols=seen_positions,
+            as_of_date=as_of_date,
+        )
 
     for norm, position in latest_by_ident.items():
         domain, instrument_type = _position_domain_and_instrument(position)
         anchors = [_anchor("atomic_position", "portfolio_subledger", position.id, position.asset_identifier)]
-        candidates: list[tuple[date, int, MarketDataOverride | StockPrice]] = []
+        candidates: list[tuple[date, int, MarketDataOverrideFact | StockPriceFact]] = []
         if (sp_cand := stock_prices.get(norm)) is not None:
             candidates.append((sp_cand.price_date, 0, sp_cand))
         if (ov_cand := overrides.get(norm)) is not None:
@@ -543,7 +538,7 @@ async def framework_policy_facts_for_user(
             price = max(candidates, key=lambda c: (c[0], c[1]))[2]
             source_kind, ident = (
                 ("market_data_override", price.asset_identifier)
-                if isinstance(price, MarketDataOverride)
+                if isinstance(price, MarketDataOverrideFact)
                 else ("stock_price", price.symbol)
             )
             anchors.append(
@@ -578,15 +573,12 @@ async def framework_policy_facts_for_user(
             )
         )
 
-    for div in (
-        await db.scalars(
-            select(DividendIncome).where(
-                DividendIncome.user_id == user_id,
-                DividendIncome.payment_date >= report_period_start,
-                DividendIncome.payment_date <= report_period_end,
-            )
-        )
-    ).all():
+    for div in await list_dividend_incomes_in_period(
+        db,
+        user_id=user_id,
+        start_date=report_period_start,
+        end_date=report_period_end,
+    ):
         facts.append(
             FrameworkPolicyFact(
                 fact_id=f"dividend_income:{div.id}",

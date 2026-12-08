@@ -79,6 +79,16 @@ class TradeOrder:
 
 
 @dataclass(frozen=True, slots=True)
+class DividendIncomeFact:
+    """Read-only dividend income row projected for downstream reporting."""
+
+    id: UUID
+    amount: Decimal
+    currency: str
+    payment_date: date
+
+
+@dataclass(frozen=True, slots=True)
 class TradeAccounts:
     """Ledger accounts participating in one investment posting."""
 

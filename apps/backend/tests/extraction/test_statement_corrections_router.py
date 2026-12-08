@@ -12,7 +12,8 @@ from sqlalchemy.orm import selectinload
 from src.config import settings
 from src.ledger import JournalEntry, JournalEntryStatus
 from src.platform import DomainError, ResourceNotFoundError
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.request_context import RequestContext
 from src.routers import statements
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account

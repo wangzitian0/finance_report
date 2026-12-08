@@ -16,12 +16,12 @@ from src.ledger import Account, AccountType
 from src.portfolio import (
     CostBasisMethod,
     InvestmentAccountingService,
-    InvestmentLot,
     PortfolioVerificationState,
     TradeAccounts,
     TradeOrder,
     reconcile_position_and_lots,
 )
+from src.portfolio.orm.portfolio import InvestmentLot
 
 
 def test_reconcile_position_and_lots_covers_all_four_states() -> None:

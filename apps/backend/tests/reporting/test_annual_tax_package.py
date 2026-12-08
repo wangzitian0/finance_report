@@ -8,7 +8,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.identity import User
+from src.identity.extension.sql import User
 from src.request_context import RequestContext
 from src.routers.reports import (
     PackageSnapshotExportFormat,

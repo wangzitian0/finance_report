@@ -25,13 +25,13 @@ from src.extraction.orm.reviewed_statement_envelope import StatementExtractionRe
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType, JournalEntry, JournalEntryStatus
 from src.reconciliation import (
-    ReconciliationMatch,
     ReconciliationStatus,
     accepted_transfer_txn_ids,
     execute_matching,
     paired_transfer_entry_ids,
     release_transaction_dispositions,
 )
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from tests.api._statement_router_fixtures import (
     add_reviewed_disposition_rule,
     add_txn,

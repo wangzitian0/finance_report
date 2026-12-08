@@ -8,7 +8,8 @@ from fastapi import Request, Response
 from httpx import AsyncClient
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.identity import User, create_access_token, get_current_user_id, hash_password
+from src.identity import create_access_token, get_current_user_id, hash_password
+from src.identity.extension.sql import User
 from src.platform import UnauthorizedError, ValidationFailedError, get_client_ip
 from src.routers import auth as auth_router
 from tests.factories import UserFactory

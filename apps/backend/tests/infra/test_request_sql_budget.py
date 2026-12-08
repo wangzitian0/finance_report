@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.request_context as request_context_mod
 from src.extraction import TransactionDirection
-from src.identity import User
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.identity.extension.sql import User
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.request_context import RequestContext
 from src.workflow.extension.events import ensure_workflow_events_synced
 from tests._support.reconciliation_fixtures import _seed_approved_statement_with_posted_txn

@@ -14,7 +14,8 @@ from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.ledger import Account, AccountType
 from src.ledger.orm.journal import Direction, JournalEntry, JournalEntryStatus
-from src.portfolio import AssetNotFoundError, DividendIncome, InvestmentTransaction, InvestmentTransactionType
+from src.portfolio import AssetNotFoundError, InvestmentTransactionType
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing.orm.market_data import FxRate, StockPrice
 from src.routers import portfolio as portfolio_router

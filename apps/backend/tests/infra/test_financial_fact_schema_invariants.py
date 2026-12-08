@@ -12,12 +12,15 @@ from src.reconciliation.orm.classification import ClassificationRule
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import Account, AccountType
-from src.portfolio import DividendIncome, DividendType, InvestmentLot, InvestmentTransaction, InvestmentTransactionType
-from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, MarketDataOverride, PriceSource
+from src.portfolio import DividendType, InvestmentTransactionType
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentLot, InvestmentTransaction
+from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.extension.market_data import _load_stored_stock_price
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
-from src.reporting import ReportSnapshot, ReportType
+from src.reporting import ReportType
+from src.reporting.orm.snapshot import ReportSnapshot
 
 BACKEND_DIR = Path(__file__).parent.parent.parent
 MIGRATION_PATH = BACKEND_DIR / "migrations" / "versions" / "0033_financial_fact_constraints.py"

@@ -19,12 +19,13 @@ from src.extraction import (
 from src.reconciliation import RuleType
 from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User, create_access_token
+from src.identity import create_access_token
+from src.identity.extension.sql import User
 from src.ledger import AccountType
 from src.main import app
-from src.reporting import ReportSnapshot, ReportType, current_package_readiness
+from src.reporting import ReportType, current_package_readiness
+from src.reporting.orm.snapshot import ReportSnapshot
 from src.workflow import (
-    WorkflowEvent,
     WorkflowEventCreate,
     WorkflowEventFamily,
     WorkflowEventListResponse,
@@ -34,9 +35,9 @@ from src.workflow import (
     WorkflowPrimaryState,
     WorkflowReportImpact,
     WorkflowReportReadinessState,
-    WorkflowSession,
     WorkflowStatusResponse,
 )
+from src.workflow.orm.models import WorkflowEvent, WorkflowSession
 from src.workflow.extension.events import (
     _apply_or_insert_event,
     _get_workflow_event_by_dedupe_key,

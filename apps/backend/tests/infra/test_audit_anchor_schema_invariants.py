@@ -22,14 +22,10 @@ from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AtomicPosition, AtomicPositionSourceDocument, AtomicTransactionSourceDocument
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import Direction, JournalEntryStatus, JournalLine
-from src.reconciliation import (
-    ReconciliationMatch,
-    ReconciliationMatchJournalEntry,
-    ReconciliationStatus,
-    sync_reconciliation_matches_journal_entry_links_batch,
-)
+from src.reconciliation import ReconciliationStatus, sync_reconciliation_matches_journal_entry_links_batch
+from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationMatchJournalEntry
 from tests.factories import (
     AccountFactory,
     AtomicTransactionFactory,

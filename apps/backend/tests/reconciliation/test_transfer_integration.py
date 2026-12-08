@@ -25,7 +25,8 @@ from src.ledger import (
     get_or_create_processing_account,
     get_processing_balance,
 )
-from src.reconciliation import ReconciliationMatch, ReconciliationStatus, execute_matching
+from src.reconciliation import ReconciliationStatus, execute_matching
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from tests._support.reconciliation_fixtures import _seed_statement, _seed_txn
 from tests.factories import AccountFactory

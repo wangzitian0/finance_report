@@ -15,12 +15,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.advisor import (
     AIAdvisorService,
     ChatMessageRole,
-    ChatSession,
     ChatSessionStatus,
     detect_language,
     get_active_chat_session_with_messages,
     list_chat_sessions_with_previews,
     redact_sensitive,
+    soft_delete_chat_session,
 )
 from src.identity import get_effective_base_currency
 from src.database import get_session_maker
@@ -30,7 +30,6 @@ from src.platform import (
     DomainError,
     ResourceNotFoundError,
     ServiceUnavailableError,
-    get_owned_or_raise,
 )
 from src.schemas.chat import (
     ChatHistoryResponse,
@@ -66,7 +65,7 @@ _SUGGESTIONS = {
 
 
 def _session_dto(
-    session: ChatSession,
+    session: Any,
     *,
     message_count: int,
     last_preview: ChatMessagePreview | None,
@@ -203,9 +202,7 @@ async def chat_history(
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: UUID, *, ctx: Ctx) -> None:
     """Soft-delete a chat session."""
-    session = await get_owned_or_raise(ctx.db, ChatSession, session_id, ctx.user_id, name="Chat session")
-    session.status = ChatSessionStatus.DELETED
-    await ctx.db.flush()
+    await soft_delete_chat_session(ctx.db, session_id, ctx.user_id)
 
 
 @router.get("/suggestions", response_model=ChatSuggestionsResponse)

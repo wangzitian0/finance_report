@@ -19,7 +19,9 @@ from src.portfolio import (
     PositionServiceError,
 )
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.pricing import MarketDataOverride, PriceSource, StockPrice
+from src.pricing import PriceSource
+from src.pricing.orm.market_data import StockPrice
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.orm.market_data import FxRate
 from tests.factories import UserFactory
 

@@ -428,7 +428,7 @@ async def db(db_engine):
 
 @pytest_asyncio.fixture(scope="function")
 async def test_user(db: AsyncSession):
-    from src.identity import User
+    from src.identity.extension.sql import User
 
     user = User(id=uuid4(), email=f"test-{uuid4()}@example.com", hashed_password="hashed")
     db.add(user)

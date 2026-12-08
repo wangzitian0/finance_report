@@ -12,7 +12,8 @@ from src.extraction import BankStatementStatus, Stage1Status, TransactionDirecti
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import DEFAULT_TEST_EMAIL_PATTERN, PERSISTENT_TEST_EMAILS, User, purge_test_accounts
+from src.identity import DEFAULT_TEST_EMAIL_PATTERN, PERSISTENT_TEST_EMAILS, purge_test_accounts
+from src.identity.extension.sql import User
 from src.identity.extension.account_purge import (
     is_safe_purge_environment,
     non_user_child_tables_in_delete_order,

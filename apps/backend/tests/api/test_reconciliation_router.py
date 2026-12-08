@@ -13,10 +13,10 @@ from sqlalchemy.orm import selectinload
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, TraceRecordType, TraceResult
 from src.audit.orm import TraceRecordRow
 from src.extraction import BankStatementStatus, DocumentType
-from src.reconciliation import TransactionClassification
+from src.reconciliation.orm.classification import TransactionClassification
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import (
     Account,
     AccountType,
@@ -29,7 +29,8 @@ from src.ledger import (
     submit_manual_journal_entry,
     validate_manual_journal_entry_for_post,
 )
-from src.reconciliation import EntryCreationError, ReconciliationMatch, ReconciliationStatus
+from src.reconciliation import EntryCreationError, ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from tests.factories import (
     AccountFactory,
     AtomicTransactionFactory,

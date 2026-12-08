@@ -22,7 +22,12 @@ from src.portfolio.base.errors import (
 )
 from src.portfolio.extension import allocation, performance
 from src.portfolio.extension.holdings import portfolio_service
-from src.pricing import MarketDataOverride, PriceSource, StockPrice
+from src.pricing import (
+    MarketDataOverrideFact,
+    StockPriceFact,
+    list_latest_synced_stock_prices,
+    list_market_data_overrides,
+)
 
 from src.portfolio.base.performance_types import (
     HoldingResponse,
@@ -56,7 +61,7 @@ def _stock_symbol(asset_identifier: str) -> str:
 def _market_valuation_selections(
     *,
     holdings: list[HoldingResponse],
-    stock_prices_by_symbol: dict[str, StockPrice],
+    stock_prices_by_symbol: dict[str, StockPriceFact],
     as_of_date: date,
     used_report_preparation_evidence: bool,
 ) -> list[InvestmentPerformanceMarketValuationSelection]:
@@ -107,17 +112,12 @@ async def _report_preparation_holdings(
     base_currency: str | None = None,
 ) -> list[HoldingResponse]:
     """Load current holdings only when post-period manual prices evidence report preparation."""
-    override_rows = (
-        await db.scalars(
-            select(MarketDataOverride)
-            .where(
-                MarketDataOverride.user_id == user_id,
-                MarketDataOverride.source == PriceSource.MANUAL,
-                MarketDataOverride.price_date > as_of_date,
-            )
-            .order_by(MarketDataOverride.price_date.desc(), MarketDataOverride.created_at.desc())
-        )
-    ).all()
+    override_rows = await list_market_data_overrides(
+        db,
+        user_id=user_id,
+        as_of_date=as_of_date,
+        future_manual_only=True,
+    )
     override_assets = {override.asset_identifier for override in override_rows}
     if not override_assets:
         return []
@@ -290,52 +290,28 @@ async def build_investment_performance_report_schedule(
         latest_atomic_by_asset.setdefault(atomic.asset_identifier, atomic)
         source_links.update(_source_document_links(atomic.source_documents))
 
-    overrides = list(
-        (
-            await db.scalars(
-                select(MarketDataOverride)
-                .where(MarketDataOverride.user_id == user_id, MarketDataOverride.price_date <= as_of_date)
-                .order_by(MarketDataOverride.price_date.desc(), MarketDataOverride.created_at.desc())
-            )
-        ).all()
-    )
+    overrides = await list_market_data_overrides(db, user_id=user_id, as_of_date=as_of_date)
     if asset_identifiers:
-        prep_overrides = (
-            await db.scalars(
-                select(MarketDataOverride)
-                .where(
-                    MarketDataOverride.user_id == user_id,
-                    MarketDataOverride.asset_identifier.in_(asset_identifiers),
-                    MarketDataOverride.source == PriceSource.MANUAL,
-                    MarketDataOverride.price_date > as_of_date,
-                )
-                .order_by(MarketDataOverride.price_date.desc(), MarketDataOverride.created_at.desc())
-            )
-        ).all()
+        prep_overrides = await list_market_data_overrides(
+            db,
+            user_id=user_id,
+            as_of_date=as_of_date,
+            asset_identifiers=asset_identifiers,
+            future_manual_only=True,
+        )
         overrides.extend(prep_overrides)
         overrides.sort(key=lambda ov: ov.price_date, reverse=True)
     latest_override = overrides[0] if overrides else None
-    latest_override_by_asset: dict[str, MarketDataOverride] = {}
+    latest_override_by_asset: dict[str, MarketDataOverrideFact] = {}
     for ov in overrides:
         latest_override_by_asset.setdefault(ov.asset_identifier, ov)
 
     stock_symbols = {_stock_symbol(aid) for aid in asset_identifiers}
-    latest_stock_price_by_symbol: dict[str, StockPrice] = {}
-    if stock_symbols:
-        for sp in (
-            await db.scalars(
-                select(StockPrice)
-                .where(StockPrice.symbol.in_(stock_symbols), StockPrice.price_date <= as_of_date)
-                .order_by(
-                    StockPrice.price_date.desc(),
-                    StockPrice.created_at.desc(),
-                    StockPrice.source.asc(),
-                    StockPrice.currency.asc(),
-                    StockPrice.id.asc(),
-                )
-            )
-        ).all():
-            latest_stock_price_by_symbol.setdefault(sp.symbol, sp)
+    latest_stock_price_by_symbol = await list_latest_synced_stock_prices(
+        db,
+        symbols=stock_symbols,
+        as_of_date=as_of_date,
+    )
 
     price_dates: list[date] = []
     providers: set[str] = set()

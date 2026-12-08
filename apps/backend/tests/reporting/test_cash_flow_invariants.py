@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.reporting.extension.cash_flow as cf_mod
 from src.audit import Money
-from src.identity import User
+from src.identity.extension.sql import User
 from src.ledger import AccountType, Entry, calculate_account_balance, post_entry
 from src.reporting import generate_cash_flow
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
