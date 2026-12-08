@@ -901,7 +901,7 @@ class AIAdvisorService:
         _CACHE.set(cache_key, response_text)
         target_session_id = session if isinstance(session, UUID) else session.id
         if session_maker is not None:
-            async with session_maker() as write_db:
+            async with session_maker() as write_db, write_db.begin():
                 chat_session = await write_db.get(ChatSession, target_session_id)
                 if chat_session is not None:
                     await self._record_message(
@@ -911,12 +911,11 @@ class AIAdvisorService:
                         response_text,
                         model_name=model_used or self.large_model,
                     )
-                    await write_db.commit()
         elif db is not None and not isinstance(session, UUID):
             await self._record_message(
                 db, session, ChatMessageRole.ASSISTANT, response_text, model_name=model_used or self.large_model
             )
-            await db.commit()
+            await db.flush()
 
     def _cached_stream(
         self,

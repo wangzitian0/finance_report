@@ -2,19 +2,18 @@ from datetime import date as date_type
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from sqlalchemy.orm import selectinload
 
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
-    JournalEntry,
     JournalEntryStatus,
+    delete_draft_journal_entry,
+    get_owned_journal_entry,
     list_journal_entries_page,
     post_journal_entry,
     submit_manual_journal_entry,
     void_journal_entry,
 )
 from src.observability import get_logger, log_financial_mutation
-from src.platform import ValidationFailedError, get_owned_or_raise
 from src.schemas import (
     JournalEntryCreate,
     JournalEntryListResponse,
@@ -80,14 +79,7 @@ async def get_journal_entry(
     ctx: ReadCtx,
 ) -> JournalEntryResponse:
     """Return one journal entry by id with its lines."""
-    entry = await get_owned_or_raise(
-        ctx.db,
-        JournalEntry,
-        entry_id,
-        ctx.user_id,
-        name="Journal entry",
-        options=[selectinload(JournalEntry.lines)],
-    )
+    entry = await get_owned_journal_entry(ctx.db, entry_id, ctx.user_id, include_lines=True)
     return JournalEntryResponse.model_validate(entry)
 
 
@@ -101,7 +93,7 @@ async def post_entry(
     # `post_journal_entry` validates the draft under the base currency stored at its creation. The
     # effective value applies only to a draft written before revision 0067 (#2539).
     base_currency = await ctx.get_base_currency()
-    await get_owned_or_raise(ctx.db, JournalEntry, entry_id, ctx.user_id, name="Journal entry")
+    await get_owned_journal_entry(ctx.db, entry_id, ctx.user_id)
     entry = await post_journal_entry(
         ctx.db,
         entry_id,
@@ -160,9 +152,4 @@ async def delete_journal_entry(
     ctx: Ctx,
 ) -> None:
     """Delete a draft journal entry."""
-    entry = await get_owned_or_raise(ctx.db, JournalEntry, entry_id, ctx.user_id, name="Journal entry")
-
-    if entry.status != JournalEntryStatus.DRAFT:
-        raise ValidationFailedError("Only draft entries can be deleted")
-
-    await ctx.db.delete(entry)
+    await delete_draft_journal_entry(ctx.db, entry_id, ctx.user_id)

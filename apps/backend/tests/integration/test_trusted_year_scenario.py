@@ -167,9 +167,7 @@ async def _import_brokerage_position(db, *, user_id) -> None:
         db, statement=statement, result=result, source_trace_record_id=traces[0].record_id
     )
     await db.commit()
-    imported = await import_brokerage_positions(
-        BrokerageImportRequest(statement_id=statement.id), RequestContext(db, user_id)
-    )
+    imported = await import_brokerage_positions(BrokerageImportRequest(statement_id=statement.id), user_id=user_id)
     assert (imported.parsed_positions, imported.created_atomic_positions) == (1, 1)
 
 

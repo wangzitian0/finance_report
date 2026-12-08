@@ -110,7 +110,7 @@ class OutboxRelay:
                 if moved and self._on_dead_letter is not None:
                     dead_letters.append((event_type, source_pkg))
         if mutated:
-            await session.commit()
+            await session.flush()
             for event_type, source_pkg in dead_letters:
                 if self._on_dead_letter is not None:
                     self._on_dead_letter(event_type, source_pkg)

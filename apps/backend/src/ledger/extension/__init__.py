@@ -44,7 +44,10 @@ from src.ledger.extension.processing import (
 )
 from src.ledger.extension.repository import (
     active_journal_entry_filter,
+    delete_draft_journal_entry,
+    get_owned_journal_entry,
     list_journal_entries_page,
+    mark_journal_entry_reconciled,
     post_journal_entry,
     validate_line_account_ownership,
     void_journal_entry,
@@ -52,8 +55,11 @@ from src.ledger.extension.repository import (
 
 __all__ = [
     "active_journal_entry_filter",
+    "delete_draft_journal_entry",
+    "get_owned_journal_entry",
     "has_opening_position_journal",
     "list_opening_positions",
+    "mark_journal_entry_reconciled",
     "AccountNotFoundError",
     "AnchoredJournalCommand",
     "BalancedPostingCommand",

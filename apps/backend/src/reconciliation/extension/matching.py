@@ -13,13 +13,14 @@ from uuid import UUID
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType, promote_entry_source_type
+from src.audit import JournalEntrySourceType
 from src.extraction import reconciliation_enabled
 from src.extraction import AtomicTransaction
 from src.ledger import (
     JournalEntry,
     JournalEntryStatus,
     find_transfer_pairs,
+    mark_journal_entry_reconciled,
 )
 from src.llm import ModelCallFailed, ai_semantic_score
 from src.observability import get_logger, record_reconciliation_match_outcome
@@ -336,10 +337,7 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
 
 
 def _mark_auto_accepted_entry_reconciled(entry: JournalEntry) -> None:
-    was_immutable = entry.status in (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)
-    entry.status = JournalEntryStatus.RECONCILED
-    if not was_immutable:
-        promote_entry_source_type(entry, JournalEntrySourceType.AUTO_MATCHED)
+    mark_journal_entry_reconciled(entry, promote_source_type=JournalEntrySourceType.AUTO_MATCHED)
 
 
 async def execute_matching(

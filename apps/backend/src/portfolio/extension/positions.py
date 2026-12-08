@@ -220,30 +220,14 @@ class PositionService:
         snapshot currency is available.
         """
 
-        async def _find_broker_account(session: AsyncSession) -> Account | None:
-            query = (
-                select(Account)
-                .where(Account.user_id == user_id)
-                .where(Account.name == broker_name)
-                .where(Account.type == AccountType.ASSET)
-                .where(Account.is_active.is_(True))
-                .order_by(Account.created_at, Account.id)
-                .limit(1)
-            )
-            res = await session.execute(query)
-            return res.scalar_one_or_none()
-
-        return await account_service.find_or_create_account(
+        return await account_service.get_or_create_named_account(
             db,
             user_id=user_id,
-            find=_find_broker_account,
-            build=lambda: Account(
-                user_id=user_id,
-                name=broker_name,
-                type=AccountType.ASSET,
-                currency=normalize_currency_code(currency) or "USD",
-                code="AUTO-ASSET",
-            ),
+            name=broker_name,
+            account_type=AccountType.ASSET,
+            currency=normalize_currency_code(currency) or "USD",
+            code="AUTO-ASSET",
+            match_currency=False,
         )
 
     async def list_realized_lots(

@@ -20,6 +20,7 @@ from src.extraction import (
     StatementSummary,
     StatementTransaction,
     UploadedDocument,
+    assign_statement_account,
     build_disposition_trace_records,
     create_entry_from_txn,
     effective_statement_transaction_filter,
@@ -34,6 +35,7 @@ from src.ledger import (
     JournalEntry,
     JournalEntryAuthorityState,
     JournalEntryStatus,
+    account_service,
     current_anchored_journal_entries,
 )
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
@@ -99,31 +101,17 @@ async def _ensure_statement_custody_account(
         if statement.account_last4 and statement.account_last4.strip()
         else institution
     )
-    existing_result = await db.execute(
-        select(Account)
-        .where(Account.user_id == user_id)
-        .where(Account.name == account_name)
-        .where(Account.type == AccountType.ASSET)
-        .where(Account.currency == currency)
-        .where(Account.is_active.is_(True))
-        .where((Account.code.is_(None)) | (Account.code != PROCESSING_ACCOUNT_CODE))
-        .order_by(Account.created_at, Account.id)
-        .limit(1)
+    bank_account = await account_service.get_or_create_named_account(
+        db,
+        user_id=user_id,
+        name=account_name,
+        account_type=AccountType.ASSET,
+        currency=currency,
+        code="AUTO-BANK",
+        description=f"Created from reviewed disposition on statement {statement.id}",
+        exclude_codes=(PROCESSING_ACCOUNT_CODE,),
     )
-    bank_account = existing_result.scalar_one_or_none()
-    if bank_account is None:
-        bank_account = Account(
-            user_id=user_id,
-            name=account_name,
-            type=AccountType.ASSET,
-            currency=currency,
-            code="AUTO-BANK",
-            description=f"Created from reviewed disposition on statement {statement.id}",
-        )
-        db.add(bank_account)
-        await db.flush()
-    statement.account_id = bank_account.id
-    await db.flush()
+    await assign_statement_account(db, statement, bank_account.id)
 
 
 async def _find_existing_entry(

@@ -22,7 +22,6 @@ from src.audit import (
 from src.extraction import (
     AUTO_ACCEPT_POLICY_VERSION,
     AtomicTransaction,
-    BankStatementStatus,
     DispositionContext,
     DispositionDecision,
     DispositionMode,
@@ -32,7 +31,6 @@ from src.extraction import (
     EconomicIntent,
     IntentProposal,
     IntentProposalOrigin,
-    Stage1Status,
     StatementEntryRequest,
     StatementIngestionConfigurationError,
     StatementPostingOutcome,
@@ -40,6 +38,7 @@ from src.extraction import (
     StatementSummary,
     StatementTransaction,
     auto_accept_enabled,
+    clear_statement_economic_review_notice,
     create_entries_from_txns,
     current_statement_disposition_policy_snapshot,
     emit_disposition_trace_records_many,
@@ -47,6 +46,7 @@ from src.extraction import (
     get_current_statement_extraction_result,
     intent_matches_counter_account,
     legacy_entry_txn_ids,
+    mark_statement_economic_review_required,
     posted_entry_txn_ids,
     resolve_custody_account_id,
     resolve_statement_posting_account,
@@ -92,7 +92,6 @@ from src.reconciliation.orm.reconciliation import ReconciliationMatch, Reconcili
 
 logger = get_logger(__name__)
 
-ECONOMIC_REVIEW_NOTICE = "Economic review required:"
 MIN_AUTO_DISPOSITION_CONFIDENCE = Decimal("0.60")
 
 TransferExclusionsProvider = Callable[[AsyncSession, Sequence[UUID]], Awaitable[set[UUID]]]
@@ -487,28 +486,25 @@ async def orchestrate_statement_disposition(
         transactions = await resolve_statement_transactions(db, statement)
     txn_ids = [txn.id for txn in transactions]
     if not txn_ids:
-        if statement.validation_error and statement.validation_error.startswith(ECONOMIC_REVIEW_NOTICE):
-            statement.validation_error = None
+        clear_statement_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
 
     existing_entry_txn_ids = await posted_entry_txn_ids(db, user_id, txn_ids)
     if await legacy_entry_txn_ids(db, user_id, txn_ids):
-        statement.status = BankStatementStatus.PARSED
-        statement.stage1_status = Stage1Status.PENDING_REVIEW
-        statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} legacy_unanchored_source_entry"
-        await db.flush()
+        normalized_reasons = await mark_statement_economic_review_required(
+            db, statement, ("legacy_unanchored_source_entry",)
+        )
         return StatementPostingOutcome(
             status=StatementPostingStatus.REVIEW_REQUIRED,
             created_count=0,
-            review_reasons=("legacy_unanchored_source_entry",),
+            review_reasons=normalized_reasons,
         )
 
     exclusions_fn = transfer_exclusions or accepted_transfer_txn_ids
     transfer_txn_ids = await exclusions_fn(db, txn_ids)
     txns_to_post = [txn for txn in transactions if txn.id not in existing_entry_txn_ids]
     if not txns_to_post:
-        if statement.validation_error and statement.validation_error.startswith(ECONOMIC_REVIEW_NOTICE):
-            statement.validation_error = None
+        clear_statement_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
 
     if (
@@ -668,11 +664,7 @@ async def orchestrate_statement_disposition(
             if decision.status is DispositionStatus.AUTHORITATIVE
         )
     if review_reasons:
-        statement.status = BankStatementStatus.PARSED
-        statement.stage1_status = Stage1Status.PENDING_REVIEW
-        normalized_reasons = tuple(sorted(set(review_reasons)))
-        statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} {', '.join(normalized_reasons)}"[:500]
-        await db.flush()
+        normalized_reasons = await mark_statement_economic_review_required(db, statement, review_reasons)
         return StatementPostingOutcome(
             status=StatementPostingStatus.REVIEW_REQUIRED,
             created_count=legs_posted,
@@ -717,6 +709,5 @@ async def orchestrate_statement_disposition(
     if postings:
         await ensure_txn_source_document_links(db, user_id=user_id, transactions=[txn for _, txn in postings])
 
-    if statement.validation_error and statement.validation_error.startswith(ECONOMIC_REVIEW_NOTICE):
-        statement.validation_error = None
+    clear_statement_economic_review_notice(statement)
     return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=legs_posted + len(postings))

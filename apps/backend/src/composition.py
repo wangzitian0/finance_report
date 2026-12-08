@@ -154,17 +154,25 @@ async def market_data_scopes(db: AsyncSession) -> MarketDataScopes:
 
 
 async def refresh_market_data_for_brokerage_import(
-    db: AsyncSession, *, user_id: UUID, payload: Mapping[str, Any] | None = None
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    user_id: UUID,
+    payload: Mapping[str, Any] | None = None,
 ) -> None:
     if settings.market_data_lazy_fetch_enabled:
+
+        async def _load_scopes(read_db: AsyncSession) -> tuple[list[str], list[str]]:
+            return (
+                await observed_fx_pairs(read_db, user_id),
+                await active_stock_symbols(read_db, user_id),
+            )
+
         await refresh_market_data_for_scopes(
-            db,
-            fx_pairs=await observed_fx_pairs(db, user_id),
-            stock_symbols=await active_stock_symbols(db, user_id),
+            session_maker,
+            scope_loader=_load_scopes,
             payload=payload,
             user_id=user_id,
             fetcher=fetch_planned_freshness,
-            on_commit=db.commit,
         )
 
 

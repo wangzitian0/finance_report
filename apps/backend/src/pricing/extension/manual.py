@@ -104,32 +104,13 @@ async def _post_manual_valuation_delta(
         return
     resolved_base = require_base_currency(base_currency or snapshot.currency)
 
-    async def _find_reserve(session: AsyncSession) -> Account | None:
-        return (
-            await session.execute(
-                select(Account)
-                .where(
-                    Account.user_id == user_id,
-                    Account.name == "Valuation Adjustment Reserve",
-                    Account.type == AccountType.EQUITY,
-                    Account.currency == snapshot.currency,
-                )
-                .order_by(Account.created_at, Account.id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-    reserve = await account_service.find_or_create_account(
+    reserve = await account_service.get_or_create_named_account(
         db,
         user_id=user_id,
-        find=_find_reserve,
-        build=lambda: Account(
-            user_id=user_id,
-            name="Valuation Adjustment Reserve",
-            type=AccountType.EQUITY,
-            currency=snapshot.currency,
-            is_active=True,
-        ),
+        name="Valuation Adjustment Reserve",
+        account_type=AccountType.EQUITY,
+        currency=snapshot.currency,
+        active_only=False,
     )
 
     fx_rate: Decimal | None = None

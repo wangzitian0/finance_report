@@ -102,7 +102,7 @@ async def run_outbox_relay(stop_event: asyncio.Event) -> None:
     """Drain committed outbox rows periodically until shutdown."""
     while not stop_event.is_set():
         try:
-            async with async_session_maker() as session:
+            async with async_session_maker() as session, session.begin():
                 await outbox_relay.run_once(session)
         except Exception:  # noqa: BLE001 - top-level background relay loop survives per-tick crashes
             logger.exception("Outbox relay pass failed")
@@ -129,7 +129,7 @@ async def _run_storage_sweep_once() -> dict[str, int]:
 
 
 async def _run_outbox_drain_once() -> dict[str, int]:
-    async with async_session_maker() as session:
+    async with async_session_maker() as session, session.begin():
         published = await outbox_relay.run_once(session)
     return {"published": published}
 

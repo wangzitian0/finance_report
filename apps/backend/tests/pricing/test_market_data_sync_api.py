@@ -117,18 +117,15 @@ async def test_market_data_status_and_freshness_read_only_boundary(
     await db.commit()
     status_resp = await client.get("/pricing/market-data/status", params=[("pairs", "USD/SGD"), ("symbols", "IBM")])
 
-    from src.database import get_db
-    from src.main import app
     from src.portfolio.orm.portfolio import ManagedPosition
+    from tests.conftest import active_guarded_app_transactions
 
     calls: list[tuple[list[str], list[str], date]] = []
     in_tx_during_fetch: list[bool] = []
-    sessions: list[AsyncSession] = []
     fail_fetch = False
 
     async def fake_fetch(plan, *, max_concurrency: int = 4):
-        assert sessions, "Expected request DB session to be captured"
-        in_tx_during_fetch.append(sessions[-1].in_transaction())
+        in_tx_during_fetch.append(active_guarded_app_transactions() > 0)
         calls.append(
             (
                 sorted(item.scope_name for item in plan.fx.items),
@@ -142,11 +139,6 @@ async def test_market_data_status_and_freshness_read_only_boundary(
             fx=market_data.FetchedMarketSync(kind="fx", items=()),
             stock=market_data.FetchedMarketSync(kind="stock", items=()),
         )
-
-    async def override_get_db():
-        async for session in get_db():
-            sessions.append(session)
-            yield session
 
     monkeypatch.setattr(composition.settings, "market_data_lazy_fetch_enabled", True)
     monkeypatch.setattr(composition, "fetch_planned_freshness", fake_fetch)
@@ -172,37 +164,33 @@ async def test_market_data_status_and_freshness_read_only_boundary(
             }
         ),
     )
-    app.dependency_overrides[get_db] = override_get_db
-    try:
-        imp = await client.post(
-            "/portfolio/brokerage-imports",
-            json={
-                "filename": "sync-check.json",
-                "payload": {
-                    "institution": "Sync Broker",
-                    "statement": {"period_end": "2026-01-06", "currency": "USD"},
-                    "positions": [{"symbol": "AAPL", "quantity": "1", "market_value": "100.00", "currency": "USD"}],
-                },
+    imp = await client.post(
+        "/portfolio/brokerage-imports",
+        json={
+            "filename": "sync-check.json",
+            "payload": {
+                "institution": "Sync Broker",
+                "statement": {"period_end": "2026-01-06", "currency": "USD"},
+                "positions": [{"symbol": "AAPL", "quantity": "1", "market_value": "100.00", "currency": "USD"}],
             },
-        )
-        calls_after_import = list(calls)
-        calls.clear()
-        rep = await client.get("/reports/balance-sheet", params={"as_of_date": "2026-01-06"})
-        calls_after_report = list(calls)
-        fail_fetch = True
-        imp_fail = await client.post(
-            "/portfolio/brokerage-imports",
-            json={
-                "filename": "sync-fail.json",
-                "payload": {
-                    "institution": "Sync Broker Fail",
-                    "statement": {"period_end": "2026-01-06", "currency": "USD"},
-                    "positions": [{"symbol": "MSFT", "quantity": "2", "market_value": "200.00", "currency": "USD"}],
-                },
+        },
+    )
+    calls_after_import = list(calls)
+    calls.clear()
+    rep = await client.get("/reports/balance-sheet", params={"as_of_date": "2026-01-06"})
+    calls_after_report = list(calls)
+    fail_fetch = True
+    imp_fail = await client.post(
+        "/portfolio/brokerage-imports",
+        json={
+            "filename": "sync-fail.json",
+            "payload": {
+                "institution": "Sync Broker Fail",
+                "statement": {"period_end": "2026-01-06", "currency": "USD"},
+                "positions": [{"symbol": "MSFT", "quantity": "2", "market_value": "200.00", "currency": "USD"}],
             },
-        )
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+        },
+    )
 
     async with async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)() as check_db:
         msft_pos = await check_db.scalar(select(ManagedPosition).where(ManagedPosition.asset_identifier == "MSFT"))
@@ -237,7 +225,6 @@ async def test_statement_brokerage_import_releases_tx_without_expired_statement_
     from uuid import uuid4
 
     from src.audit import SqlTraceRecordRepository, TraceEmitter
-    from src.database import get_db
     from src.extraction import (
         BankStatementStatus,
         DocumentType,
@@ -255,7 +242,7 @@ async def test_statement_brokerage_import_releases_tx_without_expired_statement_
         extraction_trace_policy_registry,
     )
     from src.extraction.orm.statement_summary import StatementSummary
-    from src.main import app
+    from tests.conftest import active_guarded_app_transactions
 
     doc_hash = hashlib.sha256(f"brk-sync-{uuid4().hex}".encode()).hexdigest()
     doc = UploadedDocument(
@@ -330,29 +317,18 @@ async def test_statement_brokerage_import_releases_tx_without_expired_statement_
     )
     await db.commit()
 
-    sessions: list[AsyncSession] = []
     in_tx_during_fetch: list[bool] = []
 
     async def fake_fetch(plan, *, max_concurrency: int = 4):
-        assert sessions, "Expected request DB session to be captured"
-        in_tx_during_fetch.append(sessions[-1].in_transaction())
+        in_tx_during_fetch.append(active_guarded_app_transactions() > 0)
         return market_data.FetchedFreshnessSync(
             fx=market_data.FetchedMarketSync(kind="fx", items=()),
             stock=market_data.FetchedMarketSync(kind="stock", items=()),
         )
 
-    async def override_get_db():
-        async for session in get_db():
-            sessions.append(session)
-            yield session
-
     monkeypatch.setattr(composition.settings, "market_data_lazy_fetch_enabled", True)
     monkeypatch.setattr(composition, "fetch_planned_freshness", fake_fetch)
-    app.dependency_overrides[get_db] = override_get_db
-    try:
-        resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt.id)})
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+    resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt.id)})
 
     assert resp.status_code == 200
     body = resp.json()

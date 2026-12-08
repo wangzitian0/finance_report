@@ -9,11 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction import resolve_custody_account_id
 from src.extraction import AtomicTransaction
 from src.ledger import (
-    JournalEntryStatus,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
     create_transfer_in_entry,
     create_transfer_out_entry,
+    mark_journal_entry_reconciled,
 )
 from src.observability import get_logger
 from src.platform import require_base_currency
@@ -148,6 +148,5 @@ async def post_transfer_leg(
         disposition_kind=DispositionKind.TRANSFER_LEG,
     )
     await repository.add_match(match)
-    if transfer_entry.status != JournalEntryStatus.VOID:
-        transfer_entry.status = JournalEntryStatus.RECONCILED
+    mark_journal_entry_reconciled(transfer_entry)
     return match

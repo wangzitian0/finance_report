@@ -224,8 +224,7 @@ async def approve_statement_stage1(
         )
     preloaded_account: Any | None = None
     if request and request.account_id is not None:
-        statement.account_id = request.account_id
-        await db.flush()
+        await _pkg.assign_statement_account(db, statement, request.account_id)
         preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
     elif request and request.create_account_if_missing and not statement.account_id:
         preloaded_account = await _pkg.create_statement_account_from_confirmation(db, statement, user_id)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Collection
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -70,9 +70,8 @@ async def import_payload_brokerage_positions(
     filename: str | None,
     source_document_id: str | None,
     import_service: Any,
-    refresh_market_data: Callable[[AsyncSession, UUID, Mapping[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    """Import brokerage positions from a raw payload, commit, then refresh market data."""
+    """Import brokerage positions from a raw payload and flush within caller transaction."""
     result = await import_service.import_positions(
         db,
         user_id=user_id,
@@ -80,9 +79,7 @@ async def import_payload_brokerage_positions(
         filename=filename,
         source_document_id=source_document_id,
     )
-    await db.commit()
-    if refresh_market_data is not None:
-        await refresh_market_data(db, user_id, payload)
+    await db.flush()
     return dict(result.__dict__)
 
 

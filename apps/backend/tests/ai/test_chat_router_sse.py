@@ -20,7 +20,11 @@ pytestmark = pytest.mark.no_db
 
 
 def _patch_setup_db(monkeypatch: pytest.MonkeyPatch, base_currency: str = "SGD") -> None:
+    tx_cm = AsyncMock()
+    tx_cm.__aenter__.return_value = None
+    tx_cm.__aexit__.return_value = False
     session = AsyncMock()
+    session.begin = MagicMock(return_value=tx_cm)
     cm = AsyncMock()
     cm.__aenter__.return_value = session
     cm.__aexit__.return_value = False

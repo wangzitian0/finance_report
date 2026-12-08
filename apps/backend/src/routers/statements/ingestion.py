@@ -18,14 +18,12 @@ import src.routers.statements as _pkg
 from src.deps import Ctx, Pagination, ReadCtx
 from src.extraction import (
     DEFAULT_STALE_AFTER_DAYS,
-    BankStatementStatus,
     ParseJob,
     RetireStatementCommand,
     RunActorKind,
     RunHints,
     RunKind,
     RunTrigger,
-    StatementSummary,
 )
 from src.platform import (
     BadGatewayError,
@@ -122,17 +120,15 @@ async def upload_statement(
         file_hash_prefix=file_hash_prefix,
     )
 
-    statement = StatementSummary(
-        id=statement_id,
-        user_id=user_id,
-        account_id=account_id,
-        file_hash=file_hash,
-        institution=institution or "Pending Detection",
-        status=BankStatementStatus.PARSING,
-    )
-    db.add(statement)
     try:
-        await db.flush()
+        statement = await _pkg.create_uploading_statement(
+            db,
+            statement_id=statement_id,
+            user_id=user_id,
+            account_id=account_id,
+            file_hash=file_hash,
+            institution=institution,
+        )
         await _pkg.register_statement_source(
             db, statement=statement, storage_key=storage_key, original_filename=filename
         )
