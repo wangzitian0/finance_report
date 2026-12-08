@@ -2556,3 +2556,26 @@ def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(tmp_path: Path, m
     sample.write_text("# clean\n", encoding="utf-8")
     ci_wf.write_text("# " + "G" + "1 gate\n", encoding="utf-8")
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+
+def test_mobile_live_stack_smoke_contract() -> None:
+    """Verify Pixel 7 real-backend mobile smoke runs unmocked in both preview and staging stages."""
+    from common.testing import matrix
+
+    smoke_rel = "tests/e2e/test_mobile_live_stack_smoke.py"
+    preview_nodes = matrix.preview_minimum_e2e_selection()
+    staging_nodes = matrix.staging_core_e2e_selection()
+    assert smoke_rel in preview_nodes, f"{smoke_rel} missing from preview_minimum_e2e"
+    assert smoke_rel in staging_nodes, f"{smoke_rel} missing from staging_core_e2e"
+
+    root = Path(__file__).resolve().parents[2]
+    smoke_text = (root / smoke_rel).read_text(encoding="utf-8")
+    assert "mobile_authenticated_page" in smoke_text
+    for forbidden in ("page.route(", "context.route(", "installApiMocks("):
+        assert forbidden not in smoke_text, f"{smoke_rel} must not use {forbidden}"
+
+    conftest_text = (root / "tests/e2e/conftest.py").read_text(encoding="utf-8")
+    assert "PIXEL_7_MOBILE_CONTEXT_OPTIONS" in conftest_text
+    assert '"width": 412' in conftest_text
+    assert '"is_mobile": True' in conftest_text
+    assert '"has_touch": True' in conftest_text
