@@ -32,7 +32,12 @@ from src.pricing import ResolutionPolicy, record_manual_valuation, resolve_manua
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.request_context import RequestContext
-from src.workflow import clear_readiness_cache
+from src.workflow import (
+    clear_readiness_cache,
+    get_workflow_status,
+    read_or_compute_package_readiness,
+    stored_package_readiness,
+)
 from src.workflow.extension.events import ensure_workflow_events_synced
 from tests._support.reconciliation_fixtures import _seed_approved_statement_with_posted_txn
 from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
@@ -192,6 +197,30 @@ async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db
     stmt_5, val_5, _, _ = await _seed_and_measure(5)
     assert stmt_5 - stmt_1 <= 1, (stmt_1, stmt_5)
     assert val_5 - val_1 <= 1, (val_1, val_5)
+
+
+async def test_readiness_cache_isolates_uncommitted_writes_and_currencies(db: AsyncSession, test_user: User) -> None:
+    clear_readiness_cache()
+    user_id = test_user.id
+    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
+    await db.rollback()
+    # Uncommitted ensure_workflow_events_synced rollback must NOT leak db_synced=True or poison cache.
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
+
+    # Dirty/uncommitted ORM write in session must bypass cache reads and writes.
+    await JournalEntryFactory.create_balanced_async(db, user_id, entry_date=date(2026, 3, 1), memo="Uncommitted")
+    status_dirty = await get_workflow_status(db, user_id=user_id, base_currency="SGD")
+    assert status_dirty.report_readiness.state.value == "blocked"
+    await db.rollback()
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
+
+    # Syncing SGD must not satisfy a different currency (USD) lookup via WorkflowSyncState.
+    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
+    await db.commit()
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is not None
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="USD") is None
+    usd = await read_or_compute_package_readiness(db, user_id=user_id, base_currency="USD")
+    assert usd["state"] in {"draft", "blocked", "ready"}
 
 
 def _statement_rows(count: int, first_day: date) -> list[dict]:
