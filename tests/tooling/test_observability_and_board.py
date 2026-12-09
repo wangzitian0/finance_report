@@ -855,13 +855,6 @@ def test_quality_board_freshness_security_hardening_and_rendering(
                         "oracle_summaries": long_oracle,
                     }
                 ],
-                "fallback_audit_runs": [
-                    {
-                        "run_url": "data:text/html,xss",
-                        "run_id": "11",
-                        "conclusion": "success",
-                    }
-                ],
             },
             "ci_post": {
                 "runs": [

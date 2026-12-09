@@ -251,7 +251,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
             await expect(page.get_by_label("Cash reconciliation")).to_contain_text(
                 f"{val:,.2f}", timeout=30000
             )
-        await page.goto(get_url("/statements"), wait_until="domcontentloaded")
+        await page.goto(get_url("/upload"), wait_until="domcontentloaded")
         await page.locator("main").wait_for(state="visible", timeout=30000)
         await expect(page.get_by_text(f"{TOTAL_MONTHS} total")).to_be_visible(
             timeout=30000

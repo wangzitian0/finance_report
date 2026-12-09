@@ -277,7 +277,7 @@ class DocumentSource:
         content_hash: str | None = None,
         filename: str | None = None,
     ) -> DocumentSource:
-        """Resolve all legacy source aliases exactly once at the call boundary."""
+        """Resolve filename and SHA-256 content hash for a document source."""
         resolved_hash = content_hash
         if resolved_hash is None or re.fullmatch(r"[0-9a-f]{64}", resolved_hash) is None:
             if content is None:

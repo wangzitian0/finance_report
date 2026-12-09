@@ -87,7 +87,8 @@ def test_income_bucket_and_quantize_money(text, expected) -> None:
     ("source_type", "expected"),
     [
         (JournalEntrySourceType.MANUAL, "manual"),
-        ("bank_statement", "imported"),
+        (JournalEntrySourceType.AUTO_PARSED, "imported"),
+        ("bank_statement", None),
         (JournalEntrySourceType.SYSTEM, "derived"),
         (JournalEntrySourceType.FX_REVALUATION, "derived"),
         ("manual", "manual"),

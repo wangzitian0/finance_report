@@ -6,7 +6,7 @@
 
 ### Execution matrix
 
-[`matrix.py`](./matrix.py) is the SSOT for path -> stage routing (`common/testing/data/test-execution-matrix.yaml`), staging/preview/audit corpora (`common.testing.test_selection --stage ... --run|--shell`), and sharding (`python -m common.testing.backend_shard` over `apps/backend/ci/backend-test-durations.json`). [`db_isolation.py`](./db_isolation.py) is the SSOT for isolated test DB naming, `fcntl.flock`-guarded namespace leases, dirty-table detection, and orphan test DB reaping (`python -m common.testing.db_isolation --all`).
+[`matrix.py`](./matrix.py) is the SSOT for path -> stage routing (`common/testing/data/test-execution-matrix.yaml`), staging/preview/audit corpora (`common.testing.test_selection --stage ... --run`), and sharding (`python -m common.testing.backend_shard` over `apps/backend/ci/backend-test-durations.json`). [`db_isolation.py`](./db_isolation.py) is the SSOT for isolated test DB naming, `fcntl.flock`-guarded namespace leases, dirty-table detection, and orphan test DB reaping (`python -m common.testing.db_isolation --all`).
 
 ### Package declaration protocol
 

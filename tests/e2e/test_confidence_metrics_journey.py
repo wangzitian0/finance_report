@@ -160,7 +160,7 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
         "0.0%",
     ):
         await expect(page.locator("main")).to_contain_text(phrase, timeout=30000)
-    await page.goto(get_url("/statements"), wait_until="domcontentloaded")
+    await page.goto(get_url("/upload"), wait_until="domcontentloaded")
     await page.locator("main").wait_for(state="visible", timeout=30000)
     await expect(page.get_by_text("2 total")).to_be_visible(timeout=30000)
     for fname, status_label in (

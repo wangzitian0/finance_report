@@ -1,7 +1,6 @@
 """CLI over the test execution matrix (common/testing/matrix.py).
 
-``--run`` runs pytest for a selection. Hook steps use it: infra2 runs each step with
-``sh -lc``, which cannot eval the bash arrays of ``--shell`` (#2912).
+``--run`` runs pytest for a selection (#2912).
 """
 
 from __future__ import annotations
@@ -115,7 +114,6 @@ def main(
         default="all",
         help="AI/OCR corpus selector when --stage=staging_ai_ocr (all, canary, audit_replay, core_journey).",
     )
-    parser.add_argument("--shell", action="store_true", help="Emit bash assignments.")
     parser.add_argument(
         "--run", action="store_true", help="Run pytest on the selection."
     )
@@ -136,8 +134,6 @@ def main(
         help="Exit 1 if common/testing/data/test-execution-matrix.yaml drifted from the code.",
     )
     args = parser.parse_args(argv)
-    if args.run and args.shell:
-        parser.error("--run cannot be combined with --shell")
 
     if args.check_matrix:
         expected = matrix.emit_execution_matrix_yaml()
@@ -191,10 +187,6 @@ def main(
             workers=matrix.stage_parallelism(args.stage),
             runner=runner,
         )
-
-    if args.shell:
-        print(matrix.emit_shell(args.stage, corpus=args.corpus))
-        return 0
 
     nodes = (
         selection(args.corpus)

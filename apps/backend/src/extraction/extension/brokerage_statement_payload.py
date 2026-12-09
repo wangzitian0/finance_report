@@ -115,16 +115,6 @@ def brokerage_payload_from_extraction_result(result: StatementExtractionResult) 
     }
 
 
-def _extract_brokerage_payload_from_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Temporary compat helper while PR #3216 locks ``test_source_ingestion_integrity.py``."""
-    if not isinstance(metadata, dict):
-        return None
-    payload = metadata.get("statement_extraction_result")
-    if not isinstance(payload, dict):
-        return None
-    return brokerage_payload_from_extraction_result(StatementExtractionResult.from_payload(payload))
-
-
 def _enrich_brokerage_payload_from_statement(
     payload: dict[str, Any],
     statement: StatementSummary,

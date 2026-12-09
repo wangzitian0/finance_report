@@ -591,19 +591,6 @@ from src.extraction.extension.custody_binding import (
 )
 
 
-def __getattr__(name: str) -> object:
-    # TEMP compat shim for open PR #3216 locked `_statement_run_helpers.py`; NOT in `__all__`.
-    if name == "StatementSummary":
-        from src.extraction.orm.statement_summary import StatementSummary
-
-        return StatementSummary
-    if name == "UploadedDocument":
-        from src.extraction.orm.layer1 import UploadedDocument
-
-        return UploadedDocument
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def register_orm() -> None:
     """Register extraction ORM mappers on Base.metadata."""
     from src.extraction.orm import (  # noqa: F401

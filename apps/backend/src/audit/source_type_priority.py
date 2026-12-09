@@ -27,8 +27,7 @@ class JournalEntrySourceType(str, enum.Enum):
     AUTO_PARSED = "auto_parsed"
     # NOTE: the legacy ``bank_statement`` value was retired in migration 0040
     # (#896). Data was migrated to ``auto_parsed`` in 0018 and no write path
-    # emits it. The raw string is still tolerated defensively by
-    # ``normalize_source_type`` and the immutability trigger's text guards.
+    # emits it. ``normalize_source_type`` rejects it with ValueError.
     SYSTEM = "system"
     FX_REVALUATION = "fx_revaluation"
 
@@ -48,11 +47,6 @@ class SourceTypedEntry(Protocol):
 class SourceTypeDowngradeError(ValueError):
     """Raised when a source_type transition would reduce trust."""
 
-
-# Raw text of the retired ``bank_statement`` source_type (migration 0040, #896).
-# Kept as a string so historical values are still normalized away even though
-# the enum no longer defines the member.
-_LEGACY_BANK_STATEMENT_VALUE = "bank_statement"
 
 TRUST_RANK: dict[JournalEntrySourceType, int] = {
     JournalEntrySourceType.AUTO_PARSED: 1,
@@ -76,12 +70,10 @@ USER_DATA_SOURCE_TYPES: tuple[JournalEntrySourceType, ...] = (
 
 
 def normalize_source_type(source_type: JournalEntrySourceType | str | None) -> JournalEntrySourceType:
-    """Normalize legacy source types to the current hierarchy values."""
+    """Normalize source types to the current hierarchy values."""
     if source_type is None:
         return JournalEntrySourceType.MANUAL
     value = source_type.value if isinstance(source_type, JournalEntrySourceType) else str(source_type)
-    if value == _LEGACY_BANK_STATEMENT_VALUE:
-        return JournalEntrySourceType.AUTO_PARSED
     return JournalEntrySourceType(value)
 
 

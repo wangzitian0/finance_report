@@ -139,8 +139,6 @@ def _provenance_from_source_type(source_type: JournalEntrySourceType | str | Non
     if source_type is None:
         return None
     try:
-        # normalize_source_type folds retired legacy values (e.g. the
-        # bank_statement text retired in 0040) back into the live hierarchy.
         normalized = normalize_source_type(source_type)
     except ValueError:
         return None

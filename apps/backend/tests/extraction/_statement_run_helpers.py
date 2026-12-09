@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import asyncio
 import hashlib
 import importlib.util
@@ -49,9 +48,7 @@ from src.extraction import (
     StaleRun,
     StatementIngestionStatus,
     StatementStatusChanged,
-    StatementSummary,
     TransactionDirection,
-    UploadedDocument,
     claim_run,
     create_run,
     effective_statement_transaction_filter,
@@ -96,11 +93,6 @@ from src.extraction.extension.statement_validation import (
     validate_balance_chain,
 )
 from src.extraction.extension.statement_workflow import reject_statement_workflow
-from src.extraction.extension.transaction_classification import (
-    CategoryProposal,
-    ClassificationPolicy,
-    TransactionCategory,
-)
 from src.extraction.extension.transaction_identity import (
     TransactionIdentityReviewRequired,
     resolve_transaction_identity,
@@ -108,17 +100,17 @@ from src.extraction.extension.transaction_identity import (
     versioned_transaction_hash,
 )
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.reviewed_statement_envelope import (
     ReviewedStatementEnvelope,
     StatementExtractionResultRecord,
 )
 from src.extraction.orm.statement_run import StatementRun
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    Account,
     AccountType,
     Direction,
-    JournalEntry,
     JournalEntryStatus,
     calculate_account_balance,
     list_opening_positions,
@@ -128,8 +120,12 @@ from src.ledger.extension.account_service import (
     get_or_create_opening_balance_equity_account,
     get_or_create_unexplained_gap_equity_account,
 )
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
 from src.platform import DomainError
-from src.pricing import FxRate, PricingError
+from src.pricing import PricingError
+from src.pricing.orm.market_data import FxRate
+from src.reconciliation import CategoryProposal, ClassificationPolicy, TransactionCategory
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.request_context import RequestContext
 from src.routers import statements as statements_router
@@ -2270,68 +2266,3 @@ async def verify_counterfactual_404_matrix(db, test_user) -> None:
         with pytest.raises(DomainError) as exc:
             await call
         assert exc.value.status_code == 404
-
-
-def verify_no_classify_writer_uninvoked(backend_src: Path, module_path: Path) -> None:
-    seam_mod, seams, external_calls, model_callers = (
-        "src.extraction.extension.transaction_classification",
-        (
-            "plan_classification",
-            "ask_model",
-            "write_answers",
-            "settle_drafts",
-            "apply_user_transaction_correction",
-        ),
-        set(),
-        {},
-    )
-    for path in backend_src.rglob("*.py"):
-        text_src = path.read_text(encoding="utf-8")
-        if path != module_path and any(s in text_src for s in seams):
-            nodes = list(ast.walk(ast.parse(text_src)))
-            aliases = {
-                a.asname or a.name: a.name
-                for n in nodes
-                if isinstance(n, ast.ImportFrom) and n.module in (seam_mod, "src.extraction")
-                for a in n.names
-                if a.name in seams
-            }
-            mods = {
-                (a.asname or a.name).split(".")[0]
-                for n in nodes
-                if isinstance(n, ast.Import)
-                for a in n.names
-                if a.name == seam_mod
-            }
-            external_calls |= {
-                aliases[n.func.id]
-                for n in nodes
-                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in aliases
-            }
-            external_calls |= {
-                n.func.attr
-                for n in nodes
-                if isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Attribute)
-                and n.func.attr in seams
-                and isinstance(n.func.value, ast.Name)
-                and n.func.value.id in mods
-            }
-        if any(name in text_src for name in ("ask_model", "propose_categories", "_propose_batch")):
-            model_callers.setdefault(path.name, set()).update(
-                c
-                for n in ast.walk(ast.parse(text_src))
-                if isinstance(n, ast.Call)
-                and (
-                    c := n.func.id
-                    if isinstance(n.func, ast.Name)
-                    else n.func.attr
-                    if isinstance(n.func, ast.Attribute)
-                    else None
-                )
-                in ("ask_model", "propose_categories", "_propose_batch")
-            )
-    assert not [w for w in seams if w not in external_calls] and model_callers == {
-        "statement_classification_run.py": {"ask_model"},
-        "transaction_classification.py": {"propose_categories", "_propose_batch"},
-    }

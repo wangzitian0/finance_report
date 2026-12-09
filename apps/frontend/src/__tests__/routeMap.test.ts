@@ -1,8 +1,6 @@
 import fs from "fs";
 import path from "path";
 import { describe, expect as E, it } from "vitest";
-import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
-import { prepareDestination } from "next/dist/shared/lib/router/utils/prepare-destination";
 import nextConfig from "../../next.config.mjs";
 import {
   advancedItems,
@@ -68,15 +66,21 @@ describe("route map", () => {
     }
   });
 
-  it("& legacy redirects", async () => {
-    await X.runRouteRedirectsCheck(
-      (await nextConfig.redirects?.()) ?? [],
-      routes,
-      pages,
-      byPath,
-      getPathMatch,
-      prepareDestination,
-    );
+  it("& no legacy redirects", async () => {
+    E(routes.filter((r) => r.state === "redirect")).toEqual([]);
+    E((await nextConfig.redirects?.()) ?? []).toEqual([]);
+    for (const r of [
+      "/dashboard",
+      "/statements",
+      "/review",
+      "/accounts",
+      "/events",
+      "/assets",
+      "/settings/llm",
+    ]) {
+      E(byPath.has(r)).toBe(false);
+      E(pages).not.toContain(r);
+    }
   });
 
   it("2 navigation", () => {

@@ -174,7 +174,7 @@ async def test_create_journal_entry_options_and_flush(
         date.today(),
         "Bank stmt",
         lines_pair(bank.id, salary.id, "200.00"),
-        source_type="bank_statement",
+        source_type="auto_parsed",
         source_id=source_id,
     )
     assert custom.source_type == JournalEntrySourceType.AUTO_PARSED and custom.source_id == source_id

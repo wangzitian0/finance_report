@@ -1,5 +1,3 @@
-import routeMap from './src/lib/route-map.json' with { type: 'json' };
-
 export function shouldProxyApiToLocalBackend() {
     return process.env.NODE_ENV !== 'production' && (process.env.NEXT_PUBLIC_API_URL ?? '') === '';
 }
@@ -150,19 +148,8 @@ const nextConfig = {
             },
         ];
     },
-    // Redirects come from the route map (src/lib/route-map.json), the single
-    // source of truth for routes. A path with state "redirect" has no page.
-    // A route map entry written as /a/[id] becomes the Next.js source /a/:id.
-    // Next.js uses the first redirect that matches, so this keeps the list order.
     async redirects() {
-        const toNextPath = (path) => path.replace(/\[([^\]]+)\]/g, ':$1');
-        return routeMap.routes
-            .filter((route) => route.state === 'redirect')
-            .map((route) => ({
-                source: toNextPath(route.path),
-                destination: toNextPath(route.into),
-                permanent: true,
-            }));
+        return [];
     },
     // Local development without an explicit API URL proxies /api/* to the backend.
     // Containerized and production deployments keep same-origin /api/* routes intact.
