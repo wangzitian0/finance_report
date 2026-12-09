@@ -1,6 +1,6 @@
 """Rewrite legacy owner_epic keys in report_snapshots and remove legacy tag prefixes from atomic_transactions comments (#3354).
 
-Revision ID: 0084_cleanup_owner_epic_and_comments
+Revision ID: 0084_owner_domain_comments
 Revises: 0083_multi_caliber_extraction
 Create Date: 2026-12-09
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0084_cleanup_owner_epic_and_comments"
+revision: str = "0084_owner_domain_comments"
 down_revision: str | None = "0083_multi_caliber_extraction"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
