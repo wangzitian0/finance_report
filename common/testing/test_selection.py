@@ -106,9 +106,7 @@ def main(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--stage", help="Selection stage to emit (e.g. staging_core_e2e)."
-    )
+    parser.add_argument("--stage", help="Selection stage to emit (e.g. core_e2e).")
     parser.add_argument(
         "--corpus",
         default="all",

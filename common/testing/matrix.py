@@ -156,7 +156,7 @@ class E2ERow:
     frontend_paths: tuple[str, ...] = ()
 
     @property
-    def staging_core_e2e(self) -> bool:
+    def core_e2e(self) -> bool:
         return (
             self.audited
             and NEEDS_LLM_PROVIDER not in self.needs
@@ -342,26 +342,21 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     ),
 )
 
-STAGING_CORE_E2E_STAGE = "staging_core_e2e"
-STAGING_CORE_E2E_MARKER = "(smoke or e2e) and not llm"
-STAGING_CORE_E2E_PARALLELISM = 4
-"""pytest-xdist worker count of the core E2E stages; journeys share no data, and each worker has its own session user (#3241)."""
-
-PREVIEW_MINIMUM_E2E_STAGE = "preview_minimum_e2e"
-PREVIEW_MINIMUM_E2E_MARKER = STAGING_CORE_E2E_MARKER
+CORE_E2E_STAGE = "core_e2e"
+CORE_E2E_MARKER = "(smoke or e2e) and not llm"
+CORE_E2E_PARALLELISM = 4
+"""pytest-xdist worker count of the core E2E stage; journeys share no data, and each worker has its own session user (#3241)."""
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
 STAGE_ENV: dict[str, dict[str, str]] = {
-    PREVIEW_MINIMUM_E2E_STAGE: {},
-    STAGING_CORE_E2E_STAGE: {},
+    CORE_E2E_STAGE: {},
     STAGING_AI_OCR_STAGE: {},
 }
 
 
 STAGE_PARALLELISM: dict[str, int] = {
-    PREVIEW_MINIMUM_E2E_STAGE: STAGING_CORE_E2E_PARALLELISM,
-    STAGING_CORE_E2E_STAGE: STAGING_CORE_E2E_PARALLELISM,
+    CORE_E2E_STAGE: CORE_E2E_PARALLELISM,
     STAGING_AI_OCR_STAGE: 2,
 }
 
@@ -376,19 +371,11 @@ def stage_env(stage: str) -> dict[str, str]:
     return dict(STAGE_ENV[stage])
 
 
-def staging_core_e2e_selection() -> tuple[str, ...]:
-    """Derive the Staging Batch non-LLM E2E set from E2E_ROWS."""
+def core_e2e_selection() -> tuple[str, ...]:
+    """Derive the shared Preview and Staging non-LLM E2E set from E2E_ROWS."""
     return tuple(
-        node
-        for row in E2E_ROWS
-        if row.staging_core_e2e
-        for node in (row.nodes or (row.file,))
+        node for row in E2E_ROWS if row.core_e2e for node in (row.nodes or (row.file,))
     )
-
-
-def preview_minimum_e2e_selection() -> tuple[str, ...]:
-    """Derive the Preview minimum non-LLM E2E set from E2E_ROWS."""
-    return staging_core_e2e_selection()
 
 
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
@@ -464,18 +451,15 @@ def staging_ai_ocr_selection(corpus: str = "all") -> tuple[str, ...]:
 
 
 SELECTIONS = {
-    PREVIEW_MINIMUM_E2E_STAGE: preview_minimum_e2e_selection,
-    STAGING_CORE_E2E_STAGE: staging_core_e2e_selection,
+    CORE_E2E_STAGE: core_e2e_selection,
     STAGING_AI_OCR_STAGE: staging_ai_ocr_selection,
 }
 
 
 def stage_selection(stage: str, *, corpus: str = "all") -> tuple[tuple[str, ...], str]:
     """Return (nodes, marker) for ``--run``."""
-    if stage == PREVIEW_MINIMUM_E2E_STAGE:
-        nodes, marker = preview_minimum_e2e_selection(), PREVIEW_MINIMUM_E2E_MARKER
-    elif stage == STAGING_CORE_E2E_STAGE:
-        nodes, marker = staging_core_e2e_selection(), STAGING_CORE_E2E_MARKER
+    if stage == CORE_E2E_STAGE:
+        nodes, marker = core_e2e_selection(), CORE_E2E_MARKER
     elif stage == STAGING_AI_OCR_STAGE:
         nodes, marker = staging_ai_ocr_selection(corpus), STAGING_AI_OCR_GATE_MARKER
     else:

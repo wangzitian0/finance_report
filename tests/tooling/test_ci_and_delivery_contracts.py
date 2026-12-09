@@ -1317,12 +1317,12 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             in audit_cmd
         )
     staging_cmd = hook_text(manifest, "staging.post")
-    assert "common.testing.test_selection --stage staging_core_e2e --run" in staging_cmd
+    assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
     assert "test_ai_provider_connectivity.py" not in staging_cmd
 
-    core_selection = set(matrix.staging_core_e2e_selection())
-    assert matrix.preview_minimum_e2e_selection() == matrix.staging_core_e2e_selection()
+    core_selection = set(matrix.core_e2e_selection())
+    assert hook_text(manifest, "preview.post") == staging_cmd
     assert core_selection.isdisjoint(
         {
             "tests/e2e/test_market_data_price_paths.py",
@@ -1409,7 +1409,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     explicit = tmp_path / "custom" / "result.xml"
     assert (
         test_selection.main(
-            ["--stage", "staging_core_e2e", "--run", "--junit-path", str(explicit)],
+            ["--stage", "core_e2e", "--run", "--junit-path", str(explicit)],
             runner=_fake_run,
         )
         == 0
@@ -1435,10 +1435,10 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert f"--junitxml={artifacts_dir / 'staging_ai_ocr.junit.xml'}" in calls[-1]
 
 
-def test_core_e2e_stages_run_in_xdist_workers(
+def test_core_e2e_stage_runs_in_xdist_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#3241: the core E2E stages run in parallel; the node set stays the same."""
+    """#3241: core_e2e runs in parallel across preview and staging."""
     monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
     calls: list[list[str]] = []
 
@@ -1447,15 +1447,17 @@ def test_core_e2e_stages_run_in_xdist_workers(
         return SimpleNamespace(returncode=0)
 
     workers_flag = "--numprocesses"
-    for stage in (matrix.STAGING_CORE_E2E_STAGE, matrix.PREVIEW_MINIMUM_E2E_STAGE):
-        assert test_selection.main(["--stage", stage, "--run"], runner=_fake_run) == 0
-        argv = calls[-1]
-        assert argv[argv.index(workers_flag) + 1] == str(
-            matrix.STAGING_CORE_E2E_PARALLELISM
+    assert (
+        test_selection.main(
+            ["--stage", matrix.CORE_E2E_STAGE, "--run"], runner=_fake_run
         )
-        assert matrix.STAGING_CORE_E2E_PARALLELISM > 1
-        nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
-        assert nodes == matrix.staging_core_e2e_selection()
+        == 0
+    )
+    argv = calls[-1]
+    assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
+    assert matrix.CORE_E2E_PARALLELISM > 1
+    nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
+    assert nodes == matrix.core_e2e_selection()
 
     assert (
         test_selection.main(
@@ -3050,14 +3052,12 @@ def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
 
 
 def test_mobile_live_stack_smoke_contract() -> None:
-    """Verify Pixel 7 real-backend mobile smoke runs unmocked in both preview and staging stages."""
+    """Verify Pixel 7 real-backend mobile smoke runs unmocked in core_e2e."""
     from common.testing import matrix
 
     smoke_rel = "tests/e2e/test_mobile_live_stack_smoke.py"
-    preview_nodes = matrix.preview_minimum_e2e_selection()
-    staging_nodes = matrix.staging_core_e2e_selection()
-    assert smoke_rel in preview_nodes, f"{smoke_rel} missing from preview_minimum_e2e"
-    assert smoke_rel in staging_nodes, f"{smoke_rel} missing from staging_core_e2e"
+    core_nodes = matrix.core_e2e_selection()
+    assert smoke_rel in core_nodes, f"{smoke_rel} missing from core_e2e"
 
     root = Path(__file__).resolve().parents[2]
     smoke_text = (root / smoke_rel).read_text(encoding="utf-8")
@@ -3080,3 +3080,17 @@ def test_mobile_live_stack_smoke_contract() -> None:
     assert '"width": 412' in conftest_text
     assert '"is_mobile": True' in conftest_text
     assert '"has_touch": True' in conftest_text
+
+
+def test_backend_entrypoint_keepalive_exceeds_traefik_idle_timeout() -> None:
+    """Verify backend entrypoint keeps idle sockets open above Traefik 90s timeout."""
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "apps/backend/scripts/entrypoint.sh").read_text(encoding="utf-8")
+    serve_match = re.search(r"serve\([^)]*timeout_keep_alive=(\d+)", script)
+    uvicorn_match = re.search(r"--timeout-keep-alive(?:=|\s+)(\d+)\b", script)
+    assert serve_match is not None, "entrypoint.sh omits timeout_keep_alive in serve()"
+    assert int(serve_match.group(1)) >= 95
+    assert uvicorn_match is not None, (
+        "entrypoint.sh omits --timeout-keep-alive on uvicorn"
+    )
+    assert int(uvicorn_match.group(1)) >= 95
