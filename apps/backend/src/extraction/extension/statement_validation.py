@@ -2,30 +2,32 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
+import hashlib
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_BALANCE_TOLERANCE, InvariantResult, evaluate_promotion
 from src.audit.money.adopt import balance_check
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status, TransactionDirection
 from src.extraction.base.validation import evaluate_statement_balance
-from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run
 from src.extraction.extension.reviewed_statement_envelope import (
     get_current_statement_extraction_result,
     require_current_statement_envelope_trust,
 )
+from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run
 from src.extraction.extension.transaction_identity import (
     resolve_transaction_identity,
     source_custody_scope,
     versioned_transaction_hash,
 )
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
-from src.extraction.orm.statement_summary import StatementSummary
+from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.statement_summary import STAGE1_CONFLICT_RESOLUTION_META_KEY, StatementSummary
 from src.ledger import account_name_scalar_subquery, account_service
 from src.platform import ConflictError, ResourceNotFoundError, ValidationFailedError
 
@@ -488,23 +490,22 @@ def _raise_if_balance_chain_invalid(validation_result: dict) -> None:
     )
 
 
-def _has_unresolved_statement_conflicts(transactions: list[AtomicTransaction]) -> bool:
-    seen: set[tuple] = set()
-    by_abs_amount: dict[tuple, object] = {}
-    for txn in transactions:
-        direction = _direction_val(txn.direction)
-        balance_key = None if txn.balance_after is None else txn.balance_after.normalize()
-        duplicate_key = (txn.txn_date, txn.description.casefold(), txn.amount.copy_abs(), direction, balance_key)
-        if duplicate_key in seen:
-            return True
-        seen.add(duplicate_key)
+async def acquire_user_statement_approval_lock(db: AsyncSession, user_id: UUID) -> None:
+    """Serialize statement approvals for one user so concurrent cross-account uploads cannot race past duplicate detection (#2966)."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    lock_key = int.from_bytes(
+        hashlib.sha256(f"statement_approval:{user_id}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
-        transfer_key = (txn.txn_date, txn.amount.copy_abs())
-        paired_dir = by_abs_amount.get(transfer_key)
-        if paired_dir is not None and paired_dir != direction:
-            return True
-        by_abs_amount[transfer_key] = direction
-    return False
+
+def _has_unresolved_statement_conflicts(transactions: list[AtomicTransaction]) -> bool:
+    duplicates, transfer_pairs = find_statement_review_conflicts(transactions)
+    return bool(duplicates or transfer_pairs)
 
 
 # A month that is approved on one account and uploaded again on another account of the user posts each row twice:
@@ -527,6 +528,92 @@ class OtherStatementMatch:
 
 def _row_key(txn: AtomicTransaction) -> tuple:
     return (txn.txn_date, txn.amount.copy_abs(), _direction_val(txn.direction))
+
+
+def _counter_from_extraction_payload(payload: Any) -> Counter[tuple] | None:
+    if not isinstance(payload, dict):
+        return None
+    raw_txns = payload.get("transactions")
+    if not isinstance(raw_txns, list):
+        return None
+    counts: Counter[tuple] = Counter()
+    for item in raw_txns:
+        if not isinstance(item, dict):
+            return None
+        raw_date = item.get("transaction_date") or item.get("date")
+        if raw_date is None or item.get("amount") is None or item.get("direction") is None:
+            return None
+        txn_date = date.fromisoformat(str(raw_date))
+        amount = Decimal(str(item["amount"])).copy_abs()
+        counts[(txn_date, amount, str(item["direction"]))] += 1
+    return counts
+
+
+async def _batch_sibling_row_counters(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    siblings: list[tuple[StatementSummary, str]],
+) -> dict[UUID, Counter[tuple]]:
+    """Load row counters for sibling statements without per-statement N+1 queries (#2966)."""
+    counters: dict[UUID, Counter[tuple]] = {}
+    result_ids = [other.current_extraction_result_id for other, _ in siblings if other.current_extraction_result_id]
+    records_by_id: dict[UUID, StatementExtractionResultRecord] = {}
+    if result_ids:
+        records = (
+            (
+                await db.execute(
+                    select(StatementExtractionResultRecord).where(
+                        StatementExtractionResultRecord.user_id == user_id,
+                        StatementExtractionResultRecord.id.in_(result_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        records_by_id = {rec.id: rec for rec in records}
+
+    fallback_docs: list[tuple[StatementSummary, UUID]] = []
+    for other, _ in siblings:
+        rec = records_by_id.get(other.current_extraction_result_id) if other.current_extraction_result_id else None
+        payload_counter = _counter_from_extraction_payload(rec.payload) if rec is not None else None
+        if payload_counter is not None:
+            counters[other.id] = payload_counter
+        elif other.uploaded_document_id is not None:
+            fallback_docs.append((other, other.uploaded_document_id))
+        else:
+            counters[other.id] = Counter()
+
+    if fallback_docs:
+        doc_ids = list({doc_id for _, doc_id in fallback_docs})
+        doc_id_strs = {str(doc_id) for doc_id in doc_ids}
+        rows = (
+            (
+                await db.execute(
+                    select(AtomicTransaction).where(
+                        AtomicTransaction.user_id == user_id,
+                        or_(*[AtomicTransaction.source_documents.contains([{"doc_id": s}]) for s in doc_id_strs]),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        counters_by_doc: dict[str, Counter[tuple]] = {s: Counter() for s in doc_id_strs}
+        for txn in rows:
+            key = _row_key(txn)
+            matched_docs = {
+                entry.get("doc_id")
+                for entry in (txn.source_documents or ())
+                if isinstance(entry, dict) and entry.get("doc_id") in counters_by_doc
+            }
+            for doc_str in matched_docs:
+                counters_by_doc[doc_str][key] += 1
+        for other, doc_id in fallback_docs:
+            counters[other.id] = counters_by_doc.get(str(doc_id), Counter())
+
+    return counters
 
 
 async def find_other_account_statement_matches(
@@ -565,12 +652,14 @@ async def find_other_account_statement_matches(
             .order_by(StatementSummary.created_at)
         )
     ).all()
+    eligible = [(other, account_name) for other, account_name in others if account_name is not None]
+    if not eligible:
+        return []
+    sibling_counters = await _batch_sibling_row_counters(db, user_id=statement.user_id, siblings=eligible)
     mine = Counter(_row_key(txn) for txn in transactions)
     matches: list[OtherStatementMatch] = []
-    for other, account_name in others:
-        if account_name is None:
-            continue
-        theirs = Counter(_row_key(txn) for txn in await resolve_statement_transactions(db, other))
+    for other, account_name in eligible:
+        theirs = sibling_counters.get(other.id, Counter())
         matched = sum((mine & theirs).values())
         smaller = min(len(transactions), sum(theirs.values()))
         if matched >= OTHER_STATEMENT_MIN_MATCHED_ROWS and matched >= OTHER_STATEMENT_MIN_MATCHED_SHARE * smaller:
@@ -586,29 +675,69 @@ async def find_other_account_statement_matches(
     return matches
 
 
+def _conflict_resolution_meta(statement: StatementSummary) -> dict[str, Any] | None:
+    meta = getattr(statement, "extraction_metadata", None)
+    if not isinstance(meta, dict):
+        return None
+    record = meta.get(STAGE1_CONFLICT_RESOLUTION_META_KEY)
+    return record if isinstance(record, dict) else None
+
+
+def conflict_resolution_is_current(
+    statement: StatementSummary,
+    current_result_digest: str | None = None,
+) -> bool:
+    """Whether Stage-1 conflict confirmation matches the statement's current source digest."""
+    if statement.stage1_conflicts_resolved_at is None:
+        return False
+    record = _conflict_resolution_meta(statement)
+    if record is None:
+        return True
+    recorded_digest = record.get("source_result_digest")
+    if "source_result_digest" in record and current_result_digest != recorded_digest:
+        return False
+    return True
+
+
 def other_account_matches_not_confirmed(
     statement: StatementSummary, matches: list[OtherStatementMatch]
 ) -> list[OtherStatementMatch]:
     """Return the matches that the reviewer has not confirmed.
 
-    A confirmation covers the statements that were approved before it. A statement approved later is new to the
-    reviewer, so it needs a new confirmation (#2917).
+    A confirmation covers the statements confirmed at resolution time. A newly approved statement or one
+    re-approved later needs a new confirmation (#2917, #2966).
     """
     confirmed_at = statement.stage1_conflicts_resolved_at
     if confirmed_at is None:
         return matches
+    record = _conflict_resolution_meta(statement)
+    if record is not None and isinstance(record.get("matched_statement_ids"), list):
+        confirmed_ids = set(record["matched_statement_ids"])
+        unconfirmed: list[OtherStatementMatch] = []
+        for match in matches:
+            if str(match.statement_id) not in confirmed_ids:
+                unconfirmed.append(match)
+            elif match.approved_at is not None and match.approved_at > confirmed_at:
+                unconfirmed.append(match)
+        return unconfirmed
     return [match for match in matches if match.approved_at is not None and match.approved_at > confirmed_at]
 
 
 async def _raise_if_statement_conflicts_unresolved(
-    db: AsyncSession, statement: StatementSummary, transactions: list[AtomicTransaction]
+    db: AsyncSession,
+    statement: StatementSummary,
+    transactions: list[AtomicTransaction],
+    *,
+    current_result_digest: str | None = None,
 ) -> None:
-    if statement.stage1_conflicts_resolved_at is None and _has_unresolved_statement_conflicts(transactions):
+    conflicts_confirmed = conflict_resolution_is_current(statement, current_result_digest)
+    if (not conflicts_confirmed) and _has_unresolved_statement_conflicts(transactions):
         raise ValidationFailedError(
             "Cannot approve statement while unresolved duplicate or transfer-pair candidates remain"
         )
     matches = await find_other_account_statement_matches(db, statement, transactions)
-    for match in other_account_matches_not_confirmed(statement, matches):
+    unconfirmed = matches if not conflicts_confirmed else other_account_matches_not_confirmed(statement, matches)
+    for match in unconfirmed:
         raise ValidationFailedError(
             f"{match.matched_rows} of {match.total_rows} rows equal the rows of an approved statement of account "
             f"{match.account_name}. Confirm that this statement is a different account before posting."
@@ -651,6 +780,7 @@ async def approve_statement_with_transactions(
     statement: StatementSummary | None = None,
     expected_source_result_digest: str | None = None,
 ) -> tuple[StatementSummary, list[AtomicTransaction]]:
+    await acquire_user_statement_approval_lock(db, user_id)
     if statement is None:
         statement = await _get_statement_for_update(db, statement_id, user_id)
     # An active run changes the statement under the approve, whatever its status says: a rerun parses it again, or a
@@ -659,11 +789,16 @@ async def approve_statement_with_transactions(
     active_run = await get_active_run(db, statement_id)
     if active_run is not None and active_run.id != ignore_run_id:
         raise ActiveRunExists(active_run.id)
-    if expected_source_result_digest is not None:
-        current_result = await get_current_statement_extraction_result(
+    current_result = (
+        await get_current_statement_extraction_result(
             db, user_id=user_id, statement_id=statement_id, statement=statement
         )
-        if current_result is None or current_result.content_digest != expected_source_result_digest:
+        if (expected_source_result_digest is not None or statement.current_extraction_result_id is not None)
+        else None
+    )
+    current_digest = current_result.content_digest if current_result is not None else None
+    if expected_source_result_digest is not None:
+        if current_digest is None or current_digest != expected_source_result_digest:
             raise ConflictError("Extraction result changed since you opened this page. Reload and review again.")
     if statement.status not in _APPROVABLE_STATUSES:
         raise ValidationFailedError(
@@ -681,7 +816,7 @@ async def approve_statement_with_transactions(
     )
 
     _raise_if_balance_chain_invalid(validation_result)
-    await _raise_if_statement_conflicts_unresolved(db, statement, transactions)
+    await _raise_if_statement_conflicts_unresolved(db, statement, transactions, current_result_digest=current_digest)
 
     statement.stage1_status = Stage1Status.APPROVED
     statement.stage1_reviewed_at = datetime.now(UTC)
@@ -698,16 +833,50 @@ async def reject_statement(
     statement.stage1_status = Stage1Status.REJECTED
     statement.stage1_reviewed_at = datetime.now(UTC)
     statement.status = BankStatementStatus.REJECTED
-    statement.stage1_conflicts_resolved_at = None
+    statement.clear_conflict_resolution()
     if reason:
         statement.validation_error = reason
     await db.flush()
     return statement
 
 
-async def resolve_statement_conflicts(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummary:
+async def resolve_statement_conflicts(
+    db: AsyncSession,
+    statement_id: UUID,
+    user_id: UUID,
+    *,
+    expected_source_result_digest: str | None = None,
+) -> StatementSummary:
     statement = await _get_statement_for_update(db, statement_id, user_id)
-    statement.stage1_conflicts_resolved_at = datetime.now(UTC)
+    active_run = await get_active_run(db, statement_id)
+    if active_run is not None:
+        raise ActiveRunExists(active_run.id)
+    if statement.status != BankStatementStatus.PARSED:
+        raise ValidationFailedError(
+            f"Statement conflicts cannot be resolved while status is {statement.status.value}. Reload the statement."
+        )
+    current_result = (
+        await get_current_statement_extraction_result(
+            db, user_id=user_id, statement_id=statement_id, statement=statement
+        )
+        if statement.current_extraction_result_id is not None
+        else None
+    )
+    current_digest = current_result.content_digest if current_result is not None else None
+    if expected_source_result_digest is not None:
+        if current_digest is None or current_digest != expected_source_result_digest:
+            raise ConflictError("Extraction result changed since you opened this page. Reload and review again.")
+    transactions = await resolve_statement_transactions(db, statement)
+    other_matches = await find_other_account_statement_matches(db, statement, transactions)
+    resolved_at = datetime.now(UTC)
+    statement.stage1_conflicts_resolved_at = resolved_at
+    meta = dict(statement.extraction_metadata) if isinstance(statement.extraction_metadata, dict) else {}
+    meta[STAGE1_CONFLICT_RESOLUTION_META_KEY] = {
+        "resolved_at": resolved_at.isoformat(),
+        "source_result_digest": current_digest,
+        "matched_statement_ids": sorted(str(match.statement_id) for match in other_matches),
+    }
+    statement.extraction_metadata = meta
     await db.flush()
     return statement
 
@@ -716,22 +885,27 @@ def find_statement_review_conflicts(
     transactions: list[AtomicTransaction],
 ) -> tuple[list[AtomicTransaction], list[AtomicTransaction]]:
     """Identify duplicate and opposite-direction transfer-pair candidates within a statement."""
-    duplicates: list[AtomicTransaction] = []
-    transfer_pairs: list[AtomicTransaction] = []
-    seen: dict[tuple[Any, ...], AtomicTransaction] = {}
-    by_abs_amount: dict[tuple[Any, ...], AtomicTransaction] = {}
+    dup_groups: dict[tuple[Any, ...], list[AtomicTransaction]] = {}
+    transfer_groups: dict[tuple[Any, ...], list[AtomicTransaction]] = {}
     for txn in transactions:
+        direction = _direction_val(txn.direction)
         balance_key = None if txn.balance_after is None else txn.balance_after.normalize()
-        dedup_key = (txn.txn_date, txn.description.casefold(), txn.amount.copy_abs(), txn.direction, balance_key)
-        if dedup_key in seen:
-            duplicates.extend([seen[dedup_key], txn])
-        else:
-            seen[dedup_key] = txn
+        dedup_key = (txn.txn_date, txn.description.casefold(), txn.amount.copy_abs(), direction, balance_key)
+        dup_groups.setdefault(dedup_key, []).append(txn)
 
         transfer_key = (txn.txn_date, txn.amount.copy_abs())
-        paired = by_abs_amount.get(transfer_key)
-        if paired and paired.direction != txn.direction:
-            transfer_pairs.extend([paired, txn])
-        else:
-            by_abs_amount[transfer_key] = txn
+        transfer_groups.setdefault(transfer_key, []).append(txn)
+
+    duplicate_ids: set[int] = set()
+    for group in dup_groups.values():
+        if len(group) > 1:
+            duplicate_ids.update(id(txn) for txn in group)
+
+    transfer_ids: set[int] = set()
+    for group in transfer_groups.values():
+        if len({_direction_val(txn.direction) for txn in group}) > 1:
+            transfer_ids.update(id(txn) for txn in group)
+
+    duplicates = [txn for txn in transactions if id(txn) in duplicate_ids]
+    transfer_pairs = [txn for txn in transactions if id(txn) in transfer_ids]
     return duplicates, transfer_pairs

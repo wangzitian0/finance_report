@@ -157,11 +157,13 @@ def reading_findings(reading: dict[str, Any], *, institution_given: bool = False
 
     missing = _missing_fact_names(reading, institution_given=institution_given)
     if missing:
+        guidance = "Return each of them when the document prints it. Keep null when the document does not print it."
+        if "institution" in missing:
+            guidance += " For institution, inspect page headers, footers, legal disclaimers, URLs, and logo text."
         findings.append(
             Finding(
                 FindingCode.MISSING_FACT,
-                f"The answer has no value for: {', '.join(missing)}. "
-                "Return each of them when the document prints it. Keep null when the document does not print it.",
+                f"The answer has no value for: {', '.join(missing)}. {guidance}",
             )
         )
 

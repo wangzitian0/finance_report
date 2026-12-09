@@ -17,6 +17,7 @@ _MONEY_QUANTUM = Decimal("0.01")
 _ENVELOPE_REVIEWABLE_FACTS = frozenset(
     {"institution", "statement_currency", "transaction_currency", "period", "balances"}
 )
+_POSITION_SNAPSHOT_REVIEWABLE_FACTS = frozenset({"institution", "period"})
 _INSTITUTION_MAX_LENGTH = 100
 
 
@@ -26,6 +27,11 @@ def supports_reviewed_statement_envelope(
     promoted_authoritative: bool | None = None,
 ) -> bool:
     """Whether typed human confirmation can resolve this source's review state."""
+    if result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT:
+        return (
+            bool(result.missing_required_facts)
+            and set(result.missing_required_facts) <= _POSITION_SNAPSHOT_REVIEWABLE_FACTS
+        )
     if result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER:
         return False
     if result.missing_required_facts:

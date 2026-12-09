@@ -451,7 +451,7 @@ def _apply_envelope_to_statement(statement: StatementSummary, envelope: Reviewed
         envelope.period_start,
         envelope.period_end,
     ):
-        statement.stage1_conflicts_resolved_at = None
+        statement.clear_conflict_resolution()
     statement.account_id = envelope.account_id
     if envelope.institution is not None:
         statement.institution = envelope.institution
@@ -648,8 +648,13 @@ async def confirm_reviewed_statement_envelope(
 def _validate_command_against_source(
     command: ReviewedStatementEnvelopeCommand, source_result: StatementExtractionResult
 ) -> None:
-    if source_result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER:
-        raise ValidationFailedError("Only transaction-ledger sources accept a cash statement envelope confirmation")
+    if source_result.evidence_type not in (
+        StatementEvidenceType.TRANSACTION_LEDGER,
+        StatementEvidenceType.POSITION_SNAPSHOT,
+    ):
+        raise ValidationFailedError(
+            "Only transaction-ledger or position-snapshot sources accept an envelope confirmation"
+        )
     if source_result.institution is None and command.institution is None:
         raise ValidationFailedError(
             "The source states no institution. The confirmation must state the institution of the statement."
@@ -674,14 +679,15 @@ def _validate_command_against_source(
     for name, value in declared.items():
         if value is not None and getattr(command, name) != value:
             raise ValidationFailedError(f"Confirmed {name} must match the declared source fact")
-    if any(txn.currency is not None and txn.currency != command.currency for txn in source_result.transactions):
-        raise ValidationFailedError("Every transaction currency must match the confirmed statement currency")
-    net = sum(
-        (txn.amount if txn.direction == "IN" else -txn.amount for txn in source_result.transactions),
-        start=Decimal("0"),
-    )
-    if command.opening_balance + net != command.closing_balance:
-        raise ValidationFailedError("Confirmed opening balance plus source transactions must equal closing balance")
+    if source_result.evidence_type is StatementEvidenceType.TRANSACTION_LEDGER:
+        if any(txn.currency is not None and txn.currency != command.currency for txn in source_result.transactions):
+            raise ValidationFailedError("Every transaction currency must match the confirmed statement currency")
+        net = sum(
+            (txn.amount if txn.direction == "IN" else -txn.amount for txn in source_result.transactions),
+            start=Decimal("0"),
+        )
+        if command.opening_balance + net != command.closing_balance:
+            raise ValidationFailedError("Confirmed opening balance plus source transactions must equal closing balance")
 
 
 def _build_review_trace_records(

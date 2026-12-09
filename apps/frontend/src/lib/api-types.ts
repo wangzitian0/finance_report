@@ -1657,6 +1657,7 @@ export interface components {
       note?: string | null;
     };
     ResolveConflictsRequest: {
+      expected_source_result_digest?: string | null;
       note?: string | null;
     };
     ReviewConflictCandidate: {

@@ -621,3 +621,23 @@ async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_u
     ) == (None, False, False, False, False)
     with pytest.raises(BalanceChainValidationError, match="Opening balance is required"):
         _raise_if_balance_chain_invalid(validation)
+
+
+@pytest.mark.no_db
+def test_reading_findings_guides_missing_institution_check():
+    """#3167: pass-2 findings guide checking headers, footers, disclaimers, URLs, and logos when institution is missing."""
+    from src.extraction.base.findings import FindingCode, reading_findings
+
+    findings = reading_findings(
+        {
+            "institution": None,
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "currency": "USD",
+        },
+        institution_given=False,
+    )
+    missing = [f for f in findings if f.code is FindingCode.MISSING_FACT]
+    assert len(missing) == 1
+    assert "institution" in missing[0].feedback
+    assert "page headers, footers, legal disclaimers, URLs, and logo text" in missing[0].feedback

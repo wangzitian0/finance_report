@@ -295,6 +295,8 @@ from src.extraction.extension.statement_summary import (
     resolve_uploaded_documents_for_statements,
 )
 from src.extraction.extension.statement_validation import (
+    acquire_user_statement_approval_lock,
+    conflict_resolution_is_current,
     find_other_account_statement_matches,
     find_statement_review_conflicts,
     other_account_matches_not_confirmed,
@@ -555,6 +557,8 @@ __all__ = [
     "resolve_custody_account_id",
     "register_statement_source",
     "resolve_ingest_currency",
+    "acquire_user_statement_approval_lock",
+    "conflict_resolution_is_current",
     "resolve_statement_conflicts",
     "is_bank_custody_source",
     "coverage_bank_custody_account_ids",
