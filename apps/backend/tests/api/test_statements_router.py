@@ -524,12 +524,12 @@ async def test_retry_statement_completion_and_failure(
 async def test_background_parse_error_logging(
     client: AsyncClient, db, monkeypatch, test_user, storage_stub, is_retry, exc
 ):
-    import structlog.testing
+    from tests._support.log_capture import capture_structured_logs
 
     started = time.monotonic()
     monkeypatch.setattr(statement_parsing_mod, "PARSE_RETRY_DELAY_SECONDS", 0)
     _patch_parse_document(monkeypatch, test_user.id, side_effect=exc)
-    with structlog.testing.capture_logs() as logs:
+    with capture_structured_logs() as logs:
         if is_retry:
             statement = await add_statement(
                 db, test_user.id, "hash_retry", confidence=80, status=BankStatementStatus.REJECTED

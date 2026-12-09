@@ -268,9 +268,9 @@ async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, in
         "src.portfolio.extension.performance._xirr_newton",
         lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("forced failure")),
     )
-    from structlog.testing import capture_logs
+    from tests._support.log_capture import capture_structured_logs
 
-    with capture_logs() as logs:
+    with capture_structured_logs() as logs:
         with pytest.raises(XIRRCalculationError):
             await calculate_xirr(db, test_user.id, base_currency="SGD")
     assert logs and "cash_flows" not in logs[-1]

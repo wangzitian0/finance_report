@@ -284,12 +284,17 @@ def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
 async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> None:
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.service import ProbeResult
     from src import main as main_module
-    from src.boot import Bootloader, ServiceStatus
+    from src.boot import Bootloader
     from src.observability import ErrorIds
 
-    monkeypatch.setattr(Bootloader, "_check_database", AsyncMock(return_value=ServiceStatus("database", "ok", "OK")))
-    monkeypatch.setattr(Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("s3", "ok", "Reachable")))
+    monkeypatch.setattr(
+        Bootloader, "_check_database", AsyncMock(return_value=ProbeResult(name="database", ok=True, detail="OK"))
+    )
+    monkeypatch.setattr(
+        Bootloader, "_check_s3", AsyncMock(return_value=ProbeResult(name="object_storage", ok=True, detail="Reachable"))
+    )
     _set_otel(monkeypatch, endpoint="http://collector:4318", attrs="deployment.environment=production")
     async with AsyncClient(transport=ASGITransport(app=main_module.app), base_url="http://test") as client:
         resp = await client.get("/health?full=1")

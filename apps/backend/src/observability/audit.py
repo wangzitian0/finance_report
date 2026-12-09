@@ -10,20 +10,22 @@ for financial mutations and security warnings. Identity's request-context bindin
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 import re
 from typing import Any
 from uuid import UUID, uuid4
 
-import structlog
-from infra2_sdk.telemetry import current_request_id as _sdk_request_id
+from infra2_sdk.telemetry import current_request_id as _sdk_request_id, redact as _sdk_redact
 
 from src.observability.pii_redaction import detect_pii
 
+_LOG_CONTEXT_VAR: ContextVar[dict[str, Any] | None] = ContextVar("finance_report_log_context", default=None)
+
 _CREDENTIAL_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
-_CREDENTIAL_PASSWORD_RE = re.compile(r"(?i)(\b(?:password|passcode|passphrase|passwd)\b\s*(?:is|=|:)\s*)\S+")
-_CREDENTIAL_BEARER_RE = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}")
-_CREDENTIAL_API_KEY_RE = re.compile(r"(?i)(\bapi[-_]?key\b\s*(?:is|=|:)\s*)\S+")
-_CREDENTIAL_SK_TOKEN_RE = re.compile(r"\bsk[-_][A-Za-z0-9_-]{8,}\b")
+_CREDENTIAL_PROSE_SECRET_RE = re.compile(
+    r"(?i)(\b(?:password|passcode|passphrase|passwd|api[-_]?key)\b\s*(?:is|=|:)\s*)\S+"
+)
+_CREDENTIAL_SK_UNDERSCORE_RE = re.compile(r"\bsk_[A-Za-z0-9_-]{8,}\b")
 
 RISKY_LOG_FIELD_NAMES = frozenset(
     {
@@ -46,12 +48,34 @@ RISKY_LOG_FIELD_NAMES = frozenset(
 MAX_SAFE_ERROR_CHARS = 300
 
 
+def bind_log_context_vars(**fields: Any) -> dict[str, Any]:
+    """Bind request/user context fields into task-local stdlib logging context."""
+    current = dict(_LOG_CONTEXT_VAR.get() or {})
+    for key, value in fields.items():
+        if value is not None:
+            current[key] = value
+    _LOG_CONTEXT_VAR.set(current)
+    return dict(current)
+
+
+def get_log_context_vars() -> dict[str, Any]:
+    """Return active task-local log context combined with SDK request_id when bound."""
+    ctx = dict(_LOG_CONTEXT_VAR.get() or {})
+    if "request_id" not in ctx and (rid := _sdk_request_id()):
+        ctx["request_id"] = str(rid)
+    return ctx
+
+
+def clear_log_context_vars() -> None:
+    """Clear task-local log context fields."""
+    _LOG_CONTEXT_VAR.set(None)
+
+
 def _redact_credentials(text: str) -> str:
-    redacted = _CREDENTIAL_CODE_RE.sub(r"\1[REDACTED]", text)
-    redacted = _CREDENTIAL_PASSWORD_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _CREDENTIAL_BEARER_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _CREDENTIAL_API_KEY_RE.sub(r"\1[REDACTED]", redacted)
-    return _CREDENTIAL_SK_TOKEN_RE.sub("[REDACTED]", redacted)
+    redacted = _sdk_redact(text)
+    redacted = _CREDENTIAL_CODE_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _CREDENTIAL_PROSE_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    return _CREDENTIAL_SK_UNDERSCORE_RE.sub("[REDACTED]", redacted)
 
 
 def _redact_detected_pii(text: str) -> str:
@@ -73,7 +97,10 @@ def redact_log_text(text: str) -> str:
 
 def current_request_id() -> str | None:
     value = _sdk_request_id()
-    return str(value) if value else None
+    if value:
+        return str(value)
+    bound = (_LOG_CONTEXT_VAR.get() or {}).get("request_id")
+    return str(bound) if bound else None
 
 
 def ensure_request_id() -> str:
@@ -82,7 +109,7 @@ def ensure_request_id() -> str:
     if value is not None:
         return value
     generated = str(uuid4())
-    structlog.contextvars.bind_contextvars(request_id=generated)
+    bind_log_context_vars(request_id=generated)
     return generated
 
 

@@ -15,12 +15,8 @@ dependencies = [
     "python-multipart>=0.0.9",
     "httpx>=0.27.0",
     "boto3>=1.34.0",
-    "python-dotenv>=1.2.1",
     "pyyaml>=6.0.1",
-    "structlog>=25.5.0",
     "pyjwt>=2.10.1",
-    "opentelemetry-sdk>=1.24.0",
-    "opentelemetry-exporter-otlp-proto-http>=1.24.0",
     "opentelemetry-instrumentation-sqlalchemy>=0.45b0",
     "opentelemetry-instrumentation-httpx>=0.45b0",
     "bcrypt==4.0.1",
@@ -32,8 +28,6 @@ dependencies = [
     # CI/local/preview run in-process when PREFECT_API_URL is unset; when
     # PREFECT_API_URL is set, statement_pipeline.py fails closed on Prefect errors.
     # inert, not wasted: it's the same image either way.
-    # Direct runtime import in RateLimiter and RedisCheck (`redis.asyncio`).
-    "redis>=5.0.0",
     "prefect>=3.7.0",
     # A real runtime import (main.py, adapters.py, storage.py, worker_telemetry.py),
     # not test/dev-only, so it belongs in [project.dependencies]: the Docker image
@@ -44,7 +38,7 @@ dependencies = [
     # own OTel traces/metrics/logs, JSON logging, and `/health` (while `main.py` keeps
     # `/livez` for `infra2` compose healthcheck compatibility).
     # The `llm` extra installs `pydantic-ai-slim[openai,openrouter,zai]`: `create_llm_agent` is the one model entry point (#3153).
-    "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.8/infra2_sdk-4.15.8-py3-none-any.whl",
+    "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.9/infra2_sdk-4.15.9-py3-none-any.whl",
 ]
 
 [dependency-groups]

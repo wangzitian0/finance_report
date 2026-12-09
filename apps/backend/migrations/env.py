@@ -5,6 +5,7 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
+from infra2_sdk.storage import Postgres
 from sqlalchemy import engine_from_config, pool
 
 import src.counter.extension.sql  # noqa: F401  -- registers CounterTally on Base.metadata
@@ -21,11 +22,10 @@ if config.config_file_name is not None:
 
 
 def _sync_database_url() -> str:
-    """Convert async database URL to sync psycopg v3 URL for Alembic."""
-    url = settings.database_url.replace("+asyncpg", "+psycopg")
-    if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url.removeprefix("postgresql://")
-    return url
+    """Convert database URL to sync psycopg v3 URL for Alembic."""
+    if settings.database_url.startswith("sqlite"):
+        return settings.database_url
+    return Postgres(url=settings.database_url).dsn.replace("postgresql://", "postgresql+psycopg://", 1)
 
 
 config.set_main_option("sqlalchemy.url", _sync_database_url())

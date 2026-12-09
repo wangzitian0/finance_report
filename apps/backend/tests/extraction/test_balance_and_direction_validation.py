@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import fitz
-import structlog
+from tests._support.log_capture import capture_structured_logs
 
 from src.extraction import BankStatementStatus, DocumentSource, Stage1Status
 from src.extraction.extension.service import ExtractionService
@@ -81,11 +81,11 @@ async def test_extraction_2987_4_balanced_extraction_passes_and_misread_amount_h
 
 async def test_extraction_2987_6_a_direction_that_the_balance_contradicts_is_repaired_and_logged(tmp_path):
     """The row takes the direction of the balance step, and one log line counts the conflict."""
-    with structlog.testing.capture_logs() as clean_logs:
+    with capture_structured_logs() as clean_logs:
         clean = await _parse(tmp_path, _payload())
     assert [e for e in clean_logs if e["event"] == "statement.extraction.directions_repaired"] == []
 
-    with structlog.testing.capture_logs() as logs:
+    with capture_structured_logs() as logs:
         repaired = await _parse(tmp_path, _payload(row2={"direction": "IN"}))
     assert [str(t.direction).rsplit(".", 1)[-1].upper() for t in repaired.transactions] == [
         str(t.direction).rsplit(".", 1)[-1].upper() for t in clean.transactions

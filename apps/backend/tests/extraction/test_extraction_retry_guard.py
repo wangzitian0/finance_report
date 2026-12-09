@@ -60,20 +60,22 @@ async def _run(attempts: list, *, max_attempts: int = 2):
 )
 async def test_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(error, caplog):
     """A failed model call or a reading of the wrong shape in a later pass keeps the earlier pass, and the log says that the loop ended on a failure."""
+    caplog.set_level("INFO")
     first = _bank("12.50")
     result, mock = await _run([first, error])
     assert result is first and mock.await_count == 2
-    messages = [record.getMessage() for record in caplog.records if "keeping the best pass" in record.getMessage()]
-    assert len(messages) == 1
-    assert "'ended_on_failure': True" in messages[0] and f"'failed_pass': '{type(error).__name__}'" in messages[0]
+    records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
+    assert len(records) == 1
+    assert records[0].ended_on_failure is True and records[0].failed_pass == type(error).__name__
 
 
 async def test_extraction_log_says_ended_on_failure_only_when_the_last_pass_failed(caplog):
     """Review of #3202: a failed pass 2 followed by a completed pass 3 is not a loop that ended on a failure."""
+    caplog.set_level("INFO")
     result, mock = await _run([_bank("12.50"), ExtractionError("model failed"), _bank("4.00")], max_attempts=3)
     assert mock.await_count == 3 and result["transactions"][0]["amount"] == "96.00"
-    messages = [record.getMessage() for record in caplog.records if "keeping the best pass" in record.getMessage()]
-    assert len(messages) == 1 and "'ended_on_failure': False" in messages[0] and "'failed_pass': None" in messages[0]
+    records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
+    assert len(records) == 1 and records[0].ended_on_failure is False and records[0].failed_pass is None
 
 
 @pytest.mark.parametrize(

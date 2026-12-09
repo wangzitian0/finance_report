@@ -21,9 +21,7 @@ def run_db_setup():
         sys.exit(1)
 
     pg = Postgres.from_env()
-    sync_url = url.replace("+asyncpg", "+psycopg")
-    if sync_url.startswith("postgresql://"):
-        sync_url = "postgresql+psycopg://" + sync_url.removeprefix("postgresql://")
+    sync_url = pg.dsn.replace("postgresql://", "postgresql+psycopg://", 1)
 
     print("⏳ Waiting for database...")
     conn = None

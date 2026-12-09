@@ -1097,7 +1097,7 @@
   "tests/infra/test_logger.py::test_configure_logging_sanitization_and_contextvars": 0.016,
   "tests/infra/test_logger.py::test_create_app_engine_hides_insert_parameters_on_constraint_error": 0.037,
   "tests/infra/test_logger.py::test_sdk_init_worker_json_formatter_and_log_context": 7.982,
-  "tests/infra/test_logger.py::test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog": 0.018,
+  "tests/infra/test_logger.py::test_structured_logger_redacts_pii_in_tracebacks_for_json": 0.018,
   "tests/infra/test_logger.py::test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials": 0.011,
   "tests/infra/test_main.py::test_background_job_once_handlers_execute_real_wrappers": 0.104,
   "tests/infra/test_main.py::test_health_advisory_3p_blips_report_degraded_without_503": 0.029,

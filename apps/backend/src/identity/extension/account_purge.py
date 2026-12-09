@@ -10,13 +10,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from infra2_sdk.config import EnvironmentTier
 from sqlalchemy import Column, Table, delete, exists, func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import LOCAL_TIERS
 from src.database import Base
 from src.identity.extension.sql import User
 from src.observability import get_logger
+from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
 
@@ -49,13 +52,12 @@ PERSISTENT_TEST_EMAILS: frozenset[str] = frozenset(
         "test@g.cn",
     }
 )
-SAFE_PURGE_ENVIRONMENTS = frozenset({"development", "dev", "local", "test", "testing", "ci", "staging"})
 _TENANT_TRACE_TABLES = ("trace_record_parents", "trace_records")
 _PURGE_BATCH_SIZE = 250
 
 
 def is_safe_purge_environment(environment: str | None) -> bool:
-    return (environment or "").strip().lower() in SAFE_PURGE_ENVIRONMENTS
+    return resolve_tier_or_production(environment or "") in (*LOCAL_TIERS, EnvironmentTier.STAGING)
 
 
 @dataclass

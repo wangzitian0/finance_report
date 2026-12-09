@@ -16,6 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import src.orm_registry  # noqa: E402, F401
+from infra2_sdk.telemetry import redact  # noqa: E402
 from src.config import settings  # noqa: E402
 from src.database import async_session_maker  # noqa: E402
 from src.identity import (  # noqa: E402
@@ -24,14 +25,6 @@ from src.identity import (  # noqa: E402
     is_safe_purge_environment,
     purge_test_accounts,
 )
-
-
-def _redact(database_url: str) -> str:
-    if "://" in database_url and "@" in database_url:
-        scheme, _, tail = database_url.partition("://")
-        host = tail.split("@", 1)[1]
-        return f"{scheme}://***@{host}"
-    return "***" if "@" in database_url else database_url
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -77,7 +70,7 @@ async def _run(
     session_maker: Callable[[], Any] = async_session_maker,
     purge_fn: Callable[..., Any] = purge_test_accounts,
 ) -> int:
-    target = _redact(settings.database_url)
+    target = redact(settings.database_url)
     mode = "APPLY" if args.apply else "dry-run"
     raw_environment = os.environ.get("ENVIRONMENT")
     pattern = args.pattern

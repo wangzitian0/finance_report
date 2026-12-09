@@ -7,7 +7,7 @@ context. ``oauth2_scheme`` is the bearer extractor. These were the pre-migration
 ``src/auth.py`` helpers, moved into the package's single home.
 
 KIND_LAYER places domain services in ``extension`` (they touch I/O: the DB and
-structlog). The user-existence check goes through the ``UserRepository`` port's
+request log context). The user-existence check goes through the ``UserRepository`` port's
 SQL adapter (dependency inversion).
 """
 

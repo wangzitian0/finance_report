@@ -16,16 +16,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-PROTECTED_ENVIRONMENTS = frozenset({"staging", "production"})
 LOCAL_TIERS = frozenset({EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, EnvironmentTier.GITHUB_CI})
-
-
-def resolve_tier_or_production(environment: str, *, github_actions: bool = False) -> EnvironmentTier:
-    """Resolve deployment environment to ``EnvironmentTier``, failing closed to ``PRODUCTION``."""
-    try:
-        return resolve_tier(environment, github_actions=github_actions)
-    except ValueError:
-        return EnvironmentTier.PRODUCTION
 
 
 def is_protected_tier(environment: str) -> bool:
@@ -196,7 +187,7 @@ def parse_key_value_pairs(value: str | None) -> dict[str, str]:
 
 
 DEFAULT_LLM_PROVIDER = "zai"
-DEFAULT_LLM_BASE_URL = "https://api.z.ai/api/coding/paas/v4"
+DEFAULT_LLM_BASE_URL = LlmSettings(provider=DEFAULT_LLM_PROVIDER, api_key="placeholder").base_url or ""
 DEFAULT_LLM_MODEL = "glm-5.3-flash"
 DEFAULT_LLM_ROLE_MODELS: dict[str, str] = {
     "large_model": DEFAULT_LLM_MODEL,

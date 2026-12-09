@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-import structlog
+from src.observability import clear_log_context_vars, get_log_context_vars
 from fastapi import Request, Response
 from httpx import AsyncClient
 from sqlalchemy.exc import IntegrityError
@@ -301,10 +301,10 @@ async def test_auth_valid_user(client: AsyncClient, test_user):
 
 
 async def test_get_current_user_id_valid_binds_context_and_rejects_missing(db, test_user):
-    structlog.contextvars.clear_contextvars()
+    clear_log_context_vars()
     token = create_access_token(data={"sub": str(test_user.id)})
     assert await get_current_user_id(token=token, db=db) == test_user.id
-    assert structlog.contextvars.get_contextvars()["user_id"] == str(test_user.id)
+    assert get_log_context_vars()["user_id"] == str(test_user.id)
 
     missing_token = create_access_token(data={"sub": str(uuid4())})
     with pytest.raises(UnauthorizedError, match="User not found"):
@@ -329,6 +329,12 @@ async def test_check_rate_limit_enforces_429_and_logs_route_path(monkeypatch) ->
         await auth_module._check_rate_limit(request, limiter, "Rate limited")
     assert exc_info.value.status_code == 429 and "Rate limited" in str(exc_info.value.detail)
     assert "Retry-After" in exc_info.value.headers and calls[-1]["path"] == "/auth/test"
+    for env in ("development", "dev", "local", "local_dev", "test", "testing", "local_test", "ci", "github_ci"):
+        monkeypatch.setattr("src.config.settings.environment", env, raising=False)
+        assert auth_module._uses_secure_auth_cookie() is False
+    for env in ("staging", "preview", "pr-123", "production", "prod", "unknown"):
+        monkeypatch.setattr("src.config.settings.environment", env, raising=False)
+        assert auth_module._uses_secure_auth_cookie() is True
 
 
 @pytest.mark.no_db

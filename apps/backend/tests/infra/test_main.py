@@ -9,11 +9,14 @@ from httpx import AsyncClient
 
 
 async def test_health_healthy_and_503_failures(client: AsyncClient, public_client: AsyncClient, monkeypatch) -> None:
-    from src.boot import Bootloader, ServiceStatus
+    from infra2_sdk.service import ProbeResult
+    from src.boot import Bootloader
     from src.database import get_db
     from src.main import app
 
-    monkeypatch.setattr(Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("s3", "ok", "Reachable")))
+    monkeypatch.setattr(
+        Bootloader, "_check_s3", AsyncMock(return_value=ProbeResult(name="object_storage", ok=True, detail="Reachable"))
+    )
     ok = await client.get("/health?full=1")
     d = ok.json()
     assert (
@@ -39,7 +42,9 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
     )
 
     monkeypatch.setattr(
-        Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("minio", "error", "Bucket missing"))
+        Bootloader,
+        "_check_s3",
+        AsyncMock(return_value=ProbeResult(name="object_storage", ok=False, detail="Bucket missing")),
     )
     r_s3 = await public_client.get("/health?full=1")
     assert (r_s3.status_code, r_s3.json()["status"], r_s3.json()["checks"]["object_storage"]["ok"]) == (
@@ -53,28 +58,44 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from infra2_sdk.config import EnvironmentManifest
-    from infra2_sdk.service import init_service
+    from infra2_sdk.service import ProbeResult, init_service
     from src import main as main_module
-    from src.boot import Bootloader, ServiceStatus
+    from src.boot import Bootloader
     from src.config import ENV_SOURCE_CLASSES, Settings
 
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
-    monkeypatch.setattr(Bootloader, "_check_database", AsyncMock(return_value=ServiceStatus("database", "ok", "OK")))
-    monkeypatch.setattr(Bootloader, "_check_s3", AsyncMock(return_value=ServiceStatus("minio", "ok", "OK")))
-    monkeypatch.setattr(Bootloader, "_check_cache", AsyncMock(return_value=ServiceStatus("cache", "ok", "OK")))
     monkeypatch.setattr(
-        Bootloader, "_check_workflow_engine", AsyncMock(return_value=ServiceStatus("workflow_engine", "ok", "OK"))
-    )
-    monkeypatch.setattr(Bootloader, "_check_telemetry", AsyncMock(return_value=ServiceStatus("telemetry", "ok", "OK")))
-    monkeypatch.setattr(
-        Bootloader, "_check_ai_provider", AsyncMock(return_value=ServiceStatus("ai_provider", "error", "LLM timeout"))
+        Bootloader, "_check_database", AsyncMock(return_value=ProbeResult(name="database", ok=True, detail="OK"))
     )
     monkeypatch.setattr(
-        Bootloader, "_check_analytics", AsyncMock(return_value=ServiceStatus("analytics", "error", "OpenPanel timeout"))
+        Bootloader, "_check_s3", AsyncMock(return_value=ProbeResult(name="object_storage", ok=True, detail="OK"))
     )
     monkeypatch.setattr(
-        Bootloader, "_check_market_data", AsyncMock(return_value=ServiceStatus("market_data", "error", "Yahoo timeout"))
+        Bootloader, "_check_cache", AsyncMock(return_value=ProbeResult(name="cache", ok=True, detail="OK"))
+    )
+    monkeypatch.setattr(
+        Bootloader,
+        "_check_workflow_engine",
+        AsyncMock(return_value=ProbeResult(name="workflow_engine", ok=True, detail="OK")),
+    )
+    monkeypatch.setattr(
+        Bootloader, "_check_telemetry", AsyncMock(return_value=ProbeResult(name="telemetry", ok=True, detail="OK"))
+    )
+    monkeypatch.setattr(
+        Bootloader,
+        "_check_ai_provider",
+        AsyncMock(return_value=ProbeResult(name="llm", ok=False, detail="LLM timeout")),
+    )
+    monkeypatch.setattr(
+        Bootloader,
+        "_check_analytics",
+        AsyncMock(return_value=ProbeResult(name="analytics", ok=False, detail="OpenPanel timeout")),
+    )
+    monkeypatch.setattr(
+        Bootloader,
+        "_check_market_data",
+        AsyncMock(return_value=ProbeResult(name="market_data", ok=False, detail="Yahoo timeout")),
     )
 
     test_app = FastAPI()

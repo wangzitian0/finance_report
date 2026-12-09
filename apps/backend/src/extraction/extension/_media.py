@@ -11,6 +11,7 @@ from src.extraction.extension._base import (
     ExtractionError,
     logger,
 )
+from src.runtime import redact_presigned_url
 
 # Bound from the bare published root (config publishes no named symbols).
 settings = src.config.settings
@@ -399,7 +400,7 @@ class _MediaMixin:
                     logger.warning(
                         "PDF page rendering failed, falling back to external PDF URL",
                         error=str(render_error),
-                        url=_redact_presigned_url(file_url),
+                        url=redact_presigned_url(file_url),
                     )
                 else:
                     raise
@@ -484,7 +485,7 @@ class _MediaMixin:
         if file_url:
             logger.warning(
                 "Rejected internal/private file URL for AI extraction",
-                url=_redact_presigned_url(file_url),
+                url=redact_presigned_url(file_url),
             )
         raise ExtractionError(
             f"No valid file content or accessible URL provided for {file_type} extraction. "
@@ -493,9 +494,3 @@ class _MediaMixin:
 
     def _requires_pdf_file_url_for_vision(self, file_type: str) -> bool:
         return file_type == "pdf" and self._is_zai_provider()
-
-
-def _redact_presigned_url(url: str) -> str | None:
-    from src.runtime.extension.storage import redact_presigned_url
-
-    return redact_presigned_url(url)

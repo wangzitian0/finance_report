@@ -211,7 +211,7 @@ class ForbiddenService:
 
 
 class RecordingLogger:
-    """Stands in for the module logger so cached structlog loggers cannot hide events."""
+    """Stands in for the module logger so cached logger instances cannot hide events."""
 
     def __init__(self) -> None:
         self.events: list[dict] = []

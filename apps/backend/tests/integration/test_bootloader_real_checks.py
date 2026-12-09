@@ -4,7 +4,8 @@ import types
 from unittest.mock import patch
 
 import pytest
-from src.boot import Bootloader, ServiceStatus
+from infra2_sdk.service import ProbeResult
+from src.boot import Bootloader
 from src.config import settings
 
 _REAL_CHECK_DATABASE = Bootloader._check_database
@@ -32,15 +33,15 @@ async def _ensure_bucket_exists() -> None:
 
 async def test_real_database_check_passes_against_live_service() -> None:
     with _real_checks_patched():
-        status: ServiceStatus = await Bootloader._check_database()
-    assert status.message != _MOCK_MESSAGE and status.status == "ok" and status.duration_ms > 0
+        status: ProbeResult = await Bootloader._check_database()
+    assert status.detail != _MOCK_MESSAGE and status.ok and status.duration_ms > 0
 
 
 async def test_real_s3_check_passes_against_live_service() -> None:
     await _ensure_bucket_exists()
     with _real_checks_patched():
-        status: ServiceStatus = await Bootloader._check_s3()
-    assert status.message != _MOCK_MESSAGE and status.status == "ok" and status.duration_ms > 0
+        status: ProbeResult = await Bootloader._check_s3()
+    assert status.detail != _MOCK_MESSAGE and status.ok and status.duration_ms > 0
 
 
 async def test_real_database_check_reds_on_dead_port(monkeypatch) -> None:
@@ -48,5 +49,5 @@ async def test_real_database_check_reds_on_dead_port(monkeypatch) -> None:
         settings, "database_url", "postgresql+asyncpg://postgres:placeholder-password@127.0.0.1:9/finance_report_test"
     )
     with _real_checks_patched():
-        status: ServiceStatus = await Bootloader._check_database()
-    assert status.message != _MOCK_MESSAGE and status.status == "error"
+        status: ProbeResult = await Bootloader._check_database()
+    assert status.detail != _MOCK_MESSAGE and not status.ok
