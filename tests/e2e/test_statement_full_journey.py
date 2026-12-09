@@ -186,7 +186,7 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
     await expect(page.get_by_text("Assets", exact=False).first).to_be_visible(timeout=10000)
     await expect(page.locator("body")).to_contain_text(closing_str, timeout=10000)
 
-    await page.goto(get_url("/dashboard"))
+    await page.goto(get_url("/"))
     await page.wait_for_load_state("domcontentloaded")
     assert "/login" not in page.url
     await expect(page.get_by_label("Three-statement cockpit", exact=True)).to_be_visible(timeout=15000)

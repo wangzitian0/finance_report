@@ -8,8 +8,7 @@
       "apps/backend/migrations/versions/0041_stmt_currency_balances.py": 4,
       "apps/backend/migrations/versions/0042_fx_conversions.py": 1,
       "apps/backend/migrations/versions/0044_llm_config_per_user.py": 2,
-      "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4,
-      "apps/backend/src/extraction/orm/layer2.py": 3
+      "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4
     },
     "epic_id": {
       "apps/backend/migrations/versions/0014_add_correction_logs.py": 1,
@@ -18,8 +17,7 @@
       "apps/backend/migrations/versions/0036_confidence_metric_snapshots.py": 1,
       "apps/backend/migrations/versions/0043_llm_provider_config.py": 1,
       "apps/backend/migrations/versions/0044_llm_config_per_user.py": 1,
-      "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4,
-      "apps/backend/src/extraction/orm/layer2.py": 3
+      "apps/backend/migrations/versions/0051_add_currency_unresolved.py": 4
     }
   },
   "version": 1

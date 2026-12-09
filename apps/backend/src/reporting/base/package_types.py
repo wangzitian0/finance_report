@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AliasChoices, BaseModel, Field, model_serializer, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_serializer, model_validator
 
 from src.audit import DataProvenance
 from src.ledger import AccountType
@@ -114,7 +114,7 @@ class IncomeStatementResponse(BaseModel):
 class PersonalReportPackageSectionContract(BaseModel):
     section_id: str
     label: str
-    owner_domain: str = Field(validation_alias=AliasChoices("owner_domain", "owner_epic"))
+    owner_domain: str
     period_type: str
     status: str
     required: bool = True
@@ -339,7 +339,7 @@ class PersonalReportPackageSnapshotSummary(BaseModel):
 class PersonalReportPackageNote(BaseModel):
     note_id: str
     label: str
-    owner_domain: str = Field(validation_alias=AliasChoices("owner_domain", "owner_epic"))
+    owner_domain: str
     basis: str
     source_state: str
     applies_to_sections: list[str]

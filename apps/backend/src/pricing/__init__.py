@@ -209,16 +209,6 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> object:
-    # Temporary compatibility alias for PR #3216 locked test helper
-    # (`apps/backend/tests/extraction/_statement_run_helpers.py:132`).
-    if name == "FxRate":
-        from src.pricing.orm.market_data import FxRate
-
-        return FxRate
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def register_orm() -> None:
     """Register pricing ORM mappers on Base.metadata."""
     from src.pricing.orm import (  # noqa: F401

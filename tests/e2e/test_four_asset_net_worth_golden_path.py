@@ -219,7 +219,7 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             money_amount(pt["net_worth"]),
         ) == (d, "SGD", expected_assets, MORTGAGE_BALANCE, expected_net_worth)
 
-    await page.goto(get_url("/dashboard"))
+    await page.goto(get_url("/"))
     await page.wait_for_load_state("domcontentloaded")
     await expect(page.get_by_label("Three-statement cockpit", exact=True)).to_be_visible(timeout=10000)
     include_cb = page.get_by_label("Include restricted holdings")

@@ -145,9 +145,6 @@ class _StructuredLogger:
     def warning(self, event: str, *args: Any, **kwargs: Any) -> None:
         self._emit(logging.WARNING, "warning", event, *args, **kwargs)
 
-    def warn(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.WARNING, "warning", event, *args, **kwargs)
-
     def error(self, event: str, *args: Any, **kwargs: Any) -> None:
         self._emit(logging.ERROR, "error", event, *args, **kwargs)
 

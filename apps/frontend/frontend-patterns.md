@@ -49,5 +49,5 @@ Use shared primitives in `apps/frontend/src/components/ui/index.tsx` (`Button`, 
 
 ## 9-12. Navigation, Security & Auth
 
-- `apps/frontend/src/lib/route-map.json` owns routes (`10 target`, `2 shell`, `27 redirect`); bottom tab bar and desktop sidebar expose 5 shared targets (`Home`, `Chat`, `Add`, `Audit`, `More`).
+- `apps/frontend/src/lib/route-map.json` owns routes (`10 target`, `2 shell`, `0 redirect`); bottom tab bar and desktop sidebar expose 5 shared targets (`Home`, `Chat`, `Add`, `Audit`, `More`).
 - `AuthGuard` protects `(main)` routes (only `/login` is public). `apps/frontend/src/lib/auth.ts` stores non-secret user metadata only; auth tokens stay in the HttpOnly cookie. CSP headers forbid `unsafe-eval` (`frame-ancestors 'none'`).

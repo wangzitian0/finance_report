@@ -30,12 +30,21 @@ const STATIC_ROUTES = new Map<string, RouteEntry>(
     .map((route) => [route.path, route]),
 );
 
-// The `name=value` pairs that the route map names as redirect targets, e.g. `tab=package`.
-const ROUTE_QUERY_PAIRS = new Set(
-  (routeMap.routes as RouteEntry[]).flatMap((route) =>
-    (route.into?.split("?")[1] ?? "").split("&").filter((pair) => pair && !pair.includes(":")),
-  ),
-);
+// Valid `name=value` query pairs accepted on the 10 live target routes.
+const ROUTE_QUERY_PAIRS = new Set([
+  "tab=needs-you",
+  "tab=balance-sheet",
+  "tab=income-statement",
+  "tab=cash-flow",
+  "tab=package",
+  "tab=unmatched",
+  "tab=review-queue",
+  "tab=accounts",
+  "tab=general",
+  "tab=ai",
+  "panel=prices",
+  "panel=evidence",
+]);
 
 /** Map an advisor href to a live internal route of `route-map.json`, or to `/`. */
 export function safeAdvisorHref(href: string): string {
@@ -44,7 +53,6 @@ export function safeAdvisorHref(href: string): string {
   const [rawPath, query = ""] = trimmed.split("#")[0].split("?");
   const route = STATIC_ROUTES.get(rawPath.length > 1 ? rawPath.replace(/\/$/, "") : rawPath);
   if (!route || route.state === "shell") return SAFE_ROUTE_FALLBACK;
-  if (route.state === "redirect") return route.into ?? SAFE_ROUTE_FALLBACK;
   const pairs = new Set(query.split("&").filter((pair) => ROUTE_QUERY_PAIRS.has(pair)));
   return pairs.size ? `${route.path}?${[...pairs].join("&")}` : route.path;
 }

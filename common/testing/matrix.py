@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -117,7 +116,9 @@ def classify_ci_path(path: str) -> CiPathLanes:
         return _FRONTEND_ONLY
     if path.startswith(CI_TOOLING_ONLY_PREFIXES):
         return _TOOLING_ONLY
-    if path in CI_SHARED_FAIL_CLOSED_EXACT or path.startswith(CI_SHARED_FAIL_CLOSED_PREFIXES):
+    if path in CI_SHARED_FAIL_CLOSED_EXACT or path.startswith(
+        CI_SHARED_FAIL_CLOSED_PREFIXES
+    ):
         return _FAIL_CLOSED_SHARED
     return _FAIL_CLOSED_ALL
 
@@ -377,7 +378,12 @@ def stage_env(stage: str) -> dict[str, str]:
 
 def staging_core_e2e_selection() -> tuple[str, ...]:
     """Derive the Staging Batch non-LLM E2E set from E2E_ROWS."""
-    return tuple(node for row in E2E_ROWS if row.staging_core_e2e for node in (row.nodes or (row.file,)))
+    return tuple(
+        node
+        for row in E2E_ROWS
+        if row.staging_core_e2e
+        for node in (row.nodes or (row.file,))
+    )
 
 
 def preview_minimum_e2e_selection() -> tuple[str, ...]:
@@ -385,7 +391,6 @@ def preview_minimum_e2e_selection() -> tuple[str, ...]:
     return staging_core_e2e_selection()
 
 
-SUPPLEMENTAL_LLM_FILES: list[str] = []
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
 CORE_JOURNEY_MAP_PATH = REPO_ROOT / "common/testing/data/core-journey-checkpoints.json"
 CORE_JOURNEY_LAST = (
@@ -397,8 +402,13 @@ _CONNECTIVITY_FILE = "tests/e2e/test_ai_provider_connectivity.py"
 
 def gate_files() -> list[str]:
     """Return the derived Staging AI/OCR E2E file corpus."""
-    proof_files = {row.file for row in E2E_ROWS if NEEDS_LLM_PROVIDER in row.needs and row.file != _CONNECTIVITY_FILE}
-    return sorted(proof_files | set(SUPPLEMENTAL_LLM_FILES))
+    return sorted(
+        {
+            row.file
+            for row in E2E_ROWS
+            if NEEDS_LLM_PROVIDER in row.needs and row.file != _CONNECTIVITY_FILE
+        }
+    )
 
 
 def canary_files() -> list[str]:
@@ -407,7 +417,10 @@ def canary_files() -> list[str]:
     canary = sorted(CANARY_FILES)
     missing_from_corpus = [path for path in canary if path not in derived]
     if missing_from_corpus:
-        raise SystemExit("Canary files are not in the derived AI/OCR corpus: " + ", ".join(sorted(missing_from_corpus)))
+        raise SystemExit(
+            "Canary files are not in the derived AI/OCR corpus: "
+            + ", ".join(sorted(missing_from_corpus))
+        )
     return canary
 
 
@@ -439,7 +452,9 @@ def corpus_files(corpus: str) -> list[str]:
         "core_journey": core_journey_tests,
     }
     if corpus not in selectors:
-        raise SystemExit(f"Unknown corpus {corpus!r}; expected one of {sorted(selectors)}")
+        raise SystemExit(
+            f"Unknown corpus {corpus!r}; expected one of {sorted(selectors)}"
+        )
     return selectors[corpus]()
 
 
@@ -456,7 +471,7 @@ SELECTIONS = {
 
 
 def stage_selection(stage: str, *, corpus: str = "all") -> tuple[tuple[str, ...], str]:
-    """Return (nodes, marker) for emit_shell and --run."""
+    """Return (nodes, marker) for ``--run``."""
     if stage == PREVIEW_MINIMUM_E2E_STAGE:
         nodes, marker = preview_minimum_e2e_selection(), PREVIEW_MINIMUM_E2E_MARKER
     elif stage == STAGING_CORE_E2E_STAGE:
@@ -464,28 +479,16 @@ def stage_selection(stage: str, *, corpus: str = "all") -> tuple[tuple[str, ...]
     elif stage == STAGING_AI_OCR_STAGE:
         nodes, marker = staging_ai_ocr_selection(corpus), STAGING_AI_OCR_GATE_MARKER
     else:
-        raise ValueError(f"unknown selection stage {stage!r}; known: {', '.join(sorted(SELECTIONS))}")
+        raise ValueError(
+            f"unknown selection stage {stage!r}; known: {', '.join(sorted(SELECTIONS))}"
+        )
     if not nodes:
         raise ValueError(f"selection stage {stage!r} produced an empty test tuple")
     return tuple(nodes), marker
 
 
-def emit_shell(stage: str, *, corpus: str = "all") -> str:
-    """Emit bash assignments for a stage's selection."""
-    nodes, marker = stage_selection(stage, corpus=corpus)
-    tests = " ".join(shlex.quote(node) for node in nodes)
-    quoted_marker = shlex.quote(marker)
-    if stage == PREVIEW_MINIMUM_E2E_STAGE:
-        return f"PREVIEW_MINIMUM_E2E_TESTS=({tests})\nPREVIEW_MINIMUM_E2E_MARKER={quoted_marker}"
-    if stage == STAGING_CORE_E2E_STAGE:
-        return (
-            f"STAGING_CORE_E2E_TESTS=({tests})\n"
-            f"STAGING_CORE_E2E_MARKER={quoted_marker}\n"
-            f"STAGING_CORE_E2E_PARALLELISM={STAGING_CORE_E2E_PARALLELISM}"
-        )
-    return f"STAGING_AI_OCR_TESTS=({tests})\nSTAGING_AI_OCR_MARKER={quoted_marker}"
-
-
 STAGING_AI_OCR_GATE_MARKER = "llm or journey"
 
-PR_EVIDENCE_STAGES: frozenset[str] = frozenset({"backend_ci", "backend_integration", "frontend_vitest"})
+PR_EVIDENCE_STAGES: frozenset[str] = frozenset(
+    {"backend_ci", "backend_integration", "frontend_vitest"}
+)

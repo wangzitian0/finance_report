@@ -73,7 +73,7 @@ Check the sources in order:
 
 ```bash
 rg -c '^<VAR>=' .env                                      # 1. local file (key presence without echoing value)
-python -m common.runtime.dev.debug status backend --env production      # 2. Dokploy ENV
+# 2. Live status from infra2 workspace: uv run --locked python -m tools.harness status --fetch --online
 # 3. Vault (masked; infra2 repo, bounded token — never the root token):
 invoke env.list-all --project=finance_report --service=app
 # 4. Container runtime (via SSH to VPS host):
@@ -112,7 +112,7 @@ invoke env.set KEY=VALUE --project=finance_report --env=production --service=app
 #    Check prod-queue in infra2 first (must exit 0 before dispatch):
 cd "$WS_PATH/infra2" && uv run --locked python -m tools.harness prod-queue
 gh workflow run reconcile-iac-inputs.yml -R wangzitian0/infra2 -f promote_prod=true -f after=vX.Y.Z
-python -m common.runtime.dev.debug logs backend --env production --tail 20   # verify
+# Verify at https://report.zitian.party/api/health and SigNoz logs
 ```
 
 ### Rotate the JWT secret

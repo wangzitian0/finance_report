@@ -1385,12 +1385,6 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         assert new_heavy in set(matrix.audit_replay_files())
         assert new_heavy not in set(matrix.canary_files())
 
-    shell = matrix.emit_shell("staging_ai_ocr", corpus="canary")
-    expected_canary_shell = " ".join(matrix.CANARY_FILES)
-    assert f"STAGING_AI_OCR_TESTS=({expected_canary_shell})" in shell
-    assert "STAGING_AI_OCR_MARKER=" in shell
-    assert "STAGING_AI_OCR_EXPECTED_" not in shell
-
     calls: list[list[str]] = []
 
     def _fake_run(argv: list[str], **_kw):

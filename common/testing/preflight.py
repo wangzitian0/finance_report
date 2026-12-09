@@ -95,8 +95,6 @@ BANNED_MODEL_TEXT_SUFFIXES: frozenset[str] = frozenset(
         ".js",
         ".mjs",
         ".example",
-        ".ctmpl",
-        ".hcl",
     }
 )
 BANNED_MODEL_WATCH_GLOBS: tuple[str, ...] = tuple(

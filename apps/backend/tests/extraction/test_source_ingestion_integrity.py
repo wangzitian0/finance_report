@@ -10,9 +10,10 @@ from sqlalchemy import func, select
 from src.config import settings
 from src.extraction import BankStatementStatus, DocumentSource, DocumentType, ParseJob, Stage1Status, StartedRun
 from src.extraction.base.paged_extraction import merge_paged_extractions
+from src.extraction.base.result import StatementExtractionResult
 from src.extraction.base.validation import split_multi_account_extraction, validate_balance_per_currency
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
-from src.extraction.extension.brokerage_statement_payload import _extract_brokerage_payload_from_metadata
+from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_validation import resolve_statement_transactions
@@ -189,8 +190,8 @@ async def test_retry_discards_provisional_institution(monkeypatch):
     ],
 )
 async def test_bank_vs_brokerage_payload_routing(overrides, expected_brokerage):
-    payload = _extract_brokerage_payload_from_metadata(
-        {"statement_extraction_result": (await _parse(_payload(**overrides))).to_payload()}
+    payload = brokerage_payload_from_extraction_result(
+        StatementExtractionResult.from_payload((await _parse(_payload(**overrides))).to_payload())
     )
     assert looks_like_brokerage_payload(payload) is expected_brokerage and (
         not expected_brokerage or payload["source_type"] == "brokerage_statement"

@@ -20,8 +20,7 @@ Before your first commit, install pre-commit hooks to prevent CI failures:
 | `make backend` | Host backend uvicorn | | `make frontend` | Next.js on :3000 | | `make lint` | Lint all | | `make format` | Auto-fix Python | | `uv run --directory apps/backend pytest -n0 --no-cov -o addopts= <file>::<test> -x` | Focused backend test (single process, no coverage) |
 | `python -m common.runtime.dev.cli test --e2e` | Root deployment E2E tests | | `python -m common.runtime.dev.cli build` | Build all | Full reference: [common/meta/development.md](../../common/meta/development.md)
 ## 🔍 Debugging & Observability
-**Use `python -m common.runtime.dev.debug` for unified debugging** across all environments.
-```bash # View logs (auto-detects environment)  python -m common.runtime.dev.debug logs backend  python -m common.runtime.dev.debug logs frontend --tail 100  # Specify environment explicitly  python -m common.runtime.dev.debug logs backend --env staging  python -m common.runtime.dev.debug logs frontend --env production  # Check service status  python -m common.runtime.dev.debug status backend --env staging ``` **Log retention**:
+**Query telemetry in SigNoz or inspect live service containers from `infra2` (`tools.harness` / container logs)** across environments.
 - Docker logs: 30MB local compose default (`10m x 3`); 50MB max rotation guidance — the observability backend: Long-term retention (centralized, queryable at `https://signoz.zitian.party`) Query logs by service:
 ``` service_name = "finance-report-backend"  deployment.environment = "production"  # or "staging", "pr-47" ``` Full observability reference: [common/observability/observability.md](../../common/observability/observability.md)
 ## 🛡️ Environment Variable Rules

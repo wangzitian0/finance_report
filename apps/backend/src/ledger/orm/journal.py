@@ -40,12 +40,10 @@ from src.config import settings
 from src.database import Base, split_postgresql_ddl
 from src.ledger.base.memo import JOURNAL_MEMO_MAX_LENGTH
 from src.ledger.base.vocabulary import (
-    ConfidenceTier as ConfidenceTier,  # re-exported for legacy ORM callers
     Direction,
     JournalEntryAuthorityState,
     JournalEntryStatus,
-    derive_confidence_tier as derive_confidence_tier,
-    worst_confidence_tier as worst_confidence_tier,
+    derive_confidence_tier,
 )
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 

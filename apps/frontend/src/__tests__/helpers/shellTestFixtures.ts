@@ -83,7 +83,7 @@ export const makeStreamRes = (text: string, headers?: HeadersInit): Response =>
 
 export const CHAT_SUGGESTIONS = {
   suggestions: ["How is cash flow?"],
-  structured_suggestions: [{ basis: "Report package is blocked by one review-required item.", confidence_tier: "blocked", source_refs: ["workflow.status", "report_package.readiness"], limitation: "Review the blocker before relying on this report.", next_action_href: "/reports/package" }],
+  structured_suggestions: [{ basis: "Report package is blocked by one review-required item.", confidence_tier: "blocked", source_refs: ["workflow.status", "report_package.readiness"], limitation: "Review the blocker before relying on this report.", next_action_href: "/reports?tab=package" }],
 };
 export const CHAT_EMPTY_HISTORY = { sessions: [{ id: "sess-1", title: "Cash flow review", message_count: 0, messages: [] }] };
 export const CHAT_TABLE_HISTORY = {
@@ -187,19 +187,6 @@ const OTEL_ERR_CASES: Array<[string, unknown, string?]> = [
 export const listOfAccounts = (items: Account[]) => ({ items, total: items.length });
 export const mockAccountsStd = (api: ApiMockFn, extra: Record<string, unknown> = {}) =>
   mockApiMap(api, { get_opening_balance_readiness_status_accounts_opening_balance_readiness_get: { needs_opening_balance: false }, [OPS.ACC_LIST]: listOfAccounts([makeAccount({ id: "a1", name: "Cash" })]), [OPS.ACC_DEL]: undefined, ...extra });
-const ROUTE_RETIRED_UPLOAD = { "/notifications": "/upload", "/processing": "/upload", "/accounts/processing": "/upload", "/statements/[id]/review": "/statements/[id]", "/events": "/upload", "/review": "/upload" };
-const ROUTE_AUDIT_REDIRECTS = [
-  ["/attention", "/attention", "/audit?tab=needs-you"], ["/confidence", "/confidence", "/audit?tab=needs-you"],
-  ["/review/ai-suggestions", "/review/ai-suggestions", "/audit?tab=needs-you"], ["/review/run/[runId]", "/review/run/:runId", "/audit?run_id=:runId"],
-] as const;
-const ROUTE_QUERY_REDIRECTS = [
-  ["/reconciliation/unmatched", "/reconciliation", { tab: "unmatched" }], ["/reconciliation/review-queue", "/reconciliation", { tab: "review-queue" }],
-  ["/portfolio/prices", "/portfolio", { panel: "prices" }], ["/portfolio/evidence", "/portfolio", { panel: "evidence" }],
-  ["/portfolio/AAPL", "/portfolio", { ticker: "AAPL" }], ["/accounts", "/settings", { tab: "accounts" }],
-  ["/reconciliation/unmatched?statement_id=s1&return_to=%2Fstatements%2Fs1", "/reconciliation", { tab: "unmatched", statement_id: "s1", return_to: "/statements/s1" }],
-  ["/portfolio/evidence?source_class=property", "/portfolio", { panel: "evidence", source_class: "property" }],
-] as const;
-const ROUTE_LEGACY_DELETED = ["/reconciliation/unmatched", "/reconciliation/review-queue", "/portfolio/[ticker]", "/portfolio/prices", "/portfolio/evidence", "/accounts"] as const;
 export const OPENING_SUGGEST_CASES = [["2024-03-01", "2024-02-29"], ["2026-01-01", "2025-12-31"]] as const;
 export const OPENING_VALIDATION_CASES = [
   ["2026-03-01", "2026-03-01", "100.00", "Opening balances must be dated before the first report period starts."],
@@ -394,33 +381,6 @@ export async function runAccountsNudgeFlow(showToast: ReturnType<typeof vi.fn>) 
   clkTxt("Mock Save");
   await screen.findByText("Savings");
 }
-export async function runRouteRedirectsCheck(
-  red: Array<{ source: string; destination: string; permanent?: boolean }>, routes: Array<{ path: string; state: string; into?: string }>,
-  pages: string[], byPath: Map<string, { path: string; state: string; into?: string }>,
-  getPathMatch: typeof import("next/dist/shared/lib/router/utils/path-match").getPathMatch,
-  prepareDestination: typeof import("next/dist/shared/lib/router/utils/prepare-destination").prepareDestination,
-) {
-  const toNext = (p: string) => p.replace(/\[([^\]]+)\]/g, ":$1");
-  expect(red.map((r) => `${r.source} -> ${r.destination} ${r.permanent ? "permanent" : "temporary"}`).sort()).toEqual(
-    routes.filter((r) => r.state === "redirect").map((r) => `${toNext(r.path)} -> ${toNext(r.into ?? "")} permanent`).sort(),
-  );
-  const byS = new Map(red.map((r) => [r.source, r.destination]));
-  for (const [f, t] of Object.entries(ROUTE_RETIRED_UPLOAD)) { expect(byPath.get(f)).toMatchObject({ state: "redirect", into: t }); expect(byS.get(toNext(f))).toBe(toNext(t)); }
-  const dest = (s: string) => red.find((r) => r.source === s)?.destination;
-  for (const [o, s, d] of ROUTE_AUDIT_REDIRECTS) { expect(dest(s)).toBe(d); expect(byPath.get(o)?.state).toBe("redirect"); expect(pages).not.toContain(o); }
-  for (const t of ["balance-sheet", "income-statement", "cash-flow", "package"]) { const o = `/reports/${t}`; expect(dest(o)).toBe(`/reports?tab=${t}`); expect(byPath.get(o)?.state).toBe("redirect"); expect(pages).not.toContain(o); }
-  expect(red.filter((r) => r.source.startsWith("/reports/"))).toHaveLength(4);
-  for (const [f, pathname, query] of ROUTE_QUERY_REDIRECTS) {
-    const u = new URL(f, "http://app.test");
-    let got: unknown = null;
-    for (const r of red) {
-      const p = getPathMatch(r.source, { strict: true, removeUnnamedParams: true })(u.pathname);
-      if (p) { const { parsedDestination: d } = prepareDestination({ appendParamsToQuery: false, destination: r.destination, params: p, query: Object.fromEntries(u.searchParams) }); got = { pathname: d.pathname, query: { ...d.query } }; break; }
-    }
-    expect(got).toEqual({ pathname, query });
-  }
-  for (const o of ROUTE_LEGACY_DELETED) { expect(byPath.get(o)?.state).toBe("redirect"); expect(pages).not.toContain(o); }
-}
 export function runLoginControlChecks() {
   const tog = screen.getByTestId("auth-mode-toggle-register"), cta = screen.getByTestId("login-register-cta");
   expect(tog).not.toBe(cta);
@@ -445,9 +405,7 @@ export function checkNavigationRoutes(N: typeof import("@/components/navigation"
   expect([...N.bottomTabItems, ...N.auditHubItems, ...N.moreItems, ...N.advancedItems].filter((i) => i.label === "Portfolio").map((i) => i.href)).toEqual(["/portfolio"]);
   for (const [p, l] of NAV_LABEL_CASES) expect(N.getRouteConfig(p).label).toBe(l);
   expect(N.getRouteConfig("/unknown").Icon).toBe(N.DEFAULT_ROUTE_ICON);
-  const redir = routes.filter((r) => r.state === "redirect").map((r) => r.path);
-  expect(redir).toEqual(expect.arrayContaining(["/events", "/assets"]));
-  for (const r of redir) expect(N.ROUTE_CONFIG[r], r).toBeUndefined();
+  expect(routes.filter((r) => r.state === "redirect")).toEqual([]);
   expect(N.getRouteConfig("/events")).toMatchObject({ Icon: N.DEFAULT_ROUTE_ICON, label: "Events" });
   const tgts = routes.filter((r) => r.state === "target" && r.path.includes("[")).map((r) => r.path);
   expect(tgts).toContain("/statements/[id]");
@@ -682,7 +640,7 @@ const OTEL_RAW_ATTRS = {
 const OTEL_ENV = { NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: OTEL_CFG.endpoint, NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT: "staging", NEXT_PUBLIC_GIT_SHA: "abc123" };
 export const CHAT_GROUNDED_HEADERS = {
   "X-Advisor-Metadata": JSON.stringify({
-    citations: [{ label: "Balance Sheet", source_ref: "balance_sheet.total_equity", confidence_tier: "TRUSTED", href: "/reports/balance-sheet" }],
+    citations: [{ label: "Balance Sheet", source_ref: "balance_sheet.total_equity", confidence_tier: "TRUSTED", href: "/reports?tab=balance-sheet" }],
     actions: [{ kind: "reconciliation_review", label: "Review 2", href: "/reconciliation?tab=review-queue", count: 2 }],
   }),
 };

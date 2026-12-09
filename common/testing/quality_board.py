@@ -998,54 +998,6 @@ def collect_scheduled_audit(
             f"scheduled-audit-results listing failed: {type(exc).__name__}: {exc}"
         )
 
-    fallback_audit_runs: list[dict[str, Any]] = []
-    if not runs:
-        try:
-            wf_runs = fetch_github_json(
-                f"/repos/{infra2_repo}/actions/workflows/ops-checks.yml/runs?per_page=25",
-                token=token,
-                opener=opener,
-            )
-            candidates = [
-                r
-                for r in (wf_runs.get("workflow_runs") or ())
-                if r.get("event") in ("schedule", "workflow_dispatch")
-                and (
-                    r.get("event") == "workflow_dispatch"
-                    or ":2" in str(r.get("created_at") or "")
-                    or "T02:" in str(r.get("created_at") or "")
-                )
-            ][:5]
-            for cand in candidates:
-                rid = str(cand.get("id") or "")
-                jobs_data = fetch_github_json(
-                    f"/repos/{infra2_repo}/actions/runs/{rid}/jobs",
-                    token=token,
-                    opener=opener,
-                )
-                audit_job = next(
-                    (
-                        j
-                        for j in (jobs_data.get("jobs") or ())
-                        if j.get("name") == "Audit deploy dependency graph"
-                        and j.get("conclusion") not in (None, "skipped")
-                    ),
-                    None,
-                )
-                if audit_job:
-                    fallback_audit_runs.append(
-                        {
-                            "run_id": rid,
-                            "run_url": str(cand.get("html_url") or ""),
-                            "created_at": str(cand.get("created_at") or ""),
-                            "conclusion": str(audit_job.get("conclusion") or "unknown"),
-                        }
-                    )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(
-                f"ops-checks fallback query failed: {type(exc).__name__}: {exc}"
-            )
-
     latest = runs[0] if runs else None
     completed = int(latest["completed_checks"]) if latest else 0
     expected = len(expected_checks)
@@ -1062,7 +1014,6 @@ def collect_scheduled_audit(
         },
         "latest": latest,
         "runs": runs,
-        "fallback_audit_runs": fallback_audit_runs,
         "errors": errors,
     }
 
@@ -1779,21 +1730,6 @@ def render_html(data: Mapping[str, Any]) -> str:
             f'<td class="mono">{oracle_text}</td>'
             "</tr>"
         )
-    if not audit_rows and audit.get("fallback_audit_runs"):
-        for fb in audit["fallback_audit_runs"]:
-            rlink = _safe_http_url(fb.get("run_url"))
-            rid = html.escape(str(fb.get("run_id") or "?"))
-            concl = str(fb.get("conclusion") or "unknown")
-            audit_rows.append(
-                "<tr>"
-                f'<td><a href="{rlink}">{rid}</a></td>'
-                f"<td>{html.escape(str(fb.get('created_at') or ''))}</td>"
-                "<td><code>main</code></td>"
-                f"<td>{_badge(concl, 'ok' if concl == 'success' else 'bad')}</td>"
-                f"<td>0/{int(comp.get('expected') or 0)}</td>"
-                '<td colspan="2" class="muted">Pre-Phase-2A ops-checks run (no scheduled-audit-results artifact yet)</td>'
-                "</tr>"
-            )
 
     ci_post = data.get("ci_post") or {}
     ci_runs = ci_post.get("runs") or []

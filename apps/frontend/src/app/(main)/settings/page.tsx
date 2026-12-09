@@ -19,15 +19,9 @@ const TABS: { id: SettingsTab; label: string }[] = [
 ];
 
 function normalizeTab(raw: string | null): SettingsTab {
-    // The retired LLM tab (#2953) opens the AI tab, like the `/settings/llm` redirect.
-    const wanted = raw === "llm" ? "ai" : raw;
-    return TABS.find((t) => t.id === wanted)?.id ?? "general";
+    return TABS.find((t) => t.id === raw)?.id ?? "general";
 }
 
-// the formerly-separate Settings pages are merged into one
-// tabbed surface. `/settings/general|ai|llm` and `/accounts` redirect here with
-// `?tab=`, so every settings entry point lands on the right tab. The retired
-// `/settings/llm` page redirects to the AI tab.
 // The active tab stays in sync with `?tab=` so deep links and back/forward work.
 export default function SettingsPage() {
     const router = useRouter();

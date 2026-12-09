@@ -554,15 +554,10 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
     ),
 }
 _LAZY_EXPORTS = {name: mod for mod, names in _LAZY_MODULES.items() for name in names}
-# Temporary compat while PR #3216 owns locked extraction test helpers importing Account/JournalEntry.
-_TEMP_COMPAT_ORM = {
-    "Account": "src.ledger.orm.account",
-    "JournalEntry": "src.ledger.orm.journal",
-}
 
 
 def __getattr__(name: str) -> object:
-    mod = _LAZY_EXPORTS.get(name) or _TEMP_COMPAT_ORM.get(name)
+    mod = _LAZY_EXPORTS.get(name)
     if mod is None:
         raise AttributeError(f"module 'src.ledger' has no attribute {name!r}")
     value = getattr(import_module(mod), name)
