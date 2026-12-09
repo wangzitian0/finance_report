@@ -9,7 +9,7 @@ test.describe("Portfolio dual-table verification and dividend withholding", () =
     const holdings = [
       {
         id: "h-aapl",
-        user_id: "u-phase4",
+        user_id: "u-portfolio",
         account_id: "acc-ibkr",
         asset_identifier: "AAPL",
         quantity: "10.000000",
@@ -33,7 +33,7 @@ test.describe("Portfolio dual-table verification and dividend withholding", () =
       },
       {
         id: "h-vwra",
-        user_id: "u-phase4",
+        user_id: "u-portfolio",
         account_id: "acc-moomoo",
         asset_identifier: "VWRA",
         quantity: "25.000000",
@@ -58,7 +58,7 @@ test.describe("Portfolio dual-table verification and dividend withholding", () =
     ];
     const recordedDividends: Array<Record<string, unknown>> = [];
 
-    await installApiMocks(page, "u-phase4", (pathname) => {
+    await installApiMocks(page, "u-portfolio", (pathname) => {
       if (pathname === "/api/portfolio/holdings") {
         return { items: holdings, total: holdings.length, warnings: [] };
       }

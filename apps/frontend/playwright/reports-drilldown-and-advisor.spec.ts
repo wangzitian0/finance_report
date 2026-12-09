@@ -5,7 +5,7 @@ test.describe("Balance-sheet diagnostics and AI advisor grounding", () => {
   test("verifies UC-43 equation imbalance diagnostics on /reports and UC-50 /chat advisor page", async ({
     page,
   }) => {
-    await installApiMocks(page, "u-phase5", (pathname) => {
+    await installApiMocks(page, "u-reporting", (pathname) => {
       if (pathname === "/api/reports/balance-sheet") {
         return {
           as_of_date: "2026-05-15",

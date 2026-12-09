@@ -68,8 +68,8 @@ async def _seed_and_fetch(
             "DBS Multiplier",
             "2025-03-10",
             [
-                ("ac371-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1200.00", {}),
-                ("ac371-feb", date(2025, 2, 1), date(2025, 2, 28), "1200.00", "1250.00", {}),
+                ("cov-01-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1200.00", {}),
+                ("cov-01-feb", date(2025, 2, 1), date(2025, 2, 28), "1200.00", "1250.00", {}),
             ],
             ("2025-02-28", "1250.00", False, True, "monthly", False),
         ),
@@ -79,14 +79,14 @@ async def _seed_and_fetch(
             "2025-03-01",
             [
                 (
-                    "ac372-m-jan",
+                    "cov-02-m-jan",
                     date(2025, 1, 1),
                     date(2025, 1, 31),
                     "1000.00",
                     None,
                     {"status": BankStatementStatus.PARSED},
                 ),
-                ("ac372-m-feb", date(2025, 2, 1), date(2025, 2, 28), "1100.00", "1200.00", {}),
+                ("cov-02-m-feb", date(2025, 2, 1), date(2025, 2, 28), "1100.00", "1200.00", {}),
             ],
             ("2025-02-28", "1200.00", False, True, "monthly", False),
         ),
@@ -94,9 +94,9 @@ async def _seed_and_fetch(
             "Brokerage Cash",
             "2025-03-16",
             [
-                ("ac374-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {"institution": "Futu"}),
-                ("ac374-feb", date(2025, 2, 1), date(2025, 2, 28), "1100.00", "1200.00", {"institution": "Futu"}),
-                ("ac374-mar", date(2025, 3, 15), date(2025, 3, 15), "1200.00", "1300.00", {"institution": "Futu"}),
+                ("cov-04-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {"institution": "Futu"}),
+                ("cov-04-feb", date(2025, 2, 1), date(2025, 2, 28), "1100.00", "1200.00", {"institution": "Futu"}),
+                ("cov-04-mar", date(2025, 3, 15), date(2025, 3, 15), "1200.00", "1300.00", {"institution": "Futu"}),
             ],
             ("2025-03-15", "1300.00", False, True, "daily_snapshot", True),
         ),
@@ -149,8 +149,8 @@ async def test_account_coverage_defects_and_empty_user(client: AsyncClient, db: 
         "DBS Continuity",
         "2025-03-01",
         [
-            ("ac372-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
-            ("ac372-feb", date(2025, 2, 1), date(2025, 2, 28), "1099.99", "1200.00", {}),
+            ("cov-02-jan", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
+            ("cov-02-feb", date(2025, 2, 1), date(2025, 2, 28), "1099.99", "1200.00", {}),
         ],
     )
     issue = mismatch["item"]["issues"][0]
@@ -168,10 +168,10 @@ async def test_account_coverage_defects_and_empty_user(client: AsyncClient, db: 
         "DBS Defects",
         "2025-05-01",
         [
-            ("ac373-a", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
-            ("ac373-b", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
-            ("ac373-ov", date(2025, 1, 15), date(2025, 2, 15), "1050.00", "1125.00", {}),
-            ("ac373-ap", date(2025, 4, 1), date(2025, 4, 30), "1250.00", "1300.00", {}),
+            ("cov-03-a", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
+            ("cov-03-b", date(2025, 1, 1), date(2025, 1, 31), "1000.00", "1100.00", {}),
+            ("cov-03-ov", date(2025, 1, 15), date(2025, 2, 15), "1050.00", "1125.00", {}),
+            ("cov-03-ap", date(2025, 4, 1), date(2025, 4, 30), "1250.00", "1300.00", {}),
         ],
     )
     assert {"duplicate_period", "overlap", "gap"}.issubset({i["type"] for i in defects["item"]["issues"]})

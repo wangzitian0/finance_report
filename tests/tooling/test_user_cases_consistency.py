@@ -248,13 +248,24 @@ def test_core_journey_checkpoints_map_to_valid_user_cases() -> None:
     assert checkpoints_path.is_file(), f"Missing {checkpoints_path}"
     payload = json.loads(checkpoints_path.read_text(encoding="utf-8"))
     by_id = {c["uc_id"] for c in _all_user_cases()}
-    checkpoints = payload.get("checkpoints") or []
-    assert [c["id"] for c in checkpoints] == [f"U{i}" for i in range(1, 16)]
-    for cp in checkpoints:
-        uc_ids = cp.get("uc_ids")
-        assert isinstance(uc_ids, list) and uc_ids, f"Checkpoint {cp['id']} missing non-empty uc_ids"
+    assert payload.get("version") == 2 and "checkpoints" not in payload
+    proofs = payload.get("proofs") or []
+    assert proofs, "core-journey-checkpoints.json must declare proofs"
+    for proof in proofs:
+        assert "reaches" not in proof
+        uc_ids = proof.get("uc_ids")
+        assert isinstance(uc_ids, list) and uc_ids, f"Proof {proof.get('test')} missing non-empty uc_ids"
         unknown = [uid for uid in uc_ids if uid not in by_id]
-        assert not unknown, f"Checkpoint {cp['id']} references unknown UC IDs: {unknown}"
+        assert not unknown, f"Proof {proof.get('test')} references unknown UC IDs: {unknown}"
+
+    from common.testing.quality_board import _expected_domain_invariant_files
+    from common.testing.invariant_core import ALL_INVARIANT_CORE_FILES
+
+    domains = _load_ssot_registry().get("domains", [])
+    covered = set().union(*(_expected_domain_invariant_files(d) for d in domains))
+    assert ALL_INVARIANT_CORE_FILES <= covered, (
+        f"Orphaned ALL_INVARIANT_CORE_FILES: {sorted(ALL_INVARIANT_CORE_FILES - covered)}"
+    )
 
 
 def test_user_case_contract_evaluator_live_verdicts_and_doc_sync() -> None:

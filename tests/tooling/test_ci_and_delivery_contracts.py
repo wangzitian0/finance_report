@@ -164,6 +164,7 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "skills-mirror",
         "owner-reservation-pin",
         "runtime-hooks-manifest",
+        "test-execution-matrix-sync",
         "frontend-static",
         "api-operations-live-callers",
         "frontend-csp-guard",
@@ -2550,12 +2551,26 @@ def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(tmp_path: Path, m
     sample.write_text("def " + "test_A" + "C_foo_bar_1(): pass\n", encoding="utf-8")
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
 
+    sample.write_text("def " + "test_a" + "c4_foo(): pass\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    sample.write_text("def " + "test_foo_A" + "C17_10_5_bar(): pass\n", encoding="utf-8")
+    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
     sample.write_text("# " + "legacy_" + "flow_id\n", encoding="utf-8")
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
 
     sample.write_text("# clean\n", encoding="utf-8")
     ci_wf.write_text("# " + "G" + "1 gate\n", encoding="utf-8")
     assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
+
+    from common.testing import test_selection
+
+    assert any(
+        c.name == "test-execution-matrix-sync"
+        for c in preflight.select_checks(["common/testing/data/test-execution-matrix.yaml"])
+    )
+    assert test_selection.main(["--check-matrix"]) == 0
 
 
 def test_mobile_live_stack_smoke_contract() -> None:

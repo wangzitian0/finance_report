@@ -326,7 +326,7 @@ async def assert_pinned_via_client(
         "frontend_version": fe_json.get("git_sha"),
     }.items():
         record_property(k, v)
-    checkpoint(record_property, "U12")
+    checkpoint(record_property, "deployed_revision")
     return health
 
 
@@ -345,7 +345,7 @@ async def assert_pinned_via_page(
         payload = await resp.json()
         assert_pinned_deployment(payload, expected_version, expected_commit)
         record_property(path, payload["git_sha"])
-    checkpoint(record_property, "U12")
+    checkpoint(record_property, "deployed_revision")
 
 
 async def assert_default_ai_settings(client: httpx.AsyncClient) -> None:

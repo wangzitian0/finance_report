@@ -121,7 +121,7 @@ function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknown = def
       sections: [
         ["balance_sheet", "Balance Sheet"], ["income_statement", "Income Statement"], ["cash_flow", "Cash Flow"], ["investment_performance", "Investment Performance"],
         ["annualized_income_long_term", "Annualized Income & Long-Term Compensation"], ["notes", "Notes & Disclosures"], ["traceability_appendix", "Traceability Appendix"],
-      ].map(([section_id, label]) => ({ section_id, label, owner_epic: "reporting", status: "ready" })),
+      ].map(([section_id, label]) => ({ section_id, label, owner_domain: "reporting", status: "ready" })),
       export_contract: {
         formats: ["json", "csv"],
         csv_columns: ["package_id", "section_id", "line_id", "label", "amount", "currency", "source_state", "selected_framework_id", "framework_policy_result_id", "framework_policy_matrix_version", "evidence_bundle_references"],
@@ -151,8 +151,8 @@ function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknown = def
         section_id: "notes", label: "Notes & Disclosures", status: "ready",
         non_compliance_statement: "This personal management report is not a regulated filing, not legal advice, and not tax advice.",
         notes: [
-          { note_id: "basis-of-preparation", label: "Basis of Preparation", owner_epic: "reporting", basis: "package_contract", source_state: "package_contract", applies_to_sections: ["balance_sheet"], disclosure: "S" },
-          { note_id: "valuation-basis", label: "Valuation Basis", owner_epic: "pricing", basis: "manual_valuation", source_state: "manual_valuation_snapshots", applies_to_sections: ["balance_sheet"], disclosure: "M" },
+          { note_id: "basis-of-preparation", label: "Basis of Preparation", owner_domain: "reporting", basis: "package_contract", source_state: "package_contract", applies_to_sections: ["balance_sheet"], disclosure: "S" },
+          { note_id: "valuation-basis", label: "Valuation Basis", owner_domain: "pricing", basis: "manual_valuation", source_state: "manual_valuation_snapshots", applies_to_sections: ["balance_sheet"], disclosure: "M" },
         ],
       },
       traceability_appendix: t,

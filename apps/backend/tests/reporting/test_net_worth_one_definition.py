@@ -31,7 +31,7 @@ ESOP = Decimal("42000.00")
 FULL_NET_WORTH = BANK_BALANCE + PROPERTY + ESOP - MORTGAGE
 LIQUID_NET_WORTH = BANK_BALANCE
 MAIN_SHAPE_DOCUMENT = Path(__file__).resolve().parents[1] / "fixtures" / "package_document_main_shape.json"
-MAIN_SHAPE_DECISION_VERSION = "aacc713256b0f0411ce8c416598a2b75ddbb8a0634fe0e4036f773f2094da538"
+MAIN_SHAPE_DECISION_VERSION = "5d3cf05a636eec9fb6913e7b96c62445cc56cf33640c2a405f50ef9d61c46d66"
 
 _money = lambda v: Decimal(str(v))
 _scope_q = lambda inc: "" if inc is None else f"&include_restricted={'true' if inc else 'false'}"

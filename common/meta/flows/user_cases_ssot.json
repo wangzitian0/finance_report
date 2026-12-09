@@ -6,6 +6,7 @@
       "id": "identity",
       "name": "Identity, Auth & Workspace Preferences",
       "kind": "business",
+      "summary": "Governs tenant registration, session isolation, and base reporting currency configuration.",
       "user_cases": [
         {
           "uc_id": "UC-01",
@@ -52,6 +53,7 @@
       "id": "ledger",
       "name": "Chart of Accounts, Opening Balances & Double-Entry Ledger",
       "kind": "business",
+      "summary": "Governs chart of accounts, opening balances, double-entry journal postings, payroll splits, and mortgage amortization.",
       "user_cases": [
         {
           "uc_id": "UC-03",
@@ -195,6 +197,7 @@
       "id": "extraction",
       "name": "Statement Upload, Vision/CSV Extraction & Stage-1 Review",
       "kind": "business",
+      "summary": "Governs multi-format statement upload, vision/CSV extraction, Stage-1 validation, deduplication, rejection triage, and auto-accept policies.",
       "user_cases": [
         {
           "uc_id": "UC-05",
@@ -472,6 +475,7 @@
       "id": "reconciliation",
       "name": "Stage-2 Classification, Transfers, Matching & Anomaly Alerts",
       "kind": "business",
+      "summary": "Governs Stage-2 economic intent allocation, batch rule clearing, transfer pairing, multi-currency FX decomposition, and recurring anomaly alerts.",
       "user_cases": [
         {
           "uc_id": "UC-21",
@@ -625,6 +629,7 @@
       "id": "portfolio",
       "name": "Brokerage Positions, Trade Lots, Dividends & Performance",
       "kind": "business",
+      "summary": "Governs brokerage holdings sync, trade lot cost-basis accounting, dividend splits, multi-dimensional allocation, and TWR/XIRR performance.",
       "user_cases": [
         {
           "uc_id": "UC-32",
@@ -730,6 +735,7 @@
       "id": "pricing",
       "name": "Market Prices, FX Rates & Alternative Asset Valuations",
       "kind": "business",
+      "summary": "Governs live market price refreshes, alternative asset valuations, and ESOP/RSU valuation schedules.",
       "user_cases": [
         {
           "uc_id": "UC-35",
@@ -801,6 +807,7 @@
       "id": "reporting",
       "name": "Three Financial Statements, Diagnostics, Packages & Provenance",
       "kind": "business",
+      "summary": "Governs three-statement financial reporting, accounting equation diagnostics, comparative trends, provenance drilldown, and frozen packages.",
       "user_cases": [
         {
           "uc_id": "UC-40",
@@ -992,6 +999,7 @@
       "id": "advisor",
       "name": "Natural Language Financial AI Advisor & Contextual Recovery",
       "kind": "business",
+      "summary": "Governs read-only financial advisory chat and contextual in-page recovery guidance.",
       "user_cases": [
         {
           "uc_id": "UC-17",
@@ -1038,6 +1046,7 @@
       "id": "workflow",
       "name": "Upload-to-Report Workflow Status & Event Projection",
       "kind": "cqrs_projection",
+      "summary": "CQRS read projection tracking end-to-end upload-to-report run states and workflow events.",
       "user_cases": [
         {
           "uc_id": "UC-11",
@@ -1063,6 +1072,7 @@
       "id": "security",
       "name": "Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction",
       "kind": "foundation",
+      "summary": "Foundation domain governing multi-tenant IDOR isolation, JWT/CSP enforcement, and credential/PII redaction.",
       "invariant_pillars": [
         "multi_tenant_isolation",
         "authz_and_route_boundaries",
@@ -1074,8 +1084,10 @@
       "id": "platform",
       "name": "Platform, Schema Migrations, CI Speed & Runtime Reliability",
       "kind": "foundation",
+      "summary": "Foundation domain governing database schema migrations, CI timing budgets, test isolation, and SSOT quality telemetry.",
       "invariant_pillars": [
-        "ledger_and_fact_schema_invariants"
+        "ledger_and_fact_schema_invariants",
+        "decimal_precision"
       ],
       "user_cases": []
     }

@@ -598,12 +598,16 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
     )
     assert (
         personal_report_package_decision_ref(post_doc).target.version
-        == "aacc713256b0f0411ce8c416598a2b75ddbb8a0634fe0e4036f773f2094da538"
+        == "5d3cf05a636eec9fb6913e7b96c62445cc56cf33640c2a405f50ef9d61c46d66"
     )
     assert (
         personal_report_package_decision_ref(pre_doc).target.version
         != personal_report_package_decision_ref(post_doc).target.version
     )
+    legacy_stored = json.loads(json.dumps(post_stored).replace('"owner_domain"', '"owner_epic"'))
+    legacy_doc = PersonalReportPackageDocument.model_validate(legacy_stored)
+    assert legacy_doc.contract.sections[0].owner_domain == post_doc.contract.sections[0].owner_domain
+    assert legacy_doc.sections.notes.notes[0].owner_domain == post_doc.sections.notes.notes[0].owner_domain
 
     visited, defaults = set(), set()
 

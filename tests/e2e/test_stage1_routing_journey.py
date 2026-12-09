@@ -265,4 +265,4 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             "broken_confidence_score": reviewed["confidence_score"],
         }.items():
             record_property(k, v)
-        checkpoint(record_property, "U3")
+        checkpoint(record_property, "UC-14", "UC-19")

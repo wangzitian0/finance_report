@@ -109,7 +109,7 @@ def _entry(
 @pytest.mark.parametrize(
     ("score", "expected"), [(None, "LOW"), (59, "LOW"), (60, "MEDIUM"), (84, "MEDIUM"), (85, "HIGH"), (100, "HIGH")]
 )
-def test_ac4_9_4_derive_reconciliation_score_tier(score: int | None, expected: str) -> None:
+def test_reconciliation_derive_score_tier(score: int | None, expected: str) -> None:
     assert derive_reconciliation_score_tier(score) == expected
 
 

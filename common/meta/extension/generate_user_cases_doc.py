@@ -29,20 +29,6 @@ from common.meta.base.user_case_proof import (  # noqa: E402
 REGISTRY_PATH = REPO_ROOT / "common" / "meta" / "flows" / "user_cases_ssot.json"
 OUTPUT_PATH = REPO_ROOT / "docs" / "reference" / "user-cases.md"
 
-_DOMAIN_SUMMARIES: dict[str, str] = {
-    "identity": "Governs tenant registration, session isolation, and base reporting currency configuration.",
-    "ledger": "Governs chart of accounts, opening balances, double-entry journal postings, payroll splits, and mortgage amortization.",
-    "extraction": "Governs multi-format statement upload, vision/CSV extraction, Stage-1 validation, deduplication, rejection triage, and auto-accept policies.",
-    "reconciliation": "Governs Stage-2 economic intent allocation, batch rule clearing, transfer pairing, multi-currency FX decomposition, and recurring anomaly alerts.",
-    "portfolio": "Governs brokerage holdings sync, trade lot cost-basis accounting, dividend splits, multi-dimensional allocation, and TWR/XIRR performance.",
-    "pricing": "Governs live market price refreshes, alternative asset valuations, and ESOP/RSU valuation schedules.",
-    "reporting": "Governs three-statement financial reporting, accounting equation diagnostics, comparative trends, provenance drilldown, and frozen packages.",
-    "advisor": "Governs read-only financial advisory chat and contextual in-page recovery guidance.",
-    "workflow": "CQRS read projection tracking end-to-end upload-to-report run states and workflow events.",
-    "security": "Foundation domain governing multi-tenant IDOR isolation, JWT/CSP enforcement, and credential/PII redaction.",
-    "platform": "Foundation domain governing database schema migrations, CI timing budgets, test isolation, and SSOT quality telemetry.",
-}
-
 
 def render_user_cases_doc(registry: dict[str, Any]) -> str:
     """Render the Markdown User-Case reference and Domain contract matrix."""
@@ -89,9 +75,7 @@ def render_user_cases_doc(registry: dict[str, Any]) -> str:
             f"| **`{row['id']}`** ({row['name']}) | `{row['kind']}` | {row['total']} | {row['core']} | {row['edge']} | {status_cells} | {pillars} |"
         )
 
-    total_cells = " | ".join(
-        f"**{totals[status.value]}**" for status in CONTRACT_STATUS_ORDER
-    )
+    total_cells = " | ".join(f"**{totals[status.value]}**" for status in CONTRACT_STATUS_ORDER)
     lines.append(
         f"| **Total** | **{len(domains)} Domains** | **{totals['total']}** | **{totals['core']}** | **{totals['edge']}** | {total_cells} | — |"
     )
@@ -138,9 +122,10 @@ def render_user_cases_doc(registry: dict[str, Any]) -> str:
                 "",
             ]
         )
-        summary = _DOMAIN_SUMMARIES.get(domain_id)
-        if summary:
-            lines.extend([summary, ""])
+        summary = str(domain["summary"]).strip()
+        if not summary:
+            raise ValueError(f"Domain {domain_id!r} missing non-empty summary in user_cases_ssot.json")
+        lines.extend([summary, ""])
         pillars = domain.get("invariant_pillars") or ()
         if pillars:
             lines.extend(

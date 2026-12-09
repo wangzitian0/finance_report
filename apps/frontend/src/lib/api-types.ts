@@ -1268,7 +1268,7 @@ export interface components {
       disclosure: string;
       label: string;
       note_id: string;
-      owner_epic: string;
+      owner_domain: string;
       source_state: string;
     };
     PersonalReportPackageNotesResponse: {
@@ -1328,7 +1328,7 @@ export interface components {
       blocking_issue?: string | null;
       decimal_total_fields?: string[];
       label: string;
-      owner_epic: string;
+      owner_domain: string;
       period_type: string;
       required: boolean;
       section_id: string;

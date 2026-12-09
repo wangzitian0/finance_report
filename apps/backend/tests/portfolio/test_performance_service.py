@@ -180,7 +180,7 @@ async def test_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, inves
         db,
         _buy(test_user.id, start, "XIRR10", Decimal("10000.00"), Decimal("100")),
         _pos(test_user.id, investment_account.id, "XIRR10", start),
-        _atom(test_user.id, date.today(), "XIRR10", Decimal("11000.00"), "ac5_6_1_xirr_snapshot"),
+        _atom(test_user.id, date.today(), "XIRR10", Decimal("11000.00"), "port_xirr_snapshot"),
     )
     xirr = await calculate_xirr(db, test_user.id, base_currency="SGD")
     mwr = await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
@@ -192,8 +192,8 @@ async def test_time_weighted_return_matches_snapshot_period(db: AsyncSession, te
     await _flush(
         db,
         _pos(test_user.id, investment_account.id, "TWR", start),
-        _atom(test_user.id, start, "TWR", Decimal("10000.00"), "ac5_6_2_twr_start"),
-        _atom(test_user.id, end, "TWR", Decimal("11250.00"), "ac5_6_2_twr_end"),
+        _atom(test_user.id, start, "TWR", Decimal("10000.00"), "port_twr_start"),
+        _atom(test_user.id, end, "TWR", Decimal("11250.00"), "port_twr_end"),
     )
     assert await calculate_time_weighted_return(db, test_user.id, start, end, base_currency="SGD") == Decimal("12.500")
 
@@ -221,7 +221,7 @@ async def test_dividend_yield_active_and_disposed_after_as_of(
             as_of,
             "DIV",
             Decimal("10000.00" if disposed_after_as_of else "12000.00"),
-            f"ac5_6_3_{disposed_after_as_of}",
+            f"port_div_{disposed_after_as_of}",
             qty=Decimal("100" if disposed_after_as_of else "120"),
         ),
         DividendIncome(
@@ -288,7 +288,7 @@ def _float_call_nodes(fn) -> list[int]:
     ]
 
 
-def test_xirr_solver_helpers_and_AC17_10_5_no_float():
+def test_portfolio_xirr_solver_helpers_use_no_float():
     with pytest.raises(ValueError, match="No root in"):
         performance_module._xirr_bisection(
             [Decimal("100"), Decimal("200"), Decimal("300")], [0, 180, 365], max_iter=200, tolerance=Decimal("1e-6")

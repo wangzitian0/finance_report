@@ -92,7 +92,7 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
             content=pdf.read_bytes(),
             content_type="application/pdf",
         )
-        checkpoint(record_property, "U1")
+        checkpoint(record_property, "UC-05", "UC-07")
 
         statement, entries = await _wait_until_every_row_has_its_effect(client, statement_id, rows=len(events))
         record_property("seconds_from_upload_to_posted", round(time.monotonic() - started, 1))
@@ -107,12 +107,12 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
             Decimal(str(statement["opening_balance"])) == opening
             and Decimal(str(statement["closing_balance"])) == closing
         )
-        checkpoint(record_property, "U2")
+        checkpoint(record_property, "UC-05", "UC-08")
 
         txn_ids = {t["id"] for t in statement["transactions"]}
         effects = _live_entries_by_source(entries, txn_ids)
         assert set(effects) == txn_ids and set(effects.values()) == {1}
-        checkpoint(record_property, "U6")
+        checkpoint(record_property, "UC-13", "UC-21", "UC-26")
         assert not [
             r
             for r in requests

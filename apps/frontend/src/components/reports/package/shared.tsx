@@ -632,7 +632,7 @@ export function PackageNotesSection({ notes }: { notes: PersonalReportPackageNot
           <article key={n.note_id} className="min-w-0 border border-[var(--border)] rounded p-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><p className="font-medium break-words">{n.label}</p><p className="text-xs font-mono text-muted mt-1 break-all">{n.note_id}</p></div>
-              <span className="badge badge-muted shrink-0">{n.owner_epic}</span>
+              <span className="badge badge-muted shrink-0">{n.owner_domain}</span>
             </div>
             <p className="mt-3 text-sm text-muted break-words">{n.disclosure}</p>
             <dl className="mt-3 space-y-1 text-xs">

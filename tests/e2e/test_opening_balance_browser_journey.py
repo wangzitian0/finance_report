@@ -86,4 +86,4 @@ async def test_opening_balance_recorded_through_browser(authenticated_page_uniqu
     row = page.get_by_test_id(f"account-row-{account_id}")
     await expect(row).to_contain_text(ACCOUNT_NAME)
     await expect(row).to_contain_text(f"{EXPECTED_OPENING:,.2f}")
-    checkpoint(record_property, "U5")
+    checkpoint(record_property, "UC-04")

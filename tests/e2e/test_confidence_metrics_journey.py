@@ -178,4 +178,4 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
         "reconciliation_match_rate": str(match_rate),
     }.items():
         record_property(k, v)
-    checkpoint(record_property, "U13")
+    checkpoint(record_property, "UC-20")

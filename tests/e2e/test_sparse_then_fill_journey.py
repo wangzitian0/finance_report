@@ -287,6 +287,6 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
         recon_card = page.get_by_label("Cash reconciliation")
         await expect(recon_card).to_contain_text("✓ Reconciles", timeout=30000)
         await expect(recon_card).to_contain_text(f"{EXPECTED_ENDING_CASH:,.2f}", timeout=30000)
-        checkpoint(record_property, "U15")
+        checkpoint(record_property, "UC-06", "UC-43", "UC-45")
     finally:
         record_property("get_reconnects", reconnects.value)
