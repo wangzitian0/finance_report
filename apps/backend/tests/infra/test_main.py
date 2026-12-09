@@ -8,7 +8,9 @@ from fastapi import Request
 from httpx import AsyncClient
 
 
-async def test_health_healthy_and_503_failures(client: AsyncClient, public_client: AsyncClient, monkeypatch) -> None:
+async def test_health_healthy_and_degraded_failures(
+    client: AsyncClient, public_client: AsyncClient, monkeypatch
+) -> None:
     from infra2_sdk.service import ProbeResult
     from src.boot import Bootloader
     from src.database import get_db
@@ -17,7 +19,7 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
     monkeypatch.setattr(
         Bootloader, "_check_s3", AsyncMock(return_value=ProbeResult(name="object_storage", ok=True, detail="Reachable"))
     )
-    ok = await client.get("/health?full=1")
+    ok = await client.get("/health")
     d = ok.json()
     assert (
         ok.status_code == 200
@@ -32,12 +34,12 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
 
     app.dependency_overrides[get_db] = bad_db
     try:
-        r_db = await public_client.get("/health?full=1")
+        r_db = await public_client.get("/health")
     finally:
         app.dependency_overrides.clear()
     assert (r_db.status_code, r_db.json()["status"], r_db.json()["checks"]["database"]["ok"]) == (
-        503,
-        "unhealthy",
+        200,
+        "degraded",
         False,
     )
 
@@ -46,12 +48,13 @@ async def test_health_healthy_and_503_failures(client: AsyncClient, public_clien
         "_check_s3",
         AsyncMock(return_value=ProbeResult(name="object_storage", ok=False, detail="Bucket missing")),
     )
-    r_s3 = await public_client.get("/health?full=1")
+    r_s3 = await public_client.get("/health")
     assert (r_s3.status_code, r_s3.json()["status"], r_s3.json()["checks"]["object_storage"]["ok"]) == (
-        503,
-        "unhealthy",
+        200,
+        "degraded",
         False,
     )
+    assert r_s3.json()["checks"]["object_storage"]["detail"] in {"failed", "timeout"}
 
 
 async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch) -> None:
@@ -111,7 +114,7 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
         cache_seconds=0.0,
     )
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
-        resp = await c.get("/health?full=1")
+        resp = await c.get("/health")
     payload = resp.json()
     assert resp.status_code == 200
     assert payload["status"] == "healthy"
@@ -120,6 +123,7 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
         assert payload["advisory_checks"][dep]["ok"] is False
         assert payload["advisory_checks"][dep]["status"] == "absent"
         assert payload["advisory_checks"][dep]["required"] is False
+        assert payload["advisory_checks"][dep]["detail"] in {"failed", "timeout"}
     for dep in ("database", "object_storage", "cache", "workflow_engine", "telemetry"):
         assert payload["checks"][dep]["ok"] is True
 

@@ -700,7 +700,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "factory-boy" },
-    { name = "httpx" },
     { name = "moto", extra = ["s3"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -725,7 +724,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.1.0" },
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.9/infra2_sdk-4.15.9-py3-none-any.whl" },
+    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.11/infra2_sdk-4.15.11-py3-none-any.whl" },
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.45b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.45b0" },
     { name = "prefect", specifier = ">=3.7.0" },
@@ -742,7 +741,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "factory-boy", specifier = ">=3.3.0" },
-    { name = "httpx", specifier = ">=0.27.0" },
     { name = "moto", extras = ["s3"], specifier = ">=5.0.0" },
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.0" },
@@ -1037,8 +1035,8 @@ wheels = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.15.9"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.9/infra2_sdk-4.15.9-py3-none-any.whl" }
+version = "4.15.11"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.11/infra2_sdk-4.15.11-py3-none-any.whl" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
@@ -1046,7 +1044,7 @@ dependencies = [
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.9/infra2_sdk-4.15.9-py3-none-any.whl", hash = "sha256:7306becb157896e32bb45e841a6753ba34728243e32b8a374f9c03037dc0897f" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.11/infra2_sdk-4.15.11-py3-none-any.whl", hash = "sha256:82343958bf3a95f012c2a295882cfb5a770c5b936210918c4fb3b7e76b96fbef" },
 ]
 
 [package.optional-dependencies]

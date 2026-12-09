@@ -297,7 +297,7 @@ async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> Non
     )
     _set_otel(monkeypatch, endpoint="http://collector:4318", attrs="deployment.environment=production")
     async with AsyncClient(transport=ASGITransport(app=main_module.app), base_url="http://test") as client:
-        resp = await client.get("/health?full=1")
+        resp = await client.get("/health")
     pl = resp.json()
     assert resp.status_code == 200 and (
         pl["checks"]["database"]["ok"],

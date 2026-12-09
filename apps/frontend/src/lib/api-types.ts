@@ -2071,7 +2071,6 @@ export interface operations {
     requestBody?: never;
     responses: {
       200: _J<_S["HealthResponse"]>;
-      503: _J<_S["HealthResponse"]>;
     };
   };
   list_journal_entries_journal_entries_get: {

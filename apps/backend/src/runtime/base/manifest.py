@@ -73,7 +73,7 @@ class DependencyManifest:
 
 @dataclass(frozen=True)
 class AdvisoryDependency:
-    """An optional 3rd-party dependency probed in `/health` without flipping status to 503."""
+    """An optional 3rd-party dependency probed in `/health` without failing core readiness."""
 
     name: str
     kind: DependencyKind
@@ -184,7 +184,7 @@ ADVISORY_DEPENDENCIES: tuple[AdvisoryDependency, ...] = (
         env_vars=("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL"),
         purpose="Statement extraction, AI classification suggestions, and financial advisor chat.",
         fallback="Deterministic CSV/manual review and degraded chat/suggestion error handling when provider blips.",
-        summary="AI provider (LLM_*); advisory probe on staging and production (never flips /health to 503).",
+        summary="AI provider (LLM_*); advisory probe on staging and production (reported via advisory_status).",
     ),
     _advisory(
         "analytics",

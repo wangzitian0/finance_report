@@ -17,8 +17,10 @@ from tests.e2e.conftest import TestConfig, is_strict_or_ci
 @pytest.mark.prod_safe
 async def test_production_public_runtime_contract() -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
-    async with httpx.AsyncClient(verify=e2e_tls_verify(app_url), timeout=15.0) as client:
-        health = await client.get(f"{app_url}/api/health?full=1")
+    async with httpx.AsyncClient(
+        verify=e2e_tls_verify(app_url), timeout=15.0
+    ) as client:
+        health = await client.get(f"{app_url}/api/health")
         assert health.status_code == 200, health.text
         payload = health.json()
         assert payload.get("status") == "healthy" and payload.get("git_sha")
@@ -27,7 +29,7 @@ async def test_production_public_runtime_contract() -> None:
         failing = {
             name: entry
             for name, entry in checks.items()
-            if isinstance(entry, dict) and entry.get("required") is True and entry.get("status") != "present"
+            if not (isinstance(entry, dict) and entry.get("ok") is True)
         }
         assert failing == {}, f"Required health checks failed: {failing}"
         protected = await client.get(f"{app_url}/api/statements")
@@ -35,7 +37,9 @@ async def test_production_public_runtime_contract() -> None:
             retry_after = min(float(protected.headers.get("Retry-After", "1")), 5.0)
             await asyncio.sleep(max(retry_after, 0.5))
             protected = await client.get(f"{app_url}/api/statements")
-        assert protected.status_code == 401, f"Protected API returned {protected.status_code}: {protected.text}"
+        assert protected.status_code == 401, (
+            f"Protected API returned {protected.status_code}: {protected.text}"
+        )
 
 
 @pytest.mark.e2e
@@ -66,13 +70,21 @@ async def test_production_authenticated_readonly_when_configured(
     email, password = os.getenv("PROD_SMOKE_EMAIL"), os.getenv("PROD_SMOKE_PASSWORD")
     if not email or not password:
         if is_strict_or_ci() and TestConfig.TEST_ENV == "production":
-            pytest.fail("PROD_SMOKE_EMAIL and PROD_SMOKE_PASSWORD must be configured for production smoke")
+            pytest.fail(
+                "PROD_SMOKE_EMAIL and PROD_SMOKE_PASSWORD must be configured for production smoke"
+            )
         pytest.skip("PROD_SMOKE_EMAIL/PROD_SMOKE_PASSWORD not configured")
     app_url = TestConfig.APP_URL.rstrip("/")
     await page.goto(f"{app_url}/login", wait_until="domcontentloaded")
     await page.locator("input[type='email']").fill(email)
     await page.locator("input[type='password']").fill(password)
-    await page.get_by_role("button", name=re.compile("login|log in|sign in", re.I)).click()
+    await page.get_by_role(
+        "button", name=re.compile("login|log in|sign in", re.I)
+    ).click()
     await expect(page).to_have_url(re.compile(r"^https?://[^/]+/?$"), timeout=15000)
-    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
-    await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
+    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(
+        timeout=15000
+    )
+    await expect(
+        page.get_by_role("region", name="Three-statement cockpit")
+    ).to_be_visible(timeout=15000)

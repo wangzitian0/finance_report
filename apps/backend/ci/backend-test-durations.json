@@ -1101,7 +1101,7 @@
   "tests/infra/test_logger.py::test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials": 0.011,
   "tests/infra/test_main.py::test_background_job_once_handlers_execute_real_wrappers": 0.104,
   "tests/infra/test_main.py::test_health_advisory_3p_blips_report_degraded_without_503": 0.029,
-  "tests/infra/test_main.py::test_health_healthy_and_503_failures": 0.125,
+  "tests/infra/test_main.py::test_health_healthy_and_degraded_failures": 0.125,
   "tests/infra/test_main.py::test_lifespan_starts_and_stops_all_background_jobs_and_run_once": 0.029,
   "tests/infra/test_main.py::test_statement_routes_smoke_and_contracts": 0.441,
   "tests/infra/test_observability_contract.py::test_health_instrumentation_and_logger_ast": 12.508,

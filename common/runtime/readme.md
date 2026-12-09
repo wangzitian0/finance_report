@@ -5,7 +5,7 @@ Owns dependency declarations (`DEPENDENCY_MANIFEST` & `ADVISORY_DEPENDENCIES` ba
 ## Invariants
 
 1. **Declared => asserted**: Every declared dependency per `EnvironmentTier` has a check, substitute (`code-dominant` light substitute vs `model-dominant` input-keyed CI recording / real staging check), and smoke assertion.
-2. **Absent => fail**: Missing declared dependencies fail `/health` (503) and smoke checks; no `skipped` fallback.
+2. **Absent => fail**: Missing declared dependencies mark `/health` `degraded` (HTTP 200) and fail smoke checks; no `skipped` fallback.
 3. **Prod-required => SLA-bearing**: `DEPENDENCY_MANIFEST.required_for(EnvironmentTier.PRODUCTION)` declares mandatory production probes independently of feature flags.
 4. **One env name per field**: No `Settings` field declares an alias chain, so an empty value cannot shadow another name (`tests/tooling/test_runtime_and_env_contracts.py::test_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity`).
 5. **SDK pin stays in this repository**: `install-infra2-sdk` runs `common/runtime/sdk_pin.py` before the SDK is installed, so the reader uses only the standard library (`tests/tooling/test_runtime_and_env_contracts.py::test_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors`). infra2-sdk has no replacement (wangzitian0/infra2-sdk#241).
@@ -21,7 +21,7 @@ Owns dependency declarations (`DEPENDENCY_MANIFEST` & `ADVISORY_DEPENDENCIES` ba
 - `LlmCheck.probe()` verifies provider HTTP reachability and Bearer auth on `/models` (or `/chat/completions` when `/models` returns 404/405).
 - `TelemetryCheck.probe()` posts empty OTLP JSON to `/v1/traces` for HTTP(S) endpoints and uses TCP connect only for schemeless host:port targets.
 - `AnalyticsCheck.probe()` requires `OPENPANEL_CLIENT_ID` and verifies `ready: true` on OpenPanel `/healthcheck`.
-- `llm`, `analytics`, and `market_data` are advisory (non-SLA) on `EnvironmentTier.STAGING` and `EnvironmentTier.PRODUCTION`: transient blips report `degraded` on HTTP 200 without returning 503.
+- `llm`, `analytics`, and `market_data` are advisory (non-SLA) on `EnvironmentTier.STAGING` and `EnvironmentTier.PRODUCTION`: transient blips report `advisory_status="degraded"` without failing `checks`.
 
 ## Environment verification (the Three Gates)
 

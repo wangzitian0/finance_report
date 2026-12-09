@@ -298,9 +298,9 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
         ("tag", "v0.2.99"),
     ):
         subprocess.run([git_bin, *args], cwd=tmp_path, check=True, capture_output=True)
-    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("SERVICE_VERSION", raising=False)
     assert _resolve_app_version(tmp_path) == "0.2.99"
-    monkeypatch.setenv("APP_VERSION", "v9.8.7")
+    monkeypatch.setenv("SERVICE_VERSION", "v9.8.7")
     assert _resolve_app_version() == "9.8.7"
 
 

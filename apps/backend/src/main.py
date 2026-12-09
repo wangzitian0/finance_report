@@ -195,8 +195,8 @@ def _sync_fastapi_telemetry_status(target_app: FastAPI) -> bool:
 
 
 def _resolve_app_version(repo_dir: Path | None = None) -> str:
-    """Resolve application version from APP_VERSION env, latest git tag, or GIT_COMMIT_SHA."""
-    if repo_dir is None and (env_version := os.getenv("APP_VERSION", "").strip()):
+    """Resolve application version from SERVICE_VERSION env, latest git tag, or GIT_COMMIT_SHA."""
+    if repo_dir is None and (env_version := os.getenv("SERVICE_VERSION", "").strip()):
         return env_version.lstrip("v")
     git_bin = shutil.which("git")
     if git_bin:
@@ -301,19 +301,26 @@ async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[
     out: dict[str, dict[str, Any]] = {}
     for name, res in zip(checks, results, strict=True):
         if isinstance(res, BaseException):
+            public_detail = "timeout" if isinstance(res, TimeoutError) else "failed"
+            logger.warning("advisory_check failed", check=name, detail=safe_error_message(res))
             out[name] = {
                 "ok": False,
                 "status": "absent",
                 "required": False,
-                "detail": safe_error_message(res),
+                "detail": public_detail,
                 "duration_ms": 0.0,
             }
         else:
+            if res.ok:
+                public_detail = "ok"
+            else:
+                public_detail = "timeout" if "timeout" in (res.detail or "").lower() else "failed"
+                logger.warning("advisory_check failed", check=name, detail=safe_error_message(res.detail))
             out[name] = {
                 "ok": res.ok,
                 "status": "present" if res.ok else "absent",
                 "required": False,
-                "detail": res.detail,
+                "detail": public_detail,
                 "duration_ms": res.duration_ms,
             }
     return out
