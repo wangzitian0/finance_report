@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from playwright.async_api import Page, expect
 from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
 
 from common.testing.sse_chat import parse_chat_sse_stream
@@ -16,10 +17,12 @@ from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import (
     api_url,
     assert_pinned_via_client,
+    auth_headers,
     create_account,
     create_opening_balances,
     e2e_tls_verify,
     get_json,
+    get_url,
     upload_parse_and_approve_csv,
 )
 from tests.e2e.assistant_answer import (
@@ -43,8 +46,12 @@ CURRENCY, OPENING, SALARY, RENT = (
 CLOSING = OPENING + SALARY - RENT
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
 DISPOSITIONS = {
-    "Salary Credit ACME": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY"),
-    "Rent Payment Landlord": FixtureDisposition("expense", "EXPENSE", "Monthly rent expense", "HOUSING"),
+    "Salary Credit ACME": FixtureDisposition(
+        "income", "INCOME", "Monthly salary credit", "SALARY"
+    ),
+    "Rent Payment Landlord": FixtureDisposition(
+        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
+    ),
 }
 REPORT_CITATIONS = {
     "balance_sheet.total_equity": "/reports?tab=balance-sheet",
@@ -64,11 +71,17 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
             timeout=ANSWER_TIMEOUT_SECONDS,
         )
     except TimeoutError:
-        pytest.fail(f"the assistant gave no full answer within {ANSWER_TIMEOUT_SECONDS} s: {question!r}")
+        pytest.fail(
+            f"the assistant gave no full answer within {ANSWER_TIMEOUT_SECONDS} s: {question!r}"
+        )
     seconds = round(time.monotonic() - started, 1)
-    assert resp.status_code == 200, EMPTY_ANSWER_FAILURE.format(seconds=seconds, question=question)
+    assert resp.status_code == 200, EMPTY_ANSWER_FAILURE.format(
+        seconds=seconds, question=question
+    )
     parsed = parse_chat_sse_stream(resp.text, resp.headers)
-    assert parsed.text.strip(), EMPTY_ANSWER_FAILURE.format(seconds=seconds, question=question)
+    assert parsed.text.strip(), EMPTY_ANSWER_FAILURE.format(
+        seconds=seconds, question=question
+    )
     assert parsed.advisor_metadata is not None, (
         f"the answer has no X-Advisor-Metadata header or SSE metadata: {resp.text}"
     )
@@ -80,20 +93,27 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
 @pytest.mark.critical
 @pytest.mark.llm
 async def test_assistant_answers_from_the_data_of_the_user(
-    auth_headers_unique: dict[str, str], record_property
+    authenticated_page_unique: Page, record_property
 ) -> None:
+    page = authenticated_page_unique
     async with httpx.AsyncClient(
-        headers=auth_headers_unique,
+        headers=await auth_headers(page),
         verify=e2e_tls_verify(),
         timeout=120.0,
     ) as client:
-        health = await assert_pinned_via_client(client, record_property, reason="the assistant chat proof")
+        health = await assert_pinned_via_client(
+            client, record_property, reason="the assistant chat proof"
+        )
         today = datetime.fromisoformat(health["timestamp"]).date()
         month_start = today.replace(day=1)
-        month_end = month_start.replace(day=calendar.monthrange(month_start.year, month_start.month)[1])
+        month_end = month_start.replace(
+            day=calendar.monthrange(month_start.year, month_start.month)[1]
+        )
         record_property("server_today", today.isoformat())
 
-        account_id = await create_account(client, "Assistant Journey Savings", currency=CURRENCY)
+        account_id = await create_account(
+            client, "Assistant Journey Savings", currency=CURRENCY
+        )
         await create_opening_balances(
             client,
             entry_date=(month_start - timedelta(days=1)).isoformat(),
@@ -105,7 +125,10 @@ async def test_assistant_answers_from_the_data_of_the_user(
         csv_text = "\n".join(
             [
                 CSV_HEADER,
-                *(f"{CURRENCY},{month_start},{month_end},{OPENING},{CLOSING},{month_start},{d},{a}" for d, a in rows),
+                *(
+                    f"{CURRENCY},{month_start},{month_end},{OPENING},{CLOSING},{month_start},{d},{a}"
+                    for d, a in rows
+                ),
                 "",
             ]
         )
@@ -141,7 +164,8 @@ async def test_assistant_answers_from_the_data_of_the_user(
             currency=CURRENCY,
         )
         oracle = {
-            "net_worth": Decimal(str(bs["total_assets"])) - Decimal(str(bs["total_liabilities"])),
+            "net_worth": Decimal(str(bs["total_assets"]))
+            - Decimal(str(bs["total_liabilities"])),
             "income": Decimal(str(inc["total_income"])),
             "expenses": Decimal(str(inc["total_expenses"])),
         }
@@ -153,14 +177,27 @@ async def test_assistant_answers_from_the_data_of_the_user(
             "assistant_citations",
             ",".join(c.get("source_ref", "") for c in metadata.get("citations", [])),
         )
-        assert datetime.fromisoformat((await get_json(client, "/health"))["timestamp"]).date() == today
+        assert (
+            datetime.fromisoformat(
+                (await get_json(client, "/health"))["timestamp"]
+            ).date()
+            == today
+        )
         assert not (misstated := misstated_metrics(answer, oracle)), (
             f"expected {oracle}, found {misstated}. Answer: {answer[:1200]}"
         )
-        cited = {c.get("source_ref"): c for c in metadata.get("citations", []) if isinstance(c, dict)}
+        cited = {
+            c.get("source_ref"): c
+            for c in metadata.get("citations", [])
+            if isinstance(c, dict)
+        }
         for source_ref, href in REPORT_CITATIONS.items():
             citation = cited.get(source_ref)
-            assert citation and citation.get("href") == href and citation.get("confidence_tier") != "UNAVAILABLE"
+            assert (
+                citation
+                and citation.get("href") == href
+                and citation.get("confidence_tier") != "UNAVAILABLE"
+            )
 
         refusal, _, refusal_seconds = await _ask(client, OUT_OF_DATA_QUESTION)
         record_property("out_of_data_answer_seconds", refusal_seconds)
@@ -174,4 +211,32 @@ async def test_assistant_answers_from_the_data_of_the_user(
             SALARY - RENT,
         }
         assert not invented, f"invented amounts {sorted(invented)}: {refusal[:1200]}"
-        checkpoint(record_property, "UC-50")
+
+    await page.goto(get_url("/chat"), wait_until="domcontentloaded")
+    await expect(page.get_by_text("Loading chat history...")).to_be_hidden(
+        timeout=15000
+    )
+    textarea = page.locator("textarea").first
+    await expect(textarea).to_be_visible(timeout=15000)
+    assistant_bubbles = page.get_by_test_id("chat-bubble-assistant")
+    before_count = await assistant_bubbles.count()
+    await textarea.fill(QUESTION)
+    send_btn = page.get_by_role("button", name="Send", exact=True)
+    await expect(send_btn).to_be_enabled(timeout=10000)
+    async with page.expect_response(
+        lambda r: "/api/chat" in r.url and r.request.method == "POST",
+        timeout=ANSWER_TIMEOUT_SECONDS * 1000,
+    ) as chat_resp:
+        await send_btn.click()
+    assert (await chat_resp.value).status == 200
+    await expect(assistant_bubbles).to_have_count(
+        before_count + 1, timeout=ANSWER_TIMEOUT_SECONDS * 1000
+    )
+    await expect(assistant_bubbles.last.get_by_text("Streaming...")).to_be_hidden(
+        timeout=ANSWER_TIMEOUT_SECONDS * 1000
+    )
+    rendered_answer = (await assistant_bubbles.last.inner_text()).strip()
+    assert rendered_answer and not misstated_metrics(rendered_answer, oracle), (
+        f"browser /chat answer misstated {oracle}: {rendered_answer[:1200]}"
+    )
+    checkpoint(record_property, "UC-50")

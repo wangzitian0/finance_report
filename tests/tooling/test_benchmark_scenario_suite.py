@@ -8,6 +8,7 @@ import json
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -32,17 +33,27 @@ if str(REPO_ROOT / "apps" / "backend") not in sys.path:
 def test_staging_core_e2e_marker_and_benchmark_manifest() -> None:
     assert STAGING_CORE_E2E_MARKER == "(smoke or e2e) and not llm"
     manifest = RuntimeHooksManifest.from_file(REPO_ROOT / "runtime-hooks.manifest.json")
-    assert "common.testing.test_selection --stage staging_core_e2e --run" in hook_text(manifest, "staging.post")
-    assert "tests.benchmarks.run_financial_scenario_benchmark" in hook_text(manifest, "scheduled_audit")
-    bench_manifest = yaml.safe_load((REPO_ROOT / "tests/fixtures/benchmarks/manifest.yaml").read_text())
+    assert "common.testing.test_selection --stage staging_core_e2e --run" in hook_text(
+        manifest, "staging.post"
+    )
+    assert "tests.benchmarks.run_financial_scenario_benchmark" in hook_text(
+        manifest, "scheduled_audit"
+    )
+    bench_manifest = yaml.safe_load(
+        (REPO_ROOT / "tests/fixtures/benchmarks/manifest.yaml").read_text()
+    )
     assert bench_manifest["version"] == "2.2"
     assert len(bench_manifest["fixtures"]) == 20
 
 
 def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
-    csv_bytes = generate_credit_card_repayment_bank_csv(opening_balance=Decimal("10000.00"))
+    csv_bytes = generate_credit_card_repayment_bank_csv(
+        opening_balance=Decimal("10000.00")
+    )
     rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
-    assert len(rows) == 1 and Decimal(rows[0]["Statement Closing Balance"]) == Decimal("8800.00")
+    assert len(rows) == 1 and Decimal(rows[0]["Statement Closing Balance"]) == Decimal(
+        "8800.00"
+    )
 
     valid_bs = {
         "total_assets": "24200.00",
@@ -57,7 +68,9 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
     }
     assert_triple_accounting_articulation(valid_bs, {"net_income": "8749.25"})
     with pytest.raises(AssertionError, match="Balance Sheet not balanced"):
-        assert_triple_accounting_articulation({**valid_bs, "is_balanced": False}, {"net_income": "8749.25"})
+        assert_triple_accounting_articulation(
+            {**valid_bs, "is_balanced": False}, {"net_income": "8749.25"}
+        )
 
     runner = MagicMock()
     runner.create_ephemeral_client.return_value = (MagicMock(), "c3@test.example", {})
@@ -106,12 +119,36 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
     summary = extract_summary_data(
         {
             "summary": {"total": 1, "passed": 1, "failed": 0, "success": True},
-            "results": [{"case_id": "case_3", "status": "PASS", "details": res.details}],
+            "results": [
+                {"case_id": "case_3", "status": "PASS", "details": res.details}
+            ],
         }
     )
     assert summary["cases_passed"] == 1
     assert summary["case_verdicts"] == {"3": "PASS"}
     assert summary["uc_coverage"].endswith("/28")
+
+    skipped_summary = extract_summary_data(
+        {
+            "summary": {
+                "total": 2,
+                "passed": 1,
+                "skipped": 1,
+                "failed": 0,
+                "success": True,
+            },
+            "results": [
+                {"case_id": "case_1", "status": "PASS", "details": {}},
+                {"case_id": "case_2", "status": "SKIPPED", "details": {}},
+            ],
+        }
+    )
+    assert skipped_summary["case_verdicts"] == {"1": "PASS", "2": "SKIPPED"}
+    from tests.benchmarks.benchmark_summary import NOT_RUN, _verdict
+
+    assert _verdict([{"status": "SKIPPED"}]) == "SKIPPED"
+    assert _verdict([None]) == NOT_RUN
+    assert _verdict([]) == NOT_RUN
     from tests.benchmarks.case_types import (
         DOMAIN_TO_CASES,
         UC_TO_CASES,
@@ -122,7 +159,9 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
     assert "UC-50" in get_case_to_ucs().get("case_1", set())
 
 
-def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> None:
+def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> (
+    None
+):
     """Merged from test_sse_chat_and_oracle_resilience: shared `/api/chat` SSE parsing."""
     from common.testing.sse_chat import ParsedChatStream, parse_chat_sse_stream
 
@@ -135,7 +174,9 @@ def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_p
     headers = {
         "X-Advisor-Metadata": json.dumps(
             {
-                "citations": [{"metric": "balance_sheet.total_equity", "value": "8500.00"}],
+                "citations": [
+                    {"metric": "balance_sheet.total_equity", "value": "8500.00"}
+                ],
                 "actions": [],
             }
         ),
@@ -168,8 +209,12 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     from common.testing import matrix
     from tests.benchmarks import pdf_corpus_oracle as oracle_mod
 
-    assert oracle_mod._is_clearing_or_investment_row({"code": "1199", "name": "Transit"})
-    assert oracle_mod._is_clearing_or_investment_row({"code": "1300", "name": "Holdings"})
+    assert oracle_mod._is_clearing_or_investment_row(
+        {"code": "1199", "name": "Transit"}
+    )
+    assert oracle_mod._is_clearing_or_investment_row(
+        {"code": "1300", "name": "Holdings"}
+    )
     bs_liability_only_with_transit = {
         "assets": [
             {"code": "1199", "name": "Processing", "amount": "1200.00"},
@@ -178,7 +223,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
         "liabilities": [{"code": "2100", "name": "Card", "amount": "650.00"}],
         "total_assets": "6200.00",
     }
-    assert oracle_mod._extract_bs_cash_balance(bs_liability_only_with_transit) == Decimal("0.00")
+    assert oracle_mod._extract_bs_cash_balance(
+        bs_liability_only_with_transit
+    ) == Decimal("0.00")
 
     class _RejectedClient:
         def post(self, path: str, **_kw: Any) -> Any:
@@ -194,7 +241,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
 
         def get(self, path: str, **_kw: Any) -> Any:
             if path.endswith("/runs"):
-                return type("_Resp", (), {"status_code": 200, "json": lambda self: {"runs": []}})()
+                return type(
+                    "_Resp", (), {"status_code": 200, "json": lambda self: {"runs": []}}
+                )()
             return type(
                 "_Resp",
                 (),
@@ -203,7 +252,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
                     "json": lambda self: {
                         "status": "rejected",
                         "issue_codes": ["balance_mismatch"],
-                        "extraction_metadata": {"quarantined_transactions": [{"amount": "10.00"}]},
+                        "extraction_metadata": {
+                            "quarantined_transactions": [{"amount": "10.00"}]
+                        },
                     },
                 },
             )()
@@ -220,7 +271,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     assert oracle_mod._classify_oracle_error(rej) == "STATEMENT_REJECTED"
 
     assert matrix.stage_parallelism(matrix.STAGING_AI_OCR_STAGE) == 2
-    manifest = json.loads((oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text())
+    manifest = json.loads(
+        (oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text()
+    )
     by_id = {c["id"]: c for c in manifest["checks"]}
     assert "--max-workers 2" in " ".join(by_id["pdf_corpus_oracle"]["argv"])
 
@@ -230,10 +283,16 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
 
     def _on_progress(partial: list[dict[str, Any]]) -> None:
         seen_counts.append(len(partial))
-        rep = oracle_mod._build_oracle_report_data(partial, manifest_version="2.2", app_url=None)
-        oracle_mod._save_oracle_outputs(rep, json_report=None, output_summary=summary_path)
+        rep = oracle_mod._build_oracle_report_data(
+            partial, manifest_version="2.2", app_url=None
+        )
+        oracle_mod._save_oracle_outputs(
+            rep, json_report=None, output_summary=summary_path
+        )
 
-    results = oracle_mod._execute_fixtures(specs, app_url=None, max_workers=2, on_progress=_on_progress)
+    results = oracle_mod._execute_fixtures(
+        specs, app_url=None, max_workers=2, on_progress=_on_progress
+    )
     assert len(results) == 2 and seen_counts == [1, 2]
     assert json.loads(summary_path.read_text(encoding="utf-8"))["fixtures_total"] == 2
 
@@ -318,9 +377,13 @@ def test_brokerage_pdf_fixtures_contain_holdings_table() -> None:
         expected_path = generated_dir / f"{stem}_expected.json"
         with fitz.open(pdf_path) as doc:
             full_text = "\n".join(page.get_text("text") for page in doc)
-        assert "Holdings / Positions" in full_text, f"{pdf_path.name} missing Holdings / Positions table"
+        assert "Holdings / Positions" in full_text, (
+            f"{pdf_path.name} missing Holdings / Positions table"
+        )
         expected = json.loads(expected_path.read_text(encoding="utf-8"))
-        assert expected.get("positions"), f"{expected_path.name} missing non-empty positions"
+        assert expected.get("positions"), (
+            f"{expected_path.name} missing non-empty positions"
+        )
 
 
 def test_bench_sdk_version_mismatch_and_unknown_tag_diagnostics(
@@ -339,13 +402,22 @@ def test_bench_sdk_version_mismatch_and_unknown_tag_diagnostics(
     )
     monkeypatch.setattr("importlib.metadata.version", lambda _pkg: "3.8.0")
     warning = _check_sdk_version()
-    assert warning is not None and "4.0.0" in warning and "3.8.0" in warning and "4.0.0" in capsys.readouterr().err
+    assert (
+        warning is not None
+        and "4.0.0" in warning
+        and "3.8.0" in warning
+        and "4.0.0" in capsys.readouterr().err
+    )
 
     with pytest.raises(AssertionError, match=r"unknown to local git.*COMMIT_REF"):
-        assert_pinned_deployment({"version": "024cc16", "git_sha": "024cc16"}, "v0.2.50", None)
+        assert_pinned_deployment(
+            {"version": "024cc16", "git_sha": "024cc16"}, "v0.2.50", None
+        )
 
 
-def _approval_api(digest: str | None, approvals: list[dict], *, approve_status: int = 200) -> httpx.Client:
+def _approval_api(
+    digest: str | None, approvals: list[dict], *, approve_status: int = 200
+) -> httpx.Client:
     """Return a client for a fake API that records each approval body (#3025)."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -359,7 +431,9 @@ def _approval_api(digest: str | None, approvals: list[dict], *, approve_status: 
             )
         return httpx.Response(200, json={"status": "parsed"})
 
-    return httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler))
+    return httpx.Client(
+        base_url="http://api.test", transport=httpx.MockTransport(handler)
+    )
 
 
 def test_benchmark_approvals_name_the_reviewed_extraction_result(
@@ -367,12 +441,16 @@ def test_benchmark_approvals_name_the_reviewed_extraction_result(
 ) -> None:
     from tests.benchmarks import run_financial_scenario_benchmark as runner_module
 
-    monkeypatch.setattr(runner_module, "wait_for_statement_runs_sync", lambda *_args: None)
+    monkeypatch.setattr(
+        runner_module, "wait_for_statement_runs_sync", lambda *_args: None
+    )
     runner = runner_module.ScenarioBenchmarkRunner("http://api.test")
     digest = "a" * 64
     sent: list[dict] = []
     runner.approve_statement(_approval_api(digest, sent), "stmt-1")
-    runner.assert_approval_blocked_by_balance_mismatch(_approval_api(digest, sent, approve_status=400), "stmt-2")
+    runner.assert_approval_blocked_by_balance_mismatch(
+        _approval_api(digest, sent, approve_status=400), "stmt-2"
+    )
     assert sent == [
         {"create_account_if_missing": True, "expected_source_result_digest": digest},
         {"expected_source_result_digest": digest},
@@ -392,11 +470,17 @@ def test_benchmark_block_check_rejects_a_missing_digest_refusal() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/review"):
             return httpx.Response(200, json={"source_result_digest": None})
-        return httpx.Response(422, json={"detail": "Send expected_source_result_digest."})
+        return httpx.Response(
+            422, json={"detail": "Send expected_source_result_digest."}
+        )
 
-    client = httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler))
+    client = httpx.Client(
+        base_url="http://api.test", transport=httpx.MockTransport(handler)
+    )
     with pytest.raises(RuntimeError, match="Expected balance mismatch approval block"):
-        ScenarioBenchmarkRunner("http://api.test").assert_approval_blocked_by_balance_mismatch(client, "stmt-1")
+        ScenarioBenchmarkRunner(
+            "http://api.test"
+        ).assert_approval_blocked_by_balance_mismatch(client, "stmt-1")
 
 
 def test_financial_scenario_hook_emits_structured_json_and_summary(
@@ -475,20 +559,28 @@ def test_ensure_corpus_pdf_fetches_and_verifies_sha256(tmp_path: Path) -> None:
         def raise_for_status(self) -> None:
             return None
 
-    fetched_path = ensure_corpus_pdf(spec, root_dir=tmp_path, getter=lambda _url: _FakeResp(pdf_bytes))
+    fetched_path = ensure_corpus_pdf(
+        spec, root_dir=tmp_path, getter=lambda _url: _FakeResp(pdf_bytes)
+    )
     assert fetched_path.exists() and fetched_path.read_bytes() == pdf_bytes
 
     tampered = CorpusStatementSpec(**{**spec.__dict__, "local_path": "bad/ext_002.pdf"})
     with pytest.raises(ValueError, match="sha256"):
-        ensure_corpus_pdf(tampered, root_dir=tmp_path, getter=lambda _url: _FakeResp(b"%PDF-tampered"))
+        ensure_corpus_pdf(
+            tampered, root_dir=tmp_path, getter=lambda _url: _FakeResp(b"%PDF-tampered")
+        )
     assert not (tmp_path / "bad/ext_002.pdf").exists()
 
-    no_url = CorpusStatementSpec(**{**spec.__dict__, "local_path": "missing/none.pdf", "download_url": None})
+    no_url = CorpusStatementSpec(
+        **{**spec.__dict__, "local_path": "missing/none.pdf", "download_url": None}
+    )
     with pytest.raises(FileNotFoundError):
         ensure_corpus_pdf(no_url, root_dir=tmp_path)
 
 
-def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pdf_corpus_oracle_and_scenario_ratchet_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Ratchet gate passes >= floor when hard invariants hold, and hard-fails on equation breaks."""
     from tests.benchmarks import pdf_corpus_oracle as oracle_mod
     from tests.benchmarks.case_types import CaseResult
@@ -526,7 +618,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
             "duration_seconds": 1.0,
             "comparison": {
                 "passed": True,
-                "invariants": [{"invariant_id": "fundamental_accounting_equation", "passed": True}],
+                "invariants": [
+                    {"invariant_id": "fundamental_accounting_equation", "passed": True}
+                ],
                 "failures": [],
             },
             "failures": [],
@@ -537,7 +631,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
             "duration_seconds": 2.0,
             "comparison": {
                 "passed": True,
-                "invariants": [{"invariant_id": "fundamental_accounting_equation", "passed": True}],
+                "invariants": [
+                    {"invariant_id": "fundamental_accounting_equation", "passed": True}
+                ],
                 "failures": [],
             },
             "failures": [],
@@ -601,7 +697,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
             **res_ok_ratchet[2],
             "comparison": {
                 "passed": False,
-                "invariants": [{"invariant_id": "fundamental_accounting_equation", "passed": False}],
+                "invariants": [
+                    {"invariant_id": "fundamental_accounting_equation", "passed": False}
+                ],
                 "failures": ["fundamental_accounting_equation: delta 5.00"],
             },
         },
@@ -637,8 +735,13 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
         )
         for i in range(1, 7)
     ]
-    scen_ratchet = evaluate_scenario_ratchet(case_results, policy["financial_scenario_benchmark"])
-    assert scen_ratchet["gate_passed"] is True and scen_ratchet["hard_invariant_ok"] is True
+    scen_ratchet = evaluate_scenario_ratchet(
+        case_results, policy["financial_scenario_benchmark"]
+    )
+    assert (
+        scen_ratchet["gate_passed"] is True
+        and scen_ratchet["hard_invariant_ok"] is True
+    )
 
     # Equation exception raised before details population still triggers hard-invariant fail
     eq_break_cases = [
@@ -652,8 +755,12 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
             error_message="AssertionError: Balance Sheet not balanced: equation_delta=1.00",
         ),
     ]
-    eq_ratchet = evaluate_scenario_ratchet(eq_break_cases, policy["financial_scenario_benchmark"])
-    assert eq_ratchet["hard_invariant_ok"] is False and eq_ratchet["gate_passed"] is False
+    eq_ratchet = evaluate_scenario_ratchet(
+        eq_break_cases, policy["financial_scenario_benchmark"]
+    )
+    assert (
+        eq_ratchet["hard_invariant_ok"] is False and eq_ratchet["gate_passed"] is False
+    )
 
     # End-to-end main(["--case", "1,2,3,4,5,6", ...]) activates ratchet & emits summary PASS at 4/6
     from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
@@ -679,7 +786,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
         )
     assert rc_scen == 0
     assert json.loads(scen_sum.read_text(encoding="utf-8"))["status"] == "PASS"
-    assert json.loads(scen_sum.read_text(encoding="utf-8"))["ratchet"]["floor_passed"] == 3
+    assert (
+        json.loads(scen_sum.read_text(encoding="utf-8"))["ratchet"]["floor_passed"] == 3
+    )
 
     # Runner distinguishes retire_statement (DELETE 204) vs reject_statement (POST /rejections -> parsing)
     seen_calls: list[tuple[str, str]] = []
@@ -692,7 +801,9 @@ def test_pdf_corpus_oracle_and_scenario_ratchet_policy(tmp_path: Path, monkeypat
             return httpx.Response(200, json={"id": "stmt-9", "status": "parsing"})
         return httpx.Response(404)
 
-    api = httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler))
+    api = httpx.Client(
+        base_url="http://api.test", transport=httpx.MockTransport(handler)
+    )
     runner = ScenarioBenchmarkRunner("http://api.test")
     assert runner.reject_statement(api, "stmt-9")["status"] == "parsing"
     runner.retire_statement(api, "stmt-9")
@@ -795,7 +906,9 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     monkeypatch.setattr(scen_mod, "_check_sdk_version", lambda: None)
     dispatched: list[tuple[str, str | None]] = []
 
-    def _fake_dispatch(_runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None):
+    def _fake_dispatch(
+        _runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None
+    ):
         dispatched.append((case_arg, uc_arg))
         res = [SimpleNamespace(case_id="case_1")]
         if on_progress is not None:
@@ -822,7 +935,12 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     monkeypatch.setattr(scen_mod, "_print_summary", lambda *_a, **_kw: None)
 
     report_path = tmp_path / "bench.json"
-    assert scen_mod.main(["--app-url", "http://api.test", "--json-report", str(report_path)]) == 0
+    assert (
+        scen_mod.main(
+            ["--app-url", "http://api.test", "--json-report", str(report_path)]
+        )
+        == 0
+    )
     assert scen_mod.main(["--app-url", "http://api.test", "--uc", "UC-05"]) == 0
     assert dispatched == [("all", None), ("", "UC-05")]
     assert report_path.is_file()

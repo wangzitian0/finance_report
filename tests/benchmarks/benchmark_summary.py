@@ -24,6 +24,8 @@ PASS = "PASS"
 
 FAIL = "FAIL"
 
+SKIPPED = "SKIPPED"
+
 NOT_RUN = "NOT RUN"
 
 EQUATION_DELTA_KEYS = ("equation_delta", "equation_delta_sgd", "equation_delta_usd")
@@ -105,7 +107,9 @@ def sanitize_for_json(value: Any, _depth: int = 0) -> Any:
 def write_utf8_atomic(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     clean_bytes = _clean_surrogates(content).encode("utf-8", errors="replace")
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -166,13 +170,17 @@ def _total_seconds(results: list[dict[str, Any]]) -> float | None:
     if not results:
         return None
     durs = [_seconds_or_none(r.get("duration_seconds")) for r in results]
-    return None if any(s is None for s in durs) else sum(s for s in durs if s is not None)
+    return (
+        None if any(s is None for s in durs) else sum(s for s in durs if s is not None)
+    )
 
 
 def _format_number(value: Decimal) -> str:
     sign = "-" if value < 0 else ""
     size = value.copy_abs()
-    if size == 0 or (DELTA_FIXED_MIN <= size < DELTA_FIXED_MAX and len(size.as_tuple().digits) <= 28):
+    if size == 0 or (
+        DELTA_FIXED_MIN <= size < DELTA_FIXED_MAX and len(size.as_tuple().digits) <= 28
+    ):
         rounded = size.quantize(Decimal("0.01"))
         return sign + (str(rounded) if rounded == size else format(size, "f"))
     return f"{sign}{size:.3E}"
@@ -208,9 +216,11 @@ def _verdict(cases: list[dict[str, Any] | None]) -> str:
     statuses = [_effective_case_status(c) for c in cases]
     if not statuses:
         return NOT_RUN
-    if any(s not in (None, "SKIPPED", PASS) for s in statuses):
+    if any(s not in (None, SKIPPED, PASS) for s in statuses):
         return FAIL
-    return NOT_RUN if any(s in (None, "SKIPPED") for s in statuses) else PASS
+    if any(s == SKIPPED for s in statuses):
+        return SKIPPED
+    return NOT_RUN if any(s is None for s in statuses) else PASS
 
 
 def _cases_by_id(results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -218,7 +228,10 @@ def _cases_by_id(results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for r in results:
         if (cid := _case_id(r)) is not None:
             groups.setdefault(cid, []).append(r)
-    return {cid: next(rec for rec in grp if _verdict([rec]) == _verdict(grp)) for cid, grp in groups.items()}
+    return {
+        cid: next(rec for rec in grp if _verdict([rec]) == _verdict(grp))
+        for cid, grp in groups.items()
+    }
 
 
 def _summary_of(report_data: Any) -> dict[str, Any]:
@@ -242,14 +255,20 @@ def _derived_counts(results: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-def _summary_disagreement(report_data: Any, results: list[dict[str, Any]]) -> str | None:
-    if not isinstance(report_data, dict) or not isinstance(report_data.get("summary"), dict):
+def _summary_disagreement(
+    report_data: Any, results: list[dict[str, Any]]
+) -> str | None:
+    if not isinstance(report_data, dict) or not isinstance(
+        report_data.get("summary"), dict
+    ):
         return None
     summary, derived = _summary_of(report_data), _derived_counts(results)
     mismatches = [
         f"summary.{k}={_text_value(summary.get(k)) or summary.get(k)!r} vs results.{k}={derived[k]}"
         for k in ("total", "passed", "skipped", "failed")
-        if k in summary and summary.get(k) is not None and _whole_number(summary.get(k)) != derived[k]
+        if k in summary
+        and summary.get(k) is not None
+        and _whole_number(summary.get(k)) != derived[k]
     ]
     ratchet = summary.get("ratchet")
     ratchet_enforced = isinstance(ratchet, dict) and ratchet.get("enforced") is True
@@ -276,10 +295,15 @@ def _report_counts(report_data: Any) -> dict[str, int]:
     if results or _summary_disagreement(report_data, results) is not None:
         return derived
     summary = _summary_of(report_data)
-    return {k: fb if (rec := _whole_number(summary.get(k))) is None else rec for k, fb in derived.items()}
+    return {
+        k: fb if (rec := _whole_number(summary.get(k))) is None else rec
+        for k, fb in derived.items()
+    }
 
 
-def _run_passed(report_data: Any, counts: dict[str, int], results: list[dict[str, Any]]) -> bool:
+def _run_passed(
+    report_data: Any, counts: dict[str, int], results: list[dict[str, Any]]
+) -> bool:
     summary = _summary_of(report_data)
     ratchet = summary.get("ratchet")
     if isinstance(ratchet, dict) and ratchet.get("enforced") is True:
@@ -290,7 +314,9 @@ def _run_passed(report_data: Any, counts: dict[str, int], results: list[dict[str
             and ratchet.get("hard_invariant_ok") is True
             and counts["passed"] >= int(ratchet.get("floor_passed", 0))
         )
-    failed_res = sum(1 for r in results if _effective_case_status(r) not in (PASS, "SKIPPED"))
+    failed_res = sum(
+        1 for r in results if _effective_case_status(r) not in (PASS, "SKIPPED")
+    )
     return (
         summary.get("success") is True
         and _summary_disagreement(report_data, results) is None
@@ -313,10 +339,13 @@ def extract_summary_data(report_data: Any) -> dict[str, Any]:
     c2u = get_case_to_ucs()
     ucs = {u for cid in passed_ids for u in c2u.get(cid, ())}
     domains = {UC_TO_DOMAIN[u] for u in ucs if u in UC_TO_DOMAIN}
-    case_verdicts = {cid.removeprefix("case_"): _verdict([c]) for cid, c in sorted(by_id.items())}
+    case_verdicts = {
+        cid.removeprefix("case_"): _verdict([c]) for cid, c in sorted(by_id.items())
+    }
     status = (
         UNKNOWN
-        if not isinstance(report_data, dict) or not isinstance(report_data.get("summary"), dict)
+        if not isinstance(report_data, dict)
+        or not isinstance(report_data.get("summary"), dict)
         else (PASS if _run_passed(rd, counts, results) else FAIL)
     )
     max_val, max_ccy = _largest_delta(results)
@@ -333,7 +362,9 @@ def extract_summary_data(report_data: Any) -> dict[str, Any]:
         "duration_seconds": None if total_sec is None else round(total_sec, 2),
         "max_equation_delta": max_val,
         "max_equation_delta_currency": max_ccy,
-        **{flag: _verdict([by_id.get(cid)]) == PASS for flag, cid in SUMMARY_FLAG_CASES},
+        **{
+            flag: _verdict([by_id.get(cid)]) == PASS for flag, cid in SUMMARY_FLAG_CASES
+        },
         "uc_coverage": f"{len(ucs)}/{len(UC_TO_CASES)}",
         "domains_covered": len(domains),
         "case_verdicts": case_verdicts,
