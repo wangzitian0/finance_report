@@ -26,7 +26,7 @@ Confirm the release tag triggered staging reconcile and passed soak:
 1. Check staging reconcile run status in infra2 (`reconcile-iac-inputs.yml`).
 2. Verify staging health endpoint:
 ```bash
-curl -fsS "https://report-staging.zitian.party/api/health?full=1"
+curl -fsS "https://report-staging.zitian.party/api/health"
 ```
 3. Walk the operator staging flows with real statements when the change touches extraction or reconciliation.
 4. Check quality dashboard freshness at https://wangzitian0.github.io/finance_report/board/ (`FRESH` status and non-empty `scheduled_audit` verdicts).
@@ -36,7 +36,7 @@ Do not declare a release deployed based only on GitHub green:
 1. Verify container image digest on VPS matches the release tag.
 2. Verify public health endpoint:
 ```bash
-curl -fsS "https://report.zitian.party/api/health?full=1"
+curl -fsS "https://report.zitian.party/api/health"
 ```
 3. Verify live database rows or statement parser results.
 4. Production promotion follows `infra2` `release-train` + `close` §3 (`[PROD GATEKEEPER]`, requiring explicit `deploy vX.Y.Z`).

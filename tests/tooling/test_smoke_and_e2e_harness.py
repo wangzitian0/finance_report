@@ -75,7 +75,9 @@ class _SmokeStubServer:
                 cfg["requests"].append(("OPTIONS", rel_path))
                 self.send_response(200)
                 if cfg["include_cors_header"]:
-                    self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", "*"))
+                    self.send_header(
+                        "Access-Control-Allow-Origin", self.headers.get("Origin", "*")
+                    )
                 self.end_headers()
 
             def do_GET(self) -> None:
@@ -92,7 +94,11 @@ class _SmokeStubServer:
                     return
                 if parsed.path == "/api/statements":
                     st = cfg["statements_status"]
-                    body = b'{"status":"unexpected-public"}' if st == 200 else b'{"detail":"Not authenticated"}'
+                    body = (
+                        b'{"status":"unexpected-public"}'
+                        if st == 200
+                        else b'{"detail":"Not authenticated"}'
+                    )
                     self.send_response(st)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -165,7 +171,11 @@ def _head_sha(*, short: bool = False) -> str:
 def _run_smoke(
     base_url: str, *args: str, env_overrides: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    clean_env = {k: v for k, v in os.environ.items() if k not in {"APP_VERSION_REF", "ENVIRONMENT", "MIN_CHECKS"}}
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"APP_VERSION_REF", "ENVIRONMENT", "MIN_CHECKS"}
+    }
     env = {
         **clean_env,
         "SMOKE_READY_ATTEMPTS": "2",
@@ -187,10 +197,10 @@ def _healthy_payload(sha: str) -> dict[str, Any]:
         "status": "healthy",
         "git_sha": sha,
         "checks": {
-            "database": {"status": "present", "required": True},
-            "object_storage": {"status": "present", "required": True},
-            "llm": {"status": "present", "required": True},
-            "market_data": {"status": "present", "required": True},
+            "database": {"ok": True, "detail": "ok"},
+            "object_storage": {"ok": True, "detail": "ok"},
+            "llm": {"ok": True, "detail": "ok"},
+            "market_data": {"ok": True, "detail": "ok"},
         },
     }
 
@@ -204,7 +214,10 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
     no_md = _healthy_payload(sha)
     del no_md["checks"]["market_data"]
     bad_dep = _healthy_payload(sha)
-    bad_dep["checks"]["llm"] = {"status": "absent", "required": True}
+    bad_dep["checks"]["llm"] = {"ok": False, "detail": "failed"}
+    degraded_200 = _healthy_payload(sha)
+    degraded_200["status"] = "degraded"
+    degraded_200["checks"]["database"] = {"ok": False, "detail": "failed"}
 
     with _SmokeStubServer(_healthy_payload(sha)) as srv:
         specs = {
@@ -225,6 +238,11 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
             ),
             "bad_dep": (
                 srv.add_case("bad_dep", bad_dep),
+                ("prod",),
+                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
+            ),
+            "degraded_200": (
+                srv.add_case("degraded_200", degraded_200),
                 ("prod",),
                 {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
             ),
@@ -265,12 +283,16 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
                 {"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
             ),
             "unprotected": (
-                srv.add_case("unprotected", _healthy_payload(sha), statements_status=200),
+                srv.add_case(
+                    "unprotected", _healthy_payload(sha), statements_status=200
+                ),
                 ("prod",),
                 {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
             ),
             "no_cors": (
-                srv.add_case("no_cors", _healthy_payload(sha), include_cors_header=False),
+                srv.add_case(
+                    "no_cors", _healthy_payload(sha), include_cors_header=False
+                ),
                 ("prod",),
                 {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
             ),
@@ -295,7 +317,8 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
         }
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             futs = {
-                name: pool.submit(_run_smoke, url, *args, env_overrides=env) for name, (url, args, env) in specs.items()
+                name: pool.submit(_run_smoke, url, *args, env_overrides=env)
+                for name, (url, args, env) in specs.items()
             }
             out = {name: fut.result() for name, fut in futs.items()}
 
@@ -310,14 +333,29 @@ def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
     assert ("POST", "/api/auth/login") in stg_reqs
     assert out["no_md"].returncode == 1 and "market_data" in out["no_md"].stdout
     assert out["bad_dep"].returncode == 1 and "llm" in out["bad_dep"].stdout
-    assert out["mismatch"].returncode == 1 and "git_sha mismatch" in out["mismatch"].stdout
-    assert out["invalid_mode"].returncode == 2 and "Invalid MODE" in out["invalid_mode"].stdout
-    assert out["local_dev"].returncode == 0 and ("POST", "/api/auth/login") in local_reqs
+    assert out["degraded_200"].returncode == 1
+    assert "Timed out waiting for healthy API Health" in out["degraded_200"].stdout
+    assert (
+        out["mismatch"].returncode == 1 and "git_sha mismatch" in out["mismatch"].stdout
+    )
+    assert (
+        out["invalid_mode"].returncode == 2
+        and "Invalid MODE" in out["invalid_mode"].stdout
+    )
+    assert (
+        out["local_dev"].returncode == 0 and ("POST", "/api/auth/login") in local_reqs
+    )
     assert out["mixed_case"].returncode == 0
     assert out["dev_mode"].returncode == 0
-    assert out["unknown_env"].returncode == 2 and "Unknown ENVIRONMENT" in out["unknown_env"].stdout
+    assert (
+        out["unknown_env"].returncode == 2
+        and "Unknown ENVIRONMENT" in out["unknown_env"].stdout
+    )
     assert out["short_ok"].returncode == 0
-    assert out["short_bad"].returncode == 1 and "git_sha mismatch" in out["short_bad"].stdout
+    assert (
+        out["short_bad"].returncode == 1
+        and "git_sha mismatch" in out["short_bad"].stdout
+    )
     assert out["unprotected"].returncode == 1
     assert out["no_cors"].returncode == 1
     assert out["low_checks"].returncode == 1
@@ -330,7 +368,9 @@ def test_smoke_script_requires_app_version_ref_in_deployed_envs(env_name: str) -
     assert res.returncode == 2 and "APP_VERSION_REF" in res.stdout
 
 
-def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path: Path) -> None:
+def test_reap_orphaned_test_databases_and_lease_lifecycle(
+    monkeypatch, tmp_path: Path
+) -> None:
     ti = rtd
 
     monkeypatch.setattr(
@@ -345,15 +385,21 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
             "finance_report_test_active_ns",
         ],
     )
-    monkeypatch.setattr(rtd, "list_active_databases", lambda **_kw: {"finance_report_test_busy_ns"})
+    monkeypatch.setattr(
+        rtd, "list_active_databases", lambda **_kw: {"finance_report_test_busy_ns"}
+    )
     monkeypatch.setattr(rtd, "load_active_namespaces", lambda: ["active_ns"])
     monkeypatch.setattr(
         rtd.os,
         "kill",
-        lambda pid, _sig: (None if pid == 111 else (_ for _ in ()).throw(ProcessLookupError())),
+        lambda pid, _sig: (
+            None if pid == 111 else (_ for _ in ()).throw(ProcessLookupError())
+        ),
     )
     dropped: list[str] = []
-    monkeypatch.setattr(rtd, "drop_database", lambda db_name, **_kw: dropped.append(db_name) or True)
+    monkeypatch.setattr(
+        rtd, "drop_database", lambda db_name, **_kw: dropped.append(db_name) or True
+    )
     reaped, total = rtd.reap_orphaned_test_databases()
     assert (total, reaped) == (6, 3)
     assert dropped == [
@@ -373,7 +419,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     assert rtd.drop_database("postgres") is False
     assert rtd.drop_database("finance_report_test_bad;DROP") is False
     assert rtd.drop_database("finance_report_test_preflight_999") is True
-    assert sqls == ['DROP DATABASE IF EXISTS "finance_report_test_preflight_999" WITH (FORCE);']
+    assert sqls == [
+        'DROP DATABASE IF EXISTS "finance_report_test_preflight_999" WITH (FORCE);'
+    ]
 
     queries: list[str] = []
 
@@ -389,8 +437,15 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     monkeypatch.delenv("KEEP_TEST_DB", raising=False)
     monkeypatch.setattr(rtd, "_run_psql", _fake_ns_psql)
     assert rtd.drop_namespace_databases("preflight_42") == 2
-    assert any('DROP DATABASE IF EXISTS "finance_report_test_preflight_42" WITH (FORCE);' in q for q in queries)
-    assert any('DROP DATABASE IF EXISTS "finance_report_test_preflight_42_gw0" WITH (FORCE);' in q for q in queries)
+    assert any(
+        'DROP DATABASE IF EXISTS "finance_report_test_preflight_42" WITH (FORCE);' in q
+        for q in queries
+    )
+    assert any(
+        'DROP DATABASE IF EXISTS "finance_report_test_preflight_42_gw0" WITH (FORCE);'
+        in q
+        for q in queries
+    )
 
     lease_file = tmp_path / "active_namespaces.json"
     live_pid = os.getpid()
@@ -417,7 +472,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     monkeypatch.setattr(rtd, "active_worktree_db_names", lambda _r=None: {active_wt_db})
     monkeypatch.setattr(rtd, "is_live_ephemeral_pid", lambda _ns: False)
     ephem_dropped: list[str] = []
-    monkeypatch.setattr(rtd, "drop_database", lambda db, **_kw: ephem_dropped.append(db) or True)
+    monkeypatch.setattr(
+        rtd, "drop_database", lambda db, **_kw: ephem_dropped.append(db) or True
+    )
     reaped_e, _ = rtd.reap_orphaned_test_databases(ephemeral_only=True)
     assert reaped_e == 1 and ephem_dropped == [dead_ephem_db]
     ephem_dropped.clear()
@@ -432,10 +489,19 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     for name in ("finance_report", "postgres", "finance_report_gw0", "", None):
         assert not ti.is_droppable_test_db(name), name
 
-    conftest_lines = (ROOT / "apps/backend/tests/conftest.py").read_text(encoding="utf-8").splitlines()
-    drop_calls = [line for line in conftest_lines if "await _drop_test_database(" in line]
+    conftest_lines = (
+        (ROOT / "apps/backend/tests/conftest.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    drop_calls = [
+        line for line in conftest_lines if "await _drop_test_database(" in line
+    ]
     assert len(drop_calls) == 1
-    assert "is_droppable_test_db(db_name)" in conftest_lines[conftest_lines.index(drop_calls[0]) - 1]
+    assert (
+        "is_droppable_test_db(db_name)"
+        in conftest_lines[conftest_lines.index(drop_calls[0]) - 1]
+    )
 
     assert ti.sanitize_namespace("release/v1.2.3") == "release_v1_2_3"
     dotted_wt = tmp_path / "wt_dotted"
@@ -459,7 +525,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     def _register_worker(idx: int) -> None:
         try:
             barrier.wait(timeout=5)
-            ti.register_namespace(f"ns_{idx}", concurrent_lease_file, tmp_path, pid=live_pid)
+            ti.register_namespace(
+                f"ns_{idx}", concurrent_lease_file, tmp_path, pid=live_pid
+            )
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -469,7 +537,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
     for t in workers:
         t.join(timeout=10)
     assert errors == []
-    assert ti.load_active_namespaces(concurrent_lease_file) == [f"ns_{i}" for i in range(6)]
+    assert ti.load_active_namespaces(concurrent_lease_file) == [
+        f"ns_{i}" for i in range(6)
+    ]
 
     # Legacy duplicate isolation modules and dead 0-caller exports must remain deleted.
     assert not (ROOT / "apps/backend/tests/_support/db_isolation.py").exists()
@@ -481,7 +551,9 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(monkeypatch, tmp_path:
 def test_no_db_marker_lazy_db_and_excludes_integration() -> None:
     import ast
 
-    conftest_text = (ROOT / "apps/backend/tests/conftest.py").read_text(encoding="utf-8")
+    conftest_text = (ROOT / "apps/backend/tests/conftest.py").read_text(
+        encoding="utf-8"
+    )
     tree = ast.parse(conftest_text)
     guarded_fns: dict[str, list[str]] = {}
     for node in tree.body:
@@ -492,9 +564,10 @@ def test_no_db_marker_lazy_db_and_excludes_integration() -> None:
             guarded_fns[node.name] = [ast.unparse(stmt) for stmt in node.body[:2]]
     assert set(guarded_fns) == {"db_engine", "patch_database_connection"}
     for fn_name, first_stmts in guarded_fns.items():
-        assert any("get_closest_marker('no_db')" in s or 'get_closest_marker("no_db")' in s for s in first_stmts), (
-            f"{fn_name} must short-circuit on no_db marker before touching DB fixtures"
-        )
+        assert any(
+            "get_closest_marker('no_db')" in s or 'get_closest_marker("no_db")' in s
+            for s in first_stmts
+        ), f"{fn_name} must short-circuit on no_db marker before touching DB fixtures"
 
     integration_dir = ROOT / "apps/backend/tests/integration"
     forbidden = [
@@ -502,13 +575,18 @@ def test_no_db_marker_lazy_db_and_excludes_integration() -> None:
         for p in sorted(integration_dir.rglob("test_*.py"))
         if "mark.no_db" in p.read_text(encoding="utf-8")
     ]
-    assert forbidden == [], f"Integration tests must not carry pytest.mark.no_db: {forbidden}"
+    assert forbidden == [], (
+        f"Integration tests must not carry pytest.mark.no_db: {forbidden}"
+    )
     unit_no_db = [
         p
         for p in sorted((ROOT / "apps/backend/tests").rglob("test_*.py"))
-        if not p.is_relative_to(integration_dir) and "mark.no_db" in p.read_text(encoding="utf-8")
+        if not p.is_relative_to(integration_dir)
+        and "mark.no_db" in p.read_text(encoding="utf-8")
     ]
-    assert unit_no_db, "Expected at least one non-integration test using pytest.mark.no_db"
+    assert unit_no_db, (
+        "Expected at least one non-integration test using pytest.mark.no_db"
+    )
 
 
 def _make_poll_client(steps: list[tuple[dict, list[dict]]]) -> httpx.AsyncClient:
@@ -553,7 +631,9 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
                 statement_id="stmt-1",
                 timeout_ms=5000,
                 poll_seconds=0.0,
-                fetch_entries=lambda _st: asyncio.sleep(0, result=(True, [{"id": "je-1"}])),
+                fetch_entries=lambda _st: asyncio.sleep(
+                    0, result=(True, [{"id": "je-1"}])
+                ),
             )
 
     stmt, entries = asyncio.run(_run())
@@ -636,7 +716,9 @@ def test_version_check_pin_matches_tag_or_short_sha(
         VERSION_CHECK_COMMIT,
     )
     for served in ("v0.2.91", "0000000"):
-        with pytest.raises(AssertionError, match="does not match pinned target v0.2.92"):
+        with pytest.raises(
+            AssertionError, match="does not match pinned target v0.2.92"
+        ):
             assert_pinned_deployment(
                 {"git_sha": served, "version": served},
                 "v0.2.92",
@@ -663,7 +745,9 @@ def test_pytest_sessionstart_skips_verify_on_xdist_worker(
         "verify_session_target",
         lambda *_a, **_kw: calls.append("called"),
     )
-    e2e_conftest.pytest_sessionstart(SimpleNamespace(config=SimpleNamespace(workerinput={"workerid": "gw0"})))
+    e2e_conftest.pytest_sessionstart(
+        SimpleNamespace(config=SimpleNamespace(workerinput={"workerid": "gw0"}))
+    )
     assert calls == []
 
 
@@ -692,7 +776,11 @@ def test_verify_session_target_retries_transient_timeout(
 
     monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
     monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
-    session = SimpleNamespace(config=SimpleNamespace(pluginmanager=SimpleNamespace(get_plugin=lambda _n: None)))
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _n: None)
+        )
+    )
     jh.verify_session_target(
         session,
         app_url="https://report-staging.example",
@@ -746,11 +834,18 @@ def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
             return None
 
         def post(self, path: str, *, json: dict[str, Any]) -> Any:
-            if path == "/api/auth/register" and "bsb_001_straits_capital" in json["display_name"]:
+            if (
+                path == "/api/auth/register"
+                and "bsb_001_straits_capital" in json["display_name"]
+            ):
                 return SimpleNamespace(status_code=500, text="register boom")
-            return SimpleNamespace(status_code=201, json=lambda: {"access_token": "tok"})
+            return SimpleNamespace(
+                status_code=201, json=lambda: {"access_token": "tok"}
+            )
 
-    def _fake_verify(client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any) -> dict[str, Any]:
+    def _fake_verify(
+        client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any
+    ) -> dict[str, Any]:
         assert client.headers["Authorization"] == "Bearer tok"
         seen_specs.append(spec.fixture_id)
         return {
@@ -809,7 +904,9 @@ def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
                 json=lambda: {"access_token": f"tok-{json['display_name']}"},
             )
 
-    def _concurrent_verify(client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any) -> dict[str, Any]:
+    def _concurrent_verify(
+        client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any
+    ) -> dict[str, Any]:
         client_ids[spec.fixture_id] = id(client)
         auth_headers[spec.fixture_id] = client.headers["Authorization"]
         barrier.wait()
@@ -822,7 +919,9 @@ def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
 
     with monkeypatch.context() as mp:
         mp.setattr(httpx, "Client", _ConcurrentClient)
-        mp.setattr(oracle_mod, "run_live_pdf_statement_verification", _concurrent_verify)
+        mp.setattr(
+            oracle_mod, "run_live_pdf_statement_verification", _concurrent_verify
+        )
         par_report = tmp_path / "parallel.json"
         par_rc = oracle_mod.main(
             [
@@ -838,20 +937,31 @@ def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
                 str(par_report),
             ]
         )
-    assert par_rc == 0 and len(set(client_ids.values())) == 2 and len(set(auth_headers.values())) == 2
-    assert [r["fixture_id"] for r in json.loads(par_report.read_text(encoding="utf-8"))["results"]] == [
+    assert (
+        par_rc == 0
+        and len(set(client_ids.values())) == 2
+        and len(set(auth_headers.values())) == 2
+    )
+    assert [
+        r["fixture_id"]
+        for r in json.loads(par_report.read_text(encoding="utf-8"))["results"]
+    ] == [
         "bsb_001_straits_capital",
         "dbs_statement_fixture",
     ]
 
     manifest = oracle_mod.yaml.safe_load(
-        (oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text(encoding="utf-8")
+        (oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     by_id = {c["id"]: c for c in manifest["checks"]}
     tokens = shlex.split(by_id["pdf_corpus_oracle"]["argv"][2].split("&&", 1)[1])
     assert tokens[:3] == ["python", "-m", "tests.benchmarks.pdf_corpus_oracle"]
     assert tokens[tokens.index("--json-report") + 1].endswith("pdf_corpus_oracle.json")
-    assert tokens[tokens.index("--output-summary") + 1].endswith("pdf_corpus_oracle_summary.json")
+    assert tokens[tokens.index("--output-summary") + 1].endswith(
+        "pdf_corpus_oracle_summary.json"
+    )
 
 
 def _load_seed_fx_rates():
@@ -886,13 +996,24 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     seed_fx_rates = _load_seed_fx_rates()
-    with patch.object(seed_fx_rates.settings, "database_url", "postgresql+asyncpg://localhost/test"):
-        assert seed_fx_rates.get_database_url("local") == "postgresql+asyncpg://localhost/test"
+    with patch.object(
+        seed_fx_rates.settings, "database_url", "postgresql+asyncpg://localhost/test"
+    ):
+        assert (
+            seed_fx_rates.get_database_url("local")
+            == "postgresql+asyncpg://localhost/test"
+        )
 
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://staging-host/db")
-    assert seed_fx_rates.get_database_url("staging") == "postgresql+asyncpg://staging-host/db"
+    assert (
+        seed_fx_rates.get_database_url("staging")
+        == "postgresql+asyncpg://staging-host/db"
+    )
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://prod-host/db")
-    assert seed_fx_rates.get_database_url("production") == "postgresql+asyncpg://prod-host/db"
+    assert (
+        seed_fx_rates.get_database_url("production")
+        == "postgresql+asyncpg://prod-host/db"
+    )
     monkeypatch.delenv("DATABASE_URL", raising=False)
     for env_name in ("staging", "production"):
         with pytest.raises(SystemExit) as exc:
@@ -922,7 +1043,9 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
             "get_database_url",
             return_value="postgresql+asyncpg://localhost/test",
         ),
-        patch("common.pricing.seed_fx_rates.create_async_engine", return_value=mock_engine),
+        patch(
+            "common.pricing.seed_fx_rates.create_async_engine", return_value=mock_engine
+        ),
         patch("common.pricing.seed_fx_rates.async_sessionmaker", return_value=mock_sm),
     ):
         await seed_fx_rates.seed_fx_rates("local")
@@ -930,10 +1053,18 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     mock_session.commit.assert_awaited_once()
     mock_engine.dispose.assert_awaited_once()
     out = capsys.readouterr().out
-    assert "USD/USD" in out and "Seeded 7 FX rates" in out and "Unrealized FX gain: 300 SGD" in out
+    assert (
+        "USD/USD" in out
+        and "Seeded 7 FX rates" in out
+        and "Unrealized FX gain: 300 SGD" in out
+    )
 
-    mock_rate = MagicMock(base_currency="USD", quote_currency="SGD", rate=Decimal("1.28"))
-    mock_engine2, mock_sm2, mock_session2 = _make_mock_session(existing_rates=[mock_rate])
+    mock_rate = MagicMock(
+        base_currency="USD", quote_currency="SGD", rate=Decimal("1.28")
+    )
+    mock_engine2, mock_sm2, mock_session2 = _make_mock_session(
+        existing_rates=[mock_rate]
+    )
     monkeypatch.setattr("builtins.input", lambda _: "y")
     with (
         patch.object(
@@ -948,9 +1079,14 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
         patch("common.pricing.seed_fx_rates.async_sessionmaker", return_value=mock_sm2),
     ):
         await seed_fx_rates.seed_fx_rates("local")
-    assert mock_session2.execute.await_count == 2 and "Deleted existing rates" in capsys.readouterr().out
+    assert (
+        mock_session2.execute.await_count == 2
+        and "Deleted existing rates" in capsys.readouterr().out
+    )
 
-    mock_engine3, mock_sm3, mock_session3 = _make_mock_session(existing_rates=[mock_rate])
+    mock_engine3, mock_sm3, mock_session3 = _make_mock_session(
+        existing_rates=[mock_rate]
+    )
     monkeypatch.setattr("builtins.input", lambda _: "n")
     with (
         patch.object(
@@ -968,7 +1104,9 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     mock_session3.commit.assert_not_awaited()
     assert "Aborted" in capsys.readouterr().out
 
-    monkeypatch.setattr("sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "local"])
+    monkeypatch.setattr(
+        "sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "local"]
+    )
     with (
         patch(
             "common.pricing.seed_fx_rates.seed_fx_rates",
@@ -993,7 +1131,9 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     mock_seed.assert_called_once_with("local")
     assert "Error seeding FX rates" in capsys.readouterr().out
 
-    monkeypatch.setattr("sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "staging"])
+    monkeypatch.setattr(
+        "sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "staging"]
+    )
     with (
         patch(
             "common.pricing.seed_fx_rates.seed_fx_rates",
@@ -1006,7 +1146,9 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     mock_run2.assert_called_once()
 
 
-def test_pdf_fixture_generator_runs_module_from_repo_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pdf_fixture_generator_runs_module_from_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Invoke the PDF fixture generator as a module from REPO_ROOT."""
     monkeypatch.setenv("STRICT_E2E_GATES", "1")
     monkeypatch.chdir(tmp_path)
@@ -1021,13 +1163,19 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
     import ast
 
     tree = ast.parse((ROOT / "tests/e2e/conftest.py").read_text(encoding="utf-8"))
-    browser_fn = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "browser")
+    browser_fn = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "browser"
+    )
     assert any(
         isinstance(dec, ast.Call)
         and isinstance(dec.func, ast.Attribute)
         and dec.func.attr == "fixture"
         and any(
-            kw.arg == "scope" and isinstance(kw.value, ast.Constant) and kw.value.value == "session"
+            kw.arg == "scope"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value == "session"
             for kw in dec.keywords
         )
         for dec in browser_fn.decorator_list
@@ -1059,9 +1207,13 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
     from tests.e2e import test_ai_provider_connectivity as probe_mod
     from tests.e2e.conftest import TestConfig
 
-    fake_state = SimpleNamespace(email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1")
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
     released: list[object] = []
-    monkeypatch.setattr(probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state))
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
 
     def _fake_release(state: object) -> None:
         released.append(state)
@@ -1086,7 +1238,9 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
         await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
 
     mock_client.post.assert_awaited_once()
-    assert mock_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-1"
+    assert (
+        mock_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-1"
+    )
     assert released == [fake_state]
 
 
@@ -1110,10 +1264,16 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
             text = path.read_text(encoding="utf-8")
             rel = path.relative_to(ROOT).as_posix()
             for m in re.finditer(r'register_e2e_user\([^,]+,\s*"([^"]+)"', text):
-                candidate_emails.append((rel, f"{m.group(1)}-deadbeef@test.example.com"))
+                candidate_emails.append(
+                    (rel, f"{m.group(1)}-deadbeef@test.example.com")
+                )
             for m in re.finditer(r'create_ephemeral_client\(\s*"([^"]+)"\s*\)', text):
-                candidate_emails.append((rel, f"{m.group(1)}_deadbeef@test.example.com"))
-            for m in re.finditer(r'f["\']([^"\']*?@[A-Za-z0-9.-]+\.[A-Za-z]{2,})["\']', text):
+                candidate_emails.append(
+                    (rel, f"{m.group(1)}_deadbeef@test.example.com")
+                )
+            for m in re.finditer(
+                r'f["\']([^"\']*?@[A-Za-z0-9.-]+\.[A-Za-z]{2,})["\']', text
+            ):
                 raw = m.group(1)
                 if raw.startswith("{prefix}"):
                     continue
@@ -1126,7 +1286,9 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
         for rel, email in candidate_emails
         if email not in PERSISTENT_TEST_EMAILS and not purge_re.match(email)
     ]
-    assert unreclaimable == [], f"Generated test emails will not be reclaimed by account_purge.py: {unreclaimable}"
+    assert unreclaimable == [], (
+        f"Generated test emails will not be reclaimed by account_purge.py: {unreclaimable}"
+    )
 
 
 @pytest.mark.asyncio
@@ -1164,11 +1326,15 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     lines: list[str] = []
     session = SimpleNamespace(
         config=SimpleNamespace(
-            pluginmanager=SimpleNamespace(get_plugin=lambda _n: SimpleNamespace(write_line=lines.append))
+            pluginmanager=SimpleNamespace(
+                get_plugin=lambda _n: SimpleNamespace(write_line=lines.append)
+            )
         )
     )
     monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
-    jh.verify_session_target(session, app_url="https://report-staging.example", expected_sha="v0.3.19")
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
     assert seen_urls == ["https://report-staging.example/api/health"]
     assert any("edge location SIN" in line for line in lines)
 
@@ -1182,7 +1348,9 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         return _HdrResp(b'{"status": "alive"}', "xyz-LAX")
 
     monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen_no_cf_ray)
-    jh.verify_session_target(session, app_url="https://report-staging.example", expected_sha="v0.3.19")
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
     assert seen_urls == [
         "https://report-staging.example/api/health",
         "https://report-staging.example/api/livez",
@@ -1200,8 +1368,14 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
             for n in tree.body
             if isinstance(n, (ast.Import, ast.ImportFrom))
             and (
-                (isinstance(n, ast.ImportFrom) and (n.module or "").startswith("playwright"))
-                or (isinstance(n, ast.Import) and any(a.name.startswith("playwright") for a in n.names))
+                (
+                    isinstance(n, ast.ImportFrom)
+                    and (n.module or "").startswith("playwright")
+                )
+                or (
+                    isinstance(n, ast.Import)
+                    and any(a.name.startswith("playwright") for a in n.names)
+                )
             )
         ]
         assert top_imports == [], f"{rel} must lazy-import playwright: {top_imports}"
@@ -1223,20 +1397,26 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
                 json=lambda: {"id": "user-1", "access_token": "tok-1"},
             )
 
-        async def patch(self, _url: str, *, json: dict[str, Any], headers: dict[str, str]) -> Any:
+        async def patch(
+            self, _url: str, *, json: dict[str, Any], headers: dict[str, str]
+        ) -> Any:
             _ = headers
             patch_calls.append(json)
             return MagicMock(status_code=200)
 
     monkeypatch.setattr(jh.httpx, "AsyncClient", lambda **_kw: _FakeClient())
-    await jh.register_e2e_user("https://app.example", "e2e-core", disable_auto_accept=True)
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-core", disable_auto_accept=True
+    )
     await jh.register_e2e_user(
         "https://app.example",
         "e2e-llm",
         disable_auto_accept=True,
         disable_ai_classification=False,
     )
-    await jh.register_e2e_user("https://app.example", "e2e-default", disable_auto_accept=False)
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-default", disable_auto_accept=False
+    )
     assert patch_calls == [
         {"auto_accept_ai_suggestions": False, "enable_ai_classification": False},
         {"auto_accept_ai_suggestions": False},
@@ -1266,19 +1446,30 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         ),
     ):
         req = SimpleNamespace(
-            node=SimpleNamespace(get_closest_marker=lambda name, m=markers: object() if name in m else None)
+            node=SimpleNamespace(
+                get_closest_marker=lambda name, m=markers: object()
+                if name in m
+                else None
+            )
         )
         gen = e2e_conftest.authenticated_page_unique.__wrapped__(MagicMock(), req)
         await anext(gen)
         with pytest.raises(StopAsyncIteration):
             await anext(gen)
-        assert recorded_reg[-1]["disable_auto_accept"] is expected["disable_auto_accept"]
-        assert recorded_reg[-1]["disable_ai_classification"] is expected["disable_ai_classification"]
+        assert (
+            recorded_reg[-1]["disable_auto_accept"] is expected["disable_auto_accept"]
+        )
+        assert (
+            recorded_reg[-1]["disable_ai_classification"]
+            is expected["disable_ai_classification"]
+        )
 
     # 4. tests/e2e/requirements.txt pins all declared dependencies.
     req_lines = [
         line.strip()
-        for line in (ROOT / "tests/e2e/requirements.txt").read_text(encoding="utf-8").splitlines()
+        for line in (ROOT / "tests/e2e/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
     assert req_lines and all("==" in line for line in req_lines), req_lines

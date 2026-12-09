@@ -114,6 +114,54 @@ check_endpoint() {
     return 1
 }
 
+wait_for_health() {
+    CHECK_COUNT=$((CHECK_COUNT + 1))
+    local name="$1"
+    local url="$2"
+    local max_attempts="${SMOKE_READY_ATTEMPTS:-30}"
+    local sleep_seconds="${SMOKE_READY_SLEEP_SECONDS:-5}"
+    local poll_params=""
+    poll_params="$("$PYTHON_BIN" -c '
+import sys
+attempts = max(1, int(sys.argv[1]))
+step = float(sys.argv[2])
+interval = step if step > 0 else 0.1
+timeout = attempts * interval if step > 0 else max(0.3, attempts * interval)
+print(f"{timeout:.2f} {interval:.2f}")
+' "$max_attempts" "$sleep_seconds" 2>/dev/null || echo "60 2")"
+    local poll_timeout="${poll_params%% *}"
+    local poll_interval="${poll_params##* }"
+
+    if "$PYTHON_BIN" -c 'import infra2_sdk.delivery' 2>/dev/null; then
+        if "$PYTHON_BIN" -m infra2_sdk.delivery poll --url "$url" --timeout-seconds "$poll_timeout" --interval-seconds "$poll_interval"; then
+            echo "✓ Ready: $name (healthy)"
+            return 0
+        fi
+        echo "✗ Timed out waiting for healthy $name ($url)"
+        return 1
+    fi
+
+    local attempt=1
+    while [ "$attempt" -le "$max_attempts" ]; do
+        local body=""
+        body="$(curl -fsS --connect-timeout 5 --max-time 15 "$url" 2>/dev/null || true)"
+        if [ -n "$body" ] && printf '%s' "$body" | "$PYTHON_BIN" -c '
+import json, sys
+data = json.load(sys.stdin)
+st = str(data.get("status") or "").strip().lower() if isinstance(data, dict) else ""
+sys.exit(0 if (isinstance(data, dict) and data.get("ok") is not False and st in {"healthy", "ready", "alive", "ok", "pass"}) else 1)
+' 2>/dev/null; then
+            echo "✓ Ready: $name (healthy)"
+            return 0
+        fi
+        echo "Waiting for $name ($url) - attempt $attempt/$max_attempts..."
+        sleep "$sleep_seconds"
+        attempt=$((attempt + 1))
+    done
+    echo "✗ Timed out waiting for healthy $name ($url)"
+    return 1
+}
+
 wait_for_endpoint() {
     CHECK_COUNT=$((CHECK_COUNT + 1))
     local name="$1"
@@ -180,7 +228,7 @@ advisory_checks = data.get("advisory_checks") if isinstance(data.get("advisory_c
 if not isinstance(checks, dict) or not checks:
     raise SystemExit("health response contains no checks")
 def _entry_ok(entry: object) -> bool:
-    return isinstance(entry, dict) and (entry.get("ok") is True or entry.get("status") == "present")
+    return isinstance(entry, dict) and entry.get("ok") is True
 for dep in ("database", "object_storage"):
     entry = checks.get(dep)
     if not _entry_ok(entry):
@@ -215,7 +263,7 @@ case "$MIN_CHECKS" in
 esac
 
 echo "--- Readiness Check ---"
-wait_for_endpoint "API Health" "$BASE_URL/api/health" || FAILED=1
+wait_for_health "API Health" "$BASE_URL/api/health" || FAILED=1
 wait_for_endpoint "Frontend Ready" "$BASE_URL/" || FAILED=1
 
 echo "--- Dependency & Version Parity Check ---"

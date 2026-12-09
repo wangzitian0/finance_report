@@ -38,7 +38,7 @@ dependencies = [
     # own OTel traces/metrics/logs, JSON logging, and `/health` (while `main.py` keeps
     # `/livez` for `infra2` compose healthcheck compatibility).
     # The `llm` extra installs `pydantic-ai-slim[openai,openrouter,zai]`: `create_llm_agent` is the one model entry point (#3153).
-    "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.9/infra2_sdk-4.15.9-py3-none-any.whl",
+    "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.11/infra2_sdk-4.15.11-py3-none-any.whl",
 ]
 
 [dependency-groups]
@@ -51,7 +51,6 @@ dev = [
     "pytest-timeout>=2.3.1",
     # Replay of recorded model calls: `pytest --record-mode=none|rewrite` (#3153).
     "pytest-recording>=0.15,<1",
-    "httpx>=0.27.0",
     "ruff>=0.4.0",
     "reportlab>=4.0.0",
     "factory-boy>=3.3.0",

@@ -51,6 +51,46 @@
       "empty_ok": true,
       "group": "Frontend",
       "description": "URL of the OpenPanel script. The content security policy allows its origin. Empty uses the OpenPanel default."
+    },
+    {
+      "field": "openpanel_client_id",
+      "env": "OPENPANEL_CLIENT_ID",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "telemetry",
+      "description": "OpenPanel browser analytics client id. Empty disables browser analytics."
+    },
+    {
+      "field": "openpanel_api_url",
+      "env": "OPENPANEL_API_URL",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "telemetry",
+      "description": "OpenPanel track API URL forwarded to the Next.js OpenPanel script."
+    },
+    {
+      "field": "openpanel_environment",
+      "env": "OPENPANEL_ENVIRONMENT",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "telemetry",
+      "description": "Deployment environment tag attached to browser OpenPanel analytics events."
+    },
+    {
+      "field": "next_public_app_url",
+      "env": "NEXT_PUBLIC_APP_URL",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "Frontend",
+      "description": "Canonical public URL of the frontend application."
     }
   ]
 }

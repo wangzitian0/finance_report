@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
@@ -44,13 +45,24 @@ def _build_s3_client(
     region: str,
 ) -> tuple[Any, S3 | None]:
     if isinstance(endpoint_url, str) and endpoint_url.strip():
-        sdk_s3 = S3(
-            bucket=bucket,
-            endpoint_url=endpoint_url,
-            access_key_id=access_key_id or "",
-            secret_access_key=secret_access_key or "",
-            region=region,
-            use_path_style=True,
+        use_env = (
+            os.environ.get("S3_ENDPOINT", "").strip() == endpoint_url.strip()
+            and os.environ.get("S3_BUCKET", "").strip() == bucket
+            and os.environ.get("S3_ACCESS_KEY", "").strip() == (access_key_id or "")
+            and os.environ.get("S3_SECRET_KEY", "").strip() == (secret_access_key or "")
+            and (os.environ.get("S3_REGION", "").strip() or "us-east-1") == region
+        )
+        sdk_s3 = (
+            S3.from_env()
+            if use_env
+            else S3(
+                bucket=bucket,
+                endpoint_url=endpoint_url,
+                access_key_id=access_key_id or "",
+                secret_access_key=secret_access_key or "",
+                region=region,
+                use_path_style=True,
+            )
         )
         return sdk_s3.client(), sdk_s3
     # Moto-backed tests unset `s3_endpoint` (None) so boto3 routes requests in-process without a live server.

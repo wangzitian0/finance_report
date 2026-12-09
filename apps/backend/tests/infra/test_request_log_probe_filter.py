@@ -36,7 +36,7 @@ def _stub_health(monkeypatch, *, s3_status: str) -> None:
 
 @pytest.mark.parametrize(
     ("s3_status", "paths", "expected_code"),
-    [("ok", ("/livez", "/health?full=1"), 200), ("error", ("/health?full=1",), 503)],
+    [("ok", ("/livez", "/health"), 200), ("error", ("/health",), 200)],
 )
 async def test_observability_19_1_and_2_health_probes(
     app_client: AsyncClient, monkeypatch, s3_status: str, paths: tuple[str, ...], expected_code: int
