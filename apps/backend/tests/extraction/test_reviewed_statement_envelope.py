@@ -12,6 +12,7 @@ from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.orm.trace_record import TraceRecordParentRow
 from src.extraction import BankStatementStatus
 from src.extraction.base.result import (
+    ExtractedPositionFact,
     ExtractedTransactionFact,
     ExtractionMethod,
     SourceProvenance,
@@ -19,6 +20,7 @@ from src.extraction.base.result import (
     StatementExtractionResult,
     StatementSourceType,
 )
+from src.extraction.base.reviewed_statement_envelope import supports_reviewed_statement_envelope
 from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeCommand,
@@ -27,6 +29,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     current_reviewed_statement_envelope,
     persist_statement_extraction_result,
 )
+from src.extraction.extension.statement_contribution import resolve_statement_contribution
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
@@ -406,3 +409,90 @@ async def test_confirming_one_sibling_statement_leaves_other_sibling_currency_un
     assert txn_usd.currency_unresolved is True
     assert txn_usd.currency_resolved_by is None
     assert stmt_usd.currency is None
+
+
+async def test_position_snapshot_missing_institution_can_confirm_reviewed_envelope(db, test_user):
+    """#3167: POSITION_SNAPSHOT missing only institution/period accepts reviewed envelope confirmation."""
+    user_id = test_user.id
+    digest = "e" * 64
+    statement = StatementSummary(
+        user_id=user_id,
+        file_hash=digest,
+        institution=None,
+        account_last4="8888",
+        currency="USD",
+        period_start=date(2026, 6, 30),
+        period_end=date(2026, 6, 30),
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("0.00"),
+        status=BankStatementStatus.PARSED,
+    )
+    account = await make_account(db, user_id, name="Interactive Brokers - USD", type=AccountType.ASSET)
+    account.currency = "USD"
+    db.add(statement)
+    await db.flush()
+
+    pos_result = StatementExtractionResult.create(
+        producer_version="brokerage-parser@1",
+        source_content_digest=digest,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        institution=None,
+        account_last4="8888",
+        period_start=date(2026, 6, 30),
+        period_end=date(2026, 6, 30),
+        balances=(),
+        transactions=(),
+        positions=(
+            ExtractedPositionFact(
+                fact_id="pos-aapl-1",
+                symbol="AAPL",
+                quantity=Decimal("10"),
+                market_value=Decimal("2000.00"),
+                currency="USD",
+                confidence=Decimal("0.92"),
+            ),
+        ),
+        confidence=Decimal("0.92"),
+        balance_validated=None,
+        warnings=(),
+        review_reasons=("source is missing required facts: institution",),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.LIVE_LLM, provider="openrouter", model="m@1"
+        ),
+        statement_currency="USD",
+    )
+    assert pos_result.missing_required_facts == ("institution",)
+    assert supports_reviewed_statement_envelope(pos_result) is True
+
+    emitter = TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry()))
+    traces = build_extraction_trace_records(
+        pos_result,
+        user_id=user_id,
+        execution_id=f"test:{statement.id}:result:{pos_result.result_id}",
+        occurred_at=datetime.now(UTC),
+    )
+    await emitter.emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=pos_result, source_trace_record_id=traces[0].record_id
+    )
+
+    command = ReviewedStatementEnvelopeCommand(
+        source_result_digest=pos_result.content_digest,
+        account_id=account.id,
+        currency="USD",
+        period_start=date(2026, 6, 30),
+        period_end=date(2026, 6, 30),
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("0.00"),
+        institution="Interactive Brokers",
+        rationale="Logo states Interactive Brokers on page 1.",
+    )
+    envelope = await _confirm(db, user_id=user_id, statement_id=statement.id, command=command)
+    await db.refresh(statement)
+    contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=statement.id)
+
+    assert envelope.institution == "Interactive Brokers"
+    assert statement.institution == "Interactive Brokers"
+    assert contribution.is_authoritative is True
+    assert contribution.account_id == account.id

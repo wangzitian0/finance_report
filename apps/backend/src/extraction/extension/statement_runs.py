@@ -504,7 +504,7 @@ async def start_user_extract_run(
     statement.status = BankStatementStatus.PARSING
     statement.validation_error = None
     # A new extraction gives new rows. The reviewer confirmed the rows of the earlier one (#3178).
-    statement.stage1_conflicts_resolved_at = None
+    statement.clear_conflict_resolution()
     return StartedRun(run_id=run.id, statement=statement, content=content)
 
 

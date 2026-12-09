@@ -39,6 +39,7 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
+    acquire_user_statement_approval_lock,
     approve_statement_with_transactions,
     resolve_statement_transactions,
 )
@@ -1091,6 +1092,7 @@ async def auto_approve_parsed_candidate(
     `try_auto_approve_high_confidence_statement` consumes is set here. `ignore_run_id` is the classify run that the
     caller ends in the same transaction. The caller commits.
     """
+    await acquire_user_statement_approval_lock(db, user_id)
     statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))
     if statement is None:
         return 0

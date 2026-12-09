@@ -486,6 +486,12 @@ class ResolveConflictsRequest(BaseModel):
     """The reviewer confirms that the listed candidates are different transactions. The call links no rows."""
 
     note: Annotated[str, Field(max_length=500)] | None = None
+    expected_source_result_digest: str | None = Field(
+        default=None,
+        min_length=64,
+        max_length=64,
+        description="Optional current source result digest (#2966) to guard against stale conflict resolution.",
+    )
 
 
 class ReviewConflictsResolveResponse(BaseModel):

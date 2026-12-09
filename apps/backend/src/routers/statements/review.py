@@ -215,6 +215,7 @@ async def approve_statement_stage1(
 ) -> Stage1ApprovalResponse:
     """Stage 1: Approve statement with balance validation."""
     db, user_id = ctx.db, ctx.user_id
+    await _pkg.acquire_user_statement_approval_lock(db, user_id)
     statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
     # The approve posts the current extraction result. The request names the result that the reviewer saw, so a
     # result that a rerun wrote after the page loaded gives 409 below and is not posted unseen (#3025).
@@ -298,6 +299,14 @@ async def get_review_conflicts(statement_id: UUID, ctx: ReadCtx) -> ReviewConfli
 
     duplicates, transfer_pairs = _pkg.find_statement_review_conflicts(transactions)
     other_matches = await _pkg.find_other_account_statement_matches(db, statement, transactions)
+    current_result = (
+        await _pkg.get_current_statement_extraction_result(
+            db, user_id=user_id, statement_id=statement_id, statement=statement
+        )
+        if statement.current_extraction_result_id is not None
+        else None
+    )
+    current_digest = current_result.content_digest if current_result is not None else None
     return ReviewConflictsResponse(
         duplicates=[_candidate(txn) for txn in duplicates],
         transfer_pairs=[_candidate(txn) for txn in transfer_pairs],
@@ -310,7 +319,7 @@ async def get_review_conflicts(statement_id: UUID, ctx: ReadCtx) -> ReviewConfli
             )
             for match in other_matches
         ],
-        resolved=statement.stage1_conflicts_resolved_at is not None
+        resolved=_pkg.conflict_resolution_is_current(statement, current_digest)
         and not _pkg.other_account_matches_not_confirmed(statement, other_matches),
     )
 
@@ -323,7 +332,12 @@ async def resolve_review_conflicts(
 ) -> ReviewConflictsResolveResponse:
     """Record that the reviewer saw the Stage-1 candidates and confirms different transactions (#962, #2958)."""
     db, user_id = ctx.db, ctx.user_id
-    statement = await _pkg.resolve_statement_conflicts(db, statement_id, user_id)
+    statement = await _pkg.resolve_statement_conflicts(
+        db,
+        statement_id,
+        user_id,
+        expected_source_result_digest=request.expected_source_result_digest if request else None,
+    )
     resolved_at = statement.stage1_conflicts_resolved_at
     await db.flush()
 
