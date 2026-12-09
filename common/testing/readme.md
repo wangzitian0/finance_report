@@ -21,7 +21,7 @@ Domain packages verify invariants through focused backend/frontend tests, while 
 
 ### E2E extension layer
 
-Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_provider`, `market_data`, `deployed_env`, `state_sensitive`, `audited`). Deterministic provider-free UI specs form `staging_core_e2e` and `preview_minimum_e2e`; `--run` executes them in `matrix.stage_parallelism()` pytest-xdist workers (#3241); live-LLM checks (`canary` and `audit_replay`), `ai_provider_connectivity`, `market_data_e2e`, and `core_journey` (`CORE_JOURNEY_ONLY_FILES`) run in `scheduled_audit`. Diagnostic hooks capture `e2e_rate_limit.py` 429s, E2E failure bundles, `transport_retry.py` reconnects, and `description_fidelity.py`.
+Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_provider`, `market_data`, `deployed_env`, `state_sensitive`, `audited`). Deterministic provider-free UI specs form `core_e2e` across preview, staging, and scheduled audits; `--run` executes them in `matrix.stage_parallelism()` pytest-xdist workers (#3241); live-LLM checks (`canary` and `audit_replay`), `ai_provider_connectivity`, `market_data_e2e`, and `core_journey` (`CORE_JOURNEY_ONLY_FILES`) run in `scheduled_audit`. Diagnostic hooks capture `e2e_rate_limit.py` 429s, E2E failure bundles, `transport_retry.py` reconnects, and `description_fidelity.py`.
 
 ### Fast interception
 

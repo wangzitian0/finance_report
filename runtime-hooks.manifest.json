@@ -59,51 +59,18 @@
       }
     },
     {
-      "id": "preview_minimum_e2e",
+      "id": "core_e2e",
       "argv": [
         "python",
         "-m",
         "common.testing.test_selection",
         "--stage",
-        "preview_minimum_e2e",
+        "core_e2e",
         "--run"
       ],
       "needs": [
         "code",
         "running_service"
-      ],
-      "writes": true,
-      "accepts_scale": false,
-      "timeout_seconds": 240,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "preview-only check",
-            "issue": "wangzitian0/infra2#1823"
-          },
-          "scheduled_audit": {
-            "reason": "preview-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
-    },
-    {
-      "id": "staging_core_e2e",
-      "argv": [
-        "python",
-        "-m",
-        "common.testing.test_selection",
-        "--stage",
-        "staging_core_e2e",
-        "--run"
-      ],
-      "needs": [
-        "code",
-        "running_service",
-        "staging_data",
-        "real_provider"
       ],
       "writes": true,
       "accepts_scale": false,

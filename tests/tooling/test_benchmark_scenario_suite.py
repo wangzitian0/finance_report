@@ -16,7 +16,7 @@ import pytest
 import yaml
 from infra2_sdk.delivery import RuntimeHooksManifest
 
-from common.testing.matrix import STAGING_CORE_E2E_MARKER
+from common.testing.matrix import CORE_E2E_MARKER
 from tests.benchmarks.benchmark_summary import extract_summary_data
 from tests.benchmarks.cases import case_3
 from tests.benchmarks.oracles import assert_triple_accounting_articulation
@@ -30,10 +30,10 @@ if str(REPO_ROOT / "apps" / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "apps" / "backend"))
 
 
-def test_staging_core_e2e_marker_and_benchmark_manifest() -> None:
-    assert STAGING_CORE_E2E_MARKER == "(smoke or e2e) and not llm"
+def test_core_e2e_marker_and_benchmark_manifest() -> None:
+    assert CORE_E2E_MARKER == "(smoke or e2e) and not llm"
     manifest = RuntimeHooksManifest.from_file(REPO_ROOT / "runtime-hooks.manifest.json")
-    assert "common.testing.test_selection --stage staging_core_e2e --run" in hook_text(
+    assert "common.testing.test_selection --stage core_e2e --run" in hook_text(
         manifest, "staging.post"
     )
     assert "tests.benchmarks.run_financial_scenario_benchmark" in hook_text(
