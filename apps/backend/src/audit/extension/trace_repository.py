@@ -302,6 +302,99 @@ class SqlTraceRecordRepository:
         except (SQLAlchemyError, TraceRecordValidationError, RuntimeError) as exc:
             raise TraceRecordPersistenceError(f"TraceRecord current read failed: {exc}") from exc
 
+    async def current_decisions(
+        self,
+        scope: TraceScope,
+        lineages: Collection[TraceLineage],
+    ) -> dict[TraceLineage, TraceRecord]:
+        """Batch-resolve current decision heads whose complete causal ancestry is unsuperseded."""
+        wanted = set(lineages)
+        if not wanted:
+            return {}
+        try:
+            resolved: dict[TraceLineage, TraceRecord] = {}
+            missing: list[TraceLineage] = []
+            for lineage in sorted(
+                wanted,
+                key=lambda item: (item.target_kind, item.target_id, item.assertion_kind, item.assertion_id),
+            ):
+                appended_id = self._decision_head_cache.get((scope, lineage))
+                appended = self._cache.get((scope, appended_id)) if appended_id is not None else None
+                if appended is not None:
+                    if await self._has_current_ancestry(scope, appended.record_id, frozenset()):
+                        resolved[lineage] = appended
+                else:
+                    missing.append(lineage)
+            if not missing:
+                return resolved
+
+            superseded = (
+                select(TraceRecordRow.supersedes_id.label("record_id"))
+                .where(TraceRecordRow.scope_kind == scope.kind)
+                .where(TraceRecordRow.scope_id == scope.id)
+                .where(TraceRecordRow.supersedes_id.is_not(None))
+                .cte("superseded_trace_records", recursive=True)
+            )
+            superseded_parent = superseded.alias("superseded_parent")
+            superseded = superseded.union(
+                select(TraceRecordParentRow.record_id)
+                .join(superseded_parent, TraceRecordParentRow.parent_id == superseded_parent.c.record_id)
+                .where(TraceRecordParentRow.scope_kind == scope.kind)
+                .where(TraceRecordParentRow.scope_id == scope.id)
+            )
+            lineage_columns = tuple_(
+                TraceRecordRow.target_kind,
+                TraceRecordRow.target_id,
+                TraceRecordRow.assertion_kind,
+                TraceRecordRow.assertion_id,
+            )
+            head_rows: list[TraceRecordRow] = []
+            seen_lineages: set[TraceLineage] = set()
+            for chunk in _chunks(missing, _READ_CHUNK_SIZE):
+                rows = (
+                    (
+                        await self._db.execute(
+                            select(TraceRecordRow)
+                            .where(TraceRecordRow.scope_kind == scope.kind)
+                            .where(TraceRecordRow.scope_id == scope.id)
+                            .where(TraceRecordRow.record_type == TraceRecordType.DECISION)
+                            .where(
+                                lineage_columns.in_(
+                                    [
+                                        (item.target_kind, item.target_id, item.assertion_kind, item.assertion_id)
+                                        for item in chunk
+                                    ]
+                                )
+                            )
+                            .where(
+                                ~exists(
+                                    select(1).select_from(superseded).where(superseded.c.record_id == TraceRecordRow.id)
+                                )
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for row in rows:
+                    lineage = TraceLineage(
+                        row.target_kind,
+                        row.target_id,
+                        row.assertion_kind,
+                        row.assertion_id,
+                    )
+                    if lineage in seen_lineages:
+                        raise TraceRecordPersistenceError("ambiguous physical TraceRecord decision head")
+                    seen_lineages.add(lineage)
+                    head_rows.append(row)
+            for record in await self._restore_batch(scope, head_rows):
+                resolved[record.lineage] = record
+            return resolved
+        except TraceRecordPersistenceError:
+            raise
+        except (SQLAlchemyError, TraceRecordValidationError, RuntimeError) as exc:
+            raise TraceRecordPersistenceError(f"TraceRecord current batch read failed: {exc}") from exc
+
     async def decision_head(
         self,
         scope: TraceScope,
@@ -495,28 +588,12 @@ class SqlTraceRecordRepository:
             self._ancestry_cache[cache_key] = has_ancestry
         return has_ancestry
 
-    async def _restore(
-        self,
-        row: TraceRecordRow,
-        visiting: frozenset[UUID],
-    ) -> TraceRecord:
+    @staticmethod
+    def _construct_record(row: TraceRecordRow, parent_ids: tuple[UUID, ...]) -> TraceRecord:
         if row.schema_version != TRACE_SCHEMA_VERSION:
             raise TraceRecordPersistenceError(
                 f"unsupported persisted TraceRecord schema_version {row.schema_version!r}"
             )
-        parent_ids = tuple(
-            sorted(
-                (
-                    await self._db.execute(
-                        select(TraceRecordParentRow.parent_id)
-                        .where(TraceRecordParentRow.scope_kind == row.scope_kind)
-                        .where(TraceRecordParentRow.scope_id == row.scope_id)
-                        .where(TraceRecordParentRow.record_id == row.id)
-                    )
-                ).scalars(),
-                key=str,
-            )
-        )
         if len(parent_ids) != row.parent_count:
             raise TraceRecordPersistenceError("persisted TraceRecord parent count mismatch")
         record = TraceRecord._construct(
@@ -554,6 +631,96 @@ class SqlTraceRecordRepository:
         )
         if record.record_id != row.id or record.content_digest != row.content_digest:
             raise TraceRecordPersistenceError("persisted TraceRecord digest mismatch")
+        return record
+
+    async def _restore_batch(self, scope: TraceScope, rows: Sequence[TraceRecordRow]) -> list[TraceRecord]:
+        if not rows:
+            return []
+        rows_by_id: dict[UUID, TraceRecordRow] = {row.id: row for row in rows}
+        parents_by_id: dict[UUID, tuple[UUID, ...]] = {}
+        pending_ids: list[UUID] = [row.id for row in rows if (scope, row.id) not in self._cache]
+        while pending_ids:
+            parent_map: dict[UUID, list[UUID]] = {record_id: [] for record_id in pending_ids}
+            for chunk in _chunks(sorted(set(pending_ids), key=str), _READ_CHUNK_SIZE):
+                parent_rows = (
+                    await self._db.execute(
+                        select(TraceRecordParentRow.record_id, TraceRecordParentRow.parent_id)
+                        .where(TraceRecordParentRow.scope_kind == scope.kind)
+                        .where(TraceRecordParentRow.scope_id == scope.id)
+                        .where(TraceRecordParentRow.record_id.in_(chunk))
+                    )
+                ).all()
+                for record_id, parent_id in parent_rows:
+                    parent_map[record_id].append(parent_id)
+            next_fetch: list[UUID] = []
+            for record_id, raw_parents in parent_map.items():
+                sorted_parents = tuple(sorted(raw_parents, key=str))
+                parents_by_id[record_id] = sorted_parents
+                for parent_id in sorted_parents:
+                    if (
+                        (scope, parent_id) not in self._cache
+                        and parent_id not in rows_by_id
+                        and parent_id not in next_fetch
+                    ):
+                        next_fetch.append(parent_id)
+            if not next_fetch:
+                break
+            for chunk in _chunks(sorted(set(next_fetch), key=str), _READ_CHUNK_SIZE):
+                fetched = (
+                    (
+                        await self._db.execute(
+                            select(TraceRecordRow)
+                            .where(TraceRecordRow.scope_kind == scope.kind)
+                            .where(TraceRecordRow.scope_id == scope.id)
+                            .where(TraceRecordRow.id.in_(chunk))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for fetched_row in fetched:
+                    rows_by_id[fetched_row.id] = fetched_row
+            pending_ids = [pid for pid in next_fetch if pid in rows_by_id and pid not in parents_by_id]
+
+        def _build_cached(record_id: UUID, visiting: frozenset[UUID]) -> TraceRecord:
+            if record_id in visiting:
+                raise TraceRecordPersistenceError("TraceRecord parent graph contains a cycle")
+            cached = self._cache.get((scope, record_id))
+            if cached is not None:
+                return cached
+            row = rows_by_id.get(record_id)
+            if row is None:
+                raise TraceRecordPersistenceError("persisted decision parent is missing or cross-scope")
+            parent_ids = parents_by_id[record_id]
+            record = self._construct_record(row, parent_ids)
+            if record.record_type is TraceRecordType.DECISION:
+                next_visiting = visiting | {record_id}
+                parents = [_build_cached(parent_id, next_visiting) for parent_id in parent_ids]
+                self._replay_decision_digest(record, parents, prefix="persisted ")
+            self._cache[(scope, record_id)] = record
+            return record
+
+        return [_build_cached(row.id, frozenset()) for row in rows]
+
+    async def _restore(
+        self,
+        row: TraceRecordRow,
+        visiting: frozenset[UUID],
+    ) -> TraceRecord:
+        parent_ids = tuple(
+            sorted(
+                (
+                    await self._db.execute(
+                        select(TraceRecordParentRow.parent_id)
+                        .where(TraceRecordParentRow.scope_kind == row.scope_kind)
+                        .where(TraceRecordParentRow.scope_id == row.scope_id)
+                        .where(TraceRecordParentRow.record_id == row.id)
+                    )
+                ).scalars(),
+                key=str,
+            )
+        )
+        record = self._construct_record(row, parent_ids)
         if record.record_type is TraceRecordType.DECISION:
             parents: list[TraceRecord] = []
             for parent_id in parent_ids:

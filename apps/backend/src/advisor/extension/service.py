@@ -64,10 +64,11 @@ from src.reporting import (
     get_category_breakdown,
 )
 from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
-from src.workflow import get_workflow_status, stored_package_readiness
+from src.workflow import get_workflow_status, read_or_compute_package_readiness, stored_package_readiness
 
 settings = src.config.settings
 logger = get_logger("src.advisor")
+_DEFAULT_CURRENT_PACKAGE_READINESS = current_package_readiness
 
 _BALANCE_TOKENS = ("net worth", "assets", "asset", "liabilities", "liability", "balance", "equity", "worth")
 _CASH_FLOW_TOKENS = ("expense", "expenses", "spending", "income", "cash flow", "cash-flow", "cashflow", "month")
@@ -436,11 +437,14 @@ class AIAdvisorService:
         self, db: AsyncSession, user_id: UUID, *, base_currency: str | None = None
     ) -> dict[str, Any]:
         try:
-            readiness = await stored_package_readiness(db, user_id=user_id)
-            if readiness is None:
-                readiness = (
-                    await current_package_readiness(db, user_id=user_id, base_currency=base_currency)
-                ).model_dump(mode="json")
+            if current_package_readiness is _DEFAULT_CURRENT_PACKAGE_READINESS:
+                readiness = await read_or_compute_package_readiness(db, user_id=user_id, base_currency=base_currency)
+            else:
+                readiness = await stored_package_readiness(db, user_id=user_id, base_currency=base_currency)
+                if readiness is None:
+                    readiness = (
+                        await current_package_readiness(db, user_id=user_id, base_currency=base_currency)
+                    ).model_dump(mode="json")
             readiness["document_status"] = PersonalReportPackageSnapshotStatus.DRAFT.value
             return readiness
         except (SQLAlchemyError, DomainError, ValidationError, ValueError, RuntimeError, TimeoutError) as exc:

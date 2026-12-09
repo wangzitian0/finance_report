@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import hashlib
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
+from weakref import WeakValueDictionary
 
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
@@ -395,29 +400,114 @@ class _ProjectedEvent:
             self.session_id = session_id
 
 
-async def _current_package_readiness_dict(db: AsyncSession, *, user_id: UUID, base_currency: str | None = None) -> dict:
+_DEFAULT_CURRENT_PACKAGE_READINESS = current_package_readiness
+_READINESS_CACHE_MAX_SIZE = 256
+# Cache key: (bind_id, user_id, workflow_input_stamp, normalized_base_currency) -> (cached_at, payload, db_synced)
+_READINESS_CACHE: OrderedDict[tuple[int, UUID, str, str], tuple[datetime, dict[str, Any], bool]] = OrderedDict()
+_READINESS_LOCKS: WeakValueDictionary[tuple[int, UUID, str, str], asyncio.Lock] = WeakValueDictionary()
+
+
+def clear_readiness_cache() -> None:
+    """Clear the process-local stamp-verified package readiness cache."""
+    _READINESS_CACHE.clear()
+
+
+def _readiness_cache_key(
+    db: AsyncSession, *, user_id: UUID, stamp: str, base_currency: str | None
+) -> tuple[int, UUID, str, str] | None:
+    bind = getattr(db, "bind", None) or (db.get_bind() if hasattr(db, "get_bind") else None)
+    if bind is None:
+        return None
+    return (id(bind), user_id, stamp, (base_currency or "").strip().upper())
+
+
+def _cache_allowed(db: AsyncSession) -> bool:
+    if current_package_readiness is not _DEFAULT_CURRENT_PACKAGE_READINESS:
+        return False
+    return not (getattr(db, "new", None) or getattr(db, "dirty", None) or getattr(db, "deleted", None))
+
+
+def _get_cached_readiness(
+    key: tuple[int, UUID, str, str] | None, *, require_db_synced: bool = False
+) -> tuple[dict[str, Any], bool] | None:
+    if key is None or current_package_readiness is not _DEFAULT_CURRENT_PACKAGE_READINESS:
+        return None
+    entry = _READINESS_CACHE.get(key)
+    if entry is None:
+        return None
+    cached_at, payload, db_synced = entry
+    if datetime.now(UTC) - cached_at >= WORKFLOW_SYNC_STATE_MAX_AGE:
+        _READINESS_CACHE.pop(key, None)
+        return None
+    if require_db_synced and not db_synced:
+        return None
+    _READINESS_CACHE.move_to_end(key)
+    return copy.deepcopy(payload), db_synced
+
+
+def _store_cached_readiness(
+    db: AsyncSession,
+    key: tuple[int, UUID, str, str] | None,
+    payload: dict[str, Any],
+    *,
+    db_synced: bool,
+) -> None:
+    if key is None or not _cache_allowed(db):
+        return
+    if key in _READINESS_CACHE:
+        prev_at, prev_payload, prev_synced = _READINESS_CACHE[key]
+        if prev_synced and not db_synced:
+            db_synced = True
+    _READINESS_CACHE[key] = (datetime.now(UTC), copy.deepcopy(payload), db_synced)
+    _READINESS_CACHE.move_to_end(key)
+    while len(_READINESS_CACHE) > _READINESS_CACHE_MAX_SIZE:
+        _READINESS_CACHE.popitem(last=False)
+
+
+def _single_flight_lock(key: tuple[int, UUID, str, str] | None) -> asyncio.Lock:
+    if key is None:
+        return asyncio.Lock()
+    lock = _READINESS_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _READINESS_LOCKS[key] = lock
+    return lock
+
+
+async def _current_package_readiness_dict_checked(
+    db: AsyncSession, *, user_id: UUID, base_currency: str | None = None
+) -> tuple[dict, bool]:
     try:
-        return (await current_package_readiness(db, user_id=user_id, base_currency=base_currency)).model_dump(
+        payload = (await current_package_readiness(db, user_id=user_id, base_currency=base_currency)).model_dump(
             mode="json"
         )
+        return payload, True
     except ReportError as exc:
-        return PersonalReportPackageReadinessResponse(
-            package_id="personal-financial-report-package",
-            state=PersonalReportPackageReadinessState.BLOCKED,
-            label="Report package blocked",
-            action_href="/reports?tab=package",
-            blocking_count=1,
-            blockers=[
-                PersonalReportPackageReadinessBlocker(
-                    code="report_generation_error",
-                    label="Report package blocked",
-                    severity="blocking",
-                    count=1,
-                    reason=str(exc),
-                    action_href="/reports?tab=package",
-                )
-            ],
-        ).model_dump(mode="json")
+        return (
+            PersonalReportPackageReadinessResponse(
+                package_id="personal-financial-report-package",
+                state=PersonalReportPackageReadinessState.BLOCKED,
+                label="Report package blocked",
+                action_href="/reports?tab=package",
+                blocking_count=1,
+                blockers=[
+                    PersonalReportPackageReadinessBlocker(
+                        code="report_generation_error",
+                        label="Report package blocked",
+                        severity="blocking",
+                        count=1,
+                        reason=str(exc),
+                        action_href="/reports?tab=package",
+                    )
+                ],
+            ).model_dump(mode="json"),
+            False,
+        )
+
+
+async def _current_package_readiness_dict(db: AsyncSession, *, user_id: UUID, base_currency: str | None = None) -> dict:
+    payload, _ = await _current_package_readiness_dict_checked(db, user_id=user_id, base_currency=base_currency)
+    return payload
 
 
 async def _derive_workflow_inputs(
@@ -597,25 +687,69 @@ async def _reusable_package_readiness(db: AsyncSession, *, user_id: UUID, finger
     return None
 
 
-async def stored_package_readiness(db: AsyncSession, *, user_id: UUID) -> dict | None:
-    """Return cached package readiness without writes if inputs are unchanged, else None (#2583)."""
+async def stored_package_readiness(db: AsyncSession, *, user_id: UUID, base_currency: str | None = None) -> dict | None:
+    """Return cached package readiness without writes if inputs are unchanged, else None (#2583, #3347)."""
     stamp = await workflow_input_stamp(db, user_id=user_id)
-    return await _reusable_package_readiness(db, user_id=user_id, fingerprint=stamp)
+    key = _readiness_cache_key(db, user_id=user_id, stamp=stamp, base_currency=base_currency)
+    if (cached := _get_cached_readiness(key)) is not None:
+        return cached[0]
+    stored = await _reusable_package_readiness(db, user_id=user_id, fingerprint=stamp)
+    if stored is not None:
+        _store_cached_readiness(db, key, stored, db_synced=True)
+    return copy.deepcopy(stored) if stored is not None else None
 
 
 async def _read_package_readiness(
     db: AsyncSession, *, user_id: UUID, base_currency: str | None = None
 ) -> tuple[dict, bool]:
-    """Read reusable readiness or compute in memory without writing to DB."""
-    if (stored := await stored_package_readiness(db, user_id=user_id)) is not None:
-        return stored, True
-    return await _current_package_readiness_dict(db, user_id=user_id, base_currency=base_currency), False
+    """Read reusable readiness or compute in memory with stamp-verified cache + single-flight lock (#3347)."""
+    stamp = await workflow_input_stamp(db, user_id=user_id)
+    key = _readiness_cache_key(db, user_id=user_id, stamp=stamp, base_currency=base_currency)
+    if (cached := _get_cached_readiness(key)) is not None:
+        return cached
+    async with _single_flight_lock(key):
+        if (cached := _get_cached_readiness(key)) is not None:
+            return cached
+        if (stored := await _reusable_package_readiness(db, user_id=user_id, fingerprint=stamp)) is not None:
+            _store_cached_readiness(db, key, stored, db_synced=True)
+            return stored, True
+        computed, ok = await _current_package_readiness_dict_checked(db, user_id=user_id, base_currency=base_currency)
+        if ok:
+            _store_cached_readiness(db, key, computed, db_synced=False)
+        return computed, False
+
+
+async def read_or_compute_package_readiness(
+    db: AsyncSession, *, user_id: UUID, base_currency: str | None = None
+) -> dict[str, Any]:
+    """Return stamp-verified package readiness, letting ReportError surface to callers that classify it."""
+    stamp = await workflow_input_stamp(db, user_id=user_id)
+    key = _readiness_cache_key(db, user_id=user_id, stamp=stamp, base_currency=base_currency)
+    if (cached := _get_cached_readiness(key)) is not None:
+        return cached[0]
+    async with _single_flight_lock(key):
+        if (cached := _get_cached_readiness(key)) is not None:
+            return cached[0]
+        if (stored := await _reusable_package_readiness(db, user_id=user_id, fingerprint=stamp)) is not None:
+            _store_cached_readiness(db, key, stored, db_synced=True)
+            return stored
+        computed = (await current_package_readiness(db, user_id=user_id, base_currency=base_currency)).model_dump(
+            mode="json"
+        )
+        _store_cached_readiness(db, key, computed, db_synced=False)
+        return computed
 
 
 async def ensure_workflow_events_synced(db: AsyncSession, *, user_id: UUID, base_currency: str | None = None) -> dict:
     """Derive workflow events only when input stamp changed or sync state expired (#2583)."""
     stamp = await workflow_input_stamp(db, user_id=user_id)
     if (stored := await _reusable_package_readiness(db, user_id=user_id, fingerprint=stamp)) is not None:
+        _store_cached_readiness(
+            db,
+            _readiness_cache_key(db, user_id=user_id, stamp=stamp, base_currency=base_currency),
+            stored,
+            db_synced=True,
+        )
         return stored
 
     package_readiness = await sync_workflow_events_for_user(db, user_id=user_id, base_currency=base_currency)
@@ -630,6 +764,12 @@ async def ensure_workflow_events_synced(db: AsyncSession, *, user_id: UUID, base
                 "updated_at": func.now(),
             },
         )
+    )
+    _store_cached_readiness(
+        db,
+        _readiness_cache_key(db, user_id=user_id, stamp=stamp, base_currency=base_currency),
+        package_readiness,
+        db_synced=True,
     )
     return package_readiness
 
@@ -1093,6 +1233,25 @@ async def get_workflow_status(
         ),
     )
 
+    if not is_synced:
+        package_readiness, uploaded_payloads, derived_payloads, report_state_payload, _ = await _derive_workflow_inputs(
+            db, user_id=user_id, package_readiness=package_readiness, base_currency=base_currency
+        )
+        if uploaded_payloads or derived_payloads or report_state_payload is not None:
+            projected_events, _, active_session = await _project_user_workflow_in_memory(
+                db,
+                user_id=user_id,
+                package_readiness=package_readiness,
+                uploaded_payloads=uploaded_payloads,
+                derived_payloads=derived_payloads,
+                report_state_payload=report_state_payload,
+            )
+            return _status_from_projected_events(
+                package_readiness=package_readiness,
+                events=projected_events,
+                active_session=active_session,
+            )
+
     agg = (
         await db.execute(
             select(
@@ -1115,29 +1274,20 @@ async def get_workflow_status(
         )
     ).one()
 
-    if not is_synced:
-        package_readiness, uploaded_payloads, derived_payloads, report_state_payload, _ = await _derive_workflow_inputs(
-            db, user_id=user_id, package_readiness=package_readiness
+    if not is_synced and int(agg.mutable_active or 0) > 0:
+        projected_events, _, active_session = await _project_user_workflow_in_memory(
+            db,
+            user_id=user_id,
+            package_readiness=package_readiness,
+            uploaded_payloads=uploaded_payloads,
+            derived_payloads=derived_payloads,
+            report_state_payload=report_state_payload,
         )
-        if (
-            uploaded_payloads
-            or derived_payloads
-            or report_state_payload is not None
-            or int(agg.mutable_active or 0) > 0
-        ):
-            projected_events, _, active_session = await _project_user_workflow_in_memory(
-                db,
-                user_id=user_id,
-                package_readiness=package_readiness,
-                uploaded_payloads=uploaded_payloads,
-                derived_payloads=derived_payloads,
-                report_state_payload=report_state_payload,
-            )
-            return _status_from_projected_events(
-                package_readiness=package_readiness,
-                events=projected_events,
-                active_session=active_session,
-            )
+        return _status_from_projected_events(
+            package_readiness=package_readiness,
+            events=projected_events,
+            active_session=active_session,
+        )
 
     active_count = int(agg.active or 0)
     unread_count = int(agg.unread or 0)
