@@ -32,14 +32,15 @@ import traceback
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-import structlog
-
 import src.config
 from src.observability.analytics import track
 from src.observability.audit import (
     RISKY_LOG_FIELD_NAMES,
+    bind_log_context_vars,
+    clear_log_context_vars,
     current_request_id,
     ensure_request_id,
+    get_log_context_vars,
     log_financial_mutation,
     log_security_warning,
     redact_log_text,
@@ -115,7 +116,7 @@ class _StructuredLogger:
         stack_info = kwargs.pop("stack_info", False)
         stacklevel = kwargs.pop("stacklevel", 1) + 1
         caller_extra = kwargs.pop("extra", None)
-        ctx_vars = structlog.contextvars.get_contextvars()
+        ctx_vars = get_log_context_vars()
         merged = {**ctx_vars, **self._bound, **(caller_extra or {}), **kwargs}
         safe = _sanitize_fields(merged)
         safe_args = tuple(_sanitize_value(arg) for arg in args)
@@ -124,10 +125,6 @@ class _StructuredLogger:
             redacted_tb = _format_redacted_exc_info(exc_info)
             if redacted_tb is not None:
                 safe["exception"] = redacted_tb
-        if structlog.is_configured():
-            sl = structlog.get_logger(self._name)
-            getattr(sl, method)(msg, *safe_args, **safe)
-            return
         safe_extra = {k if k not in _RESERVED_RECORD_ATTRS else f"field_{k}": v for k, v in safe.items()}
         self._std.log(
             level,
@@ -194,12 +191,15 @@ __all__ = [
     "CORE_LOOP_DEGRADED_STAGES",
     "INVARIANT_VIOLATION_KINDS",
     "ErrorIds",
+    "bind_log_context_vars",
+    "clear_log_context_vars",
     "configure_database_pool_metrics",
     "configure_otel_metrics",
     "current_request_id",
     "ensure_request_id",
     "flow_run_telemetry",
     "detect_pii",
+    "get_log_context_vars",
     "get_logger",
     "get_observability_status",
     "is_fastapi_instrumentation_active",

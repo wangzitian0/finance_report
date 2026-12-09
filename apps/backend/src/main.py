@@ -29,7 +29,7 @@ import src.orm_registry  # noqa: E402, F401
 from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
-from src.config import build_env_manifest, settings
+from src.config import LOCAL_TIERS, build_env_manifest, settings
 from src.database import async_session_maker, engine, get_db, get_test_session_maker, init_db
 from src.extraction import (
     get_known_storage_paths,
@@ -38,6 +38,7 @@ from src.extraction import (
 from src.llm import load_model_client
 from src.observability import (
     ErrorIds,
+    clear_log_context_vars,
     configure_database_pool_metrics,
     configure_otel_metrics,
     current_request_id,
@@ -256,26 +257,7 @@ app = FastAPI(
 )
 
 
-class _BootCheck:
-    def __init__(self, name: str, fn: Callable[[], Awaitable[ProbeResult]]) -> None:
-        self.name = name
-        self._fn = fn
-
-    async def __call__(self) -> ProbeResult:
-        return await self.probe()
-
-    async def probe(self) -> ProbeResult:
-        try:
-            return await self._fn()
-        except Exception as exc:  # noqa: BLE001
-            logger.error(
-                "Health check: Unexpected error in probe",
-                error=safe_error_message(exc),
-                error_id=ErrorIds.HEALTH_CHECK_FAILED,
-                check=self.name,
-                error_type=type(exc).__name__,
-            )
-            return ProbeResult(name=self.name, ok=False, detail=safe_error_message(exc), duration_ms=0.0)
+_ADVISORY_PROBE_TIMEOUT_SECONDS = 2.0
 
 
 async def _check_database_probe() -> ProbeResult:
@@ -296,16 +278,14 @@ async def _check_database_probe() -> ProbeResult:
             return ProbeResult(name="database", ok=True, detail="ok", duration_ms=0.0)
         except Exception as exc:  # noqa: BLE001
             return ProbeResult(name="database", ok=False, detail=safe_error_message(exc), duration_ms=0.0)
-    res = await Bootloader._check_database()
-    return ProbeResult(name="database", ok=res.status == "ok", detail=res.message, duration_ms=res.duration_ms)
+    return await Bootloader._check_database()
 
 
-def _boot_method_check(dep_name: str, method_name: str) -> _BootCheck:
+def _boot_probe(method_name: str) -> Callable[[], Awaitable[ProbeResult]]:
     async def _run() -> ProbeResult:
-        res = await getattr(Bootloader, method_name)()
-        return ProbeResult(name=dep_name, ok=res.status == "ok", detail=res.message, duration_ms=res.duration_ms)
+        return await getattr(Bootloader, method_name)()
 
-    return _BootCheck(dep_name, _run)
+    return _run
 
 
 async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[str, Any]]:
@@ -313,8 +293,11 @@ async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[
         return {}
     advisory_names = sorted(dep.name for dep in ADVISORY_DEPENDENCIES)
     probes = Bootloader._health_checks(tier)
-    checks = {name: _boot_method_check(name, probes[name]) for name in advisory_names if name in probes}
-    results = await asyncio.gather(*(check.probe() for check in checks.values()), return_exceptions=True)
+    checks = {name: _boot_probe(probes[name]) for name in advisory_names if name in probes}
+    results = await asyncio.gather(
+        *(asyncio.wait_for(probe(), timeout=_ADVISORY_PROBE_TIMEOUT_SECONDS) for probe in checks.values()),
+        return_exceptions=True,
+    )
     out: dict[str, dict[str, Any]] = {}
     for name, res in zip(checks, results, strict=True):
         if isinstance(res, BaseException):
@@ -343,8 +326,6 @@ async def _health_extra() -> dict[str, Any]:
     advisory_degraded = any(not entry["ok"] for entry in advisory_checks.values())
     return {
         "timestamp": datetime.now(UTC).isoformat(),
-        "version": settings.git_commit_sha,
-        "git_sha": settings.git_commit_sha,
         "observability": get_observability_status(),
         "sdk_environment_tier": tier.value,
         "advisory_checks": advisory_checks,
@@ -352,16 +333,13 @@ async def _health_extra() -> dict[str, Any]:
     }
 
 
-def _build_health_checks() -> dict[str, _BootCheck]:
+def _build_health_checks() -> dict[str, Callable[[], Awaitable[ProbeResult]]]:
     in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     tier = resolve_tier_or_production(settings.environment, github_actions=in_gha)
     probed, _ = Bootloader._required_checks(tier)
-    checks: dict[str, _BootCheck] = {}
+    checks: dict[str, Callable[[], Awaitable[ProbeResult]]] = {}
     for name in sorted(probed):
-        if name == "database":
-            checks[name] = _BootCheck("database", _check_database_probe)
-        else:
-            checks[name] = _boot_method_check(name, probed[name])
+        checks[name] = _check_database_probe if name == "database" else _boot_probe(probed[name])
     return checks
 
 
@@ -390,9 +368,7 @@ _env_manifest = build_env_manifest()
 _startup_tier = resolve_tier_or_production(
     settings.environment, github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true"
 )
-_cache_ttl = (
-    0.0 if _startup_tier in {EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, EnvironmentTier.GITHUB_CI} else 5.0
-)
+_cache_ttl = 0.0 if _startup_tier in LOCAL_TIERS else 5.0
 init_service(
     app,
     "finance-report-backend",
@@ -453,30 +429,33 @@ api_rate_limiter = RateLimiter(
 
 @app.middleware("http")
 async def global_rate_limit_middleware(request: Request, call_next: Any) -> Response:
-    path = request.url.path
-    if path in _RATE_LIMIT_EXEMPT_PATHS or path.startswith(("/docs", "/redoc")):
+    try:
+        path = request.url.path
+        if path in _RATE_LIMIT_EXEMPT_PATHS or path.startswith(("/docs", "/redoc")):
+            return await call_next(request)
+        client_ip = get_client_ip(request, trust_proxy=settings.trust_proxy)
+        allowed, retry_after = await api_rate_limiter.is_allowed_async(client_ip)
+        if not allowed:
+            request_id = current_request_id() or request.headers.get("X-Request-ID") or str(uuid4())
+            record_rate_limit_rejected(scope="global_api")
+            log_security_warning(
+                logger,
+                "rate_limit.rejected",
+                reason="global_api_rate_limit",
+                client_ip=client_ip,
+                path=path,
+                retry_after=retry_after,
+            )
+            return _error_json(
+                429,
+                ErrorCode.TOO_MANY_REQUESTS.value,
+                "Rate limit exceeded. Please try again later.",
+                request_id=request_id,
+                headers={"Retry-After": str(retry_after), "X-Request-ID": request_id},
+            )
         return await call_next(request)
-    client_ip = get_client_ip(request, trust_proxy=settings.trust_proxy)
-    allowed, retry_after = await api_rate_limiter.is_allowed_async(client_ip)
-    if not allowed:
-        request_id = current_request_id() or request.headers.get("X-Request-ID") or str(uuid4())
-        record_rate_limit_rejected(scope="global_api")
-        log_security_warning(
-            logger,
-            "rate_limit.rejected",
-            reason="global_api_rate_limit",
-            client_ip=client_ip,
-            path=path,
-            retry_after=retry_after,
-        )
-        return _error_json(
-            429,
-            ErrorCode.TOO_MANY_REQUESTS.value,
-            "Rate limit exceeded. Please try again later.",
-            request_id=request_id,
-            headers={"Retry-After": str(retry_after), "X-Request-ID": request_id},
-        )
-    return await call_next(request)
+    finally:
+        clear_log_context_vars()
 
 
 @app.exception_handler(BaseAppException)

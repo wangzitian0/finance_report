@@ -278,13 +278,13 @@ async def test_iterate_text_forwards_an_error_that_is_not_an_exception_instead_o
 )
 async def test_failed_model_calls_log_only_class_not_raw_summary(fake_llm, exc_factory, expected_kind) -> None:
     """#3058: model failures across complete_text and iterate_text never log prompt/provider text."""
-    from structlog.testing import capture_logs
+    from tests._support.log_capture import capture_structured_logs
 
     def fail(_content):
         raise exc_factory()
 
     fake_llm(fail)
-    with capture_logs() as logs:
+    with capture_structured_logs() as logs:
         with pytest.raises(ModelCallFailed) as r1:
             await complete_text(SITE, "small", "PROMPT_SECRET_MARKER", decoding=DECODING, max_attempts=1)
         with pytest.raises(ModelCallFailed) as r2:

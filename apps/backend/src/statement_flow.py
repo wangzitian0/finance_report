@@ -13,6 +13,7 @@ import os
 from collections.abc import Callable
 from uuid import UUID
 
+from infra2_sdk.config import EnvironmentTier
 from prefect import flow
 
 from src.composition import (
@@ -37,7 +38,7 @@ from src.observability import (
     run_with_async_parse_tracking,
 )
 from src.pricing import run_daily_market_data_sync
-from src.runtime import sweep_orphaned_storage_objects
+from src.runtime import resolve_tier_or_production, sweep_orphaned_storage_objects
 
 logger = get_logger(__name__)
 
@@ -107,7 +108,7 @@ async def storage_sweep_flow() -> dict[str, int]:
     """Scheduled daily orphaned S3 object sweep (skips preview environments)."""
     with flow_run_telemetry():
         env_name = (os.environ.get("ENVIRONMENT") or settings.environment or "").strip().lower()
-        if env_name.startswith("preview") or env_name in ("pr", "branch"):
+        if resolve_tier_or_production(env_name) is EnvironmentTier.PREVIEW:
             return {"deleted": 0}
         deleted = await sweep_orphaned_storage_objects(known_paths_provider=get_known_storage_paths)
         return {"deleted": deleted}

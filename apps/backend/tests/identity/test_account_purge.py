@@ -72,7 +72,10 @@ class TestTestAccountSelection:
             "atomic_transactions",
             "uploaded_documents",
         } <= names and "users" not in names
-        assert all(is_safe_purge_environment(s) for s in ("development", "dev", "local", "staging", "ci", "TEST"))
+        assert all(
+            is_safe_purge_environment(s)
+            for s in ("development", "dev", "local", "local_dev", "local_test", "github_ci", "staging", "ci", "TEST")
+        )
         assert not any(is_safe_purge_environment(u) for u in ("production", "prod", "prd", "", None))
 
 

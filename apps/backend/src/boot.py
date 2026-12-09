@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
-from infra2_sdk.config import EnvironmentTier, assert_env
+from infra2_sdk.config import EnvironmentTier, assert_env, resolve_tier
+from infra2_sdk.service import ProbeResult
 
 from src.config import (
     DEFAULT_LLM_ROLE_MODELS,
@@ -39,8 +38,7 @@ logger = get_logger(__name__)
 DEVELOPMENT_SECRET_KEY = "dev_secret_key_change_in_prod"
 DEVELOPMENT_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report"
 DEVELOPMENT_S3_SECRET_KEY = "minio_local_secret"
-# Only these environments may set a model role to another value than the SDK default (#2566, #2953).
-MODEL_PIN_ENVIRONMENTS = frozenset({"production", "development", "test"})
+MODEL_PIN_TIERS = frozenset({EnvironmentTier.PRODUCTION, EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST})
 MODEL_ROLE_FIELDS = ("large_model", "small_model", "multimodal_model")
 
 _PROBE_METHODS = {
@@ -83,25 +81,6 @@ class BootMode(str, Enum):
     CRITICAL = "critical"
     FULL = "full"
     DRY_RUN = "dry-run"
-
-
-@dataclass
-class ServiceStatus:
-    service: str
-    status: str
-    message: str
-    duration_ms: float = 0.0
-
-
-async def _probe_status(service: str, adapter: Any, *, include_duration: bool = True) -> ServiceStatus:
-    result = await adapter.probe()
-    ok = bool(result.ok)
-    return ServiceStatus(
-        service,
-        "ok" if ok else "error",
-        result.detail,
-        result.duration_ms if include_duration else 0.0,
-    )
 
 
 class Bootloader:
@@ -157,17 +136,11 @@ class Bootloader:
 
         passed = True
         for res in results:
-            if res.status == "error":
+            if not res.ok:
                 passed = False
-                logger.error(
-                    "Service check failed", service=res.service, error=res.message, duration_ms=res.duration_ms
-                )
-            elif res.status == "warning":
-                logger.warning(
-                    "Service check warning", service=res.service, message=res.message, duration_ms=res.duration_ms
-                )
+                logger.error("Service check failed", service=res.name, error=res.detail, duration_ms=res.duration_ms)
             else:
-                logger.info("Service check passed", service=res.service, duration_ms=res.duration_ms)
+                logger.info("Service check passed", service=res.name, duration_ms=res.duration_ms)
 
         if not passed:
             if mode == BootMode.CRITICAL:
@@ -251,8 +224,11 @@ class Bootloader:
         except ValueError as exc:
             logger.error("LLM settings are invalid", error=str(exc))
             return False
-        if environment.strip().lower() in MODEL_PIN_ENVIRONMENTS:
-            return True
+        try:
+            if resolve_tier(environment) in MODEL_PIN_TIERS:
+                return True
+        except ValueError:
+            pass
         pinned = [
             _env_names(field)[0]
             for field in MODEL_ROLE_FIELDS
@@ -303,62 +279,51 @@ class Bootloader:
             return False
 
     @staticmethod
-    async def _check_database() -> ServiceStatus:
-        return await _probe_status("database", DatabaseCheck(settings.database_url))
+    async def _check_database() -> ProbeResult:
+        return await DatabaseCheck(settings.database_url).probe()
 
     @staticmethod
-    async def _check_s3() -> ServiceStatus:
-        return await _probe_status(
-            "minio",
-            ObjectStorageCheck(
-                endpoint=settings.s3_endpoint,
-                access_key=settings.s3_access_key,
-                secret_key=settings.s3_secret_key,
-                region=settings.s3_region,
-                bucket=settings.s3_bucket,
-            ),
-        )
+    async def _check_s3() -> ProbeResult:
+        return await ObjectStorageCheck(
+            endpoint=settings.s3_endpoint,
+            access_key=settings.s3_access_key,
+            secret_key=settings.s3_secret_key,
+            region=settings.s3_region,
+            bucket=settings.s3_bucket,
+        ).probe()
 
     @staticmethod
-    async def _check_ai_provider() -> ServiceStatus:
-        return await _probe_status(
-            "ai_provider",
-            LlmCheck(
-                api_key=getattr(settings, "ai_api_key", None),
-                provider=settings.ai_provider,
-                small_model=settings.small_model,
-                multimodal_model=settings.multimodal_model,
-                base_url=getattr(settings, "ai_base_url", None),
-            ),
-        )
+    async def _check_ai_provider() -> ProbeResult:
+        return await LlmCheck(
+            api_key=getattr(settings, "ai_api_key", None),
+            provider=settings.ai_provider,
+            small_model=settings.small_model,
+            multimodal_model=settings.multimodal_model,
+            base_url=getattr(settings, "ai_base_url", None),
+        ).probe()
 
     @staticmethod
-    async def _check_cache() -> ServiceStatus:
-        return await _probe_status("cache", RedisCheck(url=settings.redis_url))
+    async def _check_cache() -> ProbeResult:
+        return await RedisCheck(url=settings.redis_url).probe()
 
     @staticmethod
-    async def _check_workflow_engine() -> ServiceStatus:
-        return await _probe_status("workflow_engine", WorkflowEngineCheck(api_url=settings.prefect_api_url))
+    async def _check_workflow_engine() -> ProbeResult:
+        return await WorkflowEngineCheck(api_url=settings.prefect_api_url).probe()
 
     @staticmethod
-    async def _check_telemetry() -> ServiceStatus:
-        return await _probe_status("telemetry", TelemetryCheck(endpoint=settings.otel_exporter_otlp_endpoint))
+    async def _check_telemetry() -> ProbeResult:
+        return await TelemetryCheck(endpoint=settings.otel_exporter_otlp_endpoint).probe()
 
     @staticmethod
-    async def _check_analytics() -> ServiceStatus:
-        return await _probe_status(
-            "analytics",
-            AnalyticsCheck(
-                api_url=settings.openpanel_api_url,
-                client_id=getattr(settings, "openpanel_client_id", None),
-            ),
-        )
+    async def _check_analytics() -> ProbeResult:
+        return await AnalyticsCheck(
+            api_url=settings.openpanel_api_url,
+            client_id=getattr(settings, "openpanel_client_id", None),
+        ).probe()
 
     @staticmethod
-    async def _check_market_data() -> ServiceStatus:
-        return await _probe_status(
-            "market_data", MarketDataCheck(timeout_seconds=settings.market_data_yahoo_timeout_seconds)
-        )
+    async def _check_market_data() -> ProbeResult:
+        return await MarketDataCheck(timeout_seconds=settings.market_data_yahoo_timeout_seconds).probe()
 
 
 if __name__ == "__main__":

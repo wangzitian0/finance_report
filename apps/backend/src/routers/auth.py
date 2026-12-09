@@ -32,13 +32,16 @@ from src.platform import (
     UnauthorizedError,
     get_client_ip,
 )
+from src.runtime import resolve_tier_or_production
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = get_logger(__name__)
 
-COOKIE_SAFE_DEVELOPMENT_ENVS = {"development", "test", "ci"}
-
 _get_client_ip = get_client_ip
+
+
+def _uses_secure_auth_cookie() -> bool:
+    return resolve_tier_or_production(str(src.config.settings.environment)) not in src.config.LOCAL_TIERS
 
 
 async def _check_rate_limit(request: Request, limiter: RateLimiter, error_msg: str) -> None:
@@ -62,13 +65,12 @@ async def _check_rate_limit(request: Request, limiter: RateLimiter, error_msg: s
 def _set_auth_cookie(response: Response, access_token: str) -> None:
     """Set the HttpOnly access token cookie used by browser clients."""
     settings = src.config.settings
-    environment = str(settings.environment).strip().lower()
     response.set_cookie(
         key=AUTH_COOKIE_NAME,
         value=access_token,
         max_age=settings.access_token_expire_minutes * 60,
         httponly=True,
-        secure=environment not in COOKIE_SAFE_DEVELOPMENT_ENVS,
+        secure=_uses_secure_auth_cookie(),
         samesite="lax",
         path="/",
     )
@@ -77,12 +79,11 @@ def _set_auth_cookie(response: Response, access_token: str) -> None:
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(response: Response) -> None:
     """End this browser's session without revoking independently held JWTs."""
-    environment = str(src.config.settings.environment).strip().lower()
     response.delete_cookie(
         key=AUTH_COOKIE_NAME,
         path="/",
         httponly=True,
-        secure=environment not in COOKIE_SAFE_DEVELOPMENT_ENVS,
+        secure=_uses_secure_auth_cookie(),
         samesite="lax",
     )
 

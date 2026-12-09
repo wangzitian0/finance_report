@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import structlog
+from tests._support.log_capture import capture_structured_logs
 from sqlalchemy import delete, select
 from sqlalchemy.exc import PendingRollbackError
 
@@ -75,7 +75,7 @@ async def test_failure_handler_rollback_order_and_error_logging(db, test_user):
     original_message = "Parsing failed: synthetic original FK violation"
     with (
         patch.object(db, "get", new=AsyncMock(side_effect=PendingRollbackError("session still dirty"))),
-        structlog.testing.capture_logs() as logs,
+        capture_structured_logs() as logs,
     ):
         await handle_parse_failure(stmt2, db, message=original_message)
     assert any(original_message in str(entry.values()) for entry in logs)

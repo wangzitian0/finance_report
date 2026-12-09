@@ -8,8 +8,10 @@ import pytest_asyncio
 from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 
+from infra2_sdk.service import ProbeResult
+
 from src import main as main_module
-from src.boot import Bootloader, ServiceStatus
+from src.boot import Bootloader
 
 PROBE_PATHS = main_module._PROBE_PATHS
 
@@ -23,11 +25,12 @@ async def app_client() -> AsyncClient:
 
 
 def _stub_health(monkeypatch, *, s3_status: str) -> None:
+    s3_ok = s3_status == "ok"
     for name in (n for n in dir(Bootloader) if n.startswith("_check_")):
         monkeypatch.setattr(
             Bootloader,
             name,
-            AsyncMock(return_value=ServiceStatus(name, s3_status if name == "_check_s3" else "ok", "stub")),
+            AsyncMock(return_value=ProbeResult(name=name, ok=s3_ok if name == "_check_s3" else True, detail="stub")),
         )
 
 

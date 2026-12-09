@@ -4,14 +4,14 @@ import datetime
 import io
 import json
 import logging
-from unittest.mock import patch
 from uuid import UUID
 
 from infra2_sdk.telemetry import Telemetry, bind_log_context, current_request_id
 from opentelemetry.exporter.otlp.proto.common._internal import _encode_value
 
 from src import observability
-from src.observability import detect_pii, get_logger
+from src.observability import bind_log_context_vars, clear_log_context_vars, detect_pii, get_logger
+from tests._support.log_capture import capture_structured_logs
 
 
 def test_sdk_init_worker_json_formatter_and_log_context(monkeypatch, capsys) -> None:
@@ -41,9 +41,6 @@ def test_sdk_init_worker_json_formatter_and_log_context(monkeypatch, capsys) -> 
 
 
 def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
-    import structlog
-    from structlog.testing import capture_logs
-
     today = datetime.date(2025, 4, 30)
     assert (
         observability._sanitize_value(today) == "2025-04-30"
@@ -98,8 +95,7 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
         monkeypatch.setenv("ENVIRONMENT", observability.settings.environment)
         monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
         Telemetry.init(observability.settings.otel_service_name, log_level=logging.INFO)
-        with patch.object(structlog, "is_configured", return_value=False):
-            get_logger("test.sdk.logging").info("statement.logged", amount_count=2)
+        get_logger("test.sdk.logging").info("statement.logged", amount_count=2)
         pl = json.loads(stream.getvalue().strip().splitlines()[-1])
         assert (pl["message"], pl["amount_count"], pl["service.name"]) == (
             "statement.logged",
@@ -109,15 +105,14 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
 
         root.addHandler(_Cap())
         root.setLevel(logging.INFO)
-        structlog.contextvars.bind_contextvars(user_id="user-42", authorization="Bearer secret-token")
-        with patch.object(structlog, "is_configured", return_value=False):
-            get_logger("test.ctx").info("Contact S1234567A")
+        bind_log_context_vars(user_id="user-42", authorization="Bearer secret-token")
+        get_logger("test.ctx").info("Contact S1234567A")
         assert (captured[-1].user_id, captured[-1].authorization, captured[-1].getMessage()) == (
             "user-42",
             "[REDACTED]",
             "Contact [NRIC]",
         )
-        with capture_logs() as logs:
+        with capture_structured_logs() as logs:
             get_logger("test.ctx").info("Contact S1234567A", token="raw-secret")
         assert (logs[-1]["event"], logs[-1]["token"], logs[-1]["user_id"]) == (
             "Contact [NRIC]",
@@ -125,15 +120,12 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
             "user-42",
         )
     finally:
-        structlog.contextvars.clear_contextvars()
+        clear_log_context_vars()
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
 
 
-def test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog(monkeypatch) -> None:
-    import structlog
-    from structlog.testing import capture_logs
-
+def test_structured_logger_redacts_pii_in_tracebacks_for_json(monkeypatch) -> None:
     root, stream = logging.getLogger(), io.StringIO()
     saved_handlers, saved_level = list(root.handlers), root.level
     monkeypatch.setattr("sys.stdout", stream)
@@ -143,12 +135,11 @@ def test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog(monk
         monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
         Telemetry.init(observability.settings.otel_service_name, log_level=logging.INFO)
         root.setLevel(logging.INFO)
-        with patch.object(structlog, "is_configured", return_value=False):
-            get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))
-            try:
-                raise ValueError("jane@example.com 1234567890")
-            except ValueError:
-                get_logger("test.tb").exception("boom")
+        get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))
+        try:
+            raise ValueError("jane@example.com 1234567890")
+        except ValueError:
+            get_logger("test.tb").exception("boom")
 
         json_lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip().startswith("{")]
         assert len(json_lines) >= 2
@@ -157,7 +148,7 @@ def test_structured_logger_redacts_pii_in_tracebacks_for_json_and_structlog(monk
             assert "jane@example.com" not in raw and "1234567890" not in raw
             assert "[EMAIL]" in payload["exception"] and "[BANK_ACCOUNT]" in payload["exception"]
 
-        with capture_logs() as logs:
+        with capture_structured_logs() as logs:
             get_logger("test.tb").error("boom", exc_info=ValueError("jane@example.com 1234567890"))
             try:
                 raise ValueError("jane@example.com 1234567890")
@@ -201,13 +192,12 @@ async def test_create_app_engine_hides_insert_parameters_on_constraint_error() -
 
 
 async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials(monkeypatch) -> None:
-    """#3296: XIRR convergence errors, LLM failures, and structlog tracebacks must redact credentials & cash flows."""
+    """#3296: XIRR convergence errors, LLM failures, and tracebacks must redact credentials & cash flows."""
     from datetime import date
     from decimal import Decimal
     from uuid import uuid4
 
     import pytest
-    from structlog.testing import capture_logs
 
     from src.llm import ModelCallFailed
     from src.llm.extension import agent as llm_agent
@@ -250,7 +240,7 @@ async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials
         async def execute(self, *_a, **_kw):
             return _Res()
 
-    with capture_logs() as xirr_logs:
+    with capture_structured_logs() as xirr_logs:
         with pytest.raises(perf_mod.XIRRCalculationError):
             await perf_mod.calculate_xirr(
                 _FakeDb(),  # type: ignore[arg-type]
@@ -273,7 +263,7 @@ async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials
         pwd_tok,
     )
     exc = RuntimeError(f"upstream failed Bearer {jwt_tok} key={api_tok} PIN is 4821 OTP 482913 password={pwd_tok}")
-    with capture_logs() as llm_logs:
+    with capture_structured_logs() as llm_logs:
         wrapped = llm_agent._wrap(llm_agent.CallSite.EXTRACTION_STATEMENT, exc)
         assert isinstance(wrapped, ModelCallFailed)
         try:

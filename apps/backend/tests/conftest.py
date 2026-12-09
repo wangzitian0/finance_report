@@ -11,8 +11,8 @@ from uuid import uuid4
 from weakref import WeakSet
 import pytest
 import pytest_asyncio
-import structlog
 from httpx import ASGITransport, AsyncClient
+from infra2_sdk.service import ProbeResult
 from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from src.config import settings
-from src.observability import get_logger
+from src.observability import clear_log_context_vars, get_logger
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[3])
 sys.path.insert(0, _REPO_ROOT) if _REPO_ROOT not in sys.path else None
@@ -126,13 +126,11 @@ def _guard_external_io_during_open_transaction():
 
 @pytest.fixture(autouse=True, scope="session")
 def mock_bootloader_checks():
-    from src.boot import ServiceStatus
-
     async def ok_database():
-        return ServiceStatus("database", "ok", "Mocked for tests", 0.0)
+        return ProbeResult(name="database", ok=True, detail="Mocked for tests", duration_ms=0.0)
 
     async def ok_s3():
-        return ServiceStatus("s3", "ok", "Mocked for tests", 0.0)
+        return ProbeResult(name="object_storage", ok=True, detail="Mocked for tests", duration_ms=0.0)
 
     with (
         patch("src.boot.Bootloader._check_database", new=ok_database),
@@ -224,29 +222,11 @@ os.environ["S3_ENDPOINT"] = (
 os.environ["ENVIRONMENT"] = "testing"
 
 
-@pytest.fixture(autouse=True, scope="session")
-def configure_structlog_for_tests():
-    processors = [
-        structlog.contextvars.merge_contextvars,
-        structlog.processors.add_log_level,
-        structlog.processors.format_exc_info,
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
-    ]
-    structlog.configure(
-        processors=processors, logger_factory=structlog.stdlib.LoggerFactory(), cache_logger_on_first_use=False
-    )
-    formatter = structlog.stdlib.ProcessorFormatter(
-        processor=structlog.dev.ConsoleRenderer(), foreign_pre_chain=processors[:-1]
-    )
-    root_logger = logging.getLogger()
-    [root_logger.removeHandler(handler) for handler in root_logger.handlers[:]]
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(formatter)
-    root_logger.addHandler(handler)
-    root_logger.setLevel(logging.DEBUG)
+@pytest.fixture(autouse=True)
+def reset_log_context():
+    clear_log_context_vars()
     yield
-    structlog.reset_defaults()
+    clear_log_context_vars()
 
 
 async def ensure_database(db_url: str):

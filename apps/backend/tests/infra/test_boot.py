@@ -8,8 +8,9 @@ import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from infra2_sdk.service import ProbeResult
 
-from src.boot import Bootloader, BootMode, ServiceStatus
+from src.boot import Bootloader, BootMode
 from src.config import DEFAULT_LLM_ROLE_MODELS, Settings
 
 _ORIG_DB, _ORIG_S3 = Bootloader._check_database, Bootloader._check_s3
@@ -105,8 +106,17 @@ def _configure(mock_settings, environment: str, app_url: str, **overrides: objec
     )
 
 
+_CANONICAL_NAMES = {
+    "cache": "cache",
+    "workflow_engine": "workflow_engine",
+    "telemetry": "telemetry",
+    "analytics": "analytics",
+    "market_data": "market_data",
+}
+
+
 @contextlib.contextmanager
-def _patch_extra_checks(*, cache_status: str = "ok"):
+def _patch_extra_checks(*, cache_ok: bool = True):
     with contextlib.ExitStack() as stack:
         mocks = {
             t[7:]: stack.enter_context(patch.object(Bootloader, t, new_callable=AsyncMock))
@@ -119,17 +129,19 @@ def _patch_extra_checks(*, cache_status: str = "ok"):
             )
         }
         for name, mock in mocks.items():
-            st = cache_status if name == "cache" else "ok"
-            mock.return_value = ServiceStatus(name, st, "Connection refused" if st == "error" else "OK")
+            ok = cache_ok if name == "cache" else True
+            mock.return_value = ProbeResult(
+                name=_CANONICAL_NAMES[name], ok=ok, detail="OK" if ok else "Connection refused"
+            )
         yield mocks
 
 
 async def test_bootloader_validate_modes(boot_mocks, mock_settings) -> None:
     await Bootloader.validate(BootMode.DRY_RUN)
-    boot_mocks.db.return_value = ServiceStatus("database", "ok", "Connected", duration_ms=10)
+    boot_mocks.db.return_value = ProbeResult(name="database", ok=True, detail="Connected", duration_ms=10)
     await Bootloader.validate(BootMode.CRITICAL)
     boot_mocks.db.assert_called_once()
-    boot_mocks.db.return_value = ServiceStatus("database", "error", "Conn refused")
+    boot_mocks.db.return_value = ProbeResult(name="database", ok=False, detail="Conn refused")
     with pytest.raises(SystemExit):
         await Bootloader.validate(BootMode.CRITICAL)
 
@@ -139,8 +151,8 @@ async def test_full_check_runs_and_proceeds(request, boot_mocks, with_settings: 
     if with_settings:
         request.getfixturevalue("mock_settings")
     boot_mocks.db.return_value, boot_mocks.s3.return_value = (
-        ServiceStatus("database", "ok", "OK"),
-        ServiceStatus("minio", "ok", "OK"),
+        ProbeResult(name="database", ok=True, detail="OK"),
+        ProbeResult(name="object_storage", ok=True, detail="OK"),
     )
     await Bootloader.validate(BootMode.FULL)
     if with_settings:
@@ -156,9 +168,9 @@ async def test_check_s3(mock_settings, error_msg: str | None) -> None:
     with patch("infra2_sdk.storage.S3.client", return_value=client):
         st = await Bootloader._check_s3()
     if error_msg:
-        assert st.status == "error" and error_msg in str(st.message)
+        assert not st.ok and error_msg in st.detail
     else:
-        assert (st.status, st.service) == ("ok", "minio")
+        assert (st.ok, st.name) == (True, "object_storage")
         assert client.head_bucket.call_count == 1
         client.put_object.assert_not_called()
 
@@ -169,7 +181,7 @@ async def test_check_s3_readonly_across_all_tiers(mock_settings) -> None:
         mock_settings.environment = env_name
         with patch("infra2_sdk.storage.S3.client", return_value=ro_client):
             st_ro = await Bootloader._check_s3()
-        assert (st_ro.status, st_ro.service) == ("ok", "minio"), env_name
+        assert (st_ro.ok, st_ro.name) == (True, "object_storage"), env_name
         assert ro_client.head_bucket.call_count == 1
         ro_client.put_object.assert_not_called()
         ro_client.get_object.assert_not_called()
@@ -179,10 +191,10 @@ async def test_check_s3_readonly_across_all_tiers(mock_settings) -> None:
         "httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=200, json=lambda: {"ready": True}))
     ) as get_fn:
         st_analytics = await Bootloader._check_analytics()
-    assert (st_analytics.status, st_analytics.service) == ("ok", "analytics")
+    assert (st_analytics.ok, st_analytics.name) == (True, "analytics")
     assert get_fn.await_args.args[0] == "https://openpanel.zitian.party/api/healthcheck"
     mock_settings.openpanel_client_id = ""
-    assert (await Bootloader._check_analytics()).status == "error"
+    assert not (await Bootloader._check_analytics()).ok
 
 
 async def test_static_config_basics_exceptions_and_aliases(monkeypatch, mock_settings) -> None:
@@ -242,7 +254,7 @@ _PINNED = {
 }
 
 
-@pytest.mark.parametrize("environment", ("staging", "ci", "preview", "prod-eu", "pr-123", "testing"))
+@pytest.mark.parametrize("environment", ("staging", "github_ci", "preview", "prod-eu", "pr-123"))
 @pytest.mark.parametrize("role", sorted(_PINNED))
 def test_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_production(
     mock_settings, environment: str, role: str
@@ -258,7 +270,10 @@ def test_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_produ
     assert pinned_env in str(log.error.call_args)
 
 
-@pytest.mark.parametrize("environment", ("production", "development", "test", " Production ", "DEVELOPMENT"))
+@pytest.mark.parametrize(
+    "environment",
+    ("production", "prod", "development", "dev", "local", "test", "testing", " Production ", "DEVELOPMENT"),
+)
 def test_llm_2953_production_and_local_runs_may_pin_every_model_role(mock_settings, environment: str) -> None:
     _configure(mock_settings, environment, "http://localhost:3000", **_PINNED)
     assert Bootloader._check_static_config() is True
@@ -384,32 +399,30 @@ async def test_check_database_and_ai_provider(mock_settings) -> None:
     mock_engine.connect.return_value.__aenter__.return_value = mock_conn
     with patch("src.runtime.extension.adapters.create_async_engine", return_value=mock_engine):
         ok = await Bootloader._check_database()
-    assert (ok.status, ok.service) == ("ok", "database") and mock_conn.execute.call_count == 1
+    assert (ok.ok, ok.name) == (True, "database") and mock_conn.execute.call_count == 1
     with patch("src.runtime.extension.adapters.create_async_engine", side_effect=Exception("Connection refused")):
         err = await Bootloader._check_database()
-    assert err.status == "error" and "Connection refused" in err.message
+    assert not err.ok and "Connection refused" in err.detail
 
     mock_settings.ai_api_key = None
-    assert (await Bootloader._check_ai_provider()).status == "error"
+    assert not (await Bootloader._check_ai_provider()).ok
     mock_settings.ai_api_key = "test-key"
     with patch("httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=200))):
         ai_ok = await Bootloader._check_ai_provider()
-    assert (ai_ok.status, ai_ok.service) == ("ok", "ai_provider") and "provider=zai models=200" in ai_ok.message
+    assert (ai_ok.ok, ai_ok.name) == (True, "llm") and "provider=zai models=200" in ai_ok.detail
     with patch("httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=401))):
         ai_err = await Bootloader._check_ai_provider()
-    assert (ai_err.status, ai_err.service) == ("error", "ai_provider") and "Authentication failed" in ai_err.message
+    assert (ai_err.ok, ai_err.name) == (False, "llm") and "Authentication failed" in ai_err.detail
 
 
-@pytest.mark.parametrize(
-    ("db_status", "expected_result", "log_method"), [("warning", True, "warning"), ("error", False, "error")]
-)
+@pytest.mark.parametrize(("db_ok", "expected_result", "log_method"), [(True, True, "info"), (False, False, "error")])
 async def test_full_mode_handles_db_status(
-    mock_settings, boot_mocks, db_status: str, expected_result: bool, log_method: str
+    mock_settings, boot_mocks, db_ok: bool, expected_result: bool, log_method: str
 ) -> None:
     boot_mocks.db.return_value, boot_mocks.s3.return_value, boot_mocks.ai.return_value = (
-        ServiceStatus("database", db_status, "DB"),
-        ServiceStatus("minio", "ok", "OK"),
-        ServiceStatus("ai_provider", "ok", "OK"),
+        ProbeResult(name="database", ok=db_ok, detail="DB"),
+        ProbeResult(name="object_storage", ok=True, detail="OK"),
+        ProbeResult(name="llm", ok=True, detail="OK"),
     )
     assert await Bootloader.validate(BootMode.FULL) is expected_result
     getattr(boot_mocks.logger, log_method).assert_called()
@@ -496,26 +509,26 @@ def test_static_config_injected_scope_and_manifest_tiers(mock_settings, boot_moc
 
 
 @pytest.mark.parametrize(
-    ("tier_name", "cache_status", "db_status", "expected"),
+    ("tier_name", "cache_ok", "db_ok", "expected"),
     [
-        ("GITHUB_CI", "ok", "ok", True),
-        ("STAGING", "ok", "ok", True),
-        ("STAGING", "ok", "error", False),
-        ("PRODUCTION", "ok", "ok", True),
-        ("PRODUCTION", "error", "ok", False),
+        ("GITHUB_CI", True, True, True),
+        ("STAGING", True, True, True),
+        ("STAGING", True, False, False),
+        ("PRODUCTION", True, True, True),
+        ("PRODUCTION", False, True, False),
     ],
 )
 async def test_manifest_driven_full_validate(
-    mock_settings, boot_mocks, tier_name: str, cache_status: str, db_status: str, expected: bool
+    mock_settings, boot_mocks, tier_name: str, cache_ok: bool, db_ok: bool, expected: bool
 ) -> None:
     from infra2_sdk.config import EnvironmentTier
 
     boot_mocks.db.return_value, boot_mocks.s3.return_value, boot_mocks.ai.return_value = (
-        ServiceStatus("database", db_status, "DB"),
-        ServiceStatus("minio", "ok", "OK"),
-        ServiceStatus("ai_provider", "ok", "OK"),
+        ProbeResult(name="database", ok=db_ok, detail="DB"),
+        ProbeResult(name="object_storage", ok=True, detail="OK"),
+        ProbeResult(name="llm", ok=True, detail="OK"),
     )
-    with _patch_extra_checks(cache_status=cache_status) as extra:
+    with _patch_extra_checks(cache_ok=cache_ok) as extra:
         assert await Bootloader.validate(BootMode.FULL, tier=getattr(EnvironmentTier, tier_name)) is expected
     if tier_name == "GITHUB_CI":
         boot_mocks.ai.assert_not_called()
