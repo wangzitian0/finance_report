@@ -15,7 +15,7 @@ test.describe("Reconciliation adjustment, payroll split, and valuation SHA-256",
       { id: "acc-cpf", name: "Employee CPF Account", code: "1201", type: "ASSET", currency: "SGD", is_active: true },
     ];
 
-    await installApiMocks(page, "u-phase3", (pathname) => {
+    await installApiMocks(page, "u-reconciliation", (pathname) => {
       if (pathname === "/api/reconciliation/stats") {
         return {
           total_transactions: 1,
@@ -93,7 +93,7 @@ test.describe("Reconciliation adjustment, payroll split, and valuation SHA-256",
           contentType: "application/json",
           body: JSON.stringify({
             id: "val-1",
-            user_id: "u-phase3",
+            user_id: "u-reconciliation",
             component_type: body.component_type,
             liquidity_class: "illiquid",
             as_of_date: body.as_of_date,

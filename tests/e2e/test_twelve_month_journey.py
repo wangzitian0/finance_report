@@ -233,7 +233,7 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
             row = page.locator(".relative.block").filter(has_text=expected_filename)
             await expect(row).to_be_visible(timeout=30000)
             await expect(row).to_contain_text("Approved")
-        checkpoint(record_property, "U9")
+        checkpoint(record_property, "UC-06", "UC-42")
     finally:
         record_property("get_reconnects", reconnects.value)
         print(f"twelve-month journey: GET reconnects = {reconnects.value}")

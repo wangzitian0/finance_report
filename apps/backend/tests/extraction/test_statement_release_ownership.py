@@ -321,8 +321,8 @@ async def _seed_matched_transfer(db: AsyncSession, user_id: UUID):
     db.add_all([cash, checking])
     await db.flush()
     desc = "TRANSFER BETWEEN OWN ACCOUNTS REF 2888"
-    cash_doc = await _seed_statement(db, user_id, account_id=cash.id, file_hash=f"ac2888_cash_{uuid4().hex}")
-    chk_doc = await _seed_statement(db, user_id, account_id=checking.id, file_hash=f"ac2888_checking_{uuid4().hex}")
+    cash_doc = await _seed_statement(db, user_id, account_id=cash.id, file_hash=f"stmt_rel_cash_{uuid4().hex}")
+    chk_doc = await _seed_statement(db, user_id, account_id=checking.id, file_hash=f"stmt_rel_checking_{uuid4().hex}")
     out_txn = await _seed_txn(
         db, user_id, cash_doc, description=desc, amount=Decimal("500.00"), direction="OUT", txn_date=date(2025, 1, 10)
     )

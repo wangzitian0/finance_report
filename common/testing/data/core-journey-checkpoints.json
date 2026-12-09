@@ -1,68 +1,51 @@
 {
-  "version": 1,
-  "description": "Core user journey checkpoints for the journey board (#2370). A proof lists, in execution order, the checkpoints that its test marks with journey_checkpoint.checkpoint(). A checkpoint with no proof is not covered and names the issue that tracks the gap.",
-  "checkpoints": [
-    {"id": "U1", "title": "The user uploads a statement through the product", "uc_ids": ["UC-05", "UC-07"]},
-    {"id": "U2", "title": "The live provider parses the statement and its rows equal the independent fixture", "uc_ids": ["UC-05", "UC-08"]},
-    {"id": "U3", "title": "Stage 1 auto-accepts a clean source (AI classification enabled) and sends a broken source to review", "uc_ids": ["UC-14", "UC-19"]},
-    {"id": "U4", "title": "The user reviews and approves the source through browser actions", "uc_ids": ["UC-13"]},
-    {"id": "U5", "title": "The user records the opening balance through the browser", "uc_ids": ["UC-04"]},
-    {"id": "U6", "title": "Each accepted source transaction has exactly one posted ledger effect", "uc_ids": ["UC-13", "UC-21", "UC-26"]},
-    {"id": "U7", "title": "A transfer between two accounts clears through the Processing account", "uc_ids": ["UC-27", "UC-28"]},
-    {"id": "U8", "title": "Report totals equal the independent Decimal oracle", "uc_ids": ["UC-40", "UC-42", "UC-44", "UC-45"]},
-    {"id": "U9", "title": "Twelve consecutive months tie out on a deployed revision", "uc_ids": ["UC-06", "UC-42"]},
-    {"id": "U10", "title": "The saved package lists, reopens and exports, and stays unchanged after a later posting", "uc_ids": ["UC-46", "UC-47"]},
-    {"id": "U11", "title": "A report line traces to its source decision", "uc_ids": ["UC-48"]},
-    {"id": "U12", "title": "The test ran against the pinned deployed revision", "uc_ids": ["UC-04", "UC-05", "UC-06", "UC-13", "UC-50"]},
-    {"id": "U13", "title": "The proportion of low-confidence data is measured", "uc_ids": ["UC-20"]},
-    {"id": "U14", "title": "The assistant answer equals the reports, cites them, and invents no amount for a period with no data", "uc_ids": ["UC-50"]},
-    {"id": "U15", "title": "Two distant statements surface missing months, calibrate 3198, and tie out when middle months arrive", "uc_ids": ["UC-06", "UC-43", "UC-45"]}
-  ],
+  "version": 2,
+  "description": "Core user journey proof registry (#2370, #3354). Each proof binds directly to canonical UC-xx identifiers marked via journey_checkpoint.checkpoint().",
   "proofs": [
     {
       "test": "test_gxs_browser_journey::test_gxs_browser_upload_to_saved_package",
       "file": "tests/e2e/test_gxs_browser_journey.py",
-      "reaches": ["U12", "U1", "U2", "U4", "U6", "U8", "U11", "U10"]
+      "uc_ids": ["UC-05", "UC-07", "UC-08", "UC-13", "UC-21", "UC-26", "UC-40", "UC-42", "UC-44", "UC-45", "UC-46", "UC-47", "UC-48"]
     },
     {
       "test": "test_opening_balance_browser_journey::test_opening_balance_recorded_through_browser",
       "file": "tests/e2e/test_opening_balance_browser_journey.py",
-      "reaches": ["U12", "U5"]
+      "uc_ids": ["UC-04"]
     },
     {
       "test": "test_transfer_processing_journey::test_transfer_between_accounts_clears_through_processing",
       "file": "tests/e2e/test_transfer_processing_journey.py",
-      "reaches": ["U12", "U7"]
+      "uc_ids": ["UC-27", "UC-28"]
     },
     {
       "test": "test_stage1_routing_journey::test_stage1_accepts_clean_source_and_reviews_broken_source",
       "file": "tests/e2e/test_stage1_routing_journey.py",
-      "reaches": ["U12", "U3"]
+      "uc_ids": ["UC-14", "UC-19"]
     },
     {
       "test": "test_twelve_month_journey::test_twelve_consecutive_months_tie_out_on_deployed_revision",
       "file": "tests/e2e/test_twelve_month_journey.py",
-      "reaches": ["U12", "U9"]
+      "uc_ids": ["UC-06", "UC-42"]
     },
     {
       "test": "test_confidence_metrics_journey::test_proportion_of_low_confidence_data_is_measured",
       "file": "tests/e2e/test_confidence_metrics_journey.py",
-      "reaches": ["U12", "U13"]
+      "uc_ids": ["UC-20"]
     },
     {
       "test": "test_zero_click_statement_journey::test_upload_alone_produces_the_base_tables_and_the_three_statements",
       "file": "tests/e2e/test_zero_click_statement_journey.py",
-      "reaches": ["U12", "U1", "U2", "U6"]
+      "uc_ids": ["UC-05", "UC-07", "UC-08", "UC-13", "UC-21", "UC-26"]
     },
     {
       "test": "test_assistant_chat_journey::test_assistant_answers_from_the_data_of_the_user",
       "file": "tests/e2e/test_assistant_chat_journey.py",
-      "reaches": ["U12", "U14"]
+      "uc_ids": ["UC-50"]
     },
     {
       "test": "test_sparse_then_fill_journey::test_sparse_statements_surface_gaps_and_converge_when_middle_months_arrive",
       "file": "tests/e2e/test_sparse_then_fill_journey.py",
-      "reaches": ["U12", "U15"]
+      "uc_ids": ["UC-06", "UC-43", "UC-45"]
     }
   ]
 }

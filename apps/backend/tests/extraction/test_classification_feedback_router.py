@@ -65,7 +65,7 @@ async def _seed_suggestion(
     return cls
 
 
-async def test_ac18_5_4_post_ai_feedback_persists_accept_and_edit_accept(
+async def test_extraction_post_ai_feedback_persists_accept_and_edit_accept(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     draft = await _seed_suggestion(db, test_user.id, confidence=72, description="Coffee accept")
@@ -102,7 +102,7 @@ async def test_ac18_5_4_post_ai_feedback_persists_accept_and_edit_accept(
     )
 
 
-async def test_ac18_5_4_post_ai_feedback_missing_and_invalid_action(client: AsyncClient, db: AsyncSession) -> None:
+async def test_extraction_post_ai_feedback_missing_and_invalid_action(client: AsyncClient, db: AsyncSession) -> None:
     missing_id = uuid4()
     r404 = await client.post(
         "/statements/classification-feedback", json={"suggestion_id": str(missing_id), "action": "accept"}
@@ -118,7 +118,7 @@ async def test_ac18_5_4_post_ai_feedback_missing_and_invalid_action(client: Asyn
     )
 
 
-async def test_ac18_5_6_get_ai_suggestions_empty_review_band_and_fallback(
+async def test_extraction_get_ai_suggestions_empty_review_band_and_fallback(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
     empty_resp = await client.get("/statements/classification-suggestions")
@@ -144,7 +144,9 @@ async def test_ac18_5_6_get_ai_suggestions_empty_review_band_and_fallback(
     ) == (200, 2, str(cls.id), 72, "AI classification")
 
 
-async def test_ac18_5_6_pagination_and_tenant_scope(client: AsyncClient, db: AsyncSession, test_user: User) -> None:
+async def test_extraction_ai_suggestions_pagination_and_tenant_scope(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
     other_user_id = (await UserFactory.create_async(db)).id
     await _seed_suggestion(db, other_user_id, confidence=70, description="Other user txn")
     await db.commit()

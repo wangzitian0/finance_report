@@ -1,5 +1,5 @@
 # PDF Fixture Tooling
-This directory contains code and templates for synthetic PDF bank and brokerage statement fixtures. The documentation owner is [`common/testing/readme.md#pdf-fixtures`](../../readme.md#pdf-fixtures). Common commands:
+This directory contains code and templates for synthetic PDF bank and brokerage statement fixtures. The documentation owner is [`common/testing/readme.md#pdf-fixtures`](../../../common/testing/readme.md#pdf-fixtures). Common commands:
 ```bash python -m tests.fixtures.pdf.generate_pdf_fixtures --source all  python -m tests.fixtures.pdf.generate_pdf_fixtures --source dbs  python -m tests.fixtures.pdf.generate_pdf_fixtures --source dbs --output /path/to/output/ ```
 Local real PDFs go under `input/` and generated PDFs go under `output/`; both paths are gitignored. Committed `templates/*.yaml` files must contain only format metadata.
 ## PDF Fixture Taxonomy

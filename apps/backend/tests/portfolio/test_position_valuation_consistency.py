@@ -12,7 +12,7 @@ _NATIVE_COST = Decimal("10000.00")
 _EXPECTED_BASE_COST = Decimal("1700.00")
 
 
-async def test_ac1_ac2_reporting_and_native_cost_basis_reconcile_on_holdings(client, db, test_user):
+async def test_portfolio_reporting_and_native_cost_basis_reconcile_on_holdings(client, db, test_user):
     account = Account(user_id=test_user.id, name="HK Broker", type=AccountType.ASSET, currency="HKD")
     db.add(account)
     await db.flush()

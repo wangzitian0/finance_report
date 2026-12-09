@@ -212,7 +212,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_transfer_processing_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey board proof U7 (#2384): post-deploy core_journey lane (#2370).",
+        "Core-journey proof UC-27/UC-28 (#2384): post-deploy core_journey lane (#2370).",
     ),
     _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
     _e2e("test_personal_financial_report_package.py", (NEEDS_LLM_PROVIDER,)),
@@ -225,27 +225,27 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_opening_balance_browser_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey board proof U5 (#2383): post-deploy core_journey lane (#2370).",
+        "Core-journey proof UC-04 (#2383): post-deploy core_journey lane (#2370).",
     ),
     _e2e(
         "test_twelve_month_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey board proof U9 (#2370): post-deploy core_journey lane.",
+        "Core-journey proof UC-06/UC-42 (#2370): post-deploy core_journey lane.",
     ),
     _e2e(
         "test_sparse_then_fill_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey board proof U15 (#2976): sparse-then-fill statement chain rollforward.",
+        "Core-journey proof UC-06/UC-43/UC-45 (#2976): sparse-then-fill statement chain rollforward.",
     ),
     _e2e(
         "test_confidence_metrics_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey board proof U13 (#2370): post-deploy core_journey lane.",
+        "Core-journey proof UC-20 (#2370): post-deploy core_journey lane.",
     ),
     _e2e(
         "test_stage1_routing_journey.py",
         (NEEDS_LLM_PROVIDER,),
-        "Real provider Stage 1 routing proof U3 (#2392); audit replay and core-journey lane.",
+        "Real provider Stage 1 routing proof UC-14/UC-19 (#2392); audit replay and core-journey lane.",
     ),
     _e2e(
         "test_zero_click_statement_journey.py",
@@ -255,7 +255,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_assistant_chat_journey.py",
         (NEEDS_LLM_PROVIDER,),
-        "Core-journey proof U14 (#2461): live assistant answers with report amounts.",
+        "Core-journey proof UC-50 (#2461): live assistant answers with report amounts.",
     ),
     _e2e(
         "test_institution_statement_journeys.py",

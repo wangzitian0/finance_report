@@ -56,12 +56,12 @@ async def test_gxs_browser_upload_to_saved_package(
         file_path=pdf,
     )
     record_property("source_statement_id", statement_id)
-    checkpoint(record_property, "U1")
+    checkpoint(record_property, "UC-05", "UC-07")
 
     source = await poll_statement_via_page(page, statement_id)
     assert source["status"] in ("parsed", "approved"), source.get("validation_error")
     assert_statement_rows_equal(source["transactions"], expected["events"])
-    checkpoint(record_property, "U2")
+    checkpoint(record_property, "UC-05", "UC-08")
 
     await page.goto(get_url(f"/statements/{statement_id}"))
     await page.get_by_role("link", name="Review transaction classifications").click()
@@ -119,7 +119,7 @@ async def test_gxs_browser_upload_to_saved_package(
     async with page.expect_response(lambda r: "/approvals" in r.url) as pending:
         await page.get_by_role("dialog").get_by_role("button", name="Approve", exact=True).click()
     assert (await pending.value).status == 200
-    checkpoint(record_property, "U4")
+    checkpoint(record_property, "UC-13")
 
     entries_resp = await page.request.get(get_url("/api/journal-entries?limit=100"))
     assert entries_resp.status == 200
@@ -127,7 +127,7 @@ async def test_gxs_browser_upload_to_saved_package(
     for txn in source["transactions"]:
         effects = [e for e in entries if e["source_id"] == txn["id"] and e["status"] in {"posted", "reconciled"}]
         assert len(effects) == 1 and effects[0]["decision_anchor_id"]
-    checkpoint(record_property, "U6")
+    checkpoint(record_property, "UC-13", "UC-21", "UC-26")
 
     statement = expected["statement"]
     await page.goto(get_url(f"/reports?tab=package&start={statement['period_start']}&end={statement['period_end']}"))
@@ -239,7 +239,7 @@ async def test_gxs_browser_upload_to_saved_package(
         and Decimal(mid_sections["balance_sheet"]["total_assets"])
         == Decimal(statement["opening_balance"]) + mid_income - mid_expense
     )
-    checkpoint(record_property, "U8")
+    checkpoint(record_property, "UC-40", "UC-42", "UC-44", "UC-45")
 
     income_line = next(
         ln for ln in mid_sections["traceability_appendix"]["lines"] if ln["line_id"] == "income_statement.total_income"
@@ -263,7 +263,7 @@ async def test_gxs_browser_upload_to_saved_package(
         and len(income_details) == income_line["source_anchor"]["detail_count"]
         and any(d["decision_id"] for d in income_details)
     )
-    checkpoint(record_property, "U11")
+    checkpoint(record_property, "UC-48")
     source_detail_resp = await page.request.get(get_url(f"/api/statements/{statement_id}"))
     assert source_detail_resp.status == 200
     cash_account_id = (await source_detail_resp.json())["account_id"]
@@ -318,7 +318,7 @@ async def test_gxs_browser_upload_to_saved_package(
         )
         assert exp_recheck.status == 200
         assert (await exp_recheck.body()) == (tmp_path / f"package.{fmt}").read_bytes()
-    checkpoint(record_property, "U10")
+    checkpoint(record_property, "UC-46", "UC-47")
     (tmp_path / "midperiod-package.json").write_text(json.dumps(midperiod, indent=2))
     for k, v in {
         "midperiod_source_and_amount_oracle": "passed",

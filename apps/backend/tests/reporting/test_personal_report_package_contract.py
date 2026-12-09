@@ -149,7 +149,7 @@ def test_package_contract_and_notes():
         sections["balance_sheet"]["period_type"],
         sections["income_statement"]["period_type"],
         sections["cash_flow"]["period_type"],
-        sections["investment_performance"]["owner_epic"],
+        sections["investment_performance"]["owner_domain"],
         sections["balance_sheet"]["decimal_total_fields"],
     ) == (
         "Balance Sheet",
@@ -204,10 +204,10 @@ def test_package_contract_and_notes():
         for p in ("not a regulated filing", "not legal advice", "not tax advice")
     ) and all(p not in notes_payload["non_compliance_statement"] for p in ("US GAAP compliant", "HKEX filing"))
     assert (
-        notes["basis-of-preparation"]["owner_epic"],
-        notes["valuation-basis"]["owner_epic"],
-        notes["investment-market-data"]["owner_epic"],
-        notes["source-confidence-review"]["owner_epic"],
+        notes["basis-of-preparation"]["owner_domain"],
+        notes["valuation-basis"]["owner_domain"],
+        notes["investment-market-data"]["owner_domain"],
+        notes["source-confidence-review"]["owner_domain"],
         notes["basis-of-preparation"]["source_state"],
         notes["valuation-basis"]["source_state"],
     ) == ("reporting", "pricing", "portfolio", "reconciliation", "package_contract", "manual_valuation_snapshots")

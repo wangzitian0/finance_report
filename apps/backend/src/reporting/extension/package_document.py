@@ -254,7 +254,7 @@ def _package_notes(
         {
             "note_id": "statement-disposition-policy",
             "label": "Statement Disposition Policy",
-            "owner_epic": "reconciliation",
+            "owner_domain": "reconciliation",
             "basis": "immutable_statement_disposition_policy_snapshot",
             "source_state": "frozen_runtime_policy_snapshot",
             "applies_to_sections": ["balance_sheet", "income_statement", "cash_flow", "traceability_appendix"],

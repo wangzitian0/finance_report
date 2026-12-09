@@ -8,7 +8,7 @@ from typing import Any
 def _sec(
     section_id: str,
     label: str,
-    owner_epic: str,
+    owner_domain: str,
     period_type: str,
     fields: list[str],
     *,
@@ -17,7 +17,7 @@ def _sec(
     row: dict[str, Any] = {
         "section_id": section_id,
         "label": label,
-        "owner_epic": owner_epic,
+        "owner_domain": owner_domain,
         "period_type": period_type,
         "status": "ready",
     }
@@ -30,7 +30,7 @@ def _sec(
 def _note(
     note_id: str,
     label: str,
-    owner_epic: str,
+    owner_domain: str,
     basis: str,
     source_state: str,
     applies_to_sections: list[str],
@@ -39,7 +39,7 @@ def _note(
     return {
         "note_id": note_id,
         "label": label,
-        "owner_epic": owner_epic,
+        "owner_domain": owner_domain,
         "basis": basis,
         "source_state": source_state,
         "applies_to_sections": applies_to_sections,

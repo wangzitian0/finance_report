@@ -34,7 +34,7 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 | **`advisor`** (Natural Language Financial AI Advisor & Contextual Recovery) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
 | **`workflow`** (Upload-to-Report Workflow Status & Event Projection) | `cqrs_projection` | 1 | 0 | 1 | 0 | 0 | 1 | — |
 | **`security`** (Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `multi_tenant_isolation`, `authz_and_route_boundaries`, `pii_redaction_and_sanitization` |
-| **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants` |
+| **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants`, `decimal_precision` |
 | **Total** | **11 Domains** | **50** | **15** | **35** | **22** | **2** | **26** | — |
 
 ### Contract Closure Queue
@@ -192,7 +192,7 @@ _Foundation domain governed directly by CI/security/platform invariant suites ra
 
 Foundation domain governing database schema migrations, CI timing budgets, test isolation, and SSOT quality telemetry.
 
-**Invariant Pillars**: `ledger_and_fact_schema_invariants`
+**Invariant Pillars**: `ledger_and_fact_schema_invariants`, `decimal_precision`
 
 _Foundation domain governed directly by CI/security/platform invariant suites rather than business User Cases._
 

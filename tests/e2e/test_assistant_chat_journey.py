@@ -174,4 +174,4 @@ async def test_assistant_answers_from_the_data_of_the_user(
             SALARY - RENT,
         }
         assert not invented, f"invented amounts {sorted(invented)}: {refusal[:1200]}"
-        checkpoint(record_property, "U14")
+        checkpoint(record_property, "UC-50")

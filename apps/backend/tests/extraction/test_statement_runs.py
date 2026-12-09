@@ -1,4 +1,4 @@
-"""Statement run record and its state module (#2994, phase A)."""
+"""Statement run record and its state module (#2994)."""
 
 from __future__ import annotations
 

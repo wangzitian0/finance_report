@@ -282,4 +282,4 @@ async def test_transfer_between_accounts_clears_through_processing(
             and Decimal(summary_after["current_balance"]) == EXPECTED_PROCESSING_BALANCE
             and Decimal(summary_after["pending_total"]) == Decimal("0.00")
         )
-        checkpoint(record_property, "U7")
+        checkpoint(record_property, "UC-27", "UC-28")

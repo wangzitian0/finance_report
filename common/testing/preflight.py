@@ -292,7 +292,18 @@ CHECKS: tuple[Check, ...] = (
         "common.testing.preflight",
         "--gate",
         "runtime-hooks-manifest",
-        why="runtime-hooks.manifest.json changed: cells, env keys, and scheduled_audit budget must remain valid",
+        why="runtime-hooks.manifest.json changed: required hook cells (preview.post, staging.post, prod.post, scheduled_audit), env keys, and budgets must remain valid",
+    ),
+    _py_check(
+        "test-execution-matrix-sync",
+        (
+            "common/testing/matrix.py",
+            "common/testing/data/test-execution-matrix.yaml",
+            "common/testing/test_selection.py",
+        ),
+        "common.testing.test_selection",
+        "--check-matrix",
+        why="test matrix changed: matrix.py and test-execution-matrix.yaml must remain in sync",
     ),
     Check(
         name="frontend-static",
@@ -1266,7 +1277,7 @@ _ZERO_LEGACY_RULES: tuple[tuple[str, re.Pattern[str], tuple[str, ...] | None], .
     ),
     (
         "test_ac_name",
-        re.compile(r"\btest_A" + r"C(?:_[A-Za-z0-9_]+|\d+[A-Za-z0-9_]*)\b"),
+        re.compile(r"\btest_(?:[A-Za-z0-9_]*_)?(?:[aA][cC]\d+|A" + r"C_[A-Za-z0-9_]+)[A-Za-z0-9_]*\b"),
         None,
     ),
 )

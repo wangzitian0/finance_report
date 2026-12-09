@@ -50,7 +50,7 @@ async def _admin_exec(*stmts: str) -> None:
 
 async def test_alembic_business_persistence_keeps_user_fk_contract() -> None:
     migrated_env_url = os.environ.get("MIGRATED_DATABASE_URL", "").strip()
-    db_name = f"finance_report_test_ac8_13_127_{uuid4().hex[:16]}"
+    db_name = f"finance_report_test_persist_{uuid4().hex[:16]}"
     db_url = migrated_env_url or _db_url(db_name)
     engine = None
     if not migrated_env_url:
