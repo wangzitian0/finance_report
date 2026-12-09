@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from playwright.async_api import Page, expect
 
 from tests.e2e._journey_helpers import (
     PARSING_TIMEOUT_MS,
@@ -16,8 +17,10 @@ from tests.e2e._journey_helpers import (
     assert_default_ai_settings,
     assert_pinned_via_client,
     assert_statement_rows_equal,
+    auth_headers,
     e2e_tls_verify,
     get_json,
+    get_url,
     recording_hook,
     upload_statement,
     wait_for_no_active_statement_runs,
@@ -43,8 +46,12 @@ class FixtureRow:
 
 
 FIXTURE_ROWS = (
-    FixtureRow(date(2026, 5, 3), "Salary Credit ACME PTE LTD", "IN", Decimal("3000.00")),
-    FixtureRow(date(2026, 5, 7), "FairPrice Supermarket Groceries", "OUT", Decimal("85.40")),
+    FixtureRow(
+        date(2026, 5, 3), "Salary Credit ACME PTE LTD", "IN", Decimal("3000.00")
+    ),
+    FixtureRow(
+        date(2026, 5, 7), "FairPrice Supermarket Groceries", "OUT", Decimal("85.40")
+    ),
     FixtureRow(date(2026, 5, 12), "ComfortDelGro Taxi Fare", "OUT", Decimal("23.60")),
     FixtureRow(date(2026, 5, 20), "Singtel Mobile Bill", "OUT", Decimal("55.00")),
     FixtureRow(date(2026, 5, 31), "Interest Credited", "IN", Decimal("1.50")),
@@ -60,7 +67,9 @@ EXPECTED_EVENTS = [
 ]
 
 
-def _render_statement_pdf(path: Path, *, account_number: str, closing_balance: Decimal) -> Path:
+def _render_statement_pdf(
+    path: Path, *, account_number: str, closing_balance: Decimal
+) -> Path:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet
@@ -101,7 +110,9 @@ def _render_statement_pdf(path: Path, *, account_number: str, closing_balance: D
             f"Statement Summary: Opening Balance {CURRENCY} {OPENING_BALANCE:,.2f}, Closing Balance {CURRENCY} {closing_balance:,.2f}",
             styles["Normal"],
         ),
-        Paragraph(f"Opening Balance: {CURRENCY} {OPENING_BALANCE:,.2f}", styles["Normal"]),
+        Paragraph(
+            f"Opening Balance: {CURRENCY} {OPENING_BALANCE:,.2f}", styles["Normal"]
+        ),
         Spacer(1, 12),
         Table(
             table,
@@ -115,7 +126,9 @@ def _render_statement_pdf(path: Path, *, account_number: str, closing_balance: D
         Spacer(1, 12),
         Paragraph(f"Total Credits: {CURRENCY} {total_credits:,.2f}", styles["Normal"]),
         Paragraph(f"Total Debits: {CURRENCY} {total_debits:,.2f}", styles["Normal"]),
-        Paragraph(f"Closing Balance: {CURRENCY} {closing_balance:,.2f}", styles["Normal"]),
+        Paragraph(
+            f"Closing Balance: {CURRENCY} {closing_balance:,.2f}", styles["Normal"]
+        ),
     ]
     SimpleDocTemplate(str(path), pagesize=A4).build(story)
     return path
@@ -126,7 +139,9 @@ def _posted_entries_for(entries: list[dict], statement: dict) -> list[dict]:
     return [e for e in entries if e["source_id"] in txn_ids and e["status"] == "posted"]
 
 
-async def _wait_for_auto_accept(client: httpx.AsyncClient, statement_id: str) -> tuple[dict, list[dict]]:
+async def _wait_for_auto_accept(
+    client: httpx.AsyncClient, statement_id: str
+) -> tuple[dict, list[dict]]:
     async def _fetch_posted(statement: dict) -> tuple[bool, list[dict]]:
         payload = await get_json(client, "/journal-entries?limit=100")
         assert payload["total"] == len(payload["items"])
@@ -153,23 +168,27 @@ async def _wait_for_auto_accept(client: httpx.AsyncClient, statement_id: str) ->
 @pytest.mark.llm
 @pytest.mark.product_defaults
 async def test_stage1_accepts_clean_source_and_reviews_broken_source(
-    auth_headers_unique: dict[str, str], tmp_path: Path, record_property
+    authenticated_page_unique: Page, tmp_path: Path, record_property
 ) -> None:
+    page = authenticated_page_unique
     signed_net = sum(
         (r.amount if r.direction == "IN" else -r.amount for r in FIXTURE_ROWS),
         Decimal("0"),
     )
     assert (
-        OPENING_BALANCE + signed_net == CLEAN_CLOSING_BALANCE and OPENING_BALANCE + signed_net != BROKEN_CLOSING_BALANCE
+        OPENING_BALANCE + signed_net == CLEAN_CLOSING_BALANCE
+        and OPENING_BALANCE + signed_net != BROKEN_CLOSING_BALANCE
     )
     sent_requests: list[RecordedRequest] = []
     async with httpx.AsyncClient(
-        headers=auth_headers_unique,
+        headers=await auth_headers(page),
         verify=e2e_tls_verify(),
         timeout=120.0,
         event_hooks={"request": [recording_hook(sent_requests)]},
     ) as client:
-        await assert_pinned_via_client(client, record_property, reason="the Stage 1 routing proof")
+        await assert_pinned_via_client(
+            client, record_property, reason="the Stage 1 routing proof"
+        )
         await assert_default_ai_settings(client)
 
         clean_pdf = _render_statement_pdf(
@@ -198,7 +217,8 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
         assert_statement_rows_equal(clean["transactions"], EXPECTED_EVENTS)
         assert (
             len(posted) == len(FIXTURE_ROWS)
-            and {e["source_id"] for e in posted} == {t["id"] for t in clean["transactions"]}
+            and {e["source_id"] for e in posted}
+            == {t["id"] for t in clean["transactions"]}
             and all(e["decision_anchor_id"] for e in posted)
         )
         assert Counter(
@@ -206,21 +226,37 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             for e in posted
             for ln in e["lines"]
             if ln["account_id"] == clean["account_id"]
-        ) == Counter((("DEBIT" if r.direction == "IN" else "CREDIT", r.amount) for r in FIXTURE_ROWS))
+        ) == Counter(
+            (
+                ("DEBIT" if r.direction == "IN" else "CREDIT", r.amount)
+                for r in FIXTURE_ROWS
+            )
+        )
 
         await wait_for_no_active_statement_runs(client, clean_id)
         settled = await get_json(client, f"/statements/{clean_id}")
         assert settled["status"] == "approved"
-        entries_after_clean = (await get_json(client, "/journal-entries?limit=100"))["items"]
-        assert len(_posted_entries_for(entries_after_clean, settled)) == len(FIXTURE_ROWS)
+        entries_after_clean = (await get_json(client, "/journal-entries?limit=100"))[
+            "items"
+        ]
+        assert len(_posted_entries_for(entries_after_clean, settled)) == len(
+            FIXTURE_ROWS
+        )
         assert [
             r
             for r in sent_requests
             if "/approvals" in r.path
             or "/rejections" in r.path
-            or (r.method != "GET" and ("/review-envelopes" in r.path or "reviewed-dispositions" in r.path))
+            or (
+                r.method != "GET"
+                and ("/review-envelopes" in r.path or "reviewed-dispositions" in r.path)
+            )
         ] == []
-        assert [r for r in sent_requests if r.method != "GET" and r.path.endswith("/users/me/settings")] == []
+        assert [
+            r
+            for r in sent_requests
+            if r.method != "GET" and r.path.endswith("/users/me/settings")
+        ] == []
 
         broken_pdf = _render_statement_pdf(
             tmp_path / "stage1_broken.pdf",
@@ -252,8 +288,13 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
         )
         assert_statement_rows_equal(reviewed["transactions"], EXPECTED_EVENTS)
         review = await get_json(client, f"/statements/{broken_id}/review")
-        assert review["stage1_status"] == "pending_review" and review["balance_validated"] is False
-        entries_after_broken = (await get_json(client, "/journal-entries?limit=100"))["items"]
+        assert (
+            review["stage1_status"] == "pending_review"
+            and review["balance_validated"] is False
+        )
+        entries_after_broken = (await get_json(client, "/journal-entries?limit=100"))[
+            "items"
+        ]
         assert _posted_entries_for(entries_after_broken, reviewed) == [] and {
             e["id"] for e in entries_after_broken
         } == {e["id"] for e in entries_after_clean}
@@ -265,4 +306,25 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             "broken_confidence_score": reviewed["confidence_score"],
         }.items():
             record_property(k, v)
+
+        await page.goto(
+            get_url(f"/statements/{broken_id}"), wait_until="domcontentloaded"
+        )
+        reject_btn = page.get_by_role("button", name="Reject", exact=True)
+        await expect(reject_btn).to_be_visible(timeout=15000)
+        await reject_btn.click()
+        dialog = page.get_by_role("dialog", name="Reject Statement", exact=True)
+        await expect(dialog).to_be_visible(timeout=15000)
+        await dialog.get_by_placeholder("Enter reason for rejection...").fill(
+            BROKEN_REVIEW_REASON
+        )
+        async with page.expect_response(
+            lambda r: f"/api/statements/{broken_id}/rejections" in r.url
+            and r.request.method == "POST"
+        ) as reject_resp:
+            await dialog.get_by_role("button", name="Reject", exact=True).click()
+        assert (await reject_resp.value).status == 200
+        await expect(dialog).to_be_hidden(timeout=15000)
+        rejected = await get_json(client, f"/statements/{broken_id}")
+        assert rejected["status"] == "rejected"
         checkpoint(record_property, "UC-14", "UC-19")

@@ -26,9 +26,7 @@ def _read_json_or_none(path: Path | None) -> Any:
         return None
 
 
-def _normalize_rel_test_path(
-    raw: str, *, repo_root: Path | None = None
-) -> str | None:
+def _normalize_rel_test_path(raw: str, *, repo_root: Path | None = None) -> str | None:
     text = raw.strip().replace("\\", "/")
     while text.startswith("./"):
         text = text[2:]
@@ -86,6 +84,34 @@ def normalize_junit_testcase_file(
     return None
 
 
+CORRUPT_XML_SENTINEL = "__corrupt_xml__"
+
+
+def _record_corrupt_xml(counts: dict[str, dict[str, int]]) -> None:
+    bucket = counts.setdefault(
+        CORRUPT_XML_SENTINEL, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    )
+    bucket["errors"] += 1
+
+
+def _accumulate_case_outcome(
+    counts: dict[str, dict[str, int]],
+    key: str,
+    case: ET.Element,
+) -> None:
+    bucket = counts.setdefault(
+        key, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    )
+    if case.find("failure") is not None:
+        bucket["failed"] += 1
+    elif case.find("error") is not None:
+        bucket["errors"] += 1
+    elif case.find("skipped") is not None:
+        bucket["skipped"] += 1
+    else:
+        bucket["passed"] += 1
+
+
 def _accumulate_junit_root(
     root: ET.Element,
     counts: dict[str, dict[str, int]],
@@ -100,17 +126,29 @@ def _accumulate_junit_root(
         )
         if rel_file is None:
             continue
-        bucket = counts.setdefault(
-            rel_file, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+        _accumulate_case_outcome(counts, rel_file, case)
+
+
+def _accumulate_junit_nodes(
+    root: ET.Element,
+    counts: dict[str, dict[str, int]],
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    for case in root.iter("testcase"):
+        rel_file = normalize_junit_testcase_file(
+            case.get("classname") or "",
+            case.get("file") or "",
+            repo_root=repo_root,
         )
-        if case.find("failure") is not None:
-            bucket["failed"] += 1
-        elif case.find("error") is not None:
-            bucket["errors"] += 1
-        elif case.find("skipped") is not None:
-            bucket["skipped"] += 1
-        else:
-            bucket["passed"] += 1
+        raw_name = (case.get("name") or "").strip()
+        if rel_file is None or not raw_name:
+            continue
+        _accumulate_case_outcome(counts, f"{rel_file}::{raw_name}", case)
+        if "[" in raw_name:
+            base_name = raw_name.split("[", 1)[0].strip()
+            if base_name:
+                _accumulate_case_outcome(counts, f"{rel_file}::{base_name}", case)
 
 
 def _finalize_junit_counts(
@@ -119,10 +157,7 @@ def _finalize_junit_counts(
     out: dict[str, dict[str, Any]] = {}
     for rel_file, bucket in sorted(counts.items()):
         total = (
-            bucket["passed"]
-            + bucket["failed"]
-            + bucket["skipped"]
-            + bucket["errors"]
+            bucket["passed"] + bucket["failed"] + bucket["skipped"] + bucket["errors"]
         )
         status = (
             "pass"
@@ -140,10 +175,12 @@ def _finalize_junit_counts(
     return out
 
 
-def summarize_junit_files(
-    xml_paths: Sequence[Path], *, repo_root: Path | None = None
+def _summarize_junit_paths(
+    xml_paths: Sequence[Path],
+    *,
+    repo_root: Path | None = None,
+    accumulator: Any,
 ) -> dict[str, dict[str, Any]]:
-    """Aggregate pass/fail/skip/error counts per repo-relative test file from JUnit XMLs."""
     counts: dict[str, dict[str, int]] = {}
     for path in sorted(xml_paths):
         if not path.is_file():
@@ -155,15 +192,18 @@ def summarize_junit_files(
                 f"::warning::ignoring unreadable JUnit XML {path}: {exc}",
                 file=sys.stderr,
             )
+            _record_corrupt_xml(counts)
             continue
-        _accumulate_junit_root(tree.getroot(), counts, repo_root=repo_root)
+        accumulator(tree.getroot(), counts, repo_root=repo_root)
     return _finalize_junit_counts(counts)
 
 
-def summarize_junit_xml_bytes(
-    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+def _summarize_junit_blobs(
+    xml_blobs: Mapping[str, bytes],
+    *,
+    repo_root: Path | None = None,
+    accumulator: Any,
 ) -> dict[str, dict[str, Any]]:
-    """Aggregate pass/fail/skip/error counts per repo-relative test file from in-memory JUnit XMLs."""
     counts: dict[str, dict[str, int]] = {}
     for name, raw in sorted(xml_blobs.items()):
         try:
@@ -173,9 +213,46 @@ def summarize_junit_xml_bytes(
                 f"::warning::ignoring unreadable JUnit XML blob {name}: {exc}",
                 file=sys.stderr,
             )
+            _record_corrupt_xml(counts)
             continue
-        _accumulate_junit_root(root, counts, repo_root=repo_root)
+        accumulator(root, counts, repo_root=repo_root)
     return _finalize_junit_counts(counts)
+
+
+def summarize_junit_files(
+    xml_paths: Sequence[Path], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per repo-relative test file from JUnit XMLs."""
+    return _summarize_junit_paths(
+        xml_paths, repo_root=repo_root, accumulator=_accumulate_junit_root
+    )
+
+
+def summarize_junit_nodes(
+    xml_paths: Sequence[Path], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per `file::test_name` node from JUnit XMLs."""
+    return _summarize_junit_paths(
+        xml_paths, repo_root=repo_root, accumulator=_accumulate_junit_nodes
+    )
+
+
+def summarize_junit_xml_bytes(
+    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per repo-relative test file from in-memory JUnit XMLs."""
+    return _summarize_junit_blobs(
+        xml_blobs, repo_root=repo_root, accumulator=_accumulate_junit_root
+    )
+
+
+def summarize_junit_xml_bytes_nodes(
+    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per `file::test_name` node from in-memory JUnit XMLs."""
+    return _summarize_junit_blobs(
+        xml_blobs, repo_root=repo_root, accumulator=_accumulate_junit_nodes
+    )
 
 
 def extract_backend_coverage(payload: Any) -> dict[str, Any] | None:
@@ -309,6 +386,7 @@ def build_ci_telemetry_payload(
     needs: Any = None,
     invariant_core: Any = None,
     test_files: Mapping[str, Any] | None = None,
+    test_nodes: Mapping[str, Any] | None = None,
     generated_at_utc: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the non-blocking `ci.post` telemetry document."""
@@ -329,6 +407,7 @@ def build_ci_telemetry_payload(
         "jobs": extract_job_results(needs),
         "invariant_core": extract_invariant_core(invariant_core),
         "test_files": dict(test_files) if isinstance(test_files, Mapping) else {},
+        "test_nodes": dict(test_nodes) if isinstance(test_nodes, Mapping) else {},
     }
 
 
@@ -357,9 +436,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     repo_root = Path(__file__).resolve().parents[2]
     test_files: dict[str, dict[str, Any]] = {}
+    test_nodes: dict[str, dict[str, Any]] = {}
     if args.junit_dir is not None and args.junit_dir.is_dir():
         xml_paths = sorted(args.junit_dir.rglob("*.xml"))
         test_files = summarize_junit_files(xml_paths, repo_root=repo_root)
+        test_nodes = summarize_junit_nodes(xml_paths, repo_root=repo_root)
 
     payload = build_ci_telemetry_payload(
         sha=args.sha,
@@ -373,6 +454,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         needs=needs_raw,
         invariant_core=_read_json_or_none(args.invariant_core_json),
         test_files=test_files,
+        test_nodes=test_nodes,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

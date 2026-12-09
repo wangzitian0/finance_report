@@ -36,7 +36,10 @@ from common.meta.base.user_case_proof import (  # noqa: E402
     summarize_domain_contracts,
     summarize_registry_contracts,
 )
-from common.testing.ci_telemetry import summarize_junit_xml_bytes  # noqa: E402
+from common.testing.ci_telemetry import (  # noqa: E402
+    summarize_junit_xml_bytes,
+    summarize_junit_xml_bytes_nodes,
+)
 from common.testing.invariant_core import (  # noqa: E402
     ALL_INVARIANT_CORE_FILES,
     INVARIANT_CORE_PILLARS,
@@ -70,7 +73,9 @@ HttpOpener = Callable[[urllib.request.Request, float], Any]
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Stop urllib from forwarding GitHub Authorization headers onto Azure/blob 302 targets."""
 
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
         return None
 
 
@@ -135,7 +140,9 @@ def _fetch_bytes(
                 raise
             # Signed Azure blob / GitHub release redirect target rejects Authorization headers.
             stripped_headers = {"User-Agent": headers.get("User-Agent", USER_AGENT)}
-            redirect_req = urllib.request.Request(location, headers=stripped_headers, method="GET")
+            redirect_req = urllib.request.Request(
+                location, headers=stripped_headers, method="GET"
+            )
             with opener(redirect_req, timeout) as resp2:
                 status2 = int(getattr(resp2, "status", resp2.getcode()))
                 headers2 = {k.lower(): v for k, v in resp2.headers.items()}
@@ -151,7 +158,9 @@ def fetch_github_json(
     timeout: float = 15.0,
 ) -> Any:
     url = path if path.startswith("http") else f"{GITHUB_API_BASE}{path}"
-    _status, _headers, body = _fetch_bytes(url, headers=_github_headers(token), opener=opener, timeout=timeout)
+    _status, _headers, body = _fetch_bytes(
+        url, headers=_github_headers(token), opener=opener, timeout=timeout
+    )
     return json.loads(body.decode("utf-8"))
 
 
@@ -177,7 +186,86 @@ def download_artifact_files(
 def expected_scheduled_audit_checks(manifest_path: Path) -> tuple[str, ...]:
     """Derive active `scheduled_audit` check IDs from `infra2_sdk.delivery.RuntimeHooksManifest`."""
     manifest = RuntimeHooksManifest.from_file(manifest_path)
-    return tuple(c.id for c in manifest.checks if c.id != "smoke" and "scheduled_audit" in c.resolve_cells())
+    return tuple(
+        c.id
+        for c in manifest.checks
+        if c.id != "smoke" and "scheduled_audit" in c.resolve_cells()
+    )
+
+
+_FAILED_JOB_RESULTS = frozenset(
+    {"failure", "cancelled", "timed_out", "action_required"}
+)
+
+
+def _is_failing_junit_record(record: Any) -> bool:
+    if not isinstance(record, Mapping):
+        return False
+    return (
+        str(record.get("status") or "").strip().lower() == "fail"
+        or int(record.get("failed") or 0) > 0
+        or int(record.get("errors") or 0) > 0
+        or int(record.get("skipped") or 0) > 0
+    )
+
+
+def _filter_fail_only_junit(results: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(results, Mapping):
+        return {}
+    return {k: v for k, v in results.items() if _is_failing_junit_record(v)}
+
+
+def _is_audit_fresh(
+    *,
+    audit_age: Any,
+    audit_latest: Any,
+    runtime_health: Mapping[str, Mapping[str, Any]] | None,
+    benchmark_ratchet: Mapping[str, Mapping[str, Any]] | None,
+) -> bool:
+    if not (
+        isinstance(audit_age, (int, float))
+        and not isinstance(audit_age, bool)
+        and audit_age <= WARN_AUDIT_AGE_HOURS
+    ):
+        return False
+    if not isinstance(audit_latest, Mapping):
+        return False
+    if str(audit_latest.get("status") or "").strip().lower() != "pass":
+        return False
+
+    staging_version = str(
+        ((runtime_health or {}).get("staging") or {}).get("version") or ""
+    ).strip()
+    if staging_version and staging_version != "unknown":
+        audit_version = str(audit_latest.get("version_ref") or "").strip()
+        if (
+            not audit_version
+            or audit_version in ("unknown", "main")
+            or audit_version != staging_version
+        ):
+            return False
+
+    if isinstance(benchmark_ratchet, Mapping) and benchmark_ratchet:
+        for entry in benchmark_ratchet.values():
+            if (
+                not isinstance(entry, Mapping)
+                or entry.get("hard_invariant_ok") is not True
+            ):
+                return False
+    else:
+        oracles = audit_latest.get("oracle_summaries")
+        if isinstance(oracles, Mapping):
+            for summary in oracles.values():
+                if not isinstance(summary, Mapping):
+                    continue
+                ratchet = summary.get("ratchet")
+                if (
+                    isinstance(ratchet, Mapping)
+                    and ratchet.get("hard_invariant_ok") is not True
+                ):
+                    return False
+
+    return True
 
 
 def collect_user_cases(
@@ -186,6 +274,8 @@ def collect_user_cases(
     ci_post: Mapping[str, Any] | None = None,
     scheduled_audit: Mapping[str, Any] | None = None,
     freshness: Mapping[str, Any] | None = None,
+    runtime_health: Mapping[str, Mapping[str, Any]] | None = None,
+    benchmark_ratchet: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate dual-axis Domain + UC contracts joined with live CI & audit JUnit truth."""
     data = json.loads(ssot_path.read_text(encoding="utf-8"))
@@ -194,27 +284,76 @@ def collect_user_cases(
     contract_totals = summarize_registry_contracts(domains)
 
     ci_latest = (ci_post or {}).get("latest")
-    ci_file_results = (
+    ci_file_results: Mapping[str, Any] = (
         ci_latest.get("test_files")
-        if isinstance(ci_latest, Mapping) and isinstance(ci_latest.get("test_files"), Mapping)
+        if isinstance(ci_latest, Mapping)
+        and isinstance(ci_latest.get("test_files"), Mapping)
         else {}
     )
+    ci_node_results: Mapping[str, Any] = (
+        ci_latest.get("test_nodes")
+        if isinstance(ci_latest, Mapping)
+        and isinstance(ci_latest.get("test_nodes"), Mapping)
+        else {}
+    )
+    ci_age = (freshness or {}).get("ci_age_hours")
+    ci_fresh = (
+        isinstance(ci_age, (int, float))
+        and not isinstance(ci_age, bool)
+        and ci_age <= WARN_CI_AGE_HOURS
+    )
+
+    ci_run_failed = False
+    if isinstance(ci_latest, Mapping):
+        if bool(ci_latest.get("run_failed")):
+            ci_run_failed = True
+        elif any(
+            str(v).strip().lower() in _FAILED_JOB_RESULTS
+            for v in (ci_latest.get("jobs") or {}).values()
+        ):
+            ci_run_failed = True
+        else:
+            latest_run_id = str(ci_latest.get("run_id") or "")
+            if latest_run_id:
+                for mr in (ci_post or {}).get("recent_main_runs") or ():
+                    if (
+                        isinstance(mr, Mapping)
+                        and str(mr.get("id") or "") == latest_run_id
+                        and str(mr.get("conclusion") or "").strip().lower()
+                        in _FAILED_JOB_RESULTS
+                    ):
+                        ci_run_failed = True
+                        break
+    if ci_run_failed:
+        ci_fresh = False
+        ci_file_results = _filter_fail_only_junit(ci_file_results)
+        ci_node_results = _filter_fail_only_junit(ci_node_results)
+
     audit_latest = (scheduled_audit or {}).get("latest")
     e2e_file_results = (
         audit_latest.get("e2e_test_files")
-        if isinstance(audit_latest, Mapping) and isinstance(audit_latest.get("e2e_test_files"), Mapping)
+        if isinstance(audit_latest, Mapping)
+        and isinstance(audit_latest.get("e2e_test_files"), Mapping)
+        else {}
+    )
+    e2e_node_results = (
+        audit_latest.get("e2e_test_nodes")
+        if isinstance(audit_latest, Mapping)
+        and isinstance(audit_latest.get("e2e_test_nodes"), Mapping)
         else {}
     )
     benchmark_case_verdicts = (
         audit_latest.get("benchmark_case_verdicts")
-        if isinstance(audit_latest, Mapping) and isinstance(audit_latest.get("benchmark_case_verdicts"), Mapping)
+        if isinstance(audit_latest, Mapping)
+        and isinstance(audit_latest.get("benchmark_case_verdicts"), Mapping)
         else {}
     )
-    ci_age = (freshness or {}).get("ci_age_hours")
     audit_age = (freshness or {}).get("audit_age_hours")
-    ci_fresh = isinstance(ci_age, (int, float)) and not isinstance(ci_age, bool) and ci_age <= WARN_CI_AGE_HOURS
-    audit_fresh = (
-        isinstance(audit_age, (int, float)) and not isinstance(audit_age, bool) and audit_age <= WARN_AUDIT_AGE_HOURS
+    audit_fresh = _is_audit_fresh(
+        audit_age=audit_age,
+        audit_latest=audit_latest,
+        runtime_health=runtime_health,
+        benchmark_ratchet=benchmark_ratchet,
     )
 
     domains_out: list[dict[str, Any]] = []
@@ -249,6 +388,8 @@ def collect_user_cases(
                 e2e_file_results=e2e_file_results,
                 benchmark_case_verdicts=benchmark_case_verdicts,
                 audit_fresh=audit_fresh,
+                ci_node_results=ci_node_results,
+                e2e_node_results=e2e_node_results,
             )
             verdict = evaluated["verdict"]
             dom_verdicts[verdict] += 1
@@ -266,14 +407,20 @@ def collect_user_cases(
                     "driving_domain": str(uc.get("driving_domain") or domain["id"]),
                     "supporting_domains": list(uc.get("supporting_domains") or ()),
                     "level": str(uc.get("level") or "edge"),
-                    "required_proof_mode": str(uc.get("required_proof_mode") or "deterministic_e2e"),
+                    "required_proof_mode": str(
+                        uc.get("required_proof_mode") or "deterministic_e2e"
+                    ),
                     "gap_issue": uc.get("gap_issue"),
                     **evaluated,
                 }
             )
         domains_out.append(
             {
-                **{k: v for k, v in crow.items() if k not in {"READY", "PARTIAL", "GAP"}},
+                **{
+                    k: v
+                    for k, v in crow.items()
+                    if k not in {"READY", "PARTIAL", "GAP"}
+                },
                 "contract_statuses": {s: crow[s] for s in ("READY", "PARTIAL", "GAP")},
                 **dom_verdicts,
                 "core_pass": dom_core_pass,
@@ -306,12 +453,20 @@ def _expected_domain_invariant_files(domain: Mapping[str, Any]) -> list[str]:
     dom_id = str(domain.get("id") or "")
     pillars = domain.get("invariant_pillars") or ()
     if pillars:
-        expected = {path for pillar in pillars for path in INVARIANT_CORE_PILLARS.get(str(pillar), ())}
+        expected = {
+            path
+            for pillar in pillars
+            for path in INVARIANT_CORE_PILLARS.get(str(pillar), ())
+        }
         return sorted(expected)
     prefix = f"apps/backend/tests/{dom_id}/"
     expected = {path for path in ALL_INVARIANT_CORE_FILES if path.startswith(prefix)}
     if dom_id == "advisor":
-        expected.update(path for path in ALL_INVARIANT_CORE_FILES if path.startswith("apps/backend/tests/ai/"))
+        expected.update(
+            path
+            for path in ALL_INVARIANT_CORE_FILES
+            if path.startswith("apps/backend/tests/ai/")
+        )
     return sorted(expected)
 
 
@@ -329,12 +484,22 @@ def build_domain_health_matrix(
     ci_latest = (ci_post or {}).get("latest")
     ci_present = isinstance(ci_latest, Mapping)
     ci_age = (freshness or {}).get("ci_age_hours")
-    ci_fresh = isinstance(ci_age, (int, float)) and not isinstance(ci_age, bool) and ci_age <= WARN_CI_AGE_HOURS
+    ci_fresh = (
+        isinstance(ci_age, (int, float))
+        and not isinstance(ci_age, bool)
+        and ci_age <= WARN_CI_AGE_HOURS
+    )
     ic_latest = (
-        ci_latest.get("invariant_core") if ci_present and isinstance(ci_latest.get("invariant_core"), Mapping) else {}
+        ci_latest.get("invariant_core")
+        if ci_present and isinstance(ci_latest.get("invariant_core"), Mapping)
+        else {}
     )
     covered_set = {str(f) for f in (ic_latest.get("files_covered") or ())}
-    test_files = ci_latest.get("test_files") if ci_present and isinstance(ci_latest.get("test_files"), Mapping) else {}
+    test_files = (
+        ci_latest.get("test_files")
+        if ci_present and isinstance(ci_latest.get("test_files"), Mapping)
+        else {}
+    )
 
     domains_rows: list[dict[str, Any]] = []
     counts = {"PASS": 0, "DEGRADED": 0, "FAIL": 0}
@@ -347,7 +512,11 @@ def build_domain_health_matrix(
         for path in expected_files:
             rel_backend = path.removeprefix("apps/backend/")
             rel_frontend = path.removeprefix("apps/frontend/")
-            if path in covered_set or rel_backend in covered_set or rel_frontend in covered_set:
+            if (
+                path in covered_set
+                or rel_backend in covered_set
+                or rel_frontend in covered_set
+            ):
                 covered_n += 1
             file_rec = test_files.get(path)
             if isinstance(file_rec, Mapping) and file_rec.get("status") == "fail":
@@ -361,7 +530,11 @@ def build_domain_health_matrix(
         truth_pct = round(100.0 * uc_pass / uc_total, 1) if uc_total > 0 else None
 
         ic_global_fail = bool(
-            ci_present and ic_latest and ic_latest.get("ok") is False and expected_files and not test_files
+            ci_present
+            and ic_latest
+            and ic_latest.get("ok") is False
+            and expected_files
+            and not test_files
         )
         if uc_fail > 0 or failed_invariants or ic_global_fail:
             health = "FAIL"
@@ -498,10 +671,14 @@ def collect_ci_post(
         selected = main_artifacts[:limit]
         for art in selected:
             try:
-                files = download_artifact_files(str(art["archive_download_url"]), token=token, opener=opener)
+                files = download_artifact_files(
+                    str(art["archive_download_url"]), token=token, opener=opener
+                )
                 raw = files.get("ci-post-telemetry.json")
                 if raw is None:
-                    raw = next((v for k, v in files.items() if k.endswith(".json")), None)
+                    raw = next(
+                        (v for k, v in files.items() if k.endswith(".json")), None
+                    )
                 if raw is None:
                     continue
                 payload = json.loads(raw.decode("utf-8"))
@@ -510,11 +687,19 @@ def collect_ci_post(
                 cov = payload.get("coverage") or {}
                 runs.append(
                     {
-                        "run_id": str(payload.get("run_id") or (art.get("workflow_run") or {}).get("id") or ""),
+                        "run_id": str(
+                            payload.get("run_id")
+                            or (art.get("workflow_run") or {}).get("id")
+                            or ""
+                        ),
                         "run_url": str(payload.get("run_url") or ""),
                         "sha": str(payload.get("sha") or "")[:7],
                         "ref": str(payload.get("ref") or ""),
-                        "generated_at_utc": str(payload.get("generated_at_utc") or art.get("created_at") or ""),
+                        "generated_at_utc": str(
+                            payload.get("generated_at_utc")
+                            or art.get("created_at")
+                            or ""
+                        ),
                         "execution_seconds": timing.get("execution_seconds"),
                         "budget_seconds": budget.get("budget_seconds"),
                         "budget_state": budget.get("state"),
@@ -523,7 +708,14 @@ def collect_ci_post(
                         "jobs": payload.get("jobs") or {},
                         "invariant_core": payload.get("invariant_core"),
                         "test_files": (
-                            dict(payload["test_files"]) if isinstance(payload.get("test_files"), Mapping) else {}
+                            dict(payload["test_files"])
+                            if isinstance(payload.get("test_files"), Mapping)
+                            else {}
+                        ),
+                        "test_nodes": (
+                            dict(payload["test_nodes"])
+                            if isinstance(payload.get("test_nodes"), Mapping)
+                            else {}
                         ),
                     }
                 )
@@ -552,6 +744,25 @@ def collect_ci_post(
             )
     except Exception as exc:  # noqa: BLE001
         errors.append(f"ci.yml runs query failed: {type(exc).__name__}: {exc}")
+
+    main_conclusions = {
+        r["id"]: r["conclusion"].lower() for r in recent_main_runs if r.get("id")
+    }
+    for run_entry in runs:
+        run_conclusion = main_conclusions.get(str(run_entry.get("run_id") or ""), "")
+        has_failed_job = any(
+            str(v).strip().lower() in _FAILED_JOB_RESULTS
+            for v in (run_entry.get("jobs") or {}).values()
+        )
+        run_failed = has_failed_job or (run_conclusion in _FAILED_JOB_RESULTS)
+        run_entry["run_failed"] = run_failed
+        if run_failed:
+            run_entry["test_files"] = _filter_fail_only_junit(
+                run_entry.get("test_files")
+            )
+            run_entry["test_nodes"] = _filter_fail_only_junit(
+                run_entry.get("test_nodes")
+            )
 
     latest_ts = runs[0]["generated_at_utc"] if runs else None
     return {
@@ -591,20 +802,30 @@ def collect_scheduled_audit(
             token=token,
             opener=opener,
         )
-        artifacts = [a for a in (listing.get("artifacts") or ()) if not a.get("expired")][:limit]
+        artifacts = [
+            a for a in (listing.get("artifacts") or ()) if not a.get("expired")
+        ][:limit]
         for art in artifacts:
             wf_run = art.get("workflow_run") or {}
             run_id = str(wf_run.get("id") or "")
-            run_url = f"https://github.com/{infra2_repo}/actions/runs/{run_id}" if run_id else ""
+            run_url = (
+                f"https://github.com/{infra2_repo}/actions/runs/{run_id}"
+                if run_id
+                else ""
+            )
             try:
-                files = download_artifact_files(str(art["archive_download_url"]), token=token, opener=opener)
+                files = download_artifact_files(
+                    str(art["archive_download_url"]), token=token, opener=opener
+                )
                 raw_result = files.get("scheduled-audit-result.json")
                 if raw_result is None:
                     for fname, fbytes in sorted(files.items()):
                         if fname.endswith("/scheduled-audit-result.json"):
                             raw_result = fbytes
                             break
-                audit_payload = json.loads(raw_result.decode("utf-8")) if raw_result else {}
+                audit_payload = (
+                    json.loads(raw_result.decode("utf-8")) if raw_result else {}
+                )
                 guard_report = None
                 raw_guard = files.get("deploy-guard-audit-report.json")
                 if raw_guard is None:
@@ -631,51 +852,88 @@ def collect_scheduled_audit(
                 ]
                 if not raw_checks and isinstance(guard_report, Mapping):
                     for gc in guard_report.get("checks") or ():
-                        if isinstance(gc, Mapping) and str(gc.get("name") or "") in expected_checks:
+                        if (
+                            isinstance(gc, Mapping)
+                            and str(gc.get("name") or "") in expected_checks
+                        ):
                             raw_checks.append(
                                 {
                                     "name": str(gc["name"]),
                                     "ok": gc.get("outcome") == "pass",
                                     "skipped": gc.get("outcome") == "skipped",
-                                    "seconds": round(float(gc.get("seconds") or 0.0), 2),
+                                    "seconds": round(
+                                        float(gc.get("seconds") or 0.0), 2
+                                    ),
                                     "detail": str(gc.get("detail") or "")[:200],
                                 }
                             )
                 oracle_summaries = dict(entry.get("oracle_summaries") or {})
                 junit_blobs: dict[str, bytes] = {}
                 for fname, raw_bytes in sorted(files.items()):
-                    if "finance_report_app/" in fname and fname.endswith(".json") and "summary" in Path(fname).name:
+                    if (
+                        "finance_report_app/" in fname
+                        and fname.endswith(".json")
+                        and "summary" in Path(fname).name
+                    ):
                         stem = Path(fname).stem
                         if stem not in oracle_summaries:
                             try:
-                                oracle_summaries[stem] = json.loads(raw_bytes.decode("utf-8"))
+                                oracle_summaries[stem] = json.loads(
+                                    raw_bytes.decode("utf-8")
+                                )
                             except ValueError:
                                 pass
                     elif "finance_report_app/" in fname and fname.endswith(".xml"):
                         junit_blobs[fname] = raw_bytes
-                e2e_test_files = summarize_junit_xml_bytes(junit_blobs, repo_root=REPO_ROOT) if junit_blobs else {}
+                e2e_test_files = (
+                    summarize_junit_xml_bytes(junit_blobs, repo_root=REPO_ROOT)
+                    if junit_blobs
+                    else {}
+                )
+                e2e_test_nodes = (
+                    summarize_junit_xml_bytes_nodes(junit_blobs, repo_root=REPO_ROOT)
+                    if junit_blobs
+                    else {}
+                )
                 benchmark_case_verdicts: dict[str, str] = {}
                 scen_sum = oracle_summaries.get("financial_scenario_benchmark_summary")
-                if isinstance(scen_sum, Mapping) and isinstance(scen_sum.get("case_verdicts"), Mapping):
+                if isinstance(scen_sum, Mapping) and isinstance(
+                    scen_sum.get("case_verdicts"), Mapping
+                ):
                     benchmark_case_verdicts = {
-                        str(k).removeprefix("case_"): str(v).upper() for k, v in scen_sum["case_verdicts"].items()
+                        str(k).removeprefix("case_"): str(v).upper()
+                        for k, v in scen_sum["case_verdicts"].items()
                     }
-                elif "finance_report_app/financial_scenario_benchmark.json" in files:
-                    try:
-                        raw_scen = json.loads(
-                            files["finance_report_app/financial_scenario_benchmark.json"].decode("utf-8")
-                        )
-                        for res in raw_scen.get("results") or ():
-                            if isinstance(res, Mapping) and res.get("case_id"):
-                                cid = str(res["case_id"]).removeprefix("case_")
-                                st = str(res.get("status") or "UNKNOWN").upper()
-                                benchmark_case_verdicts[cid] = (
-                                    "PASS"
-                                    if st == "PASSED"
-                                    else ("FAIL" if st in {"FAIL", "FAILED", "ERROR", "SKIPPED"} else st)
-                                )
-                    except ValueError:
-                        pass
+                else:
+                    raw_scen_bytes = files.get(
+                        "finance_report_app/financial_scenario_benchmark.json"
+                    )
+                    if raw_scen_bytes is None:
+                        for fname, fbytes in sorted(files.items()):
+                            if fname.endswith(
+                                "/finance_report_app/financial_scenario_benchmark.json"
+                            ):
+                                raw_scen_bytes = fbytes
+                                break
+                    if raw_scen_bytes is not None:
+                        try:
+                            raw_scen = json.loads(raw_scen_bytes.decode("utf-8"))
+                            for res in raw_scen.get("results") or ():
+                                if isinstance(res, Mapping) and res.get("case_id"):
+                                    cid = str(res["case_id"]).removeprefix("case_")
+                                    st = str(res.get("status") or "UNKNOWN").upper()
+                                    benchmark_case_verdicts[cid] = (
+                                        "PASS"
+                                        if st == "PASSED"
+                                        else (
+                                            "FAIL"
+                                            if st
+                                            in {"FAIL", "FAILED", "ERROR", "SKIPPED"}
+                                            else st
+                                        )
+                                    )
+                        except ValueError:
+                            pass
                 stage_record_status: str | None = None
                 if run_id:
                     try:
@@ -685,9 +943,9 @@ def collect_scheduled_audit(
                             opener=opener,
                         )
                         for ra in run_arts.get("artifacts") or ():
-                            if str(ra.get("name") or "").startswith(_SCHEDULED_AUDIT_STAGE_PREFIX) and not ra.get(
-                                "expired"
-                            ):
+                            if str(ra.get("name") or "").startswith(
+                                _SCHEDULED_AUDIT_STAGE_PREFIX
+                            ) and not ra.get("expired"):
                                 rec_files = download_artifact_files(
                                     str(ra["archive_download_url"]),
                                     token=token,
@@ -696,16 +954,24 @@ def collect_scheduled_audit(
                                 first_rec = next(iter(rec_files.values()), None)
                                 if first_rec:
                                     rec_json = json.loads(first_rec.decode("utf-8"))
-                                    stage_record_status = str(rec_json.get("verdict") or "")
+                                    stage_record_status = str(
+                                        rec_json.get("verdict") or ""
+                                    )
                                 break
                     except Exception:  # noqa: BLE001 - stage record is supplemental here
                         pass
 
                 completed_names = {
-                    c["name"] for c in raw_checks if c["name"] and c.get("ok") is True and not c.get("skipped")
+                    c["name"]
+                    for c in raw_checks
+                    if c["name"] and c.get("ok") is True and not c.get("skipped")
                 }
                 expected_set = set(expected_checks)
-                completed_count = len(completed_names & expected_set) if expected_set else len(completed_names)
+                completed_count = (
+                    len(completed_names & expected_set)
+                    if expected_set
+                    else len(completed_names)
+                )
                 runs.append(
                     {
                         "run_id": run_id,
@@ -720,6 +986,7 @@ def collect_scheduled_audit(
                         "checks": raw_checks,
                         "oracle_summaries": oracle_summaries,
                         "e2e_test_files": e2e_test_files,
+                        "e2e_test_nodes": e2e_test_nodes,
                         "benchmark_case_verdicts": benchmark_case_verdicts,
                         "stage_record_verdict": stage_record_status,
                     }
@@ -727,7 +994,9 @@ def collect_scheduled_audit(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"artifact {art.get('id')}: {type(exc).__name__}: {exc}")
     except Exception as exc:  # noqa: BLE001
-        errors.append(f"scheduled-audit-results listing failed: {type(exc).__name__}: {exc}")
+        errors.append(
+            f"scheduled-audit-results listing failed: {type(exc).__name__}: {exc}"
+        )
 
     fallback_audit_runs: list[dict[str, Any]] = []
     if not runs:
@@ -773,7 +1042,9 @@ def collect_scheduled_audit(
                         }
                     )
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"ops-checks fallback query failed: {type(exc).__name__}: {exc}")
+            errors.append(
+                f"ops-checks fallback query failed: {type(exc).__name__}: {exc}"
+            )
 
     latest = runs[0] if runs else None
     completed = int(latest["completed_checks"]) if latest else 0
@@ -801,12 +1072,16 @@ def _extract_finance_stage_record(
     rec: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """Return a stage record only when it belongs to `finance_report`."""
-    owner_fields = [str(rec.get(k) or "").strip() for k in ("service", "app", "repo") if rec.get(k)]
+    owner_fields = [
+        str(rec.get(k) or "").strip() for k in ("service", "app", "repo") if rec.get(k)
+    ]
     if owner_fields and not any("finance_report" in val for val in owner_fields):
         return None
 
     fr_checks = [
-        c for c in (rec.get("checks") or ()) if isinstance(c, Mapping) and "finance_report" in str(c.get("name") or "")
+        c
+        for c in (rec.get("checks") or ())
+        if isinstance(c, Mapping) and "finance_report" in str(c.get("name") or "")
     ]
     units = [str(u) for u in (rec.get("units") or ())]
     has_fr_unit = any("finance_report" in u for u in units)
@@ -894,16 +1169,22 @@ def compute_freshness(
     expected = int(comp.get("expected") or 0)
     audit_count = int(scheduled_audit.get("artifacts_count") or 0)
     audit_dt = parse_iso_utc(scheduled_audit.get("latest_at_utc"))
-    audit_age_hours = round((now - audit_dt).total_seconds() / 3600.0, 2) if audit_dt else None
+    audit_age_hours = (
+        round((now - audit_dt).total_seconds() / 3600.0, 2) if audit_dt else None
+    )
 
     if expected <= 0:
-        critical_reasons.append("No scheduled_audit checks declared in manifest (0 expected)")
+        critical_reasons.append(
+            "No scheduled_audit checks declared in manifest (0 expected)"
+        )
     if audit_count <= 0:
         critical_reasons.append("No scheduled-audit-results artifacts available")
     elif completed <= 0:
         critical_reasons.append(f"Latest scheduled_audit completed 0/{expected} checks")
     elif completed < expected:
-        warn_reasons.append(f"Partial scheduled_audit completeness: {completed}/{expected}")
+        warn_reasons.append(
+            f"Partial scheduled_audit completeness: {completed}/{expected}"
+        )
 
     if audit_dt is None and audit_count > 0:
         critical_reasons.append("Latest scheduled_audit timestamp is unparseable")
@@ -913,7 +1194,9 @@ def compute_freshness(
                 f"Latest scheduled_audit is {audit_age_hours:.1f}h old (> {CRITICAL_AUDIT_AGE_HOURS:.0f}h)"
             )
         elif audit_age_hours > WARN_AUDIT_AGE_HOURS:
-            warn_reasons.append(f"Latest scheduled_audit is {audit_age_hours:.1f}h old (> {WARN_AUDIT_AGE_HOURS:.0f}h)")
+            warn_reasons.append(
+                f"Latest scheduled_audit is {audit_age_hours:.1f}h old (> {WARN_AUDIT_AGE_HOURS:.0f}h)"
+            )
 
     ci_count = int(ci_post.get("artifacts_count") or 0)
     ci_dt = parse_iso_utc(ci_post.get("latest_at_utc"))
@@ -921,26 +1204,38 @@ def compute_freshness(
     if ci_count <= 0:
         warn_reasons.append("No ci-post-telemetry artifacts available yet")
     elif ci_dt is None:
-        warn_reasons.append("Latest ci.post telemetry timestamp is missing or unparseable")
+        warn_reasons.append(
+            "Latest ci.post telemetry timestamp is missing or unparseable"
+        )
     elif ci_age_hours is not None:
         if ci_age_hours > CRITICAL_CI_AGE_HOURS:
             critical_reasons.append(
                 f"Latest ci.post telemetry is {ci_age_hours:.1f}h old (> {CRITICAL_CI_AGE_HOURS:.0f}h)"
             )
         elif ci_age_hours > WARN_CI_AGE_HOURS:
-            warn_reasons.append(f"Latest ci.post telemetry is {ci_age_hours:.1f}h old (> {WARN_CI_AGE_HOURS:.0f}h)")
+            warn_reasons.append(
+                f"Latest ci.post telemetry is {ci_age_hours:.1f}h old (> {WARN_CI_AGE_HOURS:.0f}h)"
+            )
 
     staging_health = runtime_health.get("staging") or {}
     prod_health = runtime_health.get("production") or {}
-    staging_ok = bool(staging_health.get("reachable") and staging_health.get("status") == "healthy")
-    prod_ok = bool(prod_health.get("reachable") and prod_health.get("status") == "healthy")
+    staging_ok = bool(
+        staging_health.get("reachable") and staging_health.get("status") == "healthy"
+    )
+    prod_ok = bool(
+        prod_health.get("reachable") and prod_health.get("status") == "healthy"
+    )
     if not staging_health.get("reachable") and not prod_health.get("reachable"):
         critical_reasons.append("Both Staging and Production /api/health probes failed")
     else:
         if not staging_ok:
-            warn_reasons.append(f"Staging health is {staging_health.get('status', 'unknown')}")
+            warn_reasons.append(
+                f"Staging health is {staging_health.get('status', 'unknown')}"
+            )
         if not prod_ok:
-            critical_reasons.append(f"Production health is {prod_health.get('status', 'unknown')}")
+            critical_reasons.append(
+                f"Production health is {prod_health.get('status', 'unknown')}"
+            )
 
     latest_audit = scheduled_audit.get("latest") or {}
     audit_version = str(latest_audit.get("version_ref") or "").strip()
@@ -952,7 +1247,9 @@ def compute_freshness(
         and staging_version != "unknown"
         and audit_version != staging_version
     ):
-        warn_reasons.append(f"Scheduled audit version ({audit_version}) != staging version ({staging_version})")
+        warn_reasons.append(
+            f"Scheduled audit version ({audit_version}) != staging version ({staging_version})"
+        )
 
     for suite_name, entry in sorted((benchmark_ratchet or {}).items()):
         if not isinstance(entry, Mapping):
@@ -1012,9 +1309,13 @@ def compute_capability_verdict(
         elif not hard_ok:
             fail_reasons.append(f"{suite_name} hard_invariant_ok is False")
         elif passed < floor_passed:
-            fail_reasons.append(f"{suite_name} passed {passed}/{total} (< floor {floor_passed})")
+            fail_reasons.append(
+                f"{suite_name} passed {passed}/{total} (< floor {floor_passed})"
+            )
         elif passed < total:
-            degraded_reasons.append(f"{suite_name} passed {passed}/{total} (< 100%, floor {floor_passed})")
+            degraded_reasons.append(
+                f"{suite_name} passed {passed}/{total} (< 100%, floor {floor_passed})"
+            )
 
     if fail_reasons:
         status = "FAIL"
@@ -1055,8 +1356,12 @@ def build_dashboard_data(
         opener=opener,
     )
     runtime_health = {
-        "staging": probe_runtime_health(staging_health_url, label="staging", opener=opener),
-        "production": probe_runtime_health(prod_health_url, label="production", opener=opener),
+        "staging": probe_runtime_health(
+            staging_health_url, label="staging", opener=opener
+        ),
+        "production": probe_runtime_health(
+            prod_health_url, label="production", opener=opener
+        ),
     }
     stage_records = {
         "staging": _latest_stage_record_for(
@@ -1072,7 +1377,9 @@ def build_dashboard_data(
             opener=opener,
         ),
     }
-    benchmark_ratchet = _extract_benchmark_ratchet(repo_root, scheduled_audit, now=current)
+    benchmark_ratchet = _extract_benchmark_ratchet(
+        repo_root, scheduled_audit, now=current
+    )
     freshness = compute_freshness(
         now=current,
         ci_post=ci_post,
@@ -1089,6 +1396,8 @@ def build_dashboard_data(
         ci_post=ci_post,
         scheduled_audit=scheduled_audit,
         freshness=freshness,
+        runtime_health=runtime_health,
+        benchmark_ratchet=benchmark_ratchet,
     )
     domain_health = build_domain_health_matrix(
         ssot_path,
@@ -1124,7 +1433,9 @@ def _resolve_suite_ratchet(
     current_now: datetime,
     include_coverage: bool = False,
 ) -> dict[str, Any]:
-    expected_total = int(policy.get("total_expected", default_expected) or default_expected)
+    expected_total = int(
+        policy.get("total_expected", default_expected) or default_expected
+    )
     floor_default = int(policy.get("floor_passed", 0) or 0)
 
     def _is_nonempty(summary: Any) -> bool:
@@ -1135,7 +1446,9 @@ def _resolve_suite_ratchet(
         )
 
     latest_oracles = latest.get("oracle_summaries") or {}
-    latest_sum = latest_oracles.get(summary_key) if isinstance(latest_oracles, Mapping) else None
+    latest_sum = (
+        latest_oracles.get(summary_key) if isinstance(latest_oracles, Mapping) else None
+    )
     latest_has = _is_nonempty(latest_sum)
 
     prior_run: Mapping[str, Any] | None = None
@@ -1158,7 +1471,9 @@ def _resolve_suite_ratchet(
         obs_total = int(latest_sum.get(total_key, expected_total) or 0)
         created_at = str(latest.get("created_at") or "") or None
         dt = parse_iso_utc(created_at)
-        age_hours = round((current_now - dt).total_seconds() / 3600.0, 2) if dt else None
+        age_hours = (
+            round((current_now - dt).total_seconds() / 3600.0, 2) if dt else None
+        )
         if obs_total <= 0:
             state = "unmeasured"
         elif dt is None:
@@ -1190,15 +1505,27 @@ def _resolve_suite_ratchet(
         last_completed_at = None
 
     passed = int(chosen_sum.get(passed_key, chosen_sum.get("passed", 0)) or 0)
-    total = int(chosen_sum.get(total_key, policy.get("total_expected", default_expected)) or 0)
-    ratchet_info = chosen_sum.get("ratchet") if isinstance(chosen_sum.get("ratchet"), Mapping) else {}
-    if state == "unmeasured" or not ratchet_info or "hard_invariant_ok" not in ratchet_info:
+    total = int(
+        chosen_sum.get(total_key, policy.get("total_expected", default_expected)) or 0
+    )
+    ratchet_info = (
+        chosen_sum.get("ratchet")
+        if isinstance(chosen_sum.get("ratchet"), Mapping)
+        else {}
+    )
+    if (
+        state == "unmeasured"
+        or not ratchet_info
+        or "hard_invariant_ok" not in ratchet_info
+    ):
         hard_invariant_ok = False
     else:
         hard_invariant_ok = bool(ratchet_info.get("hard_invariant_ok"))
 
     raw_artifact_floor = (ratchet_info or {}).get("floor_passed")
-    artifact_floor_passed = int(raw_artifact_floor) if raw_artifact_floor is not None else None
+    artifact_floor_passed = (
+        int(raw_artifact_floor) if raw_artifact_floor is not None else None
+    )
 
     out: dict[str, Any] = {
         "passed": passed,
@@ -1271,7 +1598,11 @@ def _extract_benchmark_ratchet(
 
 
 def _svg_sparkline(values: Sequence[object], *, stroke: str, unit: str = "") -> str:
-    clean = [float(v) for v in reversed(values) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    clean = [
+        float(v)
+        for v in reversed(values)
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    ]
     if len(clean) < 2:
         return '<span class="muted">Insufficient trend points</span>'
     w, h, pad = 220, 44, 6
@@ -1304,7 +1635,9 @@ def _health_card(env_data: Mapping[str, Any]) -> str:
     status = str(env_data.get("status") or "error")
     version = html.escape(str(env_data.get("version") or "unknown"))
     latency = env_data.get("latency_ms")
-    badge_kind = "ok" if status == "healthy" else ("warn" if status == "degraded" else "bad")
+    badge_kind = (
+        "ok" if status == "healthy" else ("warn" if status == "degraded" else "bad")
+    )
     rows = []
     for cname, cinfo in sorted((env_data.get("checks") or {}).items()):
         cstatus = str(cinfo.get("status") or "unknown")
@@ -1355,7 +1688,9 @@ def _stage_record_card(env_label: str, rec: Any) -> str:
         )
     subject = html.escape(str(rec.get("subject") or "n/a"))
     verdict = str(rec.get("verdict") or "unknown")
-    verdict_kind = "ok" if verdict == "pass" else ("bad" if verdict == "fail" else "warn")
+    verdict_kind = (
+        "ok" if verdict == "pass" else ("bad" if verdict == "fail" else "warn")
+    )
     raw_finished = str(rec.get("finished_at") or "")
     dt = parse_iso_utc(raw_finished)
     finished_utc8 = format_utc8(dt) if dt is not None else (raw_finished or "n/a")
@@ -1408,11 +1743,13 @@ def render_html(data: Mapping[str, Any]) -> str:
     )
 
     runtime = data.get("runtime_health") or {}
-    health_html = _health_card(runtime.get("staging") or {}) + _health_card(runtime.get("production") or {})
-    stage_records = data.get("stage_records") or {}
-    stage_html = _stage_record_card("staging", stage_records.get("staging")) + _stage_record_card(
-        "production", stage_records.get("production")
+    health_html = _health_card(runtime.get("staging") or {}) + _health_card(
+        runtime.get("production") or {}
     )
+    stage_records = data.get("stage_records") or {}
+    stage_html = _stage_record_card(
+        "staging", stage_records.get("staging")
+    ) + _stage_record_card("production", stage_records.get("production"))
 
     audit = data.get("scheduled_audit") or {}
     audit_rows = []
@@ -1471,9 +1808,17 @@ def render_html(data: Mapping[str, Any]) -> str:
         be = (r.get("backend") or {}).get("percent_covered")
         fe = (r.get("frontend") or {}).get("lines_pct")
         fe_branches = (r.get("frontend") or {}).get("branches_pct")
-        ic = r.get("invariant_core") if isinstance(r.get("invariant_core"), Mapping) else None
+        ic = (
+            r.get("invariant_core")
+            if isinstance(r.get("invariant_core"), Mapping)
+            else None
+        )
         ic_status = str(ic.get("status") or "") if ic else ""
-        ic_badge = _badge(ic_status, "ok" if ic_status == "pass" else "bad") if ic_status else _badge("n/a", "muted")
+        ic_badge = (
+            _badge(ic_status, "ok" if ic_status == "pass" else "bad")
+            if ic_status
+            else _badge("n/a", "muted")
+        )
         ex_s = r.get("execution_seconds")
         bu_s = r.get("budget_seconds")
         dur_text = (
@@ -1504,7 +1849,9 @@ def render_html(data: Mapping[str, Any]) -> str:
     domain_health_rows = []
     for dh in domain_health.get("domains") or ():
         h_status = str(dh.get("health") or "DEGRADED")
-        h_kind = "ok" if h_status == "PASS" else ("bad" if h_status == "FAIL" else "warn")
+        h_kind = (
+            "ok" if h_status == "PASS" else ("bad" if h_status == "FAIL" else "warn")
+        )
         inv_exp = int(dh.get("invariant_expected") or 0)
         inv_cov = int(dh.get("invariant_covered") or 0)
         inv_text = f"{inv_cov}/{inv_exp}" if inv_exp > 0 else "—"
@@ -1529,7 +1876,10 @@ def render_html(data: Mapping[str, Any]) -> str:
     uc = data.get("user_cases") or {}
     uc_rows = []
     for dom in uc.get("domains") or ():
-        verdict_cells = "".join(f'<td class="num">{int(dom.get(v.value) or 0)}</td>' for v in LIVE_VERDICT_ORDER)
+        verdict_cells = "".join(
+            f'<td class="num">{int(dom.get(v.value) or 0)}</td>'
+            for v in LIVE_VERDICT_ORDER
+        )
         uc_rows.append(
             "<tr>"
             f"<td><strong><code>{html.escape(str(dom.get('id') or ''))}</code>: {html.escape(str(dom.get('name') or ''))}</strong></td>"
@@ -1544,7 +1894,8 @@ def render_html(data: Mapping[str, Any]) -> str:
     uc_refs = uc.get("refs") or {}
     if uc_rows:
         total_verdict_cells = "".join(
-            f'<td class="num"><strong>{int(uc_verdicts.get(v.value) or 0)}</strong></td>' for v in LIVE_VERDICT_ORDER
+            f'<td class="num"><strong>{int(uc_verdicts.get(v.value) or 0)}</strong></td>'
+            for v in LIVE_VERDICT_ORDER
         )
         uc_rows.append(
             "<tr>"
@@ -1616,7 +1967,11 @@ def render_html(data: Mapping[str, Any]) -> str:
         lat_line = " · ".join(lat_parts)
         raw_art_floor = entry.get("artifact_floor_passed")
         floor_text = f"Floor: {floor_n}"
-        if isinstance(raw_art_floor, int) and not isinstance(raw_art_floor, bool) and raw_art_floor != floor_n:
+        if (
+            isinstance(raw_art_floor, int)
+            and not isinstance(raw_art_floor, bool)
+            and raw_art_floor != floor_n
+        ):
             floor_text += f" (artifact floor: {raw_art_floor})"
         errs = entry.get("error_code_counts") or {}
         err_badges = (
@@ -1756,13 +2111,17 @@ def write_dashboard(
         now=now,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "data.json").write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (output_dir / "data.json").write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     (output_dir / "index.html").write_text(render_html(data), encoding="utf-8")
     return data
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the live freshness-tracked quality dashboard")
+    parser = argparse.ArgumentParser(
+        description="Build the live freshness-tracked quality dashboard"
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--finance-repo", default=DEFAULT_FINANCE_REPO)
@@ -1771,7 +2130,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--prod-health-url", default=DEFAULT_PROD_HEALTH_URL)
     args = parser.parse_args(argv)
 
-    finance_token = os.environ.get("GITHUB_TOKEN", "").strip() or os.environ.get("GH_TOKEN", "").strip()
+    finance_token = (
+        os.environ.get("GITHUB_TOKEN", "").strip()
+        or os.environ.get("GH_TOKEN", "").strip()
+    )
     infra2_token = os.environ.get("INFRA2_TOKEN", "").strip() or finance_token
     data = write_dashboard(
         output_dir=args.output_dir,

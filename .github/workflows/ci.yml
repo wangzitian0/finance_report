@@ -542,7 +542,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
-    if: needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.vitest_required == 'true'
+    if: needs.changes.outputs.pr_required == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.vitest_required == 'true')
 
     steps:
       - uses: actions/checkout@v7
