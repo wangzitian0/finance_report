@@ -274,6 +274,10 @@ async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials
     combined = f"{wrapped} {llm_logs}"
     for secret in leaked_secrets:
         assert secret not in combined
+    sk_tok = "sk_live_" + "secret987654321"
+    redacted_extra = observability.redact_log_text(f"{sk_tok} passcode=MyPass123 passphrase=Phrase99")
+    assert sk_tok not in redacted_extra and "MyPass123" not in redacted_extra
+    assert "Phrase99" not in redacted_extra
 
 
 async def _async_ret(val):

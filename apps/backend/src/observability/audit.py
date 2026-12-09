@@ -22,7 +22,10 @@ from src.observability.pii_redaction import detect_pii
 _LOG_CONTEXT_VAR: ContextVar[dict[str, Any] | None] = ContextVar("finance_report_log_context", default=None)
 
 _CREDENTIAL_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
-_CREDENTIAL_PROSE_SECRET_RE = re.compile(r"(?i)(\b(?:password|passcode|passphrase|passwd|api[-_]?key)\b\s+is\s+)\S+")
+_CREDENTIAL_PROSE_SECRET_RE = re.compile(
+    r"(?i)(\b(?:password|passcode|passphrase|passwd|api[-_]?key)\b\s*(?:is|=|:)\s*)\S+"
+)
+_CREDENTIAL_SK_UNDERSCORE_RE = re.compile(r"\bsk_[A-Za-z0-9_-]{8,}\b")
 
 RISKY_LOG_FIELD_NAMES = frozenset(
     {
@@ -71,7 +74,8 @@ def clear_log_context_vars() -> None:
 def _redact_credentials(text: str) -> str:
     redacted = _sdk_redact(text)
     redacted = _CREDENTIAL_CODE_RE.sub(r"\1[REDACTED]", redacted)
-    return _CREDENTIAL_PROSE_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _CREDENTIAL_PROSE_SECRET_RE.sub(r"\1[REDACTED]", redacted)
+    return _CREDENTIAL_SK_UNDERSCORE_RE.sub("[REDACTED]", redacted)
 
 
 def _redact_detected_pii(text: str) -> str:

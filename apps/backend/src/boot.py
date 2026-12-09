@@ -217,15 +217,16 @@ class Bootloader:
             ) from exc
 
     @staticmethod
-    def _check_llm_roles(environment: str) -> bool:
-        """Refuse an invalid model role at start, and a pinned role outside production, development and test."""
+    def _check_llm_roles(environment: str, *, github_actions: bool | None = None) -> bool:
+        """Refuse an invalid model role at start, and a pinned role outside production, local_dev, and local_test."""
         try:
             settings.to_llm_settings(allow_empty_api_key=True)
         except ValueError as exc:
             logger.error("LLM settings are invalid", error=str(exc))
             return False
+        in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true" if github_actions is None else github_actions
         try:
-            if resolve_tier(environment) in MODEL_PIN_TIERS:
+            if resolve_tier(environment, github_actions=in_gha) in MODEL_PIN_TIERS:
                 return True
         except ValueError:
             pass

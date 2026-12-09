@@ -274,9 +274,15 @@ def test_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_produ
     "environment",
     ("production", "prod", "development", "dev", "local", "test", "testing", " Production ", "DEVELOPMENT"),
 )
-def test_llm_2953_production_and_local_runs_may_pin_every_model_role(mock_settings, environment: str) -> None:
+def test_llm_2953_production_and_local_runs_may_pin_every_model_role(
+    mock_settings, monkeypatch, environment: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     _configure(mock_settings, environment, "http://localhost:3000", **_PINNED)
     assert Bootloader._check_static_config() is True
+    if environment.strip().lower() in {"test", "testing"}:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        assert Bootloader._check_llm_roles("ci") is False and Bootloader._check_llm_roles("testing") is False
 
 
 @pytest.mark.parametrize("environment", ("staging", "ci", "production", "development"))
