@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,15 +13,35 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.request_context as request_context_mod
-from src.extraction import TransactionDirection
+from src.audit import SqlTraceRecordRepository, TraceEmitter
+from src.extraction import BankStatementStatus, DocumentType, TransactionDirection, list_statement_contributions
+from src.extraction.base.result import (
+    ExtractedPositionFact,
+    ExtractionMethod,
+    SourceProvenance,
+    StatementEvidenceType,
+    StatementExtractionResult,
+    StatementSourceType,
+)
+from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
+from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+from src.extraction.orm.layer1 import UploadedDocument
+from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
+from src.pricing import ResolutionPolicy, record_manual_valuation, resolve_manual_valuation_contributions
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.request_context import RequestContext
+from src.workflow import (
+    clear_readiness_cache,
+    get_workflow_status,
+    read_or_compute_package_readiness,
+    stored_package_readiness,
+)
 from src.workflow.extension.events import ensure_workflow_events_synced
 from tests._support.reconciliation_fixtures import _seed_approved_statement_with_posted_txn
 from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
-from tests.factories import JournalEntryFactory, seed_parsed_statement
+from tests.factories import JournalEntryFactory, UserFactory, seed_parsed_statement
 from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
@@ -31,27 +51,176 @@ APPROVE_LARGE_ROWS = 80
 MAX_EXTRA_STATEMENTS_PER_MATCH = 3
 
 
-async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int) -> None:
+async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int) -> dict:
     with capture_sql(db_engine, normalize=True) as stmts:
         resp = await client.get(path)
     assert resp.status_code == 200, resp.text
     assert [s for s in stmts if s.split(" ", 1)[0].upper() in _WRITE_PREFIXES] == [], stmts
     assert len(stmts) <= budget, (path, len(stmts), stmts)
+    return resp.json()
 
 
 async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSession, db_engine, test_user: User) -> None:
+    clear_readiness_cache()
     await JournalEntryFactory.create_balanced_async(db, test_user.id, entry_date=date(2026, 1, 15), memo="Salary")
     await db.commit()
     for path, budget in (
         ("/accounts", 8),
         ("/reconciliation/transfers/summary", 15),
         ("/reports/balance-sheet", 25),
-        ("/workflow/status", 90),
     ):
         await _get_readonly_budget(client, db_engine, path, budget)
+    cold_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
+    # Repeat read-only poll without WorkflowSyncState write must hit the stamp-verified readiness cache (#3347).
+    cached_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 12)
+    assert cached_status["report_readiness"] == cold_status["report_readiness"]
+    assert cached_status["event_counts"] == cold_status["event_counts"]
+    assert cached_status["primary_state"] == cold_status["primary_state"]
+    assert cached_status["next_action"] == cold_status["next_action"]
+    # Mutation changes workflow_input_stamp and immediately bypasses stale cached readiness (#3347).
+    await seed_parsed_statement(
+        db,
+        test_user.id,
+        institution="DBS",
+        original_filename="invalidate_cache.pdf",
+        opening_balance=Decimal("100.00"),
+        transactions=_statement_rows(2, date(2026, 2, 1)),
+    )
+    await db.commit()
+    refreshed_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
+    assert refreshed_status["event_counts"]["action_required"] > cached_status["event_counts"]["action_required"]
+
     await ensure_workflow_events_synced(db, user_id=test_user.id, base_currency="SGD")
     await db.commit()
-    await _get_readonly_budget(client, db_engine, "/workflow/status", 40)
+    await _get_readonly_budget(client, db_engine, "/workflow/status", 12)
+
+
+async def _seed_authoritative_statement_result(db: AsyncSession, user_id: UUID, idx: int) -> None:
+    source_digest = f"{idx:064x}"
+    result = StatementExtractionResult.create(
+        producer_version="brokerage-parser@1",
+        source_content_digest=source_digest,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        institution="Example Broker",
+        account_last4="1234",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        balances=(),
+        transactions=(),
+        positions=(
+            ExtractedPositionFact(
+                fact_id=f"position-{idx}",
+                symbol="AAPL",
+                quantity=Decimal("10") + idx,
+                market_value=Decimal("1855.00") + idx,
+                currency="USD",
+                confidence=Decimal("0.93"),
+            ),
+        ),
+        confidence=Decimal("0.93"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="csv",
+            method=ExtractionMethod.DETERMINISTIC,
+            provider="brokerage-parser",
+            model="brokerage-parser@1",
+        ),
+        statement_currency="USD",
+    )
+    doc = UploadedDocument(
+        user_id=user_id,
+        file_path=f"memory://sql-budget/{source_digest}",
+        file_hash=source_digest,
+        original_filename=f"brokerage_{idx}.csv",
+        document_type=DocumentType.BROKERAGE_STATEMENT,
+    )
+    db.add(doc)
+    await db.flush()
+    statement = StatementSummary(
+        user_id=user_id,
+        uploaded_document_id=doc.id,
+        file_hash=source_digest,
+        institution=result.institution,
+        account_last4=result.account_last4,
+        currency=result.statement_currency,
+        period_start=result.period_start,
+        period_end=result.period_end,
+        opening_balance=None,
+        closing_balance=None,
+        status=BankStatementStatus.PARSED,
+    )
+    db.add(statement)
+    await db.flush()
+    traces = build_extraction_trace_records(
+        result,
+        user_id=user_id,
+        execution_id=f"test:{statement.id}:result:{result.result_id}",
+        occurred_at=datetime.now(UTC),
+    )
+    emitter = TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry()))
+    await emitter.emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=result, source_trace_record_id=traces[0].record_id
+    )
+
+
+async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db: AsyncSession, db_engine) -> None:
+    async def _seed_and_measure(count: int) -> tuple[int, int, int, int]:
+        user = await UserFactory.create_async(db)
+        for idx in range(count):
+            await _seed_authoritative_statement_result(db, user.id, idx)
+            await record_manual_valuation(
+                db,
+                user.id,
+                component_type="property_value",
+                liquidity_class="illiquid",
+                as_of=date(2026, 6, 1),
+                value=Decimal("500000.00") + idx,
+                currency="SGD",
+                source=f"appraisal-{idx}",
+            )
+        await db.commit()
+        with capture_sql(db_engine, normalize=True) as stmt_sql:
+            stmt_contribs = await list_statement_contributions(db, user_id=user.id, as_of=date(2026, 12, 31))
+        with capture_sql(db_engine, normalize=True) as val_sql:
+            val_contribs = await resolve_manual_valuation_contributions(
+                db, user_id=user.id, as_of=date(2026, 12, 31), policy=ResolutionPolicy(max_age_days=365)
+            )
+        assert len(stmt_contribs) == count and all(c.is_authoritative for c in stmt_contribs)
+        assert len(val_contribs) == count and all(v.is_authoritative for v in val_contribs)
+        return len(stmt_sql), len(val_sql), len(stmt_contribs), len(val_contribs)
+
+    stmt_1, val_1, _, _ = await _seed_and_measure(1)
+    stmt_5, val_5, _, _ = await _seed_and_measure(5)
+    assert stmt_5 - stmt_1 <= 1, (stmt_1, stmt_5)
+    assert val_5 - val_1 <= 1, (val_1, val_5)
+
+
+async def test_readiness_cache_isolates_uncommitted_writes_and_currencies(db: AsyncSession, test_user: User) -> None:
+    clear_readiness_cache()
+    user_id = test_user.id
+    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
+    await db.rollback()
+    # Uncommitted ensure_workflow_events_synced rollback must NOT leak db_synced=True or poison cache.
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
+
+    # Dirty/uncommitted ORM write in session must bypass cache reads and writes.
+    await JournalEntryFactory.create_balanced_async(db, user_id, entry_date=date(2026, 3, 1), memo="Uncommitted")
+    status_dirty = await get_workflow_status(db, user_id=user_id, base_currency="SGD")
+    assert status_dirty.report_readiness.state.value == "blocked"
+    await db.rollback()
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
+
+    # Syncing SGD must not satisfy a different currency (USD) lookup via WorkflowSyncState.
+    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
+    await db.commit()
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is not None
+    assert await stored_package_readiness(db, user_id=user_id, base_currency="USD") is None
+    usd = await read_or_compute_package_readiness(db, user_id=user_id, base_currency="USD")
+    assert usd["state"] in {"draft", "blocked", "ready"}
 
 
 def _statement_rows(count: int, first_day: date) -> list[dict]:

@@ -343,36 +343,48 @@ async def resolve_selected_market_valuation_contribution(
     )
 
 
-async def _manual_observation_contribution(
-    db: AsyncSession,
+def _prepare_manual_observation(
     *,
-    user_id: UUID,
     observation: PriceObservation,
     as_of: date,
     policy: ResolutionPolicy,
     component_type: str | None = None,
     valuation_basis: str | None = None,
     liquidity_class: str | None = None,
-) -> ResolvedValuationContribution:
+) -> tuple[VersionedTraceRef | None, TraceLineage | None, ResolvedValuationContribution | None]:
     try:
         resolve(observation.subject, as_of, policy, [observation])
         target = manual_valuation_target(observation)
     except (NoObservationError, ValueError):
-        return _unproven(
-            subject=observation.subject,
-            as_of=as_of,
-            policy=policy,
-            reason_code="missing_or_ineligible_observation_decision",
-            observation=observation,
-            component_type=component_type,
-            valuation_basis=valuation_basis,
-            liquidity_class=liquidity_class,
+        return (
+            None,
+            None,
+            _unproven(
+                subject=observation.subject,
+                as_of=as_of,
+                policy=policy,
+                reason_code="missing_or_ineligible_observation_decision",
+                observation=observation,
+                component_type=component_type,
+                valuation_basis=valuation_basis,
+                liquidity_class=liquidity_class,
+            ),
         )
     policy_record = ManualValuationAttestationPolicy()
-    repository = SqlTraceRecordRepository(db, pricing_trace_policy_registry())
-    decision = await repository.current_decision(
-        TraceScope.tenant(user_id), TraceLineage.from_refs(target, policy_record.assertion)
-    )
+    return target, TraceLineage.from_refs(target, policy_record.assertion), None
+
+
+def _finalize_manual_observation(
+    *,
+    observation: PriceObservation,
+    as_of: date,
+    policy: ResolutionPolicy,
+    target: VersionedTraceRef,
+    decision: TraceRecord | None,
+    component_type: str | None = None,
+    valuation_basis: str | None = None,
+    liquidity_class: str | None = None,
+) -> ResolvedValuationContribution:
     if decision is None or decision.result is not TraceResult.AUTHORITATIVE or decision.target != target:
         return _unproven(
             subject=observation.subject,
@@ -391,6 +403,42 @@ async def _manual_observation_contribution(
         state="authoritative",
         observation=observation,
         observation_version=target.version,
+        decision=decision,
+        component_type=component_type,
+        valuation_basis=valuation_basis,
+        liquidity_class=liquidity_class,
+    )
+
+
+async def _manual_observation_contribution(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    observation: PriceObservation,
+    as_of: date,
+    policy: ResolutionPolicy,
+    component_type: str | None = None,
+    valuation_basis: str | None = None,
+    liquidity_class: str | None = None,
+) -> ResolvedValuationContribution:
+    target, lineage, unproven = _prepare_manual_observation(
+        observation=observation,
+        as_of=as_of,
+        policy=policy,
+        component_type=component_type,
+        valuation_basis=valuation_basis,
+        liquidity_class=liquidity_class,
+    )
+    if unproven is not None or target is None or lineage is None:
+        assert unproven is not None
+        return unproven
+    repository = SqlTraceRecordRepository(db, pricing_trace_policy_registry())
+    decision = await repository.current_decision(TraceScope.tenant(user_id), lineage)
+    return _finalize_manual_observation(
+        observation=observation,
+        as_of=as_of,
+        policy=policy,
+        target=target,
         decision=decision,
         component_type=component_type,
         valuation_basis=valuation_basis,
@@ -427,7 +475,18 @@ async def resolve_manual_valuation_contributions(
     for row in rows:
         selected.setdefault((row.component_type.value, row.source), row)
 
-    contributions = []
+    prepared_items: list[
+        tuple[
+            PriceObservation,
+            str,
+            str | None,
+            str,
+            VersionedTraceRef | None,
+            TraceLineage | None,
+            ResolvedValuationContribution | None,
+        ]
+    ] = []
+    lineages: list[TraceLineage] = []
     for row in selected.values():
         subject = PriceableSubject.component(row.component_type.value)
         observation = PriceObservation(
@@ -441,16 +500,42 @@ async def resolve_manual_valuation_contributions(
             currency=row.currency,
             lineage_id=pricing_valuation_lineage_id(subject=subject, source=row.source, as_of=row.as_of_date),
         )
-        contributions.append(
-            await _manual_observation_contribution(
-                db,
-                user_id=user_id,
-                observation=observation,
-                as_of=as_of,
-                policy=policy,
-                component_type=row.component_type.value,
-                valuation_basis=row.valuation_basis.value if row.valuation_basis else None,
-                liquidity_class=row.liquidity_class.value,
-            )
+        comp_type = row.component_type.value
+        val_basis = row.valuation_basis.value if row.valuation_basis else None
+        liq_class = row.liquidity_class.value
+        target, lineage, unproven = _prepare_manual_observation(
+            observation=observation,
+            as_of=as_of,
+            policy=policy,
+            component_type=comp_type,
+            valuation_basis=val_basis,
+            liquidity_class=liq_class,
         )
+        prepared_items.append((observation, comp_type, val_basis, liq_class, target, lineage, unproven))
+        if lineage is not None:
+            lineages.append(lineage)
+
+    decisions_by_lineage: dict[TraceLineage, TraceRecord] = {}
+    if lineages:
+        repository = SqlTraceRecordRepository(db, pricing_trace_policy_registry())
+        decisions_by_lineage = await repository.current_decisions(TraceScope.tenant(user_id), lineages)
+
+    contributions: list[ResolvedValuationContribution] = []
+    for observation, comp_type, val_basis, liq_class, target, lineage, unproven in prepared_items:
+        if unproven is not None or target is None or lineage is None:
+            assert unproven is not None
+            contributions.append(unproven)
+        else:
+            contributions.append(
+                _finalize_manual_observation(
+                    observation=observation,
+                    as_of=as_of,
+                    policy=policy,
+                    target=target,
+                    decision=decisions_by_lineage.get(lineage),
+                    component_type=comp_type,
+                    valuation_basis=val_basis,
+                    liquidity_class=liq_class,
+                )
+            )
     return tuple(contributions)

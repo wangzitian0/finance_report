@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import desc, or_, select, update
+from sqlalchemy import desc, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -259,10 +259,48 @@ async def current_reviewed_statement_envelope(
                 ReviewedStatementEnvelope.statement_id == statement.id,
                 ReviewedStatementEnvelope.source_result_id == statement.current_extraction_result_id,
             )
-            .order_by(desc(ReviewedStatementEnvelope.created_at))
+            .order_by(desc(ReviewedStatementEnvelope.created_at), desc(ReviewedStatementEnvelope.id))
             .limit(1)
         )
     ).scalar_one_or_none()
+
+
+async def current_reviewed_statement_envelopes(
+    db: AsyncSession, *, user_id: UUID, statements: Sequence[StatementSummary]
+) -> dict[UUID, ReviewedStatementEnvelope]:
+    """Batch-load latest reviewed envelope for each statement's current extraction result."""
+    pairs = [
+        (statement.id, statement.current_extraction_result_id)
+        for statement in statements
+        if statement.user_id == user_id and statement.current_extraction_result_id is not None
+    ]
+    if not pairs:
+        return {}
+    rows = (
+        (
+            await db.execute(
+                select(ReviewedStatementEnvelope)
+                .where(ReviewedStatementEnvelope.user_id == user_id)
+                .where(
+                    tuple_(
+                        ReviewedStatementEnvelope.statement_id,
+                        ReviewedStatementEnvelope.source_result_id,
+                    ).in_(pairs)
+                )
+                .order_by(
+                    ReviewedStatementEnvelope.statement_id,
+                    desc(ReviewedStatementEnvelope.created_at),
+                    desc(ReviewedStatementEnvelope.id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    envelopes: dict[UUID, ReviewedStatementEnvelope] = {}
+    for row in rows:
+        envelopes.setdefault(row.statement_id, row)
+    return envelopes
 
 
 async def get_current_statement_extraction_result(
