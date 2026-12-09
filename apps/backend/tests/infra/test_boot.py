@@ -83,7 +83,8 @@ def restore_boot_checks():
 
 
 @pytest.fixture
-def mock_settings():
+def mock_settings(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with patch("src.boot.settings") as mock:
         mock.configure_mock(**_BASE_SETTINGS)
         yield mock
