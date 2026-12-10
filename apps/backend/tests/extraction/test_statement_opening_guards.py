@@ -339,3 +339,46 @@ async def test_multicurrency_secondary_chain_gap_and_retire_zeroes_both_chains(d
     assert await calculate_account_balance(db, sgd_acc.id, test_user.id) == Decimal("0.00")
     assert await calculate_account_balance(db, usd_gap.id, test_user.id) == Decimal("0.00")
     assert await calculate_account_balance(db, sgd_gap.id, test_user.id) == Decimal("0.00")
+
+    # Overdraft sub-wallet (negative opening/closing on ASSET bank statement without account_last4) stays ASSET and clears on retire.
+    overdraft_primary = await make_account(db, test_user.id, name="Overdraft Primary SGD", currency="SGD")
+    overdraft_stmt = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=overdraft_primary.id,
+        institution="Overdraft Bank",
+        account_last4=None,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1200.00"),
+        manual_opening_balance=None,
+        currency_balances=[
+            {"currency": "SGD", "opening": "1000.00", "closing": "1200.00"},
+            {"currency": "USD", "opening": "-50.00", "closing": "-20.00"},
+        ],
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(overdraft_stmt)
+    await db.flush()
+    await try_auto_post_statement_opening_balance(
+        db, overdraft_stmt, test_user.id, dependencies=deps, base_currency="SGD"
+    )
+    overdraft_usd = await resolve_secondary_currency_custody_account(
+        db,
+        statement=overdraft_stmt,
+        user_id=test_user.id,
+        currency="USD",
+        account_type=AccountType.ASSET,
+        create_if_missing=False,
+    )
+    assert overdraft_usd is not None and overdraft_usd.type == AccountType.ASSET
+    assert await calculate_account_balance(db, overdraft_usd.id, test_user.id) == Decimal("-50.00")
+    await retire_statement(
+        db,
+        RetireStatementCommand(statement_id=overdraft_stmt.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=deps,
+    )
+    assert await calculate_account_balance(db, overdraft_usd.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, overdraft_primary.id, test_user.id) == Decimal("0.00")

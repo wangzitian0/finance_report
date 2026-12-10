@@ -1048,6 +1048,16 @@ async def reconcile_account_statement_chain(
     return changed
 
 
+def _secondary_custody_account_type(statement: StatementSummary, primary_account: AccountLike | None) -> AccountType:
+    if primary_account is not None:
+        return primary_account.type
+    return custody_account_type_for_statement(
+        institution=statement.institution,
+        opening_balance=statement.opening_balance,
+        closing_balance=statement.closing_balance,
+    )
+
+
 async def _reconcile_secondary_currency_opening_balance(
     db: AsyncSession,
     *,
@@ -1056,16 +1066,13 @@ async def _reconcile_secondary_currency_opening_balance(
     currency: str,
     opening_amount: Decimal,
     closing_amount: Decimal | None = None,
+    secondary_account_type: AccountType | None = None,
     dependencies: StatementPostingDependencies | None = None,
     base_currency: str | None = None,
 ) -> bool:
-    secondary_account_type = custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=opening_amount,
-        closing_balance=closing_amount,
-    )
+    resolved_account_type = secondary_account_type or _secondary_custody_account_type(statement, None)
     secondary_account = await resolve_secondary_currency_custody_account(
-        db, statement=statement, user_id=user_id, currency=currency, account_type=secondary_account_type
+        db, statement=statement, user_id=user_id, currency=currency, account_type=resolved_account_type
     )
     secondary_candidate = _project_statement_for_currency_account(
         statement,
@@ -1115,15 +1122,11 @@ async def reconcile_statement_custody_chains(
         primary_currency = normalize_currency_code(
             (primary_account.currency if primary_account is not None else None) or statement.currency or ""
         )
+        secondary_type = _secondary_custody_account_type(statement, primary_account)
         for balance in typed_balances:
             bucket_currency = balance.currency.code
             if bucket_currency == primary_currency:
                 continue
-            secondary_type = custody_account_type_for_statement(
-                institution=statement.institution,
-                opening_balance=balance.opening.amount,
-                closing_balance=balance.closing.amount,
-            )
             secondary_account = await resolve_secondary_currency_custody_account(
                 db,
                 statement=statement,
@@ -1173,6 +1176,7 @@ async def try_auto_post_statement_opening_balance(
         primary_currency = normalize_currency_code(
             (primary_account.currency if primary_account is not None else None) or statement.currency or ""
         )
+        secondary_type = _secondary_custody_account_type(statement, primary_account)
         for balance in typed_balances:
             bucket_currency = balance.currency.code
             if bucket_currency == primary_currency:
@@ -1184,6 +1188,7 @@ async def try_auto_post_statement_opening_balance(
                 currency=bucket_currency,
                 opening_amount=balance.opening.amount,
                 closing_amount=balance.closing.amount,
+                secondary_account_type=secondary_type,
                 dependencies=dependencies,
                 base_currency=resolved_base,
             )
