@@ -106,14 +106,12 @@ class ScenarioBenchmarkRunner:
         base_url: str,
         timeout: float = 180.0,
         verify: bool = True,
-        replay_mode: str = "off",
         *,
         enable_ai: bool = True,
     ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.verify = verify
-        self.replay_mode = replay_mode
         self.enable_ai = enable_ai
         self.last_auth_context: dict[str, Any] | None = None
         self._counter_accounts_cache: dict[tuple[str, str, str], str] = {}
@@ -870,7 +868,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output-summary", type=Path, default=None)
     parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument("--insecure", action="store_true", default=False)
-    parser.add_argument("--cassette", choices=["replay", "off"], default="off")
     parser.add_argument("--domain", type=str, default=None)
     parser.add_argument("--uc", type=str, default=None)
     parser.add_argument("--verify-ui", action="store_true", default=False)
@@ -1115,7 +1112,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         base_url=args.app_url,
         timeout=args.timeout,
         verify=not args.insecure,
-        replay_mode=args.cassette,
         enable_ai=not getattr(args, "disable_ai", False),
     )
     runner.verify_ui = args.verify_ui

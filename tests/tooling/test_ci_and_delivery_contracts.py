@@ -182,6 +182,7 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "banned-models-guard",
         "e2e-ref-no-mock",
         "legacy-id-ratchet",
+        "prompt-cassette-replay",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
 
@@ -291,6 +292,14 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert "api-types" in {
         c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])
     }
+    for path in (
+        "apps/backend/src/extraction/extension/prompts/statement.py",
+        "apps/backend/tests/extraction/cassettes/sample.yaml",
+        "apps/backend/src/reconciliation/extension/transaction_classification.py",
+    ):
+        assert "prompt-cassette-replay" in {
+            c.name for c in preflight.select_checks([path], tier="static")
+        }, path
     assert len(
         preflight.select_checks(["common/testing/preflight.py"], tier="static")
     ) == len(preflight.CHECKS)

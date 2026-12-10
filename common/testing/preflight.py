@@ -378,6 +378,30 @@ CHECKS: tuple[Check, ...] = (
         "legacy-id-ratchet",
         why="tracked text file or legacy baseline changed: ban new legacy taxonomy and enforce shrink-only AC/EPIC baseline",
     ),
+    Check(
+        name="prompt-cassette-replay",
+        globs=(
+            "apps/backend/src/*/extension/prompts/*",
+            "apps/backend/src/reconciliation/extension/transaction_classification.py",
+            "apps/backend/tests/extraction/cassettes/*",
+            "apps/backend/tests/extraction/test_extraction_cassette_replay.py",
+            "apps/backend/tests/extraction/test_classification_replay.py",
+        ),
+        commands=(
+            (
+                PY,
+                "-m",
+                "pytest",
+                "-m",
+                "vcr and no_db",
+                "-x",
+                "tests/extraction/test_extraction_cassette_replay.py",
+                "tests/extraction/test_classification_replay.py",
+            ),
+        ),
+        why="prompt or extraction cassette changed: run no-DB VCR replay without PostgreSQL (#3149)",
+        cwd="apps/backend",
+    ),
 )
 
 
