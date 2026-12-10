@@ -111,8 +111,8 @@ class ObjectStorageCheck:
                 access_key_id=self._access_key or "",
                 secret_access_key=self._secret_key,
                 region=region,
-                connect_timeout=3.0,
-                read_timeout=3.0,
+                connect_timeout=1.5,
+                read_timeout=1.5,
                 use_path_style=True,
             )
         except Exception as exc:  # noqa: BLE001
@@ -136,8 +136,8 @@ class ObjectStorageCheck:
                     access_key_id=pub_ak or (self._access_key or ""),
                     secret_access_key=pub_sk or self._secret_key,
                     region=region,
-                    connect_timeout=3.0,
-                    read_timeout=3.0,
+                    connect_timeout=1.5,
+                    read_timeout=1.5,
                     use_path_style=True,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -225,7 +225,7 @@ class LlmCheck:
 
         headers = {"Authorization": f"Bearer {key}"}
         try:
-            async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
+            async with create_async_http_client(timeout=1.5, connect_timeout=1.5, propagate_trace=False) as client:
                 resp = await client.get(f"{base}/models", headers=headers)
                 code = int(resp.status_code)
                 if 200 <= code < 300 or code == 429:
@@ -299,7 +299,7 @@ class WorkflowEngineCheck:
     async def probe(self) -> ProbeResult:
         if not self._api_url:
             return _absent(self.name)
-        return await _probe_http_get(f"{self._api_url.rstrip('/')}/health", name=self.name, timeout=5.0)
+        return await _probe_http_get(f"{self._api_url.rstrip('/')}/health", name=self.name, timeout=2.5)
 
 
 class TelemetryCheck:
@@ -320,7 +320,7 @@ class TelemetryCheck:
             url = endpoint.rstrip("/")
             traces_url = url if url.endswith("/v1/traces") else f"{url}/v1/traces"
             try:
-                async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
+                async with create_async_http_client(timeout=2.0, connect_timeout=2.0, propagate_trace=False) as client:
                     resp = await client.post(traces_url, json={"resourceSpans": []})
                 code = int(resp.status_code)
                 if 200 <= code < 300 or code in {400, 415}:
@@ -332,7 +332,7 @@ class TelemetryCheck:
             return _absent(self.name, "Invalid telemetry endpoint", start)
         try:
             port = parsed.port or 4317
-            _reader, writer = await asyncio.wait_for(asyncio.open_connection(parsed.hostname, port), timeout=3)
+            _reader, writer = await asyncio.wait_for(asyncio.open_connection(parsed.hostname, port), timeout=2)
             writer.close()
             await writer.wait_closed()
             return _ok(self.name, "Collector reachable", start)
@@ -360,7 +360,7 @@ class AnalyticsCheck:
 
         health_url = api_url if api_url.endswith("/healthcheck") else f"{api_url}/healthcheck"
         try:
-            async with create_async_http_client(timeout=3.0, connect_timeout=3.0, propagate_trace=False) as client:
+            async with create_async_http_client(timeout=1.5, connect_timeout=1.5, propagate_trace=False) as client:
                 resp = await client.get(health_url)
             code = int(resp.status_code)
             if code != 200:
@@ -389,6 +389,6 @@ class MarketDataCheck:
         return await _probe_http_get(
             self._PROBE_URL,
             name=self.name,
-            timeout=float(self._timeout_seconds),
+            timeout=min(float(self._timeout_seconds), 1.5),
             user_agent="finance-report-smoke/1.0",
         )
