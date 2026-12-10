@@ -23,6 +23,7 @@ from src.ledger import (
     get_owned_account_or_none,
     list_non_void_entry_ids_for_transaction,
     void_journal_entry,
+    void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
@@ -125,6 +126,7 @@ async def record_correction(
 
     # Reclassify posted entry / supersede transfer legs and repost if statement is approved (#2423)
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
+        voided_ids: list[UUID] = []
         for existing_entry_id in await list_non_void_entry_ids_for_transaction(
             db, user_id=user_id, transaction_id=txn.id
         ):
@@ -134,6 +136,15 @@ async def record_correction(
                 reason=f"Category corrected to {corrected_category}",
                 user_id=user_id,
                 allow_reconciled=True,
+            )
+            voided_ids.append(existing_entry_id)
+
+        if voided_ids:
+            await void_linked_fx_settlement_entries(
+                db,
+                user_id=user_id,
+                voided_entry_ids=voided_ids,
+                reason=f"Category corrected to {corrected_category}",
             )
 
         if supersede_transfer_legs is not None:

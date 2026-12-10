@@ -113,6 +113,40 @@ def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() 
         _reject_retired_write(None, None, _RetiredEvidenceNode())
 
 
+@pytest.mark.no_db
+def test_retired_journal_audit_log_is_dormant_expand_contract_tombstone() -> None:
+    import src.ledger as ledger_pkg
+    from src.ledger.orm import journal as journal_orm
+    from src.ledger.orm.retired_journal_audit_log import _RetiredJournalAuditLog, _reject_retired_write
+
+    assert "journal_audit_log" in Base.metadata.tables
+    assert not hasattr(ledger_pkg, "JournalAuditLog")
+    assert not hasattr(journal_orm, "JournalAuditLog")
+
+    repo_root = Path(__file__).resolve().parents[4]
+    offenders: list[str] = []
+    for path in sorted((repo_root / "apps/backend/src").rglob("*.py")):
+        rel = path.relative_to(repo_root).as_posix()
+        if rel in {
+            "apps/backend/src/ledger/orm/retired_journal_audit_log.py",
+            "apps/backend/src/ledger/__init__.py",
+        }:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (
+                node.module == "src.ledger.orm.retired_journal_audit_log"
+                or any(a.name == "JournalAuditLog" for a in node.names)
+            ):
+                offenders.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.Import) and any("retired_journal_audit_log" in a.name for a in node.names):
+                offenders.append(f"{rel}:{node.lineno}")
+    assert offenders == [], f"Unexpected JournalAuditLog imports: {offenders}"
+
+    with pytest.raises(RuntimeError, match="retired"):
+        _reject_retired_write(None, None, _RetiredJournalAuditLog())
+
+
 _MOVED_SYMBOLS = frozenset({"ManagedPosition", "PositionStatus", "CostBasisMethod"})
 
 
@@ -263,13 +297,13 @@ def test_workflow_cqrs_read_projection_invariants() -> None:
 
 @pytest.mark.no_db
 def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
-    """Explicit orm_registry registers all 49 tables and cleaned package roots export zero ORM tables."""
+    """Explicit orm_registry registers all 50 tables and cleaned package roots export zero ORM tables."""
     import importlib
 
     import src.extraction as extraction_pkg
     import src.ledger as ledger_pkg
 
-    assert len(Base.metadata.tables) == 49
+    assert len(Base.metadata.tables) == 50
     assert {"counter_tally", "report_snapshots", "users", "outbox"} <= set(Base.metadata.tables)
     assert "JournalAuditLog" not in ledger_pkg.__all__
     assert not hasattr(ledger_pkg, "JournalLine")

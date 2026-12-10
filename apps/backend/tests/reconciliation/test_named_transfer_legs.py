@@ -302,20 +302,45 @@ async def test_sequential_cross_currency_1199_multiccy_custody_and_retire_cleanu
     # Idempotency check: re-running find_transfer_pairs returns empty after settlement.
     assert await find_transfer_pairs(db, uid, currency="SGD", description_scorer=score_description) == []
 
-    # Retiring both statements voids legs, linked FX settlements, and cleans 1199 to 0.00.
+    # Superseding one leg of a settled FX pair must void its FX settlement & unmask the surviving leg.
+    from src.ledger import get_unpaired_transfers
+    from src.reconciliation.extension.review_queue import supersede_transaction_transfer_legs
+
+    s_usd2, _ = await _stmt(db, uid, "sup_usd2", account_name="USD Supersede", currency="USD")
+    s_sgd2, _ = await _stmt(db, uid, "sup_sgd2", account_name="SGD Supersede", currency="SGD")
+    t_out2 = await add_txn(
+        db, s_usd2, txn_date=date(2025, 4, 1), description="OUT USD", amount=Decimal("100.00"), direction="OUT"
+    )
+    t_in2 = await add_txn(
+        db, s_sgd2, txn_date=date(2025, 4, 2), description="IN SGD", amount=Decimal("138.00"), direction="IN"
+    )
+    in2_matches = await post_named_transfer_legs(
+        db,
+        user_id=uid,
+        named=[
+            NamedTransfer(transaction=t_out2, category="TRANSFER", score=92),
+            NamedTransfer(transaction=t_in2, category="TRANSFER", score=92),
+        ],
+        base_currency="SGD",
+        fx_rate_provider=_fx,
+    )
+    assert len(in2_matches) == 2 and await get_processing_balance(db, uid, currency="SGD") == Decimal("0.00")
+    await supersede_transaction_transfer_legs(
+        db, user_id=uid, transaction_id=t_out2.id, reason="Reclassified away from transfer"
+    )
+    assert await get_processing_balance(db, uid, currency="SGD") == Decimal("-138.00")
+    unpaired_after = await get_unpaired_transfers(db, uid, currency="SGD")
+    assert [str(item["entry_id"]) for item in unpaired_after] == in2_matches[1].journal_entry_ids
+
+    # Retiring all four statements voids all legs & linked FX settlements, cleaning 1199 back to 0.00.
     deps = compose_statement_posting_dependencies()
-    await retire_statement(
-        db,
-        RetireStatementCommand(statement_id=stmt_a.id, user_id=uid),
-        dependencies=deps,
-        base_currency="SGD",
-    )
-    await retire_statement(
-        db,
-        RetireStatementCommand(statement_id=stmt_b.id, user_id=uid),
-        dependencies=deps,
-        base_currency="SGD",
-    )
+    for stmt_to_retire in (stmt_a, stmt_b, s_usd2, s_sgd2):
+        await retire_statement(
+            db,
+            RetireStatementCommand(statement_id=stmt_to_retire.id, user_id=uid),
+            dependencies=deps,
+            base_currency="SGD",
+        )
     assert await get_processing_balance(db, uid, currency="SGD") == Decimal("0.00")
     assert await verify_accounting_equation(db, user_id=uid, base_currency="SGD") is True
 

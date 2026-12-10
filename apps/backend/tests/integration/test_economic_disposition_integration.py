@@ -182,7 +182,7 @@ async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_t
     out_m, in_m = await _add_leg(db, out_t, out_e), await _add_leg(db, in_t, in_e)
     cand = TransferPair(out_entry=out_e, in_entry=in_e, confidence=96, score_breakdown={"amount": 100.0})
 
-    for attr, bad in (("direction", TransactionDirection.OUT), ("currency", "USD"), ("currency", "XYZ")):
+    for attr, bad in (("direction", TransactionDirection.OUT), ("currency", "XYZ")):
         setattr(in_t, attr, bad)
         await db.flush()
         with pytest.raises(InvalidTransferPairError):

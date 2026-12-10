@@ -13,6 +13,8 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import (
+    Currency,
+    InvalidCurrencyError,
     JournalEntrySourceType,
     TraceEmitter,
     TraceRecord,
@@ -37,7 +39,6 @@ from src.extraction import (
     StatementPostingStatus,
     StatementSummaryView,
     StatementTransaction,
-    auto_accept_enabled,
     clear_statement_economic_review_notice,
     create_entries_from_txns,
     current_statement_disposition_policy_snapshot,
@@ -56,7 +57,9 @@ from src.extraction import (
 )
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus, RuleType
 from src.reconciliation.extension.transaction_classification import (
-    classification_suggestions,
+    PROCESSING_LEG_CATEGORIES,
+    SUSPENSE_TAG,
+    TransactionCategory,
     promote_drafts_for_auto_accept,
 )
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
@@ -231,16 +234,14 @@ async def post_named_transfer_legs(
     matches: list[ReconciliationMatch] = []
     for item in named:
         txn = item.transaction
-        if await repo.claim_transaction_for_decision(txn.id) is not None:
-            continue
-        custody_id = await resolve_custody_account_id_for_transaction(db, txn, user_id=user_id, create_if_missing=True)
-        if custody_id is None:
-            logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
-            continue
-        custody = await get_account_by_id(db, custody_id)
         txn_ccy = (txn.currency or "").strip().upper()
-        if not txn_ccy or custody is None or custody.user_id != user_id or custody.currency.upper() != txn_ccy:
-            logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
+        if not txn_ccy:
+            logger.info("Named transfer skipped: missing transaction currency", txn_id=str(txn.id))
+            continue
+        try:
+            Currency.of(txn_ccy)
+        except InvalidCurrencyError:
+            logger.info("Named transfer skipped: invalid transaction currency", txn_id=str(txn.id), currency=txn_ccy)
             continue
         fx_rate: Decimal | None = None
         if txn_ccy != resolved_base_currency:
@@ -255,8 +256,20 @@ async def post_named_transfer_legs(
                     error=str(exc),
                 )
                 continue
+        if await repo.claim_transaction_for_decision(txn.id) is not None:
+            continue
         try:
             async with db.begin_nested():
+                custody_id = await resolve_custody_account_id_for_transaction(
+                    db, txn, user_id=user_id, create_if_missing=True
+                )
+                if custody_id is None:
+                    logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
+                    raise _SkipTransferLeg
+                custody = await get_account_by_id(db, custody_id)
+                if custody is None or custody.user_id != user_id or custody.currency.upper() != txn_ccy:
+                    logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
+                    raise _SkipTransferLeg
                 match = await post_transfer_leg(
                     db,
                     repository=repo,
@@ -275,8 +288,11 @@ async def post_named_transfer_legs(
                     base_currency=resolved_base_currency,
                     fx_rate=fx_rate,
                 )
-        except (ProcessingCurrencyConflictError, TransferAccountCurrencyMismatchError) as exc:
-            logger.info("Named transfer skipped: the ledger refused the currency", txn_id=str(txn.id), error=str(exc))
+        except (_SkipTransferLeg, ProcessingCurrencyConflictError, TransferAccountCurrencyMismatchError) as exc:
+            if not isinstance(exc, _SkipTransferLeg):
+                logger.info(
+                    "Named transfer skipped: the ledger refused the currency", txn_id=str(txn.id), error=str(exc)
+                )
             continue
         matches.append(match)
     if matches:
@@ -422,6 +438,50 @@ def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin
 
 
 _GENERIC_FALLBACK_CATEGORIES = frozenset({"unclassified", "general expense", "general income"})
+
+
+class _SkipTransferLeg(Exception):
+    """Internal control flow signal to abort and roll back a single transfer leg savepoint."""
+
+
+class _ReviewRequiredRollback(Exception):
+    """Internal signal that rolls back pre-posting mutations atomically on REVIEW_REQUIRED."""
+
+    def __init__(
+        self,
+        reasons: list[str],
+        planned: Sequence[
+            tuple[
+                AtomicTransactionView,
+                IntentProposal | None,
+                DispositionDecision,
+                AccountLike | None,
+                StatementTransaction,
+            ]
+        ]
+        | None,
+    ) -> None:
+        super().__init__("review_required")
+        self.reasons = reasons
+        self.planned = planned
+
+
+_PROCESSING_LEG_CATEGORY_NAMES = frozenset(c.value for c in PROCESSING_LEG_CATEGORIES)
+
+
+def _classification_booking(cl: TransactionClassification) -> str | None:
+    tags = cl.tags if isinstance(cl.tags, dict) else {}
+    category = tags.get("category")
+    if tags.get(SUSPENSE_TAG) is True or (isinstance(category, str) and category in _PROCESSING_LEG_CATEGORY_NAMES):
+        return "processing_leg"
+    if category == TransactionCategory.INVESTMENT_TRADE.value:
+        return "investment_trade"
+    return None
+
+
+def _classification_corrected(cl: TransactionClassification) -> bool:
+    tags = cl.tags if isinstance(cl.tags, dict) else {}
+    return tags.get("corrected_by_user") is True
 
 
 def _is_misc_counter_account(account: AccountLike | None) -> bool:
@@ -629,152 +689,8 @@ async def orchestrate_statement_disposition(
     resolved_base_currency = require_base_currency(base_currency)
     policy = await statement_disposition_policy_for_user(db, user_id)
     policy_snapshot = current_statement_disposition_policy_snapshot(mode=disposition_mode, policy=policy)
-    planned: list[
-        tuple[
-            AtomicTransactionView, IntentProposal | None, DispositionDecision, AccountLike | None, StatementTransaction
-        ]
-    ] = []
-
-    legs_posted = 0
-    unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
     include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
-
-    # Wrap pre-posting side effects (named transfers, trade anchors, draft promotion) in a savepoint so
-    # REVIEW_REQUIRED rolls back strictly atomically with zero leaked legs or promoted rows.
-    pre_sp = await db.begin_nested()
-    if unmatched_to_post and disposition_mode is DispositionMode.ENFORCE:
-        is_auto_accept = await auto_accept_enabled(db, user_id)
-        suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_to_post])
-        trade_candidates = [
-            (txn, s.confidence or 90)
-            for txn in unmatched_to_post
-            if (s := suggestions.get(txn.id)) is not None
-            and s.booking == "investment_trade"
-            and (s.corrected or (is_auto_accept and s.confidence > 0))
-        ]
-        if trade_candidates:
-            await anchor_matched_investment_trades(
-                db, user_id=user_id, candidates=trade_candidates, status=ReconciliationStatus.AUTO_ACCEPTED
-            )
-            transfer_txn_ids = await exclusions_fn(db, txn_ids)
-            unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
-        if unmatched_to_post and post_named_transfers is not None:
-            if is_auto_accept:
-                eligible_transfers = [
-                    txn
-                    for txn in unmatched_to_post
-                    if (s := suggestions.get(txn.id)) is None
-                    or s.booking != "processing_leg"
-                    or s.corrected
-                    or s.confidence > 0
-                ]
-                if eligible_transfers:
-                    legs_posted = await post_named_transfers(db, user_id, eligible_transfers)
-                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
-            else:
-                user_transfer_txns = [
-                    txn
-                    for txn in unmatched_to_post
-                    if (s := suggestions.get(txn.id)) is not None and s.corrected and s.booking == "processing_leg"
-                ]
-                if user_transfer_txns:
-                    legs_posted = await post_named_transfers(db, user_id, user_transfer_txns)
-                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
-
-    classification_by_txn_id, accounts_by_id = await _applied_classifications(
-        db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
-    )
-    if include_drafts:
-        draft_txn_ids = {
-            txn_id
-            for txn_id, (cl, _) in classification_by_txn_id.items()
-            if cl.status == ClassificationStatus.DRAFT and txn_id not in transfer_txn_ids
-        }
-        if draft_txn_ids:
-            await promote_drafts_for_auto_accept(
-                db, user_id, [t for t in txns_to_post if t.id in draft_txn_ids], check_setting=False
-            )
-            classification_by_txn_id, accounts_by_id = await _applied_classifications(
-                db, [txn.id for txn in txns_to_post], user_id=user_id
-            )
-    for txn in txns_to_post:
-        pair = classification_by_txn_id.get(txn.id)
-        classification, classification_rule = pair if pair is not None else (None, None)
-        counter_account = None
-        proposal = None
-        if classification is not None and classification.account_id is not None and classification_rule is not None:
-            counter_account = accounts_by_id.get(classification.account_id)
-            if counter_account is None:
-                raise ValidationFailedError("Applied classification references a missing account")
-            proposal = _applied_proposal(
-                classification, classification_rule, counter_account, covered_by_match=txn.id in transfer_txn_ids
-            )
-        elif txn.id in transfer_txn_ids:
-            proposal = IntentProposal(
-                schema_version="1",
-                policy_version="reconciliation-match-v1",
-                origin=IntentProposalOrigin.RECONCILIATION_FACT,
-                intent=EconomicIntent.TRANSFER,
-                category=None,
-                confidence=Decimal("1"),
-                evidence=("accepted-transfer-match",),
-            )
-
-        transaction = StatementTransaction(
-            transaction_id=txn.id,
-            transaction_date=txn.txn_date,
-            amount=txn.amount,
-            currency=txn.currency,
-            direction=txn.direction,
-            description=txn.description,
-        )
-        # Hard guard: unscored/<=0 confidence, generic fallback categories, and AI proposals < 60%
-        # targeting Miscellaneous NEVER auto-book; route to Stage 2 review.
-        if (
-            proposal is not None
-            and proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
-            and txn.id not in transfer_txn_ids
-            and (
-                (classification is not None and classification.confidence_score is None)
-                or proposal.confidence is None
-                or proposal.confidence <= Decimal("0")
-                or _is_generic_fallback_proposal(proposal, counter_account)
-                or (proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE and _is_misc_counter_account(counter_account))
-            )
-        ):
-            decision = DispositionDecision(
-                transaction_id=txn.id,
-                policy_version=policy.version,
-                status=DispositionStatus.REVIEW,
-                intent=proposal.intent,
-                category=proposal.category,
-                reason_code="low_confidence_requires_stage2_review",
-                command=None,
-                pnl_effect=False,
-                mode=disposition_mode,
-            )
-        else:
-            decision = policy.decide(
-                transaction,
-                proposal=proposal,
-                context=DispositionContext(
-                    accepted_transfer_match=txn.id in transfer_txn_ids,
-                    counter_account_id=counter_account.id if counter_account else None,
-                    counter_account_type=counter_account.type.value if counter_account else None,
-                ),
-                mode=disposition_mode,
-            )
-        planned.append((txn, proposal, decision, counter_account, transaction))
-
-    early_review = any(decision.status is DispositionStatus.REVIEW for *_r, decision, _ca, _tx in planned) or (
-        disposition_mode is not DispositionMode.ENFORCE
-        and any(decision.status is DispositionStatus.AUTHORITATIVE for *_r, decision, _ca, _tx in planned)
-    )
-    if early_review:
-        await pre_sp.rollback()
-        legs_posted = 0
-    else:
-        await pre_sp.commit()
+    is_auto_accept = include_drafts
 
     current_result = (
         await get_current_statement_extraction_result(
@@ -787,45 +703,254 @@ async def orchestrate_statement_disposition(
     occurred_at = statement.created_at or datetime.now(UTC)
     if occurred_at.tzinfo is None:
         occurred_at = occurred_at.replace(tzinfo=UTC)
-    source_decisions: dict[UUID, TraceRecord] = {}
-    disposition_records = await emit_disposition_trace_records_many(
-        emitter=trace_emitter,
-        user_id=user_id,
-        execution_id=f"statement:{statement.id}:result:{result_id or statement.file_hash}",
-        occurred_at=occurred_at,
-        inputs=[
-            DispositionTraceInput(transaction=transaction, proposal=proposal, decision=decision)
-            for _txn, proposal, decision, _counter_account, transaction in planned
-        ],
-        policy_snapshot=policy_snapshot,
-    )
-    for (txn, *_rest), records in zip(planned, disposition_records, strict=True):
-        if records and records[-1].result is TraceResult.AUTHORITATIVE:
-            source_decisions[txn.id] = records[-1]
+    execution_id = f"statement:{statement.id}:result:{result_id or statement.file_hash}"
 
-    review_reasons = [
-        decision.reason_code
-        for _txn, _proposal, decision, _counter_account, _transaction in planned
-        if decision.status is DispositionStatus.REVIEW
-    ]
-    review_reasons.extend(
-        "source_authority_missing"
-        for txn, _proposal, decision, _counter_account, _transaction in planned
-        if decision.should_apply and txn.id not in source_decisions
+    all_classifications, accounts_by_id = await _applied_classifications(
+        db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=True
     )
-    if disposition_mode is not DispositionMode.ENFORCE:
-        review_reasons.extend(
-            f"authoritative_command_not_applied_in_{disposition_mode.value}"
-            for _txn, _proposal, decision, _counter_account, _transaction in planned
-            if decision.status is DispositionStatus.AUTHORITATIVE
+    unmatched_ids = {txn.id for txn in txns_to_post if txn.id not in transfer_txn_ids}
+    potential_trades = [
+        (txn, cl.confidence_score or 90)
+        for txn in txns_to_post
+        if txn.id in unmatched_ids
+        and (pair := all_classifications.get(txn.id)) is not None
+        and _classification_booking(cl := pair[0]) == "investment_trade"
+        and (_classification_corrected(cl) or (is_auto_accept and (cl.confidence_score or 0) > 0))
+    ]
+    potential_named_transfers = [
+        txn
+        for txn in txns_to_post
+        if txn.id in unmatched_ids
+        and (pair := all_classifications.get(txn.id)) is not None
+        and _classification_booking(cl := pair[0]) == "processing_leg"
+        and (_classification_corrected(cl) or (is_auto_accept and (cl.confidence_score or 0) > 0))
+    ]
+    draft_txn_ids = (
+        {
+            txn_id
+            for txn_id, (cl, _) in all_classifications.items()
+            if cl.status == ClassificationStatus.DRAFT and txn_id in unmatched_ids
+        }
+        if include_drafts
+        else set()
+    )
+    has_pre_posting_work = bool(
+        disposition_mode is DispositionMode.ENFORCE
+        and (potential_trades or (potential_named_transfers and post_named_transfers is not None) or draft_txn_ids)
+    )
+
+    def _build_planned(
+        cls_map: dict[UUID, tuple[TransactionClassification, ClassificationRule]],
+        acct_map: dict[UUID, AccountLike],
+        covered_ids: set[UUID],
+    ) -> list[
+        tuple[
+            AtomicTransactionView, IntentProposal | None, DispositionDecision, AccountLike | None, StatementTransaction
+        ]
+    ]:
+        rows_planned: list[
+            tuple[
+                AtomicTransactionView,
+                IntentProposal | None,
+                DispositionDecision,
+                AccountLike | None,
+                StatementTransaction,
+            ]
+        ] = []
+        for txn in txns_to_post:
+            pair = cls_map.get(txn.id)
+            classification, classification_rule = pair if pair is not None else (None, None)
+            if (
+                not include_drafts
+                and classification is not None
+                and classification.status == ClassificationStatus.DRAFT
+            ):
+                classification, classification_rule = None, None
+            counter_account = None
+            proposal = None
+            if classification is not None and classification.account_id is not None and classification_rule is not None:
+                counter_account = acct_map.get(classification.account_id)
+                if counter_account is None:
+                    raise ValidationFailedError("Applied classification references a missing account")
+                proposal = _applied_proposal(
+                    classification, classification_rule, counter_account, covered_by_match=txn.id in covered_ids
+                )
+            elif txn.id in covered_ids:
+                proposal = IntentProposal(
+                    schema_version="1",
+                    policy_version="reconciliation-match-v1",
+                    origin=IntentProposalOrigin.RECONCILIATION_FACT,
+                    intent=EconomicIntent.TRANSFER,
+                    category=None,
+                    confidence=Decimal("1"),
+                    evidence=("accepted-transfer-match",),
+                )
+
+            transaction = StatementTransaction(
+                transaction_id=txn.id,
+                transaction_date=txn.txn_date,
+                amount=txn.amount,
+                currency=txn.currency,
+                direction=txn.direction,
+                description=txn.description,
+            )
+            if (
+                proposal is not None
+                and proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
+                and txn.id not in covered_ids
+                and (
+                    (classification is not None and classification.confidence_score is None)
+                    or proposal.confidence is None
+                    or proposal.confidence <= Decimal("0")
+                    or _is_generic_fallback_proposal(proposal, counter_account)
+                    or (
+                        proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE
+                        and _is_misc_counter_account(counter_account)
+                    )
+                )
+            ):
+                decision = DispositionDecision(
+                    transaction_id=txn.id,
+                    policy_version=policy.version,
+                    status=DispositionStatus.REVIEW,
+                    intent=proposal.intent,
+                    category=proposal.category,
+                    reason_code="low_confidence_requires_stage2_review",
+                    command=None,
+                    pnl_effect=False,
+                    mode=disposition_mode,
+                )
+            else:
+                decision = policy.decide(
+                    transaction,
+                    proposal=proposal,
+                    context=DispositionContext(
+                        accepted_transfer_match=txn.id in covered_ids,
+                        counter_account_id=counter_account.id if counter_account else None,
+                        counter_account_type=counter_account.type.value if counter_account else None,
+                    ),
+                    mode=disposition_mode,
+                )
+            rows_planned.append((txn, proposal, decision, counter_account, transaction))
+        return rows_planned
+
+    def _collect_early_reasons(
+        rows_planned: Sequence[
+            tuple[
+                AtomicTransactionView,
+                IntentProposal | None,
+                DispositionDecision,
+                AccountLike | None,
+                StatementTransaction,
+            ]
+        ],
+    ) -> list[str]:
+        reasons = [
+            decision.reason_code
+            for _txn, _proposal, decision, _counter_account, _transaction in rows_planned
+            if decision.status is DispositionStatus.REVIEW
+        ]
+        if disposition_mode is not DispositionMode.ENFORCE:
+            reasons.extend(
+                f"authoritative_command_not_applied_in_{disposition_mode.value}"
+                for _txn, _proposal, decision, _counter_account, _transaction in rows_planned
+                if decision.status is DispositionStatus.AUTHORITATIVE
+            )
+        return reasons
+
+    async def _emit_traces_and_collect_missing(
+        rows_planned: Sequence[
+            tuple[
+                AtomicTransactionView,
+                IntentProposal | None,
+                DispositionDecision,
+                AccountLike | None,
+                StatementTransaction,
+            ]
+        ],
+    ) -> tuple[dict[UUID, TraceRecord], list[str]]:
+        src_decisions: dict[UUID, TraceRecord] = {}
+        records_list = await emit_disposition_trace_records_many(
+            emitter=trace_emitter,
+            user_id=user_id,
+            execution_id=execution_id,
+            occurred_at=occurred_at,
+            inputs=[
+                DispositionTraceInput(transaction=transaction, proposal=proposal, decision=decision)
+                for _txn, proposal, decision, _counter_account, transaction in rows_planned
+            ],
+            policy_snapshot=policy_snapshot,
         )
-    if review_reasons:
-        normalized_reasons = await mark_statement_economic_review_required(db, statement, review_reasons)
-        return StatementPostingOutcome(
-            status=StatementPostingStatus.REVIEW_REQUIRED,
-            created_count=legs_posted,
-            review_reasons=normalized_reasons,
-        )
+        for (txn, *_rest), records in zip(rows_planned, records_list, strict=True):
+            if records and records[-1].result is TraceResult.AUTHORITATIVE:
+                src_decisions[txn.id] = records[-1]
+        missing = [
+            "source_authority_missing"
+            for txn, _proposal, decision, _counter_account, _transaction in rows_planned
+            if decision.should_apply and txn.id not in src_decisions
+        ]
+        return src_decisions, missing
+
+    legs_posted = 0
+    planned: list[
+        tuple[
+            AtomicTransactionView, IntentProposal | None, DispositionDecision, AccountLike | None, StatementTransaction
+        ]
+    ] = []
+    source_decisions: dict[UUID, TraceRecord] = {}
+
+    if not has_pre_posting_work:
+        planned = _build_planned(all_classifications, accounts_by_id, transfer_txn_ids)
+        early_reasons = _collect_early_reasons(planned)
+        source_decisions, missing_reasons = await _emit_traces_and_collect_missing(planned)
+        all_reasons = [*early_reasons, *missing_reasons]
+        if all_reasons:
+            normalized_reasons = await mark_statement_economic_review_required(db, statement, all_reasons)
+            return StatementPostingOutcome(
+                status=StatementPostingStatus.REVIEW_REQUIRED,
+                created_count=0,
+                review_reasons=normalized_reasons,
+            )
+    else:
+        try:
+            # Wrap pre-posting side effects + verification in one savepoint that releases automatically on exit
+            # (zero .commit() calls) and rolls back atomically on ANY REVIEW_REQUIRED reason.
+            async with db.begin_nested():
+                if potential_trades:
+                    await anchor_matched_investment_trades(
+                        db, user_id=user_id, candidates=potential_trades, status=ReconciliationStatus.AUTO_ACCEPTED
+                    )
+                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
+                if potential_named_transfers and post_named_transfers is not None:
+                    legs_posted = await post_named_transfers(db, user_id, potential_named_transfers)
+                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
+                remaining_draft_ids = draft_txn_ids - transfer_txn_ids
+                if remaining_draft_ids:
+                    await promote_drafts_for_auto_accept(
+                        db,
+                        user_id,
+                        [t for t in txns_to_post if t.id in remaining_draft_ids],
+                        check_setting=False,
+                    )
+                cls_map, acct_map = await _applied_classifications(
+                    db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
+                )
+                planned = _build_planned(cls_map, acct_map, transfer_txn_ids)
+                early_reasons = _collect_early_reasons(planned)
+                if early_reasons:
+                    raise _ReviewRequiredRollback(early_reasons, planned)
+                source_decisions, missing_reasons = await _emit_traces_and_collect_missing(planned)
+                if missing_reasons:
+                    raise _ReviewRequiredRollback(missing_reasons, None)
+        except _ReviewRequiredRollback as stop:
+            if stop.planned is not None:
+                await _emit_traces_and_collect_missing(stop.planned)
+            normalized_reasons = await mark_statement_economic_review_required(db, statement, stop.reasons)
+            return StatementPostingOutcome(
+                status=StatementPostingStatus.REVIEW_REQUIRED,
+                created_count=0,
+                review_reasons=normalized_reasons,
+            )
 
     requests: list[StatementEntryRequest] = []
     for txn, proposal, decision, counter_account, _transaction in planned:

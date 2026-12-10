@@ -32,27 +32,6 @@ config.set_main_option("sqlalchemy.url", _sync_database_url())
 
 target_metadata = Base.metadata
 
-# Expand/contract Step 1 (#3332): JournalAuditLog ORM was removed while production still retains the table;
-# ignore physical table and index drift until Step 2 DROP TABLE runs after production deployment.
-_RETIRED_OBJECTS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("table", "journal_audit_log"),
-        ("index", "ix_journal_audit_log_entry_id"),
-    }
-)
-
-
-def include_object(
-    _obj: object,
-    name: str | None,
-    type_: str,
-    _reflected: bool,
-    _compare_to: object,
-) -> bool:
-    if name is not None and (type_, name) in _RETIRED_OBJECTS:
-        return False
-    return True
-
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -60,7 +39,6 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
-        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -81,7 +59,6 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            include_object=include_object,
         )
 
         with context.begin_transaction():

@@ -364,6 +364,7 @@ def register_orm() -> None:
         account as _account,
         journal as _journal,
         opening_position as _opening_position,
+        retired_journal_audit_log as _retired_journal_audit_log,
     )
 
 

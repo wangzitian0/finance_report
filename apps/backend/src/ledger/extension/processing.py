@@ -302,6 +302,8 @@ async def _create_transfer_entry(
         )
 
     if fx_rate is None or fx_rate <= Decimal("0"):
+        if base_currency is None and fx_rate is None:
+            raise ProcessingCurrencyConflictError(f"Processing account currency is {proc_ccy}; got {normalized_ccy}")
         raise TransferAccountCurrencyMismatchError(
             f"FX rate required to post {normalized_ccy} transfer leg onto {proc_ccy} Processing account"
         )
@@ -567,8 +569,11 @@ async def settle_fx_transfer_pair(
     for existing in existing_rows:
         for line in existing.lines:
             tags = line.tags if isinstance(line.tags, dict) else {}
-            if tags.get("settled_out_entry_id") == out_str and tags.get("settled_in_entry_id") == in_str:
+            s_out, s_in = tags.get("settled_out_entry_id"), tags.get("settled_in_entry_id")
+            if s_out == out_str and s_in == in_str:
                 return existing
+            if s_out in (out_str, in_str) or s_in in (out_str, in_str):
+                raise ValidationError("Transfer leg is already settled in another FX settlement")
 
     leg_entries = {
         entry.id: entry
@@ -649,7 +654,7 @@ async def void_linked_fx_settlement_entries(
     user_id: UUID,
     voided_entry_ids: Sequence[UUID],
     reason: str,
-    base_currency: str,
+    base_currency: str | None = None,
 ) -> int:
     """Void any active FX transfer settlement referencing one of ``voided_entry_ids``."""
     if not voided_entry_ids:
@@ -657,6 +662,7 @@ async def void_linked_fx_settlement_entries(
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return 0
+    resolved_base = Currency.of(base_currency or processing.currency).code
     target_strs = {str(eid) for eid in voided_entry_ids}
     rows = (
         (
@@ -692,7 +698,7 @@ async def void_linked_fx_settlement_entries(
                 reason=reason,
                 user_id=user_id,
                 allow_reconciled=True,
-                base_currency=base_currency,
+                base_currency=resolved_base,
             )
             voided_count += 1
     return voided_count

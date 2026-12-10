@@ -156,11 +156,12 @@ def _calculate_pair_confidence(
 
     max_amt = max(out_amount, in_amount)
     rel_spread = abs(out_amount - in_amount) / max_amt if max_amt > Decimal("0") else Decimal("1")
-    if out_amount > Decimal("0") and abs(out_amount - in_amount) <= Decimal("0.01"):
+    positive_legs = out_amount > Decimal("0") and in_amount > Decimal("0")
+    if positive_legs and abs(out_amount - in_amount) <= Decimal("0.01"):
         # Exact base-equivalent or same-currency match within +-2 days pairs name-agnostically; description ties rank.
         score = min(100, 90 + (2 - diff_days) * 2 + int(round(Decimal(str(desc_score)) * Decimal("0.06"))))
         return score, breakdown
-    if is_cross_currency and out_amount > Decimal("0") and rel_spread <= FX_BASE_SPREAD_TOLERANCE:
+    if is_cross_currency and positive_legs and rel_spread <= FX_BASE_SPREAD_TOLERANCE:
         # Cross-currency legs within +-2 days and <=3% base spread pair name-agnostically (#2966).
         base_score = Decimal("96") - rel_spread * Decimal("300") - Decimal(diff_days)
         tie_bonus = Decimal(str(desc_score)) * Decimal("0.02")

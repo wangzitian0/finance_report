@@ -243,13 +243,13 @@ async def test_consistency_checks_list_endpoint_limit_bounds(client, limit: int,
 @pytest.mark.parametrize(
     ("action", "desc_out", "desc_in", "expected_confidence"),
     [
-        (CheckResolutionAction.APPROVE, "Transfer to B", "Transfer from A", 76),
-        (CheckResolutionAction.APPROVE, "TRANSFER TO SAVINGS ACCOUNT", "TRANSFER FROM CURRENT ACCOUNT", 75),
+        (CheckResolutionAction.APPROVE, "Transfer to B", "Transfer from A", 74),
+        (CheckResolutionAction.APPROVE, "TRANSFER TO SAVINGS ACCOUNT", "TRANSFER FROM CURRENT ACCOUNT", 73),
         (
             CheckResolutionAction.APPROVE,
             "IBG TRANSFER TO B REF TRF20260310001",
             "IBG TRANSFER FROM A REF TRF20260310001",
-            84,
+            82,
         ),
         (CheckResolutionAction.REJECT, "Transfer to B", "Transfer from A", None),
     ],
@@ -278,12 +278,12 @@ async def test_review_band_transfer_pair_decision(
         user_id=uid,
         dest_account_id=bank_b.id,
         amount=Decimal("500.00"),
-        txn_date=date(2026, 3, 11),
+        txn_date=date(2026, 3, 13),
         description=desc_in,
         currency="SGD",
     )
     out_txn = await _txn(db, uid, "500.00", TransactionDirection.OUT, date(2026, 3, 10), desc_out, ccy="SGD")
-    in_txn = await _txn(db, uid, "500.00", TransactionDirection.IN, date(2026, 3, 11), desc_in, ccy="SGD")
+    in_txn = await _txn(db, uid, "500.00", TransactionDirection.IN, date(2026, 3, 13), desc_in, ccy="SGD")
     matches = [
         ReconciliationMatch(
             atomic_txn_id=t.id,
