@@ -279,11 +279,11 @@ export default function StatementDetailPage() {
     statement?.original_filename,
   ]);
 
-  const refreshAfterReview = () => {
+  const refreshAfterReview = async () => {
+    await fetchStatement({ supersede: true });
     void queryClient.invalidateQueries({ queryKey: ["pending-statements"] });
     void queryClient.invalidateQueries({ queryKey: ["statement-review", statementId] });
     void queryClient.invalidateQueries({ queryKey: ["statement-runs", statementId] });
-    return fetchStatement({ supersede: true });
   };
 
   // The end of a classify run changes the answers of the rows, and its auto-approve can change the status.

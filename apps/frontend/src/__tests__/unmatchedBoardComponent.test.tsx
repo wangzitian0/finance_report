@@ -43,4 +43,26 @@ describe("UnmatchedBoard", () => {
   });
 
   it("disposition, transfer/unknown, scoped, Decimal", () => F.unmMultiScopedFlows(api, <P />, nav));
+
+  it("refreshes list before invalidating ledger-derived queries on post", async () => {
+    const qcMod = await import("@/lib/queryClient");
+    let callsAtInvalidate: string[] = [];
+    const invSpy = vi.spyOn(qcMod, "invalidateLedgerDerivedQueries").mockImplementation(async () => {
+      callsAtInvalidate = api.mock.calls.map((c) => c[0]);
+    });
+    nav.searchParams = new URLSearchParams("statement_id=s1");
+    F.mockApiSeq(api, ...S.s1);
+    ren(<P />);
+    await unmFill();
+    clk(U.createAcc, unmDlg("Create counter account", U.exp.name));
+    await wFor(() => noDlg());
+    chg(U.ca, U.exp.id);
+    clk(U.postBtn);
+    await wFor(() => F.len(invSpy.mock.calls, 1));
+    const refreshCalls = callsAtInvalidate.filter((op) => op.includes("unmatched"));
+    if (refreshCalls.length < 2) {
+      throw new Error(`Expected initial + refresh unmatched calls before invalidate, got: ${callsAtInvalidate.join(", ")}`);
+    }
+    invSpy.mockRestore();
+  });
 });
