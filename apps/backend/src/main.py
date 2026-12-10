@@ -21,7 +21,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from infra2_sdk.config import EnvironmentTier
 from infra2_sdk.service import ProbeResult, init_service
-from pydantic import BaseModel
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -175,8 +174,7 @@ def _init_otel_instrumentation() -> None:
         logger.warning("OTEL instrumentation not available", exc_info=True)
 
 
-_PROBE_PATHS = frozenset({"/health", "/livez"})
-_SUPPRESSED_PROBE_PATHS = _PROBE_PATHS | frozenset({"/api/health", "/api/livez"})
+_PROBE_PATHS = frozenset({"/health"})
 _RATE_LIMIT_EXEMPT_PATHS = _PROBE_PATHS | frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
 
@@ -350,18 +348,6 @@ def _build_health_checks() -> dict[str, Callable[[], Awaitable[ProbeResult]]]:
     return checks
 
 
-class _ProbeAccessFilter(logging.Filter):
-    _infra2_probe_filter = True
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        args = getattr(record, "args", None)
-        if isinstance(args, tuple) and len(args) >= 3:
-            path = str(args[2]).split("?", 1)[0]
-            if path in _SUPPRESSED_PROBE_PATHS:
-                return False
-        return True
-
-
 if "ENVIRONMENT" not in os.environ:
     os.environ["ENVIRONMENT"] = settings.environment
 if settings.otel_exporter_otlp_endpoint:
@@ -386,17 +372,6 @@ init_service(
     check_timeout_seconds=3.0,
     cache_seconds=_cache_ttl,
 )
-logging.getLogger("uvicorn.access").addFilter(_ProbeAccessFilter())
-
-
-class ProbeResponse(BaseModel):
-    status: str
-
-
-@app.get("/livez", response_model=ProbeResponse, tags=["Observability"], include_in_schema=True)
-async def livez() -> ProbeResponse:
-    """Liveness endpoint for container healthchecks."""
-    return ProbeResponse(status="ok")
 
 
 _otel_disabled = os.getenv("OTEL_SDK_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}

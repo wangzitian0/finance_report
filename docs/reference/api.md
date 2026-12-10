@@ -6,8 +6,8 @@
 
 - API title: `Finance Report API`
 - API version: `contract`
-- Endpoint count: `104`
-- Schema count: `257`
+- Endpoint count: `103`
+- Schema count: `256`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 
@@ -15,7 +15,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 
 | Group | Endpoints |
 |---|---:|
-| `Observability` | 2 |
+| `Observability` | 1 |
 | `accounts` | 6 |
 | `auth` | 4 |
 | `chat` | 4 |
@@ -35,7 +35,6 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | Method | Path | Auth | Params | Request | Success responses | Summary |
 |---|---|---|---|---|---|---|
 | `GET` | `/health` | no | - | - | `200` `HealthResponse` | Health |
-| `GET` | `/livez` | no | - | - | `200` `ProbeResponse` | Livez |
 
 ### accounts
 

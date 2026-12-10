@@ -35,8 +35,7 @@ dependencies = [
     # entirely and crash the app on import at container startup.
     # The `telemetry` extra installs `opentelemetry-instrumentation-logging` so
     # `infra2_sdk.service.init_service` and `infra2_sdk.telemetry.Telemetry`
-    # own OTel traces/metrics/logs, JSON logging, and `/health` (while `main.py` keeps
-    # `/livez` for `infra2` compose healthcheck compatibility).
+    # own OTel traces/metrics/logs, JSON logging, and `/health`.
     # The `llm` extra installs `pydantic-ai-slim[openai,openrouter,zai]`: `create_llm_agent` is the one model entry point (#3153).
     "infra2-sdk[fastapi,http,llm,postgres,redis,s3,telemetry] @ https://github.com/wangzitian0/infra2-sdk/releases/download/v4.15.11/infra2_sdk-4.15.11-py3-none-any.whl",
 ]

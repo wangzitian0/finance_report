@@ -123,7 +123,7 @@ def verify_session_target(
         )
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     report_path_quality(
-        api_url("/livez", app_url),
+        api_url("/health", app_url),
         ctx,
         lambda line: (reporter.write_line(line) if reporter else print(line, file=sys.stderr)),
         fetch=(lambda: cf_ray) if cf_ray is not None else None,

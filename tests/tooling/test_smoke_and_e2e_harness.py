@@ -1301,7 +1301,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     from tests.e2e import conftest as e2e_conftest
     from tests.e2e import path_quality
 
-    # 1. path_quality takes 1 sample (not 6) and verify_session_target reuses cf-ray / /api/livez.
+    # 1. path_quality takes 1 sample (not 6) and verify_session_target reuses cf-ray / /api/health.
     assert path_quality.SAMPLE_COUNT == 1
     seen_urls: list[str] = []
 
@@ -1353,7 +1353,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     )
     assert seen_urls == [
         "https://report-staging.example/api/health",
-        "https://report-staging.example/api/livez",
+        "https://report-staging.example/api/health",
     ]
 
     # 2. Neither conftest.py nor _journey_helpers.py nor brokerage canary imports playwright at top level.
