@@ -115,6 +115,19 @@ def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
         assert gen.main(["--check"]) == 1
         assert "ENV is deprecated: use ENVIRONMENT" in capsys.readouterr().out
 
+    stale_frontend = json.loads(
+        (gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8")
+    )
+    for entry in stale_frontend["fields"]:
+        if entry["env"] == "OPENPANEL_API_URL":
+            entry["empty_ok"] = True
+    mismatch = tmp_path / "mismatch-required-env.manifest.json"
+    mismatch.write_text(json.dumps(stale_frontend), encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(gen, "HAND_WRITTEN", (str(mismatch),))
+        assert gen.main(["--check"]) == 1
+        assert "OPENPANEL_API_URL.empty_ok disagrees with" in capsys.readouterr().out
+
     stale = tmp_path / ".env.example"
     stale.write_text(
         gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8").replace(
