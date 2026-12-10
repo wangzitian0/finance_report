@@ -367,3 +367,42 @@ async def test_http_adapters_return_the_sdk_probe_result_unchanged(make_check, n
     sdk_res = sdk_health.ProbeResult(name=name, ok=True, detail="HTTP 200", duration_ms=1.5)
     with patch(target, AsyncMock(return_value=sdk_res)) as probe_fn:
         assert await make_check().probe() is sdk_res and probe_fn.await_args.kwargs["name"] == name
+
+
+async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
+    import src.runtime.extension.adapters as adapters_mod
+
+    adapters_mod._S3_PROBE_CACHE.clear()
+    adapters_mod._REDIS_PROBE_CACHE.clear()
+
+    ok_res = sdk_health.ProbeResult(name="object_storage", ok=True, detail="bucket accessible", duration_ms=0.5)
+    with patch("infra2_sdk.storage.S3.probe", return_value=ok_res):
+        chk = ObjectStorageCheck(
+            endpoint="http://localhost:9000",
+            access_key="minio",
+            secret_key="secret-1",
+            region="us-east-1",
+            bucket="statements",
+        )
+        assert (await chk.probe()) is ok_res
+        assert (await chk.probe()) is ok_res
+    assert len(adapters_mod._S3_PROBE_CACHE) == 1
+
+    fake_client = MagicMock()
+    fake_client.ping.side_effect = [True, True, ConnectionError("lost")]
+    with patch("infra2_sdk.storage.Redis.client", return_value=fake_client) as client_factory:
+        rc = RedisCheck(url="redis://cache:6379/0")
+        assert (await rc.probe()).ok is True
+        assert (await rc.probe()).ok is True
+        assert client_factory.call_count == 1
+        err = await rc.probe()
+        assert err.ok is False
+        assert "redis://cache:6379/0" not in adapters_mod._REDIS_PROBE_CACHE
+        fake_client.close.assert_called_once()
+
+    assert LlmCheck(api_key="", provider="zai", base_url="https://ai.example/v1").probe_config().ok is False
+    assert LlmCheck(api_key="k", provider="zai", base_url="https://ai.example/v1").probe_config().ok is True
+    assert AnalyticsCheck(api_url="https://op.example", client_id="").probe_config().ok is False
+    assert AnalyticsCheck(api_url="https://op.example", client_id="cid").probe_config().ok is True
+    assert MarketDataCheck(timeout_seconds=0).probe_config().ok is False
+    assert MarketDataCheck(timeout_seconds=5).probe_config().ok is True

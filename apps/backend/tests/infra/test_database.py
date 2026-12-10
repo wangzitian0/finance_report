@@ -132,4 +132,12 @@ def test_the_pool_keeps_each_connection_that_one_page_opens() -> None:
     assert len(opened) == PAGE_REQUESTS
     _load_one_page()
     assert len(opened) == PAGE_REQUESTS
+    assert options["connect_args"] == {
+        "command_timeout": 30,
+        "server_settings": {
+            "statement_timeout": "30000",
+            "lock_timeout": "10000",
+            "idle_in_transaction_session_timeout": "60000",
+        },
+    }
     assert pool_options("sqlite+aiosqlite:///:memory:") == {"pool_pre_ping": True}

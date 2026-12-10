@@ -32,6 +32,14 @@ def pool_options(url: str) -> dict[str, object]:
     if not url.startswith("sqlite"):
         options["pool_size"] = settings.db_pool_size
         options["max_overflow"] = settings.db_pool_max_overflow
+        options["connect_args"] = {
+            "command_timeout": 30,
+            "server_settings": {
+                "statement_timeout": "30000",
+                "lock_timeout": "10000",
+                "idle_in_transaction_session_timeout": "60000",
+            },
+        }
     return options
 
 

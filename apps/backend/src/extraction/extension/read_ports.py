@@ -575,6 +575,56 @@ async def lock_atomic_transaction(
     return (await db.execute(stmt.with_for_update(key_share=True))).scalar_one_or_none()
 
 
+async def lock_effective_atomic_transactions(
+    db: AsyncSession,
+    user_id: UUID,
+    txn_ids: Sequence[UUID],
+) -> dict[UUID, AtomicTransactionView]:
+    """Acquire ``FOR NO KEY UPDATE`` on effective transactions in sorted UUID order (#3055)."""
+    if not txn_ids:
+        return {}
+    rows = (
+        (
+            await db.execute(
+                select(AtomicTransaction)
+                .where(AtomicTransaction.id.in_(txn_ids))
+                .where(effective_statement_transaction_filter(user_id))
+                .order_by(AtomicTransaction.id)
+                .with_for_update(key_share=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {row.id: cast(AtomicTransactionView, row) for row in rows}
+
+
+async def lock_effective_transactions_statements_many(
+    db: AsyncSession,
+    user_id: UUID,
+    transactions: Sequence[AtomicTransactionView],
+) -> None:
+    """Lock parent ``StatementSummary`` rows of ``transactions`` in sorted UUID order (#3055)."""
+    doc_ids: set[UUID] = set()
+    for txn in transactions:
+        for entry in txn.source_documents or []:
+            if isinstance(entry, dict) and entry.get("doc_id"):
+                try:
+                    doc_ids.add(UUID(str(entry["doc_id"])))
+                except (TypeError, ValueError):
+                    continue
+    if not doc_ids:
+        return
+    await db.execute(
+        select(StatementSummary.id)
+        .join(UploadedDocument, StatementSummary.uploaded_document_id == UploadedDocument.id)
+        .where(StatementSummary.user_id == user_id)
+        .where(UploadedDocument.id.in_(sorted(doc_ids)))
+        .order_by(StatementSummary.id)
+        .with_for_update(key_share=True)
+    )
+
+
 async def lock_effective_atomic_transaction(
     db: AsyncSession,
     user_id: UUID,
@@ -849,5 +899,7 @@ __all__ = [
     "list_user_atomic_transaction_ids",
     "lock_atomic_transaction",
     "lock_effective_atomic_transaction",
+    "lock_effective_atomic_transactions",
     "lock_effective_transaction_statements",
+    "lock_effective_transactions_statements_many",
 ]

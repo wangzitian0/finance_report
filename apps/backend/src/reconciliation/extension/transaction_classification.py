@@ -9,15 +9,15 @@ import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import cast, func, or_, select, update
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import case, cast, func, inspect as sa_inspect, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -1331,31 +1331,76 @@ async def apply_user_transaction_correction(
     return original_category, account_id
 
 
+async def settle_drafts_after_posting_many(
+    db: AsyncSession,
+    settlements: Sequence[tuple[UUID, UUID | None, Literal["user", "system"]]],
+) -> None:
+    """Settle pending draft classifications in batch using O(1) bulk SQL updates."""
+    if not settlements:
+        return
+    accepted_by_txn: dict[UUID, tuple[UUID | None, Literal["user", "system"]]] = {
+        txn_id: (accepted_id, accepted_by) for txn_id, accepted_id, accepted_by in settlements
+    }
+    draft_rows = (
+        await db.execute(
+            select(TransactionClassification.id, TransactionClassification.atomic_txn_id)
+            .where(TransactionClassification.atomic_txn_id.in_(list(accepted_by_txn)))
+            .where(TransactionClassification.status == ClassificationStatus.DRAFT)
+            .order_by(TransactionClassification.atomic_txn_id, TransactionClassification.id)
+            .with_for_update(of=TransactionClassification)  # read the draft again if a re-ask held it
+        )
+    ).all()
+    if not draft_rows:
+        return
+
+    superseded_ids: list[UUID] = []
+    accepted_ids_by_mark: dict[str, list[UUID]] = {}
+    for draft_id, atomic_txn_id in draft_rows:
+        accepted_id, accepted_by = accepted_by_txn[atomic_txn_id]
+        if draft_id == accepted_id:
+            mark = "accepted_by_user" if accepted_by == "user" else "auto_accepted"
+            accepted_ids_by_mark.setdefault(mark, []).append(draft_id)
+        else:
+            superseded_ids.append(draft_id)
+
+    now = datetime.now(UTC)
+    if superseded_ids:
+        await db.execute(
+            update(TransactionClassification)
+            .where(TransactionClassification.id.in_(superseded_ids))
+            .values(status=ClassificationStatus.SUPERSEDED, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+    if accepted_ids_by_mark:
+        existing_tags = case(
+            (func.jsonb_typeof(TransactionClassification.tags) == "object", TransactionClassification.tags),
+            else_=cast({}, JSONB),
+        )
+        for mark, ids in accepted_ids_by_mark.items():
+            await db.execute(
+                update(TransactionClassification)
+                .where(TransactionClassification.id.in_(ids))
+                .values(
+                    status=ClassificationStatus.APPLIED,
+                    tags=existing_tags.op("||")(cast({mark: True}, JSONB)),
+                    updated_at=now,
+                )
+                .execution_options(synchronize_session=False)
+            )
+
+    updated_ids = [*superseded_ids, *(draft_id for ids in accepted_ids_by_mark.values() for draft_id in ids)]
+    mapper = sa_inspect(TransactionClassification)
+    identity_map = db.sync_session.identity_map
+    for draft_id in updated_ids:
+        cached = identity_map.get(mapper.identity_key_from_primary_key((draft_id,)))
+        if cached is not None:
+            db.expire(cached)
+
+
 async def settle_drafts_after_posting(
     db: AsyncSession, txn_id: UUID, *, accepted_id: UUID | None, accepted_by: Literal["user", "system"] = "user"
 ) -> None:
-    drafts = (
-        (
-            await db.execute(
-                select(TransactionClassification)
-                .where(TransactionClassification.atomic_txn_id == txn_id)
-                .where(TransactionClassification.status == ClassificationStatus.DRAFT)
-                .with_for_update(of=TransactionClassification)  # read the draft again if a re-ask held it
-                .execution_options(populate_existing=True)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for draft in drafts:
-        if draft.id == accepted_id:
-            draft.status = ClassificationStatus.APPLIED
-            mark = "accepted_by_user" if accepted_by == "user" else "auto_accepted"
-            draft.tags = {**(draft.tags if isinstance(draft.tags, dict) else {}), mark: True}
-        else:
-            draft.status = ClassificationStatus.SUPERSEDED
-    if drafts:
-        await db.flush()
+    await settle_drafts_after_posting_many(db, [(txn_id, accepted_id, accepted_by)])
 
 
 async def policy_buckets(

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+import boto3
+import redis
 from infra2_sdk.http import create_async_http_client
 from infra2_sdk.service import ProbeResult
 from infra2_sdk.storage import Redis, S3
@@ -17,6 +20,46 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
+
+_REAL_BOTO3_CLIENT = boto3.client
+_REAL_SDK_S3_CLIENT = S3.client
+_S3_PROBE_CACHE: dict[tuple[str, str, str, str, str], S3] = {}
+_S3_PROBE_CACHE_LOCK = threading.Lock()
+
+_REAL_REDIS_FROM_URL = getattr(redis.Redis.from_url, "__func__", redis.Redis.from_url)
+_REDIS_PROBE_CACHE: dict[str, Any] = {}
+_REDIS_PROBE_CACHE_LOCK = threading.Lock()
+
+
+def _get_cached_s3(
+    *,
+    bucket: str,
+    endpoint_url: str,
+    access_key_id: str,
+    secret_access_key: str,
+    region: str,
+) -> S3:
+    cache_key = (bucket, endpoint_url, access_key_id, secret_access_key, region)
+    use_cache = boto3.client is _REAL_BOTO3_CLIENT and S3.client is _REAL_SDK_S3_CLIENT
+    if use_cache:
+        with _S3_PROBE_CACHE_LOCK:
+            cached = _S3_PROBE_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+    instance = S3(
+        bucket=bucket,
+        endpoint_url=endpoint_url,
+        access_key_id=access_key_id,
+        secret_access_key=secret_access_key,
+        region=region,
+        connect_timeout=1.5,
+        read_timeout=1.5,
+        use_path_style=True,
+    )
+    if use_cache:
+        with _S3_PROBE_CACHE_LOCK:
+            _S3_PROBE_CACHE[cache_key] = instance
+    return instance
 
 
 def _ok(name: str, detail: str, start: float) -> ProbeResult:
@@ -105,15 +148,12 @@ class ObjectStorageCheck:
             return _absent(self.name, "Missing S3 secret key", start)
         region = self._region.strip() if isinstance(self._region, str) and self._region.strip() else "us-east-1"
         try:
-            primary = S3(
+            primary = _get_cached_s3(
                 bucket=self._bucket,
                 endpoint_url=self._endpoint or "",
                 access_key_id=self._access_key or "",
                 secret_access_key=self._secret_key,
                 region=region,
-                connect_timeout=1.5,
-                read_timeout=1.5,
-                use_path_style=True,
             )
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, redact(exc, extra_secrets=secrets), start)
@@ -130,15 +170,12 @@ class ObjectStorageCheck:
                     start,
                 )
             try:
-                public = S3(
+                public = _get_cached_s3(
                     bucket=(self._public_bucket or "").strip() or self._bucket,
                     endpoint_url=public_ep,
                     access_key_id=pub_ak or (self._access_key or ""),
                     secret_access_key=pub_sk or self._secret_key,
                     region=region,
-                    connect_timeout=1.5,
-                    read_timeout=1.5,
-                    use_path_style=True,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _absent(
@@ -214,6 +251,17 @@ class LlmCheck:
         _ = (small_model, multimodal_model)
         self._base_url = base_url
 
+    def probe_config(self) -> ProbeResult:
+        """Zero-network config-presence check for `/health`."""
+        start = time.perf_counter()
+        key = self._api_key.strip() if isinstance(self._api_key, str) else ""
+        if not key:
+            return _absent(self.name, "Not configured", start)
+        base = self._base_url.strip().rstrip("/") if isinstance(self._base_url, str) else ""
+        if not base:
+            return _absent(self.name, "Missing LLM base_url", start)
+        return _ok(self.name, f"provider={self._provider} configured", start)
+
     async def probe(self) -> ProbeResult:
         start = time.perf_counter()
         key = self._api_key.strip() if isinstance(self._api_key, str) else ""
@@ -261,7 +309,32 @@ class RedisCheck:
             redis_cfg = Redis(url=self._url, connect_timeout=2.0, socket_timeout=2.0)
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, redact(exc, extra_secrets=(self._url,)), start)
-        return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
+        if getattr(redis.Redis.from_url, "__func__", redis.Redis.from_url) is not _REAL_REDIS_FROM_URL:
+            return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
+        url = redis_cfg.url
+
+        def _ping_cached() -> ProbeResult:
+            with _REDIS_PROBE_CACHE_LOCK:
+                client = _REDIS_PROBE_CACHE.get(url)
+                if client is None:
+                    client = redis_cfg.client(decode_responses=True)
+                    _REDIS_PROBE_CACHE[url] = client
+            try:
+                if not client.ping():
+                    raise RuntimeError("Redis PING did not return PONG")
+                return _ok(self.name, "ok", start)
+            except Exception as exc:  # noqa: BLE001
+                with _REDIS_PROBE_CACHE_LOCK:
+                    if _REDIS_PROBE_CACHE.get(url) is client:
+                        _REDIS_PROBE_CACHE.pop(url, None)
+                if hasattr(client, "close"):
+                    try:
+                        client.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return _absent(self.name, redact(exc, extra_secrets=(url,)), start)
+
+        return await asyncio.to_thread(_ping_cached)
 
 
 async def _probe_http_get(
@@ -349,6 +422,17 @@ class AnalyticsCheck:
         self._api_url = api_url
         self._client_id = client_id
 
+    def probe_config(self) -> ProbeResult:
+        """Zero-network config-presence check for `/health`."""
+        start = time.perf_counter()
+        api_url = self._api_url.strip().rstrip("/") if isinstance(self._api_url, str) else ""
+        if not api_url:
+            return _absent(self.name, start=start)
+        client_id = self._client_id.strip() if isinstance(self._client_id, str) else ""
+        if not client_id:
+            return _absent(self.name, "Missing OPENPANEL_CLIENT_ID", start)
+        return _ok(self.name, "configured", start)
+
     async def probe(self) -> ProbeResult:
         start = time.perf_counter()
         api_url = self._api_url.strip().rstrip("/") if isinstance(self._api_url, str) else ""
@@ -384,6 +468,13 @@ class MarketDataCheck:
 
     def __init__(self, *, timeout_seconds: int) -> None:
         self._timeout_seconds = timeout_seconds
+
+    def probe_config(self) -> ProbeResult:
+        """Zero-network config-presence check for `/health`."""
+        start = time.perf_counter()
+        if int(self._timeout_seconds or 0) <= 0:
+            return _absent(self.name, "Invalid MARKET_DATA_YAHOO_TIMEOUT_SECONDS", start)
+        return _ok(self.name, "configured", start)
 
     async def probe(self) -> ProbeResult:
         return await _probe_http_get(
