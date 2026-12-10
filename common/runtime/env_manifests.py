@@ -145,11 +145,22 @@ def _check_manifests(hand_written: Sequence[str] = HAND_WRITTEN) -> list[str]:
         expected = spec.build().to_json()
         if not target.exists() or target.read_text(encoding="utf-8") != expected:
             problems.append(f"{spec.path}: stale, regenerate without --check")
+    seen_fields: dict[str, tuple[str, Any]] = {}
     for path, manifest in _all_manifests(hand_written).items():
         problems.extend(f"{path}: {err}" for err in manifest.validate_offline())
         for fld in manifest.fields:
             if replacement := _DEPRECATED_ENV_NAMES.get(fld.env):
                 problems.append(f"{path}: {fld.env} is deprecated: use {replacement}")
+            if prev := seen_fields.get(fld.env):
+                prev_path, prev_fld = prev
+                for attr in ("empty_ok", "sensitive", "required"):
+                    if getattr(fld, attr) != getattr(prev_fld, attr):
+                        problems.append(
+                            f"{path}: {fld.env}.{attr} disagrees with {prev_path} "
+                            f"({getattr(fld, attr)!r} != {getattr(prev_fld, attr)!r})"
+                        )
+            else:
+                seen_fields[fld.env] = (path, fld)
     return problems
 
 

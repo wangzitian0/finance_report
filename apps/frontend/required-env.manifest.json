@@ -68,7 +68,7 @@
       "required": false,
       "has_default": true,
       "sensitive": false,
-      "empty_ok": true,
+      "empty_ok": false,
       "group": "telemetry",
       "description": "OpenPanel track API URL forwarded to the Next.js OpenPanel script."
     },
@@ -88,7 +88,7 @@
       "required": false,
       "has_default": true,
       "sensitive": false,
-      "empty_ok": true,
+      "empty_ok": false,
       "group": "Frontend",
       "description": "Canonical public URL of the frontend application."
     }
