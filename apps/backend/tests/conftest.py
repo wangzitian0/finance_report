@@ -298,8 +298,9 @@ async def _schema_engine(test_database_url):
     import src.identity.extension.sql
     import src.orm_registry
     import src.platform.extension.sql
-    from src.database import Base, create_app_engine
+    from src.database import Base, create_app_engine, pool_options
 
+    test_pool_options = pool_options(test_database_url)
     engine = create_app_engine(
         test_database_url,
         echo=False,
@@ -307,6 +308,7 @@ async def _schema_engine(test_database_url):
         pool_size=5,
         max_overflow=10,
         pool_pre_ping=True,
+        **({"connect_args": test_pool_options["connect_args"]} if "connect_args" in test_pool_options else {}),
     )
     known_tables = frozenset(t.name.lower() for t in Base.metadata.sorted_tables)
 

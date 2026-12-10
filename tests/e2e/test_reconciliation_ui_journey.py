@@ -57,6 +57,15 @@ async def test_reconciliation_unmatched_interactive_disposition(page: Page) -> N
     )
     confirm_btn = page.get_by_role("button", name="Confirm and Post")
     await expect(confirm_btn).to_be_enabled()
-    await confirm_btn.click()
+    async with page.expect_response(
+        lambda r: "/reviewed-dispositions" in r.url and r.request.method == "POST",
+        timeout=DISPOSITION_POST_REFRESH_TIMEOUT_MS,
+    ) as disposition_resp_info:
+        await confirm_btn.click()
+    disposition_resp = await disposition_resp_info.value
+    assert 200 <= disposition_resp.status < 300, (
+        f"Expected 2xx from /reviewed-dispositions, got {disposition_resp.status} "
+        f"(x-request-id={disposition_resp.headers.get('x-request-id', '')})"
+    )
     await expect(page.get_by_text("3 records")).to_be_visible(timeout=DISPOSITION_POST_REFRESH_TIMEOUT_MS)
     await expect(txn_item).to_have_count(0)

@@ -44,7 +44,7 @@ from src.schemas.streaming import ChatStreamEnvelope
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = get_logger(__name__)
-SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS = 2.0
+SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS = 5.0
 
 _SUGGESTIONS = {
     "en": [

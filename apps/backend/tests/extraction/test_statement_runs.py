@@ -545,3 +545,56 @@ async def test_extraction_3029_classify_prompt_digest_includes_few_shot_examples
         hints=RunHints(),
     )
     assert before.prompt_digest != after.prompt_digest
+
+
+async def test_execute_classify_run_skips_auto_approve_when_disabled(db, test_user, monkeypatch) -> None:
+    """SKIPPED_DISABLED classify runs must finish directly without acquiring statement_summaries lock in auto-approve."""
+    from unittest.mock import AsyncMock
+
+    from src.composition import compose_statement_posting_dependencies
+    from src.extraction import RunActorKind, RunHints, RunKind, RunState, RunTrigger, claim_run, create_run, finish_run
+    from src.extraction.extension import statement_classification_run as scr
+
+    statement = await make_run_statement(db, test_user)
+    extract_run = await create_run(
+        db,
+        statement_id=statement.id,
+        user_id=test_user.id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.UPLOAD,
+        hints=RunHints(),
+    )
+    await claim_run(db, extract_run.id)
+    await finish_run(db, extract_run.id, result_summary={scr.AUTO_APPROVE_CANDIDATE: True})
+    classify_run = await create_run(
+        db,
+        statement_id=statement.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.UPLOAD,
+        parent_run_id=extract_run.id,
+        hints=RunHints(),
+    )
+    classify_run_id = classify_run.id
+    await db.commit()
+
+    approve_spy = AsyncMock(side_effect=AssertionError("_approve_and_finish must not run on SKIPPED_DISABLED"))
+    monkeypatch.setattr(scr, "_approve_and_finish", approve_spy)
+    monkeypatch.setattr(
+        scr,
+        "_classify_in_phases",
+        AsyncMock(return_value=(scr.ClassifyOutcome.SKIPPED_DISABLED, {"outcome": "skipped_disabled"})),
+    )
+
+    posted = await scr.execute_classify_run(
+        create_session_maker_from_db(db),
+        run_id=classify_run_id,
+        posting_dependencies=compose_statement_posting_dependencies(),
+    )
+    assert posted == 0
+    assert approve_spy.await_count == 0
+    ended = await get_run(db, classify_run_id)
+    assert ended.state is RunState.SUCCEEDED
+    assert ended.result_summary == {"outcome": "skipped_disabled"}

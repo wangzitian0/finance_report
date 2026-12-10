@@ -36,7 +36,7 @@ def pool_options(url: str) -> dict[str, object]:
             "command_timeout": 30,
             "server_settings": {
                 "statement_timeout": "30000",
-                "lock_timeout": "10000",
+                "lock_timeout": "15000",
                 "idle_in_transaction_session_timeout": "60000",
             },
         }

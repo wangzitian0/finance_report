@@ -33,6 +33,7 @@ from tests.fixtures.provider_review import (
     FixtureDisposition,
     FixtureEnvelope,
     approve_statement_with_fixture_review,
+    wait_for_statement_runs_sync,
 )
 
 from tests.e2e.auth_cookie import build_auth_cookie, redact_playwright_auth_headers
@@ -557,6 +558,7 @@ async def setup_runner_page(
     if csv_bytes is not None:
         stmt_id = runner.upload_statement(client, csv_bytes, "operations.csv")
         runner.wait_for_statement_parsed(client, stmt_id)
+        wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
     assert runner.last_auth_context is not None
     await BenchUiBridge.inject_runner_session_to_browser(page, runner.last_auth_context, base_url)
     return stmt_id

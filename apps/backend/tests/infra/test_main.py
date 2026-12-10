@@ -289,3 +289,29 @@ async def test_background_job_once_handlers_execute_real_wrappers(db_engine, mon
     with pytest.raises(RuntimeError, match="sync boom"):
         await main_module.run_background_job_once("market-data-sync")
     assert recorded_failures == ["RuntimeError"]
+
+
+async def test_global_exception_handler_maps_transient_pg_lock_and_timeout_to_503(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from fastapi import Request
+    from sqlalchemy.exc import DBAPIError
+
+    from src import main as main_module
+
+    mock_logger = MagicMock()
+    monkeypatch.setattr(main_module, "logger", mock_logger)
+    req = MagicMock(spec=Request, state=MagicMock(request_id="req-lock-1"))
+
+    for sqlstate in ("55P03", "57014"):
+        exc = DBAPIError("SELECT 1", {}, SimpleNamespace(sqlstate=sqlstate))
+        resp = await main_module.global_exception_handler(req, exc)
+        body = json.loads(bytes(resp.body))
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"] == "2"
+        assert resp.headers["X-Request-ID"] == "req-lock-1"
+        assert body["error_id"] == "database_busy"
+        assert body["request_id"] == "req-lock-1"
+    assert mock_logger.warning.call_count == 2
+    mock_logger.exception.assert_not_called()
