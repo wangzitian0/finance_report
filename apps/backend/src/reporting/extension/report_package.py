@@ -189,6 +189,9 @@ def package_snapshot_zip(snapshot: PersonalReportPackageSnapshotResponse) -> byt
             "reporting_currency": snapshot.currency,
             "as_of_date": str(snapshot.as_of_date),
             "tax_year": snapshot.as_of_date.year,
+            "status": snapshot.status.value,
+            "readiness": snapshot.document.readiness.state.value,
+            "blockers": [b.model_dump(mode="json") for b in snapshot.document.readiness.blockers],
             "files": file_entries,
         }
         zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))

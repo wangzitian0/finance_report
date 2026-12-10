@@ -303,6 +303,7 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
     )
     assert {b.code for b in b_auth} == {
         "balance_sheet_equation_failed",
+        "cash_flow_bridge_failed",
         "cash_flow_rollforward_failed",
         "investment_contribution_missing",
         "section_currency_mismatch",

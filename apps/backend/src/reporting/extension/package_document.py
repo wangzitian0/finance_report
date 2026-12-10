@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+import re
 from typing import Any, Literal, TypeVar, cast
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from src.extraction import (
     statement_disposition_policy_for_user,
 )
 from src.ledger import (
+    AccountType,
     ledger_trace_policy_registry,
     list_cash_eligible_asset_account_ids,
     list_journal_contributions,
@@ -63,16 +65,23 @@ from src.reporting.base.report_package_contract import (
 )
 from src.reporting.base.statement_articulation_verifier import verify_three_statement_articulation
 from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId
-from src.reporting.extension._core import _aggregate_net_income_sql, _quantize_money
+from src.reporting.extension._core import (
+    _aggregate_balances_sql,
+    _aggregate_net_income_sql,
+    _load_accounts,
+    _quantize_money,
+)
 from src.reporting.extension.annualized_income import generate_annualized_income_schedule
 from src.reporting.extension.cash_flow import (
     CashCoverage,
     _has_unbacked_asset_cash_lines,
+    _select_cash_account_ids,
     cash_coverage,
     cash_flow_preview,
     cash_flow_proof_reason_text,
     generate_cash_flow,
 )
+from src.reporting.extension.reporting_calc import ReportError
 from src.reporting.extension.framework_policy import derive_user_framework_policy_result
 from src.reporting.extension.framework_report import (
     assemble_framework_balance_sheet,
@@ -455,6 +464,43 @@ def _policy_blockers(policy: Any) -> list[PersonalReportPackageReadinessBlocker]
     ]
 
 
+_FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
+_VERIFIER_BLOCKER_LABELS: dict[str, tuple[str, str]] = {
+    "missing_fx_rates": ("Missing FX rates", "/reports?tab=package"),
+    "balance_sheet_equation_failed": ("Balance sheet out of balance", "/reports?tab=balance-sheet"),
+    "statement_net_income_mismatch": ("Statement net income mismatch", "/reports?tab=income-statement"),
+    "cash_flow_rollforward_failed": ("Cash flow rollforward failed", "/reports?tab=cash-flow"),
+    "cash_flow_bridge_failed": ("Cash flow reconciliation failed", "/reports?tab=cash-flow"),
+    "cash_flow_balance_sheet_mismatch": ("Cash flow and balance sheet cash mismatch", "/reports?tab=cash-flow"),
+    "net_worth_rollforward_failed": ("Net worth rollforward mismatch", "/reports?tab=package"),
+}
+
+
+def _extract_missing_fx_pairs(*warning_groups: Any) -> tuple[str, ...]:
+    pairs: set[str] = set()
+    for group in warning_groups:
+        for warning in group or ():
+            if not isinstance(warning, dict):
+                continue
+            warning_type = str(warning.get("type") or "")
+            if "missing_fx" not in warning_type and "fx_conversion_failed" not in warning_type:
+                continue
+            base = str(warning.get("base_currency") or warning.get("currency") or "").strip().upper()
+            quote = str(warning.get("quote_currency") or warning.get("target_currency") or "").strip().upper()
+            if base and quote:
+                pairs.add(f"{base}/{quote}")
+                continue
+            msg = str(warning.get("message") or "").strip()
+            match = _FX_PAIR_MSG_RE.search(msg)
+            if match:
+                pairs.add(match.group(1))
+            elif msg:
+                pairs.add(msg)
+            elif warning_type:
+                pairs.add(warning_type)
+    return tuple(sorted(pairs))
+
+
 def _section_invariant_blockers(
     sections: PersonalReportPackageSections,
     *,
@@ -466,6 +512,7 @@ def _section_invariant_blockers(
     cash_inputs: PackageCashInputs,
     cumulative_net_income: Decimal,
     period_net_income: Decimal,
+    balance_sheet_cash_total: Decimal | None = None,
 ) -> list[PersonalReportPackageReadinessBlocker]:
     bs = sections.balance_sheet
     inc = sections.income_statement
@@ -474,6 +521,12 @@ def _section_invariant_blockers(
     ann = sections.annualized_income_long_term
     opening_adj = cf.cash_bridge.opening_stock_adjustment if cf.cash_bridge else Decimal("0")
     proof_code = cf.proof_reasons[0] if cf.proof_reasons else "cash_flow_unproven"
+    missing_fx_pairs = _extract_missing_fx_pairs(
+        getattr(bs, "fx_warnings", ()),
+        getattr(inc, "fx_warnings", ()),
+        getattr(cf, "fx_warnings", ()),
+        getattr(inv, "fx_warnings", ()),
+    )
     verdict = verify_three_statement_articulation(
         balance_sheet_is_balanced=bs.is_balanced,
         balance_sheet_equation_delta=bs.equation_delta,
@@ -486,6 +539,17 @@ def _section_invariant_blockers(
         cash_flow_ending_cash=cf.summary.ending_cash,
         cash_flow_net_cash_flow=cf.summary.net_cash_flow,
         cash_flow_opening_adjustment=opening_adj,
+        missing_fx_pairs=missing_fx_pairs,
+        balance_sheet_total_assets=getattr(bs, "total_assets", None),
+        balance_sheet_total_liabilities=getattr(bs, "total_liabilities", None),
+        balance_sheet_total_equity=getattr(bs, "total_equity", None),
+        balance_sheet_unrealized_fx=getattr(bs, "unrealized_fx_gain_loss", None),
+        balance_sheet_net_worth_adjustment=getattr(bs, "net_worth_adjustment_gain_loss", None),
+        balance_sheet_cta_adjustment=getattr(bs, "cta_adjustment", None),
+        cash_flow_bridge_reconciles=getattr(cf.cash_bridge, "reconciles", None) if cf.cash_bridge else None,
+        cash_flow_discrepancy=getattr(cf.cash_bridge, "discrepancy", None) if cf.cash_bridge else None,
+        cash_flow_unclassified_cash=getattr(cf.cash_bridge, "unclassified_cash", None) if cf.cash_bridge else None,
+        balance_sheet_cash_total=balance_sheet_cash_total,
     )
     period_matches = (
         bs.as_of_date == as_of_date
@@ -506,52 +570,85 @@ def _section_invariant_blockers(
         ann.income.currency,
         ann.restricted_fair_value_total_currency,
     }
-    checks: tuple[tuple[bool, str, str], ...] = (
-        *((True, failure.code, failure.message) for failure in verdict.failures),
+    verifier_checks = [
+        (
+            True,
+            failure.code,
+            failure.message,
+            *_VERIFIER_BLOCKER_LABELS.get(failure.code, ("Package section invariant failed", "/reports?tab=package")),
+        )
+        for failure in verdict.failures
+    ]
+    checks: tuple[tuple[bool, str, str, str, str], ...] = (
+        *verifier_checks,
         (
             bool(contributions) and cf.proof_state != "proven",
             proof_code,
             cash_flow_proof_reason_text(proof_code),
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             bool(contributions) and not cash_inputs.is_complete,
             cash_inputs.reason_code or "cash_balance_input_unproven",
             "Cash balances require an authoritative bank-statement custody account input.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             bool(bs.opening_balance_warnings),
             "opening_balance_missing",
             "Recorded activity is missing an opening balance required for a complete statement.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             bool(bs.portfolio_warnings),
             "portfolio_value_incomplete",
             "One or more selected positions lack a point-in-time value.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             inv.data_freshness.stale,
             "investment_market_data_stale",
             "The selected investment schedule uses stale market data.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             bool(getattr(inv, "holdings", ()))
             and not any(c.is_authoritative and "investment_performance" in c.section_ids for c in contributions),
             "investment_contribution_missing",
             "Investment holdings have no current authoritative source contribution.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
-        (not period_matches, "section_period_mismatch", "A section does not match the document period."),
+        (
+            not period_matches,
+            "section_period_mismatch",
+            "A section does not match the document period.",
+            "Package section invariant failed",
+            "/reports?tab=package",
+        ),
         (
             section_currencies != {currency},
             "section_currency_mismatch",
             "Every package section must use the document currency.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
         (
             bool(ann.restricted_fair_value_total_excludes),
             "restricted_holding_fx_unavailable",
             "A restricted holding has no FX rate to the document currency, so the restricted fair-value total leaves it out.",
+            "Package section invariant failed",
+            "/reports?tab=package",
         ),
     )
-    blockers = [_blocker(code, reason) for failed, code, reason in checks if failed]
+    blockers = [
+        _blocker(code, reason, label=label, href=href) for failed, code, reason, label, href in checks if failed
+    ]
     cash_bridge = getattr(cf, "cash_bridge", None)
     gap_months = list(getattr(cash_bridge, "opening_gap_months", None) or [])
     if gap_months:
@@ -672,18 +769,77 @@ class PackageAssembler:
         base_currency: str | None = None,
         include_restricted: bool = PACKAGE_INCLUDE_RESTRICTED,
     ) -> PersonalReportPackageReadinessResponse:
-        ev = await self._evaluate(
+        try:
+            ev = await self._evaluate(
+                db,
+                user_id=user_id,
+                framework_id=framework_id,
+                start_date=start_date,
+                end_date=end_date,
+                as_of_date=as_of_date,
+                currency=currency,
+                base_currency=base_currency,
+                include_restricted=include_restricted,
+            )
+            return ev.readiness
+        except ReportError as exc:
+            msg = str(exc)
+            if "No FX rate available" not in msg and "FX conversion failed" not in msg:
+                raise
+            match = _FX_PAIR_MSG_RE.search(msg)
+            pair_label = match.group(1) if match else msg
+            return PersonalReportPackageReadinessResponse(
+                package_id=PERSONAL_REPORT_PACKAGE_CONTRACT["package_id"],
+                state=PersonalReportPackageReadinessState.BLOCKED,
+                label="Blocked",
+                action_href="/reports?tab=package",
+                blocking_count=1,
+                blockers=[
+                    _blocker(
+                        "missing_fx_rates",
+                        f"Missing FX rates block complete restatement: {pair_label}.",
+                        label="Missing FX rates",
+                        href="/reports?tab=package",
+                    )
+                ],
+                input_coverage=PersonalReportPackageInputCoverage(
+                    manifest_decision_count=0,
+                    authoritative_input_count=0,
+                    unproven_input_count=0,
+                ),
+            )
+
+    @staticmethod
+    async def _balance_sheet_cash_total(
+        db: AsyncSession,
+        *,
+        user_id: UUID,
+        as_of_date: date,
+        currency: str,
+        base_currency: str,
+        cash_account_ids: frozenset[UUID],
+    ) -> Decimal | None:
+        if not cash_account_ids:
+            return Decimal("0.00")
+        asset_accounts = await _load_accounts(db, user_id, (AccountType.ASSET,))
+        effective_cash_ids, _ = _select_cash_account_ids(asset_accounts, cash_account_ids)
+        if not effective_cash_ids:
+            return Decimal("0.00")
+        fx_warnings: list[dict[str, str]] = []
+        balances = await _aggregate_balances_sql(
             db,
-            user_id=user_id,
-            framework_id=framework_id,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=as_of_date,
-            currency=currency,
+            user_id,
+            (AccountType.ASSET,),
+            currency.upper(),
+            as_of_date,
             base_currency=base_currency,
-            include_restricted=include_restricted,
+            fx_warnings=fx_warnings,
         )
-        return ev.readiness
+        if fx_warnings:
+            return None
+        return _quantize_money(
+            sum((_quantize_money(balances.get(acc_id, Decimal("0"))) for acc_id in effective_cash_ids), Decimal("0"))
+        )
 
     async def _evaluate(
         self,
@@ -742,6 +898,18 @@ class PackageAssembler:
             )
             cum_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, as_of_date)
             per_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, end_date, start_date=start_date)
+            bs_cash_total = (
+                await self._balance_sheet_cash_total(
+                    db,
+                    user_id=user_id,
+                    as_of_date=as_of_date,
+                    currency=currency,
+                    base_currency=resolved_base_currency,
+                    cash_account_ids=cash_inputs.account_ids,
+                )
+                if end_date == as_of_date and sections.cash_flow.proof_state == "proven"
+                else None
+            )
             readiness = self._readiness(
                 policy=policy,
                 coverage=coverage,
@@ -755,6 +923,7 @@ class PackageAssembler:
                     cash_inputs=cash_inputs,
                     cumulative_net_income=_quantize_money(cum_raw),
                     period_net_income=_quantize_money(per_raw),
+                    balance_sheet_cash_total=bs_cash_total,
                 ),
             )
             return _PackageEvaluation(

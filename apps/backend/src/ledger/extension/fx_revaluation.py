@@ -149,7 +149,7 @@ async def calculate_account_historical_cost(
             rate = Decimal(str(row.fx_rate))
         else:
             try:
-                rate = await get_exchange_rate(db, account.currency, resolved_base, row.entry_date)
+                rate = await get_exchange_rate(db, account.currency, resolved_base, row.entry_date, derive_stored=True)
             except PricingError:
                 logger.warning(
                     "Historical FX rate missing for revaluation cost basis, falling back to revaluation-date rate",
@@ -158,7 +158,7 @@ async def calculate_account_historical_cost(
                     entry_date=row.entry_date.isoformat(),
                     revaluation_date=as_of_date.isoformat(),
                 )
-                rate = await get_exchange_rate(db, account.currency, resolved_base, as_of_date)
+                rate = await get_exchange_rate(db, account.currency, resolved_base, as_of_date, derive_stored=True)
         converted = Decimal(str(row.amount)) * rate
         if row.direction == Direction.DEBIT:
             total_debit += converted
@@ -190,6 +190,7 @@ async def calculate_unrealized_fx_for_account(
             base_currency=account.currency,
             quote_currency=base_currency,
             rate_date=revaluation_date,
+            derive_stored=True,
         )
     except PricingError as e:
         raise RevaluationError(

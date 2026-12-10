@@ -298,8 +298,10 @@ async def list_foreign_currency_translation_lines(
     user_id: UUID,
     target_currency: str,
     as_of_date: date,
+    *,
+    base_currency: str | None = None,
 ) -> list[EquityTranslationLineView]:
-    """Return active non-target-currency lines for translation variance calculation."""
+    """Return active lines requiring historical-vs-spot FX translation variance calculation."""
     target = target_currency.upper()
     stmt = _base_ledger_lines_filter(
         select(
@@ -313,9 +315,20 @@ async def list_foreign_currency_translation_lines(
             Account.type,
         ).join(Account, JournalLine.account_id == Account.id),
         user_id,
-        (AccountType.ASSET, AccountType.LIABILITY, AccountType.INCOME, AccountType.EXPENSE),
+        (AccountType.ASSET, AccountType.LIABILITY, AccountType.EQUITY, AccountType.INCOME, AccountType.EXPENSE),
         as_of_date,
-    ).where(JournalLine.currency != target)
+    )
+    if base_currency is not None:
+        effective_base = base_currency.upper()
+        stmt = stmt.where(
+            (func.upper(JournalLine.currency) != target)
+            | (
+                func.upper(JournalLine.currency)
+                != func.upper(func.coalesce(JournalEntry.base_currency, literal(effective_base)))
+            )
+        )
+    else:
+        stmt = stmt.where(JournalLine.currency != target)
     return [
         EquityTranslationLineView(
             journal_entry_id=row.journal_entry_id,

@@ -287,7 +287,7 @@ async def assemble_framework_balance_sheet(
         # The classes that the scope leaves out; the package notes name each one (#2645).
         "excluded_holdings": raw_bs["excluded_holdings"],
         "equation_delta": totals.equation_delta,
-        "is_balanced": abs(totals.equation_delta) < Decimal("0.01"),
+        "is_balanced": totals.is_balanced,
     }
 
 

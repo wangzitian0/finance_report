@@ -69,7 +69,7 @@ async def test_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_rep
 
     monkeypatch.setattr(
         md_service,
-        "resolve_missing_fx_rate",
+        "resolve_stored_fx_rate",
         lambda _db, base, quote, _d: _async_val(
             Decimal("1.27832") if (base.upper(), quote.upper()) == ("USD", "SGD") else None
         ),
@@ -89,7 +89,7 @@ async def test_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_rep
     ) == Decimal("0.00")
     assert all("Unclassified discrepancy" not in item["description"] for item in dq_body["action_items"])
 
-    monkeypatch.setattr(md_service, "resolve_missing_fx_rate", lambda *_a: _async_val(None))
+    monkeypatch.setattr(md_service, "resolve_stored_fx_rate", lambda *_a: _async_val(None))
     db.add(
         make_entry(
             test_user.id,

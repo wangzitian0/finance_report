@@ -61,7 +61,7 @@ async def _prefetch_fx_rates(
     **log_extra: Any,
 ) -> PrefetchedFxRates:
     """Batch-prefetch FX rates for reporting queries and translate PricingError to ReportError."""
-    fx_rates: PrefetchedFxRates = prefetched_cls(fx_warnings, lazy_load=True)
+    fx_rates: PrefetchedFxRates = prefetched_cls(fx_warnings, lazy_load=False, derive_stored=True)
     if fx_needs:
         try:
             await fx_rates.prefetch(db, list(fx_needs))
@@ -189,7 +189,7 @@ async def _get_fx_rates_map(
             rates[source] = Decimal("1")
             continue
         try:
-            rates[source] = await get_exchange_rate(db, source, target, rate_date, lazy_load=True)
+            rates[source] = await get_exchange_rate(db, source, target, rate_date, lazy_load=False, derive_stored=True)
         except PricingError as exc:
             warning: FxWarning = {
                 "type": "missing_fx_rate_partial_skip",
@@ -332,7 +332,14 @@ async def _aggregate_net_income_sql(
             continue
         try:
             fx_rate_map[source] = await get_average_rate(
-                db, source, target_currency, effective_start, as_of_date, fx_warnings=fx_warnings, lazy_load=True
+                db,
+                source,
+                target_currency,
+                effective_start,
+                as_of_date,
+                fx_warnings=fx_warnings,
+                lazy_load=False,
+                derive_stored=True,
             )
         except PricingError as exc:
             raise ReportError(str(exc)) from exc
@@ -373,47 +380,80 @@ async def _aggregate_equity_translation_variance_sql(
     *,
     base_currency: str | None = None,
     fx_warnings: list[FxWarning] | None = None,
+    quantize: bool = True,
 ) -> Decimal:
-    """Compute translation variance on equity contributions and non-P&L foreign-currency lines (#2664)."""
+    """Compute translation variance on equity contributions and non-base foreign-currency lines (#2664, #3380)."""
     target = target_currency.upper()
     effective_base = require_base_currency(base_currency)
     transfer_adjustment = await _internal_transfer_adjustment(db, user_id, target_currency, as_of_date)
     excluded_entry_ids = transfer_adjustment.excluded_entry_ids
 
-    all_rows = await list_foreign_currency_translation_lines(db, user_id, target, as_of_date)
-    rows = [
-        row
-        for row in all_rows
-        if not (
-            row.account_type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids
-        )
-    ]
-    if not rows:
-        return Decimal("0.00")
-
-    spot_rates = await _get_fx_rates_map(
-        db, {row.currency.upper() for row in rows}, target, as_of_date, fx_warnings=fx_warnings
+    all_rows = await list_foreign_currency_translation_lines(
+        db, user_id, target, as_of_date, base_currency=effective_base
     )
-    total_variance = Decimal("0.00")
+    rows = []
+    needed_currencies: set[str] = set()
+    for row in all_rows:
+        if row.account_type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids:
+            continue
+        curr = row.currency.upper()
+        entry_base = (row.base_currency or effective_base).upper()
+        if curr == entry_base:
+            continue
+        # When viewing in base currency, aggregate_account_balances_sql already holds EQUITY lines with
+        # non-null fx_rate at their historical rate; when viewing in another currency, all EQUITY lines
+        # are translated at closing spot rate and must be included here.
+        if row.account_type == AccountType.EQUITY and target == entry_base and row.fx_rate is not None:
+            continue
+        rows.append(row)
+        needed_currencies.add(curr)
+        needed_currencies.add(entry_base)
+
+    if not rows:
+        return Decimal("0.00") if quantize else Decimal("0")
+
+    spot_rates = await _get_fx_rates_map(db, needed_currencies, target, as_of_date, fx_warnings=fx_warnings)
+    total_variance = Decimal("0")
     for row in rows:
         curr = row.currency.upper()
-        spot_rate = spot_rates.get(curr)
-        if spot_rate is None:
-            continue
         entry_base = (row.base_currency or effective_base).upper()
-        if row.fx_rate is not None and target == entry_base:
+        spot_curr_to_target = Decimal("1") if curr == target else spot_rates.get(curr)
+        spot_base_to_target = Decimal("1") if entry_base == target else spot_rates.get(entry_base)
+        if spot_curr_to_target is None or spot_base_to_target is None:
+            continue
+        if row.fx_rate is not None:
             hist_rate = Decimal(str(row.fx_rate))
         else:
             try:
-                hist_rate = await get_exchange_rate(db, curr, target, row.entry_date, lazy_load=False)
-            except PricingError:
-                hist_rate = spot_rate
+                hist_rate = await get_exchange_rate(
+                    db, curr, entry_base, row.entry_date, lazy_load=False, derive_stored=True
+                )
+            except PricingError as exc:
+                warning: FxWarning = {
+                    "type": "missing_fx_rate_historical_translation",
+                    "base_currency": curr,
+                    "quote_currency": entry_base,
+                    "rate_date": row.entry_date.isoformat(),
+                    "message": str(exc),
+                }
+                if fx_warnings is not None and warning not in fx_warnings:
+                    fx_warnings.append(warning)
+                logger.warning(
+                    "Missing historical FX rate for translation variance",
+                    error_id=ErrorIds.REPORT_FX_FALLBACK,
+                    currency=curr,
+                    target_currency=entry_base,
+                    rate_date=row.entry_date.isoformat(),
+                    error=str(exc),
+                )
+                continue
 
         sign = (
             (Decimal("1") if row.direction == Direction.DEBIT else Decimal("-1"))
             if row.account_type == AccountType.ASSET
             else (Decimal("-1") if row.direction == Direction.CREDIT else Decimal("1"))
         )
-        total_variance += sign * Decimal(str(row.amount)) * (spot_rate - hist_rate)
+        rate_delta = spot_curr_to_target - (hist_rate * spot_base_to_target)
+        total_variance += sign * Decimal(str(row.amount)) * rate_delta
 
-    return _quantize_money(total_variance)
+    return _quantize_money(total_variance) if quantize else total_variance
