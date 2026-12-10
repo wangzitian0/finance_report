@@ -261,6 +261,42 @@ def test_complete_cash_review_eligibility_keeps_healthy_sources_automatic():
     )
 
 
+async def test_is_source_result_promoted_authoritative_uses_batch_current_decisions(monkeypatch):
+    """is_source_result_promoted_authoritative resolves lineage via batch current_decisions (#3347)."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from src.extraction.extension import reviewed_statement_envelope as mod
+
+    calls: list[tuple[object, tuple[object, ...]]] = []
+    outcome: dict[str, TraceResult | None] = {"result": TraceResult.AUTHORITATIVE}
+
+    class _FakeRepo:
+        def __init__(self, _db, _registry):
+            pass
+
+        async def current_decision(self, *_a, **_k):  # pragma: no cover - regression guard
+            raise AssertionError("single-lineage current_decision must not be called")
+
+        async def current_decisions(self, scope, lineages):
+            batch = tuple(lineages)
+            calls.append((scope, batch))
+            if outcome["result"] is None:
+                return {}
+            return {batch[0]: SimpleNamespace(result=outcome["result"])}
+
+    monkeypatch.setattr("src.audit.SqlTraceRecordRepository", _FakeRepo)
+    source = _missing_source_result(source_digest="f" * 64)
+    uid = uuid4()
+
+    assert await mod.is_source_result_promoted_authoritative(None, user_id=uid, source_result=source) is True
+    outcome["result"] = TraceResult.FAIL
+    assert await mod.is_source_result_promoted_authoritative(None, user_id=uid, source_result=source) is False
+    outcome["result"] = None
+    assert await mod.is_source_result_promoted_authoritative(None, user_id=uid, source_result=source) is None
+    assert len(calls) == 3 and all(len(batch) == 1 for _, batch in calls)
+
+
 async def test_multi_caliber_review_promotion_allows_envelope_despite_high_raw_confidence(client, db, test_user):
     """Single-caliber 0.75 promotion trace in REVIEW must allow envelope confirmation even if confidence >= 0.85."""
     await set_base_currency(db, "SGD", user_id=test_user.id)
