@@ -51,7 +51,6 @@ export interface paths {
   "/journal-entries/{entry_id}": _P<{ get: _O["get_journal_entry_journal_entries__entry_id__get"]; delete: _O["delete_journal_entry_journal_entries__entry_id__delete"] }>;
   "/journal-entries/{entry_id}/postings": _P<{ post: _O["post_entry_journal_entries__entry_id__postings_post"] }>;
   "/journal-entries/{entry_id}/voidings": _P<{ post: _O["void_entry_journal_entries__entry_id__voidings_post"] }>;
-  "/livez": _P<{ get: _O["livez_livez_get"] }>;
   "/portfolio/allocation/asset-class": _P<{ get: _O["get_asset_class_allocation_portfolio_allocation_asset_class_get"] }>;
   "/portfolio/allocation/geography": _P<{ get: _O["get_geography_allocation_portfolio_allocation_geography_get"] }>;
   "/portfolio/allocation/sector": _P<{ get: _O["get_sector_allocation_portfolio_allocation_sector_get"] }>;
@@ -1498,9 +1497,6 @@ export interface components {
       source: string;
       success: boolean;
     };
-    ProbeResponse: {
-      status: string;
-    };
     ProcessingPendingItem: {
       amount: string;
       currency: string;
@@ -2112,13 +2108,6 @@ export interface operations {
       }>;
     requestBody: _B<_S["VoidJournalEntryRequest"]>;
     responses: _R<_S["JournalEntryResponse"]>;
-  };
-  livez_livez_get: {
-    parameters: _NP;
-    requestBody?: never;
-    responses: {
-      200: _J<_S["ProbeResponse"]>;
-    };
   };
   get_asset_class_allocation_portfolio_allocation_asset_class_get: {
     parameters: _QP<{

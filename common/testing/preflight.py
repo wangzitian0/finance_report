@@ -1124,7 +1124,6 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
 PROBE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/health"),
-        ("GET", "/livez"),
     }
 )
 

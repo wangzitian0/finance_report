@@ -79,7 +79,6 @@ export const API_OPERATIONS = {
   "list_unmatched_reconciliation_unmatched_get": { method: "GET", path: "/api/reconciliation/unmatched" },
   "list_valuation_components_pricing_valuation_components_get": { method: "GET", path: "/api/pricing/valuation-components" },
   "list_workflow_events_endpoint_workflow_events_get": { method: "GET", path: "/api/workflow/events" },
-  "livez_livez_get": { method: "GET", path: "/api/livez" },
   "login_auth_login_post": { method: "POST", path: "/api/auth/login" },
   "logout_auth_logout_post": { method: "POST", path: "/api/auth/logout" },
   "market_data_status_endpoint_pricing_market_data_status_get": { method: "GET", path: "/api/pricing/market-data/status" },

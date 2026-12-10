@@ -17,9 +17,7 @@ from src.main import _resolve_app_version, app
 from src.reporting import DEFAULT_INCLUDE_RESTRICTED, PACKAGE_INCLUDE_RESTRICTED
 
 _BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
-_UNTAGGED_UTILITY_PATHS = frozenset(
-    {"/", "/livez", "/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
-)
+_UNTAGGED_UTILITY_PATHS = frozenset({"/", "/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
 _api_routes = lambda: [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
 
 

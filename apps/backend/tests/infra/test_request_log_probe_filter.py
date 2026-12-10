@@ -36,7 +36,7 @@ def _stub_health(monkeypatch, *, s3_status: str) -> None:
 
 @pytest.mark.parametrize(
     ("s3_status", "paths", "expected_code"),
-    [("ok", ("/livez", "/health"), 200), ("error", ("/health",), 200)],
+    [("ok", ("/health",), 200), ("error", ("/health",), 200)],
 )
 async def test_observability_19_1_and_2_health_probes(
     app_client: AsyncClient, monkeypatch, s3_status: str, paths: tuple[str, ...], expected_code: int
@@ -45,10 +45,15 @@ async def test_observability_19_1_and_2_health_probes(
     for path in paths:
         resp = await app_client.get(path)
         assert resp.status_code == expected_code and resp.headers["X-Request-ID"]
+    assert (await app_client.get("/livez")).status_code == 404
 
 
 def test_observability_19_1_and_3_probe_access_filter_and_routes() -> None:
-    flt = next(f for f in logging.getLogger("uvicorn.access").filters if getattr(f, "_infra2_probe_filter", False))
+    flt = next(
+        f
+        for f in logging.getLogger("uvicorn.access").filters
+        if type(f).__name__ == "_ProbeAccessFilter" and type(f).__module__.startswith("infra2_sdk")
+    )
     make_rec = lambda p: logging.LogRecord(
         "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("127.0.0.1", "GET", p, "1.1", 200), None
     )
