@@ -38,6 +38,7 @@ def _loads_tolerant(content: str) -> dict:
 # feedback have tests of their own, and a later pass reads page images, whose bytes depend on the renderer.
 
 
+@pytest.mark.no_db
 @pytest.mark.vcr
 @pytest.mark.parametrize(
     ("statement", "expected_open", "expected_close", "dup_count"),
@@ -77,6 +78,7 @@ async def test_extraction_text_happy_path_via_replay(
         assert sum(1 for a in amounts if a == Decimal("250.00")) == dup_count
 
 
+@pytest.mark.no_db
 @pytest.mark.vcr
 async def test_extraction_of_a_text_pdf_through_the_service_via_replay(vcr_llm) -> None:
     """The production request of the extraction service for a text PDF, answered by the recorded reply."""
@@ -97,6 +99,7 @@ async def test_extraction_of_a_text_pdf_through_the_service_via_replay(vcr_llm) 
     assert len(res["transactions"]) == 3 and bal["balance_valid"] is True
 
 
+@pytest.mark.no_db
 async def test_llm_14_1_missing_period_remains_review_only_via_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "institution": "ACME",
