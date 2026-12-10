@@ -484,10 +484,41 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
     return _error_json(422, ErrorCode.UNPROCESSABLE_ENTITY.value, jsonable_encoder(errors))
 
 
+_TRANSIENT_DB_SQLSTATES = frozenset({"55P03", "57014"})
+
+
+def _extract_pg_sqlstate(exc: BaseException) -> str | None:
+    """Walk SQLAlchemy/asyncpg exception chains and return the Postgres SQLSTATE code if present."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        sqlstate = getattr(cur, "sqlstate", None)
+        if isinstance(sqlstate, str):
+            return sqlstate
+        cur = getattr(cur, "orig", None) or cur.__cause__ or cur.__context__
+    return None
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     detail = str(exc) if settings.debug else "An internal server error occurred. Please try again later."
     request_id = getattr(request.state, "request_id", None) or current_request_id()
+    if (sqlstate := _extract_pg_sqlstate(exc)) in _TRANSIENT_DB_SQLSTATES:
+        logger.warning(
+            "Transient database contention or query cancellation",
+            error_id="database_busy",
+            sqlstate=sqlstate,
+            exception_type=type(exc).__name__,
+            request_id=request_id,
+        )
+        return _error_json(
+            503,
+            "database_busy",
+            "Database is temporarily busy. Please retry shortly.",
+            request_id=request_id,
+            headers={"Retry-After": "2", "X-Request-ID": request_id},
+        )
     logger.exception(
         "HTTP Request Failed",
         error=safe_error_message(exc),

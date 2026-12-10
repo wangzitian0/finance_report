@@ -143,7 +143,8 @@ async def execute_classify_run(
             if not await _fail(session_maker, run_id, outcome, detail=_failure_detail(summary)):
                 return 0
         # A candidate keeps its run active: the run ends in the transaction of the auto-approve.
-        elif candidate:
+        # Disabled or skipped-state runs never enter auto-approve (avoids acquiring statement_summaries lock for a no-op).
+        elif candidate and outcome not in {ClassifyOutcome.SKIPPED_DISABLED, ClassifyOutcome.SKIPPED_STATE}:
             posted = await _approve_and_finish(
                 session_maker, run_id, statement_id, user_id, summary, posting_dependencies
             )

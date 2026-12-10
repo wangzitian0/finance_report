@@ -1473,3 +1473,39 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         if line.strip() and not line.strip().startswith("#")
     ]
     assert req_lines and all("==" in line for line in req_lines), req_lines
+
+
+def test_e2e_server_error_trap_captures_5xx_with_request_id() -> None:
+    from tests.e2e.e2e_rate_limit import (
+        RateLimitHit,
+        fail_report_for_rate_limits,
+        record_rate_limit_response,
+    )
+
+    hits: list[RateLimitHit] = []
+    record_rate_limit_response(
+        SimpleNamespace(
+            status=200,
+            url="https://example.test/api/statements",
+            request=SimpleNamespace(method="get"),
+            headers={},
+        ),
+        hits,
+    )
+    record_rate_limit_response(
+        SimpleNamespace(
+            status=503,
+            url="https://example.test/api/chat/suggestions?include_structured=true",
+            request=SimpleNamespace(method="get"),
+            headers={"x-request-id": "rid-503-abc"},
+        ),
+        hits,
+    )
+    assert hits == [
+        RateLimitHit(method="GET", path="/api/chat/suggestions", status=503, request_id="rid-503-abc")
+    ]
+    report = SimpleNamespace(outcome="passed", longrepr=None)
+    assert fail_report_for_rate_limits(report, hits) is True
+    assert report.outcome == "failed"
+    assert "E2E_SERVER_ERROR" in str(report.longrepr)
+    assert "HTTP 503 GET /api/chat/suggestions (x-request-id=rid-503-abc)" in str(report.longrepr)
