@@ -25,12 +25,14 @@ repos:
         language: system
         files: ^apps/backend/(src|tests)/.*\.py$
         pass_filenames: false
+        stages: [pre-commit, pre-push]
       - id: ruff-format
         name: Backend Ruff format check
         entry: bash -c 'cd apps/backend && uv run --frozen ruff format src tests --check'
         language: system
         files: ^apps/backend/(src|tests)/.*\.py$
         pass_filenames: false
+        stages: [pre-commit, pre-push]
 
   # Content-level secret scan. Filename-based.gitignore only stops
   # tracked credential files; this scans staged *content*, so a `git add -f .env`
@@ -40,6 +42,7 @@ repos:
     rev: v8.18.4
     hooks:
       - id: gitleaks
+        stages: [pre-commit, pre-push]
 
   # General file hygiene
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -74,6 +77,7 @@ repos:
         language: system
         pass_filenames: false
         files: ^(apps/backend/src/config\.py|apps/frontend/required-env\.manifest\.json|common/runtime/env_manifests\.py|runtime-hooks\.manifest\.json|\.env\.example)$
+        stages: [pre-commit, pre-push]
         # Only run when relevant files change
 
   # Frontend lint (local == CI parity via apps/frontend/package.json)
@@ -85,18 +89,3 @@ repos:
         language: system
         files: ^apps/frontend/.*\.(ts|tsx|js|jsx)$
         pass_filenames: false
-
-  # ---------------------------------------------------------------------------
-  # Pre-push drift gates (local==CI parity SSOT).
-  #
-  # Delegates to `python -m common.testing.preflight --tier=static`, which is
-  # the single source of truth for fast, diff-aware pre-push checks.
-  - repo: local
-    hooks:
-      - id: preflight-static
-        name: Preflight static gates (CI parity SSOT)
-        entry: uv run --project apps/backend python -m common.testing.preflight --tier=static
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]

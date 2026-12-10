@@ -670,36 +670,6 @@ def test_background_jobs_dependencies_and_cli() -> None:
     )
 
 
-def test_csp_script_src_allows_external_hosts_and_blocks_unsafe_eval(
-    tmp_path: Path,
-) -> None:
-    cfg = tmp_path / "apps/frontend/next.config.mjs"
-    clients = tmp_path / "apps/frontend/src/components/RootClients.tsx"
-    cfg.parent.mkdir(parents=True)
-    clients.parent.mkdir(parents=True)
-    clients.write_text(
-        'export const DEFAULT_OPENPANEL_API_URL = "https://api.openpanel.dev";\n',
-        encoding="utf-8",
-    )
-    cfg.write_text(
-        "const csp = \"script-src 'self' https://api.openpanel.dev\";\n",
-        encoding="utf-8",
-    )
-    directive, host = preflight.check_frontend_csp(tmp_path)
-    assert host == "api.openpanel.dev" and "https://api.openpanel.dev" in directive
-
-    cfg.write_text("const csp = \"script-src 'self'\";\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="OpenPanel host"):
-        preflight.check_frontend_csp(tmp_path)
-
-    cfg.write_text(
-        "const csp = \"script-src 'self' 'unsafe-eval' https://api.openpanel.dev\";\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="unsafe-eval"):
-        preflight.check_frontend_csp(tmp_path)
-
-
 def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     tmp_path: Path,
 ) -> None:

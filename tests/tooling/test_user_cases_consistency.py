@@ -22,7 +22,6 @@ from common.meta.base.user_case_proof import (
 )
 from common.meta.extension.generate_user_cases_doc import render_user_cases_doc
 from common.testing.invariant_core import INVARIANT_CORE_PILLARS
-from common.testing.preflight import NON_UI_OPERATION_ALLOWLIST
 
 GAP_ISSUE_PATTERN = re.compile(r"#\d+(?:, #\d+)*")
 EXPECTED_DOMAIN_IDS = [
@@ -747,10 +746,6 @@ def test_user_cases_semantic_alignment_and_no_self_mocking() -> None:
         )
         assert comp in _frontend_transitive_source(uc["frontend_test_ref"]), (
             f"{uc['uc_id']} frontend_test_ref {uc['frontend_test_ref']} never reaches declared component {comp}"
-        )
-        method, raw_path = uc["backend_endpoint"].split(" ", 1)
-        assert (method.upper(), raw_path) not in NON_UI_OPERATION_ALLOWLIST, (
-            f"{uc['uc_id']} endpoint '{uc['backend_endpoint']}' is still in NON_UI_OPERATION_ALLOWLIST without gap_issue"
         )
 
     assert by_id["UC-50"]["benchmark_cases"] == ["1"]

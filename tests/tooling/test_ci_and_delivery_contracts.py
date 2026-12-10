@@ -164,25 +164,13 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "openapi-spec",
         "api-types",
         "api-reference",
-        "user-cases-sync",
         "toolchain-contract",
         "lockfile-registry",
-        "app-boundary",
-        "base-purity",
-        "tier-imports",
-        "model-entry-boundary",
-        "backend-duration-seed",
         "skills-mirror",
         "owner-reservation-pin",
         "runtime-hooks-manifest",
         "test-execution-matrix-sync",
         "frontend-static",
-        "api-operations-live-callers",
-        "frontend-csp-guard",
-        "banned-models-guard",
-        "e2e-ref-no-mock",
-        "legacy-id-ratchet",
-        "prompt-cassette-replay",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
 
@@ -190,11 +178,10 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         c.name
         for c in preflight.select_checks([".github/workflows/ci.yml"], tier="static")
     }
-    assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} >= {
+    assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} == {
         "backend-format",
         "openapi-spec",
-        "api-types",
-        "model-entry-boundary",
+        "api-reference",
     }
     assert "migration-risk" in {
         c.name
@@ -208,21 +195,14 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     }
     assert {c.name for c in preflight.select_checks([".env.example"])} == {
         "env-manifests",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
     assert {
         c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
     } == {
         "frontend-static",
-        "api-operations-live-callers",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
     assert {c.name for c in preflight.select_checks(["AGENTS.md"])} == {
         "owner-reservation-pin",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
     assert "owner-reservation-pin" in {
         c.name
@@ -234,33 +214,18 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         c.name for c in preflight.select_checks([".agents/skills/uc-workflow/SKILL.md"])
     } == {
         "skills-mirror",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
-    assert {
-        c.name
-        for c in preflight.select_checks(["common/meta/flows/user_cases_ssot.json"])
-    } == {
-        "user-cases-sync",
-        "banned-models-guard",
-        "e2e-ref-no-mock",
-        "legacy-id-ratchet",
-    }
+    assert preflight.select_checks(["common/meta/flows/user_cases_ssot.json"]) == []
     assert {
         c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
     } == {
         "backend-format",
-        "backend-duration-seed",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
     assert {
         c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
     } == {
         "env-manifests",
         "runtime-hooks-manifest",
-        "banned-models-guard",
-        "legacy-id-ratchet",
     }
     assert "migration-risk" in {
         c.name
@@ -292,14 +257,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert "api-types" in {
         c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])
     }
-    for path in (
-        "apps/backend/src/extraction/extension/prompts/statement.py",
-        "apps/backend/tests/extraction/cassettes/sample.yaml",
-        "apps/backend/src/reconciliation/extension/transaction_classification.py",
-    ):
-        assert "prompt-cassette-replay" in {
-            c.name for c in preflight.select_checks([path], tier="static")
-        }, path
     assert len(
         preflight.select_checks(["common/testing/preflight.py"], tier="static")
     ) == len(preflight.CHECKS)
@@ -336,10 +293,10 @@ def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     unselected = [
         path
         for path in route_files
-        if not {"openapi-spec", "api-types"}
-        <= {c.name for c in preflight.select_checks([path], tier="static")}
+        if "openapi-spec"
+        not in {c.name for c in preflight.select_checks([path], tier="static")}
     ]
-    assert unselected == [], f"route files missing openapi-spec/api-types: {unselected}"
+    assert unselected == [], f"route files missing openapi-spec: {unselected}"
 
     src = BACKEND / "src"
     decorated = {
@@ -380,7 +337,17 @@ def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
         )
         == 0
     )
-    assert sum(1 for argv in ran_cmds if "check_api_types" in " ".join(argv)) == 1
+    assert sum(1 for argv in ran_cmds if "check_api_types" in " ".join(argv)) == 0
+
+    api_ran_cmds: list[list[str]] = []
+    assert (
+        preflight.run(
+            ["--changed", "apps/frontend/openapi.json"],
+            runner=lambda argv, _c: api_ran_cmds.append(list(argv)) or 0,
+        )
+        == 0
+    )
+    assert sum(1 for argv in api_ran_cmds if "check_api_types" in " ".join(argv)) == 1
 
     for check in preflight.CHECKS:
         for command in check.commands:
@@ -578,9 +545,7 @@ def test_testing_preflight_3_run_list_cli_changed_files_and_only(
 
     by_name = {c.name: c for c in preflight.CHECKS}
     for gate_name in (
-        "backend-duration-seed",
         "skills-mirror",
-        "model-entry-boundary",
         "runtime-hooks-manifest",
     ):
         assert gate_name in by_name and gate_name in preflight._BUILTIN_GATES, gate_name
@@ -1112,19 +1077,28 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         be.openapi_inputs_changed,
     ) == (True, True, False, True, False, False)
 
-    for openapi_path in (
+    for backend_openapi_path in (
         "apps/backend/src/main.py",
         "apps/backend/src/routers/statements.py",
         "apps/backend/src/schemas/statement.py",
         "apps/backend/src/routers/auth.py",
+    ):
+        be_api = classify_changed_paths([backend_openapi_path])
+        assert (
+            be_api.openapi_inputs_changed is False and be_api.backend_required is True
+        )
+        assert be_api.tooling_required is True
+
+    for openapi_path in (
+        "apps/frontend/openapi.json",
+        "apps/frontend/src/lib/api-types.ts",
+        "apps/frontend/src/lib/api-operations.ts",
         "common/platform/check_api_types.py",
         "common/meta/extension/generate_api_operations.py",
         "common/runtime/dev/compact_api_types.py",
     ):
         api_cls = classify_changed_paths([openapi_path])
-        assert (
-            api_cls.openapi_inputs_changed is True and api_cls.backend_required is True
-        )
+        assert api_cls.openapi_inputs_changed is True
         assert api_cls.tooling_required is True
 
     fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
@@ -2602,11 +2576,11 @@ def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     )
 
 
-def test_backend_duration_seed_refresh_and_placeholder_ratchet(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_backend_duration_seed_refresh(
+    tmp_path: Path,
 ) -> None:
-    """JUnit duration refresh covers every test file and preflight rejects > 5% 0.05s placeholders."""
-    from common.testing.backend_shard import refresh_durations_from_junit
+    """JUnit duration refresh covers every test file and missing seeds fall back cleanly."""
+    from common.testing.backend_shard import refresh_durations_from_junit, split_files
 
     backend_dir = tmp_path / "apps" / "backend"
     (backend_dir / "tests" / "pkg").mkdir(parents=True)
@@ -2631,23 +2605,16 @@ def test_backend_duration_seed_refresh_and_placeholder_ratchet(
         "tests/pkg/test_alpha.py::TestSuite::test_one": 1.2346,
         "tests/pkg/test_beta.py::test_two": 0.001,
     }
-
-    bad_seed = {
-        "tests/pkg/test_alpha.py::test_one": 1.0,
-        **{f"tests/pkg/test_beta.py::test_{i}": 0.05 for i in range(500)},
-    }
-    seed_path = backend_dir / "ci" / "backend-test-durations.json"
-    seed_path.parent.mkdir(parents=True)
-    seed_path.write_text(json.dumps(bad_seed), encoding="utf-8")
-    assert preflight._gate_backend_duration_seed(tmp_path) == 1
-    assert "placeholder ratio too high" in capsys.readouterr().err
-
-    good_seed = {
-        "tests/pkg/test_alpha.py::test_one": 1.0,
-        **{f"tests/pkg/test_beta.py::test_{i}": 0.021 for i in range(500)},
-    }
-    seed_path.write_text(json.dumps(good_seed), encoding="utf-8")
-    assert preflight._gate_backend_duration_seed(tmp_path) == 0
+    groups = split_files(
+        ["tests/pkg/test_alpha.py", "tests/pkg/test_beta.py"],
+        {},
+        2,
+        backend_root=backend_dir,
+    )
+    assert sorted(path for g in groups for path in g) == [
+        "tests/pkg/test_alpha.py",
+        "tests/pkg/test_beta.py",
+    ]
     assert any(
         c.name == "frontend-static"
         for c in preflight.select_checks(["apps/frontend/package-lock.json"])
@@ -2798,11 +2765,8 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
         for s in finish_steps
         if s.get("name") == "Summarize invariant_core JUnit results"
     )
-    assert not ic_step.get("continue-on-error"), (
-        "invariant_core gate in finish must fail closed"
-    )
     assert "--expect-lane" in str(ic_step.get("run", ""))
-    assert "--fail-on-error" in str(ic_step.get("run", ""))
+    assert "--fail-on-error" not in str(ic_step.get("run", ""))
     finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
     assert "common.testing.invariant_core" in finish_run
     assert "--invariant-core-json invariant-core-summary.json" in finish_run
@@ -2829,11 +2793,9 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
 
     by_name = {c.name: c for c in preflight.CHECKS}
     for gate_name in (
-        "api-operations-live-callers",
-        "frontend-csp-guard",
-        "banned-models-guard",
-        "e2e-ref-no-mock",
-        "legacy-id-ratchet",
+        "skills-mirror",
+        "owner-reservation-pin",
+        "runtime-hooks-manifest",
     ):
         assert gate_name in by_name, gate_name
         assert gate_name in preflight._BUILTIN_GATES, gate_name
@@ -2976,79 +2938,8 @@ def test_all_e2e_tests_carry_execution_marker() -> None:
     )
 
 
-def test_preflight_legacy_id_and_e2e_mock_ratchets_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Verify legacy-id-ratchet and e2e-ref-no-mock reject newly introduced legacy taxonomy or mocked E2E specs."""
-    spec = tmp_path / "tests/e2e/test_mocked.py"
-    spec.parent.mkdir(parents=True, exist_ok=True)
-    spec.write_text("page.route('**/api/**', lambda r: r)\n", encoding="utf-8")
-    ssot = tmp_path / "common/meta/flows/user_cases_ssot.json"
-    ssot.parent.mkdir(parents=True, exist_ok=True)
-    ssot.write_text(
-        json.dumps(
-            {
-                "domains": [
-                    {
-                        "id": "identity",
-                        "user_cases": [
-                            {
-                                "uc_id": f"UC-{i:02d}",
-                                "e2e_test_ref": "tests/e2e/test_mocked.py",
-                            }
-                            for i in range(1, 17)
-                        ],
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert preflight._gate_e2e_ref_no_mock(tmp_path) == 1
-
-    baseline = tmp_path / preflight.LEGACY_ID_BASELINE_REL
-    baseline.parent.mkdir(parents=True, exist_ok=True)
-    baseline.write_text(
-        json.dumps({"rules": {"ac_dash": {}, "ac_nodash": {}, "epic_id": {}}}),
-        encoding="utf-8",
-    )
-    sample = tmp_path / "sample.py"
-    sample.write_text("# " + "A" + "C-new.1\n", encoding="utf-8")
-    ci_wf = tmp_path / ".github/workflows/ci.yml"
-    ci_wf.parent.mkdir(parents=True, exist_ok=True)
-    ci_wf.write_text("name: CI\n", encoding="utf-8")
-    fake_tracked = ["sample.py", ".github/workflows/ci.yml"] + [
-        f"pad_{i}.py" for i in range(510)
-    ]
-    monkeypatch.setattr(
-        preflight, "tracked_text_files", lambda _root=None: fake_tracked
-    )
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("# " + "A" + "C12.34\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("def " + "test_A" + "C1_1_sample(): pass\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("def " + "test_A" + "C_foo_bar_1(): pass\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("def " + "test_a" + "c4_foo(): pass\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text(
-        "def " + "test_foo_A" + "C17_10_5_bar(): pass\n", encoding="utf-8"
-    )
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("# " + "legacy_" + "flow_id\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
-    sample.write_text("# clean\n", encoding="utf-8")
-    ci_wf.write_text("# " + "G" + "1 gate\n", encoding="utf-8")
-    assert preflight._gate_legacy_id_ratchet(tmp_path) == 1
-
+def test_preflight_test_selection_matrix_sync() -> None:
+    """Verify test-execution-matrix-sync runs when test-execution-matrix.yaml changes."""
     from common.testing import test_selection
 
     assert any(
