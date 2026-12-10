@@ -178,7 +178,7 @@ async def get_exchange_rate_series(
     candidates = await repo.candidates(subject, ordered[-1])
     earliest = min((c.as_of for c in candidates), default=None)
     inverse_dates: list[date] = []
-    if lazy_load and candidates:
+    if (lazy_load or derive_stored) and candidates:
         inverse_subject = PriceableSubject.currency_pair(quote, base)
         inverse_observations = await repo.candidates(inverse_subject, ordered[-1])
         inverse_dates = [c.as_of for c in inverse_observations]
@@ -186,7 +186,7 @@ async def get_exchange_rate_series(
     def _needs_lazy_resolution(target_date: date) -> bool:
         if earliest is None or target_date < earliest:
             return True
-        if not lazy_load or not inverse_dates:
+        if not (lazy_load or derive_stored) or not inverse_dates:
             return False
         best_direct = max((c.as_of for c in candidates if c.as_of <= target_date), default=date.min)
         best_inverse = max((d for d in inverse_dates if d <= target_date), default=date.min)

@@ -75,7 +75,7 @@ async def test_balance_sheet_multicurrency_cta_and_equity_variance(db: AsyncSess
     )
     assert await _aggregate_equity_translation_variance_sql(
         db, uid, target_currency="HKD", as_of_date=date(2025, 1, 31), base_currency="SGD"
-    ) == Decimal("25.00")
+    ) == Decimal("0.00")
 
     await post_pair(
         db,
@@ -91,7 +91,10 @@ async def test_balance_sheet_multicurrency_cta_and_equity_variance(db: AsyncSess
     )
     assert await _aggregate_equity_translation_variance_sql(
         db, uid, target_currency="HKD", as_of_date=date(2025, 1, 31), base_currency="SGD"
-    ) == Decimal("25.00")
+    ) == Decimal("0.00")
+    bs_hkd = await generate_balance_sheet(db, uid, as_of_date=date(2025, 1, 31), currency="HKD", base_currency="SGD")
+    assert bs_hkd["is_balanced"] is True
+    assert bs_hkd["equation_delta"] == Decimal("0.00")
 
 
 async def test_opening_balance_gate_warning_and_clearing(db: AsyncSession, test_user) -> None:

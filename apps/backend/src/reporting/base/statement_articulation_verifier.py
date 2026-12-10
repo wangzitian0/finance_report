@@ -181,7 +181,7 @@ def verify_three_statement_articulation(
 
     return ArticulationVerdict(
         is_balanced=is_balanced,
-        equation_delta=balance_sheet_equation_delta,
+        equation_delta=effective_delta,
         net_income_aligned=net_income_aligned,
         cash_rollforward_aligned=cash_rollforward_aligned,
         missing_fx_pairs=normalized_fx,
