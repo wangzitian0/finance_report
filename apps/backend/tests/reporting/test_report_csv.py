@@ -65,6 +65,8 @@ class _CashFlowSummaryModel(BaseModel):
 
 class _CashBridgeModel(BaseModel):
     opening_stock_adjustment: Decimal = Decimal("0.00")
+    fx_effect: Decimal = Decimal("0.00")
+    unclassified_cash: Decimal = Decimal("0.00")
 
 
 class _CashFlowModel(BaseModel):
@@ -176,7 +178,11 @@ def test_render_cash_flow_csv_parity_bridge_and_proof_states() -> None:
         },
         "proof_reasons": ["opening_coverage_starts_after_period", "fx_rate_missing"],
         "proof_state": "unproven",
-        "cash_bridge": {"opening_stock_adjustment": Decimal("50.00")},
+        "cash_bridge": {
+            "opening_stock_adjustment": Decimal("50.00"),
+            "fx_effect": Decimal("12.34"),
+            "unclassified_cash": Decimal("-5.00"),
+        },
     }
     cf_model = _CashFlowModel(**cf_dict)
     csv_text = render_cash_flow_csv(cf_dict)
@@ -187,6 +193,20 @@ def test_render_cash_flow_csv_parity_bridge_and_proof_states() -> None:
     assert parsed[1] == ["Operating", "Salary", "3000.00", "SGD", 'Payroll, "Jan"']
     assert parsed[2] == ["Investing", "ETF", "-500.00", "SGD", ""]
     assert ["Known Beginning Cash", "", "100.00", "SGD", ""] in parsed
+    assert [
+        "Unclassified Cash Movement",
+        "",
+        "-5.00",
+        "SGD",
+        "Cash movement awaiting classification",
+    ] in parsed
+    assert [
+        "Effect of Exchange Rate Changes",
+        "",
+        "12.34",
+        "SGD",
+        "Foreign currency cash revaluation and conversion effect",
+    ] in parsed
     assert [
         "Opening balance adjustment",
         "",

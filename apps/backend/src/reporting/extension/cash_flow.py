@@ -87,6 +87,7 @@ _STATEMENT_SOURCE_TYPES: frozenset[JournalEntrySourceType] = frozenset(
 )
 _STATEMENT_CATEGORY_ACTIVITIES: dict[str, tuple[CashActivity, AccountType]] = {
     "LOAN_PRINCIPAL": ("Financing", AccountType.LIABILITY),
+    "CARD_REPAYMENT": ("Financing", AccountType.LIABILITY),
     "INVESTMENT_TRADE": ("Investing", AccountType.ASSET),
 }
 _SECTIONS = ("operating", "investing", "financing")
@@ -529,6 +530,7 @@ async def _build_cash_flow(
         if position.state == "authoritative" and position.decision is not None
     }
 
+    prior_date = start_date - timedelta(days=1) if start_date > date.min else start_date
     fx_needs: set[tuple[str, str, date, date | None, date | None]] = set()
     for event in events:
         for line, _account in event.cash_lines:
@@ -537,7 +539,7 @@ async def _build_cash_flow(
                 continue
             fx_needs.add((source, target_currency, end_date, None, None))
             if event.entry.entry_date < start_date:
-                fx_needs.add((source, target_currency, start_date, None, None))
+                fx_needs.add((source, target_currency, prior_date, None, None))
             elif event.entry.entry_date <= end_date:
                 fx_needs.add((source, target_currency, event.entry.entry_date, None, None))
 
@@ -558,6 +560,8 @@ async def _build_cash_flow(
     records: list[_LineRecord] = []
     unclassified_cash = Decimal("0")
     opening_stock_adjustment = Decimal("0")
+    fx_conversion_spread = Decimal("0")
+    unrounded_classified = Decimal("0")
     opening_gap_months: set[str] = set()
     proof_reasons: set[str] = set()
     if cash_account_ids is None:
@@ -598,7 +602,7 @@ async def _build_cash_flow(
 
     for event in events:
         beginning_movement = (
-            sum((converted_delta(line, start_date) for line, _ in event.cash_lines), Decimal("0"))
+            sum((converted_delta(line, prior_date) for line, _ in event.cash_lines), Decimal("0"))
             if event.entry.entry_date < start_date
             else Decimal("0")
         )
@@ -610,7 +614,7 @@ async def _build_cash_flow(
         if not (start_date <= event.entry.entry_date <= end_date):
             continue
 
-        opening_lines = tuple(
+        true_opening_lines = tuple(
             (line, account)
             for line, account in event.cash_lines
             if (
@@ -619,28 +623,39 @@ async def _build_cash_flow(
                 and position.currency == line.currency
                 and position.amount == _cash_delta(line)
             )
-            or (
+        )
+        gap_plug_lines = tuple(
+            (line, account)
+            for line, account in event.cash_lines
+            if (
                 line.event_type == account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE
                 and event.entry.source_type == JournalEntrySourceType.SYSTEM
                 and event.has_authoritative_decision
             )
         )
-        if opening_lines:
+        if true_opening_lines:
             opening_amount = sum(
-                (converted_delta(line, event.entry.entry_date) for line, _ in opening_lines), Decimal("0")
+                (converted_delta(line, event.entry.entry_date) for line, _ in true_opening_lines), Decimal("0")
             )
             if event.entry.entry_date == start_date:
                 beginning_cash += opening_amount
             else:
                 opening_stock_adjustment += opening_amount
-                for line, _account in opening_lines:
-                    if line.event_type == account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE:
-                        opening_gap_months.update(_gap_months_between(line.gap_start, line.gap_end))
             lineage = _event_lineage(event, activity=None, reason_code="opening_stock")
             event_lineage.append(lineage)
             records.append(_line_record(event, CASH_FLOW_OPENING_STOCK_LINE_ID, opening_amount, lineage))
+        if gap_plug_lines:
+            gap_amount = sum(
+                (converted_delta(line, event.entry.entry_date) for line, _ in gap_plug_lines), Decimal("0")
+            )
+            opening_stock_adjustment += gap_amount
+            for line, _account in gap_plug_lines:
+                opening_gap_months.update(_gap_months_between(line.gap_start, line.gap_end))
+            lineage = _event_lineage(event, activity=None, reason_code="opening_stock")
+            event_lineage.append(lineage)
+            records.append(_line_record(event, CASH_FLOW_OPENING_STOCK_LINE_ID, gap_amount, lineage))
 
-        opening_line_ids = {line.id for line, _ in opening_lines}
+        opening_line_ids = {line.id for line, _ in (*true_opening_lines, *gap_plug_lines)}
         movement = sum(
             (
                 converted_delta(line, event.entry.entry_date)
@@ -653,12 +668,22 @@ async def _build_cash_flow(
             continue
         activity = event.activity
         if activity is None:
+            is_cross_ccy_cash_conversion = (
+                not event.counterpart_lines
+                and len(event.cash_lines) >= 2
+                and len({line.currency.upper() for line, _ in event.cash_lines}) > 1
+            )
+            if is_cross_ccy_cash_conversion:
+                fx_conversion_spread += movement
+                event_lineage.append(_event_lineage(event, activity=None, reason_code="fx_conversion_spread"))
+                continue
             unclassified_cash += movement
             proof_reasons.add("cash_event_classification_ambiguous")
             lineage = _event_lineage(event, activity=None, reason_code="cash_event_classification_ambiguous")
             event_lineage.append(lineage)
             records.append(_line_record(event, CASH_FLOW_UNCLASSIFIED_LINE_ID, movement, lineage))
             continue
+        unrounded_classified += movement
         counterpart_accounts = {account.id: account for _line, account in event.counterpart_lines}
         names_label = ", ".join(sorted(account.name for account in counterpart_accounts.values()))
         item = {
@@ -682,10 +707,10 @@ async def _build_cash_flow(
     operating_total = _line_total(operating_items)
     investing_total = _line_total(investing_items)
     financing_total = _line_total(financing_items)
-    calculated_fx_effect = Decimal("0")
+    calculated_fx_effect = fx_conversion_spread
     if fx_needs:
         for event in events:
-            ref_date = start_date if event.entry.entry_date < start_date else event.entry.entry_date
+            ref_date = prior_date if event.entry.entry_date < start_date else event.entry.entry_date
             if ref_date <= end_date:
                 for line, _ in event.cash_lines:
                     if line.currency.upper() != target_currency:
@@ -702,6 +727,9 @@ async def _build_cash_flow(
         opening_stock_adjustment=opening_stock_adjustment,
         fx_effect=fx_effect,
     )
+    unrounded_delta = (ending_cash - beginning_cash) - (
+        unrounded_classified + unclassified_cash + opening_stock_adjustment + calculated_fx_effect
+    )
     if fx_needs and bridge.discrepancy != Decimal("0.00"):
         from src.reporting.base.balance_sheet_calculator import absorb_translation_rounding
 
@@ -709,6 +737,7 @@ async def _build_cash_flow(
             cta_adjustment=fx_effect,
             residual=bridge.discrepancy,
             rounded_figure_count=len(operating_items) + len(investing_items) + len(financing_items) + 4,
+            unrounded_delta=unrounded_delta,
         )
         if adjusted_fx_effect != fx_effect:
             bridge = calculate_cash_flow_bridge(

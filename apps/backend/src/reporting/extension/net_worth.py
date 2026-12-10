@@ -292,7 +292,12 @@ async def _ledger_net_worth_balances(
             continue
         try:
             rates_by_currency[currency_code] = await get_exchange_rate_series(
-                db, currency_code, target_currency, [p for p in point_dates if p >= seen_on], lazy_load=True
+                db,
+                currency_code,
+                target_currency,
+                [p for p in point_dates if p >= seen_on],
+                lazy_load=False,
+                derive_stored=True,
             )
         except PricingError:
             rates_by_currency[currency_code] = {}

@@ -433,7 +433,7 @@ async def list_account_lineage_lines(
         start_date=start_date,
         as_of_date=as_of_date,
         join_account=False,
-        exclude_fx_revaluation=False,
+        exclude_fx_revaluation=True,
     ).order_by(JournalEntry.entry_date.desc(), JournalLine.created_at.desc())
     return [
         (_to_journal_line_view(line), _to_journal_entry_view(entry)) for line, entry in (await db.execute(stmt)).all()
@@ -494,7 +494,7 @@ async def aggregate_category_breakdown_buckets(
         account_types=(breakdown_type,),
         start_date=start_date,
         as_of_date=as_of_date,
-        exclude_fx_revaluation=False,
+        exclude_fx_revaluation=True,
     ).group_by(Account.id, JournalLine.currency, JournalLine.direction)
     return [
         CategoryBreakdownBucketRow(

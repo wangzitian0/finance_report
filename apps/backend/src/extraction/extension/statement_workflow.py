@@ -21,7 +21,7 @@ from src.extraction.base.types import StatementPostingOutcome, StatementPostingS
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     auto_create_posted_entries_for_statement,
-    reconcile_account_statement_chain,
+    reconcile_statement_custody_chains,
     release_statement_ledger_effects,
     resolve_statement_base_currency,
     try_auto_post_statement_opening_balance,
@@ -200,15 +200,13 @@ async def reject_statement_workflow(
         dependencies=dependencies,
         base_currency=resolved_base_currency,
     )
-    account_id = getattr(statement, "account_id", None)
-    if account_id is not None:
-        await reconcile_account_statement_chain(
-            db,
-            user_id=user_id,
-            account_id=account_id,
-            dependencies=dependencies,
-            base_currency=resolved_base_currency,
-        )
+    await reconcile_statement_custody_chains(
+        db,
+        statement=statement,
+        user_id=user_id,
+        dependencies=dependencies,
+        base_currency=resolved_base_currency,
+    )
     await db.flush()
     await db.refresh(statement)
     return statement

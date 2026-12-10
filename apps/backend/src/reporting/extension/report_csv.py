@@ -113,6 +113,28 @@ def render_cash_flow_csv(cf: dict[str, Any] | BaseModel) -> str:
     beginning_label = "Known Beginning Cash" if incomplete_coverage else "Beginning Cash"
     writer.writerow([beginning_label, "", _csv_val(summary, "beginning_cash"), currency, ""])
     cash_bridge = _csv_val(cf, "cash_bridge")
+    unclassified_cash = _csv_val(cash_bridge, "unclassified_cash", Decimal("0")) if cash_bridge else Decimal("0")
+    if unclassified_cash:
+        writer.writerow(
+            [
+                "Unclassified Cash Movement",
+                "",
+                unclassified_cash,
+                currency,
+                "Cash movement awaiting classification",
+            ]
+        )
+    fx_effect = _csv_val(cash_bridge, "fx_effect", Decimal("0")) if cash_bridge else Decimal("0")
+    if fx_effect:
+        writer.writerow(
+            [
+                "Effect of Exchange Rate Changes",
+                "",
+                fx_effect,
+                currency,
+                "Foreign currency cash revaluation and conversion effect",
+            ]
+        )
     opening_adjustment = (
         _csv_val(cash_bridge, "opening_stock_adjustment", Decimal("0")) if cash_bridge else Decimal("0")
     )

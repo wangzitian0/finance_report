@@ -8,8 +8,13 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import func, select
 
+from src.audit import Money
 from src.composition import compose_statement_posting_dependencies
+from src.extraction.base.source_vocabulary import BankStatementStatus
+from src.extraction.base.types import RetireStatementCommand
 from src.extraction.extension import statement_posting, statement_validation
+from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.extension.source_lifecycle import retire_statement
 from src.extraction.extension.statement_posting import try_auto_post_statement_opening_balance
 from src.ledger import (
     AccountType,
@@ -244,3 +249,136 @@ async def test_void_equity_and_ssot_constants(db, test_user):
 )
 async def test_extraction_2832_reconcile_chain_helpers(db, test_user, verify):
     await verify(db, test_user)
+
+
+async def test_multicurrency_secondary_chain_gap_and_retire_zeroes_both_chains(db, test_user):
+    """Secondary currency chain uses its own closing balance and retire zeroes both primary and secondary 3199/3198."""
+    sgd_acc = await make_account(db, test_user.id, name="MultiCcy Bank SGD", currency="SGD")
+    fx_rates = {
+        ("USD", "SGD", date(2026, 1, 1)): Decimal("1.35"),
+        ("USD", "SGD", date(2026, 2, 28)): Decimal("1.36"),
+        ("USD", "SGD", date(2026, 3, 1)): Decimal("1.36"),
+    }
+
+    async def fx_provider(_db, src, dst, as_of, *, lazy_load=True):
+        del _db, lazy_load
+        return fx_rates[(src.upper(), dst.upper(), as_of)]
+
+    deps = replace(compose_statement_posting_dependencies(), fx_rate_provider=fx_provider, fx_rate_error=ValueError)
+
+    jan_stmt = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=sgd_acc.id,
+        institution="MultiCcy Bank",
+        account_last4="9988",
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1200.00"),
+        manual_opening_balance=Decimal("1000.00"),
+        currency_balances=[
+            {"currency": "SGD", "opening": "1000.00", "closing": "1200.00"},
+            {"currency": "USD", "opening": "500.00", "closing": "700.00"},
+        ],
+        status=BankStatementStatus.APPROVED,
+    )
+    mar_stmt = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=sgd_acc.id,
+        institution="MultiCcy Bank",
+        account_last4="9988",
+        currency="SGD",
+        period_start=date(2026, 3, 1),
+        period_end=date(2026, 3, 31),
+        opening_balance=Decimal("1500.00"),
+        closing_balance=Decimal("1600.00"),
+        manual_opening_balance=None,
+        currency_balances=[
+            {"currency": "SGD", "opening": "1500.00", "closing": "1600.00"},
+            {"currency": "USD", "opening": "900.00", "closing": "1000.00"},
+        ],
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add_all([jan_stmt, mar_stmt])
+    await db.flush()
+
+    await try_auto_post_statement_opening_balance(db, jan_stmt, test_user.id, dependencies=deps, base_currency="SGD")
+    await try_auto_post_statement_opening_balance(db, mar_stmt, test_user.id, dependencies=deps, base_currency="SGD")
+
+    usd_acc = await resolve_secondary_currency_custody_account(
+        db, statement=jan_stmt, user_id=test_user.id, currency="USD", create_if_missing=False
+    )
+    assert usd_acc is not None
+    # S_0 opening = 500 USD (not manual_opening_balance=1000), gap plug = 900 - 700 = 200 USD (not 900 - 1200) -> net 700 USD.
+    # Primary SGD has S_0 opening = 1000 SGD + gap plug (1500 - 1200 = 300 SGD) = 1300 SGD in chain entries.
+    assert await calculate_account_balance(db, usd_acc.id, test_user.id) == Decimal("700.00")
+    assert await calculate_account_balance(db, sgd_acc.id, test_user.id) == Decimal("1300.00")
+    usd_gap = await get_or_create_unexplained_gap_equity_account(db, test_user.id, "USD")
+    sgd_gap = await get_or_create_unexplained_gap_equity_account(db, test_user.id, "SGD")
+    assert await calculate_account_balance(db, usd_gap.id, test_user.id) == Decimal("200.00")
+    assert await calculate_account_balance(db, sgd_gap.id, test_user.id) == Decimal("300.00")
+
+    await retire_statement(
+        db,
+        RetireStatementCommand(statement_id=mar_stmt.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=deps,
+    )
+    assert await calculate_account_balance(db, usd_gap.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, sgd_gap.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, usd_acc.id, test_user.id) == Decimal("500.00")
+
+    await retire_statement(
+        db,
+        RetireStatementCommand(statement_id=jan_stmt.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=deps,
+    )
+    assert await calculate_account_balance(db, usd_acc.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, sgd_acc.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, usd_gap.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, sgd_gap.id, test_user.id) == Decimal("0.00")
+
+    # Overdraft sub-wallet (negative opening/closing on ASSET bank statement without account_last4) stays ASSET and clears on retire.
+    overdraft_primary = await make_account(db, test_user.id, name="Overdraft Primary SGD", currency="SGD")
+    overdraft_stmt = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=overdraft_primary.id,
+        institution="Overdraft Bank",
+        account_last4=None,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1200.00"),
+        manual_opening_balance=None,
+        currency_balances=[
+            {"currency": "SGD", "opening": "1000.00", "closing": "1200.00"},
+            {"currency": "USD", "opening": "-50.00", "closing": "-20.00"},
+        ],
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(overdraft_stmt)
+    await db.flush()
+    await try_auto_post_statement_opening_balance(
+        db, overdraft_stmt, test_user.id, dependencies=deps, base_currency="SGD"
+    )
+    overdraft_usd = await resolve_secondary_currency_custody_account(
+        db,
+        statement=overdraft_stmt,
+        user_id=test_user.id,
+        currency="USD",
+        account_type=AccountType.ASSET,
+        create_if_missing=False,
+    )
+    assert overdraft_usd is not None and overdraft_usd.type == AccountType.ASSET
+    assert await calculate_account_balance(db, overdraft_usd.id, test_user.id) == Decimal("-50.00")
+    await retire_statement(
+        db,
+        RetireStatementCommand(statement_id=overdraft_stmt.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=deps,
+    )
+    assert await calculate_account_balance(db, overdraft_usd.id, test_user.id) == Decimal("0.00")
+    assert await calculate_account_balance(db, overdraft_primary.id, test_user.id) == Decimal("0.00")

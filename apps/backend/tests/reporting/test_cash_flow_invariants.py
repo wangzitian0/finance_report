@@ -1,13 +1,38 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from hashlib import sha256
+from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.reporting.extension.cash_flow as cf_mod
-from src.audit import Money
+from src.audit import JournalEntrySourceType, Money, SqlTraceRecordRepository, TraceEmitter
+from src.extraction import (
+    BankStatementStatus,
+    ExtractionMethod,
+    SourceProvenance,
+    StatementBalanceFact,
+    StatementEvidenceType,
+    StatementExtractionResult,
+    StatementSourceType,
+    extraction_trace_policy_registry,
+    persist_statement_extraction_result,
+)
+from src.extraction.extension.extraction_trace import build_extraction_trace_records
+from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
-from src.ledger import AccountType, Entry, calculate_account_balance, post_entry
-from src.reporting import generate_cash_flow
+from src.ledger import (
+    AccountType,
+    Direction,
+    Entry,
+    account_service,
+    calculate_account_balance,
+    initialize_opening_positions,
+    post_entry,
+    submit_system_journal_entry,
+)
+from src.reporting import PersonalReportingFrameworkId, generate_balance_sheet, generate_cash_flow
+from src.reporting.extension.package_document import PackageAssembler
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 
 
@@ -284,3 +309,251 @@ async def test_multicurrency_cash_bridge_absorbs_per_line_fx_rounding_residue(db
         "discrepancy": Decimal("0.00"),
         "reconciles": True,
     }
+
+
+async def test_cash_flow_pre_period_fx_matches_prior_day_balance_sheet(db: AsyncSession, test_user: User) -> None:
+    """Pre-period entries value beginning_cash at start_date - 1 to match BalanceSheet(as_of=start_date - 1)."""
+    usd_cash, usd_rev = await seed_accounts(
+        db,
+        test_user.id,
+        ("USD Checking Prior", AccountType.ASSET, "USD"),
+        ("USD Sales Prior", AccountType.INCOME, "USD"),
+    )
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.30", date(2026, 1, 15)),
+        ("USD", "SGD", "1.30", date(2026, 1, 31)),
+        ("USD", "SGD", "1.35", date(2026, 2, 1)),
+        ("USD", "SGD", "1.40", date(2026, 2, 28)),
+        commit=False,
+    )
+    await post_pair(
+        db,
+        test_user.id,
+        date(2026, 1, 15),
+        "Pre-period USD",
+        usd_cash,
+        usd_rev,
+        "100.00",
+        currency="USD",
+        fx_rate=Decimal("1.30"),
+        commit=True,
+    )
+    prior_bs = await generate_balance_sheet(db, test_user.id, as_of_date=date(2026, 1, 31), currency="SGD")
+    cf = await generate_cash_flow(
+        db,
+        test_user.id,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 2, 28),
+        currency="SGD",
+        cash_account_ids=frozenset([usd_cash.id]),
+    )
+    assert prior_bs["total_assets"] == Decimal("130.00")
+    assert cf["summary"]["beginning_cash"] == Decimal("130.00")
+    assert cf["summary"]["ending_cash"] == Decimal("140.00")
+    assert cf["cash_bridge"]["fx_effect"] == Decimal("10.00")
+    assert cf["cash_bridge"]["discrepancy"] == Decimal("0.00")
+    assert cf["cash_bridge"]["reconciles"] is True
+
+
+async def test_cash_flow_card_repayment_and_cash_fx_conversion_spread(db: AsyncSession, test_user: User) -> None:
+    """CARD_REPAYMENT maps to Financing and cash-to-cash FX spreads stay in fx_effect cleanly."""
+    sgd_cash, usd_cash, card, eq = await seed_accounts(
+        db,
+        test_user.id,
+        ("SGD Bank", AccountType.ASSET, "SGD", {"code": "1015"}),
+        ("USD Bank", AccountType.ASSET, "USD", {"code": "1016"}),
+        ("Visa Card", AccountType.LIABILITY, "SGD", {"code": "2200"}),
+        ("Opening Eq", AccountType.EQUITY, "SGD", {"code": "3001"}),
+    )
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.35", date(2026, 1, 15)),
+        ("USD", "SGD", "1.40", date(2026, 1, 31)),
+        commit=False,
+    )
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2026, 1, 1),
+        balances={sgd_cash.id: Decimal("1000.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await post_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 1, 1),
+        memo="Card opening",
+        entry=Entry.transfer(debit=eq.id, credit=card.id, money=Money(Decimal("200.00"), "SGD")),
+        base_currency="SGD",
+        operation="card-open",
+    )
+    await post_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 1, 15),
+        memo="Pay Visa",
+        entry=Entry.transfer(
+            debit=card.id,
+            credit=sgd_cash.id,
+            money=Money(Decimal("150.00"), "SGD"),
+            event_type="bank_txn",
+            tags={"economic_category": "CARD_REPAYMENT"},
+        ),
+        base_currency="SGD",
+        operation="card-repay",
+    )
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 1, 15),
+        memo="Convert SGD to USD",
+        lines_data=[
+            {
+                "account_id": usd_cash.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("100.00"),
+                "currency": "USD",
+                "fx_rate": Decimal("1.360000"),
+            },
+            {
+                "account_id": sgd_cash.id,
+                "direction": Direction.CREDIT,
+                "amount": Decimal("136.00"),
+                "currency": "SGD",
+            },
+        ],
+        base_currency="SGD",
+        operation="cash-fx-convert",
+    )
+    await db.commit()
+
+    rep = await generate_cash_flow(
+        db,
+        test_user.id,
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        currency="SGD",
+        cash_account_ids=frozenset([sgd_cash.id, usd_cash.id]),
+    )
+    assert rep["summary"]["financing_activities"] == Decimal("-150.00")
+    assert rep["cash_bridge"]["unclassified_cash"] == Decimal("0.00")
+    assert rep["cash_bridge"]["fx_effect"] == Decimal("4.00")
+    assert rep["cash_bridge"]["discrepancy"] == Decimal("0.00")
+    assert rep["cash_bridge"]["reconciles"] is True
+    assert rep["proof_state"] == "proven"
+
+
+async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package(
+    db: AsyncSession, test_user: User
+) -> None:
+    """3198 gap plug dated on start_date goes to opening_stock_adjustment and always blocks Package readiness."""
+    test_user.base_currency = "SGD"
+    [bank] = await seed_accounts(db, test_user.id, ("Continuity Bank", AccountType.ASSET, "SGD"))
+    gap_eq = await account_service.get_or_create_unexplained_gap_equity_account(db, test_user.id, "SGD")
+    digest = sha256(f"{test_user.id}:{bank.id}:adj".encode()).hexdigest()
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=digest,
+        institution="Continuity Bank",
+        account_id=bank.id,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 2, 28),
+        opening_balance=Decimal("100.00"),
+        closing_balance=Decimal("150.00"),
+        status=BankStatementStatus.APPROVED,
+        confidence_score=99,
+        balance_validated=True,
+    )
+    db.add(stmt)
+    await db.flush()
+    src_res = StatementExtractionResult.create(
+        producer_version="test-3380",
+        source_content_digest=digest,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="Continuity Bank",
+        account_last4="0001",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 2, 28),
+        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("100.00"), closing=Decimal("150.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.99"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
+        ),
+        statement_currency="SGD",
+    )
+    traces = build_extraction_trace_records(
+        src_res, user_id=test_user.id, execution_id=f"test-3380:{stmt.id}", occurred_at=datetime.now(UTC)
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=stmt, result=src_res, source_trace_record_id=traces[0].record_id
+    )
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2026, 1, 1),
+        balances={bank.id: Decimal("100.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 2, 1),
+        memo="Adjacent gap plug on period start_date",
+        lines_data=[
+            {
+                "account_id": bank.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("50.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2026-01-31", "gap_end": "2026-02-01"},
+            },
+            {
+                "account_id": gap_eq.id,
+                "direction": Direction.CREDIT,
+                "amount": Decimal("50.00"),
+                "currency": "SGD",
+                "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+                "tags": {"gap_start": "2026-01-31", "gap_end": "2026-02-01"},
+            },
+        ],
+        base_currency="SGD",
+        operation="adjacent-gap-plug",
+    )
+    await db.commit()
+
+    cf = await generate_cash_flow(
+        db,
+        test_user.id,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 2, 28),
+        currency="SGD",
+        cash_account_ids=frozenset([bank.id]),
+    )
+    assert cf["summary"]["beginning_cash"] == Decimal("100.00")
+    assert cf["cash_bridge"]["opening_stock_adjustment"] == Decimal("50.00")
+    assert "opening_gap_months" not in cf["cash_bridge"]
+    assert cf["cash_bridge"]["reconciles"] is True
+
+    readiness = await PackageAssembler().evaluate_readiness(
+        db,
+        user_id=test_user.id,
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 2, 28),
+        as_of_date=date(2026, 2, 28),
+        currency="SGD",
+    )
+    assert readiness.state.value == "blocked"
+    assert "statement_continuity_gap" in {b.code for b in readiness.blockers}

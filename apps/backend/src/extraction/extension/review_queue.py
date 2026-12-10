@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal, overload
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,7 +14,10 @@ from src.extraction.base.disposition import DispositionDecision, DispositionStat
 from src.extraction.base.source_vocabulary import DocumentType, TransactionDirection
 from src.extraction.base.types import extract_source_document_ids
 from src.extraction.extension.currency_resolution import CurrencyUnresolvedError
-from src.extraction.extension.custody_binding import resolve_bank_custody_account
+from src.extraction.extension.custody_binding import (
+    find_bound_bank_custody_account,
+    resolve_bank_custody_account,
+)
 from src.extraction.extension.disposition_trace import (
     FinancialCommandRequest,
     authorize_financial_command,
@@ -76,6 +80,7 @@ async def get_or_create_account(
     )
 
 
+@overload
 async def resolve_secondary_currency_custody_account(
     db: AsyncSession,
     *,
@@ -83,21 +88,62 @@ async def resolve_secondary_currency_custody_account(
     user_id: UUID,
     currency: str,
     account_type: AccountType = AccountType.ASSET,
-) -> AccountLike:
+    create_if_missing: Literal[True] = True,
+) -> AccountLike: ...
+
+
+@overload
+async def resolve_secondary_currency_custody_account(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    user_id: UUID,
+    currency: str,
+    account_type: AccountType = AccountType.ASSET,
+    create_if_missing: Literal[False],
+) -> AccountLike | None: ...
+
+
+async def resolve_secondary_currency_custody_account(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    user_id: UUID,
+    currency: str,
+    account_type: AccountType = AccountType.ASSET,
+    create_if_missing: bool = True,
+) -> AccountLike | None:
     """Resolve or create a custody account for a secondary statement currency."""
     if statement.institution and statement.account_last4:
-        return await resolve_bank_custody_account(
+        if create_if_missing:
+            return await resolve_bank_custody_account(
+                db,
+                user_id=user_id,
+                institution=statement.institution,
+                account_last4=statement.account_last4,
+                currency=currency,
+                create_if_missing=True,
+                account_type=account_type,
+            )
+        return await find_bound_bank_custody_account(
             db,
             user_id=user_id,
             institution=statement.institution,
             account_last4=statement.account_last4,
             currency=currency,
-            create_if_missing=True,
+        )
+    name = f"{statement.institution or 'Statement Account'} ({currency})"
+    if not create_if_missing:
+        return await account_service.find_default_account(
+            db,
+            user_id=user_id,
             account_type=account_type,
+            currency=currency,
+            name=name,
         )
     return await get_or_create_account(
         db,
-        name=f"{statement.institution or 'Statement Account'} ({currency})",
+        name=name,
         account_type=account_type,
         currency=currency,
         user_id=user_id,

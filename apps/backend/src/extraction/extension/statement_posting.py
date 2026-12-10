@@ -637,6 +637,96 @@ async def _lookup_fx_rate(
         raise ValidationFailedError(error_message) from exc
 
 
+def _project_statement_for_currency_account(
+    statement: StatementSummary,
+    *,
+    account_id: UUID,
+    currency: str,
+    opening_amount: Decimal,
+    closing_amount: Decimal | None,
+    manual_opening_balance: Decimal | None = None,
+) -> StatementSummary:
+    return StatementSummary(
+        id=statement.id,
+        user_id=statement.user_id,
+        account_id=account_id,
+        institution=statement.institution,
+        account_last4=statement.account_last4,
+        currency=currency,
+        period_start=statement.period_start,
+        period_end=statement.period_end,
+        opening_balance=opening_amount,
+        closing_balance=closing_amount,
+        manual_opening_balance=manual_opening_balance,
+        status=statement.status,
+        current_extraction_result_id=statement.current_extraction_result_id,
+    )
+
+
+async def _secondary_chain_statements_for_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account: AccountLike,
+    statuses: tuple[BankStatementStatus, ...],
+    period_start_filter: date | None = None,
+) -> list[StatementSummary]:
+    target_currency = normalize_currency_code(account.currency)
+    period_predicate = (
+        StatementSummary.period_start == period_start_filter
+        if period_start_filter is not None
+        else StatementSummary.period_start.is_not(None)
+    )
+    rows = (
+        (
+            await db.execute(
+                select(StatementSummary)
+                .where(
+                    StatementSummary.user_id == user_id,
+                    StatementSummary.status.in_(statuses),
+                    StatementSummary.currency_balances.is_not(None),
+                    period_predicate,
+                    (StatementSummary.account_id != account.id) | StatementSummary.account_id.is_(None),
+                )
+                .order_by(
+                    StatementSummary.period_start.asc(), StatementSummary.period_end.asc(), StatementSummary.id.asc()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    projected: list[StatementSummary] = []
+    for stmt in rows:
+        bucket = next(
+            (b for b in stmt.typed_currency_balances() if b.currency.code == target_currency),
+            None,
+        )
+        if bucket is None:
+            continue
+        resolved = await resolve_secondary_currency_custody_account(
+            db,
+            statement=stmt,
+            user_id=user_id,
+            currency=target_currency,
+            account_type=account.type,
+            create_if_missing=False,
+        )
+        if resolved is None or resolved.id != account.id:
+            continue
+        projected.append(
+            _project_statement_for_currency_account(
+                stmt,
+                account_id=account.id,
+                currency=bucket.currency.code,
+                opening_amount=bucket.opening.amount,
+                closing_amount=bucket.closing.amount,
+                manual_opening_balance=None,
+            )
+        )
+    return projected
+
+
 async def reconcile_account_statement_chain(
     db: AsyncSession,
     user_id: UUID,
@@ -672,14 +762,26 @@ async def reconcile_account_statement_chain(
         .scalars()
         .all()
     )
+    seen_ids = {row.id for row in approved_rows}
+    for secondary_stmt in await _secondary_chain_statements_for_account(
+        db,
+        user_id=user_id,
+        account=account,
+        statuses=(BankStatementStatus.APPROVED,),
+    ):
+        if secondary_stmt.id not in seen_ids:
+            approved_rows.append(secondary_stmt)
+            seen_ids.add(secondary_stmt.id)
+    approved_rows.sort(key=StatementSummary.chain_sort_key)
+
     if (
         candidate_statement is not None
         and candidate_statement.account_id == account_id
         and candidate_statement.period_start is not None
         and candidate_statement.effective_opening_balance() is not None
-        and all(row.id != candidate_statement.id for row in approved_rows)
         and candidate_statement.status != BankStatementStatus.RETIRED
     ):
+        approved_rows = [row for row in approved_rows if row.id != candidate_statement.id]
         approved_rows.append(candidate_statement)
         approved_rows.sort(key=StatementSummary.chain_sort_key)
 
@@ -750,6 +852,15 @@ async def reconcile_account_statement_chain(
                 )
                 .limit(1)
             )
+            if inactive_at_existing is None:
+                inactive_secondary = await _secondary_chain_statements_for_account(
+                    db,
+                    user_id=user_id,
+                    account=account,
+                    statuses=(BankStatementStatus.RETIRED, BankStatementStatus.REJECTED),
+                    period_start_filter=existing_opening.effective_date,
+                )
+                inactive_at_existing = inactive_secondary[0].id if inactive_secondary else None
             if is_statement_import_opening and inactive_at_existing is not None:
                 allow_supersede = True
             else:
@@ -937,6 +1048,16 @@ async def reconcile_account_statement_chain(
     return changed
 
 
+def _secondary_custody_account_type(statement: StatementSummary, primary_account: AccountLike | None) -> AccountType:
+    if primary_account is not None:
+        return primary_account.type
+    return custody_account_type_for_statement(
+        institution=statement.institution,
+        opening_balance=statement.opening_balance,
+        closing_balance=statement.closing_balance,
+    )
+
+
 async def _reconcile_secondary_currency_opening_balance(
     db: AsyncSession,
     *,
@@ -944,31 +1065,22 @@ async def _reconcile_secondary_currency_opening_balance(
     user_id: UUID,
     currency: str,
     opening_amount: Decimal,
+    closing_amount: Decimal | None = None,
+    secondary_account_type: AccountType | None = None,
     dependencies: StatementPostingDependencies | None = None,
     base_currency: str | None = None,
 ) -> bool:
-    secondary_account_type = custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=statement.opening_balance,
-        closing_balance=statement.closing_balance,
-    )
+    resolved_account_type = secondary_account_type or _secondary_custody_account_type(statement, None)
     secondary_account = await resolve_secondary_currency_custody_account(
-        db, statement=statement, user_id=user_id, currency=currency, account_type=secondary_account_type
+        db, statement=statement, user_id=user_id, currency=currency, account_type=resolved_account_type
     )
-    secondary_candidate = StatementSummary(
-        id=statement.id,
-        user_id=user_id,
+    secondary_candidate = _project_statement_for_currency_account(
+        statement,
         account_id=secondary_account.id,
-        institution=statement.institution,
-        account_last4=statement.account_last4,
         currency=currency,
-        period_start=statement.period_start,
-        period_end=statement.period_end,
-        opening_balance=opening_amount,
-        closing_balance=statement.closing_balance,
-        manual_opening_balance=statement.manual_opening_balance,
-        status=statement.status,
-        current_extraction_result_id=statement.current_extraction_result_id,
+        opening_amount=opening_amount,
+        closing_amount=closing_amount,
+        manual_opening_balance=None,
     )
     return await reconcile_account_statement_chain(
         db,
@@ -978,6 +1090,63 @@ async def _reconcile_secondary_currency_opening_balance(
         candidate_statement=secondary_candidate,
         base_currency=base_currency,
     )
+
+
+async def reconcile_statement_custody_chains(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    user_id: UUID,
+    dependencies: StatementPostingDependencies | None = None,
+    base_currency: str | None = None,
+) -> bool:
+    """Reconcile the primary custody account plus all existing secondary currency custody chains."""
+    resolved_base = await resolve_statement_base_currency(
+        db, user_id, base_currency=base_currency, dependencies=dependencies
+    )
+    changed = False
+    reconciled_ids: set[UUID] = set()
+    primary_account = await get_account_by_id(db, statement.account_id) if statement.account_id is not None else None
+    if statement.account_id is not None:
+        changed = await reconcile_account_statement_chain(
+            db,
+            user_id=user_id,
+            account_id=statement.account_id,
+            dependencies=dependencies,
+            base_currency=resolved_base,
+        )
+        reconciled_ids.add(statement.account_id)
+
+    typed_balances = statement.typed_currency_balances()
+    if len(typed_balances) > 1:
+        primary_currency = normalize_currency_code(
+            (primary_account.currency if primary_account is not None else None) or statement.currency or ""
+        )
+        secondary_type = _secondary_custody_account_type(statement, primary_account)
+        for balance in typed_balances:
+            bucket_currency = balance.currency.code
+            if bucket_currency == primary_currency:
+                continue
+            secondary_account = await resolve_secondary_currency_custody_account(
+                db,
+                statement=statement,
+                user_id=user_id,
+                currency=bucket_currency,
+                account_type=secondary_type,
+                create_if_missing=False,
+            )
+            if secondary_account is None or secondary_account.id in reconciled_ids:
+                continue
+            reconciled_ids.add(secondary_account.id)
+            bucket_changed = await reconcile_account_statement_chain(
+                db,
+                user_id=user_id,
+                account_id=secondary_account.id,
+                dependencies=dependencies,
+                base_currency=resolved_base,
+            )
+            changed = changed or bucket_changed
+    return changed
 
 
 async def try_auto_post_statement_opening_balance(
@@ -1007,6 +1176,7 @@ async def try_auto_post_statement_opening_balance(
         primary_currency = normalize_currency_code(
             (primary_account.currency if primary_account is not None else None) or statement.currency or ""
         )
+        secondary_type = _secondary_custody_account_type(statement, primary_account)
         for balance in typed_balances:
             bucket_currency = balance.currency.code
             if bucket_currency == primary_currency:
@@ -1017,6 +1187,8 @@ async def try_auto_post_statement_opening_balance(
                 user_id=user_id,
                 currency=bucket_currency,
                 opening_amount=balance.opening.amount,
+                closing_amount=balance.closing.amount,
+                secondary_account_type=secondary_type,
                 dependencies=dependencies,
                 base_currency=resolved_base,
             )
