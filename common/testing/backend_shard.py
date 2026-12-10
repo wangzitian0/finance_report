@@ -41,7 +41,11 @@ def discover_test_files(
         for path in root.rglob(TEST_FILE_GLOB)
         if path.is_file()
         and "__pycache__" not in path.parts
-        and not (excluded and len(path.relative_to(root).parts) > 1 and path.relative_to(root).parts[0] in excluded)
+        and not (
+            excluded
+            and len(path.relative_to(root).parts) > 1
+            and path.relative_to(root).parts[0] in excluded
+        )
     )
 
 
@@ -58,12 +62,13 @@ def split_files(
     files: Iterable[str],
     durations: Mapping[str, float],
     splits: int,
+    *,
+    backend_root: Path | None = None,
 ) -> list[list[str]]:
     """Assign each file to the currently lightest shard, heaviest file first.
 
-    A file absent from the seed (new, or fully deselected by markers) weighs
-    the median seeded file. Ties break on the path, so the split is a pure
-    function of its inputs and every shard computes the same partition.
+    A file absent from the seed weighs the median seeded file, or is weighted by
+    file size when ``backend_root`` is given and the file has no seed entry.
     """
     if splits < 1:
         raise ValueError("splits must be at least 1")
@@ -71,7 +76,15 @@ def split_files(
     per_file = file_durations(durations)
     seeded = [per_file[path] for path in unique_files if path in per_file]
     default = statistics.median(seeded) if seeded else 1.0
-    weight = {path: per_file.get(path, default) for path in unique_files}
+
+    def _fallback_weight(path: str) -> float:
+        if backend_root is not None and not seeded:
+            candidate = backend_root / path
+            if candidate.is_file():
+                return max(0.05, round(candidate.stat().st_size / 2000.0, 4))
+        return default
+
+    weight = {path: per_file.get(path, _fallback_weight(path)) for path in unique_files}
 
     heap = [(0.0, index) for index in range(splits)]
     groups: list[list[str]] = [[] for _ in range(splits)]
@@ -82,7 +95,9 @@ def split_files(
     return [sorted(group) for group in groups]
 
 
-def _resolve_testcase_file(classname: str, backend_root: Path) -> tuple[str, tuple[str, ...]] | None:
+def _resolve_testcase_file(
+    classname: str, backend_root: Path
+) -> tuple[str, tuple[str, ...]] | None:
     parts = [part for part in classname.split(".") if part]
     for idx in range(len(parts), 0, -1):
         candidate = backend_root.joinpath(*parts[: idx - 1], f"{parts[idx - 1]}.py")
@@ -113,7 +128,9 @@ def refresh_durations_from_junit(
             resolved = _resolve_testcase_file(classname, backend_root)
             if resolved is None:
                 if classname.startswith("tests."):
-                    raise ValueError(f"Could not resolve JUnit classname '{classname}' under {backend_root}")
+                    raise ValueError(
+                        f"Could not resolve JUnit classname '{classname}' under {backend_root}"
+                    )
                 continue
             rel_path, qualifiers = resolved
             node_id = "::".join((rel_path, *qualifiers, test_name))
@@ -127,9 +144,15 @@ def refresh_durations_from_junit(
     for test_file in discover_test_files(backend_root):
         if test_file in represented_files:
             continue
-        preserved = {k: float(v) for k, v in existing.items() if k.split("::", 1)[0] == test_file and float(v) > 0}
+        preserved = {
+            k: float(v)
+            for k, v in existing.items()
+            if k.split("::", 1)[0] == test_file and float(v) > 0
+        }
         if not preserved:
-            raise ValueError(f"Missing JUnit testcases and existing duration seed for {test_file}")
+            raise ValueError(
+                f"Missing JUnit testcases and existing duration seed for {test_file}"
+            )
         measured.update(preserved)
 
     return dict(sorted(measured.items()))
@@ -139,7 +162,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--splits", type=int, default=None)
     parser.add_argument("--group", type=int, default=None)
-    parser.add_argument("--splitting-algorithm", choices=[LEAST_DURATION], default=LEAST_DURATION)
+    parser.add_argument(
+        "--splitting-algorithm", choices=[LEAST_DURATION], default=LEAST_DURATION
+    )
     parser.add_argument("--durations-path", type=Path, required=True)
     parser.add_argument(
         "--backend-root",
@@ -168,28 +193,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not seed_path.is_absolute():
         seed_path = args.backend_root / seed_path
     if args.refresh_from_junit is not None:
-        existing = json.loads(seed_path.read_text(encoding="utf-8")) if seed_path.is_file() else {}
+        existing = (
+            json.loads(seed_path.read_text(encoding="utf-8"))
+            if seed_path.is_file()
+            else {}
+        )
         refreshed = refresh_durations_from_junit(
             args.refresh_from_junit,
             args.backend_root,
             existing_durations=existing,
         )
         seed_path.parent.mkdir(parents=True, exist_ok=True)
-        seed_path.write_text(json.dumps(refreshed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        seed_path.write_text(
+            json.dumps(refreshed, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         print(f"Refreshed {len(refreshed)} duration entries in {seed_path}")
         return 0
     if args.splits is None or args.group is None:
-        print("--splits and --group are required unless --refresh-from-junit is set", file=sys.stderr)
+        print(
+            "--splits and --group are required unless --refresh-from-junit is set",
+            file=sys.stderr,
+        )
         return 2
     if not 1 <= args.group <= args.splits:
         print(f"--group must be within 1..{args.splits}", file=sys.stderr)
         return 2
-    durations = json.loads(seed_path.read_text(encoding="utf-8"))
+    durations = (
+        json.loads(seed_path.read_text(encoding="utf-8")) if seed_path.is_file() else {}
+    )
     files = discover_test_files(args.backend_root, exclude_subdirs=args.exclude_subdir)
     if not files:
         print(f"no {TEST_FILE_GLOB} files under {args.backend_root}", file=sys.stderr)
         return 1
-    for path in split_files(files, durations, args.splits)[args.group - 1]:
+    for path in split_files(
+        files, durations, args.splits, backend_root=args.backend_root
+    )[args.group - 1]:
         print(path)
     return 0
 
