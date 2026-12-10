@@ -360,10 +360,9 @@ async def is_source_result_promoted_authoritative(
     target = VersionedTraceRef(
         "statement_extraction_result", str(source_result.result_id), source_result.content_digest
     )
-    decision = await repository.current_decision(
-        TraceScope.tenant(user_id),
-        TraceLineage.from_refs(target, ExtractionPromotionTracePolicy().assertion),
-    )
+    lineage = TraceLineage.from_refs(target, ExtractionPromotionTracePolicy().assertion)
+    decisions = await repository.current_decisions(TraceScope.tenant(user_id), (lineage,))
+    decision = decisions.get(lineage)
     if decision is None:
         return None
     return decision.result is TraceResult.AUTHORITATIVE

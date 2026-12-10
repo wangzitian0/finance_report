@@ -143,7 +143,9 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         db, statement_id, statement=statement, transactions=transactions
     )
     reviewed_envelope = await _pkg.current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement.id)
-    source_result = await _pkg.get_current_statement_extraction_result(db, user_id=user_id, statement_id=statement.id)
+    source_result = await _pkg.get_current_statement_extraction_result(
+        db, user_id=user_id, statement_id=statement.id, statement=statement
+    )
     source_result_digest = source_result.content_digest if source_result is not None else None
     caliber_records = await _pkg.list_statement_caliber_results(db, user_id=user_id, statement_id=statement.id)
     caliber_observations, caliber_reconciliation = _build_caliber_review_payload(
