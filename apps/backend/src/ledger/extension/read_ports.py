@@ -246,22 +246,18 @@ async def list_accounts_by_ids(
     *,
     user_id: UUID,
     account_ids: Collection[UUID],
+    for_key_share: bool = False,
 ) -> dict[UUID, AccountView]:
     """Return ``account_id -> AccountView`` mapping for owned accounts in ``account_ids``."""
     if not account_ids:
         return {}
-    rows = (
-        (
-            await db.execute(
-                select(Account).where(
-                    Account.user_id == user_id,
-                    Account.id.in_(account_ids),
-                )
-            )
-        )
-        .scalars()
-        .all()
+    stmt = select(Account).where(
+        Account.user_id == user_id,
+        Account.id.in_(account_ids),
     )
+    if for_key_share:
+        stmt = stmt.order_by(Account.id).with_for_update(key_share=True)
+    rows = (await db.execute(stmt)).scalars().all()
     return {row.id: _to_account_view(row) for row in rows}
 
 

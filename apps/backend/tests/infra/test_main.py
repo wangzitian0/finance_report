@@ -58,6 +58,8 @@ async def test_health_healthy_and_degraded_failures(
 
 
 async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch) -> None:
+    from unittest.mock import patch
+
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from infra2_sdk.config import EnvironmentManifest
@@ -85,21 +87,9 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
     monkeypatch.setattr(
         Bootloader, "_check_telemetry", AsyncMock(return_value=ProbeResult(name="telemetry", ok=True, detail="OK"))
     )
-    monkeypatch.setattr(
-        Bootloader,
-        "_check_ai_provider",
-        AsyncMock(return_value=ProbeResult(name="llm", ok=False, detail="LLM timeout")),
-    )
-    monkeypatch.setattr(
-        Bootloader,
-        "_check_analytics",
-        AsyncMock(return_value=ProbeResult(name="analytics", ok=False, detail="OpenPanel timeout")),
-    )
-    monkeypatch.setattr(
-        Bootloader,
-        "_check_market_data",
-        AsyncMock(return_value=ProbeResult(name="market_data", ok=False, detail="Yahoo timeout")),
-    )
+    monkeypatch.setattr(main_module.settings, "ai_api_key", "", raising=False)
+    monkeypatch.setattr(main_module.settings, "openpanel_client_id", "", raising=False)
+    monkeypatch.setattr(main_module.settings, "market_data_yahoo_timeout_seconds", 0, raising=False)
 
     test_app = FastAPI()
     manifest = EnvironmentManifest.from_model(
@@ -113,8 +103,12 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
         health_extra=main_module._health_extra,
         cache_seconds=0.0,
     )
-    async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
-        resp = await c.get("/health")
+    with patch(
+        "src.runtime.extension.adapters.create_async_http_client",
+        side_effect=AssertionError("outbound HTTP probe forbidden on /health"),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
+            resp = await c.get("/health")
     payload = resp.json()
     assert resp.status_code == 200
     assert payload["status"] == "healthy"
@@ -123,9 +117,28 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
         assert payload["advisory_checks"][dep]["ok"] is False
         assert payload["advisory_checks"][dep]["status"] == "absent"
         assert payload["advisory_checks"][dep]["required"] is False
-        assert payload["advisory_checks"][dep]["detail"] in {"failed", "timeout"}
+        assert payload["advisory_checks"][dep]["detail"] == "failed"
     for dep in ("database", "object_storage", "cache", "workflow_engine", "telemetry"):
         assert payload["checks"][dep]["ok"] is True
+
+    monkeypatch.setattr(main_module.settings, "ai_api_key", "test-key", raising=False)
+    monkeypatch.setattr(main_module.settings, "ai_base_url", "https://ai.example/v1", raising=False)
+    monkeypatch.setattr(main_module.settings, "openpanel_api_url", "https://op.example/api", raising=False)
+    monkeypatch.setattr(main_module.settings, "openpanel_client_id", "cid", raising=False)
+    monkeypatch.setattr(main_module.settings, "market_data_yahoo_timeout_seconds", 5, raising=False)
+    with patch(
+        "src.runtime.extension.adapters.create_async_http_client",
+        side_effect=AssertionError("outbound HTTP probe forbidden on /health"),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
+            healthy_resp = await c.get("/health")
+    healthy_payload = healthy_resp.json()
+    assert healthy_resp.status_code == 200
+    assert healthy_payload["advisory_status"] == "healthy"
+    for dep in ("market_data", "analytics", "llm"):
+        assert healthy_payload["advisory_checks"][dep]["ok"] is True
+        assert healthy_payload["advisory_checks"][dep]["status"] == "present"
+        assert healthy_payload["advisory_checks"][dep]["detail"] == "ok"
 
 
 async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeypatch) -> None:

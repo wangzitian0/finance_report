@@ -2,40 +2,67 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import TraceDecisionPolicyRegistry, TraceEmitter, SqlTraceRecordRepository
+from src.audit import (
+    JournalEntrySourceType,
+    SqlTraceRecordRepository,
+    TraceDecisionPolicyRegistry,
+    TraceEmitter,
+    TraceRecord,
+    TraceScope,
+    canonical_json_digest,
+)
 from src.config import settings
 from src.extraction import (
     ActiveRunExists,
     AtomicTransactionView,
     BankStatementStatus,
+    DispositionContext,
     DispositionMode,
     DispositionPolicy,
+    DispositionStatus,
     EconomicIntent,
+    IntentProposal,
+    IntentProposalOrigin,
+    StatementEntryRequest,
     StatementSummaryView,
+    StatementTransaction,
     TransactionDirection,
+    assign_statement_account,
+    build_disposition_trace_records,
+    create_entries_from_txns,
+    emit_disposition_trace_records,
     extraction_trace_policy_registry,
     get_active_run,
+    legacy_entry_txn_ids,
     list_effective_atomic_transactions,
-    list_user_atomic_transaction_ids,
+    lock_effective_atomic_transactions,
+    lock_effective_transactions_statements_many,
     lock_statement_for_run,
+    posted_entry_txn_ids,
     statement_disposition_policy_for_user,
 )
 from src.identity import get_effective_base_currency
 from src.ledger import (
+    PROCESSING_ACCOUNT_CODE,
     AccountLike,
     AccountType,
     account_service,
-    get_account_by_id,
+    get_owned_account_or_none,
     ledger_trace_policy_registry,
+    list_accounts_by_ids,
 )
 from src.portfolio import has_matching_posted_investment_trade
+from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
     applied_rows_the_policy_accepts,
@@ -43,15 +70,13 @@ from src.reconciliation.extension.disposition_orchestrator import (
 )
 from src.reconciliation.extension.repository import posted_statement_source_ids
 from src.reconciliation.extension.reviewed_disposition import (
-    ReviewedDispositionCommand,
     ReviewedDispositionDependencies,
-    submit_reviewed_disposition,
 )
 from src.reconciliation.extension.transaction_classification import (
     ClassificationSuggestion,
     balance_sheet_booking,
     classification_suggestions,
-    settle_drafts_after_posting,
+    settle_drafts_after_posting_many,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
@@ -70,13 +95,16 @@ def _compose_reviewed_disposition_dependencies(db: AsyncSession) -> ReviewedDisp
     )
 
 
-async def _active_user_account(
-    db: AsyncSession, account_id: UUID | None, user_id: UUID, currency: str, expected_type: AccountType | None = None
+def _active_matching_account(
+    accounts_by_id: dict[UUID, Any],
+    account_id: UUID | None,
+    currency: str,
+    expected_type: AccountType | None = None,
 ) -> AccountLike | None:
     if account_id is None:
         return None
-    acc = await get_account_by_id(db, account_id)
-    if acc is None or acc.user_id != user_id or not acc.is_active or acc.currency != currency:
+    acc = accounts_by_id.get(account_id)
+    if acc is None or not acc.is_active or acc.currency != currency:
         return None
     if expected_type is not None and acc.type != expected_type:
         return None
@@ -103,35 +131,31 @@ async def _get_or_create_default_counter_account(
 
 
 async def _list_statement_unmatched_txns(db: AsyncSession, statement: StatementSummaryView, user_id: UUID) -> list[Any]:
-    user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
-    matched_ids = (
-        set(
-            (
-                await db.execute(
-                    select(ReconciliationMatch.atomic_txn_id).where(
-                        ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
-                        ReconciliationMatch.status.notin_(
-                            (ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)
-                        ),
-                        ReconciliationMatch.superseded_by_id.is_(None),
-                        ReconciliationMatch.atomic_txn_id.is_not(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if user_txn_ids
-        else set()
-    )
-    return await list_effective_atomic_transactions(
+    candidates = await list_effective_atomic_transactions(
         db,
         user_id,
         statement_id=statement.id,
-        exclude_ids=matched_ids,
         exclude_subqueries=(posted_statement_source_ids(user_id),),
         order_by="id",
     )
+    if not candidates:
+        return []
+    candidate_ids = [txn.id for txn in candidates]
+    matched_ids = set(
+        (
+            await db.execute(
+                select(ReconciliationMatch.atomic_txn_id).where(
+                    ReconciliationMatch.atomic_txn_id.in_(candidate_ids),
+                    ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+                    ReconciliationMatch.superseded_by_id.is_(None),
+                    ReconciliationMatch.atomic_txn_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [txn for txn in candidates if txn.id not in matched_ids]
 
 
 def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
@@ -141,7 +165,13 @@ def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
 
 
 async def _balance_sheet_disposition_for(
-    db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion
+    db: AsyncSession,
+    user_id: UUID,
+    txn: AtomicTransactionView,
+    suggestion: ClassificationSuggestion,
+    *,
+    suggested_accounts: dict[UUID, Any] | None = None,
+    accounts_cache: dict[tuple[AccountType, str, str | None], AccountLike] | None = None,
 ) -> tuple[EconomicIntent, AccountLike, str, str] | None:
     booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
     if booking is None:
@@ -156,27 +186,48 @@ async def _balance_sheet_disposition_for(
         amount=txn.amount,
     ):
         return None
-    account = await _active_user_account(
-        db, suggestion.account_id, user_id, txn.currency, account_type
-    ) or await _get_or_create_default_counter_account(db, user_id, account_type, txn.currency, name=name)
-    return intent, account, suggestion.category, _suggestion_rationale(suggestion)
-
-
-async def _accepted_suggestion_for(
-    db: AsyncSession, user_id: UUID, txn: AtomicTransactionView, suggestion: ClassificationSuggestion | None
-) -> tuple[EconomicIntent, AccountLike, str, str] | None:
-    if suggestion is None:
-        return None
-    account = await _active_user_account(db, suggestion.account_id, user_id, txn.currency)
-    if account is None:
-        return None
-    if account.type is AccountType.INCOME and txn.direction == TransactionDirection.IN:
-        intent = EconomicIntent.INCOME
-    elif account.type is AccountType.EXPENSE and txn.direction == TransactionDirection.OUT:
-        intent = EconomicIntent.EXPENSE
+    if suggested_accounts is None:
+        accounts = (
+            await list_accounts_by_ids(db, user_id=user_id, account_ids={suggestion.account_id})
+            if suggestion.account_id is not None
+            else {}
+        )
     else:
-        return None
+        accounts = suggested_accounts
+    account = _active_matching_account(accounts, suggestion.account_id, txn.currency, account_type)
+    if account is None:
+        if accounts_cache is not None:
+            cache_key = (account_type, txn.currency, name)
+            if cache_key not in accounts_cache:
+                accounts_cache[cache_key] = await _get_or_create_default_counter_account(
+                    db, user_id, account_type, txn.currency, name=name
+                )
+            account = accounts_cache[cache_key]
+        else:
+            account = await _get_or_create_default_counter_account(db, user_id, account_type, txn.currency, name=name)
     return intent, account, suggestion.category, _suggestion_rationale(suggestion)
+
+
+def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
+    return StatementTransaction(
+        transaction_id=txn.id,
+        transaction_date=txn.txn_date,
+        amount=txn.amount,
+        currency=txn.currency,
+        direction=txn.direction,
+        description=txn.description,
+    )
+
+
+def _command_digest(command: ReviewedDispositionCommand) -> str:
+    payload = {
+        "schema_version": "1",
+        "intent": command.intent.value,
+        "counter_account_id": str(command.counter_account_id),
+        "category": command.category.strip() if command.category else None,
+        "rationale": command.rationale.strip(),
+    }
+    return canonical_json_digest(payload)
 
 
 async def post_and_settle_named_transfers(
@@ -200,11 +251,13 @@ async def post_and_settle_named_transfers(
         legs = await post_named_transfer_legs(db, user_id=user_id, named=list(named), base_currency=resolved_base)
     classification_ids = {item.transaction.id: suggestions[item.transaction.id].classification_id for item in named}
     chosen_by_user = {item.transaction.id for item in named if item.decided_by_user}
+    settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
     for leg in legs:
-        settle_kwargs: dict[str, Any] = {"accepted_id": classification_ids.get(leg.atomic_txn_id)}
-        if default_accepted_by is not None:
-            settle_kwargs["accepted_by"] = "user" if leg.atomic_txn_id in chosen_by_user else default_accepted_by
-        await settle_drafts_after_posting(db, leg.atomic_txn_id, **settle_kwargs)
+        accepted_by: Literal["user", "system"] = (
+            "system" if default_accepted_by == "system" and leg.atomic_txn_id not in chosen_by_user else "user"
+        )
+        settlements.append((leg.atomic_txn_id, classification_ids.get(leg.atomic_txn_id), accepted_by))
+    await settle_drafts_after_posting_many(db, settlements)
     return len(legs)
 
 
@@ -225,6 +278,91 @@ async def post_named_transfers_for_user(
     return await post_and_settle_named_transfers(db, user_id, named, suggestions, default_accepted_by="system")
 
 
+@dataclass(frozen=True, slots=True)
+class _PlannedAutoFillItem:
+    txn: AtomicTransactionView
+    counter_account: AccountLike
+    accepted_id: UUID | None
+    proposal: IntentProposal
+    decision: Any
+    execution_id: str
+    statement_txn: StatementTransaction
+    trace_bundle: tuple[TraceRecord, ...]
+
+
+async def _ensure_statement_custody_account_for_statement(
+    db: AsyncSession,
+    *,
+    statement: StatementSummaryView,
+    fallback_currency: str,
+    user_id: UUID,
+) -> AccountLike:
+    if statement.account_id is not None:
+        existing = await get_owned_account_or_none(
+            db, user_id=user_id, account_id=statement.account_id, for_key_share=True
+        )
+        if existing is not None:
+            return existing
+    currency = (statement.currency or fallback_currency or "SGD").strip().upper()
+    institution = (statement.institution or "").strip() or "Statement Account"
+    account_name = (
+        f"{institution} *{statement.account_last4.strip()}"
+        if statement.account_last4 and statement.account_last4.strip()
+        else institution
+    )
+    bank_account = await account_service.get_or_create_named_account(
+        db,
+        user_id=user_id,
+        name=account_name,
+        account_type=AccountType.ASSET,
+        currency=currency,
+        code="AUTO-BANK",
+        description=f"Created from reviewed disposition on statement {statement.id}",
+        exclude_codes=(PROCESSING_ACCOUNT_CODE,),
+    )
+    await assign_statement_account(db, statement, bank_account.id)
+    return bank_account
+
+
+async def _emit_batch_disposition_traces(
+    *,
+    emitter: TraceEmitter,
+    user_id: UUID,
+    occurred_at: datetime,
+    items: Sequence[_PlannedAutoFillItem],
+) -> list[tuple[TraceRecord, ...]]:
+    if not items:
+        return []
+    scope = TraceScope.tenant(user_id)
+    all_lineages = [lin for item in items for lin in (item.trace_bundle[2].lineage, item.trace_bundle[3].lineage)]
+    heads = await emitter.repository.lineages_with_decision_head(scope, all_lineages)
+    uses = Counter(all_lineages)
+    fresh = [
+        idx
+        for idx, item in enumerate(items)
+        if item.trace_bundle[2].lineage not in heads
+        and item.trace_bundle[3].lineage not in heads
+        and uses[item.trace_bundle[2].lineage] == uses[item.trace_bundle[3].lineage] == 1
+    ]
+    results: dict[int, tuple[TraceRecord, ...]] = {}
+    if fresh:
+        emitted = await emitter.emit_many([rec for idx in fresh for rec in items[idx].trace_bundle])
+        for pos, idx in enumerate(fresh):
+            results[idx] = tuple(emitted[pos * 4 : (pos + 1) * 4])
+    for idx, item in enumerate(items):
+        if idx not in results:
+            results[idx] = await emit_disposition_trace_records(
+                emitter=emitter,
+                user_id=user_id,
+                execution_id=item.execution_id,
+                occurred_at=occurred_at,
+                transaction=item.statement_txn,
+                proposal=item.proposal,
+                decision=item.decision,
+            )
+    return [results[i] for i in range(len(items))]
+
+
 async def auto_fill_default_statement_dispositions(
     db: AsyncSession, statement: StatementSummaryView, user_id: UUID
 ) -> int:
@@ -238,10 +376,33 @@ async def auto_fill_default_statement_dispositions(
     if not unmatched_txns:
         return 0
 
+    # Global #3055 lock order step 1b & 2: additional StatementSummary rows -> AtomicTransaction in UUID order.
+    await lock_effective_transactions_statements_many(db, user_id, unmatched_txns)
+    txn_ids = [txn.id for txn in unmatched_txns]
+    locked_txns = await lock_effective_atomic_transactions(db, user_id, txn_ids)
+    unmatched_txns = [locked_txns[txn.id] for txn in unmatched_txns if txn.id in locked_txns]
+    if not unmatched_txns:
+        return 0
+    txn_ids = [txn.id for txn in unmatched_txns]
+
+    # Global #3055 lock order step 3: active ReconciliationMatch rows.
+    matched_row = (
+        await db.execute(
+            select(ReconciliationMatch.atomic_txn_id)
+            .where(
+                ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+                ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+                ReconciliationMatch.superseded_by_id.is_(None),
+            )
+            .order_by(ReconciliationMatch.id)
+            .with_for_update()
+        )
+    ).first()
+    if matched_row is not None:
+        raise ReviewedDispositionError("Transaction already has a reconciliation match")
+
     dependencies = _compose_reviewed_disposition_dependencies(db)
-    resolved_count = 0
-    accounts_cache: dict[tuple[AccountType, str], AccountLike] = {}
-    suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_txns])
+    suggestions = await classification_suggestions(db, txn_ids)
     left_to_posting = await applied_rows_the_policy_accepts(
         db,
         unmatched_txns,
@@ -250,7 +411,14 @@ async def auto_fill_default_statement_dispositions(
     )
     base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
     statement_currency = (statement.currency or "").upper()
+
+    candidate_account_ids = {s.account_id for s in suggestions.values() if s.account_id is not None}
+    suggested_accounts = await list_accounts_by_ids(db, user_id=user_id, account_ids=candidate_account_ids)
+
+    accounts_cache: dict[tuple[AccountType, str, str | None], AccountLike] = {}
     named_transfers: list[NamedTransfer] = []
+    skipped_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
+    candidate_rows: list[tuple[AtomicTransactionView, Any, AccountLike, str, str, UUID | None]] = []
 
     for txn in unmatched_txns:
         if txn.id in left_to_posting:
@@ -272,15 +440,26 @@ async def auto_fill_default_statement_dispositions(
             )
             continue
 
+        accepted: tuple[EconomicIntent, AccountLike, str, str] | None = None
         if suggestion is not None and suggestion.non_pnl:
-            accepted = await _balance_sheet_disposition_for(db, user_id, txn, suggestion)
+            accepted = await _balance_sheet_disposition_for(
+                db,
+                user_id,
+                txn,
+                suggestion,
+                suggested_accounts=suggested_accounts,
+                accounts_cache=accounts_cache,
+            )
             if accepted is None and suggestion.booking == "investment_trade":
-                await settle_drafts_after_posting(
-                    db, txn.id, accepted_id=suggestion.classification_id, accepted_by="system"
-                )
+                skipped_settlements.append((txn.id, suggestion.classification_id, "system"))
                 continue
-        else:
-            accepted = await _accepted_suggestion_for(db, user_id, txn, suggestion)
+        elif suggestion is not None:
+            account = _active_matching_account(suggested_accounts, suggestion.account_id, txn.currency)
+            if account is not None:
+                if account.type is AccountType.INCOME and txn.direction == TransactionDirection.IN:
+                    accepted = (EconomicIntent.INCOME, account, suggestion.category, _suggestion_rationale(suggestion))
+                elif account.type is AccountType.EXPENSE and txn.direction == TransactionDirection.OUT:
+                    accepted = (EconomicIntent.EXPENSE, account, suggestion.category, _suggestion_rationale(suggestion))
 
         if accepted is not None:
             intent, counter_account, category, rationale = accepted
@@ -300,7 +479,7 @@ async def auto_fill_default_statement_dispositions(
                     "General Income",
                     "Auto-filled default income",
                 )
-            cache_key = (account_type, txn.currency)
+            cache_key = (account_type, txn.currency, None)
             if cache_key not in accounts_cache:
                 accounts_cache[cache_key] = await _get_or_create_default_counter_account(
                     db, user_id, account_type, txn.currency
@@ -310,22 +489,168 @@ async def auto_fill_default_statement_dispositions(
                 suggestion.classification_id if suggestion and suggestion.booking == "processing_leg" else None
             )
 
-        await submit_reviewed_disposition(
-            db,
-            transaction_id=txn.id,
-            user_id=user_id,
-            command=ReviewedDispositionCommand(
-                intent=intent, counter_account_id=counter_account.id, category=category, rationale=rationale
-            ),
-            dependencies=dependencies,
-            base_currency=base_currency,
-        )
-        await settle_drafts_after_posting(db, txn.id, accepted_id=accepted_id)
-        resolved_count += 1
+        candidate_rows.append((txn, intent, counter_account, category, rationale, accepted_id))
 
-    resolved_count += await post_and_settle_named_transfers(
-        db, user_id, named_transfers, suggestions, base_currency=base_currency
+    # Global #3055 lock order step 4: lock all referenced Accounts in sorted UUID order FOR KEY SHARE.
+    account_ids_to_lock = {counter_account.id for _txn, _intent, counter_account, *_ in candidate_rows}
+    if statement.account_id is not None:
+        account_ids_to_lock.add(statement.account_id)
+    locked_accounts = await list_accounts_by_ids(
+        db, user_id=user_id, account_ids=account_ids_to_lock, for_key_share=True
     )
+
+    occurred_at = datetime.now(UTC)
+    planned_items: list[_PlannedAutoFillItem] = []
+    for txn, intent, counter_account, category, rationale, accepted_id in candidate_rows:
+        locked_counter = locked_accounts.get(counter_account.id, counter_account)
+        if not locked_counter.is_active:
+            raise ReviewedDispositionError("Counter account must be active")
+        if locked_counter.currency != txn.currency:
+            raise ReviewedDispositionError("Counter account currency must match the transaction currency")
+        command = ReviewedDispositionCommand(
+            intent=intent, counter_account_id=locked_counter.id, category=category, rationale=rationale
+        )
+        digest = _command_digest(command)
+        proposal = IntentProposal(
+            schema_version="1",
+            policy_version="reviewed-disposition-v1",
+            origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
+            intent=command.intent,
+            category=command.category.strip() if command.category else None,
+            confidence=None,
+            evidence=(f"reviewed-command:{digest}",),
+        )
+        stxn = _statement_transaction(txn)
+        decision = dependencies.disposition_policy.decide(
+            stxn,
+            proposal=proposal,
+            context=DispositionContext(
+                counter_account_id=locked_counter.id,
+                counter_account_type=locked_counter.type.value,
+            ),
+            mode=DispositionMode.ENFORCE,
+        )
+        if decision.status is not DispositionStatus.AUTHORITATIVE or not decision.should_apply:
+            if decision.reason_code == "intent_counter_account_conflict":
+                raise ReviewedDispositionError("Reviewed intent is incompatible with the counter-account type")
+            raise ReviewedDispositionError(f"Reviewed disposition is not postable: {decision.reason_code}")
+
+        execution_id = f"reviewed-disposition:{txn.id}:{digest}"
+        trace_bundle = build_disposition_trace_records(
+            user_id=user_id,
+            execution_id=execution_id,
+            occurred_at=occurred_at,
+            transaction=stxn,
+            proposal=proposal,
+            decision=decision,
+        )
+        planned_items.append(
+            _PlannedAutoFillItem(
+                txn=txn,
+                counter_account=locked_counter,
+                accepted_id=accepted_id,
+                proposal=proposal,
+                decision=decision,
+                execution_id=execution_id,
+                statement_txn=stxn,
+                trace_bundle=trace_bundle,
+            )
+        )
+
+    new_items: list[_PlannedAutoFillItem] = []
+    idempotent_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
+    if planned_items:
+        repo = dependencies.trace_emitter.repository
+        scope = TraceScope.tenant(user_id)
+        existing_decisions = await repo.current_decisions(
+            scope, [item.trace_bundle[3].lineage for item in planned_items]
+        )
+        for item in planned_items:
+            current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
+            if current_decision is not None:
+                parents = await repo.get_many(scope, current_decision.parent_ids)
+                manual_observation = next(
+                    (
+                        parent
+                        for parent in parents.values()
+                        if parent.assertion.kind == "economic_intent" and parent.authority.provenance == "manual"
+                    ),
+                    None,
+                )
+                if manual_observation is not None:
+                    if manual_observation.evidence_manifest_digest != item.trace_bundle[0].evidence_manifest_digest:
+                        raise ReviewedDispositionError(
+                            "Reviewed disposition is incompatible with the already-recorded decision"
+                        )
+                    idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
+                    continue
+            new_items.append(item)
+
+        if idempotent_settlements:
+            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
+            if len(existing_idem) != len(idempotent_settlements):
+                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
+
+        if new_items:
+            new_txn_ids = [item.txn.id for item in new_items]
+            if await posted_entry_txn_ids(db, user_id, new_txn_ids):
+                raise ReviewedDispositionError("A source journal entry already exists; reconcile that entry instead")
+            if await legacy_entry_txn_ids(db, user_id, new_txn_ids):
+                raise ReviewedDispositionError(
+                    "A legacy unanchored source journal entry must be corrected or voided before review"
+                )
+
+    # Atomic savepoint guarantees K/N failure zero-residue rollback across custody, trace, ledger, and drafts.
+    async with db.begin_nested():
+        resolved_count = 0
+        if new_items:
+            bank_account = await _ensure_statement_custody_account_for_statement(
+                db,
+                statement=statement,
+                fallback_currency=new_items[0].txn.currency,
+                user_id=user_id,
+            )
+            emitted_bundles = await _emit_batch_disposition_traces(
+                emitter=dependencies.trace_emitter,
+                user_id=user_id,
+                occurred_at=occurred_at,
+                items=new_items,
+            )
+            requests = [
+                StatementEntryRequest(
+                    txn=item.txn,
+                    disposition=item.decision,
+                    counter_account=item.counter_account,
+                    source_decision=records[-1],
+                    source_type=JournalEntrySourceType.USER_CONFIRMED,
+                )
+                for item, records in zip(new_items, emitted_bundles, strict=True)
+            ]
+            await create_entries_from_txns(
+                db,
+                requests,
+                user_id=user_id,
+                base_currency=base_currency,
+                auto_post=True,
+                preloaded_statement=statement,
+                preloaded_bank_account=bank_account,
+                fx_rate_provider=None,
+                fx_rate_error=None,
+                trace_emitter=dependencies.trace_emitter,
+            )
+            resolved_count += len(new_items)
+
+        all_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = [
+            *skipped_settlements,
+            *idempotent_settlements,
+            *((item.txn.id, item.accepted_id, "user") for item in new_items),
+        ]
+        await settle_drafts_after_posting_many(db, all_settlements)
+        resolved_count += len(idempotent_settlements)
+
+        resolved_count += await post_and_settle_named_transfers(
+            db, user_id, named_transfers, suggestions, base_currency=base_currency
+        )
     return resolved_count
 
 

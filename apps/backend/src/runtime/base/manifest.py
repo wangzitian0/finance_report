@@ -184,7 +184,7 @@ ADVISORY_DEPENDENCIES: tuple[AdvisoryDependency, ...] = (
         env_vars=("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL"),
         purpose="Statement extraction, AI classification suggestions, and financial advisor chat.",
         fallback="Deterministic CSV/manual review and degraded chat/suggestion error handling when provider blips.",
-        summary="AI provider (LLM_*); advisory probe on staging and production (reported via advisory_status).",
+        summary="AI provider (LLM_*); zero-network config-presence advisory check on /health.",
     ),
     _advisory(
         "analytics",
@@ -192,7 +192,7 @@ ADVISORY_DEPENDENCIES: tuple[AdvisoryDependency, ...] = (
         env_vars=("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID"),
         purpose="Product usage analytics tracking via OpenPanel.",
         fallback="Drop/skip analytics telemetry events without failing core request paths.",
-        summary="OpenPanel product analytics (OPENPANEL_API_URL); advisory probe on staging and production.",
+        summary="OpenPanel product analytics (OPENPANEL_API_URL); zero-network config-presence advisory check on /health.",
     ),
     _advisory(
         "market_data",
@@ -200,7 +200,7 @@ ADVISORY_DEPENDENCIES: tuple[AdvisoryDependency, ...] = (
         env_vars=("MARKET_DATA_YAHOO_TIMEOUT_SECONDS",),
         purpose="Report-side FX and market price fetches via Yahoo Finance.",
         fallback="Serve stored DB rates/prices and mark stale market data rather than failing /health.",
-        summary="Yahoo Finance market-data fetch; advisory probe on staging and production.",
+        summary="Yahoo Finance market-data fetch; zero-network config-presence advisory check on /health.",
     ),
 )
 

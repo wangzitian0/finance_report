@@ -199,7 +199,9 @@ from src.extraction.extension.read_ports import (
     list_user_atomic_transaction_ids,
     lock_atomic_transaction,
     lock_effective_atomic_transaction,
+    lock_effective_atomic_transactions,
     lock_effective_transaction_statements,
+    lock_effective_transactions_statements_many,
 )
 from src.extraction.extension.review_queue import (
     StatementEntryRequest,
@@ -443,7 +445,9 @@ __all__ = [
     "list_user_atomic_transaction_ids",
     "lock_atomic_transaction",
     "lock_effective_atomic_transaction",
+    "lock_effective_atomic_transactions",
     "lock_effective_transaction_statements",
+    "lock_effective_transactions_statements_many",
     "BROKERAGE_IMPORT_FAILED_MESSAGE",
     "BROKERAGE_IMPORT_FAILURE_KEY",
     "BROKERAGE_IMPORTABLE_STATUSES",

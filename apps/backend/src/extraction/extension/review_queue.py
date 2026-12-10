@@ -259,10 +259,14 @@ def _journal_command(plan: PlannedEntryCommand, decision_anchor: DecisionAnchor)
     )
 
 
-def _posting_error(plan: PlannedEntryCommand, exc: ValidationError) -> ValueError:
-    if plan.auto_post:
+def _posting_error_for_mode(*, auto_post: bool, exc: ValidationError) -> ValueError:
+    if auto_post:
         return ValueError(f"Generated entry violates accounting invariants: {exc}")
     return ValueError(f"Generated entry does not balance: {exc}")
+
+
+def _posting_error(plan: PlannedEntryCommand, exc: ValidationError) -> ValueError:
+    return _posting_error_for_mode(auto_post=plan.auto_post, exc=exc)
 
 
 async def _create_entry_from_txn(
@@ -434,7 +438,7 @@ async def create_entries_from_txns(
                 trace_repository=trace_emitter.repository,
             )
         except ValidationError as exc:
-            raise _posting_error(plans[0], exc) from exc
+            raise _posting_error_for_mode(auto_post=auto_post, exc=exc) from exc
 
     if auto_post:
         async with db.begin_nested():

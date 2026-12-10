@@ -21,7 +21,7 @@ Owns dependency declarations (`DEPENDENCY_MANIFEST` & `ADVISORY_DEPENDENCIES` ba
 - `LlmCheck.probe()` verifies provider HTTP reachability and Bearer auth on `/models` (or `/chat/completions` when `/models` returns 404/405).
 - `TelemetryCheck.probe()` posts empty OTLP JSON to `/v1/traces` for HTTP(S) endpoints and uses TCP connect only for schemeless host:port targets.
 - `AnalyticsCheck.probe()` requires `OPENPANEL_CLIENT_ID` and verifies `ready: true` on OpenPanel `/healthcheck`.
-- `llm`, `analytics`, and `market_data` are advisory (non-SLA) on `EnvironmentTier.STAGING` and `EnvironmentTier.PRODUCTION`: transient blips report `advisory_status="degraded"` without failing `checks`.
+- `llm`, `analytics`, and `market_data` are advisory (non-SLA) on `EnvironmentTier.STAGING` and `EnvironmentTier.PRODUCTION`: `/health` checks zero-network config presence (reporting `advisory_status="degraded"` without outbound HTTP calls or failing `checks`).
 
 ## Environment verification (the Three Gates)
 

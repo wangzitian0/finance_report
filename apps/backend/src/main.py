@@ -98,7 +98,7 @@ outbox_relay = OutboxRelay(
         source_pkg=source_pkg,
     ),
 )
-OUTBOX_RELAY_POLL_SECONDS = 1.0
+OUTBOX_RELAY_POLL_SECONDS = 5.0
 
 
 async def run_outbox_relay(stop_event: asyncio.Event) -> None:
@@ -289,38 +289,42 @@ def _boot_probe(method_name: str) -> Callable[[], Awaitable[ProbeResult]]:
 async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[str, Any]]:
     if tier not in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
         return {}
+    from src.runtime import AnalyticsCheck, LlmCheck, MarketDataCheck
+
+    advisory_checks = {
+        "llm": LlmCheck(
+            api_key=getattr(settings, "ai_api_key", None),
+            provider=settings.ai_provider,
+            small_model=settings.small_model,
+            multimodal_model=settings.multimodal_model,
+            base_url=getattr(settings, "ai_base_url", None),
+        ).probe_config(),
+        "analytics": AnalyticsCheck(
+            api_url=settings.openpanel_api_url,
+            client_id=getattr(settings, "openpanel_client_id", None),
+        ).probe_config(),
+        "market_data": MarketDataCheck(
+            timeout_seconds=settings.market_data_yahoo_timeout_seconds,
+        ).probe_config(),
+    }
     advisory_names = sorted(dep.name for dep in ADVISORY_DEPENDENCIES)
-    probes = Bootloader._health_checks(tier)
-    checks = {name: _boot_probe(probes[name]) for name in advisory_names if name in probes}
-    results = await asyncio.gather(
-        *(asyncio.wait_for(probe(), timeout=_ADVISORY_PROBE_TIMEOUT_SECONDS) for probe in checks.values()),
-        return_exceptions=True,
-    )
     out: dict[str, dict[str, Any]] = {}
-    for name, res in zip(checks, results, strict=True):
-        if isinstance(res, BaseException):
-            public_detail = "timeout" if isinstance(res, TimeoutError) else "failed"
-            logger.warning("advisory_check failed", check=name, detail=safe_error_message(res))
-            out[name] = {
-                "ok": False,
-                "status": "absent",
-                "required": False,
-                "detail": public_detail,
-                "duration_ms": 0.0,
-            }
+    for name in advisory_names:
+        res = advisory_checks.get(name)
+        if res is None:
+            continue
+        if res.ok:
+            public_detail = "ok"
         else:
-            if res.ok:
-                public_detail = "ok"
-            else:
-                public_detail = "timeout" if "timeout" in (res.detail or "").lower() else "failed"
-                logger.warning("advisory_check failed", check=name, detail=safe_error_message(res.detail))
-            out[name] = {
-                "ok": res.ok,
-                "status": "present" if res.ok else "absent",
-                "required": False,
-                "detail": public_detail,
-                "duration_ms": res.duration_ms,
-            }
+            public_detail = "failed"
+            logger.warning("advisory_check failed", check=name, detail=safe_error_message(res.detail))
+        out[name] = {
+            "ok": res.ok,
+            "status": "present" if res.ok else "absent",
+            "required": False,
+            "detail": public_detail,
+            "duration_ms": res.duration_ms,
+        }
     return out
 
 
