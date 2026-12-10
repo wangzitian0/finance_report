@@ -115,4 +115,27 @@ it("attention", () => {
       href: "/upload?month=2025-02",
     },
   ]);
+  const fxAndTransferBlockers = buildAttentionItems({
+    readiness: {
+      state: "blocked",
+      blockers: [
+        {
+          code: "missing_fx_rates",
+          label: "Missing FX rates",
+          reason: "Missing FX rates block complete restatement: USD/SGD.",
+          action_href: "/reports?tab=package",
+        },
+        {
+          code: "unpaired_transfers_in_transit",
+          label: "Unpaired transfers in transit",
+          reason: "Pending transfers remain in Processing (1199).",
+          action_href: "/reconciliation?tab=matches",
+        },
+      ],
+    },
+  });
+  E(fxAndTransferBlockers.map((i) => i.id)).toEqual([
+    "readiness:missing_fx_rates",
+    "readiness:unpaired_transfers_in_transit",
+  ]);
 });

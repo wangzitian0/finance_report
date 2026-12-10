@@ -191,6 +191,35 @@ async def _persist_market_observation_series(
     )
 
 
+async def resolve_stored_fx_rate(
+    db: AsyncSession,
+    base_currency: str,
+    quote_currency: str,
+    requested_date: date,
+) -> Decimal | None:
+    """Resolve an FX rate strictly from stored DB direct, inverse, or bridge rates without network calls."""
+    base = _normalize_currency(base_currency)
+    quote = _normalize_currency(quote_currency)
+    if base == quote:
+        return Decimal("1")
+
+    direct_or_inverse = await _load_stored_direct_or_inverse(db, base, quote, requested_date)
+    if direct_or_inverse is not None:
+        return direct_or_inverse.rate
+
+    bridge = await _derive_from_bridge_rates(
+        db,
+        base,
+        quote,
+        requested_date,
+        settings.market_data_fx_bridge_currency,
+    )
+    if bridge is not None:
+        return bridge.rate
+
+    return None
+
+
 async def resolve_missing_fx_rate(
     db: AsyncSession,
     base_currency: str,

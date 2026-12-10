@@ -1,12 +1,31 @@
 from datetime import date
 from decimal import Decimal
+import json
+import zipfile
+from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import delete
 
+from src.config import settings
 from src.ledger import AccountType, Direction
-from src.reporting import generate_balance_sheet
+from src.reporting import (
+    PackageAssembler,
+    generate_balance_sheet,
+    package_snapshot_zip,
+)
 from src.reporting.base.balance_sheet_calculator import absorb_translation_rounding
 from src.reporting.extension import balance_sheet as balance_sheet_module
+from src.pricing import get_exchange_rate
+from src.pricing.extension import market_data as md_pkg
+from src.pricing.orm.market_data import FxRate
+from src.schemas import (
+    PersonalReportingFrameworkId,
+    PersonalReportPackageDocumentLifecycle,
+    PersonalReportPackageReadinessState,
+    PersonalReportPackageSnapshotStatus,
+)
 from tests.reporting._report_fixtures import make_entry, make_pair_entry, seed_accounts, seed_fx_rates
 
 USD_MID = "1.319330"
@@ -108,3 +127,242 @@ async def test_case_4_shape_translation_rounding_absorption(db, test_user_id, mo
 )
 def test_absorb_translation_rounding_bounds(cta: Decimal, residual: Decimal, count: int, expected: Decimal) -> None:
     assert absorb_translation_rounding(cta_adjustment=cta, residual=residual, rounded_figure_count=count) == expected
+
+
+def test_absorb_translation_rounding_refuses_real_imbalance_with_unrounded_delta() -> None:
+    assert absorb_translation_rounding(
+        cta_adjustment=Decimal("9.77"),
+        residual=Decimal("0.01"),
+        rounded_figure_count=20,
+        unrounded_delta=Decimal("0.01"),
+    ) == Decimal("9.77")
+    assert absorb_translation_rounding(
+        cta_adjustment=Decimal("9.77"),
+        residual=Decimal("0.01"),
+        rounded_figure_count=20,
+        unrounded_delta=Decimal("0.00003"),
+    ) == Decimal("9.78")
+
+
+async def test_one_cent_imbalance_fails_in_base_and_presentation_currency_with_equity_lines(db, test_user_id) -> None:
+    cash_sgd, cash_eur, eq_eur = await seed_accounts(
+        db,
+        test_user_id,
+        ("Cash SGD", AccountType.ASSET, "SGD"),
+        ("Cash EUR", AccountType.ASSET, "EUR"),
+        ("Equity EUR", AccountType.EQUITY, "EUR"),
+    )
+    await seed_fx_rates(
+        db,
+        ("EUR", "SGD", "1.500000", date(2025, 4, 1)),
+        ("EUR", "SGD", "1.560000", date(2025, 4, 30)),
+        ("USD", "SGD", "1.350000", date(2025, 4, 1)),
+        ("USD", "SGD", "1.300000", date(2025, 4, 30)),
+        ("EUR", "USD", "1.111111", date(2025, 4, 1)),
+        ("EUR", "USD", "1.200000", date(2025, 4, 30)),
+        commit=False,
+    )
+    # Deliberate 0.01 SGD real imbalance while foreign EUR equity + USD/SGD translation produce non-zero CTA.
+    db.add(
+        make_entry(
+            test_user_id,
+            date(2025, 4, 1),
+            "Faulty equity opening",
+            [
+                (cash_eur, Direction.DEBIT, "100.00", "EUR", Decimal("1.50")),
+                (eq_eur, Direction.CREDIT, "100.00", "EUR", Decimal("1.50")),
+                (cash_sgd, Direction.DEBIT, "0.01", "SGD", None),
+            ],
+        )
+    )
+    await db.commit()
+
+    bs_base = await generate_balance_sheet(
+        db, test_user_id, as_of_date=date(2025, 4, 30), currency="SGD", base_currency="SGD"
+    )
+    assert bs_base["is_balanced"] is False
+    assert abs(bs_base["equation_delta"]) >= Decimal("0.01")
+
+    bs_usd = await generate_balance_sheet(
+        db, test_user_id, as_of_date=date(2025, 4, 30), currency="USD", base_currency="SGD"
+    )
+    assert bs_usd["is_balanced"] is False
+    assert abs(bs_usd["equation_delta"]) >= Decimal("0.01")
+
+
+async def test_foreign_equity_cta_balances_across_base_and_presentation_currencies(db, test_user_id) -> None:
+    cash_usd, cash_eur, eq_eur, inc_usd = await seed_accounts(
+        db,
+        test_user_id,
+        ("Cash USD", AccountType.ASSET, "USD"),
+        ("Cash EUR", AccountType.ASSET, "EUR"),
+        ("Equity EUR", AccountType.EQUITY, "EUR"),
+        ("Income USD", AccountType.INCOME, "USD"),
+    )
+    await seed_fx_rates(
+        db,
+        ("EUR", "SGD", "1.500000", date(2025, 4, 1)),
+        ("EUR", "SGD", "1.560000", date(2025, 4, 30)),
+        ("USD", "SGD", "1.350000", date(2025, 4, 1)),
+        ("USD", "SGD", "1.320000", date(2025, 4, 15)),
+        ("USD", "SGD", "1.300000", date(2025, 4, 30)),
+        ("EUR", "USD", "1.111111", date(2025, 4, 1)),
+        ("EUR", "USD", "1.200000", date(2025, 4, 30)),
+        commit=False,
+    )
+    db.add_all(
+        [
+            make_entry(
+                test_user_id,
+                date(2025, 4, 1),
+                "Foreign equity open",
+                [
+                    (cash_eur, Direction.DEBIT, "100.00", "EUR", Decimal("1.50")),
+                    (eq_eur, Direction.CREDIT, "100.00", "EUR", Decimal("1.50")),
+                ],
+            ),
+            make_pair_entry(
+                test_user_id,
+                date(2025, 4, 15),
+                "USD revenue",
+                cash_usd,
+                inc_usd,
+                "200.00",
+                currency="USD",
+                fx_rate=Decimal("1.32"),
+            ),
+        ]
+    )
+    await db.commit()
+
+    for target in ("SGD", "USD", "EUR"):
+        bs = await generate_balance_sheet(
+            db, test_user_id, as_of_date=date(2025, 4, 30), currency=target, base_currency="SGD"
+        )
+        assert bs["is_balanced"] is True, (target, bs["equation_delta"])
+        assert bs["equation_delta"] == Decimal("0.00"), (target, bs["equation_delta"])
+
+
+async def test_offline_fx_allows_db_inverse_and_blocks_missing_fx_end_to_end(
+    db, test_user_id, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cash_usd, eq_sgd = await seed_accounts(
+        db,
+        test_user_id,
+        ("Cash USD", AccountType.ASSET, "USD"),
+        ("Equity SGD", AccountType.EQUITY, "SGD"),
+    )
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.350000", date(2025, 4, 1)),
+        ("USD", "SGD", "1.300000", date(2025, 4, 30)),
+        commit=False,
+    )
+    db.add(
+        make_entry(
+            test_user_id,
+            date(2025, 4, 1),
+            "USD opening",
+            [
+                (cash_usd, Direction.DEBIT, "100.00", "USD", Decimal("1.35")),
+                (eq_sgd, Direction.CREDIT, "135.00", "SGD", None),
+            ],
+        )
+    )
+    await db.commit()
+
+    def _forbid_network(*_args, **_kwargs):
+        raise AssertionError("External FX crawler must not run during offline reporting")
+
+    monkeypatch.setattr(settings, "market_data_lazy_fetch_enabled", False)
+    monkeypatch.setattr(md_pkg._providers, "_fetch_yahoo_or_derived_fx_rate", _forbid_network)
+
+    # DB stores USD/SGD only; inverse SGD/USD must still resolve offline with lazy_load=False, derive_stored=True.
+    inv_rate = await get_exchange_rate(db, "SGD", "USD", date(2025, 4, 30), lazy_load=False, derive_stored=True)
+    assert abs(inv_rate - (Decimal("1") / Decimal("1.300000"))) <= Decimal("0.000001")
+
+    # Delete FX rates on 2025-04-30 and assert reporting + package readiness fail closed as BLOCKED.
+    await db.execute(delete(FxRate).where(FxRate.rate_date >= date(2025, 4, 1)))
+    await db.commit()
+
+    bs = await generate_balance_sheet(
+        db, test_user_id, as_of_date=date(2025, 4, 30), currency="SGD", base_currency="SGD"
+    )
+    assert bs["is_balanced"] is False
+    assert any("missing_fx" in str(w.get("type", "")) for w in bs["fx_warnings"])
+
+    readiness = await PackageAssembler().evaluate_readiness(
+        db,
+        user_id=test_user_id,
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        start_date=date(2025, 4, 1),
+        end_date=date(2025, 4, 30),
+        as_of_date=date(2025, 4, 30),
+        currency="SGD",
+        base_currency="SGD",
+    )
+    assert readiness.state is PersonalReportPackageReadinessState.BLOCKED
+    assert any(b.code == "missing_fx_rates" for b in readiness.blockers)
+
+    empty_table = SimpleNamespace(lines=[], totals={})
+    fake_snapshot = SimpleNamespace(
+        id=test_user_id,
+        currency="SGD",
+        as_of_date=date(2025, 4, 30),
+        status=PersonalReportPackageSnapshotStatus.DRAFT,
+        document=SimpleNamespace(
+            readiness=readiness,
+            lifecycle=PersonalReportPackageDocumentLifecycle.PREVIEW,
+            sections=SimpleNamespace(
+                balance_sheet=SimpleNamespace(
+                    as_of_date=date(2025, 4, 30),
+                    currency="SGD",
+                    assets=[],
+                    liabilities=[],
+                    equity=[],
+                    total_assets=Decimal("0.00"),
+                    total_liabilities=Decimal("0.00"),
+                    total_equity=Decimal("0.00"),
+                    net_income=Decimal("0.00"),
+                    unrealized_fx_gain_loss=Decimal("0.00"),
+                    cta_adjustment=Decimal("0.00"),
+                    equation_delta=Decimal("0.00"),
+                ),
+                income_statement=SimpleNamespace(
+                    start_date=date(2025, 4, 1),
+                    end_date=date(2025, 4, 30),
+                    currency="SGD",
+                    income=[],
+                    expenses=[],
+                    total_income=Decimal("0.00"),
+                    total_expenses=Decimal("0.00"),
+                    net_income=Decimal("0.00"),
+                    line_items=empty_table,
+                ),
+                cash_flow=SimpleNamespace(
+                    start_date=date(2025, 4, 1),
+                    end_date=date(2025, 4, 30),
+                    currency="SGD",
+                    operating=[],
+                    investing=[],
+                    financing=[],
+                    summary=SimpleNamespace(
+                        operating_activities=Decimal("0.00"),
+                        investing_activities=Decimal("0.00"),
+                        financing_activities=Decimal("0.00"),
+                        net_cash_flow=Decimal("0.00"),
+                        beginning_cash=Decimal("0.00"),
+                        ending_cash=Decimal("0.00"),
+                        fx_effect=Decimal("0.00"),
+                        unclassified_cash=Decimal("0.00"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    archive = package_snapshot_zip(fake_snapshot)  # type: ignore[arg-type]
+    with zipfile.ZipFile(BytesIO(archive), "r") as zf:
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    assert manifest["status"] == "draft"
+    assert manifest["readiness"] == "blocked"
+    assert any(b["code"] == "missing_fx_rates" for b in manifest["blockers"])

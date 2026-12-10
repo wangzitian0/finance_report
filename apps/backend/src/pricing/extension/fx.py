@@ -74,6 +74,7 @@ class ExchangeRateLookup(Protocol):
         rate_date: date,
         *,
         lazy_load: bool = False,
+        derive_stored: bool = False,
     ) -> Awaitable[Decimal]: ...
 
 
@@ -89,13 +90,16 @@ async def get_exchange_rate(
     rate_date: date,
     *,
     lazy_load: bool = False,
+    derive_stored: bool = False,
 ) -> Decimal:
     """The resolved FX rate for ``base_currency``/``quote_currency`` as of ``rate_date``.
 
     With ``lazy_load=True`` a miss first falls back to the in-package crawler
     (``resolve_missing_fx_rate``: stored inverse/bridge derivation, then an
     optional provider fetch — persisting what it finds), preserving the
-    retired ``services/fx.py`` lazy path's behavior. Raises
+    retired ``services/fx.py`` lazy path's behavior. With ``derive_stored=True``
+    and ``lazy_load=False``, stored DB inverse/bridge pairs are derived read-only
+    without network fetches or DB writes. Raises
     :class:`~src.pricing.base.errors.NoObservationError` (propagated from
     ``resolve()``) when no eligible observation exists even after the
     fallback — never returns a silently-wrong rate.
@@ -108,23 +112,32 @@ async def get_exchange_rate(
     subject = PriceableSubject.currency_pair(base, quote)
     repo = SqlObservationRepository(db)
     candidates = await repo.candidates(subject, rate_date)
-    should_resolve_missing = not candidates and lazy_load
-    if not should_resolve_missing and lazy_load and not any(c.as_of == rate_date for c in candidates):
+    should_derive_or_fetch = not candidates and (lazy_load or derive_stored)
+    if (
+        not should_derive_or_fetch
+        and (lazy_load or derive_stored)
+        and not any(c.as_of == rate_date for c in candidates)
+    ):
         inverse_observations = await repo.candidates(PriceableSubject.currency_pair(quote, base), rate_date)
         best_direct = max((c.as_of for c in candidates), default=date.min)
         best_inverse = max((c.as_of for c in inverse_observations), default=date.min)
-        should_resolve_missing = best_inverse > best_direct
-    if should_resolve_missing:
+        should_derive_or_fetch = best_inverse > best_direct
+    if should_derive_or_fetch:
         # Deferred import: market_data composes this module's siblings, so a
         # module-level import would be a cycle waiting to happen.
-        from src.pricing.extension.market_data.service import resolve_missing_fx_rate
+        from src.pricing.extension.market_data.service import resolve_missing_fx_rate, resolve_stored_fx_rate
 
-        rate = await resolve_missing_fx_rate(db, base, quote, rate_date)
-        if rate is not None and not candidates:
-            return rate if isinstance(rate, Decimal) else Decimal(str(rate))
-        candidates = await repo.candidates(subject, rate_date)
-        if not candidates and rate is not None:
-            return rate if isinstance(rate, Decimal) else Decimal(str(rate))
+        if lazy_load:
+            rate = await resolve_missing_fx_rate(db, base, quote, rate_date)
+            if rate is not None and not candidates:
+                return rate if isinstance(rate, Decimal) else Decimal(str(rate))
+            candidates = await repo.candidates(subject, rate_date)
+            if not candidates and rate is not None:
+                return rate if isinstance(rate, Decimal) else Decimal(str(rate))
+        elif derive_stored:
+            stored_rate = await resolve_stored_fx_rate(db, base, quote, rate_date)
+            if stored_rate is not None:
+                return stored_rate
     try:
         observation = resolve(subject, rate_date, ResolutionPolicy(), candidates)
     except NoObservationError as exc:
@@ -141,6 +154,7 @@ async def get_exchange_rate_series(
     rate_dates: Sequence[date],
     *,
     lazy_load: bool = False,
+    derive_stored: bool = False,
 ) -> dict[date, Decimal]:
     """Return the ``get_exchange_rate`` result for each date in ``rate_dates``.
 
@@ -183,7 +197,9 @@ async def get_exchange_rate_series(
     rates: dict[date, Decimal] = {}
     for rate_date in uncovered:
         try:
-            rates[rate_date] = await get_exchange_rate(db, base, quote, rate_date, lazy_load=lazy_load)
+            rates[rate_date] = await get_exchange_rate(
+                db, base, quote, rate_date, lazy_load=lazy_load, derive_stored=derive_stored
+            )
         except PricingError:
             continue
     covered = [d for d in ordered if d not in uncovered_set]
@@ -205,6 +221,7 @@ async def get_average_rate(
     *,
     fx_warnings: list[FxWarning] | None = None,
     lazy_load: bool = False,
+    derive_stored: bool = False,
 ) -> Decimal:
     """The mean rate observed in ``[start_date, end_date]``, falling back to
     ``get_exchange_rate(end_date)`` when nothing was observed in the range.
@@ -245,7 +262,7 @@ async def get_average_rate(
                 "end_date": end_date.isoformat(),
             },
         )
-        return await get_exchange_rate(db, base, quote, end_date, lazy_load=lazy_load)
+        return await get_exchange_rate(db, base, quote, end_date, lazy_load=lazy_load, derive_stored=derive_stored)
     return sum(in_range, Decimal("0")) / len(in_range)
 
 
@@ -337,10 +354,17 @@ class PrefetchedFxRates:
     cache: scope-local, explicit, and dropped with the report request.
     """
 
-    def __init__(self, fx_warnings: list[FxWarning] | None = None, *, lazy_load: bool = False) -> None:
+    def __init__(
+        self,
+        fx_warnings: list[FxWarning] | None = None,
+        *,
+        lazy_load: bool = False,
+        derive_stored: bool = False,
+    ) -> None:
         self._rates: dict[str, Decimal] = {}
         self._fx_warnings = fx_warnings
         self._lazy_load = lazy_load
+        self._derive_stored = derive_stored
 
     @staticmethod
     def _key(
@@ -417,6 +441,7 @@ class PrefetchedFxRates:
                 a_end,
                 fx_warnings=self._fx_warnings,
                 lazy_load=self._lazy_load,
+                derive_stored=self._derive_stored,
             )
             self.set_rate(base, quote, r_date, rate, a_start, a_end)
 
@@ -426,12 +451,16 @@ class PrefetchedFxRates:
                 for r_date in dates:
                     self.set_rate(base, quote, r_date, Decimal("1"))
                 continue
-            rates = await get_exchange_rate_series(db, base, quote, dates, lazy_load=self._lazy_load)
+            rates = await get_exchange_rate_series(
+                db, base, quote, dates, lazy_load=self._lazy_load, derive_stored=self._derive_stored
+            )
             for r_date in dates:
                 if r_date in rates:
                     self.set_rate(base, quote, r_date, rates[r_date])
                 else:
-                    rate = await get_exchange_rate(db, base, quote, r_date, lazy_load=self._lazy_load)
+                    rate = await get_exchange_rate(
+                        db, base, quote, r_date, lazy_load=self._lazy_load, derive_stored=self._derive_stored
+                    )
                     self.set_rate(base, quote, r_date, rate)
 
 

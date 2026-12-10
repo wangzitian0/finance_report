@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import re
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -81,6 +82,9 @@ def _excluded_holdings(excluded_lines: Sequence[dict]) -> list[dict[str, object]
     return rows
 
 
+_MISSING_FX_PAIR_RE = re.compile(r"Missing FX rate for ([A-Z]{3})/([A-Z]{3})")
+
+
 async def _compute_unrealized_fx_gain_loss(
     db: AsyncSession,
     user_id: UUID,
@@ -89,6 +93,7 @@ async def _compute_unrealized_fx_gain_loss(
     target_currency: str,
     base_currency: str | None = None,
     fx_warnings: list[FxWarning] | None = None,
+    quantize: bool = True,
 ) -> Decimal:
     """Compute unrealized FX gain/loss in target_currency as of as_of_date."""
     normalized_target = _normalize_currency(target_currency)
@@ -98,13 +103,18 @@ async def _compute_unrealized_fx_gain_loss(
         base_curr = require_base_currency(getattr(fx_revaluation, "base_currency", None) or base_currency)
         if normalized_target != base_curr:
             try:
-                rate = await get_exchange_rate(db, base_curr, normalized_target, as_of_date, lazy_load=True)
+                rate = await get_exchange_rate(
+                    db, base_curr, normalized_target, as_of_date, lazy_load=False, derive_stored=True
+                )
                 raw_unrealized = raw_unrealized * rate
             except PricingError as exc:
                 if fx_warnings is not None:
                     fx_warnings.append(
                         {
                             "type": "missing_fx_rate_target_currency",
+                            "base_currency": base_curr,
+                            "quote_currency": normalized_target,
+                            "rate_date": as_of_date.isoformat(),
                             "as_of_date": as_of_date.isoformat(),
                             "message": str(exc),
                         }
@@ -114,26 +124,29 @@ async def _compute_unrealized_fx_gain_loss(
                     error_id=ErrorIds.REPORT_FX_FALLBACK,
                     error=str(exc),
                 )
-                raw_unrealized = Decimal("0.00")
-        return _quantize_money(raw_unrealized)
+                return Decimal("0.00") if quantize else Decimal("0")
+        return _quantize_money(raw_unrealized) if quantize else raw_unrealized
     except RevaluationError as exc:
         if "Missing FX rate" not in str(exc):
             raise ReportError(str(exc)) from exc
         if fx_warnings is not None:
-            fx_warnings.append(
-                {
-                    "type": "missing_fx_revaluation_partial_skip",
-                    "as_of_date": as_of_date.isoformat(),
-                    "message": str(exc),
-                }
-            )
+            warning: FxWarning = {
+                "type": "missing_fx_revaluation_partial_skip",
+                "as_of_date": as_of_date.isoformat(),
+                "message": str(exc),
+            }
+            match = _MISSING_FX_PAIR_RE.search(str(exc))
+            if match:
+                warning["base_currency"] = match.group(1)
+                warning["quote_currency"] = match.group(2)
+            fx_warnings.append(warning)
         logger.warning(
             "Skipping unrealized FX revaluation because FX rate is unavailable",
             error_id=ErrorIds.REPORT_FX_FALLBACK,
             as_of_date=as_of_date.isoformat(),
             error=str(exc),
         )
-        return Decimal("0.00")
+        return Decimal("0.00") if quantize else Decimal("0")
 
 
 async def generate_balance_sheet(
@@ -243,18 +256,20 @@ async def generate_balance_sheet(
     net_income = _quantize_money(net_income_raw)
     is_presentation_currency = target_currency.upper() != base_curr
     is_multicurrency = bool(included_ledger_currencies - {target_currency})
-    unrealized_fx = (
-        Decimal("0.00")
-        if is_presentation_currency and not is_multicurrency
-        else await _compute_unrealized_fx_gain_loss(
+    if is_presentation_currency and not is_multicurrency:
+        unrealized_fx_raw = Decimal("0")
+        unrealized_fx = Decimal("0.00")
+    else:
+        unrealized_fx_raw = await _compute_unrealized_fx_gain_loss(
             db,
             user_id,
             as_of_date=as_of_date,
             target_currency=target_currency,
             base_currency=base_curr,
             fx_warnings=fx_warnings,
+            quantize=False,
         )
-    )
+        unrealized_fx = _quantize_money(unrealized_fx_raw)
     net_worth_adjustment = _quantize_money(
         _line_total(portfolio_adjustments)
         + _line_total(valuation_assets)
@@ -262,21 +277,34 @@ async def generate_balance_sheet(
         + excluded_ledger_liabilities
     )
 
-    if is_presentation_currency and is_multicurrency:
-        cta_adjustment = _quantize_money(
-            total_assets - (total_liabilities + total_equity + net_income + unrealized_fx + net_worth_adjustment)
+    if is_multicurrency:
+        equity_translation_variance_raw = await _aggregate_equity_translation_variance_sql(
+            db, user_id, target_currency, as_of_date, base_currency=base_curr, fx_warnings=fx_warnings, quantize=False
         )
-    elif is_multicurrency:
-        equity_translation_variance = await _aggregate_equity_translation_variance_sql(
-            db, user_id, target_currency, as_of_date, base_currency=base_curr, fx_warnings=fx_warnings
-        )
-        cta_adjustment = calculate_currency_translation_adjustment(
+        cta_unrounded = calculate_currency_translation_adjustment(
             is_multicurrency=is_multicurrency,
             pnl_translation_variance=pnl_translation_variance,
-            unrealized_fx=unrealized_fx,
-            equity_translation_variance=equity_translation_variance,
+            unrealized_fx=unrealized_fx_raw,
+            equity_translation_variance=equity_translation_variance_raw,
+            quantize=False,
         )
-        if cta_adjustment != Decimal("0.00") or unrealized_fx != Decimal("0.00"):
+        cta_adjustment = _quantize_money(cta_unrounded)
+        if cta_adjustment != Decimal("0.00") or unrealized_fx != Decimal("0.00") or cta_unrounded != Decimal("0"):
+            ledger_assets_raw = sum(
+                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.ASSET),
+                Decimal("0"),
+            )
+            ledger_liabilities_raw = sum(
+                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.LIABILITY),
+                Decimal("0"),
+            )
+            ledger_equity_raw = sum(
+                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.EQUITY),
+                Decimal("0"),
+            )
+            unrounded_delta = ledger_assets_raw - (
+                ledger_liabilities_raw + ledger_equity_raw + net_income_raw + unrealized_fx_raw + cta_unrounded
+            )
             rounding_residual = calculate_balance_sheet_equation(
                 total_assets=total_assets,
                 total_liabilities=total_liabilities,
@@ -290,6 +318,7 @@ async def generate_balance_sheet(
                 cta_adjustment=cta_adjustment,
                 residual=rounding_residual,
                 rounded_figure_count=len(assets) + len(liabilities) + len(equity) + 4,
+                unrounded_delta=unrounded_delta,
             )
     else:
         cta_adjustment = Decimal("0.00")

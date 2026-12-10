@@ -81,3 +81,31 @@ def test_articulation_verifier_respects_line_rounding_tolerance() -> None:
     )
     assert verdict.net_income_aligned is True
     assert verdict.is_articulated is True
+
+
+def test_articulation_verifier_catches_spoofed_bs_cf_bridge_bs_cash_and_net_worth_rollforward() -> None:
+    spoofed = verify_three_statement_articulation(
+        **_clean_kwargs(
+            balance_sheet_is_balanced=True,
+            balance_sheet_equation_delta=Decimal("0.00"),
+            balance_sheet_total_assets=Decimal("1000.00"),
+            balance_sheet_total_liabilities=Decimal("100.00"),
+            balance_sheet_total_equity=Decimal("200.00"),
+            balance_sheet_net_income=Decimal("1200.00"),
+            cash_flow_bridge_reconciles=False,
+            cash_flow_discrepancy=Decimal("2.50"),
+            balance_sheet_cash_total=Decimal("895.00"),
+            prior_balance_sheet_net_worth=Decimal("1000.00"),
+            ending_balance_sheet_net_worth=Decimal("1420.00"),
+            period_equity_and_valuation_delta=Decimal("0.00"),
+        )  # type: ignore[arg-type]
+    )
+    assert spoofed.is_articulated is False
+    assert spoofed.is_balanced is False
+    assert spoofed.cash_rollforward_aligned is False
+    assert {f.code for f in spoofed.failures} == {
+        "balance_sheet_equation_failed",
+        "cash_flow_bridge_failed",
+        "cash_flow_balance_sheet_mismatch",
+        "net_worth_rollforward_failed",
+    }

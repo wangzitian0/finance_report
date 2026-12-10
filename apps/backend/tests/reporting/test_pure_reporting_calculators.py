@@ -128,7 +128,7 @@ def test_balance_sheet_equation_calculator(kwargs: dict, expected_balanced: bool
                 "unrealized_fx": Decimal("262.73"),
                 "equity_translation_variance": Decimal("0.00"),
             },
-            Decimal("0.00"),
+            Decimal("-262.73"),
         ),
         ({"is_multicurrency": True, "pnl_translation_variance": Decimal("9.78")}, Decimal("9.78")),
         (

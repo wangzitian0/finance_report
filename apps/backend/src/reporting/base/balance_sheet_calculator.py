@@ -30,6 +30,7 @@ def calculate_currency_translation_adjustment(
     pnl_translation_variance: Decimal | None = None,
     unrealized_fx: Decimal | None = None,
     equity_translation_variance: Decimal | None = None,
+    quantize: bool = True,
 ) -> Decimal:
     """Calculate the Foreign Currency Translation Adjustment (CTA).
 
@@ -46,17 +47,20 @@ def calculate_currency_translation_adjustment(
     CTA is determined strictly from translation variances and unrealized FX rather
     than circularly plugging balance sheet totals.
     """
-    if not is_multicurrency or (not pnl_translation_variance and not equity_translation_variance):
+    if not is_multicurrency or (not pnl_translation_variance and not equity_translation_variance and not unrealized_fx):
         return Decimal("0.00")
 
     pnl_var = pnl_translation_variance or Decimal("0.00")
     ufx = unrealized_fx or Decimal("0.00")
     eq_var = equity_translation_variance or Decimal("0.00")
-    return to_money(pnl_var - ufx + eq_var)
+    raw = pnl_var - ufx + eq_var
+    return to_money(raw) if quantize else raw
 
 
 #: Largest rounding error that one quantized money figure can carry: half of one cent.
 HALF_CENT = Decimal("0.005")
+#: Guard against swallowing real imbalances when checking unrounded identity before rounding absorption.
+UNROUNDED_IDENTITY_TOLERANCE = Decimal("0.001")
 
 
 def absorb_translation_rounding(
@@ -64,17 +68,18 @@ def absorb_translation_rounding(
     cta_adjustment: Decimal,
     residual: Decimal,
     rounded_figure_count: int,
+    unrounded_delta: Decimal | None = None,
+    unrounded_tolerance: Decimal = UNROUNDED_IDENTITY_TOLERANCE,
 ) -> Decimal:
-    """Move a cent-level rounding residual of a translated report into the CTA reserve (#2473).
+    """Move a cent-level rounding residual of a translated report into the CTA reserve (#2473, #3380).
 
     Each account line is rounded to the cent. Net income, unrealized FX and CTA are
     rounded from unrounded sums. The two sides can differ by a few cents although the
-    unrounded books balance. The residual is a rounding artefact of translation, so
-    the translation reserve takes it.
-
-    The residual moves only when it fits the rounding bound: half a cent for each
-    rounded figure. A larger residual is a real imbalance and stays in the equation delta.
+    unrounded books balance. When ``unrounded_delta`` is provided, the books must first
+    satisfy the accounting equation before any quantization residual is absorbed.
     """
+    if unrounded_delta is not None and abs(unrounded_delta) > unrounded_tolerance:
+        return cta_adjustment
     if residual == 0 or abs(residual) > HALF_CENT * rounded_figure_count:
         return cta_adjustment
     return to_money(cta_adjustment + residual)
@@ -89,7 +94,7 @@ def calculate_balance_sheet_equation(
     unrealized_fx: Decimal,
     net_worth_adjustment: Decimal,
     cta_adjustment: Decimal = Decimal("0.00"),
-    balance_tolerance: Decimal = Decimal("0.05"),
+    balance_tolerance: Decimal = Decimal("0.00"),
 ) -> BalanceSheetTotals:
     """Evaluate the balance sheet accounting equation with zero side-effects.
 

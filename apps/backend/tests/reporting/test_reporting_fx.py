@@ -365,6 +365,19 @@ async def test_reports_lazy_resolve_missing_hkd_sgd_from_bridge_rates(db: AsyncS
         Decimal("135.00"),
         True,
     )
+    # Report reads resolve bridge rates read-only without mutating fx_rates (#3380).
+    from src.pricing import get_exchange_rate
+
+    derived_before = (
+        await db.execute(
+            select(FxRate).where(
+                FxRate.base_currency == "HKD", FxRate.quote_currency == "SGD", FxRate.rate_date == date(2025, 6, 30)
+            )
+        )
+    ).scalar_one_or_none()
+    assert derived_before is None
+
+    assert await get_exchange_rate(db, "HKD", "SGD", date(2025, 6, 30), lazy_load=True) == Decimal("0.173077")
     derived = (
         await db.execute(
             select(FxRate).where(
