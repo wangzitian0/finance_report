@@ -22,6 +22,7 @@ settings = src.config.settings
 __all__ = ["StorageError", "StorageService", "redact_presigned_url"]
 
 _T = TypeVar("_T")
+_REAL_BOTO3_CLIENT = boto3.client
 _S3_CLIENT_CACHE: dict[tuple[str, str, str, str, str], tuple[Any, S3 | None]] = {}
 _S3_CLIENT_CACHE_LOCK = threading.Lock()
 
@@ -48,6 +49,7 @@ def _build_s3_client(
 ) -> tuple[Any, S3 | None]:
     if isinstance(endpoint_url, str) and endpoint_url.strip():
         normalized_endpoint = endpoint_url.strip()
+        use_cache = boto3.client is _REAL_BOTO3_CLIENT
         cache_key = (
             bucket,
             normalized_endpoint,
@@ -55,10 +57,11 @@ def _build_s3_client(
             secret_access_key or "",
             region,
         )
-        with _S3_CLIENT_CACHE_LOCK:
-            cached = _S3_CLIENT_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
+        if use_cache:
+            with _S3_CLIENT_CACHE_LOCK:
+                cached = _S3_CLIENT_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
         use_env = (
             os.environ.get("S3_ENDPOINT", "").strip() == normalized_endpoint
             and os.environ.get("S3_BUCKET", "").strip() == bucket
@@ -79,6 +82,8 @@ def _build_s3_client(
             )
         )
         built = (sdk_s3.client(), sdk_s3)
+        if not use_cache:
+            return built
         with _S3_CLIENT_CACHE_LOCK:
             return _S3_CLIENT_CACHE.setdefault(cache_key, built)
     # Moto-backed tests unset `s3_endpoint` (None) so boto3 routes requests in-process without a live server.
