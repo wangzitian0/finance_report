@@ -421,3 +421,50 @@ async def test_post_order_and_decimal_scale_invariants(client: AsyncClient, db: 
     ):
         with pytest.raises(ValidationError, match=match):
             anchored_posting._at_stored_scale(data)
+
+
+async def test_submit_anchored_journal_entries_batch_validates_and_rejects_superseded(
+    db: AsyncSession, test_user
+) -> None:
+    uid = test_user.id
+    _, t1, _, _, repo, cmd1 = await _seed_anchored(db, uid, "Batch anchored 1")
+    _, t2, obs2, _, _, cmd2 = await _seed_anchored(db, uid, "Batch anchored 2")
+    assert repo is not None
+    # Use the shared repository on the session so get_many + current_decisions resolve both anchors.
+    entries = await anchored_posting.submit_anchored_journal_entries(
+        db,
+        user_id=uid,
+        commands=[cmd1, cmd2],
+        base_currency="SGD",
+        trace_repository=repo,
+    )
+    assert len(entries) == 2
+    assert {e.decision_anchor_id for e in entries} == {
+        cmd1.decision_anchor.decision_id,
+        cmd2.decision_anchor.decision_id,
+    }
+
+    superseded = TraceRecord.observation(
+        scope=obs2.scope,
+        target=VersionedTraceRef(t2.kind, t2.id, "v2"),
+        target_class=TraceTargetClass.FINANCIAL,
+        assertion=obs2.assertion,
+        authority=obs2.authority,
+        result=TraceResult.PASS,
+        execution_id="batch-supersede-obs",
+        evidence_manifest_digest="5" * 64,
+        occurred_at=datetime(2026, 7, 19, tzinfo=UTC),
+        score=None,
+        reason_code="batch-superseded",
+        supersedes_id=obs2.record_id,
+    )
+    await repo.append(superseded)
+    _, _, _, _, _, cmd3 = await _seed_anchored(db, uid, "Batch anchored 3")
+    with pytest.raises(DecisionAnchorError, match="current authority decision"):
+        await anchored_posting.submit_anchored_journal_entries(
+            db,
+            user_id=uid,
+            commands=[cmd2, cmd3],
+            base_currency="SGD",
+            trace_repository=repo,
+        )

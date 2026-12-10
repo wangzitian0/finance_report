@@ -244,6 +244,44 @@ class SqlTraceRecordRepository:
             raise TraceRecordPersistenceError("ambiguous physical TraceRecord decision head")
         return set(heads)
 
+    async def get_many(self, scope: TraceScope, record_ids: Collection[UUID]) -> dict[UUID, TraceRecord]:
+        """Batch-load records into the session cache and return found records keyed by ID."""
+        wanted = set(record_ids)
+        if not wanted:
+            return {}
+        try:
+            resolved: dict[UUID, TraceRecord] = {}
+            missing: list[UUID] = []
+            for record_id in sorted(wanted, key=str):
+                cached = self._cache.get((scope, record_id))
+                if cached is not None:
+                    resolved[record_id] = cached
+                else:
+                    missing.append(record_id)
+            if not missing:
+                return resolved
+            rows: list[TraceRecordRow] = []
+            for chunk in _chunks(missing, _READ_CHUNK_SIZE):
+                rows.extend(
+                    (
+                        await self._db.execute(
+                            select(TraceRecordRow)
+                            .where(TraceRecordRow.scope_kind == scope.kind)
+                            .where(TraceRecordRow.scope_id == scope.id)
+                            .where(TraceRecordRow.id.in_(chunk))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            for record in await self._restore_batch(scope, rows):
+                resolved[record.record_id] = record
+            return resolved
+        except TraceRecordPersistenceError:
+            raise
+        except (SQLAlchemyError, TraceRecordValidationError, RuntimeError) as exc:
+            raise TraceRecordPersistenceError(f"TraceRecord batch read failed: {exc}") from exc
+
     async def get(self, scope: TraceScope, record_id: UUID) -> TraceRecord | None:
         cached = self._cache.get((scope, record_id))
         if cached is not None:

@@ -361,3 +361,42 @@ async def test_password_and_jwt_token_lifecycle() -> None:
     assert decode_access_token("not.a.valid.jwt.token") is None
     assert decode_access_token("") is None
     assert decode_access_token(None) is None
+
+
+async def test_get_db_shares_session_with_get_current_user_id(db: AsyncSession, test_user, monkeypatch) -> None:
+    import src.database as database_mod
+    import src.identity.extension.auth as auth_mod
+
+    checkouts = 0
+    real_maker = database_mod.get_session_maker()
+
+    def counting_maker():
+        nonlocal checkouts
+        checkouts += 1
+        return real_maker()
+
+    monkeypatch.setattr(database_mod, "get_session_maker", lambda: counting_maker)
+    monkeypatch.setattr(auth_mod, "get_session_maker", lambda: counting_maker)
+    request = Request({"type": "http", "method": "GET", "path": "/accounts", "headers": [], "client": ("127.0.0.1", 1)})
+    token = create_access_token(data={"sub": str(test_user.id)})
+
+    gen = database_mod.get_db(request)
+    await anext(gen)
+    try:
+        resolved = await get_current_user_id(request=request, token=token, db=None)
+    finally:
+        await gen.aclose()
+
+    assert resolved == test_user.id
+    assert checkouts == 1
+    assert getattr(request.state, database_mod.AUTH_REUSABLE_DB_STATE_KEY) is None
+
+    ro_gen = database_mod.get_db_readonly(request)
+    await anext(ro_gen)
+    try:
+        missing = create_access_token(data={"sub": str(uuid4())})
+        with pytest.raises(UnauthorizedError, match="User not found"):
+            await get_current_user_id(request=request, token=missing, db=None)
+    finally:
+        await ro_gen.aclose()
+    assert checkouts == 2

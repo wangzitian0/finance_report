@@ -22,6 +22,8 @@ settings = src.config.settings
 __all__ = ["StorageError", "StorageService", "redact_presigned_url"]
 
 _T = TypeVar("_T")
+_S3_CLIENT_CACHE: dict[tuple[str, str, str, str, str], tuple[Any, S3 | None]] = {}
+_S3_CLIENT_CACHE_LOCK = threading.Lock()
 
 
 def redact_presigned_url(url: str | None) -> str | None:
@@ -45,8 +47,20 @@ def _build_s3_client(
     region: str,
 ) -> tuple[Any, S3 | None]:
     if isinstance(endpoint_url, str) and endpoint_url.strip():
+        normalized_endpoint = endpoint_url.strip()
+        cache_key = (
+            bucket,
+            normalized_endpoint,
+            access_key_id or "",
+            secret_access_key or "",
+            region,
+        )
+        with _S3_CLIENT_CACHE_LOCK:
+            cached = _S3_CLIENT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         use_env = (
-            os.environ.get("S3_ENDPOINT", "").strip() == endpoint_url.strip()
+            os.environ.get("S3_ENDPOINT", "").strip() == normalized_endpoint
             and os.environ.get("S3_BUCKET", "").strip() == bucket
             and os.environ.get("S3_ACCESS_KEY", "").strip() == (access_key_id or "")
             and os.environ.get("S3_SECRET_KEY", "").strip() == (secret_access_key or "")
@@ -57,14 +71,16 @@ def _build_s3_client(
             if use_env
             else S3(
                 bucket=bucket,
-                endpoint_url=endpoint_url,
+                endpoint_url=normalized_endpoint,
                 access_key_id=access_key_id or "",
                 secret_access_key=secret_access_key or "",
                 region=region,
                 use_path_style=True,
             )
         )
-        return sdk_s3.client(), sdk_s3
+        built = (sdk_s3.client(), sdk_s3)
+        with _S3_CLIENT_CACHE_LOCK:
+            return _S3_CLIENT_CACHE.setdefault(cache_key, built)
     # Moto-backed tests unset `s3_endpoint` (None) so boto3 routes requests in-process without a live server.
     cfg = BotocoreConfig(
         region_name=region,

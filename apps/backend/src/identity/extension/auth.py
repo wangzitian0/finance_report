@@ -20,7 +20,7 @@ from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.database import get_session_maker
+from src.database import AUTH_REUSABLE_DB_STATE_KEY, get_session_maker
 from src.identity.base.types import AUTH_COOKIE_NAME
 from src.identity.extension.observability import bind_authenticated_user_context
 from src.identity.extension.security import decode_access_token
@@ -64,10 +64,15 @@ async def get_current_user_id(
         log_security_warning(logger, "auth.failure", reason="invalid_subject")
         raise UnauthorizedError("Invalid user ID format in token", headers={"WWW-Authenticate": "Bearer"}) from exc
 
-    # Performance optimization: verify user existence in a short self-contained session so
-    # streaming/read endpoints never keep an idle transaction open for the request lifetime.
-    if db is not None:
-        user_exists = await SqlUserRepository(db).exists(user_uuid)
+    # Reuse the request's already-open DB session when available so authenticated endpoints
+    # avoid a second pool checkout and pool_pre_ping; fall back to a short session for streams.
+    reusable_db = (
+        db
+        if db is not None
+        else (getattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, None) if request is not None else None)
+    )
+    if reusable_db is not None:
+        user_exists = await SqlUserRepository(reusable_db).exists(user_uuid)
     else:
         async with get_session_maker()() as auth_db:
             user_exists = await SqlUserRepository(auth_db).exists(user_uuid)

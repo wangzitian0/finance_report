@@ -192,8 +192,9 @@ export default function UnmatchedBoard() {
       );
       setPostedEntry(entry);
       setError(null);
-      void invalidateLedgerDerivedQueries(queryClient);
+      removeFromList(selected.id);
       await refresh();
+      void invalidateLedgerDerivedQueries(queryClient);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Failed to save transaction review.");
     } finally {

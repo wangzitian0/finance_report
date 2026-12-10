@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 from typing import cast
 
+from fastapi import Request
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -120,10 +121,16 @@ def get_session_maker() -> async_sessionmaker[AsyncSession]:
     return _test_session_maker or async_session_maker
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
+AUTH_REUSABLE_DB_STATE_KEY = "_auth_reusable_db"
+
+
+async def get_db(request: Request = cast(Request, None)) -> AsyncGenerator[AsyncSession, None]:
     """Dependency for read-write database session (commits on clean exit, rolls back on error)."""
     maker = get_session_maker()
     async with maker() as session:
+        previous = getattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, None) if request is not None else None
+        if request is not None:
+            setattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, session)
         try:
             yield session
             if isinstance(session, AsyncSession) and session.in_transaction():
@@ -133,16 +140,23 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
                 await session.rollback()
             raise
         finally:
+            if request is not None:
+                setattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, previous)
             await session.close()
 
 
-async def get_db_readonly() -> AsyncGenerator[AsyncSession, None]:
+async def get_db_readonly(request: Request = cast(Request, None)) -> AsyncGenerator[AsyncSession, None]:
     """Dependency for read-only database session (rolls back instead of committing)."""
     maker = get_session_maker()
     async with maker() as session:
+        previous = getattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, None) if request is not None else None
+        if request is not None:
+            setattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, session)
         try:
             yield session
         finally:
+            if request is not None:
+                setattr(request.state, AUTH_REUSABLE_DB_STATE_KEY, previous)
             if isinstance(session, AsyncSession) and session.in_transaction():
                 await session.rollback()
             await session.close()

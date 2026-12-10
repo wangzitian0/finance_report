@@ -581,16 +581,11 @@ async def validate_manual_journal_entry_for_post(
     )
 
 
-async def validate_decision_anchor(
-    repository: Any,
-    *,
-    user_id: UUID,
+def _assert_record_matches_anchor(
+    record: TraceRecord | None,
     anchor: DecisionAnchor,
-    expected_target: VersionedTraceRef | None = None,
-) -> None:
-    """Fail closed unless the persisted decision is current for this tenant and target."""
-    scope = TraceScope.tenant(user_id)
-    record = await repository.get(scope, anchor.decision_id)
+    expected_target: VersionedTraceRef | None,
+) -> TraceRecord:
     if record is None:
         raise DecisionAnchorError("decision anchor does not belong to the requested tenant")
     if record.record_type is not TraceRecordType.DECISION or record.result is not TraceResult.AUTHORITATIVE:
@@ -603,9 +598,48 @@ async def validate_decision_anchor(
         raise DecisionAnchorError("decision anchor policy version does not match the persisted decision")
     if expected_target is not None and anchor.target != expected_target:
         raise DecisionAnchorError("decision anchor target does not match the command source target")
+    return record
+
+
+async def validate_decision_anchor(
+    repository: Any,
+    *,
+    user_id: UUID,
+    anchor: DecisionAnchor,
+    expected_target: VersionedTraceRef | None = None,
+) -> None:
+    """Fail closed unless the persisted decision is current for this tenant and target."""
+    scope = TraceScope.tenant(user_id)
+    record = _assert_record_matches_anchor(await repository.get(scope, anchor.decision_id), anchor, expected_target)
     current = await repository.current_decision(scope, record.lineage)
     if current is None or current.record_id != record.record_id:
         raise DecisionAnchorError("decision anchor is no longer the current authority decision")
+
+
+async def validate_decision_anchors(
+    repository: Any,
+    *,
+    user_id: UUID,
+    checks: Sequence[tuple[DecisionAnchor, VersionedTraceRef | None]],
+) -> None:
+    """Batch-validate decision anchors when the trace repository supports bulk reads."""
+    if not checks:
+        return
+    if not (hasattr(repository, "get_many") and hasattr(repository, "current_decisions")):
+        for anchor, expected_target in checks:
+            await validate_decision_anchor(repository, user_id=user_id, anchor=anchor, expected_target=expected_target)
+        return
+    scope = TraceScope.tenant(user_id)
+    records = await repository.get_many(scope, [anchor.decision_id for anchor, _ in checks])
+    verified = [
+        _assert_record_matches_anchor(records.get(anchor.decision_id), anchor, expected_target)
+        for anchor, expected_target in checks
+    ]
+    current_by_lineage = await repository.current_decisions(scope, [record.lineage for record in verified])
+    for record in verified:
+        current = current_by_lineage.get(record.lineage)
+        if current is None or current.record_id != record.record_id:
+            raise DecisionAnchorError("decision anchor is no longer the current authority decision")
 
 
 def _target_lock_key(user_id: UUID, target: VersionedTraceRef) -> str:
@@ -766,8 +800,11 @@ async def submit_anchored_journal_entries(
             )
             for cmd in commands
         ]
-    for cmd, target in zip(commands, targets, strict=True):
-        await validate_decision_anchor(repository, user_id=user_id, anchor=cmd.decision_anchor, expected_target=target)
+    await validate_decision_anchors(
+        repository,
+        user_id=user_id,
+        checks=[(cmd.decision_anchor, target) for cmd, target in zip(commands, targets, strict=True)],
+    )
     existing = await _existing_for_targets(db, user_id=user_id, targets=targets) if commands else {}
 
     results: dict[int, JournalEntry] = {}
