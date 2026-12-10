@@ -257,7 +257,7 @@ app = FastAPI(
 )
 
 
-_ADVISORY_PROBE_TIMEOUT_SECONDS = 2.0
+_ADVISORY_PROBE_TIMEOUT_SECONDS = 1.5
 
 
 async def _check_database_probe() -> ProbeResult:
@@ -383,7 +383,7 @@ init_service(
     manifest=_env_manifest,
     log_level=logging.DEBUG if settings.debug else logging.INFO,
     health_extra=_health_extra,
-    check_timeout_seconds=10.0,
+    check_timeout_seconds=3.0,
     cache_seconds=_cache_ttl,
 )
 logging.getLogger("uvicorn.access").addFilter(_ProbeAccessFilter())
