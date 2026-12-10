@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -13,7 +13,6 @@ from sqlalchemy import (
     CheckConstraint,
     ColumnElement,
     Date,
-    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -237,23 +236,6 @@ event.listen(
         "ALTER TABLE journal_lines SET (autovacuum_analyze_scale_factor = 0.02, autovacuum_analyze_threshold = 50)"
     ).execute_if(dialect="postgresql"),
 )
-
-
-class JournalAuditLog(Base, UUIDMixin):
-    """Audit trail entry for journal transaction changes."""
-
-    __tablename__ = "journal_audit_log"
-
-    entry_id: Mapped[UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    actor: Mapped[str] = mapped_column(Text, nullable=False)
-    action: Mapped[str] = mapped_column(Text, nullable=False)
-    old_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    new_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
-    )
 
 
 _LEDGER_INVARIANT_SQL = """

@@ -92,7 +92,9 @@ async def test_reconciliation_economic_disposition_7_processing_uses_typed_ledge
         add_match=AsyncMock(side_effect=lambda _m: events.append("disposition")),
     )
     monkeypatch.setattr(transfer_detection, "detect_transfer_pattern", lambda _d: True)
-    monkeypatch.setattr(transfer_detection, "resolve_custody_account_id", AsyncMock(return_value=uuid4()))
+    monkeypatch.setattr(
+        transfer_detection, "resolve_custody_account_id_for_transaction", AsyncMock(return_value=uuid4())
+    )
 
     async def _cmd(tag, **_kw):
         events.append(tag)

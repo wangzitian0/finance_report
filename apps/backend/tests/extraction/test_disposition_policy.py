@@ -261,6 +261,53 @@ def test_extraction_disposition_transfer_fact_2_3_and_auto_accept_snapshot():
         True,
     )
 
+    # Zero-confidence and generic fallback categories NEVER auto-accept for machine origins even at threshold 0.
+    zero_policy = DispositionPolicy(version="disposition-v1-accept-any-score", authoritative_threshold=Decimal("0"))
+    cid = uuid4()
+    for bad_prop in (
+        _proposal(
+            EconomicIntent.EXPENSE, category="DINING", origin=IntentProposalOrigin.LIVE_LLM, confidence=Decimal("0")
+        ),
+        _proposal(
+            EconomicIntent.EXPENSE,
+            category="UNCLASSIFIED",
+            origin=IntentProposalOrigin.LIVE_LLM,
+            confidence=Decimal("0.95"),
+        ),
+        _proposal(
+            EconomicIntent.EXPENSE,
+            category="General Expense",
+            origin=IntentProposalOrigin.REVIEWED_RULE,
+            confidence=Decimal("0.95"),
+        ),
+        _proposal(
+            EconomicIntent.INCOME,
+            category="General Income",
+            origin=IntentProposalOrigin.LIVE_LLM,
+            confidence=Decimal("0.95"),
+        ),
+    ):
+        dec = zero_policy.decide(
+            _transaction(
+                TransactionDirection.IN if bad_prop.intent is EconomicIntent.INCOME else TransactionDirection.OUT
+            ),
+            proposal=bad_prop,
+            context=DispositionContext(counter_account_id=cid),
+        )
+        assert dec.status is DispositionStatus.REVIEW and dec.command is None
+
+    manual_general = zero_policy.decide(
+        _transaction(TransactionDirection.OUT),
+        proposal=_proposal(
+            EconomicIntent.EXPENSE,
+            category="General Expense",
+            origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
+            confidence=None,
+        ),
+        context=DispositionContext(counter_account_id=cid),
+    )
+    assert manual_general.status is DispositionStatus.AUTHORITATIVE
+
 
 async def test_extraction_auto_accept_8_snapshot_records_user_classification_setting(db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)

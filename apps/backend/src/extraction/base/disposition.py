@@ -231,6 +231,9 @@ class DispositionDecision:
         return canonical_json_digest(payload)
 
 
+_GENERIC_FALLBACK_CATEGORIES = frozenset({"unclassified", "general expense", "general income"})
+
+
 @dataclass(frozen=True, slots=True)
 class DispositionPolicy:
     """One policy from typed intent and context to balanced command or review."""
@@ -270,9 +273,17 @@ class DispositionPolicy:
         if (
             proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
             and proposal.confidence is not None
-            and proposal.confidence < self.authoritative_threshold
+            and (proposal.confidence <= Decimal("0") or proposal.confidence < self.authoritative_threshold)
         ):
             return self._review(transaction, proposal.intent, "intent_below_threshold", proposal.category, mode)
+        if (
+            proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
+            and proposal.category is not None
+            and proposal.category.strip().casefold() in _GENERIC_FALLBACK_CATEGORIES
+        ):
+            return self._review(
+                transaction, proposal.intent, "generic_fallback_requires_review", proposal.category, mode
+            )
         if proposal.intent is EconomicIntent.TRANSFER:
             return DispositionDecision(
                 transaction.transaction_id,

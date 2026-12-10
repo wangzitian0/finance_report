@@ -557,3 +557,65 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
     )
     assert readiness.state.value == "blocked"
     assert "statement_continuity_gap" in {b.code for b in readiness.blockers}
+
+
+async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:
+    """Credit card repayment through 1199 Processing -> LIABILITY classifies as Financing, never Unclassified."""
+    from src.ledger import (
+        create_transfer_in_entry,
+        create_transfer_out_entry,
+        get_or_create_processing_account,
+        get_processing_balance,
+    )
+
+    bank, card = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS Bank", AccountType.ASSET, "SGD"),
+        ("DBS Visa", AccountType.LIABILITY, "SGD", {"code": "AUTO-CARD"}),
+    )
+    processing = await get_or_create_processing_account(db, test_user.id, currency="SGD")
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2026, 1, 1),
+        balances={bank.id: Decimal("2000.00"), card.id: Decimal("500.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await create_transfer_out_entry(
+        db,
+        user_id=test_user.id,
+        source_account_id=bank.id,
+        amount=Decimal("500.00"),
+        txn_date=date(2026, 2, 5),
+        description="Credit card payment",
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await create_transfer_in_entry(
+        db,
+        user_id=test_user.id,
+        dest_account_id=card.id,
+        amount=Decimal("500.00"),
+        txn_date=date(2026, 2, 6),
+        description="Payment received",
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await db.commit()
+
+    assert await get_processing_balance(db, test_user.id, currency="SGD") == Decimal("0.00")
+    cf = await generate_cash_flow(
+        db,
+        test_user.id,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 2, 28),
+        currency="SGD",
+        cash_account_ids=frozenset([bank.id, processing.id]),
+    )
+    assert cf["summary"]["beginning_cash"] == Decimal("2000.00")
+    assert cf["summary"]["ending_cash"] == Decimal("1500.00")
+    assert cf["summary"]["financing_activities"] == Decimal("-500.00")
+    assert cf["cash_bridge"]["unclassified_cash"] == Decimal("0.00")
+    assert cf["cash_bridge"]["reconciles"] is True

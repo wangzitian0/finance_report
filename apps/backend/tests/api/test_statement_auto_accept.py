@@ -102,10 +102,13 @@ async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient
     )
 
     response = await client.post(f"/statements/{statement.id}/approvals")
-    assert response.status_code == 200 and (
-        response.json()["status"],
-        response.json()["validation_error"],
-        response.json()["journal_entries_created"],
+    assert response.status_code == 409 and (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 0
+
+    fill_resp = await client.post(f"/statements/{statement.id}/approvals", json={"auto_fill_default_categories": True})
+    assert fill_resp.status_code == 200 and (
+        fill_resp.json()["status"],
+        fill_resp.json()["validation_error"],
+        fill_resp.json()["journal_entries_created"],
     ) == (BankStatementStatus.APPROVED.value, None, 4)
     for txn, expected in zip(
         txns, ({"Income - Interest"}, {"Income - Other"}, {"Expense - Dining"}, {"General Expense (SGD)"})
@@ -113,7 +116,7 @@ async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient
         assert await counter_account_names(db, txn, bank.id) == expected
     assert set(
         (await db.execute(select(JournalEntry.source_type).where(JournalEntry.source_id.is_not(None)))).scalars()
-    ) == {JournalEntrySourceType.AUTO_PARSED}
+    ) == {JournalEntrySourceType.AUTO_PARSED, JournalEntrySourceType.USER_CONFIRMED}
 
 
 @pytest.mark.parametrize("case", ["outage", "setting_off", "observe"])
@@ -293,9 +296,9 @@ async def test_leg_survives_review_stop_and_only_fill_posts_the_rest(client: Asy
 
     posted_sources = lambda: db.execute(select(JournalEntry.source_id).where(JournalEntry.source_id.is_not(None)))
     assert (await client.post(f"/statements/{statement.id}/approvals")).status_code == 409
-    assert (await db.execute(select(func.count(ReconciliationMatch.id)))).scalar_one() == 1 and (
+    assert (await db.execute(select(func.count(ReconciliationMatch.id)))).scalar_one() == 0 and (
         await posted_sources()
-    ).scalars().all() == [wallet.id]
+    ).scalars().all() == []
 
     answering = _Model({"Payment to GrabPay Wallet": ("TRANSFER", 90), "Lunch": ("DINING", 66)})
     install_fake_model(monkeypatch, answering.reply)
@@ -304,13 +307,13 @@ async def test_leg_survives_review_stop_and_only_fill_posts_the_rest(client: Asy
         retry.status_code == 409
         and retry.json()["detail"].startswith("Economic review required:")
         and answering.calls == 0
-        and (await posted_sources()).scalars().all() == [wallet.id]
+        and (await posted_sources()).scalars().all() == []
     )
 
     response = await client.post(f"/statements/{statement.id}/approvals", json={"auto_fill_default_categories": True})
     assert response.status_code == 200 and (response.json()["status"], response.json()["journal_entries_created"]) == (
         BankStatementStatus.APPROVED.value,
-        1,
+        2,
     )
     assert answering.calls == 0 and (await db.execute(select(func.count(ReconciliationMatch.id)))).scalar_one() == 1
     assert sorted((await posted_sources()).scalars().all()) == sorted(
@@ -363,3 +366,153 @@ async def test_corrected_suggestion_posts_as_manual_decision(client: AsyncClient
 
 async def _async_proposals(txns, proposal):
     return [proposal for _ in txns]
+
+
+async def test_zero_confidence_and_generic_fallback_blocked_without_auto_fill(
+    client: AsyncClient, db, test_user
+) -> None:
+    statement, _bank = await create_statement_with_bank(
+        db, test_user.id, "zero_conf_block", closing="85.00", confidence=80
+    )
+    txn_zero = await add_txn(
+        db,
+        statement,
+        txn_date=date(2025, 1, 4),
+        description="Zero Conf Coffee",
+        amount=Decimal("10.00"),
+        direction="OUT",
+    )
+    txn_gen = await add_txn(
+        db, statement, txn_date=date(2025, 1, 5), description="Fallback Item", amount=Decimal("5.00"), direction="OUT"
+    )
+    expense_acc = Account(user_id=test_user.id, name="Expense - Dining", type="EXPENSE", currency="SGD")
+    gen_acc = Account(user_id=test_user.id, name="General Expense (SGD)", type="EXPENSE", currency="SGD")
+    rule = tc.ClassificationRule(
+        user_id=test_user.id,
+        rule_name="llm-category-policy",
+        version_number=2,
+        effective_date=date(2025, 1, 1),
+        rule_type=tc.RuleType.ML_MODEL,
+        rule_config={},
+        is_active=True,
+        created_by=test_user.id,
+    )
+    db.add_all([expense_acc, gen_acc, rule])
+    await db.flush()
+    db.add_all(
+        [
+            TransactionClassification(
+                atomic_txn_id=txn_zero.id,
+                rule_version_id=rule.id,
+                account_id=expense_acc.id,
+                confidence_score=0,
+                tags={"category": "DINING", "auto_accepted": True},
+                status=ClassificationStatus.APPLIED,
+            ),
+            TransactionClassification(
+                atomic_txn_id=txn_gen.id,
+                rule_version_id=rule.id,
+                account_id=gen_acc.id,
+                confidence_score=95,
+                tags={"category": "UNCLASSIFIED", "auto_accepted": True},
+                status=ClassificationStatus.APPLIED,
+            ),
+        ]
+    )
+    await db.commit()
+
+    resp = await client.post(f"/statements/{statement.id}/approvals")
+    assert resp.status_code == 409
+    assert (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 0
+
+
+async def test_card_liability_custody_and_investment_trade_anchor(
+    client: AsyncClient, db, test_user, monkeypatch
+) -> None:
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.extraction.base.source_vocabulary import Stage1Status
+    from src.ledger import AccountType
+    from src.portfolio.base import TradeAccounts, TradeOrder
+    from src.portfolio.extension.accounting import InvestmentAccountingService
+    from src.portfolio.orm.portfolio import CostBasisMethod
+    from src.reconciliation import auto_fill_default_statement_dispositions
+    from src.reconciliation.orm.reconciliation import DispositionKind
+    from tests.api._statement_router_fixtures import build_statement
+
+    # 1. Credit card statement without account_id resolves LIABILITY (AUTO-CARD) custody in auto_fill.
+    card_stmt = build_statement(test_user.id, "card_auto_fill", 90)
+    card_stmt.institution = "DBS Visa Credit Card"
+    card_stmt.account_last4 = "5678"
+    card_stmt.opening_balance = Decimal("-200.00")
+    card_stmt.closing_balance = Decimal("-220.00")
+    card_stmt.status = BankStatementStatus.PARSED
+    card_stmt.stage1_status = Stage1Status.PENDING_REVIEW
+    card_stmt.balance_validated = True
+    db.add(card_stmt)
+    await db.flush()
+    await add_txn(
+        db, card_stmt, txn_date=date(2025, 3, 5), description="Card Latte", amount=Decimal("20.00"), direction="OUT"
+    )
+    resolved = await auto_fill_default_statement_dispositions(db, card_stmt, test_user.id)
+    assert resolved == 1
+    card_acc = await db.scalar(select(Account).where(Account.user_id == test_user.id, Account.code == "AUTO-CARD"))
+    assert card_acc is not None and card_acc.type is AccountType.LIABILITY
+
+    # 2. Investment trade statement row anchors posted InvestmentTransaction without duplicate clearing entry.
+    broker_cash = Account(user_id=test_user.id, name="Broker Cash", type=AccountType.ASSET, currency="SGD")
+    inv_asset = Account(user_id=test_user.id, name="Investments Asset", type=AccountType.ASSET, currency="SGD")
+    db.add_all([broker_cash, inv_asset])
+    await db.flush()
+    trade_res = await InvestmentAccountingService().post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=date(2025, 3, 10),
+            asset_identifier="AAPL",
+            quantity=Decimal("10"),
+            unit_price=Decimal("25.00"),
+            currency="SGD",
+            fees=Decimal("0.00"),
+            cost_basis_method=CostBasisMethod.FIFO.value,
+        ),
+        accounts=TradeAccounts(cash=broker_cash.id, investment=inv_asset.id),
+    )
+
+    trade_stmt, _ = await create_statement_with_bank(
+        db, test_user.id, "inv_anchor_stmt", closing="750.00", confidence=85
+    )
+    trade_stmt.opening_balance = Decimal("1000.00")
+    await db.flush()
+    trade_txn = await add_txn(
+        db,
+        trade_stmt,
+        txn_date=date(2025, 3, 10),
+        description="Buy units",
+        amount=Decimal("250.00"),
+        direction="OUT",
+    )
+    await _install_and_classify(db, monkeypatch, trade_stmt, {"Buy units": ("INVESTMENT_TRADE", 85)})
+
+    resp_trade = await client.post(f"/statements/{trade_stmt.id}/approvals")
+    assert resp_trade.status_code == 200 and resp_trade.json()["journal_entries_created"] == 0
+    assert (
+        await db.execute(select(func.count(JournalEntry.id)).where(JournalEntry.source_id == trade_txn.id))
+    ).scalar_one() == 0
+    clearing_acc = await db.scalar(
+        select(Account).where(Account.user_id == test_user.id, Account.name == "Investments (SGD)")
+    )
+    if clearing_acc is not None:
+        from src.ledger.orm.journal import JournalLine
+
+        assert (
+            await db.execute(select(func.count(JournalLine.id)).where(JournalLine.account_id == clearing_acc.id))
+        ).scalar_one() == 0
+
+    anchor_match = (
+        await db.execute(select(ReconciliationMatch).where(ReconciliationMatch.atomic_txn_id == trade_txn.id))
+    ).scalar_one()
+    assert anchor_match.disposition_kind is DispositionKind.JOURNAL_MATCH
+    assert anchor_match.journal_entry_ids == [str(trade_res.journal_entry.id)]
+    assert (
+        await db.execute(select(StatementSummary.id).where(StatementSummary.id == trade_stmt.id))
+    ).scalar_one() == trade_stmt.id

@@ -16,7 +16,7 @@ from src.extraction import (
     get_atomic_transactions_by_ids,
     list_user_atomic_transaction_ids,
 )
-from src.ledger import TransferPair
+from src.ledger import TransferPair, settle_fx_transfer_pair
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,
@@ -47,8 +47,9 @@ async def persist_transfer_pairs(
     pairs: Sequence[TransferPair],
     *,
     decision: TransferPairDecision = TransferPairDecision.AUTO_PAIRED,
+    base_currency: str | None = None,
 ) -> list[ReconciliationTransferPair]:
-    """Persist discovered ledger pairs against their current dispositions."""
+    """Persist discovered ledger pairs (same- or cross-currency via 1199) and settle FX variance."""
     if not pairs:
         return []
 
@@ -80,7 +81,8 @@ async def persist_transfer_pairs(
         out_disp, out_user_id, out_direction, out_ccy = out_leg
         in_disp, in_user_id, in_direction, in_ccy = in_leg
         try:
-            out_currency_code, in_currency_code = Currency.of(out_ccy).code, Currency.of(in_ccy).code
+            Currency.of(out_ccy)
+            Currency.of(in_ccy)
         except InvalidCurrencyError as exc:
             raise InvalidTransferPairError("Transfer pair legs require valid ISO-4217 currencies") from exc
         if (
@@ -90,10 +92,9 @@ async def persist_transfer_pairs(
             or out_user_id != in_user_id
             or out_direction != TransactionDirection.OUT
             or in_direction != TransactionDirection.IN
-            or out_currency_code != in_currency_code
         ):
             raise InvalidTransferPairError(
-                "Transfer pair legs must be distinct, tenant-consistent, opposite-direction, and same-currency"
+                "Transfer pair legs must be distinct, tenant-consistent, and opposite-direction"
             )
         pair_id = uuid4()
         now = datetime.now(UTC)
@@ -123,6 +124,13 @@ async def persist_transfer_pairs(
                 await db.flush()
         except IntegrityError:
             continue
+        await settle_fx_transfer_pair(
+            db,
+            user_id=out_user_id,
+            out_entry_id=pair.out_entry.id,
+            in_entry_id=pair.in_entry.id,
+            base_currency=base_currency,
+        )
         persisted.append(persisted_pair)
     return persisted
 

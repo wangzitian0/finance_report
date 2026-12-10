@@ -85,6 +85,7 @@ if TYPE_CHECKING:
         BalancedPostingCommand,
         JournalCommandLine,
         RevaluationError,
+        FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
         account_name_scalar_subquery,
         account_service,
         active_asset_account_ids_subquery,
@@ -164,10 +165,10 @@ if TYPE_CHECKING:
         mark_journal_entry_reconciled,
         owned_account_ids_subquery,
         post_entry,
-        post_fx_transfer_entries,
         post_journal_entry,
         posted_journal_entry_ids_subquery,
         posted_statement_source_ids_subquery,
+        settle_fx_transfer_pair,
         submit_anchored_journal_entries,
         submit_anchored_journal_entry,
         submit_balanced_posting_command,
@@ -177,17 +178,16 @@ if TYPE_CHECKING:
         validate_line_account_ownership,
         validate_manual_journal_entry_for_post,
         void_journal_entry,
+        void_linked_fx_settlement_entries,
     )
     from src.ledger.splits import (
-        CurrencySplitLine,
-        FxTransferSplitPlan,
-        calculate_fx_transfer_split,
         calculate_reconciliation_adjustment,
     )
 
 __all__ = [
     "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
     "DEFAULT_BASE_CURRENCY",
+    "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "INVESTMENTS_ACCOUNT_CODE",
     "LOANS_PAYABLE_ACCOUNT_CODE",
     "OpeningPosition",
@@ -212,11 +212,9 @@ __all__ = [
     "CashEventRowView",
     "CategoryBreakdownBucketRow",
     "CodeStr",
-    "CurrencySplitLine",
     "DescStr",
     "DividendJournalLineView",
     "EquityTranslationLineView",
-    "FxTransferSplitPlan",
     "JournalCommandLine",
     "NameStr",
     "NetIncomeBucketRow",
@@ -261,7 +259,6 @@ __all__ = [
     "calculate_account_balance",
     "calculate_account_balances",
     "calculate_account_balances_in_base_currency",
-    "calculate_fx_transfer_split",
     "calculate_reconciliation_adjustment",
     "calculate_unrealized_fx_gains",
     "cash_custody_account_ids_subquery",
@@ -334,9 +331,9 @@ __all__ = [
     "mark_journal_entry_reconciled",
     "owned_account_ids_subquery",
     "post_entry",
-    "post_fx_transfer_entries",
     "posted_journal_entry_ids_subquery",
     "posted_statement_source_ids_subquery",
+    "settle_fx_transfer_pair",
     "submit_anchored_journal_entries",
     "submit_anchored_journal_entry",
     "submit_balanced_posting_command",
@@ -356,6 +353,7 @@ __all__ = [
     "validate_line_account_ownership",
     "verify_accounting_equation",
     "void_journal_entry",
+    "void_linked_fx_settlement_entries",
     "register_orm",
 ]
 
@@ -366,6 +364,7 @@ def register_orm() -> None:
         account as _account,
         journal as _journal,
         opening_position as _opening_position,
+        retired_journal_audit_log as _retired_journal_audit_log,
     )
 
 
@@ -444,6 +443,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "AccountNotFoundError",
         "AnchoredJournalCommand",
         "BalancedPostingCommand",
+        "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
         "JournalCommandLine",
         "current_anchored_journal_entries",
         "ledger_trace_policy_registry",
@@ -468,7 +468,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "mark_journal_entries_reconciled_by_ids",
         "mark_journal_entry_reconciled",
         "post_entry",
-        "post_fx_transfer_entries",
+        "settle_fx_transfer_pair",
         "submit_anchored_journal_entries",
         "submit_anchored_journal_entry",
         "submit_balanced_posting_command",
@@ -479,6 +479,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "used_currencies",
         "validate_line_account_ownership",
         "void_journal_entry",
+        "void_linked_fx_settlement_entries",
     ),
     "src.ledger.extension.read_ports": (
         "account_name_scalar_subquery",
@@ -546,12 +547,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "calculate_account_balances_in_base_currency",
         "verify_accounting_equation",
     ),
-    "src.ledger.splits": (
-        "CurrencySplitLine",
-        "FxTransferSplitPlan",
-        "calculate_fx_transfer_split",
-        "calculate_reconciliation_adjustment",
-    ),
+    "src.ledger.splits": ("calculate_reconciliation_adjustment",),
 }
 _LAZY_EXPORTS = {name: mod for mod, names in _LAZY_MODULES.items() for name in names}
 

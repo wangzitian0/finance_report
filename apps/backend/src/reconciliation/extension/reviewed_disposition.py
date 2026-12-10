@@ -22,6 +22,7 @@ from src.extraction import (
     assign_statement_account,
     build_disposition_trace_records,
     create_entry_from_txn,
+    custody_account_type_for_statement,
     emit_disposition_trace_records,
     find_statement_by_uploaded_doc_ids,
     lock_effective_atomic_transaction,
@@ -87,6 +88,12 @@ async def _ensure_statement_custody_account(
         return
 
     currency = (statement.currency or txn.currency or "SGD").strip().upper()
+    custody_account_type = custody_account_type_for_statement(
+        institution=statement.institution,
+        opening_balance=statement.opening_balance,
+        closing_balance=statement.closing_balance,
+    )
+    custody_code = "AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK"
     institution = (statement.institution or "").strip() or "Statement Account"
     account_name = (
         f"{institution} *{statement.account_last4.strip()}"
@@ -97,9 +104,9 @@ async def _ensure_statement_custody_account(
         db,
         user_id=user_id,
         name=account_name,
-        account_type=AccountType.ASSET,
+        account_type=custody_account_type,
         currency=currency,
-        code="AUTO-BANK",
+        code=custody_code,
         description=f"Created from reviewed disposition on statement {statement.id}",
         exclude_codes=(PROCESSING_ACCOUNT_CODE,),
     )

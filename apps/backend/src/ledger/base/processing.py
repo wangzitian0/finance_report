@@ -21,7 +21,8 @@ AUTO_PAIR_THRESHOLD = 85
 AMOUNT_WEIGHT = Decimal("0.30")
 DESCRIPTION_WEIGHT = Decimal("0.50")
 DATE_WEIGHT = Decimal("0.20")
-MAX_DATE_DIFF_DAYS = 7
+MAX_DATE_DIFF_DAYS = 2
+FX_BASE_SPREAD_TOLERANCE = Decimal("0.03")
 
 
 class ProcessingCurrencyConflictError(ValidationError):
@@ -80,7 +81,7 @@ def _score_amount_match(amount1: Decimal, amount2: Decimal) -> float:
 
 def _score_date_proximity(date1: date, date2: date) -> float:
     diff_days = abs((date1 - date2).days)
-    for limit, score in ((0, 100.0), (1, 95.0), (3, 85.0), (MAX_DATE_DIFF_DAYS, 70.0)):
+    for limit, score in ((0, 100.0), (1, 95.0), (3, 85.0), (7, 70.0)):
         if diff_days <= limit:
             return score
     return float(max(0, 100 - diff_days * 10))
@@ -113,11 +114,60 @@ def _calculate_pair_confidence(
         ),
         Decimal("0"),
     )
+    diff_days = abs((out_entry.entry_date - in_entry.entry_date).days)
+    out_ccy = next(
+        (
+            str(getattr(line, "currency", "") or "").upper()
+            for line in out_entry.lines
+            if line.account_id != processing_account_id
+        ),
+        "",
+    )
+    in_ccy = next(
+        (
+            str(getattr(line, "currency", "") or "").upper()
+            for line in in_entry.lines
+            if line.account_id != processing_account_id
+        ),
+        "",
+    )
+    is_cross_currency = bool(out_ccy and in_ccy and out_ccy != in_ccy)
+    amount_score = _score_amount_match(out_amount, in_amount)
+    desc_score = description_scorer(out_entry.memo, in_entry.memo)
+    date_score = _score_date_proximity(out_entry.entry_date, in_entry.entry_date)
     breakdown = {
-        "amount": _score_amount_match(out_amount, in_amount),
-        "description": description_scorer(out_entry.memo, in_entry.memo),
-        "date": _score_date_proximity(out_entry.entry_date, in_entry.entry_date),
+        "amount": amount_score,
+        "description": desc_score,
+        "date": date_score,
     }
+    if diff_days > MAX_DATE_DIFF_DAYS:
+        weighted = sum(
+            (
+                Decimal(str(breakdown[k])) * w
+                for k, w in (
+                    ("amount", AMOUNT_WEIGHT),
+                    ("description", DESCRIPTION_WEIGHT),
+                    ("date", DATE_WEIGHT),
+                )
+            ),
+            Decimal("0"),
+        )
+        return min(AUTO_PAIR_THRESHOLD - 1, int(round(weighted, 0))), breakdown
+
+    max_amt = max(out_amount, in_amount)
+    rel_spread = abs(out_amount - in_amount) / max_amt if max_amt > Decimal("0") else Decimal("1")
+    positive_legs = out_amount > Decimal("0") and in_amount > Decimal("0")
+    if positive_legs and abs(out_amount - in_amount) <= Decimal("0.01"):
+        # Exact base-equivalent or same-currency match within +-2 days pairs name-agnostically; description ties rank.
+        score = min(100, 90 + (2 - diff_days) * 2 + int(round(Decimal(str(desc_score)) * Decimal("0.06"))))
+        return score, breakdown
+    if is_cross_currency and positive_legs and rel_spread <= FX_BASE_SPREAD_TOLERANCE:
+        # Cross-currency legs within +-2 days and <=3% base spread pair name-agnostically (#2966).
+        base_score = Decimal("96") - rel_spread * Decimal("300") - Decimal(diff_days)
+        tie_bonus = Decimal(str(desc_score)) * Decimal("0.02")
+        score = max(AUTO_PAIR_THRESHOLD + 1, min(100, int(round(base_score + tie_bonus))))
+        return score, breakdown
+
     total = sum(
         (
             Decimal(str(breakdown[k])) * w

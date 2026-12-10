@@ -530,7 +530,7 @@ async def execute_matching(
         raise
 
     if transfer_pairs:
-        await persist_transfer_pairs(db, transfer_pairs)
+        await persist_transfer_pairs(db, transfer_pairs, base_currency=currency)
         logger.info(
             "Auto-pairing complete",
             user_id=str(user_id),

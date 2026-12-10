@@ -18,6 +18,7 @@ from src.extraction.extension.custody_binding import (
     find_bound_bank_custody_account,
     resolve_bank_custody_account,
 )
+from src.extraction.extension.statement_summary import resolve_custody_account_id
 from src.extraction.extension.disposition_trace import (
     FinancialCommandRequest,
     authorize_financial_command,
@@ -63,7 +64,72 @@ async def _resolve_statement_summary(
         .where(StatementSummary.user_id == user_id, UploadedDocument.id.in_(doc_ids))
     )
     summaries = {summary.uploaded_document_id: summary for summary in result.scalars()}
-    return next((summaries[doc_id] for doc_id in doc_ids if doc_id in summaries), None)
+    matched = next((summaries[doc_id] for doc_id in doc_ids if doc_id in summaries), None)
+    if matched is not None:
+        return matched
+    doc_hash_rows = (
+        await db.execute(
+            select(UploadedDocument.id, UploadedDocument.file_hash).where(
+                UploadedDocument.user_id == user_id,
+                UploadedDocument.id.in_(doc_ids),
+            )
+        )
+    ).all()
+    hash_by_doc_id = {doc_id: file_hash for doc_id, file_hash in doc_hash_rows}
+    if not hash_by_doc_id:
+        return None
+    by_hash = {
+        s.file_hash: s
+        for s in (
+            await db.execute(
+                select(StatementSummary).where(
+                    StatementSummary.user_id == user_id,
+                    StatementSummary.file_hash.in_(hash_by_doc_id.values()),
+                )
+            )
+        ).scalars()
+    }
+    return next((by_hash[h] for doc_id in doc_ids if (h := hash_by_doc_id.get(doc_id)) and h in by_hash), None)
+
+
+async def resolve_custody_account_id_for_transaction(
+    db: AsyncSession,
+    atomic_txn: AtomicTransaction,
+    *,
+    user_id: UUID | None = None,
+    statement: StatementSummary | None = None,
+    create_if_missing: bool = False,
+) -> UUID | None:
+    """Resolve custody account ID for a statement transaction, including multi-currency sub-buckets."""
+    resolved_user_id = user_id or atomic_txn.user_id
+    primary_id = (
+        statement.account_id
+        if statement is not None and statement.account_id is not None
+        else await resolve_custody_account_id(db, atomic_txn)
+    )
+    if primary_id is None:
+        return None
+    txn_currency = (getattr(atomic_txn, "currency", None) or "").strip().upper()
+    if not txn_currency:
+        return primary_id
+    primary = await get_owned_account_or_none(db, user_id=resolved_user_id, account_id=primary_id)
+    if primary is None:
+        return None
+    if primary.currency.upper() == txn_currency:
+        return primary.id
+    resolved_statement = statement or await _resolve_statement_summary(db, atomic_txn, user_id=resolved_user_id)
+    if resolved_statement is not None and len(resolved_statement.typed_currency_balances()) > 1:
+        secondary = await resolve_secondary_currency_custody_account(
+            db,
+            statement=resolved_statement,
+            user_id=resolved_user_id,
+            currency=txn_currency,
+            account_type=primary.type,
+            create_if_missing=create_if_missing,
+        )
+        if secondary is not None:
+            return secondary.id
+    return primary.id
 
 
 async def get_or_create_account(

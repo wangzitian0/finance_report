@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import AtomicTransactionView, resolve_custody_account_id
+from src.extraction import AtomicTransactionView, resolve_custody_account_id_for_transaction
 from src.ledger import (
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
@@ -16,6 +17,7 @@ from src.ledger import (
 )
 from src.observability import get_logger
 from src.platform import require_base_currency
+from src.pricing import PricingError, get_exchange_rate
 from src.reconciliation.base import ReconciliationRepository, detect_transfer_pattern
 from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
 
@@ -37,14 +39,22 @@ async def run_transfer_detection_phase(
     for txn in transactions:
         if txn.id in matched_txn_ids or not detect_transfer_pattern(txn.description):
             continue
-        if (txn.currency or "").upper() != resolved_base_currency:
-            logger.info(
-                "Transfer detected in another currency - skipping Processing entry",
-                txn_id=str(txn.id),
-                txn_currency=txn.currency,
-                base_currency=resolved_base_currency,
-            )
+        txn_ccy = (txn.currency or "").strip().upper()
+        if not txn_ccy:
             continue
+        fx_rate: Decimal | None = None
+        if txn_ccy != resolved_base_currency:
+            try:
+                fx_rate = await get_exchange_rate(db, txn_ccy, resolved_base_currency, txn.txn_date, lazy_load=True)
+            except PricingError as exc:
+                logger.info(
+                    "Transfer detected in foreign currency without FX rate - skipping Processing entry",
+                    txn_id=str(txn.id),
+                    txn_currency=txn_ccy,
+                    base_currency=resolved_base_currency,
+                    error=str(exc),
+                )
+                continue
 
         try:
             existing = await repository.claim_transaction(txn.id)
@@ -57,7 +67,9 @@ async def run_transfer_detection_phase(
                 matched_txn_ids.add(txn.id)
                 continue
 
-            source_account_id = await resolve_custody_account_id(db, txn)
+            source_account_id = await resolve_custody_account_id_for_transaction(
+                db, txn, user_id=user_id, create_if_missing=True
+            )
             if source_account_id is None:
                 logger.warning(
                     "Transfer detected but source statement has no linked account - skipping Processing entry",
@@ -74,6 +86,8 @@ async def run_transfer_detection_phase(
                     custody_account_id=source_account_id,
                     status=ReconciliationStatus.AUTO_ACCEPTED,
                     match_score=100,
+                    base_currency=resolved_base_currency,
+                    fx_rate=fx_rate,
                 )
                 matched_txn_ids.add(txn.id)
                 created_matches.append(match)
@@ -111,6 +125,8 @@ async def post_transfer_leg(
     status: ReconciliationStatus,
     match_score: int,
     extra_breakdown: dict[str, float | str] | None = None,
+    base_currency: str | None = None,
+    fx_rate: Decimal | None = None,
 ) -> ReconciliationMatch:
     """Post one Processing leg for a statement transaction and record it as a transfer-leg match."""
     is_out = txn.direction == "OUT"
@@ -125,6 +141,8 @@ async def post_transfer_leg(
             description=txn.description,
             currency=txn.currency,
             source_id=txn.id,
+            base_currency=base_currency,
+            fx_rate=fx_rate,
         )
         if is_out
         else await create_transfer_in_entry(
@@ -136,6 +154,8 @@ async def post_transfer_leg(
             description=txn.description,
             currency=txn.currency,
             source_id=txn.id,
+            base_currency=base_currency,
+            fx_rate=fx_rate,
         )
     )
     match = ReconciliationMatch(

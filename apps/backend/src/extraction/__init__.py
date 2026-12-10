@@ -208,6 +208,7 @@ from src.extraction.extension.review_queue import (
     create_entries_from_txns,
     create_entry_from_txn,
     get_or_create_account,
+    resolve_custody_account_id_for_transaction,
 )
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeConflict,
@@ -559,6 +560,8 @@ __all__ = [
     "reject_statement_workflow",
     "retire_statement",
     "resolve_custody_account_id",
+    "resolve_custody_account_id_for_transaction",
+    "custody_account_type_for_statement",
     "register_statement_source",
     "resolve_ingest_currency",
     "acquire_user_statement_approval_lock",
@@ -589,6 +592,7 @@ __all__ = [
 
 from src.extraction.extension.custody_binding import (
     coverage_bank_custody_account_ids,
+    custody_account_type_for_statement,
     extraction_account_deletion_blocker,
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,

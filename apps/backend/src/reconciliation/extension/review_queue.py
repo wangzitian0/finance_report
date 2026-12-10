@@ -215,7 +215,7 @@ async def supersede_transaction_transfer_legs(
     reason: str,
 ) -> None:
     """Find and supersede any active ReconciliationMatch and void any Processing transfer leg for transaction_id."""
-    from src.ledger import find_processing_account, void_journal_entry
+    from src.ledger import find_processing_account, void_journal_entry, void_linked_fx_settlement_entries
 
     matches_result = await db.execute(
         select(ReconciliationMatch)
@@ -246,6 +246,7 @@ async def supersede_transaction_transfer_legs(
         ):
             entry_ids_to_void.add(eid)
 
+    voided_ids: list[UUID] = []
     for eid in entry_ids_to_void:
         entry = await get_journal_entry_by_id(db, eid)
         if entry is not None and entry.status != JournalEntryStatus.VOID:
@@ -256,6 +257,15 @@ async def supersede_transaction_transfer_legs(
                 user_id=user_id,
                 allow_reconciled=True,
             )
+            voided_ids.append(eid)
+
+    if voided_ids:
+        await void_linked_fx_settlement_entries(
+            db,
+            user_id=user_id,
+            voided_entry_ids=voided_ids,
+            reason=reason,
+        )
 
     await db.flush()
 
