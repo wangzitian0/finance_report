@@ -96,7 +96,7 @@ async def _internal_transfer_adjustment(
     # recorded and discoverable is never counted twice.
     async def _resolve_market_rate(base: str, quote: str, on_date: date) -> Decimal | None:
         try:
-            return await get_exchange_rate(db, base, quote, on_date, lazy_load=True)
+            return await get_exchange_rate(db, base, quote, on_date, lazy_load=False, derive_stored=True)
         except PricingError:
             return None
 
@@ -178,7 +178,8 @@ async def _internal_transfer_adjustment(
                     fee_currency,
                     target_currency,
                     as_of_date,
-                    lazy_load=True,
+                    lazy_load=False,
+                    derive_stored=True,
                 )
             except PricingError:
                 # The transfer legs are still a matched internal transfer and MUST

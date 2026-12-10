@@ -5,8 +5,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import JournalEntrySourceType
 from src.ledger import AccountType, JournalEntryStatus
-from src.reporting import ReportError, get_account_lineage
+from src.reporting import ReportError, generate_balance_sheet, generate_income_statement, get_account_lineage
 from tests.reporting._report_fixtures import post_pair, seed_accounts
 
 
@@ -75,3 +76,39 @@ async def test_account_lineage_emits_fx_warning_instead_of_1_to_1_on_missing_fx(
             "rate_date": "2025-01-31",
         }
     ]
+
+
+async def test_account_lineage_and_income_statement_exclude_fx_revaluation(db: AsyncSession, test_user) -> None:
+    """Income statement and account lineage match balance sheet by excluding FX_REVALUATION entries."""
+    cash, salary = await seed_accounts(
+        db,
+        test_user.id,
+        ("Reval Cash", AccountType.ASSET),
+        ("Salary", AccountType.INCOME),
+    )
+    await post_pair(db, test_user.id, date(2025, 1, 10), "Base Salary", cash, salary, "1000.00")
+    await post_pair(
+        db,
+        test_user.id,
+        date(2025, 1, 31),
+        "FX Reval",
+        cash,
+        salary,
+        "250.00",
+        source_type=JournalEntrySourceType.FX_REVALUATION,
+        commit=True,
+    )
+    bs = await generate_balance_sheet(db, test_user.id, as_of_date=date(2025, 1, 31), currency="SGD")
+    inc = await generate_income_statement(
+        db, test_user.id, start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), currency="SGD"
+    )
+    cash_lineage = await get_account_lineage(db, test_user.id, cash.id, as_of_date=date(2025, 1, 31), currency="SGD")
+    salary_lineage = await get_account_lineage(
+        db, test_user.id, salary.id, as_of_date=date(2025, 1, 31), currency="SGD"
+    )
+
+    assert bs["net_income"] == inc["net_income"] == Decimal("1000.00")
+    assert cash_lineage["total"] == Decimal("1000.00")
+    assert salary_lineage["total"] == Decimal("1000.00")
+    assert [row["memo"] for row in cash_lineage["lines"]] == ["Base Salary"]
+    assert [row["memo"] for row in salary_lineage["lines"]] == ["Base Salary"]

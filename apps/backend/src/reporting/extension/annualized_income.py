@@ -34,6 +34,7 @@ from src.pricing import (
     PricingError,
     list_current_manual_valuation_facts,
 )
+from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
 from src.reporting.base.package_types import (
     AnnualizedIncomeScheduleHolding,
@@ -59,7 +60,16 @@ async def generate_annualized_income_schedule(
         report_date = latest_entry_date or date.today()
     else:
         report_date = as_of_date
+    reporting_currency = normalize_currency_code(require_base_currency(currency))
+    target_ccy = Currency(reporting_currency)
     start_date = report_date - timedelta(days=365)
+    transfer_adjustment = await _internal_transfer_adjustment(
+        db,
+        user_id,
+        reporting_currency,
+        report_date,
+        start_date=start_date + timedelta(days=1),
+    )
     income_rows = await list_active_ledger_lines_with_accounts(
         db,
         user_id,
@@ -67,11 +77,10 @@ async def generate_annualized_income_schedule(
         start_date=start_date,
         start_inclusive=False,
         as_of_date=report_date,
-        exclude_fx_revaluation=False,
+        exclude_fx_revaluation=True,
+        excluded_entry_ids=transfer_adjustment.excluded_entry_ids,
     )
 
-    reporting_currency = normalize_currency_code(require_base_currency(currency))
-    target_ccy = Currency(reporting_currency)
     snapshots = (
         await list_current_manual_valuation_facts(
             db,
@@ -97,7 +106,7 @@ async def generate_annualized_income_schedule(
         if source_currency != reporting_currency:
             fx_pairs.append((source_currency, reporting_currency, report_date, start_date, report_date))
 
-    prefetched_fx = PrefetchedFxRates(lazy_load=True)
+    prefetched_fx = PrefetchedFxRates(lazy_load=False, derive_stored=True)
     if fx_pairs:
         try:
             await prefetched_fx.prefetch(db, fx_pairs)

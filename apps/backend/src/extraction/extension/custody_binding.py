@@ -497,6 +497,31 @@ async def release_rejected_custody(db: AsyncSession, allocation: BankCustodyAllo
         await account_service.delete_account_by_id(db, allocation.account.id)
 
 
+async def find_bound_bank_custody_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    institution: str,
+    account_last4: str,
+    currency: str,
+) -> AccountLike | None:
+    """Return an existing bound custody account without mutating bindings or creating accounts."""
+    binding = await db.scalar(
+        select(BankCustodyBinding).where(
+            BankCustodyBinding.user_id == user_id,
+            BankCustodyBinding.institution == institution,
+            BankCustodyBinding.account_last4 == account_last4,
+            BankCustodyBinding.currency == currency,
+        )
+    )
+    if binding is None:
+        return None
+    try:
+        return await validate_custody_account(db, user_id=user_id, account_id=binding.account_id, currency=currency)
+    except ExtractionError:
+        return None
+
+
 async def resolve_bank_custody_account(
     db: AsyncSession,
     *,

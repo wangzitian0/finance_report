@@ -130,7 +130,7 @@ async def generate_income_statement(
         account_types=account_types,
         start_date=start_date,
         as_of_date=end_date,
-        exclude_fx_revaluation=False,
+        exclude_fx_revaluation=True,
     )
     entries_by_id: dict[UUID, list[tuple[JournalLineView, AccountLike, JournalEntryView]]] = {}
     fx_needs: list[tuple[str, str, date, date | None, date | None]] = []
@@ -321,7 +321,8 @@ async def _convert_line_total_with_fallback(
                 average_start=start_date,
                 average_end=end_date,
                 fx_warnings=fx_warnings,
-                lazy_load=True,
+                lazy_load=False,
+                derive_stored=True,
             )
         ).amount
     except PricingError as exc:
@@ -335,7 +336,9 @@ async def _convert_line_total_with_fallback(
             error=str(exc),
         )
         try:
-            return (await convert_money(db, line.money, target_currency, end_date, lazy_load=True)).amount
+            return (
+                await convert_money(db, line.money, target_currency, end_date, lazy_load=False, derive_stored=True)
+            ).amount
         except PricingError as final_exc:
             logger.error(
                 "All FX rate fallbacks failed for income statement",

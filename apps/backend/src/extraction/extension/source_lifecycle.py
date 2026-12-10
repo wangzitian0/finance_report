@@ -103,7 +103,7 @@ async def retire_statement(
             document.status = DocumentStatus.RETIRED
     await db.flush()
     from src.extraction.extension.statement_posting import (
-        reconcile_account_statement_chain,
+        reconcile_statement_custody_chains,
         release_statement_ledger_effects,
     )
 
@@ -119,11 +119,11 @@ async def retire_statement(
         dependencies=dependencies,
         tolerate_unresolved_rows=not was_approved,
     )
-    if was_approved and statement.account_id is not None:
-        await reconcile_account_statement_chain(
+    if was_approved:
+        await reconcile_statement_custody_chains(
             db,
+            statement=statement,
             user_id=command.user_id,
-            account_id=statement.account_id,
             base_currency=base_currency,
             dependencies=dependencies,
         )

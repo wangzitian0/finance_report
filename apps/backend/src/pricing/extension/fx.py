@@ -285,6 +285,7 @@ async def convert_amount(
     average_end: date | None = None,
     fx_warnings: list[FxWarning] | None = None,
     lazy_load: bool = False,
+    derive_stored: bool = False,
 ) -> Decimal:
     """Convert ``amount`` into ``target_currency`` using the resolved rate.
 
@@ -306,9 +307,10 @@ async def convert_amount(
             average_end,
             fx_warnings=fx_warnings,
             lazy_load=lazy_load,
+            derive_stored=derive_stored,
         )
     else:
-        rate = await get_exchange_rate(db, source, target, rate_date, lazy_load=lazy_load)
+        rate = await get_exchange_rate(db, source, target, rate_date, lazy_load=lazy_load, derive_stored=derive_stored)
     return _convert_money_amount(amount, source, target, rate)
 
 
@@ -322,6 +324,7 @@ async def convert_money(
     average_end: date | None = None,
     fx_warnings: list[FxWarning] | None = None,
     lazy_load: bool = False,
+    derive_stored: bool = False,
 ) -> Money:
     """Money-native FX conversion: ``Money(source) -> Money(target)``.
 
@@ -340,6 +343,7 @@ async def convert_money(
         average_end=average_end,
         fx_warnings=fx_warnings,
         lazy_load=lazy_load,
+        derive_stored=derive_stored,
     )
     return Money(converted, Currency.of(target_currency))
 

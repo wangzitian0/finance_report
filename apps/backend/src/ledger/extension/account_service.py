@@ -232,6 +232,85 @@ async def get_or_create_unexplained_gap_equity_account(
     )
 
 
+async def _find_default_account(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    account_type: AccountType,
+    resolved_currency: str,
+    resolved_name: str,
+    resolved_code: str | None,
+    duplicate_logger: Any = None,
+) -> Account | None:
+    if resolved_code is not None:
+        return (
+            await session.execute(
+                select(Account)
+                .where(
+                    Account.type == account_type,
+                    Account.currency == resolved_currency,
+                    Account.user_id == user_id,
+                    Account.is_active.is_(True),
+                    or_(Account.code == resolved_code, Account.name == resolved_name),
+                )
+                .order_by((Account.code == resolved_code).desc(), Account.created_at, Account.id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    accounts = list(
+        (
+            await session.execute(
+                select(Account)
+                .where(
+                    Account.name == resolved_name,
+                    Account.type == account_type,
+                    Account.currency == resolved_currency,
+                    Account.user_id == user_id,
+                    Account.is_active.is_(True),
+                )
+                .order_by(Account.created_at, Account.id)
+                .limit(2)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(accounts) > 1:
+        (duplicate_logger or logger).error(
+            "A user holds more than one default account with one name; the oldest is used",
+            user_id=str(user_id),
+            account_name=resolved_name,
+            account_ids=[str(account.id) for account in accounts],
+        )
+    return accounts[0] if accounts else None
+
+
+async def find_default_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account_type: AccountType,
+    currency: str,
+    name: str | None = None,
+    code: str | None = None,
+) -> Account | None:
+    """Find an existing active default account without creating one."""
+    resolved_currency = Currency.of(currency).code
+    resolved_name = name or general_account_name(account_type, resolved_currency)
+    resolved_code = code
+    if resolved_code is None and (prefix_and_code := DEFAULT_BALANCE_SHEET_PREFIX_CODES.get(account_type)):
+        if resolved_name.startswith(prefix_and_code[0]):
+            resolved_code = prefix_and_code[1]
+    return await _find_default_account(
+        db,
+        user_id=user_id,
+        account_type=account_type,
+        resolved_currency=resolved_currency,
+        resolved_name=resolved_name,
+        resolved_code=resolved_code,
+    )
+
+
 async def get_or_create_default_account(
     db: AsyncSession,
     *,
@@ -260,47 +339,15 @@ async def get_or_create_default_account(
         return cache[cache_key]
 
     async def find(session: AsyncSession) -> Account | None:
-        if resolved_code is not None:
-            return (
-                await session.execute(
-                    select(Account)
-                    .where(
-                        Account.type == account_type,
-                        Account.currency == resolved_currency,
-                        Account.user_id == user_id,
-                        Account.is_active.is_(True),
-                        or_(Account.code == resolved_code, Account.name == resolved_name),
-                    )
-                    .order_by((Account.code == resolved_code).desc(), Account.created_at, Account.id)
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-        accounts = list(
-            (
-                await session.execute(
-                    select(Account)
-                    .where(
-                        Account.name == resolved_name,
-                        Account.type == account_type,
-                        Account.currency == resolved_currency,
-                        Account.user_id == user_id,
-                        Account.is_active.is_(True),
-                    )
-                    .order_by(Account.created_at, Account.id)
-                    .limit(2)
-                )
-            )
-            .scalars()
-            .all()
+        return await _find_default_account(
+            session,
+            user_id=user_id,
+            account_type=account_type,
+            resolved_currency=resolved_currency,
+            resolved_name=resolved_name,
+            resolved_code=resolved_code,
+            duplicate_logger=duplicate_logger,
         )
-        if len(accounts) > 1:
-            (duplicate_logger or logger).error(
-                "A user holds more than one default account with one name; the oldest is used",
-                user_id=str(user_id),
-                account_name=resolved_name,
-                account_ids=[str(account.id) for account in accounts],
-            )
-        return accounts[0] if accounts else None
 
     account = await find_or_create_account(
         db,

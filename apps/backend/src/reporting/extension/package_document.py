@@ -38,7 +38,10 @@ from src.extraction import (
 )
 from src.ledger import (
     AccountType,
+    Direction,
+    account_service,
     ledger_trace_policy_registry,
+    list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
     list_journal_contributions,
 )
@@ -513,6 +516,7 @@ def _section_invariant_blockers(
     cumulative_net_income: Decimal,
     period_net_income: Decimal,
     balance_sheet_cash_total: Decimal | None = None,
+    has_nonzero_3198_gap: bool = False,
 ) -> list[PersonalReportPackageReadinessBlocker]:
     bs = sections.balance_sheet
     inc = sections.income_statement
@@ -659,6 +663,16 @@ def _section_invariant_blockers(
                 label="Statement continuity gap",
                 count=len(gap_months),
                 href=f"/upload?month={gap_months[0]}",
+            )
+        )
+    elif has_nonzero_3198_gap:
+        blockers.append(
+            _blocker(
+                "statement_continuity_gap",
+                "An unexplained statement continuity gap (account 3198) exists in or before this period.",
+                label="Statement continuity gap",
+                count=1,
+                href="/upload",
             )
         )
     return blockers
@@ -810,6 +824,23 @@ class PackageAssembler:
             )
 
     @staticmethod
+    async def _has_nonzero_3198_gap(db: AsyncSession, *, user_id: UUID, as_of_date: date) -> bool:
+        rows = await list_active_ledger_lines_with_accounts(
+            db,
+            user_id,
+            account_types=(AccountType.EQUITY,),
+            as_of_date=as_of_date,
+            exclude_fx_revaluation=True,
+        )
+        gap_totals: dict[UUID, Decimal] = defaultdict(Decimal)
+        for line, account in rows:
+            if account.code != account_service.UNEXPLAINED_GAP_EQUITY_CODE:
+                continue
+            signed = line.amount if line.direction == Direction.CREDIT else -line.amount
+            gap_totals[account.id] += signed
+        return any(total != Decimal("0") for total in gap_totals.values())
+
+    @staticmethod
     async def _balance_sheet_cash_total(
         db: AsyncSession,
         *,
@@ -910,6 +941,7 @@ class PackageAssembler:
                 if end_date == as_of_date and sections.cash_flow.proof_state == "proven"
                 else None
             )
+            has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
             readiness = self._readiness(
                 policy=policy,
                 coverage=coverage,
@@ -924,6 +956,7 @@ class PackageAssembler:
                     cumulative_net_income=_quantize_money(cum_raw),
                     period_net_income=_quantize_money(per_raw),
                     balance_sheet_cash_total=bs_cash_total,
+                    has_nonzero_3198_gap=has_nonzero_3198_gap,
                 ),
             )
             return _PackageEvaluation(
