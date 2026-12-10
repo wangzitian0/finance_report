@@ -71,6 +71,7 @@ from src.ledger.extension.read_ports import (
     posted_statement_source_ids_subquery,
 )
 from src.ledger.extension.processing import (
+    FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
     create_transfer_in_entry,
     create_transfer_out_entry,
     find_processing_account,
@@ -80,7 +81,8 @@ from src.ledger.extension.processing import (
     get_unpaired_transfers,
     list_processing_transfer_legs,
     list_processing_transfer_legs_page,
-    post_fx_transfer_entries,
+    settle_fx_transfer_pair,
+    void_linked_fx_settlement_entries,
 )
 from src.ledger.extension.reporting_reads import (
     aggregate_account_balances_sql,
@@ -198,8 +200,10 @@ __all__ = [
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",
     "owned_account_ids_subquery",
+    "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "post_entry",
-    "post_fx_transfer_entries",
+    "settle_fx_transfer_pair",
+    "void_linked_fx_settlement_entries",
     "posted_journal_entry_ids_subquery",
     "posted_statement_source_ids_subquery",
     "submit_anchored_journal_entries",

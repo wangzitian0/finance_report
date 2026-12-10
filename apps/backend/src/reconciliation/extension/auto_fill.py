@@ -40,6 +40,7 @@ from src.extraction import (
     assign_statement_account,
     build_disposition_trace_records,
     create_entries_from_txns,
+    custody_account_type_for_statement,
     emit_disposition_trace_records,
     extraction_trace_policy_registry,
     get_active_run,
@@ -61,10 +62,11 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_accounts_by_ids,
 )
-from src.portfolio import has_matching_posted_investment_trade
+from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
+    anchor_matched_investment_trades,
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
@@ -304,6 +306,12 @@ async def _ensure_statement_custody_account_for_statement(
         if existing is not None:
             return existing
     currency = (statement.currency or fallback_currency or "SGD").strip().upper()
+    custody_account_type = custody_account_type_for_statement(
+        institution=statement.institution,
+        opening_balance=statement.opening_balance,
+        closing_balance=statement.closing_balance,
+    )
+    custody_code = "AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK"
     institution = (statement.institution or "").strip() or "Statement Account"
     account_name = (
         f"{institution} *{statement.account_last4.strip()}"
@@ -314,9 +322,9 @@ async def _ensure_statement_custody_account_for_statement(
         db,
         user_id=user_id,
         name=account_name,
-        account_type=AccountType.ASSET,
+        account_type=custody_account_type,
         currency=currency,
-        code="AUTO-BANK",
+        code=custody_code,
         description=f"Created from reviewed disposition on statement {statement.id}",
         exclude_codes=(PROCESSING_ACCOUNT_CODE,),
     )
@@ -410,13 +418,13 @@ async def auto_fill_default_statement_dispositions(
         policy=await statement_disposition_policy_for_user(db, user_id),
     )
     base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
-    statement_currency = (statement.currency or "").upper()
 
     candidate_account_ids = {s.account_id for s in suggestions.values() if s.account_id is not None}
     suggested_accounts = await list_accounts_by_ids(db, user_id=user_id, account_ids=candidate_account_ids)
 
     accounts_cache: dict[tuple[AccountType, str, str | None], AccountLike] = {}
     named_transfers: list[NamedTransfer] = []
+    matched_trade_anchors: list[tuple[AtomicTransactionView, int, UUID]] = []
     skipped_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
     candidate_rows: list[tuple[AtomicTransactionView, Any, AccountLike, str, str, UUID | None]] = []
 
@@ -424,12 +432,7 @@ async def auto_fill_default_statement_dispositions(
         if txn.id in left_to_posting:
             continue
         suggestion = suggestions.get(txn.id)
-        if (
-            suggestion is not None
-            and suggestion.booking == "processing_leg"
-            and (txn.currency or "").upper() == base_currency
-            and statement_currency in {"", base_currency}
-        ):
+        if suggestion is not None and suggestion.booking == "processing_leg":
             named_transfers.append(
                 NamedTransfer(
                     transaction=txn,
@@ -442,6 +445,19 @@ async def auto_fill_default_statement_dispositions(
 
         accepted: tuple[EconomicIntent, AccountLike, str, str] | None = None
         if suggestion is not None and suggestion.non_pnl:
+            if suggestion.booking == "investment_trade":
+                matched_entry_id = await find_matching_posted_investment_trade_entry_id(
+                    db,
+                    user_id,
+                    txn_date=txn.txn_date,
+                    currency=txn.currency,
+                    direction=txn.direction,
+                    amount=txn.amount,
+                )
+                if matched_entry_id is not None:
+                    matched_trade_anchors.append((txn, suggestion.confidence or 90, matched_entry_id))
+                    skipped_settlements.append((txn.id, suggestion.classification_id, "system"))
+                    continue
             accepted = await _balance_sheet_disposition_for(
                 db,
                 user_id,
@@ -450,9 +466,6 @@ async def auto_fill_default_statement_dispositions(
                 suggested_accounts=suggested_accounts,
                 accounts_cache=accounts_cache,
             )
-            if accepted is None and suggestion.booking == "investment_trade":
-                skipped_settlements.append((txn.id, suggestion.classification_id, "system"))
-                continue
         elif suggestion is not None:
             account = _active_matching_account(suggested_accounts, suggestion.account_id, txn.currency)
             if account is not None:
@@ -639,6 +652,15 @@ async def auto_fill_default_statement_dispositions(
                 trace_emitter=dependencies.trace_emitter,
             )
             resolved_count += len(new_items)
+
+        if matched_trade_anchors:
+            await anchor_matched_investment_trades(
+                db,
+                user_id=user_id,
+                candidates=[(txn, score) for txn, score, _eid in matched_trade_anchors],
+                entry_ids_by_txn={txn.id: eid for txn, _score, eid in matched_trade_anchors},
+                status=ReconciliationStatus.ACCEPTED,
+            )
 
         all_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = [
             *skipped_settlements,

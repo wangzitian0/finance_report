@@ -1040,7 +1040,9 @@ async def test_transfer_detection_error_handling(monkeypatch, error_factory, exp
         currency="SGD",
     )
     repo = SimpleNamespace(claim_transaction=AsyncMock(return_value=None), add_match=AsyncMock())
-    monkeypatch.setattr(transfer_detection, "resolve_custody_account_id", AsyncMock(return_value=uuid4()))
+    monkeypatch.setattr(
+        transfer_detection, "resolve_custody_account_id_for_transaction", AsyncMock(return_value=uuid4())
+    )
     monkeypatch.setattr(transfer_detection, "create_transfer_out_entry", AsyncMock(side_effect=error_factory()))
     monkeypatch.setattr(transfer_detection.logger, "exception", Mock())
     matched_ids: set = set()

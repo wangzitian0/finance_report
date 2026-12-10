@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
-from src.audit.money import Currency, Money
+from src.audit.money import Currency, Money, to_money
 from src.ledger.base.memo import fit_journal_memo
 from src.ledger.base.processing import (
     AUTO_PAIR_THRESHOLD,
@@ -32,12 +32,45 @@ from src.ledger.base.validators import ValidationError
 from src.ledger.extension import account_service
 from src.ledger.extension.anchored_posting import BalancedPostingCommand, submit_balanced_posting_command
 from src.ledger.extension.post import post_entry
+from src.ledger.extension.repository import void_journal_entry
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import Direction, JournalEntry, JournalLine, active_journal_entry_filter
-from src.ledger.splits import CurrencySplitLine, calculate_fx_transfer_split
 from src.observability import get_logger
 
 logger = get_logger(__name__)
+
+FX_TRANSFER_SETTLEMENT_EVENT_TYPE = "fx_transfer_settlement"
+
+
+async def _settled_transfer_entry_ids(db: AsyncSession, user_id: UUID, processing_id: UUID) -> set[UUID]:
+    lines = (
+        (
+            await db.execute(
+                select(JournalLine)
+                .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(
+                    JournalLine.account_id == processing_id,
+                    JournalEntry.user_id == user_id,
+                    active_journal_entry_filter(JournalEntry),
+                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                    JournalLine.event_type == FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    settled: set[UUID] = set()
+    for line in lines:
+        tags = line.tags if isinstance(line.tags, dict) else {}
+        for key in ("settled_out_entry_id", "settled_in_entry_id"):
+            raw = tags.get(key)
+            if raw:
+                try:
+                    settled.add(UUID(str(raw)))
+                except (TypeError, ValueError):
+                    continue
+    return settled
 
 
 async def get_or_create_processing_account(
@@ -102,6 +135,8 @@ async def find_transfer_pairs(
     if processing is None:
         return []
 
+    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id)
+    excluded = set(exclude_entry_ids or ()) | settled_ids
     stmt = (
         select(JournalEntry)
         .options(selectinload(JournalEntry.lines))
@@ -111,10 +146,11 @@ async def find_transfer_pairs(
             active_journal_entry_filter(JournalEntry),
             JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
             JournalLine.account_id == processing.id,
+            JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
         )
     )
-    if exclude_entry_ids:
-        stmt = stmt.where(JournalEntry.id.notin_(exclude_entry_ids))
+    if excluded:
+        stmt = stmt.where(JournalEntry.id.notin_(excluded))
     entries = (
         (
             await db.execute(
@@ -163,8 +199,10 @@ async def create_transfer_out_entry(
     *,
     currency: str,
     source_id: UUID | None = None,
+    base_currency: str | None = None,
+    fx_rate: Decimal | None = None,
 ) -> JournalEntry:
-    """Create a Transfer OUT journal entry in the user's effective base currency."""
+    """Create a single-leg Transfer OUT journal entry onto the user's Processing (1199) account."""
     return await _create_transfer_entry(
         db,
         user_id=user_id,
@@ -175,6 +213,8 @@ async def create_transfer_out_entry(
         currency=currency,
         direction="OUT",
         source_id=source_id,
+        base_currency=base_currency,
+        fx_rate=fx_rate,
     )
 
 
@@ -188,8 +228,10 @@ async def create_transfer_in_entry(
     *,
     currency: str,
     source_id: UUID | None = None,
+    base_currency: str | None = None,
+    fx_rate: Decimal | None = None,
 ) -> JournalEntry:
-    """Create a Transfer IN journal entry in the user's effective base currency."""
+    """Create a single-leg Transfer IN journal entry from the user's Processing (1199) account."""
     return await _create_transfer_entry(
         db,
         user_id=user_id,
@@ -200,6 +242,8 @@ async def create_transfer_in_entry(
         currency=currency,
         direction="IN",
         source_id=source_id,
+        base_currency=base_currency,
+        fx_rate=fx_rate,
     )
 
 
@@ -214,14 +258,17 @@ async def _create_transfer_entry(
     currency: str,
     direction: str,
     source_id: UUID | None = None,
+    base_currency: str | None = None,
+    fx_rate: Decimal | None = None,
 ) -> JournalEntry:
     _validate_transfer_params(amount, description)
     normalized_ccy = Currency.of(currency).code
-    processing = await get_or_create_processing_account(db, user_id, currency=normalized_ccy)
+    target_base = Currency.of(base_currency).code if base_currency else normalized_ccy
+    processing = await get_or_create_processing_account(db, user_id, currency=target_base)
     proc_ccy = Currency.of(processing.currency).code
-    if proc_ccy != normalized_ccy:
+    if base_currency is not None and proc_ccy != target_base:
         raise ProcessingCurrencyConflictError(
-            f"Processing account currency is {proc_ccy}; got transfer currency {normalized_ccy}"
+            f"Processing account currency is {proc_ccy}; got base currency {target_base}"
         )
 
     counterparty = (
@@ -230,22 +277,64 @@ async def _create_transfer_entry(
     if counterparty is None:
         raise ValidationError(f"Account {account_id} not found")
     cp_ccy = Currency.of(counterparty.currency).code
-    if cp_ccy != proc_ccy:
+    if cp_ccy != normalized_ccy:
         raise TransferAccountCurrencyMismatchError(
-            f"Transfer account currency is {cp_ccy}; Processing account currency is {proc_ccy}"
+            f"Transfer account currency is {cp_ccy}; got transaction currency {normalized_ccy}"
         )
 
-    debit_id, credit_id = (processing.id, account_id) if direction == "OUT" else (account_id, processing.id)
-    return await post_entry(
-        db,
-        user_id=user_id,
+    event_type = "transfer_out" if direction == "OUT" else "transfer_in"
+    if normalized_ccy == proc_ccy:
+        debit_id, credit_id = (processing.id, account_id) if direction == "OUT" else (account_id, processing.id)
+        return await post_entry(
+            db,
+            user_id=user_id,
+            entry_date=txn_date,
+            memo=fit_journal_memo(f"Transfer {direction}: {description}"),
+            entry=Entry.transfer(
+                debit=debit_id,
+                credit=credit_id,
+                money=Money(amount, Currency.of(proc_ccy)),
+                event_type=event_type,
+            ),
+            base_currency=proc_ccy,
+            source_id=source_id,
+            operation=f"processing-transfer-{direction.lower()}",
+        )
+
+    if fx_rate is None or fx_rate <= Decimal("0"):
+        raise TransferAccountCurrencyMismatchError(
+            f"FX rate required to post {normalized_ccy} transfer leg onto {proc_ccy} Processing account"
+        )
+    base_amount = to_money(amount * fx_rate)
+    native_amount = to_money(amount)
+    proc_dir = Direction.DEBIT if direction == "OUT" else Direction.CREDIT
+    cp_dir = Direction.CREDIT if direction == "OUT" else Direction.DEBIT
+    command = BalancedPostingCommand.from_mappings(
         entry_date=txn_date,
         memo=fit_journal_memo(f"Transfer {direction}: {description}"),
-        entry=Entry.transfer(debit=debit_id, credit=credit_id, money=Money(amount, Currency.of(proc_ccy))),
+        lines_data=[
+            {
+                "account_id": processing.id,
+                "direction": proc_dir,
+                "amount": base_amount,
+                "currency": proc_ccy,
+                "event_type": event_type,
+            },
+            {
+                "account_id": account_id,
+                "direction": cp_dir,
+                "amount": native_amount,
+                "currency": normalized_ccy,
+                "fx_rate": fx_rate,
+                "event_type": event_type,
+            },
+        ],
         base_currency=proc_ccy,
-        source_id=source_id,
+        source_type=JournalEntrySourceType.SYSTEM,
         operation=f"processing-transfer-{direction.lower()}",
+        source_id=source_id,
     )
+    return await submit_balanced_posting_command(db, user_id=user_id, command=command)
 
 
 async def get_processing_balance(db: AsyncSession, user_id: UUID, *, currency: str) -> Decimal:
@@ -283,6 +372,7 @@ async def get_unpaired_transfers(
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return []
+    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id)
     rows = (
         await db.execute(
             select(JournalLine, JournalEntry)
@@ -292,6 +382,8 @@ async def get_unpaired_transfers(
                 JournalEntry.user_id == user_id,
                 active_journal_entry_filter(JournalEntry),
                 JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
+                *((JournalEntry.id.notin_(settled_ids),) if settled_ids else ()),
             )
             .order_by(JournalEntry.entry_date.desc())
         )
@@ -346,25 +438,23 @@ async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, curr
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return []
-    entries = (
-        (
-            await db.execute(
-                select(JournalEntry)
-                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
-                .where(
-                    JournalLine.account_id == processing.id,
-                    JournalEntry.user_id == user_id,
-                    active_journal_entry_filter(JournalEntry),
-                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                )
-                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
-                .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
-            )
+    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id)
+    stmt = (
+        select(JournalEntry)
+        .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalLine.account_id == processing.id,
+            JournalEntry.user_id == user_id,
+            active_journal_entry_filter(JournalEntry),
+            JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+            JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
         )
-        .scalars()
-        .unique()
-        .all()
+        .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+        .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
     )
+    if settled_ids:
+        stmt = stmt.where(JournalEntry.id.notin_(settled_ids))
+    entries = (await db.execute(stmt)).scalars().unique().all()
     return _format_processing_transfer_legs(entries, processing)
 
 
@@ -382,14 +472,17 @@ async def list_processing_transfer_legs_page(
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return [], 0
+    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id)
+    excluded = set(exclude_entry_ids) | settled_ids
     where = [
         JournalLine.account_id == processing.id,
         JournalEntry.user_id == user_id,
         active_journal_entry_filter(JournalEntry),
         JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+        JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
     ]
-    if exclude_entry_ids:
-        where.append(JournalEntry.id.not_in(exclude_entry_ids))
+    if excluded:
+        where.append(JournalEntry.id.not_in(excluded))
     total = int(
         (
             await db.scalar(
@@ -432,131 +525,174 @@ async def list_processing_transfer_legs_page(
     return _format_processing_transfer_legs(entries, processing), total
 
 
-def _split_line_payload(
-    line: CurrencySplitLine,
-    *,
-    account_id: UUID,
-    event_type: str,
-) -> dict[str, object]:
-    payload: dict[str, object] = {
-        "account_id": account_id,
-        "direction": line.direction,
-        "amount": line.amount,
-        "currency": line.currency,
-        "event_type": event_type,
-    }
-    if line.fx_rate is not None:
-        payload["fx_rate"] = line.fx_rate
-    return payload
-
-
-async def post_fx_transfer_entries(
+async def settle_fx_transfer_pair(
     db: AsyncSession,
     *,
     user_id: UUID,
-    source_account_id: UUID,
-    dest_account_id: UUID,
-    source_amount: Decimal,
-    dest_amount: Decimal,
-    txn_date: date,
-    description: str,
-    base_currency: str,
-    source_fx_rate: Decimal | None = None,
-    dest_fx_rate: Decimal | None = None,
-    source_id: UUID | None = None,
-) -> tuple[JournalEntry, JournalEntry]:
-    """Post balanced multi-currency 1199 Processing out/in entries with Realized FX Gain/Loss."""
-    _validate_transfer_params(source_amount, description)
-    _validate_transfer_params(dest_amount, description)
-    if source_account_id == dest_account_id:
-        raise ValidationError("FX transfer source and destination accounts must differ")
-
-    norm_base = Currency.of(base_currency).code
-    accounts = {
-        acc.id: acc
-        for acc in (
-            await db.execute(
-                select(Account).where(Account.user_id == user_id, Account.id.in_((source_account_id, dest_account_id)))
-            )
-        )
-        .scalars()
-        .all()
-    }
-    source_account = accounts.get(source_account_id)
-    dest_account = accounts.get(dest_account_id)
-    if source_account is None or dest_account is None:
-        raise ValidationError("Unknown or non-owned FX transfer account(s)")
-
-    processing = await get_or_create_processing_account(db, user_id, currency=norm_base)
+    out_entry_id: UUID,
+    in_entry_id: UUID,
+    base_currency: str | None = None,
+) -> JournalEntry | None:
+    """Clear base-currency FX variance on 1199 Processing into 4210 Realized FX Gain or 5310 Realized FX Loss."""
+    processing = await find_processing_account(db, user_id)
+    if processing is None:
+        return None
     proc_ccy = Currency.of(processing.currency).code
+    norm_base = Currency.of(base_currency).code if base_currency else proc_ccy
     if proc_ccy != norm_base:
         raise ProcessingCurrencyConflictError(
             f"Processing account currency is {proc_ccy}; got base currency {norm_base}"
         )
 
-    plan = calculate_fx_transfer_split(
-        source_amount=source_amount,
-        source_currency=source_account.currency,
-        dest_amount=dest_amount,
-        dest_currency=dest_account.currency,
-        base_currency=norm_base,
-        source_fx_rate=source_fx_rate,
-        dest_fx_rate=dest_fx_rate,
-    )
-
-    fx_account_id: UUID | None = None
-    if plan.fx_gain_loss != Decimal("0"):
-        fx_account = await account_service.get_or_create_fx_gain_loss_account(
-            db,
-            user_id=user_id,
-            base_currency=norm_base,
-            is_gain=plan.fx_gain_loss > Decimal("0"),
+    existing_rows = (
+        (
+            await db.execute(
+                select(JournalEntry)
+                .options(selectinload(JournalEntry.lines))
+                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(
+                    JournalLine.account_id == processing.id,
+                    JournalEntry.user_id == user_id,
+                    active_journal_entry_filter(JournalEntry),
+                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                    JournalLine.event_type == FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                )
+            )
         )
-        fx_account_id = fx_account.id
+        .scalars()
+        .unique()
+        .all()
+    )
+    out_str, in_str = str(out_entry_id), str(in_entry_id)
+    for existing in existing_rows:
+        for line in existing.lines:
+            tags = line.tags if isinstance(line.tags, dict) else {}
+            if tags.get("settled_out_entry_id") == out_str and tags.get("settled_in_entry_id") == in_str:
+                return existing
 
-    out_account_map = {
-        "processing_clearing": processing.id,
-        "source_account": source_account.id,
-    }
-    in_account_map = {
-        "dest_account": dest_account.id,
-        "processing_clearing": processing.id,
-        "realized_fx_gain": fx_account_id,
-        "realized_fx_loss": fx_account_id,
-    }
-
-    out_command = BalancedPostingCommand.from_mappings(
-        entry_date=txn_date,
-        memo=f"FX Transfer OUT: {description}",
-        lines_data=[
-            _split_line_payload(
-                ln,
-                account_id=out_account_map[ln.role],
-                event_type="fx-transfer-out",
+    leg_entries = {
+        entry.id: entry
+        for entry in (
+            await db.execute(
+                select(JournalEntry)
+                .options(selectinload(JournalEntry.lines))
+                .where(
+                    JournalEntry.user_id == user_id,
+                    JournalEntry.id.in_((out_entry_id, in_entry_id)),
+                    active_journal_entry_filter(JournalEntry),
+                )
             )
-            for ln in plan.out_leg_lines
+        )
+        .scalars()
+        .all()
+    }
+    out_entry = leg_entries.get(out_entry_id)
+    in_entry = leg_entries.get(in_entry_id)
+    if out_entry is None or in_entry is None:
+        return None
+
+    out_proc = next(
+        (ln for ln in out_entry.lines if ln.account_id == processing.id and ln.direction == Direction.DEBIT), None
+    )
+    in_proc = next(
+        (ln for ln in in_entry.lines if ln.account_id == processing.id and ln.direction == Direction.CREDIT), None
+    )
+    if out_proc is None or in_proc is None:
+        return None
+
+    diff = to_money(in_proc.amount - out_proc.amount)
+    if diff == Decimal("0.00"):
+        return None
+
+    is_gain = diff > Decimal("0")
+    fx_account = await account_service.get_or_create_fx_gain_loss_account(
+        db,
+        user_id=user_id,
+        base_currency=norm_base,
+        is_gain=is_gain,
+    )
+    abs_diff = abs(diff)
+    settlement_tags = {"settled_out_entry_id": out_str, "settled_in_entry_id": in_str}
+    proc_dir = Direction.DEBIT if is_gain else Direction.CREDIT
+    fx_dir = Direction.CREDIT if is_gain else Direction.DEBIT
+    command = BalancedPostingCommand.from_mappings(
+        entry_date=max(out_entry.entry_date, in_entry.entry_date),
+        memo=fit_journal_memo(f"Realized FX {'Gain' if is_gain else 'Loss'}: cross-currency transfer settlement"),
+        lines_data=[
+            {
+                "account_id": processing.id,
+                "direction": proc_dir,
+                "amount": abs_diff,
+                "currency": norm_base,
+                "event_type": FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                "tags": settlement_tags,
+            },
+            {
+                "account_id": fx_account.id,
+                "direction": fx_dir,
+                "amount": abs_diff,
+                "currency": norm_base,
+                "event_type": FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                "tags": settlement_tags,
+            },
         ],
         base_currency=norm_base,
         source_type=JournalEntrySourceType.SYSTEM,
-        operation="processing-fx-transfer-out",
-        source_id=source_id,
+        operation=f"fx-settle:{out_entry_id.hex[:12]}:{in_entry_id.hex[:12]}",
     )
-    in_command = BalancedPostingCommand.from_mappings(
-        entry_date=txn_date,
-        memo=f"FX Transfer IN: {description}",
-        lines_data=[
-            _split_line_payload(
-                ln,
-                account_id=in_account_map[ln.role],  # type: ignore[arg-type]
-                event_type="fx-transfer-in",
+    return await submit_balanced_posting_command(db, user_id=user_id, command=command)
+
+
+async def void_linked_fx_settlement_entries(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    voided_entry_ids: Sequence[UUID],
+    reason: str,
+    base_currency: str,
+) -> int:
+    """Void any active FX transfer settlement referencing one of ``voided_entry_ids``."""
+    if not voided_entry_ids:
+        return 0
+    processing = await find_processing_account(db, user_id)
+    if processing is None:
+        return 0
+    target_strs = {str(eid) for eid in voided_entry_ids}
+    rows = (
+        (
+            await db.execute(
+                select(JournalEntry)
+                .options(selectinload(JournalEntry.lines))
+                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(
+                    JournalLine.account_id == processing.id,
+                    JournalEntry.user_id == user_id,
+                    active_journal_entry_filter(JournalEntry),
+                    JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                    JournalLine.event_type == FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                )
             )
-            for ln in plan.in_leg_lines
-        ],
-        base_currency=norm_base,
-        source_type=JournalEntrySourceType.SYSTEM,
-        operation="processing-fx-transfer-in",
-        source_id=source_id,
+        )
+        .scalars()
+        .unique()
+        .all()
     )
-    out_entry = await submit_balanced_posting_command(db, user_id=user_id, command=out_command)
-    in_entry = await submit_balanced_posting_command(db, user_id=user_id, command=in_command)
-    return out_entry, in_entry
+    voided_count = 0
+    for settlement in rows:
+        linked = False
+        for line in settlement.lines:
+            tags = line.tags if isinstance(line.tags, dict) else {}
+            if tags.get("settled_out_entry_id") in target_strs or tags.get("settled_in_entry_id") in target_strs:
+                linked = True
+                break
+        if linked:
+            await void_journal_entry(
+                db,
+                settlement.id,
+                reason=reason,
+                user_id=user_id,
+                allow_reconciled=True,
+                base_currency=base_currency,
+            )
+            voided_count += 1
+    return voided_count

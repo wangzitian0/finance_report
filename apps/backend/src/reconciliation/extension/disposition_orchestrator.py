@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -48,7 +48,7 @@ from src.extraction import (
     legacy_entry_txn_ids,
     mark_statement_economic_review_required,
     posted_entry_txn_ids,
-    resolve_custody_account_id,
+    resolve_custody_account_id_for_transaction,
     resolve_statement_posting_account,
     resolve_statement_transactions,
     statement_disposition_policy_for_user,
@@ -78,6 +78,7 @@ from src.ledger import (
 )
 from src.observability import get_logger
 from src.platform import ValidationFailedError, require_base_currency
+from src.portfolio import find_matching_posted_investment_trade_entry_id
 from src.pricing import ExchangeRateLookup, PricingError, get_exchange_rate
 from src.reconciliation.base.errors import AdjustmentValidationError
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
@@ -90,8 +91,8 @@ from src.reconciliation.extension.matching import (
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reconciliation.extension.scoring import score_description
-from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids
-from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
+from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
 
 logger = get_logger(__name__)
 
@@ -212,8 +213,10 @@ async def post_named_transfer_legs(
     repository: ReconciliationRepository | None = None,
     accepted_by: Literal["user", "system"] = "user",
     base_currency: str | None = None,
+    fx_rate_provider: ExchangeRateLookup = get_exchange_rate,
+    fx_rate_error: type[Exception] = PricingError,
 ) -> list[ReconciliationMatch]:
-    """Post a Processing leg for each eligible named transfer transaction."""
+    """Post a Processing leg for each eligible named transfer transaction and auto-pair arrived legs."""
     repo = repository if repository is not None else SqlReconciliationRepository(db)
     resolved_base_currency = require_base_currency(base_currency)
     processing = await find_processing_account(db, user_id)
@@ -230,17 +233,28 @@ async def post_named_transfer_legs(
         txn = item.transaction
         if await repo.claim_transaction_for_decision(txn.id) is not None:
             continue
-        if (txn.currency or "").upper() != resolved_base_currency:
-            logger.info("Named transfer skipped: the row is not in the base currency", txn_id=str(txn.id))
-            continue
-        custody_id = await resolve_custody_account_id(db, txn)
+        custody_id = await resolve_custody_account_id_for_transaction(db, txn, user_id=user_id, create_if_missing=True)
         if custody_id is None:
             logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
             continue
         custody = await get_account_by_id(db, custody_id)
-        if custody is None or custody.user_id != user_id or custody.currency.upper() != resolved_base_currency:
-            logger.info("Named transfer skipped: the linked account is not in the base currency", txn_id=str(txn.id))
+        txn_ccy = (txn.currency or "").strip().upper()
+        if not txn_ccy or custody is None or custody.user_id != user_id or custody.currency.upper() != txn_ccy:
+            logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
             continue
+        fx_rate: Decimal | None = None
+        if txn_ccy != resolved_base_currency:
+            try:
+                fx_rate = await fx_rate_provider(db, txn_ccy, resolved_base_currency, txn.txn_date, lazy_load=True)
+            except fx_rate_error as exc:
+                logger.info(
+                    "Named transfer skipped: FX rate unavailable",
+                    txn_id=str(txn.id),
+                    currency=txn_ccy,
+                    base_currency=resolved_base_currency,
+                    error=str(exc),
+                )
+                continue
         try:
             async with db.begin_nested():
                 match = await post_transfer_leg(
@@ -258,6 +272,8 @@ async def post_named_transfer_legs(
                         if item.decided_by_user
                         else {"ai_category": item.category, "ai_score": float(item.score)}
                     ),
+                    base_currency=resolved_base_currency,
+                    fx_rate=fx_rate,
                 )
         except (ProcessingCurrencyConflictError, TransferAccountCurrencyMismatchError) as exc:
             logger.info("Named transfer skipped: the ledger refused the currency", txn_id=str(txn.id), error=str(exc))
@@ -266,6 +282,16 @@ async def post_named_transfer_legs(
     if matches:
         await db.flush()
         await sync_reconciliation_matches_journal_entry_links_batch(db, matches, user_id=user_id)
+        paired_ids = await paired_transfer_entry_ids(db, user_id=user_id)
+        pairs = await find_transfer_pairs(
+            db,
+            user_id,
+            currency=resolved_base_currency,
+            description_scorer=score_description,
+            exclude_entry_ids=paired_ids,
+        )
+        if pairs:
+            await persist_transfer_pairs(db, pairs, base_currency=resolved_base_currency)
     return matches
 
 
@@ -395,8 +421,74 @@ def _classification_proposal_origin(rule_type: RuleType) -> IntentProposalOrigin
     raise StatementIngestionConfigurationError(f"Unsupported classification rule type: {rule_type}")
 
 
+_GENERIC_FALLBACK_CATEGORIES = frozenset({"unclassified", "general expense", "general income"})
+
+
 def _is_misc_counter_account(account: AccountLike | None) -> bool:
     return account is not None and "misc" in account.name.strip().lower()
+
+
+def _is_generic_fallback_counter_account(account: AccountLike | None) -> bool:
+    if account is None:
+        return False
+    normalized = account.name.strip().casefold()
+    return (
+        normalized == "general expense"
+        or normalized.startswith("general expense (")
+        or normalized == "general income"
+        or normalized.startswith("general income (")
+        or account.code in {"GENERAL-EXPENSE", "GENERAL-INCOME", "UNCLASSIFIED"}
+    )
+
+
+def _is_generic_fallback_proposal(proposal: IntentProposal, counter_account: AccountLike | None) -> bool:
+    category = (proposal.category or "").strip().casefold()
+    return category in _GENERIC_FALLBACK_CATEGORIES or _is_generic_fallback_counter_account(counter_account)
+
+
+async def anchor_matched_investment_trades(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    candidates: Sequence[tuple[AtomicTransactionView, int]],
+    entry_ids_by_txn: Mapping[UUID, UUID] | None = None,
+    repository: ReconciliationRepository | None = None,
+    status: ReconciliationStatus = ReconciliationStatus.AUTO_ACCEPTED,
+) -> list[ReconciliationMatch]:
+    """Create accepted ReconciliationMatch anchors for investment_trade rows matched to posted trades."""
+    if not candidates:
+        return []
+    repo = repository if repository is not None else SqlReconciliationRepository(db)
+    anchored: list[ReconciliationMatch] = []
+    for txn, score in candidates:
+        entry_id = entry_ids_by_txn.get(txn.id) if entry_ids_by_txn is not None else None
+        if entry_id is None:
+            entry_id = await find_matching_posted_investment_trade_entry_id(
+                db,
+                user_id,
+                txn_date=txn.txn_date,
+                currency=txn.currency,
+                direction=txn.direction,
+                amount=txn.amount,
+            )
+        if entry_id is None:
+            continue
+        if await repo.claim_transaction_for_decision(txn.id) is not None:
+            continue
+        match = ReconciliationMatch(
+            atomic_txn_id=txn.id,
+            journal_entry_ids=[str(entry_id)],
+            match_score=score,
+            score_breakdown={"investment_trade": 100.0},
+            status=status,
+            disposition_kind=DispositionKind.JOURNAL_MATCH,
+        )
+        await repo.add_match(match)
+        anchored.append(match)
+    if anchored:
+        await db.flush()
+        await sync_reconciliation_matches_journal_entry_links_batch(db, anchored, user_id=user_id)
+    return anchored
 
 
 def _applied_proposal(
@@ -459,6 +551,8 @@ async def applied_rows_the_policy_accepts(
         if proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION and (
             pair[0].confidence_score is None
             or proposal.confidence is None
+            or proposal.confidence <= Decimal("0")
+            or _is_generic_fallback_proposal(proposal, counter_account)
             or (proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE and _is_misc_counter_account(counter_account))
         ):
             continue
@@ -532,23 +626,6 @@ async def orchestrate_statement_disposition(
         preloaded_bank_account = await resolve_statement_posting_account(db, statement, user_id)
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
 
-    legs_posted = 0
-    unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
-    if unmatched_to_post and post_named_transfers is not None and disposition_mode is DispositionMode.ENFORCE:
-        if await auto_accept_enabled(db, user_id):
-            legs_posted = await post_named_transfers(db, user_id, unmatched_to_post)
-            transfer_txn_ids = await exclusions_fn(db, txn_ids)
-        else:
-            suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_to_post])
-            user_transfer_txns = [
-                txn
-                for txn in unmatched_to_post
-                if (s := suggestions.get(txn.id)) is not None and s.corrected and s.booking == "processing_leg"
-            ]
-            if user_transfer_txns:
-                legs_posted = await post_named_transfers(db, user_id, user_transfer_txns)
-                transfer_txn_ids = await exclusions_fn(db, txn_ids)
-
     resolved_base_currency = require_base_currency(base_currency)
     policy = await statement_disposition_policy_for_user(db, user_id)
     policy_snapshot = current_statement_disposition_policy_snapshot(mode=disposition_mode, policy=policy)
@@ -558,13 +635,60 @@ async def orchestrate_statement_disposition(
         ]
     ] = []
 
+    legs_posted = 0
+    unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
     include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
+
+    # Wrap pre-posting side effects (named transfers, trade anchors, draft promotion) in a savepoint so
+    # REVIEW_REQUIRED rolls back strictly atomically with zero leaked legs or promoted rows.
+    pre_sp = await db.begin_nested()
+    if unmatched_to_post and disposition_mode is DispositionMode.ENFORCE:
+        is_auto_accept = await auto_accept_enabled(db, user_id)
+        suggestions = await classification_suggestions(db, [txn.id for txn in unmatched_to_post])
+        trade_candidates = [
+            (txn, s.confidence or 90)
+            for txn in unmatched_to_post
+            if (s := suggestions.get(txn.id)) is not None
+            and s.booking == "investment_trade"
+            and (s.corrected or (is_auto_accept and s.confidence > 0))
+        ]
+        if trade_candidates:
+            await anchor_matched_investment_trades(
+                db, user_id=user_id, candidates=trade_candidates, status=ReconciliationStatus.AUTO_ACCEPTED
+            )
+            transfer_txn_ids = await exclusions_fn(db, txn_ids)
+            unmatched_to_post = [txn for txn in txns_to_post if txn.id not in transfer_txn_ids]
+        if unmatched_to_post and post_named_transfers is not None:
+            if is_auto_accept:
+                eligible_transfers = [
+                    txn
+                    for txn in unmatched_to_post
+                    if (s := suggestions.get(txn.id)) is None
+                    or s.booking != "processing_leg"
+                    or s.corrected
+                    or s.confidence > 0
+                ]
+                if eligible_transfers:
+                    legs_posted = await post_named_transfers(db, user_id, eligible_transfers)
+                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
+            else:
+                user_transfer_txns = [
+                    txn
+                    for txn in unmatched_to_post
+                    if (s := suggestions.get(txn.id)) is not None and s.corrected and s.booking == "processing_leg"
+                ]
+                if user_transfer_txns:
+                    legs_posted = await post_named_transfers(db, user_id, user_transfer_txns)
+                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
+
     classification_by_txn_id, accounts_by_id = await _applied_classifications(
         db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
     )
     if include_drafts:
         draft_txn_ids = {
-            txn_id for txn_id, (cl, _) in classification_by_txn_id.items() if cl.status == ClassificationStatus.DRAFT
+            txn_id
+            for txn_id, (cl, _) in classification_by_txn_id.items()
+            if cl.status == ClassificationStatus.DRAFT and txn_id not in transfer_txn_ids
         }
         if draft_txn_ids:
             await promote_drafts_for_auto_accept(
@@ -604,7 +728,8 @@ async def orchestrate_statement_disposition(
             direction=txn.direction,
             description=txn.description,
         )
-        # Hard guard: unscored rows and AI proposals < 60% targeting Miscellaneous NEVER auto-book; route to Stage 2 review.
+        # Hard guard: unscored/<=0 confidence, generic fallback categories, and AI proposals < 60%
+        # targeting Miscellaneous NEVER auto-book; route to Stage 2 review.
         if (
             proposal is not None
             and proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
@@ -612,6 +737,8 @@ async def orchestrate_statement_disposition(
             and (
                 (classification is not None and classification.confidence_score is None)
                 or proposal.confidence is None
+                or proposal.confidence <= Decimal("0")
+                or _is_generic_fallback_proposal(proposal, counter_account)
                 or (proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE and _is_misc_counter_account(counter_account))
             )
         ):
@@ -638,6 +765,16 @@ async def orchestrate_statement_disposition(
                 mode=disposition_mode,
             )
         planned.append((txn, proposal, decision, counter_account, transaction))
+
+    early_review = any(decision.status is DispositionStatus.REVIEW for *_r, decision, _ca, _tx in planned) or (
+        disposition_mode is not DispositionMode.ENFORCE
+        and any(decision.status is DispositionStatus.AUTHORITATIVE for *_r, decision, _ca, _tx in planned)
+    )
+    if early_review:
+        await pre_sp.rollback()
+        legs_posted = 0
+    else:
+        await pre_sp.commit()
 
     current_result = (
         await get_current_statement_extraction_result(

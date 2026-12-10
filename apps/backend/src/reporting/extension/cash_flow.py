@@ -186,6 +186,16 @@ class _CashEvent:
                     return expected[0]
 
         counterpart_types = {account.type for _line, account in self.counterpart_lines}
+        if (
+            counterpart_types == {AccountType.LIABILITY}
+            and bool(cash_event_types)
+            and cash_event_types
+            <= {
+                "transfer_in",
+                "transfer_out",
+            }
+        ):
+            return "Financing"
         if counterpart_types and counterpart_types <= {AccountType.INCOME, AccountType.EXPENSE}:
             return "Operating"
         return None

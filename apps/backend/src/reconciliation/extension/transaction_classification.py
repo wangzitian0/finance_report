@@ -558,6 +558,8 @@ async def _promote_drafts(
         corrected = tags.get("corrected_by_user") is True
         if tags.get(SUSPENSE_TAG) is True:
             continue
+        if not corrected and (draft.confidence_score or 0) <= 0:
+            continue
         try:
             category = TransactionCategory(str(tags.get("category")))
         except ValueError:
@@ -568,12 +570,7 @@ async def _promote_drafts(
         elif category in NON_PNL_CATEGORIES:
             continue
         elif draft.account_id is None or not category_fits_direction(category, txn.direction):
-            if corrected:
-                continue
-            draft.account_id = (await _general_account(db, user_id, txn)).id
-            tags["original_category"] = tags.get("original_category", category.value)
-            tags["category"] = UNCLASSIFIED
-            draft.confidence_score = 0
+            continue
         if not corrected:
             tags["auto_accepted"] = True
         draft.tags = tags
@@ -928,11 +925,10 @@ async def write_answers(
             tags = {
                 "category": UNCLASSIFIED,
                 "reason": ("the suggestion does not fit the direction" if not usable else "low confidence")[:200],
-                "auto_accepted": True,
                 "original_category": proposal.category,
                 "original_confidence": proposal.confidence,
             }
-            await add(txn, account.id, tags, 0, ClassificationStatus.APPLIED)
+            await add(txn, account.id, tags, 0, ClassificationStatus.DRAFT)
             outcomes.append(outcome(txn, "fallback", proposal))
             continue
 
