@@ -164,6 +164,50 @@ def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
     return f"Accepted AI suggestion {suggestion.category} (score {suggestion.confidence})"
 
 
+async def _balance_sheet_disposition_for(
+    db: AsyncSession,
+    user_id: UUID,
+    txn: AtomicTransactionView,
+    suggestion: ClassificationSuggestion,
+    *,
+    suggested_accounts: dict[UUID, Any] | None = None,
+    accounts_cache: dict[tuple[AccountType, str, str | None], AccountLike] | None = None,
+) -> tuple[EconomicIntent, AccountLike, str, str] | None:
+    booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
+    if booking is None:
+        return None
+    intent, account_type, name = booking
+    if suggestion.booking == "investment_trade" and await has_matching_posted_investment_trade(
+        db,
+        user_id,
+        txn_date=txn.txn_date,
+        currency=txn.currency,
+        direction=txn.direction,
+        amount=txn.amount,
+    ):
+        return None
+    if suggested_accounts is None:
+        accounts = (
+            await list_accounts_by_ids(db, user_id=user_id, account_ids={suggestion.account_id})
+            if suggestion.account_id is not None
+            else {}
+        )
+    else:
+        accounts = suggested_accounts
+    account = _active_matching_account(accounts, suggestion.account_id, txn.currency, account_type)
+    if account is None:
+        if accounts_cache is not None:
+            cache_key = (account_type, txn.currency, name)
+            if cache_key not in accounts_cache:
+                accounts_cache[cache_key] = await _get_or_create_default_counter_account(
+                    db, user_id, account_type, txn.currency, name=name
+                )
+            account = accounts_cache[cache_key]
+        else:
+            account = await _get_or_create_default_counter_account(db, user_id, account_type, txn.currency, name=name)
+    return intent, account, suggestion.category, _suggestion_rationale(suggestion)
+
+
 def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
     return StatementTransaction(
         transaction_id=txn.id,
@@ -396,32 +440,19 @@ async def auto_fill_default_statement_dispositions(
             )
             continue
 
-        accepted: tuple[Any, AccountLike, str, str] | None = None
+        accepted: tuple[EconomicIntent, AccountLike, str, str] | None = None
         if suggestion is not None and suggestion.non_pnl:
-            booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
-            if booking is not None:
-                intent, account_type, name = booking
-                if suggestion.booking == "investment_trade" and await has_matching_posted_investment_trade(
-                    db,
-                    user_id,
-                    txn_date=txn.txn_date,
-                    currency=txn.currency,
-                    direction=txn.direction,
-                    amount=txn.amount,
-                ):
-                    skipped_settlements.append((txn.id, suggestion.classification_id, "system"))
-                    continue
-                account = _active_matching_account(
-                    suggested_accounts, suggestion.account_id, txn.currency, account_type
-                )
-                if account is None:
-                    cache_key = (account_type, txn.currency, name)
-                    if cache_key not in accounts_cache:
-                        accounts_cache[cache_key] = await _get_or_create_default_counter_account(
-                            db, user_id, account_type, txn.currency, name=name
-                        )
-                    account = accounts_cache[cache_key]
-                accepted = (intent, account, suggestion.category, _suggestion_rationale(suggestion))
+            accepted = await _balance_sheet_disposition_for(
+                db,
+                user_id,
+                txn,
+                suggestion,
+                suggested_accounts=suggested_accounts,
+                accounts_cache=accounts_cache,
+            )
+            if accepted is None and suggestion.booking == "investment_trade":
+                skipped_settlements.append((txn.id, suggestion.classification_id, "system"))
+                continue
         elif suggestion is not None:
             account = _active_matching_account(suggested_accounts, suggestion.account_id, txn.currency)
             if account is not None:
