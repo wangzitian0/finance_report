@@ -133,14 +133,22 @@ async def test_chat_message_midstream_failure_emits_error_event_and_prefirst_fai
         await chat_router.chat_message(ChatRequest(message="Hi"), user_id=uuid4())
 
 
-async def test_suggestions_propagates_domain_error_as_service_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3279: chat suggestions must not silently return [] on domain/DB failures."""
+async def test_suggestions_degrades_to_static_suggestions_on_domain_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chat suggestions gracefully degrade to static fallback while recording degraded telemetry."""
     from src.platform import DomainError
 
+    degraded: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        chat_router,
+        "record_core_loop_degraded",
+        lambda *, stage, reason: degraded.append((stage, reason)),
+    )
     service_instance = MagicMock()
     service_instance.get_advisor_suggestions = AsyncMock(side_effect=DomainError("advisor broken"))
     monkeypatch.setattr(chat_router, "AIAdvisorService", lambda: service_instance)
 
     ctx = SimpleNamespace(db=AsyncMock(), user_id=uuid4(), get_base_currency=AsyncMock(return_value="SGD"))
-    with pytest.raises(ServiceUnavailableError, match="Structured chat suggestions are temporarily unavailable"):
-        await chat_router.suggestions(include_structured=True, ctx=ctx)
+    resp = await chat_router.suggestions(include_structured=True, ctx=ctx)
+    assert resp.suggestions
+    assert resp.structured_suggestions == []
+    assert degraded == [("chat_suggestions", "DomainError")]
