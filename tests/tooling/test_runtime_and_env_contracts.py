@@ -643,9 +643,7 @@ def test_background_jobs_dependencies_and_cli() -> None:
     ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert (
         "--cov=apps/backend/src"
-        not in ci_workflow.split("Run tooling suite", 1)[1].split(
-            "backend-coverage-gate", 1
-        )[0]
+        not in ci_workflow.split("Run tooling suite", 1)[1].split("finish:", 1)[0]
     )
 
     py_bin = str(BACKEND_DIR / ".venv/bin/python")
