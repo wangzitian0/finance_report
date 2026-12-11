@@ -47,7 +47,7 @@ def _build_s3_client(
     region: str,
 ) -> tuple[Any, S3]:
     normalized_endpoint = endpoint_url.strip() if isinstance(endpoint_url, str) and endpoint_url.strip() else None
-    use_cache = boto3.client is _REAL_BOTO3_CLIENT
+    use_cache = normalized_endpoint is not None and boto3.client is _REAL_BOTO3_CLIENT
     cache_key = (
         bucket,
         normalized_endpoint,
