@@ -18,11 +18,12 @@ from tests.e2e.conftest import TestConfig
 PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(
     os.getenv("PROVIDER_CONNECTIVITY_TIMEOUT_MS", "90000")
 )
+_DEFAULT_LARGE_MODEL = "glm-5.3-flash"
 
 
 def _sdk_large_model() -> str:
     provider = (os.getenv("LLM_PROVIDER") or "zai").strip() or "zai"
-    large = (os.getenv("LLM_LARGE_MODEL") or "").strip() or None
+    large = (os.getenv("LLM_LARGE_MODEL") or "").strip() or _DEFAULT_LARGE_MODEL
     return LlmSettings(
         provider=provider, api_key="validation-placeholder", large_model=large
     ).role_model("large")

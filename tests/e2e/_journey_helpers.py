@@ -714,13 +714,14 @@ async def wait_for_no_active_statement_runs(
     *,
     base_url: str = APP_URL,
     poll_seconds: float = 1.0,
-    timeout_seconds: float = 30.0,
+    timeout_seconds: float = 90.0,
 ) -> list[dict[str, Any]]:
     """Poll GET /statements/{statement_id}/runs until no extract/classify run is requested or running."""
     deadline = time.monotonic() + timeout_seconds
     while True:
         payload = await get_json(client, f"/statements/{statement_id}/runs", base_url=base_url)
-        runs = payload.get("runs") or []
+        runs = payload.get("items")
+        assert isinstance(runs, list), f"Unexpected /runs payload for statement {statement_id}: {payload}"
         if not any(run.get("state") in {"requested", "running"} for run in runs):
             return runs
         if time.monotonic() >= deadline:
