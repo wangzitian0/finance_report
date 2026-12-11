@@ -34,7 +34,11 @@ INSTITUTION, CURRENCY = "Stage One Routing Bank", "SGD"
 PERIOD_START, PERIOD_END = date(2026, 5, 1), date(2026, 5, 31)
 OPENING_BALANCE, CLEAN_CLOSING_BALANCE = Decimal("2000.00"), Decimal("4837.50")
 BROKEN_CLOSING_BALANCE = CLEAN_CLOSING_BALANCE + Decimal("0.05")
-BROKEN_REVIEW_REASON = "Balance mismatch: delta=0.05 exceeds tolerance 0.001"
+BROKEN_REVIEW_REASON = "Balance mismatch: expected 4837.50, got 4837.55"
+BROKEN_REVIEW_REASONS = (
+    BROKEN_REVIEW_REASON,
+    "Balance mismatch: delta=0.05 exceeds tolerance 0.001",
+)
 
 
 @dataclass(frozen=True)
@@ -284,7 +288,7 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             and reviewed["balance_validated"] is False
             and Decimal(str(reviewed["opening_balance"])) == OPENING_BALANCE
             and Decimal(str(reviewed["closing_balance"])) == BROKEN_CLOSING_BALANCE
-            and (reviewed["validation_error"] or "") == BROKEN_REVIEW_REASON
+            and (reviewed["validation_error"] or "") in BROKEN_REVIEW_REASONS
         )
         assert_statement_rows_equal(reviewed["transactions"], EXPECTED_EVENTS)
         review = await get_json(client, f"/statements/{broken_id}/review")

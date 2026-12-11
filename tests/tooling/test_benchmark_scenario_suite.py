@@ -1266,3 +1266,71 @@ def test_strict_oracle_rejects_http500_plugs_multi_account_bypass_and_delete_res
                 "summary": {**good_cf["summary"], "ending_cash": "1499.98"},
             },
         )
+
+
+def test_build_review_envelope_payload_derives_balances_from_extracted_rows_only() -> (
+    None
+):
+    """Missing header opening/closing derives from extracted row balances cleanly without spec fallback."""
+    from types import SimpleNamespace
+
+    from tests.benchmarks.pdf_corpus_oracle import build_review_envelope_payload
+
+    spec = SimpleNamespace(
+        fixture_id="cmb_statement_fixture",
+        opening_balance=Decimal("999999.00"),
+        closing_balance=Decimal("888888.00"),
+    )
+    extracted = {
+        "source_result_digest": "a" * 64,
+        "currency": "CNY",
+        "period_start": "2025-02-01",
+        "period_end": "2025-02-28",
+        "opening_balance": None,
+        "closing_balance": None,
+        "transactions": [
+            {
+                "source_row": 2,
+                "txn_date": "2025-02-02",
+                "amount": "6800.00",
+                "direction": "OUT",
+                "balance_after": "49700.00",
+            },
+            {
+                "source_row": 1,
+                "txn_date": "2025-02-01",
+                "amount": "18000.00",
+                "direction": "IN",
+                "balance_after": "56500.00",
+            },
+            {
+                "source_row": 3,
+                "txn_date": "2025-02-01",
+                "amount": "35.88",
+                "direction": "IN",
+                "balance_after": "151773.16",
+            },
+        ],
+    }
+    payload = build_review_envelope_payload(extracted, spec, "acc-1")
+    assert payload["opening_balance"] == "38500.00"
+    assert payload["closing_balance"] == "151773.16"
+
+    # Never fall back to spec ground truth when extracted rows lack running balance_after.
+    no_bal_payload = build_review_envelope_payload(
+        {
+            **extracted,
+            "transactions": [
+                {
+                    "source_row": 1,
+                    "txn_date": "2025-02-01",
+                    "amount": "100.00",
+                    "direction": "IN",
+                }
+            ],
+        },
+        spec,
+        "acc-1",
+    )
+    assert no_bal_payload["opening_balance"] is None
+    assert no_bal_payload["closing_balance"] is None

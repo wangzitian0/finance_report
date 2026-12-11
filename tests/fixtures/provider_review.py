@@ -37,7 +37,9 @@ Getter = Callable[[str], Awaitable[_Response]]
 class _Client(Protocol):
     def get(self, path: str) -> Awaitable[_Response]: ...
 
-    def post(self, path: str, json: dict[str, Any] | None = None) -> Awaitable[_Response]: ...
+    def post(
+        self, path: str, json: dict[str, Any] | None = None
+    ) -> Awaitable[_Response]: ...
 
 
 async def _send_get(client: _Client, get: Getter | None, url: str) -> _Response:
@@ -118,7 +120,9 @@ def _description_key(value: str) -> str:
 
 def _require_success(response: _Response, *, action: str) -> dict[str, Any]:
     if not 200 <= response.status_code < 300:
-        raise AssertionError(f"{action} failed with HTTP {response.status_code}: {response.text}")
+        raise AssertionError(
+            f"{action} failed with HTTP {response.status_code}: {response.text}"
+        )
     return response.json()
 
 
@@ -127,7 +131,9 @@ def has_active_run(runs: Mapping[str, Any]) -> bool:
     return any(run.get("state") in ACTIVE_RUN_STATES for run in runs.get("items", ()))
 
 
-async def wait_for_statement_runs(client: _Client, get: Getter | None, runs_url: str) -> None:
+async def wait_for_statement_runs(
+    client: _Client, get: Getter | None, runs_url: str
+) -> None:
     """Poll the runs list until no run is active (#2994).
 
     The approval answers 409 with ``active_run_id`` while a run is active, for example the classify run that
@@ -136,7 +142,9 @@ async def wait_for_statement_runs(client: _Client, get: Getter | None, runs_url:
     """
     deadline = monotonic() + RUN_WAIT_SECONDS
     while True:
-        runs = _require_success(await _send_get(client, get, runs_url), action="statement runs lookup")
+        runs = _require_success(
+            await _send_get(client, get, runs_url), action="statement runs lookup"
+        )
         if not has_active_run(runs) or monotonic() >= deadline:
             return
         await sleep(RUN_POLL_SECONDS)
@@ -145,11 +153,15 @@ async def wait_for_statement_runs(client: _Client, get: Getter | None, runs_url:
 def wait_for_statement_runs_sync(client: Any, runs_url: str) -> None:
     """The blocking twin of ``wait_for_statement_runs`` for the scripts that use a synchronous client."""
     deadline = monotonic() + RUN_WAIT_SECONDS
+    last_log = monotonic()
     while True:
         response = client.get(runs_url)
         _require_success(response, action="statement runs lookup")
         if not has_active_run(response.json()) or monotonic() >= deadline:
             return
+        if monotonic() - last_log >= 20.0:
+            print(f"[provider-review] waiting on {runs_url}...", flush=True)
+            last_log = monotonic()
         blocking_sleep(RUN_POLL_SECONDS)
 
 
@@ -190,7 +202,9 @@ async def approve_statement_with_fixture_review(
     never uses ``get``.
     """
 
-    await wait_for_statement_runs(client, get, api_url(f"/statements/{statement_id}/runs"))
+    await wait_for_statement_runs(
+        client, get, api_url(f"/statements/{statement_id}/runs")
+    )
     approval_path = api_url(f"/statements/{statement_id}/approvals")
     approval_body = await _approval_body(client, get, api_url, statement_id)
     approval = await client.post(approval_path, json=approval_body)
@@ -198,35 +212,56 @@ async def approve_statement_with_fixture_review(
         return {**approval.json(), "reviewed_dispositions": 0}
 
     detail = str(approval.json().get("detail", ""))
-    if approval.status_code == 400 and detail == "Current source requires explicit human confirmation before posting":
+    if (
+        approval.status_code == 400
+        and detail
+        == "Current source requires explicit human confirmation before posting"
+    ):
         if envelope is None:
-            raise AssertionError("source confirmation requires an independently authored fixture envelope")
-        await _confirm_fixture_envelope(client, api_url, statement_id, envelope, get=get)
+            raise AssertionError(
+                "source confirmation requires an independently authored fixture envelope"
+            )
+        await _confirm_fixture_envelope(
+            client, api_url, statement_id, envelope, get=get
+        )
         approval = await client.post(approval_path, json=approval_body)
         if 200 <= approval.status_code < 300:
             return {**approval.json(), "reviewed_dispositions": 0}
         detail = str(approval.json().get("detail", ""))
-    if approval.status_code != 409 or not detail.startswith("Economic review required:"):
+    if approval.status_code != 409 or not detail.startswith(
+        "Economic review required:"
+    ):
         raise AssertionError(
             f"statement approval failed outside the review boundary: HTTP {approval.status_code}: {approval.text}"
         )
 
-    plans = {_description_key(description): plan for description, plan in dispositions.items()}
+    plans = {
+        _description_key(description): plan
+        for description, plan in dispositions.items()
+    }
     unmatched_response = await _send_get(
         client,
         get,
         api_url(f"/reconciliation/unmatched?statement_id={statement_id}"),
     )
-    unresolved = _require_success(unmatched_response, action="statement-scoped unmatched lookup").get("items", [])
+    unresolved = _require_success(
+        unmatched_response, action="statement-scoped unmatched lookup"
+    ).get("items", [])
     account_ids: dict[tuple[str, str], str] = {}
     reviewed = 0
-    known_transactions = {str(transaction.get("id")): transaction for transaction in transactions}
+    known_transactions = {
+        str(transaction.get("id")): transaction for transaction in transactions
+    }
     for unresolved_transaction in unresolved:
-        transaction = known_transactions.get(str(unresolved_transaction.get("id")), unresolved_transaction)
+        transaction = known_transactions.get(
+            str(unresolved_transaction.get("id")), unresolved_transaction
+        )
         description = str(transaction.get("description", ""))
         plan = plans.get(_description_key(description))
         if plan is None:
-            raise AssertionError(f"synthetic fixture has no explicit disposition for {description!r}")
+            raise AssertionError(
+                f"synthetic fixture has no explicit disposition for {description!r}"
+            )
 
         currency = str(transaction.get("currency") or "SGD")
         account_key = (plan.account_type, currency)
@@ -240,7 +275,11 @@ async def approve_statement_with_fixture_review(
                     "currency": currency,
                 },
             )
-            account_id = str(_require_success(account_response, action="counter-account creation")["id"])
+            account_id = str(
+                _require_success(account_response, action="counter-account creation")[
+                    "id"
+                ]
+            )
             account_ids[account_key] = account_id
 
         payload: dict[str, Any] = {
@@ -251,7 +290,9 @@ async def approve_statement_with_fixture_review(
         if plan.category is not None:
             payload["category"] = plan.category
         disposition_response = await client.post(
-            api_url(f"/reconciliation/unmatched/{transaction['id']}/reviewed-dispositions"),
+            api_url(
+                f"/reconciliation/unmatched/{transaction['id']}/reviewed-dispositions"
+            ),
             json=payload,
         )
         _require_success(disposition_response, action="reviewed disposition")
