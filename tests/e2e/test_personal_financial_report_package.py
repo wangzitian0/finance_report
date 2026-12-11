@@ -322,9 +322,6 @@ async def test_personal_financial_report_package_post_merge_journey(
         expected_total_net_income = money_amount(
             expected.net_income + expected.dividend_income
         )
-        expected_total_cash = money_amount(
-            expected.bank_cash + expected.dividend_income
-        )
         historical_brokerage_value = money_amount(
             Decimal(str(primary["quantity"])) * expected.market_price
         )
@@ -520,14 +517,15 @@ async def test_personal_financial_report_package_post_merge_journey(
             client,
             f"/reports/cash-flow?start_date={p_start.isoformat()}&end_date={p_end.isoformat()}&currency=SGD",
         )
+        # Dividend cash posts to default Brokerage Cash (1120), outside bank custody scope (#2673, #2726).
         assert (
             money_amount(cash_flow["summary"]["net_cash_flow"]),
             money_amount(cash_flow["summary"]["beginning_cash"]),
             money_amount(cash_flow["summary"]["ending_cash"]),
         ) == (
-            expected_total_net_income,
+            expected.net_income,
             Decimal("0.00"),
-            expected_total_cash,
+            expected.bank_cash,
         )
 
         for params, expected_csv in (
