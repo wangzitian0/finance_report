@@ -527,6 +527,7 @@ def _section_invariant_blockers(
     proof_code = cf.proof_reasons[0] if cf.proof_reasons else "cash_flow_unproven"
     missing_fx_pairs = _extract_missing_fx_pairs(
         getattr(bs, "fx_warnings", ()),
+        getattr(bs, "portfolio_warnings", ()),
         getattr(inc, "fx_warnings", ()),
         getattr(cf, "fx_warnings", ()),
         getattr(inv, "fx_warnings", ()),

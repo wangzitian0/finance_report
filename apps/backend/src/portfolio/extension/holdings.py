@@ -27,6 +27,7 @@ from src.extraction import (
     atomic_position_max_snapshot_date_scalar,
     batch_latest_atomic_positions_by_asset,
     get_latest_atomic_position_for_asset,
+    list_atomic_position_asset_brokers_for_user,
     list_latest_atomic_positions_by_asset_broker,
 )
 from src.ledger import (
@@ -269,6 +270,485 @@ class _RecordedPositionCost:
     net_quantity: Decimal
     currency: str | None
     distinct_currencies: int
+
+
+@dataclass(frozen=True, slots=True)
+class _TradeActivitySummary:
+    """Aggregated BUY/SELL counts, net quantity/cost, and max trade date up to ``as_of_date``."""
+
+    buy_count: int
+    sell_count: int
+    net_cost: Decimal
+    net_quantity: Decimal
+    max_trade_date: date | None
+    currency: str | None
+    distinct_currencies: int
+
+    def as_recorded_cost(self) -> _RecordedPositionCost | None:
+        if self.buy_count <= 0:
+            return None
+        return _RecordedPositionCost(
+            net_cost=self.net_cost,
+            net_quantity=self.net_quantity,
+            currency=self.currency,
+            distinct_currencies=self.distinct_currencies,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PointInTimePositionFact:
+    """Resolved 3-tier point-in-time position view (trades -> snapshots -> legacy position)."""
+
+    position: ManagedPosition
+    account_name: str | None
+    quantity: Quantity
+    cost_money: Money | None
+    cost_rate_date: date
+    status: PositionStatus
+    disposal_date: date | None
+    snapshot: AtomicPositionFact | None
+    recorded_summary: _RecordedPositionCost | None
+    lot_quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ValuedPointInTimePosition:
+    """Point-in-time position valued in ``base_currency``."""
+
+    fact: PointInTimePositionFact
+    native_market_value: Money
+    base_market_value: Decimal
+
+
+async def _batch_trade_activity_summary(
+    db: AsyncSession,
+    user_id: UUID,
+    position_ids: set[UUID],
+    *,
+    as_of_date: date | None = None,
+) -> dict[UUID, _TradeActivitySummary]:
+    """Return BUY/SELL counts, signed cost/quantity, and latest trade date per position."""
+    if not position_ids:
+        return {}
+    signed_cost = case(
+        (InvestmentTransaction.transaction_type == InvestmentTransactionType.BUY, InvestmentTransaction.cost_basis),
+        else_=-InvestmentTransaction.cost_basis,
+    )
+    signed_qty = case(
+        (InvestmentTransaction.transaction_type == InvestmentTransactionType.BUY, InvestmentTransaction.quantity),
+        else_=-InvestmentTransaction.quantity,
+    )
+    filters = [
+        InvestmentTransaction.user_id == user_id,
+        InvestmentTransaction.position_id.in_(position_ids),
+        InvestmentTransaction.transaction_type.in_((InvestmentTransactionType.BUY, InvestmentTransactionType.SELL)),
+    ]
+    if as_of_date is not None:
+        filters.append(InvestmentTransaction.transaction_date <= as_of_date)
+
+    rows = (
+        await db.execute(
+            select(
+                InvestmentTransaction.position_id,
+                func.count().filter(InvestmentTransaction.transaction_type == InvestmentTransactionType.BUY),
+                func.count().filter(InvestmentTransaction.transaction_type == InvestmentTransactionType.SELL),
+                func.sum(signed_cost),
+                func.sum(signed_qty),
+                func.max(InvestmentTransaction.transaction_date),
+                func.min(InvestmentTransaction.currency),
+                func.count(func.distinct(InvestmentTransaction.currency)),
+            )
+            .where(*filters)
+            .group_by(InvestmentTransaction.position_id)
+        )
+    ).all()
+    return {
+        position_id: _TradeActivitySummary(
+            buy_count=int(buy_count or 0),
+            sell_count=int(sell_count or 0),
+            net_cost=to_money(total_cost),
+            net_quantity=Quantity(total_qty or Decimal("0"), PORTFOLIO_QUANTITY_UNIT).quantize().value,
+            max_trade_date=max_trade_date,
+            currency=tx_currency,
+            distinct_currencies=int(distinct_ccy or 0),
+        )
+        for position_id, buy_count, sell_count, total_cost, total_qty, max_trade_date, tx_currency, distinct_ccy in rows
+        if position_id is not None
+    }
+
+
+def _position_has_any_atomic_snapshot(
+    position: ManagedPosition,
+    account_names: dict[UUID, str],
+    managed_by_asset: dict[str, list[ManagedPosition]],
+    any_atomic_pairs: set[tuple[str, str | None]],
+    any_atomic_assets: set[str],
+) -> bool:
+    if position.asset_identifier not in any_atomic_assets:
+        return False
+    meta_broker = str((position.position_metadata or {}).get("broker") or "").strip().lower()
+    acct_broker = (account_names.get(position.account_id) or "").strip().lower()
+    asset_pairs = {
+        (asset, (broker or "").strip().lower())
+        for asset, broker in any_atomic_pairs
+        if asset == position.asset_identifier
+    }
+    return (
+        (position.asset_identifier, meta_broker) in asset_pairs
+        or (position.asset_identifier, acct_broker) in asset_pairs
+        or len(managed_by_asset.get(position.asset_identifier, ())) == 1
+    )
+
+
+async def resolve_point_in_time_positions(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    as_of_date: date,
+    include_disposed: bool = False,
+    warnings: list[dict[str, str]] | None = None,
+    managed_positions: Sequence[ManagedPosition] | None = None,
+    account_names: dict[UUID, str] | None = None,
+) -> list[PointInTimePositionFact]:
+    """Reconstruct point-in-time holdings with 3-tier precedence in O(1) batched SQL queries (#2962)."""
+    all_positions = (
+        list(managed_positions)
+        if managed_positions is not None
+        else list(
+            (
+                await db.scalars(
+                    select(ManagedPosition)
+                    .where(ManagedPosition.user_id == user_id)
+                    .order_by(ManagedPosition.asset_identifier, ManagedPosition.id)
+                )
+            ).all()
+        )
+    )
+    if not all_positions and warnings is None:
+        return []
+    snapshots_le = await list_latest_atomic_positions_by_asset_broker(
+        db,
+        user_id,
+        as_of_date=as_of_date,
+        order_by_asset=True,
+    )
+    if not all_positions and not snapshots_le:
+        return []
+
+    if account_names is None:
+        account_names = await _account_names_by_id(db, user_id, {p.account_id for p in all_positions})
+
+    managed_by_asset: dict[str, list[ManagedPosition]] = {}
+    for position in all_positions:
+        managed_by_asset.setdefault(position.asset_identifier, []).append(position)
+
+    snap_by_pos_id: dict[UUID, AtomicPositionFact] = {}
+    for snapshot in snapshots_le:
+        matched = _resolve_managed_position_for_snapshot(
+            snapshot,
+            managed_by_asset.get(snapshot.asset_identifier, ()),
+            account_names,
+        )
+        if matched is None:
+            logger.warning(
+                "Skipping atomic snapshot without reconciled managed position",
+                snapshot_id=str(snapshot.id),
+                asset_identifier=snapshot.asset_identifier,
+                as_of_date=as_of_date.isoformat(),
+            )
+            if warnings is not None:
+                warnings.append(
+                    {
+                        "type": "unreconciled_snapshot_skipped",
+                        "asset_identifier": snapshot.asset_identifier,
+                        "as_of_date": as_of_date.isoformat(),
+                        "message": (
+                            f"Snapshot for {snapshot.asset_identifier} has no reconciled "
+                            f"managed position and is excluded from holdings as of "
+                            f"{as_of_date.isoformat()}."
+                        ),
+                    }
+                )
+            continue
+        existing = snap_by_pos_id.get(matched.id)
+        if existing is None or snapshot.snapshot_date >= existing.snapshot_date:
+            snap_by_pos_id[matched.id] = snapshot
+
+    if not all_positions:
+        return []
+
+    summaries = await _batch_trade_activity_summary(
+        db,
+        user_id,
+        {p.id for p in all_positions},
+        as_of_date=as_of_date,
+    )
+
+    needs_any_snapshot_check = any(
+        p.id not in snap_by_pos_id and ((s := summaries.get(p.id)) is None or (s.buy_count == 0 and s.sell_count == 0))
+        for p in all_positions
+    )
+    any_atomic_pairs: set[tuple[str, str | None]] = (
+        await list_atomic_position_asset_brokers_for_user(db, user_id) if needs_any_snapshot_check else set()
+    )
+    any_atomic_assets = {asset for asset, _broker in any_atomic_pairs}
+
+    post_snap_pos_ids = {
+        pid
+        for pid, snap in snap_by_pos_id.items()
+        if (s := summaries.get(pid)) is not None
+        and s.max_trade_date is not None
+        and s.max_trade_date > snap.snapshot_date
+    }
+    pre_post_stats: dict[UUID, tuple[int, Decimal, Decimal]] = {}
+    if post_snap_pos_ids:
+        raw_trades = (
+            await db.scalars(
+                select(InvestmentTransaction).where(
+                    InvestmentTransaction.user_id == user_id,
+                    InvestmentTransaction.position_id.in_(post_snap_pos_ids),
+                    InvestmentTransaction.transaction_date <= as_of_date,
+                    InvestmentTransaction.transaction_type.in_(
+                        (InvestmentTransactionType.BUY, InvestmentTransactionType.SELL)
+                    ),
+                )
+            )
+        ).all()
+        accum_buy_count: dict[UUID, int] = dict.fromkeys(post_snap_pos_ids, 0)
+        accum_pre_qty: dict[UUID, Decimal] = dict.fromkeys(post_snap_pos_ids, Decimal("0"))
+        accum_post_delta: dict[UUID, Decimal] = dict.fromkeys(post_snap_pos_ids, Decimal("0"))
+        for txn in raw_trades:
+            if txn.position_id is None or txn.position_id not in snap_by_pos_id:
+                continue
+            snap_date = snap_by_pos_id[txn.position_id].snapshot_date
+            delta = Decimal(txn.quantity or 0)
+            signed = delta if txn.transaction_type == InvestmentTransactionType.BUY else -delta
+            if txn.transaction_date <= snap_date:
+                if txn.transaction_type == InvestmentTransactionType.BUY:
+                    accum_buy_count[txn.position_id] += 1
+                accum_pre_qty[txn.position_id] += signed
+            else:
+                accum_post_delta[txn.position_id] += signed
+        pre_post_stats = {
+            pid: (
+                accum_buy_count[pid],
+                Quantity(accum_pre_qty[pid], PORTFOLIO_QUANTITY_UNIT).quantize().value,
+                accum_post_delta[pid],
+            )
+            for pid in post_snap_pos_ids
+        }
+
+    resolved: list[PointInTimePositionFact] = []
+    for position in all_positions:
+        summary = summaries.get(position.id)
+        recorded_cost = summary.as_recorded_cost() if summary is not None else None
+        snapshot = snap_by_pos_id.get(position.id)
+        lot_quantity = recorded_cost.net_quantity if recorded_cost is not None else Decimal("0")
+
+        if snapshot is not None:
+            snap_qty = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
+            if summary is None or summary.max_trade_date is None or snapshot.snapshot_date >= summary.max_trade_date:
+                qty = snap_qty
+                cost_target_qty = min(snap_qty.value, position.quantity_qty.quantize().value)
+                if (
+                    summary is not None
+                    and summary.buy_count > 0
+                    and summary.distinct_currencies == 1
+                    and summary.currency
+                    and (snap_qty.is_zero() or summary.net_quantity >= cost_target_qty)
+                ):
+                    cost_money: Money | None = Money(summary.net_cost, Currency.of(summary.currency))
+                    cost_rate_date = position.acquisition_date
+                else:
+                    cost_money = _atomic_snapshot_cost_money(snapshot, snap_qty)
+                    cost_rate_date = snapshot.snapshot_date if cost_money is not None else position.acquisition_date
+                disposal_dt = snapshot.snapshot_date
+            else:
+                pre_buy_count, pre_net_qty, post_delta = pre_post_stats.get(
+                    position.id, (0, Decimal("0"), Decimal("0"))
+                )
+                full_trade_history = (
+                    pre_buy_count > 0
+                    and pre_net_qty >= snap_qty.value
+                    and summary.distinct_currencies == 1
+                    and summary.currency is not None
+                )
+                if full_trade_history:
+                    assert summary.currency is not None
+                    qty = Quantity(
+                        max(summary.net_qty if hasattr(summary, "net_qty") else summary.net_quantity, Decimal("0")),
+                        PORTFOLIO_QUANTITY_UNIT,
+                    ).quantize()
+                    cost_money = Money(
+                        Decimal("0.00") if qty.is_zero() else max(summary.net_cost, Decimal("0.00")),
+                        Currency.of(summary.currency),
+                    )
+                    cost_rate_date = position.acquisition_date
+                else:
+                    qty = Quantity(max(snap_qty.value + post_delta, Decimal("0")), PORTFOLIO_QUANTITY_UNIT).quantize()
+                    if (
+                        summary.buy_count > 0
+                        and summary.distinct_currencies == 1
+                        and summary.currency
+                        and not qty.is_zero()
+                        and summary.net_quantity >= qty.value
+                    ):
+                        cost_money = Money(summary.net_cost, Currency.of(summary.currency))
+                        cost_rate_date = position.acquisition_date
+                    elif post_delta == Decimal("0"):
+                        cost_money = _atomic_snapshot_cost_money(snapshot, qty)
+                        cost_rate_date = snapshot.snapshot_date if cost_money is not None else position.acquisition_date
+                    else:
+                        cost_money = None
+                        cost_rate_date = snapshot.snapshot_date
+                disposal_dt = summary.max_trade_date
+
+            status = PositionStatus.DISPOSED if qty.is_zero() else PositionStatus.ACTIVE
+            disposal_date = disposal_dt if status == PositionStatus.DISPOSED else None
+        elif summary is not None and summary.buy_count > 0:
+            qty = Quantity(max(summary.net_quantity, Decimal("0")), PORTFOLIO_QUANTITY_UNIT).quantize()
+            status = PositionStatus.DISPOSED if qty.is_zero() else PositionStatus.ACTIVE
+            disposal_date = summary.max_trade_date if status == PositionStatus.DISPOSED else None
+            if summary.distinct_currencies == 1 and summary.currency:
+                cost_money = Money(
+                    Decimal("0.00") if qty.is_zero() else max(summary.net_cost, Decimal("0.00")),
+                    Currency.of(summary.currency),
+                )
+            else:
+                cost_money = None
+            cost_rate_date = position.acquisition_date
+        else:
+            if summary is not None and summary.sell_count > 0:
+                continue
+            if _position_has_any_atomic_snapshot(
+                position, account_names, managed_by_asset, any_atomic_pairs, any_atomic_assets
+            ):
+                continue
+            if not (
+                position.acquisition_date <= as_of_date
+                and (position.disposal_date is None or position.disposal_date > as_of_date)
+                and position.quantity > Decimal("0")
+            ):
+                continue
+            qty = position.quantity_qty.quantize()
+            status = PositionStatus.ACTIVE
+            disposal_date = None
+            cost_money = position.cost_basis_money
+            cost_rate_date = position.acquisition_date
+
+        if status == PositionStatus.DISPOSED and not include_disposed:
+            continue
+
+        resolved.append(
+            PointInTimePositionFact(
+                position=position,
+                account_name=account_names.get(position.account_id),
+                quantity=qty,
+                cost_money=cost_money,
+                cost_rate_date=cost_rate_date,
+                status=status,
+                disposal_date=disposal_date,
+                snapshot=snapshot,
+                recorded_summary=recorded_cost,
+                lot_quantity=lot_quantity,
+            )
+        )
+
+    return resolved
+
+
+async def list_point_in_time_valued_positions(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    as_of_date: date,
+    base_currency: str | None = None,
+    include_disposed: bool = False,
+) -> list[ValuedPointInTimePosition]:
+    """Return active 3-tier point-in-time positions valued in ``base_currency`` without N+1 queries."""
+    resolved = await resolve_point_in_time_positions(
+        db,
+        user_id,
+        as_of_date=as_of_date,
+        include_disposed=include_disposed,
+    )
+    if not resolved:
+        return []
+
+    resolved_base = require_base_currency(base_currency)
+    asset_ids = {item.position.asset_identifier for item in resolved}
+    synced_prices = await _batch_latest_synced_stock_prices(db, asset_ids, as_of_date)
+    need_extra_pricing = any(
+        item.snapshot is None and item.position.asset_identifier.strip().upper() not in synced_prices
+        for item in resolved
+    )
+    overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date) if need_extra_pricing else {}
+    trade_price_pos_ids = (
+        {
+            item.position.id
+            for item in resolved
+            if item.snapshot is None
+            and item.position.asset_identifier not in overrides
+            and item.position.asset_identifier.strip().upper() not in synced_prices
+        }
+        if need_extra_pricing
+        else set()
+    )
+    trade_prices = (
+        await _batch_latest_trade_prices(db, user_id, trade_price_pos_ids, as_of_date) if trade_price_pos_ids else {}
+    )
+
+    valued_inputs: list[tuple[PointInTimePositionFact, Money]] = []
+    fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
+    for item in resolved:
+        if item.quantity.is_zero():
+            continue
+        pos = item.position
+        override_price = overrides.get(pos.asset_identifier)
+        synced_price = synced_prices.get(pos.asset_identifier.strip().upper())
+        trade_price = trade_prices.get(pos.id)
+
+        native_money: Money | None = None
+        if override_price is not None:
+            native_money = UnitPrice(override_price, Currency.of(pos.currency), PORTFOLIO_QUANTITY_UNIT) * item.quantity
+        elif synced_price is not None:
+            native_money = (
+                UnitPrice(synced_price.price, Currency.of(synced_price.currency), PORTFOLIO_QUANTITY_UNIT)
+                * item.quantity
+            )
+        elif item.snapshot is not None:
+            snap_unit = _atomic_snapshot_unit_price(item.snapshot)
+            native_money = (
+                UnitPrice(snap_unit, Currency.of(item.snapshot.currency), PORTFOLIO_QUANTITY_UNIT) * item.quantity
+            )
+        elif trade_price is not None:
+            native_money = (
+                UnitPrice(trade_price[0], Currency.of(trade_price[1]), PORTFOLIO_QUANTITY_UNIT) * item.quantity
+            )
+
+        if native_money is None:
+            continue
+        if normalize_currency_code(native_money.currency.code) != resolved_base:
+            fx_pairs.append((native_money.currency.code, resolved_base, as_of_date, None, None))
+        valued_inputs.append((item, native_money))
+
+    fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
+    await fx_rates.prefetch(db, fx_pairs)
+
+    return [
+        ValuedPointInTimePosition(
+            fact=item,
+            native_market_value=native_money,
+            base_market_value=_convert_amount_with_prefetched(
+                native_money.amount,
+                native_money.currency.code,
+                resolved_base,
+                as_of_date,
+                fx_rates,
+            ),
+        )
+        for item, native_money in valued_inputs
+    ]
 
 
 async def _batch_recorded_positions_summary(
@@ -607,7 +1087,7 @@ class PortfolioService:
             if cost_money is not None and cost_money.currency.code != resolved_base:
                 fx_pairs.append((cost_money.currency.code, resolved_base, cost_rate_date, None, None))
 
-        fx_rates = PrefetchedFxRates(lazy_load=True)
+        fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
         await fx_rates.prefetch(db, fx_pairs)
 
         holdings: list[HoldingResponse] = []
@@ -713,142 +1193,124 @@ class PortfolioService:
         warnings: list[dict[str, str]] | None = None,
         base_currency: str | None = None,
     ) -> Sequence[HoldingResponse]:
-        """Return point-in-time holdings from immutable AtomicPosition snapshots."""
-        snapshots = await list_latest_atomic_positions_by_asset_broker(
+        """Return 3-tier point-in-time holdings (trades -> snapshots -> legacy positions)."""
+        resolved_facts = await resolve_point_in_time_positions(
             db,
             user_id,
             as_of_date=as_of_date,
-            order_by_asset=True,
+            include_disposed=include_disposed,
+            warnings=warnings,
         )
-        if not snapshots:
-            raise PortfolioNotFoundError(f"No holdings found for user {user_id} as of {as_of_date}")
-
-        active_snapshots: list[tuple[AtomicPositionFact, Quantity, PositionStatus]] = []
-        for snapshot in snapshots:
-            snapshot_quantity = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
-            status = PositionStatus.DISPOSED if snapshot_quantity.is_zero() else PositionStatus.ACTIVE
-            if status == PositionStatus.DISPOSED and not include_disposed:
-                continue
-            active_snapshots.append((snapshot, snapshot_quantity, status))
-
-        if not active_snapshots:
+        if not resolved_facts:
             raise PortfolioNotFoundError(f"No holdings found for user {user_id} as of {as_of_date}")
 
         resolved_base = require_base_currency(base_currency)
-        snapshot_assets = {s.asset_identifier for s, _, _ in active_snapshots}
-        managed_by_asset = await _batch_managed_positions_by_asset(db, user_id, snapshot_assets)
-        candidate_account_ids = {p.account_id for pos_list in managed_by_asset.values() for p in pos_list}
-        account_names = await _account_names_by_id(db, user_id, candidate_account_ids)
-
-        reconciled: list[tuple[AtomicPositionFact, Quantity, PositionStatus, ManagedPosition]] = []
-        for snapshot, snapshot_quantity, status in active_snapshots:
-            position = _resolve_managed_position_for_snapshot(
-                snapshot,
-                managed_by_asset.get(snapshot.asset_identifier, ()),
-                account_names,
-            )
-            if position is None:
-                logger.warning(
-                    "Skipping atomic snapshot without reconciled managed position",
-                    snapshot_id=str(snapshot.id),
-                    asset_identifier=snapshot.asset_identifier,
-                    as_of_date=as_of_date.isoformat(),
-                )
-                if warnings is not None:
-                    warnings.append(
-                        {
-                            "type": "unreconciled_snapshot_skipped",
-                            "asset_identifier": snapshot.asset_identifier,
-                            "as_of_date": as_of_date.isoformat(),
-                            "message": (
-                                f"Snapshot for {snapshot.asset_identifier} has no reconciled "
-                                f"managed position and is excluded from holdings as of "
-                                f"{as_of_date.isoformat()}."
-                            ),
-                        }
-                    )
-                continue
-            reconciled.append((snapshot, snapshot_quantity, status, position))
-
-        if not reconciled:
-            raise PortfolioNotFoundError(f"No holdings found for user {user_id} as of {as_of_date}")
-
-        synced_prices = await _batch_latest_synced_stock_prices(
-            db,
-            {s.asset_identifier for s, _, _, _ in reconciled},
-            as_of_date,
+        asset_ids = {item.position.asset_identifier for item in resolved_facts}
+        synced_prices = await _batch_latest_synced_stock_prices(db, asset_ids, as_of_date)
+        has_non_snapshot = any(item.snapshot is None for item in resolved_facts)
+        overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date) if has_non_snapshot else {}
+        trade_price_ids = (
+            {
+                item.position.id
+                for item in resolved_facts
+                if item.snapshot is None
+                and item.position.asset_identifier not in overrides
+                and item.position.asset_identifier.strip().upper() not in synced_prices
+            }
+            if has_non_snapshot
+            else set()
+        )
+        trade_prices = (
+            await _batch_latest_trade_prices(db, user_id, trade_price_ids, as_of_date) if trade_price_ids else {}
         )
 
-        recorded_summary = await _batch_recorded_positions_summary(
-            db, user_id, {position.id for _, _, _, position in reconciled}, as_of_date=as_of_date
-        )
-
-        valued: list[tuple[AtomicPositionFact, PositionStatus, ManagedPosition, Money, Money | None, date]] = []
+        valued: list[tuple[PointInTimePositionFact, Money, Money | None]] = []
         fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
-        for snapshot, snapshot_quantity, status, position in reconciled:
-            synced_price = synced_prices.get(snapshot.asset_identifier.strip().upper())
-            if synced_price is not None and not snapshot_quantity.is_zero():
+        for item in resolved_facts:
+            pos = item.position
+            snapshot = item.snapshot
+            qty = item.quantity
+            override_price = overrides.get(pos.asset_identifier)
+            synced_price = synced_prices.get(pos.asset_identifier.strip().upper()) if override_price is None else None
+            trade_price = trade_prices.get(pos.id)
+
+            if override_price is not None:
+                market_money = UnitPrice(override_price, Currency(pos.currency), PORTFOLIO_QUANTITY_UNIT) * qty
+            elif synced_price is not None and not qty.is_zero():
                 market_money = (
-                    UnitPrice(synced_price.price, Currency(synced_price.currency), PORTFOLIO_QUANTITY_UNIT)
-                    * snapshot_quantity
+                    UnitPrice(synced_price.price, Currency(synced_price.currency), PORTFOLIO_QUANTITY_UNIT) * qty
                 )
+            elif snapshot is not None:
+                snap_qty = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
+                if qty == snap_qty:
+                    market_money = Money(snapshot.market_value, Currency(snapshot.currency))
+                elif qty.is_zero():
+                    market_money = Money.zero(Currency(snapshot.currency))
+                else:
+                    market_money = (
+                        UnitPrice(
+                            _atomic_snapshot_unit_price(snapshot), Currency(snapshot.currency), PORTFOLIO_QUANTITY_UNIT
+                        )
+                        * qty
+                    )
+            elif trade_price is not None:
+                market_money = UnitPrice(trade_price[0], Currency(trade_price[1]), PORTFOLIO_QUANTITY_UNIT) * qty
             else:
-                market_money = Money(snapshot.market_value, Currency(snapshot.currency))
-            # A past date takes cost from BUY/SELL rows up to that date only when open qty covers position/snapshot qty (#2922).
-            cost_money = _resolve_position_cost_money(
-                position,
-                min(snapshot_quantity, position.quantity_qty.quantize()),
-                recorded_summary,
-                fallback_to_position=False,
-            )
-            cost_rate_date = position.acquisition_date
-            if cost_money is None:
-                cost_money = _atomic_snapshot_cost_money(snapshot, snapshot_quantity)
-                if cost_money is not None:
-                    cost_rate_date = snapshot.snapshot_date
+                if pos.cost_basis_money is not None and not pos.quantity_qty.is_zero() and not qty.is_zero():
+                    unit_cost_px = pos.cost_basis_money.amount / pos.quantity_qty.value
+                    market_money = UnitPrice(unit_cost_px, pos.cost_basis_money.currency, PORTFOLIO_QUANTITY_UNIT) * qty
+                else:
+                    raise AssetNotFoundError(f"No price data available for {pos.asset_identifier} on {as_of_date}")
+
+            cost_money = item.cost_money
             if market_money.currency.code != resolved_base:
                 fx_pairs.append((market_money.currency.code, resolved_base, as_of_date, None, None))
             if cost_money is not None and cost_money.currency.code != resolved_base:
-                fx_pairs.append((cost_money.currency.code, resolved_base, cost_rate_date, None, None))
-            valued.append((snapshot, status, position, market_money, cost_money, cost_rate_date))
+                fx_pairs.append((cost_money.currency.code, resolved_base, item.cost_rate_date, None, None))
+            valued.append((item, market_money, cost_money))
 
-        fx_rates = PrefetchedFxRates(lazy_load=True)
+        fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
         await fx_rates.prefetch(db, fx_pairs)
 
+        account_names = {
+            item.position.account_id: item.account_name for item in resolved_facts if item.account_name is not None
+        }
         holdings: list[HoldingResponse] = []
-        for snapshot, status, position, market_money, cost_money, cost_rate_date in valued:
+        for item, market_money, cost_money in valued:
+            pos = item.position
+            snapshot = item.snapshot
             converted_market_value, converted_cost_basis, unrealized_pnl, unrealized_pnl_ratio = (
                 _convert_pnl_with_prefetched(
                     value=market_money,
                     value_rate_date=as_of_date,
                     cost=cost_money,
-                    cost_rate_date=cost_rate_date,
+                    cost_rate_date=item.cost_rate_date,
                     target_currency=resolved_base,
                     fx_rates=fx_rates,
                 )
             )
-            recorded = recorded_summary.get(position.id)
+            recorded = item.recorded_summary
             verdict = reconcile_position_and_lots(
-                snapshot_quantity=snapshot.quantity,
-                snapshot_currency=snapshot.currency,
-                lot_quantity=recorded.net_quantity if recorded is not None else Decimal("0"),
+                snapshot_quantity=snapshot.quantity if snapshot is not None else item.quantity.value,
+                snapshot_currency=snapshot.currency if snapshot is not None else pos.currency,
+                lot_quantity=item.lot_quantity,
                 lot_cost_basis=cost_money.amount if cost_money is not None else None,
                 lot_currency=recorded.currency if recorded is not None else None,
-                has_snapshot=True,
+                has_snapshot=snapshot is not None,
             )
             holdings.append(
                 _build_holding_response(
-                    position=position,
+                    position=pos,
                     user_id=user_id,
-                    asset_identifier=snapshot.asset_identifier,
-                    quantity=snapshot.quantity,
+                    asset_identifier=pos.asset_identifier,
+                    quantity=item.quantity.value,
                     converted_value=converted_market_value,
                     converted_cost=converted_cost_basis,
                     unrealized_pnl=unrealized_pnl,
                     unrealized_pnl_ratio=unrealized_pnl_ratio,
                     cost_money=cost_money,
-                    disposal_date=snapshot.snapshot_date if status == PositionStatus.DISPOSED else None,
-                    status=status,
+                    disposal_date=item.disposal_date,
+                    status=item.status,
                     account_names=account_names,
                     atomic=snapshot,
                     verification_state=verdict.state,
@@ -943,7 +1405,8 @@ class PortfolioService:
                 currency=synced_price.currency,
                 target_currency=position.currency,
                 rate_date=eval_date,
-                lazy_load=True,
+                lazy_load=False,
+                derive_stored=True,
             )
 
         snapshot = await get_latest_atomic_position_for_asset(
@@ -976,7 +1439,8 @@ class PortfolioService:
                 currency=trade_txn.currency,
                 target_currency=position.currency,
                 rate_date=eval_date,
-                lazy_load=True,
+                lazy_load=False,
+                derive_stored=True,
             )
 
         raise AssetNotFoundError(f"No price data available for {position.asset_identifier} on {eval_date}")
@@ -1033,7 +1497,7 @@ class PortfolioService:
             for txn in txns
             if normalize_currency_code(txn.currency) != target_code
         ]
-        fx_rates = PrefetchedFxRates(lazy_load=True)
+        fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
         await fx_rates.prefetch(db, fx_pairs)
 
         by_asset: dict[str, Decimal] = {}
@@ -1081,7 +1545,7 @@ class PortfolioService:
             for dividend, _ in rows
             if normalize_currency_code(str(dividend.currency)) != target_code
         ]
-        fx_rates = PrefetchedFxRates(lazy_load=True)
+        fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
         await fx_rates.prefetch(db, fx_pairs)
 
         by_asset: dict[str, Decimal] = {}
@@ -1158,7 +1622,7 @@ class PortfolioService:
                 if normalize_currency_code(str(row.line_currency or row.account_currency or summary_currency))
                 != summary_currency
             ]
-            fx_rates = PrefetchedFxRates(lazy_load=True)
+            fx_rates = PrefetchedFxRates(lazy_load=False, derive_stored=True)
             await fx_rates.prefetch(db, fx_pairs)
             for row in rows:
                 ccy = (row.line_currency or row.account_currency or summary_currency).upper()

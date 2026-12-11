@@ -14,8 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
 from src.extraction import AtomicPositionFact, list_latest_atomic_positions_by_asset_broker
-from src.portfolio.orm.portfolio import ManagedPosition
-from src.ledger import account_name_scalar_subquery, owned_account_ids_subquery
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.portfolio.base.errors import InsufficientDataError, XIRRCalculationError
@@ -389,32 +387,12 @@ async def _get_portfolio_value(
     base_currency: str | None = None,
 ) -> Decimal:
     """Get total portfolio value as of a specific date in base currency."""
-    query = select(
-        ManagedPosition.asset_identifier,
-        account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
-    ).where(
-        ManagedPosition.user_id == user_id,
-        ManagedPosition.account_id.in_(owned_account_ids_subquery(user_id)),
+    from src.portfolio.extension.holdings import list_point_in_time_valued_positions
+
+    valued = await list_point_in_time_valued_positions(
+        db,
+        user_id,
+        as_of_date=as_of_date,
+        base_currency=base_currency,
     )
-    result = await db.execute(query)
-    position_keys = result.all()
-    asset_ids = [identifier for identifier, _broker in position_keys]
-
-    atomic_map = await batch_latest_atomic_positions(db, user_id, asset_ids, as_of_date)
-    resolved_base = require_base_currency(base_currency)
-
-    total_value = Decimal("0")
-    for identifier, broker in position_keys:
-        atomic = atomic_map.get((identifier, broker))
-        if atomic is None or atomic.quantity == Decimal("0"):
-            continue
-        value_base = await convert_amount(
-            db,
-            atomic.market_value or Decimal("0"),
-            atomic.currency,
-            resolved_base,
-            as_of_date,
-        )
-        total_value += value_base
-
-    return total_value
+    return sum((item.base_market_value for item in valued), Decimal("0"))

@@ -22,6 +22,7 @@ from src.ledger.base.read_models import (
     JournalLineView,
 )
 from src.ledger.base.vocabulary import (
+    NON_CASH_ASSET_CODES,
     AccountType,
     JournalEntryAuthorityState,
     JournalEntryStatus,
@@ -94,13 +95,13 @@ def _to_journal_entry_view(
 
 
 def cash_custody_account_ids_subquery(user_id: UUID) -> Select[tuple[UUID]]:
-    """Return selectable active non-system asset account IDs excluding investments ('1300')."""
+    """Return selectable active non-system asset account IDs excluding non-cash investment codes."""
     return select(Account.id).where(
         Account.user_id == user_id,
         Account.type == AccountType.ASSET,
         Account.is_system.is_(False),
         Account.is_active.is_(True),
-        or_(Account.code.is_(None), Account.code != "1300"),
+        or_(Account.code.is_(None), ~func.upper(func.trim(Account.code)).in_(NON_CASH_ASSET_CODES)),
     )
 
 

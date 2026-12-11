@@ -226,6 +226,78 @@ def atomic_position_max_snapshot_date_scalar(user_id: UUID) -> ScalarSelect[date
     return select(func.max(AtomicPosition.snapshot_date)).where(AtomicPosition.user_id == user_id).scalar_subquery()
 
 
+async def list_atomic_position_asset_brokers_for_user(
+    db: AsyncSession,
+    user_id: UUID,
+) -> set[tuple[str, str | None]]:
+    """Return distinct ``(asset_identifier, broker)`` pairs with at least one atomic snapshot."""
+    rows = (
+        await db.execute(
+            select(AtomicPosition.asset_identifier, AtomicPosition.broker)
+            .where(AtomicPosition.user_id == user_id)
+            .distinct()
+        )
+    ).all()
+    return {(str(asset_identifier), broker) for asset_identifier, broker in rows}
+
+
+async def release_atomic_positions_for_statement(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    statement_id: UUID,
+    uploaded_document_id: UUID | None = None,
+) -> list[tuple[str, str | None]]:
+    """Detach or delete ``AtomicPosition`` rows sourced from a retired/rejected statement."""
+    doc_ids_to_release = {str(statement_id)}
+    if uploaded_document_id is not None:
+        sibling_active_id = (
+            await db.execute(
+                select(StatementSummary.id)
+                .where(
+                    StatementSummary.user_id == user_id,
+                    StatementSummary.uploaded_document_id == uploaded_document_id,
+                    StatementSummary.id != statement_id,
+                    StatementSummary.status.notin_((BankStatementStatus.RETIRED, BankStatementStatus.REJECTED)),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if sibling_active_id is None:
+            doc_ids_to_release.add(str(uploaded_document_id))
+
+    rows = (await db.scalars(select(AtomicPosition).where(AtomicPosition.user_id == user_id).with_for_update())).all()
+    affected: set[tuple[str, str | None]] = set()
+    for row in rows:
+        raw_docs = row.source_documents
+        if isinstance(raw_docs, dict):
+            docs_list = raw_docs.get("documents", [])
+        elif isinstance(raw_docs, list):
+            docs_list = raw_docs
+        else:
+            continue
+        if not isinstance(docs_list, list) or not docs_list:
+            continue
+        remaining = [
+            item
+            for item in docs_list
+            if not (isinstance(item, dict) and str(item.get("doc_id") or "") in doc_ids_to_release)
+        ]
+        if len(remaining) == len(docs_list):
+            continue
+        affected.add((row.asset_identifier, row.broker))
+        if not remaining:
+            await db.delete(row)
+        elif isinstance(raw_docs, dict):
+            row.source_documents = {**raw_docs, "documents": remaining}
+        else:
+            row.source_documents = remaining
+
+    if affected:
+        await db.flush()
+    return sorted(affected, key=lambda pair: (pair[0], pair[1] or ""))
+
+
 async def list_atomic_positions_for_user(
     db: AsyncSession,
     user_id: UUID,
@@ -887,6 +959,7 @@ __all__ = [
     "get_owned_statement_summary",
     "insert_atomic_position_if_absent",
     "list_active_statement_summaries_for_data_quality",
+    "list_atomic_position_asset_brokers_for_user",
     "list_atomic_positions_for_user",
     "list_atomic_transaction_ids_in_date_range",
     "list_effective_atomic_transaction_ids",
@@ -902,4 +975,5 @@ __all__ = [
     "lock_effective_atomic_transactions",
     "lock_effective_transaction_statements",
     "lock_effective_transactions_statements_many",
+    "release_atomic_positions_for_statement",
 ]

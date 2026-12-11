@@ -36,7 +36,7 @@ from src.ledger import (
     ledger_trace_policy_registry,
     used_currencies,
 )
-from src.portfolio import active_stock_symbols, position_currencies
+from src.portfolio import active_stock_symbols, cleanup_positions_after_snapshot_release, position_currencies
 from src.portfolio import known_user_asset_identifiers as known_user_asset_identifiers
 from src.pricing import MarketDataScopes, PricingError, fetch_planned_freshness, get_exchange_rate
 from src.pricing import refresh_market_data_for_scopes
@@ -96,6 +96,9 @@ def compose_statement_posting_dependencies(
         post_named_transfers=post_named_transfers_for_user,
         release_reconciliation=lambda db, uid, tids, rsn: release_transaction_dispositions(
             db, user_id=uid, transaction_ids=tids, reason=rsn
+        ),
+        release_positions=lambda db, uid, affected: cleanup_positions_after_snapshot_release(
+            db, user_id=uid, affected_assets=affected
         ),
         base_currency_resolver=lambda db, uid: get_effective_base_currency(db, user_id=uid),
         disposition_orchestrator=orchestrate_statement_disposition,

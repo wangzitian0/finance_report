@@ -26,6 +26,7 @@ from src.ledger.base.read_models import (
     NetWorthLedgerBucketRow,
 )
 from src.ledger.base.vocabulary import (
+    NON_CASH_ASSET_CODES,
     AccountType,
     Direction,
     JournalEntryAuthorityState,
@@ -131,13 +132,13 @@ async def list_user_accounts(
 
 
 async def list_cash_eligible_asset_account_ids(db: AsyncSession, user_id: UUID) -> frozenset[UUID]:
-    """Return active non-system asset account IDs excluding investments ('1300')."""
+    """Return active non-system asset account IDs excluding non-cash investment codes."""
     stmt = select(Account.id).where(
         Account.user_id == user_id,
         Account.type == AccountType.ASSET,
         Account.is_system.is_(False),
         Account.is_active.is_(True),
-        or_(Account.code.is_(None), Account.code != "1300"),
+        or_(Account.code.is_(None), ~func.upper(func.trim(Account.code)).in_(NON_CASH_ASSET_CODES)),
     )
     return frozenset((await db.execute(stmt)).scalars().all())
 
@@ -660,7 +661,7 @@ async def has_unbacked_asset_cash_lines(db: AsyncSession, user_id: UUID, *, end_
             JournalEntry.entry_date <= end_date,
             Account.type == AccountType.ASSET,
             Account.is_system.is_(False),
-            or_(Account.code.is_(None), Account.code != "1300"),
+            or_(Account.code.is_(None), ~func.upper(func.trim(Account.code)).in_(NON_CASH_ASSET_CODES)),
         )
         .limit(1)
     )

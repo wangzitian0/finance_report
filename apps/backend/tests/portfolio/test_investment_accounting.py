@@ -440,3 +440,50 @@ async def test_portfolio_2427_1_balance_sheet_disposition_honors_trade_account_a
         TransactionCategory.INVESTMENT_TRADE.value,
         None,
     )
+
+
+async def test_foreign_currency_trade_and_dividend_stamp_user_base_currency(db: AsyncSession, test_user) -> None:
+    """#2962: Foreign-currency record_trade and record_holding_dividend stamp JournalEntry.base_currency."""
+    from src.pricing.orm.market_data import FxRate
+
+    trade_date = date(2026, 4, 10)
+    div_date = date(2026, 5, 10)
+    db.add_all(
+        [
+            FxRate(
+                base_currency="USD", quote_currency="SGD", rate=Decimal("1.350000"), rate_date=trade_date, source="test"
+            ),
+            FxRate(
+                base_currency="USD", quote_currency="SGD", rate=Decimal("1.340000"), rate_date=div_date, source="test"
+            ),
+        ]
+    )
+    await db.flush()
+
+    svc = InvestmentAccountingService()
+    buy_res = await svc.record_trade(
+        db,
+        user_id=test_user.id,
+        side="BUY",
+        asset_identifier="AAPL",
+        transaction_date=trade_date,
+        quantity=Decimal("2"),
+        unit_price=Decimal("150.00"),
+        currency="USD",
+        base_currency="SGD",
+    )
+    div = await svc.record_holding_dividend(
+        db,
+        user_id=test_user.id,
+        ticker="AAPL",
+        payment_date=div_date,
+        amount=Decimal("20.00"),
+        currency="USD",
+        base_currency="SGD",
+    )
+    from src.ledger.orm.journal import JournalEntry
+
+    buy_entry = await db.get(JournalEntry, buy_res.journal_entry.id)
+    div_entry = await db.get(JournalEntry, div.journal_entry_id)  # type: ignore[attr-defined]
+    assert buy_entry is not None and buy_entry.base_currency == "SGD"
+    assert div_entry is not None and div_entry.base_currency == "SGD"

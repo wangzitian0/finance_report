@@ -542,3 +542,136 @@ async def test_trade_only_holding_falls_back_to_latest_trade_price_and_summary_r
         Decimal("200.00"),
         Decimal("500.00"),
     )
+
+
+async def test_3tier_point_in_time_holdings_trades_snapshots_performance_and_allocation(
+    db: AsyncSession, test_user
+) -> None:
+    """#2962: 3-tier point-in-time reconstruction keeps historical holdings, performance, allocation, and BS accurate."""
+    from datetime import timedelta
+
+    from src.portfolio.extension.allocation import get_sector_allocation
+    from src.portfolio.extension.holdings import list_point_in_time_valued_positions
+    from src.portfolio.extension.performance import _get_portfolio_value
+
+    june1 = date(2026, 6, 1)
+    june15 = date(2026, 6, 15)
+    july1 = date(2026, 7, 1)
+    aug1 = date(2026, 8, 1)
+
+    cash = Account(user_id=test_user.id, name="Broker Cash", type=AccountType.ASSET, code="AUTO-BANK", currency="SGD")
+    inv = Account(user_id=test_user.id, name="IBKR", type=AccountType.ASSET, code="AUTO-ASSET", currency="SGD")
+    pnl = Account(user_id=test_user.id, name="Realized P&L", type=AccountType.INCOME, currency="SGD")
+    db.add_all([cash, inv, pnl])
+    await db.flush()
+
+    acct_svc = InvestmentAccountingService()
+    accts = TradeAccounts(cash=cash.id, investment=inv.id, realized_pnl=pnl.id)
+    # June 1: BUY 10 NVDA @ 100 (trade-only, no AtomicPosition)
+    await acct_svc.post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=june1,
+            asset_identifier="NVDA",
+            quantity=Decimal("10"),
+            unit_price=Decimal("100.00"),
+            currency="SGD",
+        ),
+        accounts=accts,
+    )
+    # June 15: Snapshot for AAPL (qty=5, mv=1000)
+    db.add(
+        AtomicPosition(
+            user_id=test_user.id,
+            snapshot_date=june15,
+            asset_identifier="AAPL",
+            broker="IBKR",
+            quantity=Decimal("5"),
+            market_value=Decimal("1000.00"),
+            currency="SGD",
+            sector="Technology",
+            dedup_hash="aapl_pit_june15",
+            source_documents={},
+        )
+    )
+    await db.flush()
+    await PositionService().reconcile_positions(db, test_user.id)
+
+    # July 1: Full SELL of NVDA + BUY 3 AAPL (post-snapshot BUY)
+    await acct_svc.post_sell(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=july1,
+            asset_identifier="NVDA",
+            quantity=Decimal("10"),
+            unit_price=Decimal("120.00"),
+            currency="SGD",
+        ),
+        accounts=accts,
+    )
+    await acct_svc.post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=july1,
+            asset_identifier="AAPL",
+            quantity=Decimal("3"),
+            unit_price=Decimal("220.00"),
+            currency="SGD",
+        ),
+        accounts=accts,
+    )
+    # Aug 1: Re-buy 4 NVDA @ 130 (clears disposal_date on ManagedPosition, must not corrupt June 15!)
+    await acct_svc.post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=aug1,
+            asset_identifier="NVDA",
+            quantity=Decimal("4"),
+            unit_price=Decimal("130.00"),
+            currency="SGD",
+        ),
+        accounts=accts,
+    )
+    await db.flush()
+
+    svc = PortfolioService()
+    h_june15 = {
+        h.asset_identifier: h for h in await svc.get_holdings(db, test_user.id, as_of_date=june15, base_currency="SGD")
+    }
+    h_july1 = {
+        h.asset_identifier: h for h in await svc.get_holdings(db, test_user.id, as_of_date=july1, base_currency="SGD")
+    }
+    h_aug1 = {
+        h.asset_identifier: h for h in await svc.get_holdings(db, test_user.id, as_of_date=aug1, base_currency="SGD")
+    }
+
+    # June 15: NVDA trade-only (qty 10) + AAPL snapshot (qty 5)
+    assert (h_june15["NVDA"].quantity, h_june15["NVDA"].market_value, h_june15["AAPL"].quantity) == (
+        Decimal("10.000000"),
+        Decimal("1000.00"),
+        Decimal("5.000000"),
+    )
+    # July 1: NVDA disposed, AAPL = snapshot(5) + post-snapshot BUY(3) = 8
+    assert ("NVDA" not in h_july1) and h_july1["AAPL"].quantity == Decimal("8.000000")
+    # Aug 1: NVDA re-bought (qty 4)
+    assert h_aug1["NVDA"].quantity == Decimal("4.000000")
+
+    # Performance & allocation include trade-only NVDA on June 15
+    total_val_june15 = await _get_portfolio_value(db, test_user.id, june15, base_currency="SGD")
+    sector_alloc = await get_sector_allocation(db, test_user.id, as_of_date=june15, base_currency="SGD")
+    assert total_val_june15 == Decimal("2000.00")
+    assert {item.category: item.value for item in sector_alloc} == {
+        "Technology": Decimal("1000.00"),
+        "Unknown": Decimal("1000.00"),
+    }
+    valued = await list_point_in_time_valued_positions(db, test_user.id, as_of_date=june15, base_currency="SGD")
+    assert len(valued) == 2
+
+    # Balance sheet basis on June 15 uses point-in-time quantities, not August re-buy quantities
+    basis_june15 = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=june15, target_currency="SGD")
+    assert basis_june15[inv.id]["market_value"] == Decimal("2000.00")
+    assert timedelta(days=1).days == 1

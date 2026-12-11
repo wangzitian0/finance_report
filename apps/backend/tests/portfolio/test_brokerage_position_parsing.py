@@ -1016,3 +1016,242 @@ async def test_brokerage_import_persists_cost_basis_and_unit_cost_and_treats_na_
     }
     assert (imported["VTI"].cost_basis, imported["VTI"].unit_cost) == (Decimal("2500.00"), Decimal("250.000000"))
     assert (imported["SPAXX"].cost_basis, imported["SPAXX"].unit_cost) == (None, None)
+
+
+async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject_cleanup(
+    client, db: AsyncSession, test_user
+) -> None:
+    """#2962: Custody codes exclude securities from cash flow, idempotency skips dupes, and retire/reject clean positions."""
+    from src.composition import compose_statement_posting_dependencies
+    from src.extraction import RetireStatementCommand
+    from src.extraction.extension.source_lifecycle import retire_statement
+    from src.extraction.extension.statement_posting import create_statement_account_from_confirmation
+    from src.extraction.extension.statement_workflow import reject_statement_workflow
+    from src.ledger import (
+        NON_CASH_ASSET_CODES,
+        AccountSubtype,
+        cash_custody_account_ids_subquery,
+        derive_account_subtype,
+    )
+    from src.ledger.extension.reporting_reads import list_cash_eligible_asset_account_ids
+    from src.portfolio import InvestmentAccountingService, TradeAccounts, TradeOrder
+    from src.reporting.extension.cash_flow import _select_cash_account_ids
+
+    for code in ("1210", "1300", "1310", "AUTO-ASSET"):
+        assert code in NON_CASH_ASSET_CODES
+        assert derive_account_subtype(account_type=AccountType.ASSET, code=code) == AccountSubtype.INVESTMENT_CUSTODY
+    assert derive_account_subtype(account_type=AccountType.ASSET, code="1120") == AccountSubtype.CASH_BANK
+
+    sec_acct = Account(user_id=test_user.id, name="Moomoo", code="AUTO-ASSET", type=AccountType.ASSET, currency="SGD")
+    cash_acct = Account(
+        user_id=test_user.id, name="Moomoo Cash", code="AUTO-BANK", type=AccountType.ASSET, currency="SGD"
+    )
+    inv_1210 = Account(user_id=test_user.id, name="Broker 1210", code="1210", type=AccountType.ASSET, currency="SGD")
+    db.add_all([sec_acct, cash_acct, inv_1210])
+    await db.flush()
+
+    eligible_ids = await list_cash_eligible_asset_account_ids(db, test_user.id)
+    subq_ids = set((await db.execute(cash_custody_account_ids_subquery(test_user.id))).scalars().all())
+    cf_ids, _ = _select_cash_account_ids([sec_acct, cash_acct, inv_1210], None)
+    assert eligible_ids == {cash_acct.id}
+    assert subq_ids == {cash_acct.id}
+    assert sec_acct.id not in cf_ids and inv_1210.id not in cf_ids and cash_acct.id in cf_ids
+
+    # Mixed brokerage statement initially linked to AUTO-ASSET must route cash confirmation to AUTO-BANK
+    mixed_stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=f"mixed-{uuid4().hex[:12]}",
+        institution="Moomoo",
+        account_last4="9988",
+        currency="SGD",
+        status=BankStatementStatus.PARSED,
+        account_id=sec_acct.id,
+    )
+    db.add(mixed_stmt)
+    await db.flush()
+    confirmed_cash_acct = await create_statement_account_from_confirmation(db, mixed_stmt, test_user.id)
+    assert confirmed_cash_acct.id != sec_acct.id and confirmed_cash_acct.code == "AUTO-BANK"
+
+    # Snapshot import idempotency + DELETE/retire cleans AtomicPosition & orphaned snapshot-only ManagedPosition
+    stmt_del = await _seed_statement(
+        db,
+        test_user.id,
+        file_hash=f"del-clean-{uuid4().hex[:8]}",
+        file_path="statements/ibkr/del.pdf",
+        original_filename="ibkr-del.pdf",
+        account_last4="3344",
+        period_start=date(2026, 6, 1),
+        period_end=date(2026, 6, 30),
+        opening_balance=None,
+        closing_balance=None,
+        balance_validated=False,
+        extraction_metadata={"is_brokerage": True},
+        transactions=[],
+    )
+    ext_del = StatementExtractionResult.create(
+        producer_version="extractor@cleanup-test",
+        source_content_digest="c" * 64,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        statement_currency="SGD",
+        institution="Interactive Brokers",
+        account_last4="3344",
+        period_start=date(2026, 6, 1),
+        period_end=date(2026, 6, 30),
+        balances=(),
+        transactions=(),
+        positions=(
+            ExtractedPositionFact(
+                fact_id="ibkr-snap-only",
+                symbol="CSPX",
+                quantity=Decimal("5"),
+                market_value=Decimal("2500.00"),
+                currency="SGD",
+                confidence=Decimal("0.96"),
+                asset_type="etf",
+            ),
+        ),
+        confidence=Decimal("0.96"),
+        balance_validated=None,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.GOLDEN_FIXTURE,
+            provider="fixture-provider",
+            model="fixture-model-v1",
+        ),
+    )
+    traces = build_extraction_trace_records(
+        ext_del,
+        user_id=test_user.id,
+        execution_id=f"clean-del:{stmt_del.id}",
+        occurred_at=datetime.now(UTC),
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=stmt_del, result=ext_del, source_trace_record_id=traces[0].record_id
+    )
+    await db.commit()
+
+    imp1 = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt_del.id)})
+    imp2 = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt_del.id)})
+    assert imp1.status_code == 200 and imp2.status_code == 200
+    assert imp2.json()["created_atomic_positions"] == 0 and imp2.json()["reconcile_created"] == 0
+
+    await retire_statement(
+        db,
+        RetireStatementCommand(statement_id=stmt_del.id, user_id=test_user.id),
+        dependencies=compose_statement_posting_dependencies(),
+    )
+    assert (
+        await db.scalars(
+            select(AtomicPosition).where(
+                AtomicPosition.user_id == test_user.id, AtomicPosition.asset_identifier == "CSPX"
+            )
+        )
+    ).all() == []
+    assert (
+        await db.scalars(
+            select(ManagedPosition).where(
+                ManagedPosition.user_id == test_user.id, ManagedPosition.asset_identifier == "CSPX"
+            )
+        )
+    ).all() == []
+
+    # Reject cleans AtomicPosition while preserving a trade-backed ManagedPosition and recomputing from trades
+    stmt_rej = await _seed_statement(
+        db,
+        test_user.id,
+        file_hash=f"rej-trade-{uuid4().hex[:8]}",
+        file_path="statements/moomoo/rej.pdf",
+        original_filename="moomoo-rej.pdf",
+        account_last4="5566",
+        period_start=date(2026, 7, 1),
+        period_end=date(2026, 7, 31),
+        opening_balance=None,
+        closing_balance=None,
+        balance_validated=False,
+        extraction_metadata={"is_brokerage": True},
+        transactions=[],
+    )
+    ext_rej = StatementExtractionResult.create(
+        producer_version="extractor@cleanup-test",
+        source_content_digest="d" * 64,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        statement_currency="SGD",
+        institution="Moomoo",
+        account_last4="5566",
+        period_start=date(2026, 7, 1),
+        period_end=date(2026, 7, 31),
+        balances=(),
+        transactions=(),
+        positions=(
+            ExtractedPositionFact(
+                fact_id="moomoo-snap-trade",
+                symbol="QQQ",
+                quantity=Decimal("10"),
+                market_value=Decimal("4000.00"),
+                currency="SGD",
+                confidence=Decimal("0.96"),
+                asset_type="etf",
+            ),
+        ),
+        confidence=Decimal("0.96"),
+        balance_validated=None,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.GOLDEN_FIXTURE,
+            provider="fixture-provider",
+            model="fixture-model-v1",
+        ),
+    )
+    traces_rej = build_extraction_trace_records(
+        ext_rej,
+        user_id=test_user.id,
+        execution_id=f"clean-rej:{stmt_rej.id}",
+        occurred_at=datetime.now(UTC),
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces_rej)
+    await persist_statement_extraction_result(
+        db, statement=stmt_rej, result=ext_rej, source_trace_record_id=traces_rej[0].record_id
+    )
+    await db.flush()
+    await InvestmentAccountingService().post_buy(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=date(2026, 7, 10),
+            asset_identifier="QQQ",
+            quantity=Decimal("3"),
+            unit_price=Decimal("350.00"),
+            currency="SGD",
+        ),
+        accounts=TradeAccounts(cash=cash_acct.id, investment=sec_acct.id),
+    )
+    await db.commit()
+
+    imp_rej = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt_rej.id)})
+    assert imp_rej.status_code == 200
+    await reject_statement_workflow(
+        db,
+        statement_id=stmt_rej.id,
+        user_id=test_user.id,
+        dependencies=compose_statement_posting_dependencies(),
+    )
+    assert (
+        await db.scalars(
+            select(AtomicPosition).where(
+                AtomicPosition.user_id == test_user.id, AtomicPosition.asset_identifier == "QQQ"
+            )
+        )
+    ).all() == []
+    qqq_pos = await db.scalar(
+        select(ManagedPosition).where(
+            ManagedPosition.user_id == test_user.id, ManagedPosition.asset_identifier == "QQQ"
+        )
+    )
+    assert qqq_pos is not None and qqq_pos.quantity == Decimal("3.000000") and qqq_pos.cost_basis == Decimal("1050.00")

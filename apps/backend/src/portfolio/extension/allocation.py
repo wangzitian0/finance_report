@@ -9,17 +9,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import AtomicPositionFact
-from src.portfolio.orm.portfolio import ManagedPosition
-from src.ledger import account_name_scalar_subquery, owned_account_ids_subquery
 from src.observability import get_logger
-from src.platform import require_base_currency
 from src.portfolio.base.valuation_calculator import AllocationItem, calculate_allocation_breakdown
-from src.portfolio.extension.performance import batch_latest_atomic_positions
-from src.pricing import convert_amount
 
 logger = get_logger(__name__)
 
@@ -50,45 +44,34 @@ async def _get_active_positions_with_atomics(
     *,
     base_currency: str | None = None,
 ) -> list[tuple[AtomicPositionFact, Decimal]]:
-    """
-    Fetch positions held as of as_of_date and their latest atomic snapshots in batch.
+    """Fetch 3-tier active positions held as of ``as_of_date`` valued in ``base_currency``."""
+    from src.portfolio.extension.holdings import list_point_in_time_valued_positions
 
-    Returns list of (AtomicPosition, value_in_base_currency) tuples for positions
-    that have atomic data. Point-in-time (#1791 follow-up): as_of_date may be a
-    historical date (callers default to today but may pass an explicit one), so
-    inclusion is decided by each position's own snapshot quantity on that date,
-    not by ManagedPosition.status which reflects today. Positions are keyed by
-    (asset_identifier, broker), not asset_identifier alone -- the same ticker
-    held at two different brokers must not collapse into one.
-    """
-    query = select(
-        ManagedPosition.asset_identifier,
-        account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
-    ).where(
-        ManagedPosition.user_id == user_id,
-        ManagedPosition.account_id.in_(owned_account_ids_subquery(user_id)),
+    valued = await list_point_in_time_valued_positions(
+        db,
+        user_id,
+        as_of_date=as_of_date,
+        base_currency=base_currency,
     )
-    result = await db.execute(query)
-    position_keys = result.all()
-    asset_ids = [identifier for identifier, _broker in position_keys]
-
-    atomic_map = await batch_latest_atomic_positions(db, user_id, asset_ids, as_of_date)
-    resolved_base_currency = require_base_currency(base_currency)
-
-    enriched = []
-    for identifier, broker in position_keys:
-        atomic = atomic_map.get((identifier, broker))
-        if atomic is None or atomic.quantity == Decimal("0"):
-            continue
-        value_base = await convert_amount(
-            db,
-            atomic.market_value or Decimal("0"),
-            atomic.currency,
-            resolved_base_currency,
-            as_of_date,
+    enriched: list[tuple[AtomicPositionFact, Decimal]] = []
+    for item in valued:
+        fact = item.fact
+        snap = fact.snapshot or AtomicPositionFact(
+            id=fact.position.id,
+            snapshot_date=as_of_date,
+            asset_identifier=fact.position.asset_identifier,
+            broker=fact.account_name,
+            quantity=fact.quantity.value,
+            market_value=item.native_market_value.amount,
+            cost_basis=fact.cost_money.amount if fact.cost_money else None,
+            unit_cost=None,
+            currency=item.native_market_value.currency.code,
+            asset_type=None,
+            sector=None,
+            geography=None,
+            source_documents=None,
         )
-        enriched.append((atomic, value_base))
-
+        enriched.append((snap, item.base_market_value))
     return enriched
 
 

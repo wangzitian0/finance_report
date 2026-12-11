@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
@@ -151,7 +152,12 @@ def _line_total(lines: Sequence[dict[str, Any]]) -> Decimal:
 def _ledger_allocation_asset_class(account: AccountLike) -> str:
     if account.type == AccountType.LIABILITY:
         return "liability"
-    return "cash" if account.type == AccountType.ASSET else "other"
+    if account.type == AccountType.ASSET:
+        code = (getattr(account, "code", None) or "").strip().upper()
+        if code in NON_CASH_ASSET_CODES:
+            return "public_equity"
+        return "cash"
+    return "other"
 
 
 def _ledger_allocation_liquidity_class(account: AccountLike) -> str:

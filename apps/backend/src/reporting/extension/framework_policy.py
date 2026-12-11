@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import canonical_json_digest
 from src.extraction import AssetType, AtomicPositionFact, list_atomic_positions_for_user
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     ProcessingAccount,
@@ -362,6 +363,9 @@ def _manual_domain_and_instrument(snapshot: ManualValuationFact) -> tuple[Policy
 
 def _account_domain_and_instrument(account: AccountLike) -> tuple[PolicyFactDomain, str] | None:
     if account.type == AccountType.ASSET:
+        code = (getattr(account, "code", None) or "").strip().upper()
+        if code in NON_CASH_ASSET_CODES:
+            return PolicyFactDomain.LISTED_SECURITY, "listed_equity"
         is_transit = getattr(account, "is_system", False) and getattr(account, "code", None) == ProcessingAccount().code
         return PolicyFactDomain.CASH, "cash_in_transit" if is_transit else "bank_account"
     return _ACCOUNT_MAP.get(account.type)

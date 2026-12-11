@@ -15,6 +15,7 @@ from src.audit import JournalEntrySourceType
 
 DEFAULT_BASE_CURRENCY = "SGD"
 INVESTMENTS_ACCOUNT_CODE = "1310"
+NON_CASH_ASSET_CODES: frozenset[str] = frozenset({"1210", "1300", INVESTMENTS_ACCOUNT_CODE, "AUTO-ASSET"})
 LOANS_PAYABLE_ACCOUNT_CODE = "2210"
 REALIZED_FX_GAIN_CODE = "4210"
 REALIZED_FX_LOSS_CODE = "5310"
@@ -57,8 +58,12 @@ DEFAULT_BALANCE_SHEET_PREFIX_CODES: dict[AccountType, tuple[str, str]] = {
 }
 
 _SUBTYPE_BY_CODE: dict[str, AccountSubtype] = {
+    "1120": AccountSubtype.CASH_BANK,
     "1199": AccountSubtype.PROCESSING_CLEARING,
+    "1210": AccountSubtype.INVESTMENT_CUSTODY,
+    "1300": AccountSubtype.INVESTMENT_CUSTODY,
     INVESTMENTS_ACCOUNT_CODE: AccountSubtype.INVESTMENT_CUSTODY,
+    "AUTO-ASSET": AccountSubtype.INVESTMENT_CUSTODY,
     LOANS_PAYABLE_ACCOUNT_CODE: AccountSubtype.LOAN_PAYABLE,
     "3199": AccountSubtype.OPENING_EQUITY,
     "3198": AccountSubtype.GAP_EQUITY,
