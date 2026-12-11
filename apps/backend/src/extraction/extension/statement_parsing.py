@@ -50,7 +50,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_statement_extraction_result,
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
-from src.extraction.extension.statement_parsing_supervisor import parsing_heartbeat
+from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_classification_run import AUTO_APPROVE_CANDIDATE, execute_classify_run
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
@@ -696,6 +696,9 @@ async def _persist_statement_ingestion_phase(
                 request_id=request_id,
             )
             return StatementIngestionOutcome(statement_id=statement_id, status=StatementIngestionStatus.RUN_STALE)
+        except ParseWallClockTimeoutError as exc:
+            await session.rollback()
+            raise RetryableStatementIngestionError(f"Statement parsing wall-clock timeout: {exc}") from exc
         except ExtractionError as exc:
             await handle_parse_failure(
                 statement,
@@ -764,11 +767,7 @@ async def _persist_statement_ingestion_phase(
             if occurred_at.tzinfo is None:
                 occurred_at = occurred_at.replace(tzinfo=UTC)
             caliber_results: list[StatementExtractionResult] = []
-            raw_observations = (
-                list(getattr(service_instance, "last_caliber_observations", ()) or ())
-                if len(extraction_results) == 1
-                else []
-            )
+            raw_observations = list(getattr(service_instance, "last_caliber_observations", ()) or ())
             if raw_observations:
                 for obs in raw_observations:
                     caliber_results.append(
@@ -831,9 +830,7 @@ async def _persist_statement_ingestion_phase(
                 statement.status = BankStatementStatus.PARSED
                 statement.stage1_status = Stage1Status.PENDING_REVIEW
             primary_summary: dict[str, Any] = {AUTO_APPROVE_CANDIDATE: candidate}
-            caliber_verdict = (
-                getattr(service_instance, "last_caliber_verdict", None) if len(extraction_results) == 1 else None
-            )
+            caliber_verdict = getattr(service_instance, "last_caliber_verdict", None)
             if caliber_verdict is not None:
                 primary_summary["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()
             primary_diag = _service_diagnostics(service_instance, slice_index=0)
@@ -1133,6 +1130,8 @@ async def _execute_statement_ingestion(
                             source_doc,
                             **extract_kwargs,
                         )
+                    except ParseWallClockTimeoutError as exc:
+                        raise RetryableStatementIngestionError(f"Statement parsing wall-clock timeout: {exc}") from exc
                     except ExtractionError as exc:
                         async with session_maker() as err_session:
                             err_stmt = await err_session.get(StatementSummary, statement_id)
@@ -1230,6 +1229,8 @@ async def _execute_statement_ingestion(
                     start_time=start_time,
                     checkpoint=checkpoint,
                 )
+        except ParseWallClockTimeoutError as exc:
+            raise RetryableStatementIngestionError(f"Statement parsing wall-clock timeout: {exc}") from exc
         except StaleRun:
             logger.warning(
                 "statement.run.heartbeat_lost_cancelled",

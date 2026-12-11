@@ -466,6 +466,16 @@ async def auto_fill_default_statement_dispositions(
                 suggested_accounts=suggested_accounts,
                 accounts_cache=accounts_cache,
             )
+            if accepted is None:
+                named_transfers.append(
+                    NamedTransfer(
+                        transaction=txn,
+                        category=suggestion.category,
+                        score=suggestion.confidence,
+                        decided_by_user=suggestion.corrected,
+                    )
+                )
+                continue
         elif suggestion is not None:
             account = _active_matching_account(suggested_accounts, suggestion.account_id, txn.currency)
             if account is not None:

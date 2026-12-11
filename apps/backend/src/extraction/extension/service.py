@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -81,7 +82,7 @@ from src.extraction.extension._base import (
 )
 from src.extraction.extension._coerce import _CoerceMixin
 from src.extraction.extension._csv import _CsvMixin
-from src.extraction.extension._media import _MediaMixin
+from src.extraction.extension._media import _PDF_BATCH_SIZE_OVERRIDE_CV, _MediaMixin
 from src.extraction.extension.brokerage_positions import (
     brokerage_currency_balances,
     looks_like_brokerage_document,
@@ -131,6 +132,19 @@ _PASSTHROUGH_ERRORS = (
     KeyError,
     AttributeError,
 )
+
+
+MAX_ESCALATED_PAGES_PER_STATEMENT = 6
+_ESCALATE_THINKING_CV: ContextVar[bool] = ContextVar("extraction_escalate_thinking", default=False)
+_RETRY_ESCALATE_CV: ContextVar[bool] = ContextVar("extraction_retry_escalate", default=False)
+_ESCALATED_PAGE_BUDGET_CV: ContextVar[list[int] | None] = ContextVar("extraction_escalated_page_budget", default=None)
+
+
+def _consume_escalation_budget(budget: list[int] | None, pages: int) -> bool:
+    if budget is None or pages <= 0 or budget[0] <= 0:
+        return False
+    budget[0] = max(0, budget[0] - pages)
+    return True
 
 
 def _institution_class(*, is_brokerage: bool) -> str:
@@ -502,8 +516,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 statement.opening_balance, statement.closing_balance, bank_balances
             )
 
-            caliber_verdict = self.last_caliber_verdict if not sub_account_key else None
-            allow_auto_create_custody = is_position_snapshot or (
+            caliber_verdict = self.last_caliber_verdict
+            allow_auto_create_custody = (
+                is_position_snapshot and (caliber_verdict is None or caliber_verdict.agreed)
+            ) or (
                 (not balance_evaluable or (is_valid and per_currency_invalid_note is None))
                 and (caliber_verdict is None or caliber_verdict.agreed)
             )
@@ -589,7 +605,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             source_verified: bool | None = None
             if file_type == "csv":
                 source_verified = csv_balance_declared and not csv_balance_missing
-            elif not is_position_snapshot and caliber_verdict is not None:
+            elif caliber_verdict is not None and (not is_position_snapshot or not caliber_verdict.agreed):
                 source_verified = caliber_verdict.agreed
                 if not caliber_verdict.agreed:
                     record_financial_invariant_violation(
@@ -996,6 +1012,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         best: tuple[list[AccountExtractionSlice], bool | None] | None = None
         best_score: PassScore | None = None
         best_findings: list[Finding] = []
+        best_caliber_observations: list[CaliberObservation] = []
+        best_caliber_verdict: CaliberReconciliationVerdict | None = None
         last_error: Exception | None = None
         last_pass_error: Exception | None = None  # the error of the last pass; None when the last pass completed
         extract_overridden = (
@@ -1005,120 +1023,148 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         # The check results of the last pass. The next pass sends them to the model.
         feedback = ""
         retry_started = time.monotonic()
-
-        for attempt in range(max_attempts):
-            if attempt > 0 and best is not None and (time.monotonic() - retry_started) >= 110.0:
-                break
-            seed_override = base_seed + attempt if base_seed is not None and attempt > 0 else None
-            with bind_log_context(extract_attempt=attempt + 1):
-                try:
-                    if extract_overridden:
-                        raw_extracted = await self.extract_financial_data(
-                            file_content=file_content,
-                            institution=institution,
-                            file_type=file_type,
-                            file_url=file_url,
-                            seed_override=seed_override,
-                            filename=filename,
-                            user_id=user_id,
-                            hints=hints,
-                            feedback=feedback,
-                        )
-                        split_meta_agreed: bool | None = None
-                    else:
-                        raw_extracted, split_meta_agreed = await self._extract_financial_data_with_meta(
-                            file_content=file_content,
-                            institution=institution,
-                            file_type=file_type,
-                            file_url=file_url,
-                            seed_override=seed_override,
-                            filename=filename,
-                            user_id=user_id,
-                            split_single_batch=True,
-                            hints=hints,
-                            feedback=feedback,
-                        )
-                    slices = split_multi_account_extraction(raw_extracted)
-                    readings = [s.payload for s in slices]
-                    findings = document_findings(readings, institution_given=bool(institution))
-                    score = score_pass(readings, findings)
-                    is_brokerage = looks_like_brokerage_payload(
-                        readings[0], filename=filename, institution=institution or readings[0].get("institution")
-                    )
-                except _PASS_FAILURES as exc:
-                    if best is None and isinstance(exc, DuplicateCurrencyError):
-                        if attempt + 1 < max_attempts:
-                            last_error = last_pass_error = exc
-                            feedback = check_feedback_block(
-                                [
-                                    Finding(
-                                        FindingCode.BALANCE_MISMATCH,
-                                        f"The previous answer listed multiple balances in {exc.currency} (several "
-                                        f'accounts in one PDF). Return top-level "accounts": [{{"account_last4": '
-                                        f'"1234", "currency": "{exc.currency}", "opening_balance": "...", '
-                                        f'"closing_balance": "...", "transactions": [...]}}] with one object per '
-                                        f'distinct account instead of repeating {exc.currency} in "balances".',
-                                    )
-                                ]
-                            )
-                            await self._emit_diagnostics()
-                            continue
-                        raise ExtractionError(
-                            f"This statement lists several balances in {exc.currency}, usually several accounts in "
-                            "one PDF. Upload one account per file."
-                        ) from exc
-                    if best is None and (
-                        isinstance(exc, LLMError) or not isinstance(exc, (ExtractionError, ValueError, ArithmeticError))
-                    ):
-                        raise
-                    logger.warning(
-                        "Extraction pass failed",
-                        attempt=attempt + 1,
-                        max_attempts=max_attempts,
-                        error_type=type(exc).__name__,
-                        error=str(exc)[:300],
-                    )
-                    last_error = last_pass_error = exc
-                    await self._emit_diagnostics()
-                    continue
-            current_parse = (slices, split_meta_agreed)
-            last_pass_error = None
-
-            if is_brokerage and (best_score is None or best_score.balance_fails or best_score.unusable):
-                return current_parse
-
-            logger.info(
-                "statement.extraction.pass_checked",
-                attempt=attempt + 1,
-                max_attempts=max_attempts,
-                finding_codes=[finding.code.value for finding in findings],
-            )
-            if best is None or best_score is None or replaces(score, best_score):
-                best, best_score, best_findings, improved = current_parse, score, findings, True
-            else:
-                improved = False
-            await self._emit_diagnostics(balance_gap=best_score.gap if best_score.evaluable else None)
-            if not best_findings:
-                return best
-            if (best is not None and (time.monotonic() - retry_started) >= 110.0) or (
-                not improved and (not best_score.balance_fails or not extract_overridden)
-            ):
-                break
-            feedback = check_feedback_block(best_findings)
-
-        if best is not None and best_score is not None:
-            if max_attempts > 1:
-                logger.info(
-                    "Checks did not pass after re-extract; keeping the best pass",
-                    attempts=max_attempts,
-                    ended_on_failure=last_pass_error is not None,
-                    failed_pass=type(last_pass_error).__name__ if last_pass_error is not None else None,
-                    finding_count=best_score.finding_count,
-                    best_difference=str(best_score.gap),
-                    rows=best_score.rows,
+        budget_token = _ESCALATED_PAGE_BUDGET_CV.set([MAX_ESCALATED_PAGES_PER_STATEMENT])
+        try:
+            for attempt in range(max_attempts):
+                if attempt > 0 and best is not None and (time.monotonic() - retry_started) >= 110.0:
+                    break
+                seed_override = base_seed + attempt if base_seed is not None and attempt > 0 else None
+                self.last_caliber_observations = []
+                self.last_caliber_verdict = None
+                retry_token = _RETRY_ESCALATE_CV.set(attempt > 0)
+                batch_size_token = (
+                    _PDF_BATCH_SIZE_OVERRIDE_CV.set(2)
+                    if attempt >= 2 and file_type == "pdf" and not extract_overridden
+                    else None
                 )
-            return best
-        raise last_error or ExtractionError("Extraction failed after all retries")
+                with bind_log_context(extract_attempt=attempt + 1):
+                    try:
+                        if extract_overridden:
+                            raw_extracted = await self.extract_financial_data(
+                                file_content=file_content,
+                                institution=institution,
+                                file_type=file_type,
+                                file_url=file_url,
+                                seed_override=seed_override,
+                                filename=filename,
+                                user_id=user_id,
+                                hints=hints,
+                                feedback=feedback,
+                            )
+                            split_meta_agreed: bool | None = None
+                        else:
+                            raw_extracted, split_meta_agreed = await self._extract_financial_data_with_meta(
+                                file_content=file_content,
+                                institution=institution,
+                                file_type=file_type,
+                                file_url=file_url,
+                                seed_override=seed_override,
+                                filename=filename,
+                                user_id=user_id,
+                                split_single_batch=True,
+                                hints=hints,
+                                feedback=feedback,
+                            )
+                        slices = split_multi_account_extraction(raw_extracted)
+                        readings = [s.payload for s in slices]
+                        findings = document_findings(readings, institution_given=bool(institution))
+                        if (
+                            self.last_caliber_verdict is not None
+                            and not self.last_caliber_verdict.agreed
+                            and not any(f.code is FindingCode.BALANCE_MISMATCH for f in findings)
+                        ):
+                            findings.append(
+                                Finding(
+                                    FindingCode.BALANCE_MISMATCH,
+                                    "; ".join(self.last_caliber_verdict.review_reasons)
+                                    or "Multi-caliber reconciliation disagreed on statement totals or line items.",
+                                )
+                            )
+                        score = score_pass(readings, findings)
+                    except _PASS_FAILURES as exc:
+                        if best is None and isinstance(exc, DuplicateCurrencyError):
+                            if attempt + 1 < max_attempts:
+                                last_error = last_pass_error = exc
+                                feedback = check_feedback_block(
+                                    [
+                                        Finding(
+                                            FindingCode.BALANCE_MISMATCH,
+                                            f"The previous answer listed multiple balances in {exc.currency} (several "
+                                            f'accounts in one PDF). Return top-level "accounts": [{{"account_last4": '
+                                            f'"1234", "currency": "{exc.currency}", "opening_balance": "...", '
+                                            f'"closing_balance": "...", "transactions": [...]}}] with one object per '
+                                            f'distinct account instead of repeating {exc.currency} in "balances".',
+                                        )
+                                    ]
+                                )
+                                await self._emit_diagnostics()
+                                continue
+                            raise ExtractionError(
+                                f"This statement lists several balances in {exc.currency}, usually several accounts in "
+                                "one PDF. Upload one account per file."
+                            ) from exc
+                        if best is None and (
+                            isinstance(exc, LLMError)
+                            or not isinstance(exc, (ExtractionError, ValueError, ArithmeticError))
+                        ):
+                            raise
+                        logger.warning(
+                            "Extraction pass failed",
+                            attempt=attempt + 1,
+                            max_attempts=max_attempts,
+                            error_type=type(exc).__name__,
+                            error=str(exc)[:300],
+                        )
+                        last_error = last_pass_error = exc
+                        await self._emit_diagnostics()
+                        continue
+                    finally:
+                        _RETRY_ESCALATE_CV.reset(retry_token)
+                        if batch_size_token is not None:
+                            _PDF_BATCH_SIZE_OVERRIDE_CV.reset(batch_size_token)
+                current_parse = (slices, split_meta_agreed)
+                last_pass_error = None
+
+                logger.info(
+                    "statement.extraction.pass_checked",
+                    attempt=attempt + 1,
+                    max_attempts=max_attempts,
+                    finding_codes=[finding.code.value for finding in findings],
+                )
+                if best is None or best_score is None or replaces(score, best_score):
+                    best, best_score, best_findings, improved = current_parse, score, findings, True
+                    best_caliber_observations = list(self.last_caliber_observations)
+                    best_caliber_verdict = self.last_caliber_verdict
+                else:
+                    improved = False
+                await self._emit_diagnostics(balance_gap=best_score.gap if best_score.evaluable else None)
+                if not best_findings:
+                    self.last_caliber_observations = best_caliber_observations
+                    self.last_caliber_verdict = best_caliber_verdict
+                    return best
+                if (best is not None and (time.monotonic() - retry_started) >= 110.0) or (
+                    not improved and not best_score.balance_fails
+                ):
+                    break
+                feedback = check_feedback_block(best_findings)
+
+            if best is not None and best_score is not None:
+                self.last_caliber_observations = best_caliber_observations
+                self.last_caliber_verdict = best_caliber_verdict
+                if max_attempts > 1:
+                    logger.info(
+                        "Checks did not pass after re-extract; keeping the best pass",
+                        attempts=max_attempts,
+                        ended_on_failure=last_pass_error is not None,
+                        failed_pass=type(last_pass_error).__name__ if last_pass_error is not None else None,
+                        finding_count=best_score.finding_count,
+                        best_difference=str(best_score.gap),
+                        rows=best_score.rows,
+                    )
+                return best
+            raise last_error or ExtractionError("Extraction failed after all retries")
+        finally:
+            _ESCALATED_PAGE_BUDGET_CV.reset(budget_token)
 
     async def _extract_json_with_model(
         self,
@@ -1126,6 +1172,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         model: str,
         seed_override: int | None = None,
         user_id: UUID | None = None,
+        *,
+        escalate: bool | None = None,
     ) -> dict[str, Any]:
         from src.observability import ErrorIds
 
@@ -1138,22 +1186,36 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
             return ExtractionError(f"Extraction failed ({kind}): {detail}")
 
+        use_high = _ESCALATE_THINKING_CV.get() if escalate is None else escalate
+        resolved_seed = seed_override if seed_override is not None else settings.ai_json_seed
+        decoding = (
+            DecodingSpec(
+                decoding_version="extraction.statement.high.v1",
+                thinking="high",
+                seed=resolved_seed,
+                max_tokens=JSON_MAX_TOKENS,
+                timeout=max(EXTRACTION_TIMEOUT_SECONDS, 120.0),
+            )
+            if use_high
+            else DecodingSpec(
+                decoding_version="extraction.statement.v1",
+                thinking=False,
+                temperature=0.0,
+                seed=resolved_seed,
+                max_tokens=JSON_MAX_TOKENS,
+                timeout=EXTRACTION_TIMEOUT_SECONDS,
+            )
+        )
+
         try:
-            logger.info("Attempting AI extraction (streaming)", model=model)
+            logger.info("Attempting AI extraction (streaming)", model=model, escalated_thinking=use_high)
             content = await complete_text(
                 CallSite.EXTRACTION_STATEMENT,
                 "multimodal",
                 messages[-1]["content"],
                 model=model,
-                decoding=DecodingSpec(
-                    decoding_version="extraction.statement.v1",
-                    thinking=False,
-                    temperature=0.0,
-                    seed=seed_override if seed_override is not None else settings.ai_json_seed,
-                    max_tokens=JSON_MAX_TOKENS,
-                    timeout=EXTRACTION_TIMEOUT_SECONDS,
-                ),
-                extra_body={"do_sample": False},
+                decoding=decoding,
+                extra_body=None if use_high else {"do_sample": False},
                 max_attempts=2,
             )
             if not content or not content.strip():
@@ -1418,7 +1480,12 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             hints_block=hints_block,
         )
         messages = [{"role": "user", "content": [{"type": "text", "text": targeted_prompt}, *rendered]}]
-        targeted_part = await call_fn(messages, batch_index=99, pages=len(render_pages))
+        targeted_part = await call_fn(
+            messages,
+            batch_index=99,
+            pages=len(render_pages),
+            escalate=(_RETRY_ESCALATE_CV.get() or bool(valid_forced)),
+        )
         targeted_obs = CaliberObservation(
             caliber=ExtractionCaliber.TARGETED_PAGE,
             payload=targeted_part,
@@ -1458,14 +1525,14 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
             closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
             currency=header_obs.payload.get("currency"),
-            currency_balances=None,
+            currency_balances=bank_currency_balances(header_obs.payload) or bank_currency_balances(rows_obs.payload),
             transactions=rows_obs.payload.get("transactions") or [],
         )
         cand_eval = evaluate_statement_balance(
             opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
             closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
             currency=header_obs.payload.get("currency"),
-            currency_balances=None,
+            currency_balances=bank_currency_balances(header_obs.payload) or bank_currency_balances(spliced_payload),
             transactions=spliced_payload.get("transactions") or [],
         )
         orig_gap = self._safe_decimal(orig_eval.get("raw_difference") or orig_eval.get("difference"))
@@ -1511,11 +1578,27 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._active_page_count = total_pages
         await self._emit_diagnostics()
 
-        async def _call(messages: list[dict[str, Any]], *, batch_index: int, pages: int) -> dict[str, Any]:
+        escalation_budget = _ESCALATED_PAGE_BUDGET_CV.get()
+        if escalation_budget is None:
+            escalation_budget = [MAX_ESCALATED_PAGES_PER_STATEMENT]
+
+        async def _call(
+            messages: list[dict[str, Any]],
+            *,
+            batch_index: int,
+            pages: int,
+            escalate: bool | None = None,
+        ) -> dict[str, Any]:
             started = time.perf_counter()
-            part = await self._extract_json_with_model(
-                messages=messages, model=model, seed_override=seed_override, user_id=user_id
-            )
+            want_escalate = _RETRY_ESCALATE_CV.get() if escalate is None else escalate
+            allow_high = bool(want_escalate and _consume_escalation_budget(escalation_budget, pages))
+            escalate_token = _ESCALATE_THINKING_CV.set(allow_high)
+            try:
+                part = await self._extract_json_with_model(
+                    messages=messages, model=model, seed_override=seed_override, user_id=user_id
+                )
+            finally:
+                _ESCALATE_THINKING_CV.reset(escalate_token)
             duration_ms = round((time.perf_counter() - started) * 1000)
             self._active_pass_durations_ms.append(duration_ms)
             logger.info(
@@ -1525,6 +1608,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 pages=pages,
                 rows=len(part.get("transactions") or []),
                 duration_ms=duration_ms,
+                escalated_thinking=allow_high,
             )
             return part
 
@@ -1755,12 +1839,25 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 key: next((p.get(key) for p in parts if p.get(key)), None)
                 for key in ("institution", "period_start", "period_end")
             }
-            self.last_caliber_observations = [
+            multi_payload = {**shared, "accounts": account_parts}
+            rows_obs = CaliberObservation(
+                caliber=ExtractionCaliber.LINE_ITEMS,
+                payload=multi_payload,
+                page_numbers=tuple(range(1, total_pages + 1)),
+            )
+            observations: list[CaliberObservation] = [
                 header_obs,
+                rows_obs,
                 *([cp_obs] if cp_obs is not None else []),
             ]
-            self.last_caliber_verdict = None
-            return {**shared, "accounts": account_parts}, None
+            verdict = reconcile_caliber_observations(
+                observations,
+                total_pages=total_pages,
+                is_brokerage=allow_multiple_accounts,
+            )
+            self.last_caliber_observations = observations
+            self.last_caliber_verdict = verdict
+            return multi_payload, verdict.agreed
 
         rows_only_merged = merge_paged_extractions(raw_line_parts, allow_multiple_accounts=allow_multiple_accounts)
         rows_obs = CaliberObservation(

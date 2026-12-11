@@ -410,8 +410,13 @@ async def compute_personal_data_quality(
         for s in raw_statements
         if not s.uploaded_document_id and (not s.file_hash or s.file_hash.startswith("unlinked"))
     )
-    lineage_healthy = unlinked_count == 0 and not has_unanchored_activity and not is_empty_ledger
-    lineage_delta = unlinked_count if not has_unanchored_activity else max(1, posted_entry_count)
+    caliber_disagreed_count = sum(1 for s in raw_statements if s.caliber_agreed is False)
+    lineage_healthy = (
+        unlinked_count == 0 and caliber_disagreed_count == 0 and not has_unanchored_activity and not is_empty_ledger
+    )
+    lineage_delta = (
+        (unlinked_count + caliber_disagreed_count) if not has_unanchored_activity else max(1, posted_entry_count)
+    )
     if lineage_healthy:
         lineage_summary = "Full source-document-to-report lineage verified"
         lineage_detail = "Every report line traces directly to verified statement extraction evidence."
@@ -421,6 +426,9 @@ async def compute_personal_data_quality(
     elif has_unanchored_activity:
         lineage_summary = "Transactions exist without uploaded source statement anchors"
         lineage_detail = "Upload source statements to anchor ledger transactions to immutable evidence."
+    elif caliber_disagreed_count > 0 and unlinked_count == 0:
+        lineage_summary = f"{caliber_disagreed_count} statement(s) have disagreed extraction calibers"
+        lineage_detail = "Review statement figures where independent extraction calibers disagreed."
     else:
         lineage_summary = f"{unlinked_count} statement(s) missing immutable source file link"
         lineage_detail = "Re-upload missing original document to anchor report evidence."
@@ -445,6 +453,8 @@ async def compute_personal_data_quality(
         recon_pts = int(round(20 * min(1.0, stats.matched_transactions / max(1, stats.total_transactions))))
         if stats.pending_review > 0:
             recon_pts = max(0, recon_pts - min(10, stats.pending_review * 2))
+        if stats.unclassified_or_low_confidence_count > 0:
+            recon_pts = max(0, recon_pts - min(10, stats.unclassified_or_low_confidence_count * 2))
     lineage_pts = 15 if lineage_healthy else 5
 
     total_score = max(0, min(100, equation_pts + temporal_pts + recon_pts + lineage_pts))

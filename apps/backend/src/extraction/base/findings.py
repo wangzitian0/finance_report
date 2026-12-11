@@ -13,6 +13,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
+from src.extraction.base.caliber_reconciler import check_brokerage_positions
 from src.extraction.base.validation import (
     _safe_parse_decimal,
     balance_is_evaluable,
@@ -78,6 +79,11 @@ def _rows_of(reading: dict[str, Any]) -> list[dict[str, Any]]:
     return [txn for txn in raw_rows if isinstance(txn, dict)] if isinstance(raw_rows, list) else []
 
 
+def _positions_of(reading: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_positions = reading.get("positions")
+    return [pos for pos in raw_positions if isinstance(pos, dict)] if isinstance(raw_positions, list) else []
+
+
 def _name_rows(transactions: list[dict[str, Any]], numbers: list[int]) -> str:
     named = [
         f"row {number} ({_quoted(transactions[number - 1].get('date'))}, "
@@ -102,6 +108,8 @@ def _missing_fact_names(reading: dict[str, Any], *, institution_given: bool) -> 
 
 def _balance_result(reading: dict[str, Any]) -> dict[str, Any] | None:
     """Return the balance evaluation of a reading, or None when the reading has no balances to evaluate."""
+    if _positions_of(reading):
+        return None
     per_currency = bank_currency_balances(reading)
     opening, closing = reading.get("opening_balance"), reading.get("closing_balance")
     if not balance_is_evaluable(opening, closing, per_currency):
@@ -182,9 +190,27 @@ def reading_findings(reading: dict[str, Any], *, institution_given: bool = False
             )
         )
 
-    balance = _balance_finding(reading, transactions)
-    if balance is not None:
-        findings.append(balance)
+    positions = _positions_of(reading)
+    if positions:
+        pos_ok, pos_reasons, _ = check_brokerage_positions(
+            positions,
+            reading,
+            reading,
+            total_pages=1,
+            fallback_pages=(1,),
+        )
+        if not pos_ok:
+            findings.append(
+                Finding(
+                    FindingCode.BALANCE_MISMATCH,
+                    "; ".join(pos_reasons)
+                    or "Brokerage positions arithmetic or total NAV validation failed. Re-check quantities, prices, market values, and total NAV.",
+                )
+            )
+    else:
+        balance = _balance_finding(reading, transactions)
+        if balance is not None:
+            findings.append(balance)
 
     return findings
 
@@ -208,7 +234,9 @@ def document_findings(readings: list[dict[str, Any]], *, institution_given: bool
             name = f"Account {_quoted(reading.get('account_last4'))}: "
             of_account = [Finding(f.code, name + f.feedback, f.rows) for f in of_account]
         findings.extend(of_account)
-    if not any(_rows_of(reading) for reading in readings) and not any(_balance_holds(r) for r in readings):
+    if not any(_rows_of(reading) or _positions_of(reading) for reading in readings) and not any(
+        _balance_holds(r) for r in readings
+    ):
         findings.insert(
             0,
             Finding(
@@ -310,16 +338,24 @@ def score_pass(readings: list[dict[str, Any]], findings: list[Finding]) -> PassS
             continue
         evaluable = True
         gap += _gap_of(result)
+
+    def _proven_count(reading: dict[str, Any]) -> int:
+        count = len(_rows_of(reading)) if _balance_holds(reading) else 0
+        positions = _positions_of(reading)
+        if positions and check_brokerage_positions(positions, reading, reading, total_pages=1, fallback_pages=(1,))[0]:
+            count += len(positions)
+        return count
+
     return PassScore(
-        rows=sum(len(_rows_of(reading)) for reading in readings),
+        rows=sum(len(_rows_of(reading)) + len(_positions_of(reading)) for reading in readings),
         codes=frozenset(finding.code for finding in findings),
         finding_count=len(findings),
         evaluable=evaluable,
         gap=gap,
         opening_count=sum(_states_balance(reading, "opening_balance", "opening") for reading in readings),
         closing_count=sum(_states_balance(reading, "closing_balance", "closing") for reading in readings),
-        proven_rows=sum(len(_rows_of(reading)) for reading in readings if _balance_holds(reading)),
-        accounts_with_rows=sum(1 for reading in readings if _rows_of(reading)),
+        proven_rows=sum(_proven_count(reading) for reading in readings),
+        accounts_with_rows=sum(1 for reading in readings if _rows_of(reading) or _positions_of(reading)),
     )
 
 

@@ -48,12 +48,13 @@ def run_prompt_digest(
     hints: RunHints,
     *,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
+    own_accounts: Sequence[str] = (),
 ) -> str:
-    """Return the SHA-256 of canonical JSON for template_version, model, hints, and optional few_shot_examples.
+    """Return the SHA-256 of canonical JSON for template_version, model, hints, and optional context inputs.
 
-    The inputs match the persisted run inputs and few-shot examples when present on classify runs, so a reader
-    can recompute the digest. The final prompt also depends on the other run inputs, such as the institution,
-    which the digest does not name.
+    The inputs match the persisted run inputs, few-shot examples, and own-account labels when present on classify
+    runs, so a reader can recompute the digest. The final prompt also depends on the other run inputs, such as the
+    institution, which the digest does not name.
     """
     hints_dump = hints.model_dump(mode="json")
     if not hints_dump.get("target_pages"):
@@ -65,4 +66,6 @@ def run_prompt_digest(
     }
     if few_shot_examples:
         payload["few_shot_examples"] = [dict(example) for example in few_shot_examples]
+    if own_accounts:
+        payload["own_accounts"] = list(own_accounts)
     return canonical_json_digest(payload)

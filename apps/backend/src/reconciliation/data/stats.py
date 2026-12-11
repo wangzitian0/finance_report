@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import any_, bindparam, distinct, func, select
+from sqlalchemy import any_, bindparam, distinct, func, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,9 @@ from src.audit import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SC
 from src.audit.ratio import Ratio
 from src.extraction import list_effective_atomic_transaction_ids
 from src.observability import get_logger
+from src.reconciliation.base.classification_vocabulary import ClassificationStatus
 from src.reconciliation.extension.repository import posted_statement_source_ids
+from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
 logger = get_logger(__name__)
@@ -38,6 +40,7 @@ class ReconciliationStats:
     auto_accepted: int
     match_rate: float
     score_distribution: dict[str, int] | None = None
+    unclassified_or_low_confidence_count: int = 0
 
 
 async def get_reconciliation_stats(
@@ -132,6 +135,21 @@ async def get_reconciliation_stats(
     match_rate_ratio = Ratio.fraction_or_zero(matched, total)
     match_rate = float(match_rate_ratio.to_percent())
 
+    unclassified_count = 0
+    if effective_ids:
+        unclassified_result = await db.execute(
+            select(func.count(distinct(TransactionClassification.atomic_txn_id)))
+            .where(TransactionClassification.atomic_txn_id == any_(effective_ids_array))
+            .where(TransactionClassification.status.in_((ClassificationStatus.DRAFT, ClassificationStatus.APPLIED)))
+            .where(
+                or_(
+                    TransactionClassification.tags["category"].astext == "UNCLASSIFIED",
+                    TransactionClassification.confidence_score < 60,
+                )
+            )
+        )
+        unclassified_count = int(unclassified_result.scalar_one() or 0)
+
     return ReconciliationStats(
         total_transactions=total,
         matched_transactions=matched,
@@ -140,4 +158,5 @@ async def get_reconciliation_stats(
         auto_accepted=auto,
         match_rate=match_rate,
         score_distribution=score_distribution,
+        unclassified_or_low_confidence_count=unclassified_count,
     )

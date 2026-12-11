@@ -293,7 +293,14 @@ async def _classify_in_phases(
 ) -> tuple[ClassifyOutcome, dict]:
     """Run the phases. Return the outcome and the summary, which holds counts only. The run itself is still running."""
     import src.reconciliation as reconciliation
-    from src.reconciliation import ask_model, model_batches, settle_drafts, summarize_outcomes
+    from src.reconciliation import (
+        ask_model,
+        classify_escalation_scope,
+        model_batches,
+        settle_drafts,
+        summarize_outcomes,
+        write_answers,
+    )
 
     started = time.perf_counter()
     async with session_maker() as session:
@@ -309,12 +316,22 @@ async def _classify_in_phases(
     )
     progress = {"batches_done": 0, "batches_total": len(batches), "answers_written": 0}
     started = time.perf_counter()
-    async with session_maker() as session:  # phase b: promote existing drafts before asking the model
+    prior_outcomes: list[ClassificationOutcome] = []
+    async with (
+        session_maker() as session
+    ):  # phase b: promote existing drafts & write exact priors before asking the model
         await _beat(session, run_id, progress)
         for plan in plans:
             await settle_drafts(session, plan)
+            prior_answers = getattr(plan, "prior_answers", ())
+            if prior_answers and plan.policy is not None:
+                prior_rows = [txn for txn, _ in prior_answers]
+                prior_props = [prop for _, prop in prior_answers]
+                written_priors = await write_answers(session, plan, prior_rows, prior_props)
+                prior_outcomes.extend(written_priors)
+                progress["answers_written"] += sum(o.wrote_row for o in written_priors)
         await session.commit()
-    outcomes = [outcome for plan in plans for outcome in plan.base_outcomes()]
+    outcomes = [outcome for plan in plans for outcome in plan.base_outcomes()] + prior_outcomes
     _log("settle_drafts", run_id, started, already_classified=len(outcomes))
 
     slots = asyncio.Semaphore(reconciliation.CLASSIFICATION_PARALLEL_BATCHES)
@@ -337,43 +354,44 @@ async def _classify_in_phases(
                 proposals, failure = [None] * len(batch), exc.kind
             return index, plan, batch, proposals, _ms(began), failure
 
-    tasks = [asyncio.ensure_future(ask_batch(index, plan, batch)) for index, (plan, batch) in enumerate(batches)]
-    model_failures: Counter[str] = Counter()
-    try:
-        for finished in asyncio.as_completed(tasks):  # phase c: write each batch when its answer arrives
-            if phase_deadline_at is not None:
-                remaining = phase_deadline_at - time.monotonic()
-                if remaining <= 0:
-                    raise _PhaseDeadlineExceeded("Classification phase deadline exceeded")
-                try:
-                    index, plan, batch, proposals, model_ms, failure = await asyncio.wait_for(
-                        finished, timeout=remaining
-                    )
-                except TimeoutError as exc:
-                    raise _PhaseDeadlineExceeded("Classification phase deadline exceeded") from exc
-            else:
-                index, plan, batch, proposals, model_ms, failure = await finished
-            if failure is not None:
-                model_failures[failure.value] += 1
-            started = time.perf_counter()
-            written = await _write_batch(session_maker, run_id, plan, batch, proposals, progress)
-            outcomes += written
-            _log(
-                "batch",
-                run_id,
-                started,
-                policy_version=plan.version,
-                batch_index=index,
-                rows_asked=len(batch),
-                answers_written=sum(o.wrote_row for o in written),
-                by_disposition=dict(Counter(o.disposition for o in written)),
-                model_ms=model_ms,
-                model_failure=failure.value if failure is not None else None,
-            )
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    with classify_escalation_scope():
+        tasks = [asyncio.ensure_future(ask_batch(index, plan, batch)) for index, (plan, batch) in enumerate(batches)]
+        model_failures: Counter[str] = Counter()
+        try:
+            for finished in asyncio.as_completed(tasks):  # phase c: write each batch when its answer arrives
+                if phase_deadline_at is not None:
+                    remaining = phase_deadline_at - time.monotonic()
+                    if remaining <= 0:
+                        raise _PhaseDeadlineExceeded("Classification phase deadline exceeded")
+                    try:
+                        index, plan, batch, proposals, model_ms, failure = await asyncio.wait_for(
+                            finished, timeout=remaining
+                        )
+                    except TimeoutError as exc:
+                        raise _PhaseDeadlineExceeded("Classification phase deadline exceeded") from exc
+                else:
+                    index, plan, batch, proposals, model_ms, failure = await finished
+                if failure is not None:
+                    model_failures[failure.value] += 1
+                started = time.perf_counter()
+                written = await _write_batch(session_maker, run_id, plan, batch, proposals, progress)
+                outcomes += written
+                _log(
+                    "batch",
+                    run_id,
+                    started,
+                    policy_version=plan.version,
+                    batch_index=index,
+                    rows_asked=len(batch),
+                    answers_written=sum(o.wrote_row for o in written),
+                    by_disposition=dict(Counter(o.disposition for o in written)),
+                    model_ms=model_ms,
+                    model_failure=failure.value if failure is not None else None,
+                )
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     asked = [outcome for outcome in outcomes if outcome.disposition not in _NOT_ASKED]
     if skipped is not None:

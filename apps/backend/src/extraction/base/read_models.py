@@ -54,6 +54,8 @@ class StatementDataQualityRow:
     uploaded_document_id: UUID | None
     file_hash: str | None
     chain_sort_key: tuple[date, date, str]
+    caliber_agreed: bool | None = None
+    confidence_score: int | None = None
 
     def effective_opening_balance(self) -> Decimal | None:
         """Return effective opening balance from the statement snapshot."""

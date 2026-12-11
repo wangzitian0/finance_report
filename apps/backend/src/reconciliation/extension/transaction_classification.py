@@ -7,7 +7,9 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -49,6 +51,7 @@ from src.reconciliation.base.classification_vocabulary import (
     ClassificationStatus,
     RuleType,
 )
+from src.reconciliation.extension.correction_service import lookup_exact_correction_priors
 from src.reconciliation.extension.prompts import classification as templates
 from src.reconciliation.extension.prompts.classification import StatementClassificationContext
 from src.reconciliation.orm.ai_feedback import AiFeedback
@@ -64,7 +67,22 @@ SUSPENSE_TAG = "suspense"
 CLASSIFICATION_BATCH_SIZE = 50
 CLASSIFICATION_PARALLEL_BATCHES = 4
 CLASSIFICATION_PHASE_DEADLINE_SECONDS = 180.0
+MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT = 40
+_CLASSIFY_RUN_ACTIVE_CV: ContextVar[bool] = ContextVar("classify_run_active", default=False)
+_CLASSIFY_ESCALATE_BUDGET_CV: ContextVar[list[int] | None] = ContextVar("classify_escalate_budget", default=None)
 _PLAIN_NUMBER = re.compile(r"\d+(\.\d+)?")
+
+
+@contextmanager
+def classify_escalation_scope(max_rows: int = MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT) -> Iterator[None]:
+    """Enable bounded pass-2 hard-row high-thinking escalation across classification batches."""
+    active_token = _CLASSIFY_RUN_ACTIVE_CV.set(True)
+    budget_token = _CLASSIFY_ESCALATE_BUDGET_CV.set([max(0, max_rows)])
+    try:
+        yield
+    finally:
+        _CLASSIFY_ESCALATE_BUDGET_CV.reset(budget_token)
+        _CLASSIFY_RUN_ACTIVE_CV.reset(active_token)
 
 
 class TransactionCategory(str, Enum):
@@ -241,18 +259,24 @@ def _item_index(value: object) -> int | None:
 
 
 def _align_indexed_items(parsed: object, count: int) -> list[dict | None]:
-    none: list[dict | None] = [None] * count
-    if not isinstance(parsed, list) or len(parsed) != count:
-        return none
-    by_index: dict[int, dict] = {}
+    aligned: list[dict | None] = [None] * count
+    if not isinstance(parsed, list):
+        return aligned
+    duplicates: set[int] = set()
     for item in parsed:
         if not isinstance(item, dict) or "index" not in item:
-            return none
+            continue
         index = _item_index(item["index"])
-        if index is None or not 0 <= index < count or index in by_index:
-            return none
-        by_index[index] = item
-    return [by_index.get(i) for i in range(count)]
+        if index is None or not 0 <= index < count:
+            continue
+        if index in duplicates:
+            continue
+        if aligned[index] is not None:
+            aligned[index] = None
+            duplicates.add(index)
+            continue
+        aligned[index] = item
+    return aligned
 
 
 def _item_category(value: object) -> str | None:
@@ -319,6 +343,16 @@ def model_batches(rows: Sequence[AtomicTransactionView]) -> list[Sequence[Atomic
     return [rows[start : start + CLASSIFICATION_BATCH_SIZE] for start in range(0, len(rows), CLASSIFICATION_BATCH_SIZE)]
 
 
+def _is_hard_classify_row(txn: AtomicTransactionView, proposal: CategoryProposal | None) -> bool:
+    if proposal is None:
+        return True
+    if proposal.confidence < 85:
+        return True
+    if txn.amount >= Decimal("1000"):
+        return True
+    return proposal.category in {TransactionCategory.TRANSFER.value, UNCLASSIFIED}
+
+
 async def propose_categories(
     transactions: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy,
@@ -326,17 +360,86 @@ async def propose_categories(
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
     statement_context: StatementClassificationContext | None = None,
+    escalate_hard_rows: bool | None = None,
 ) -> list[CategoryProposal | None]:
     """Prompt-constrained JSON proposals for one batch of rows. The run splits the batches."""
     if not transactions:
         return []
-    return await _propose_batch(
+    proposals = await _propose_batch(
         transactions,
         policy,
         hints=hints,
         few_shot_examples=few_shot_examples,
         statement_context=statement_context,
     )
+    should_escalate = _CLASSIFY_RUN_ACTIVE_CV.get() if escalate_hard_rows is None else escalate_hard_rows
+    if not should_escalate:
+        return proposals
+
+    hard_indices = [
+        idx
+        for idx, (txn, proposal) in enumerate(zip(transactions, proposals, strict=True))
+        if _is_hard_classify_row(txn, proposal)
+    ]
+    if not hard_indices:
+        return proposals
+
+    budget = _CLASSIFY_ESCALATE_BUDGET_CV.get()
+    if budget is None:
+        selected = hard_indices[:MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT]
+    else:
+        available = budget[0]
+        if available <= 0:
+            return proposals
+        selected = hard_indices[:available]
+        budget[0] = max(0, available - len(selected))
+
+    if not selected:
+        return proposals
+
+    from src.llm import LLMError, ModelCallFailed
+
+    hard_rows = [transactions[idx] for idx in selected]
+    try:
+        escalated = await _propose_batch(
+            hard_rows,
+            policy,
+            hints=hints,
+            few_shot_examples=few_shot_examples,
+            statement_context=statement_context,
+            thinking_high=True,
+        )
+    except (ModelCallFailed, LLMError) as exc:
+        logger.warning(
+            "transaction classification high-thinking escalation failed; keeping pass-1 proposals",
+            rows=len(hard_rows),
+            error=str(exc),
+        )
+        return proposals
+
+    merged = list(proposals)
+    for orig_idx, new_proposal in zip(selected, escalated, strict=True):
+        if new_proposal is not None:
+            merged[orig_idx] = new_proposal
+    return merged
+
+
+def _prompt_row_dict(index: int, t: AtomicTransactionView) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "index": index,
+        "direction": t.direction.value,
+        "description": t.description,
+        "date": t.txn_date.isoformat(),
+        "amount": str(t.amount),
+        "currency": t.currency,
+    }
+    ref = getattr(t, "reference", None)
+    if isinstance(ref, str) and ref.strip():
+        row["reference"] = ref.strip()
+    bal = getattr(t, "balance_after", None)
+    if bal is not None:
+        row["balance_after"] = str(bal)
+    return row
 
 
 def build_classification_prompt(
@@ -351,20 +454,7 @@ def build_classification_prompt(
     guidance = " ".join(NON_PNL_GUIDANCE[c] for c in policy.catalog if c in NON_PNL_GUIDANCE)
     if guidance:
         guidance += templates.OTHER_BUCKET_GUIDANCE
-    lines = "\n".join(
-        json.dumps(
-            {
-                "index": i,
-                "direction": t.direction.value,
-                "description": t.description,
-                "date": t.txn_date.isoformat(),
-                "amount": str(t.amount),
-                "currency": t.currency,
-            },
-            ensure_ascii=False,
-        )
-        for i, t in enumerate(transactions)
-    )
+    lines = "\n".join(json.dumps(_prompt_row_dict(i, t), ensure_ascii=False) for i, t in enumerate(transactions))
     catalog = ", ".join(c.value for c in policy.catalog)
     prompt = templates.INDEXED_PROMPT.format(catalog=catalog, guidance=guidance, lines=lines)
     return (
@@ -408,6 +498,7 @@ async def _propose_batch(
     hints: RunHints | None = None,
     few_shot_examples: Sequence[Mapping[str, object]] = (),
     statement_context: StatementClassificationContext | None = None,
+    thinking_high: bool = False,
 ) -> list[CategoryProposal | None]:
     from infra2_sdk.llm import DecodingSpec
 
@@ -428,14 +519,23 @@ async def _propose_batch(
         CallSite.CLASSIFICATION_PROPOSE,
         "small",
         prompt,
-        decoding=DecodingSpec(
-            decoding_version="extraction.classification.v1",
-            thinking=False,
-            temperature=0.0,
-            max_tokens=JSON_MAX_TOKENS,
-            timeout=60.0,
+        decoding=(
+            DecodingSpec(
+                decoding_version="extraction.classification.high.v1",
+                thinking="high",
+                max_tokens=JSON_MAX_TOKENS,
+                timeout=120.0,
+            )
+            if thinking_high
+            else DecodingSpec(
+                decoding_version="extraction.classification.v1",
+                thinking=False,
+                temperature=0.0,
+                max_tokens=JSON_MAX_TOKENS,
+                timeout=60.0,
+            )
         ),
-        extra_body={"do_sample": False},
+        extra_body=None if thinking_high else {"do_sample": False},
         # Two attempts of 60 s stay inside the deadline of the run (180 s); the SDK default of three do not.
         max_attempts=2,
     )
@@ -746,6 +846,7 @@ class ClassificationPlan:
     to_propose: list[AtomicTransactionView]  # the rows that the model answers
     auto_accept: bool
     run: RunAsk | None = None  # the run whose answers these are: its id goes into the tags of each answer it writes
+    prior_answers: tuple[tuple[AtomicTransactionView, CategoryProposal], ...] = ()
 
     @property
     def reask(self) -> bool:
@@ -761,7 +862,7 @@ class ClassificationPlan:
 
     def base_outcomes(self) -> list[ClassificationOutcome]:
         """The outcomes of the rows that no model call answers: an earlier answer or the model off."""
-        asked = {txn.id for txn in self.to_propose}
+        asked = {txn.id for txn in self.to_propose} | {txn.id for txn, _ in self.prior_answers}
         rest: Disposition = "already_classified" if self.policy is not None else "no_proposal"
         return [
             ClassificationOutcome(atomic_txn_id=txn.id, disposition=rest, policy_version=self.version)
@@ -781,6 +882,7 @@ async def plan_classification(
     """Read what one policy bucket needs: the two flags and the rows with an answer.
 
     An automatic pass skips every row that has an answer. A re-ask skips the rows that the user decided.
+    Exact confirmed CorrectionLog matches resolve deterministically with zero LLM calls.
     """
     enabled = await classification_enabled(db, user_id)
     if enabled and policy is None:
@@ -789,9 +891,45 @@ async def plan_classification(
     already: frozenset[UUID] = frozenset()
     if policy is not None:
         already = frozenset(await _answered_ids(db, user_id, policy, [txn.id for txn in rows], run))
-    to_propose = [txn for txn in rows if policy is not None and txn.id not in already]
+    candidate_rows = [txn for txn in rows if policy is not None and txn.id not in already]
+    prior_answers: list[tuple[AtomicTransactionView, CategoryProposal]] = []
+    to_propose: list[AtomicTransactionView] = []
+    if policy is not None and candidate_rows:
+        priors = await lookup_exact_correction_priors(
+            db,
+            user_id=user_id,
+            rows=[(txn.description, txn.direction.value) for txn in candidate_rows],
+        )
+        catalog_values = {c.value for c in policy.catalog}
+        for txn in candidate_rows:
+            norm_key = (" ".join((txn.description or "").strip().casefold().split()), txn.direction.value)
+            prior = priors.get(norm_key)
+            if prior is not None:
+                norm_cat = prior.category.strip().upper()
+                if norm_cat in catalog_values:
+                    prior_answers.append(
+                        (
+                            txn,
+                            CategoryProposal(
+                                category=norm_cat,
+                                confidence=100,
+                                reason="Deterministic prior from exact confirmed user correction",
+                            ),
+                        )
+                    )
+                    continue
+            to_propose.append(txn)
     auto_accept = policy is not None and await auto_accept_enabled(db, user_id)
-    return ClassificationPlan(user_id, policy, rows, already, to_propose, auto_accept, run)
+    return ClassificationPlan(
+        user_id,
+        policy,
+        rows,
+        already,
+        to_propose,
+        auto_accept,
+        run,
+        tuple(prior_answers),
+    )
 
 
 async def settle_drafts(db: AsyncSession, plan: ClassificationPlan) -> None:

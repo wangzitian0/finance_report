@@ -3,6 +3,7 @@
 import base64
 import ipaddress
 from collections.abc import Iterator, Sequence
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ from src.runtime import redact_presigned_url
 
 # Bound from the bare published root (config publishes no named symbols).
 settings = src.config.settings
+_PDF_BATCH_SIZE_OVERRIDE_CV: ContextVar[int | None] = ContextVar("pdf_batch_size_override", default=None)
 
 
 class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
@@ -269,6 +271,7 @@ class _MediaMixin:
             )
         )
 
+        image_mime = "image/png"
         try:
             page = document.load_page(page_index)
         except (RuntimeError, ValueError) as exc:
@@ -280,17 +283,47 @@ class _MediaMixin:
             fitz.TOOLS.store_shrink(100)
 
             if max_page_bytes > 0 and len(image_bytes) > max_page_bytes:
-                gray_pixmap = page.get_pixmap(
-                    matrix=fitz.Matrix(fallback_scale, fallback_scale),
-                    colorspace=fitz.csGRAY,
-                    alpha=False,
-                )
-                downscaled_bytes = gray_pixmap.tobytes("png")
-                del gray_pixmap
-                fitz.TOOLS.store_shrink(100)
-                if len(downscaled_bytes) < len(image_bytes):
-                    image_bytes = downscaled_bytes
-                del downscaled_bytes
+                for step_scale in (2.0, 1.6, 1.25, fallback_scale):
+                    if step_scale >= scale - 0.05:
+                        continue
+                    gray_pixmap = page.get_pixmap(
+                        matrix=fitz.Matrix(step_scale, step_scale),
+                        colorspace=fitz.csGRAY,
+                        alpha=False,
+                    )
+                    candidate_bytes = gray_pixmap.tobytes("png")
+                    del gray_pixmap
+                    fitz.TOOLS.store_shrink(100)
+                    if len(candidate_bytes) < len(image_bytes):
+                        image_bytes = candidate_bytes
+                    del candidate_bytes
+                    if len(image_bytes) <= max_page_bytes:
+                        break
+
+                if len(image_bytes) > max_page_bytes:
+                    jpeg_scale = max(1.0, min(scale, 1.6))
+                    jpeg_pixmap = page.get_pixmap(matrix=fitz.Matrix(jpeg_scale, jpeg_scale), alpha=False)
+                    jpeg_bytes = jpeg_pixmap.tobytes("jpeg", jpg_quality=85)
+                    del jpeg_pixmap
+                    fitz.TOOLS.store_shrink(100)
+                    if len(jpeg_bytes) < len(image_bytes) or len(jpeg_bytes) <= max_page_bytes:
+                        image_bytes = jpeg_bytes
+                        image_mime = "image/jpeg"
+                    del jpeg_bytes
+
+                if len(image_bytes) > max_page_bytes and fallback_scale >= 1.0:
+                    fb_pixmap = page.get_pixmap(
+                        matrix=fitz.Matrix(fallback_scale, fallback_scale),
+                        colorspace=fitz.csGRAY,
+                        alpha=False,
+                    )
+                    fb_jpeg = fb_pixmap.tobytes("jpeg", jpg_quality=85)
+                    del fb_pixmap
+                    fitz.TOOLS.store_shrink(100)
+                    if len(fb_jpeg) < len(image_bytes):
+                        image_bytes = fb_jpeg
+                        image_mime = "image/jpeg"
+                    del fb_jpeg
 
                 if len(image_bytes) > max_page_bytes:
                     reduced_scale = max(
@@ -302,11 +335,12 @@ class _MediaMixin:
                         colorspace=fitz.csGRAY,
                         alpha=False,
                     )
-                    compact_bytes = compact_pixmap.tobytes("png")
+                    compact_bytes = compact_pixmap.tobytes("jpeg", jpg_quality=85)
                     del compact_pixmap
                     fitz.TOOLS.store_shrink(100)
                     if len(compact_bytes) < len(image_bytes):
                         image_bytes = compact_bytes
+                        image_mime = "image/jpeg"
                     del compact_bytes
         except (RuntimeError, ValueError) as exc:
             # MuPDF raises RuntimeError for a page that it cannot draw. A typed error lets the retry loop keep an
@@ -322,7 +356,7 @@ class _MediaMixin:
         return (
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{encoded}"},
+                "image_url": {"url": f"data:{image_mime};base64,{encoded}"},
             },
             page_byte_len,
         )
@@ -360,11 +394,12 @@ class _MediaMixin:
             document.close()
             fitz.TOOLS.store_shrink(100)
 
+        effective_batch_size = _PDF_BATCH_SIZE_OVERRIDE_CV.get() or self.PDF_VISION_MAX_PAGES
         return _PdfVisionBatchSequence(
             owner=self,
             file_content=file_content,
             page_count=page_count,
-            batch_size=self.PDF_VISION_MAX_PAGES,
+            batch_size=max(1, min(effective_batch_size, self.PDF_VISION_MAX_PAGES)),
         )
 
     def _render_pdf_targeted_pages(

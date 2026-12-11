@@ -206,3 +206,143 @@ async def test_few_shot_examples_includes_accepted_classification_and_rejected_f
     prompt_text = few_shot_examples_block(examples)
     assert '"corrected_category": "GROCERIES"' in prompt_text
     assert '"rejected_category": "SHOPPING"' in prompt_text
+
+
+@pytest.mark.usefixtures("review_path")
+async def test_cjk_few_shot_matching_exact_prior_zero_llm_and_autofill_fx_transfer_guard(db, test_user):
+    """#2964: CJK bigram matches find Chinese merchants, exact priors skip LLM, and non-P&L FX transfers avoid General Expense."""
+    from datetime import date
+    from decimal import Decimal
+
+    from src.extraction import TransactionDirection
+    from src.ledger import AccountType, account_service
+    from src.reconciliation import TransactionCategory, plan_classification, policy_for
+    from src.reconciliation.extension.auto_fill import auto_fill_default_statement_dispositions
+    from src.reconciliation.orm.correction import CorrectionLog
+    from tests.factories import StatementSummaryFactory, UploadedDocumentFactory
+    from tests.statement_ingestion import classify_transactions
+
+    doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    prev_out = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        source_doc_id=doc.id,
+        description="星巴克咖啡",
+        direction=TransactionDirection.OUT,
+    )
+    db.add(
+        CorrectionLog(
+            user_id=test_user.id,
+            transaction_id=prev_out.id,
+            original_category="OTHER_EXPENSE",
+            corrected_category="DINING",
+            transaction_description="星巴克咖啡",
+        )
+    )
+    await db.flush()
+
+    cjk_examples = await get_few_shot_examples(
+        db, user_id=test_user.id, limit=1, current_descriptions=["星巴克外卖下单"]
+    )
+    assert len(cjk_examples) == 1 and cjk_examples[0]["description"] == "星巴克咖啡"
+
+    # Exact (normalized_description, direction) resolves at 0 LLM calls; opposite direction still calls model
+    new_out = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        source_doc_id=doc.id,
+        description="  星巴克咖啡 ",
+        direction=TransactionDirection.OUT,
+    )
+    new_in = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        source_doc_id=doc.id,
+        description="星巴克咖啡",
+        direction=TransactionDirection.IN,
+    )
+    await db.flush()
+
+    policy = policy_for(date(2026, 6, 1))
+    plan = await plan_classification(db, test_user.id, [new_out, new_in], policy)
+    assert [t.id for t, _ in plan.prior_answers] == [new_out.id]
+    assert [t.id for t in plan.to_propose] == [new_in.id]
+
+    proposer_calls: list[list[str]] = []
+
+    async def fake_proposer(rows, _policy, **_kwargs):
+        proposer_calls.append([r.description for r in rows])
+        from src.reconciliation import CategoryProposal
+
+        return [
+            CategoryProposal(category=TransactionCategory.REFUND.value, confidence=92, reason="refund") for _ in rows
+        ]
+
+    outcomes = await classify_transactions(db, test_user.id, [new_out], policy=policy, proposer=fake_proposer)
+    assert proposer_calls == []
+    assert outcomes[0].disposition in {"applied", "review"} and outcomes[0].category == "DINING"
+
+    # Foreign-currency non-P&L TRANSFER falls back to Processing (1199), not General Expense
+    from pathlib import Path
+    from src.extraction import BankStatementStatus, DocumentSource
+    from src.extraction.extension.service import ExtractionService
+    from src.reconciliation.extension import auto_fill as auto_fill_mod
+    from tests.reporting._report_fixtures import seed_fx_rates
+    from tests.statement_ingestion import parse_and_load_statement_projection
+
+    await seed_fx_rates(db, ("EUR", "SGD", "1.45", date(2026, 6, 5)), commit=False)
+    eur_bank = await account_service.get_or_create_named_account(
+        db, user_id=test_user.id, name="EUR Checking", account_type=AccountType.ASSET, currency="EUR", code="AUTO-BANK"
+    )
+    _, stmt, txns = await parse_and_load_statement_projection(
+        ExtractionService(),
+        db=db,
+        source=DocumentSource.resolve(
+            path=Path("fx-transfer.csv"),
+            content=b"Date,Description,Debit Amount,Credit Amount,Currency\n2026-06-05,WISE EUR TOPUP,250.00,,EUR\n",
+        ),
+        institution="DBS",
+        user_id=test_user.id,
+        file_type="csv",
+        account_id=eur_bank.id,
+    )
+    stmt.currency = "EUR"
+    stmt.period_start = date(2026, 6, 1)
+    stmt.period_end = date(2026, 6, 30)
+    stmt.opening_balance = Decimal("1000.00")
+    stmt.closing_balance = Decimal("750.00")
+    stmt.balance_validated = True
+    stmt.status = BankStatementStatus.APPROVED
+    eur_transfer = txns[0]
+    eur_transfer.currency = "EUR"
+    eur_transfer.currency_unresolved = False
+    await db.flush()
+    db.add(
+        CorrectionLog(
+            user_id=test_user.id,
+            transaction_id=eur_transfer.id,
+            original_category="OTHER_EXPENSE",
+            corrected_category=TransactionCategory.LOAN_PRINCIPAL.value,
+            transaction_description="WISE EUR TOPUP",
+        )
+    )
+    await db.flush()
+    await classify_transactions(db, test_user.id, [eur_transfer], policy=policy, proposer=fake_proposer)
+
+    orig_disp = auto_fill_mod._balance_sheet_disposition_for
+
+    async def _none_disp(*_a, **_kw):
+        return None
+
+    auto_fill_mod._balance_sheet_disposition_for = _none_disp
+    try:
+        posted_legs = await auto_fill_default_statement_dispositions(db, stmt, test_user.id)
+    finally:
+        auto_fill_mod._balance_sheet_disposition_for = orig_disp
+    assert posted_legs >= 1
+    from src.ledger import list_user_accounts
+
+    expense_accounts = await list_user_accounts(db, test_user.id, account_types=(AccountType.EXPENSE,))
+    assert not any(acct.name == "General Expense" for acct in expense_accounts)
+    asset_accounts = await list_user_accounts(db, test_user.id, account_types=(AccountType.ASSET,))
+    assert any(acct.code == "1199" for acct in asset_accounts)
