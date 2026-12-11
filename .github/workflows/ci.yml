@@ -669,8 +669,29 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      - name: Check write-once SHA image in GHCR
+        id: write_once
+        env:
+          COMPONENT: ${{ matrix.component }}
+          SHORT_SHA: ${{ steps.get_sha.outputs.short_sha }}
+          IS_PUBLISH_EVENT: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_PUBLISH_EVENT" != "true" ]; then
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          image_ref="${REGISTRY}/${IMAGE_PREFIX}-${COMPONENT}:${SHORT_SHA}"
+          if docker buildx imagetools inspect "$image_ref" >/dev/null 2>&1; then
+            digest="$(docker buildx imagetools inspect "$image_ref" --format '{{.Manifest.Digest}}' || true)"
+            echo "::notice::Write-once image already exists for ${image_ref} (${digest:-present}); skipping rebuild."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build Backend SHA image
-        if: matrix.component == 'backend'
+        if: matrix.component == 'backend' && steps.write_once.outputs.already_published != 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./apps/backend
@@ -687,7 +708,7 @@ jobs:
             GIT_COMMIT_SHA=${{ steps.get_sha.outputs.short_sha }}
 
       - name: Build Frontend SHA image
-        if: matrix.component == 'frontend'
+        if: matrix.component == 'frontend' && steps.write_once.outputs.already_published != 'true'
         uses: docker/build-push-action@v7
         with:
           context: ./apps/frontend
@@ -726,55 +747,13 @@ jobs:
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
-  backend-coverage-gate:
-    name: Backend Coverage Summary
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    needs: [changes, backend, backend-integration]
-    if: ${{ !cancelled() && needs.changes.outputs.pr_required == 'true' && github.event_name != 'pull_request' && needs.backend.result == 'success' && needs.backend-integration.result == 'success' }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up backend environment
-        uses: ./.github/actions/setup-backend-env
-        with:
-          uv-version: ${{ env.UV_VERSION }}
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Download backend coverage shards
-        uses: actions/download-artifact@v8
-        with:
-          pattern: coverage-backend-*
-          path: apps/backend
-          merge-multiple: true
-
-      - name: Combine shards and report backend coverage metrics
-        continue-on-error: true
-        run: |
-          cd apps/backend
-          ls -la cov-data-*
-          uv run --no-sync coverage combine cov-data-*
-          uv run --no-sync coverage json -o coverage-backend.json
-          uv run --no-sync python -c "import json, pathlib; totals = json.loads(pathlib.Path('coverage-backend.json').read_text(encoding='utf-8')).get('totals', {}); pathlib.Path('coverage-backend-summary.json').write_text(json.dumps({k: totals.get(k) for k in ('percent_covered', 'covered_lines', 'num_statements', 'missing_lines')}, indent=2) + '\n', encoding='utf-8')"
-          uv run --no-sync coverage report
-
-      - name: Upload backend coverage summary
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-coverage-backend
-          path: apps/backend/coverage-backend-summary.json
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 14
-
   finish:
     permissions:
       actions: read
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, frontend-playwright, tooling, backend-coverage-gate, container-images, lint]
+    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, frontend-playwright, tooling, container-images, lint]
     if: ${{ always() && github.ref_type != 'tag' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -873,7 +852,6 @@ jobs:
           echo "Frontend Vitest: ${{ needs.frontend-vitest.result }}"
           echo "Frontend Playwright: ${{ needs.frontend-playwright.result }}"
           echo "Tooling: ${{ needs.tooling.result }}"
-          echo "Backend Coverage Summary: ${{ needs.backend-coverage-gate.result }}"
           echo "Staging Images: ${{ needs.container-images.result }}"
           echo "Lint: ${{ needs.lint.result }}"
           if [[ "${{ needs.changes.result }}" != "success" ]]; then
@@ -928,9 +906,6 @@ jobs:
                 echo "::error::Backend integration tests failed"
                 exit 1
               fi
-            fi
-            if [[ "${{ github.event_name }}" != "pull_request" && "${{ needs.backend-coverage-gate.result }}" != "success" ]]; then
-              echo "::warning::Backend coverage summary did not succeed (${{ needs.backend-coverage-gate.result }}); non-blocking telemetry only"
             fi
             # : frontend-build is right-moved off PRs
             # that touch no apps/frontend/** path (frontend_changed=false),

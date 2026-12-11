@@ -2202,7 +2202,6 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "needs.schema-migrations.result": "skipped",
         "needs.backend.result": "skipped",
         "needs.backend-integration.result": "skipped",
-        "needs.backend-coverage-gate.result": "skipped",
         "needs.frontend-build.result": "skipped",
         "needs.frontend-vitest.result": "skipped",
         "needs.frontend-playwright.result": "success",
@@ -2235,6 +2234,26 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
             text=True,
         )
         assert fail_res.returncode == 1, f"{failing_key}=failure should fail finish"
+
+
+def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
+    """#3404 Slice 3: container-images skips overwriting published :<sha> tags and drops orphaned backend-coverage-gate."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert "backend-coverage-gate" not in workflow["jobs"]
+    assert "backend-coverage-gate" not in workflow["jobs"]["finish"]["needs"]
+    steps = workflow["jobs"]["container-images"]["steps"]
+    guard = next(
+        s for s in steps if isinstance(s, dict) and s.get("id") == "write_once"
+    )
+    assert "docker buildx imagetools inspect" in guard["run"]
+    assert "already_published=true" in guard["run"]
+    for step_name in ("Build Backend SHA image", "Build Frontend SHA image"):
+        build_step = next(
+            s for s in steps if isinstance(s, dict) and s.get("name") == step_name
+        )
+        assert "steps.write_once.outputs.already_published != 'true'" in str(
+            build_step["if"]
+        )
 
 
 def test_frontend_env_action_and_check_api_types_fail_closed(
