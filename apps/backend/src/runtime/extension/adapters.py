@@ -362,17 +362,48 @@ async def _probe_http_get(
 
 
 class WorkflowEngineCheck:
-    """Prefect API reachability via ``GET {api_url}/health``."""
+    """Prefect API reachability via ``GET {api_url}/health`` and active pool worker verification on deployed tiers."""
 
     name = "workflow_engine"
 
-    def __init__(self, *, api_url: str | None) -> None:
+    def __init__(
+        self,
+        *,
+        api_url: str | None,
+        work_pool: str = "finance-report",
+        require_active_worker: bool = False,
+    ) -> None:
         self._api_url = api_url
+        self._work_pool = work_pool
+        self._require_active_worker = require_active_worker
 
     async def probe(self) -> ProbeResult:
         if not self._api_url:
             return _absent(self.name)
-        return await _probe_http_get(f"{self._api_url.rstrip('/')}/health", name=self.name, timeout=2.5)
+        base = self._api_url.rstrip("/")
+        health_res = await _probe_http_get(f"{base}/health", name=self.name, timeout=2.5)
+        if not health_res.ok or not self._require_active_worker:
+            return health_res
+        start = time.perf_counter()
+        url = f"{base}/work_pools/{self._work_pool}/workers/filter"
+        try:
+            async with create_async_http_client(
+                timeout=2.5,
+                connect_timeout=2.5,
+                propagate_trace=False,
+            ) as client:
+                resp = await client.post(url, json={"workers": None, "offset": None, "limit": 20})
+            code = int(resp.status_code)
+            if not (200 <= code < 300):
+                return _absent(self.name, f"Prefect workers HTTP {code}", start)
+            payload = resp.json()
+            workers = payload if isinstance(payload, list) else []
+            online = [w for w in workers if isinstance(w, dict) and str(w.get("status") or "").upper() == "ONLINE"]
+            if not online:
+                return _absent(self.name, f"No ONLINE Prefect worker in pool {self._work_pool}", start)
+            return _ok(self.name, f"HTTP 200, workers={len(online)}", start)
+        except Exception as exc:  # noqa: BLE001
+            return _absent(self.name, redact(exc), start)
 
 
 class TelemetryCheck:

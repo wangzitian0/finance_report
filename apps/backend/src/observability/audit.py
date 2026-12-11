@@ -14,8 +14,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid4
 
-from infra2_sdk._core import LOG_CONTEXT_VAR as _SDK_LOG_CONTEXT_VAR, merged_log_context as _sdk_merged_log_context
-from infra2_sdk.telemetry import current_request_id as _sdk_request_id, redact as _sdk_redact
+from infra2_sdk.telemetry import Telemetry, current_request_id as _sdk_request_id, redact as _sdk_redact
 
 from src.observability.pii_redaction import detect_pii
 
@@ -48,17 +47,12 @@ MAX_SAFE_ERROR_CHARS = 300
 
 def bind_log_context_vars(**fields: Any) -> dict[str, Any]:
     """Bind request/user context fields into the SDK task-local logging context."""
-    current = dict(_SDK_LOG_CONTEXT_VAR.get() or {})
-    for key, value in fields.items():
-        if value is not None:
-            current[key] = value
-    _SDK_LOG_CONTEXT_VAR.set(current)
-    return dict(current)
+    return Telemetry.set_log_context(**fields)
 
 
 def get_log_context_vars() -> dict[str, Any]:
     """Return active task-local log context combined with SDK request_id when bound."""
-    ctx = dict(_sdk_merged_log_context())
+    ctx = Telemetry.get_log_context()
     if "request_id" not in ctx and (rid := _sdk_request_id()):
         ctx["request_id"] = str(rid)
     return ctx
@@ -66,7 +60,7 @@ def get_log_context_vars() -> dict[str, Any]:
 
 def clear_log_context_vars() -> None:
     """Clear task-local log context fields."""
-    _SDK_LOG_CONTEXT_VAR.set(None)
+    Telemetry.clear_log_context()
 
 
 def _redact_credentials(text: str) -> str:

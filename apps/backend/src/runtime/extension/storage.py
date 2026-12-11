@@ -9,7 +9,6 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 import boto3
-from botocore.config import Config as BotocoreConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from infra2_sdk.storage import S3
 
@@ -23,7 +22,7 @@ __all__ = ["StorageError", "StorageService", "redact_presigned_url"]
 
 _T = TypeVar("_T")
 _REAL_BOTO3_CLIENT = boto3.client
-_S3_CLIENT_CACHE: dict[tuple[str, str, str, str, str], tuple[Any, S3 | None]] = {}
+_S3_CLIENT_CACHE: dict[tuple[str, str | None, str, str, str], tuple[Any, S3]] = {}
 _S3_CLIENT_CACHE_LOCK = threading.Lock()
 
 
@@ -46,65 +45,46 @@ def _build_s3_client(
     access_key_id: str | None,
     secret_access_key: str | None,
     region: str,
-) -> tuple[Any, S3 | None]:
-    if isinstance(endpoint_url, str) and endpoint_url.strip():
-        normalized_endpoint = endpoint_url.strip()
-        use_cache = boto3.client is _REAL_BOTO3_CLIENT
-        cache_key = (
-            bucket,
-            normalized_endpoint,
-            access_key_id or "",
-            secret_access_key or "",
-            region,
-        )
-        if use_cache:
-            with _S3_CLIENT_CACHE_LOCK:
-                cached = _S3_CLIENT_CACHE.get(cache_key)
-            if cached is not None:
-                return cached
-        use_env = (
-            os.environ.get("S3_ENDPOINT", "").strip() == normalized_endpoint
-            and os.environ.get("S3_BUCKET", "").strip() == bucket
-            and os.environ.get("S3_ACCESS_KEY", "").strip() == (access_key_id or "")
-            and os.environ.get("S3_SECRET_KEY", "").strip() == (secret_access_key or "")
-            and (os.environ.get("S3_REGION", "").strip() or "us-east-1") == region
-        )
-        sdk_s3 = (
-            S3.from_env()
-            if use_env
-            else S3(
-                bucket=bucket,
-                endpoint_url=normalized_endpoint,
-                access_key_id=access_key_id or "",
-                secret_access_key=secret_access_key or "",
-                region=region,
-                use_path_style=True,
-            )
-        )
-        built = (sdk_s3.client(), sdk_s3)
-        if not use_cache:
-            return built
+) -> tuple[Any, S3]:
+    normalized_endpoint = endpoint_url.strip() if isinstance(endpoint_url, str) and endpoint_url.strip() else None
+    use_cache = normalized_endpoint is not None and boto3.client is _REAL_BOTO3_CLIENT
+    cache_key = (
+        bucket,
+        normalized_endpoint,
+        access_key_id or "",
+        secret_access_key or "",
+        region,
+    )
+    if use_cache:
         with _S3_CLIENT_CACHE_LOCK:
-            return _S3_CLIENT_CACHE.setdefault(cache_key, built)
-    # Moto-backed tests unset `s3_endpoint` (None) so boto3 routes requests in-process without a live server.
-    cfg = BotocoreConfig(
-        region_name=region,
-        signature_version="s3v4",
-        connect_timeout=5.0,
-        read_timeout=10.0,
-        s3={"addressing_style": "path"},
+            cached = _S3_CLIENT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    use_env = (
+        normalized_endpoint is not None
+        and os.environ.get("S3_ENDPOINT", "").strip() == normalized_endpoint
+        and os.environ.get("S3_BUCKET", "").strip() == bucket
+        and os.environ.get("S3_ACCESS_KEY", "").strip() == (access_key_id or "")
+        and os.environ.get("S3_SECRET_KEY", "").strip() == (secret_access_key or "")
+        and (os.environ.get("S3_REGION", "").strip() or "us-east-1") == region
     )
-    return (
-        boto3.client(
-            "s3",
-            endpoint_url=None,
-            aws_access_key_id=access_key_id,
-            aws_secret_access_key=secret_access_key,
-            region_name=region,
-            config=cfg,
-        ),
-        None,
+    sdk_s3 = (
+        S3.from_env()
+        if use_env
+        else S3(
+            bucket=bucket,
+            endpoint_url=normalized_endpoint,
+            access_key_id=access_key_id or "",
+            secret_access_key=secret_access_key or "",
+            region=region,
+            use_path_style=True,
+        )
     )
+    built = (sdk_s3.client(), sdk_s3)
+    if not use_cache:
+        return built
+    with _S3_CLIENT_CACHE_LOCK:
+        return _S3_CLIENT_CACHE.setdefault(cache_key, built)
 
 
 class StorageError(Exception):
@@ -129,10 +109,10 @@ class StorageService:
             region=self._region,
         )
         self._public_sdk_s3: S3 | None = None
-        if self._sdk_s3 is not None and settings.s3_public_endpoint:
+        if settings.s3_public_endpoint:
             self._public_sdk_s3 = S3(
                 bucket=self.public_bucket,
-                endpoint_url=settings.s3_endpoint,
+                endpoint_url=self._sdk_s3.endpoint_url,
                 public_endpoint_url=settings.s3_public_endpoint,
                 access_key_id=settings.s3_public_access_key or self._sdk_s3.access_key_id,
                 secret_access_key=settings.s3_public_secret_key or self._sdk_s3.secret_access_key,
@@ -145,19 +125,7 @@ class StorageService:
             if self.bucket in self._checked_buckets:
                 return
             try:
-                if self._sdk_s3 is not None:
-                    self._sdk_s3.ensure_bucket(self.bucket)
-                else:
-                    try:
-                        self.client.head_bucket(Bucket=self.bucket)
-                    except ClientError as exc:
-                        code = str(exc.response.get("Error", {}).get("Code", ""))
-                        if code not in {"404", "NoSuchBucket", "NotFound"}:
-                            raise
-                        kwargs: dict[str, Any] = {"Bucket": self.bucket}
-                        if self._region and self._region != "us-east-1":
-                            kwargs["CreateBucketConfiguration"] = {"LocationConstraint": self._region}
-                        self.client.create_bucket(**kwargs)
+                self._sdk_s3.ensure_bucket(self.bucket)
             except (BotoCoreError, ClientError) as exc:
                 op = str(getattr(exc, "operation_name", "") or "").lower()
                 verb = "create" if op in ("create_bucket", "createbucket") else "access"
@@ -193,31 +161,18 @@ class StorageService:
                 "Public presigned URL requested but no public S3 client configured", bucket=self.bucket, key=key
             )
             raise StorageError("Public storage client is not configured; cannot generate public presigned URL")
-        if self._sdk_s3 is not None:
-            sdk_target = (self._public_sdk_s3 or self._sdk_s3) if public else self._sdk_s3
-            target_bucket = self.public_bucket if public else self.bucket
-            return self._run_s3(
-                lambda: sdk_target.presign_get(
-                    key,
-                    bucket=target_bucket,
-                    expires_in=ttl,
-                    public=public,
-                ),
-                log_msg="Failed to generate presigned URL",
-                err_msg=f"Failed to generate presigned URL for {key}",
-                bucket=target_bucket,
-                key=key,
-                public=public,
-            )
+        sdk_target = (self._public_sdk_s3 or self._sdk_s3) if public else self._sdk_s3
+        target_bucket = self.public_bucket if public else self.bucket
         return self._run_s3(
-            lambda: self.client.generate_presigned_url(
-                "get_object",
-                Params={"Bucket": self.bucket, "Key": key},
-                ExpiresIn=ttl,
+            lambda: sdk_target.presign_get(
+                key,
+                bucket=target_bucket,
+                expires_in=ttl,
+                public=public,
             ),
             log_msg="Failed to generate presigned URL",
             err_msg=f"Failed to generate presigned URL for {key}",
-            bucket=self.bucket,
+            bucket=target_bucket,
             key=key,
             public=public,
         )

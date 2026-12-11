@@ -20,8 +20,6 @@ if str(ROOT_DIR) not in sys.path:
 
 from common.testing import matrix  # noqa: E402
 
-MATRIX_YAML = ROOT_DIR / "common" / "testing" / "data" / "test-execution-matrix.yaml"
-
 
 def _resolve_junit_path(
     explicit: Path | None,
@@ -106,7 +104,11 @@ def main(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", help="Selection stage to emit (e.g. core_e2e).")
+    parser.add_argument(
+        "--stage",
+        required=True,
+        help="Selection stage to emit (e.g. core_e2e).",
+    )
     parser.add_argument(
         "--corpus",
         default="all",
@@ -121,39 +123,7 @@ def main(
         default=None,
         help="Optional path for --junitxml when --run executes (defaults to HOOK_ARTIFACTS_DIR when set).",
     )
-    parser.add_argument(
-        "--emit-matrix",
-        action="store_true",
-        help="Write the generated common/testing/data/test-execution-matrix.yaml.",
-    )
-    parser.add_argument(
-        "--check-matrix",
-        action="store_true",
-        help="Exit 1 if common/testing/data/test-execution-matrix.yaml drifted from the code.",
-    )
     args = parser.parse_args(argv)
-
-    if args.check_matrix:
-        expected = matrix.emit_execution_matrix_yaml()
-        actual = MATRIX_YAML.read_text(encoding="utf-8") if MATRIX_YAML.exists() else ""
-        if actual != expected:
-            print(
-                "ERROR: common/testing/data/test-execution-matrix.yaml drifted from "
-                "common/testing/matrix.py.\n"
-                "  Regenerate: python -m common.testing.test_selection --emit-matrix",
-                file=sys.stderr,
-            )
-            return 1
-        print("test-execution-matrix.yaml matches common/testing/matrix.py")
-        return 0
-
-    if args.emit_matrix:
-        MATRIX_YAML.write_text(matrix.emit_execution_matrix_yaml(), encoding="utf-8")
-        print(f"wrote {MATRIX_YAML.relative_to(ROOT_DIR)}")
-        return 0
-
-    if not args.stage:
-        parser.error("--stage is required unless using --emit-matrix/--check-matrix")
 
     selection = matrix.SELECTIONS.get(args.stage)
     if selection is None:

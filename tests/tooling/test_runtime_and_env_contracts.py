@@ -224,7 +224,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         assert len(errors) == 1 and "schema_version" in errors[0], errors
 
     payload = _hooks_payload()
-    removed = {"core_e2e"}
+    removed = {"core_e2e", "ai_provider_connectivity", "pdf_worker_parse_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     errors = gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
@@ -254,8 +254,25 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     def checks_for(cell: str) -> list:
         return [c for c in hooks.checks if cell in c.resolve_cells()]
 
+    assert [c.id for c in checks_for("local.pre")] == [
+        "local_backend_contracts",
+        "local_frontend_static",
+    ]
+    assert (
+        sum(c.timeout_seconds for c in checks_for("local.pre"))
+        <= CELL_POLICIES["local.pre"].budget_seconds
+    )
+    assert [c.id for c in checks_for("ci.pre")] == ["local_backend_contracts"]
     assert [c.id for c in checks_for("preview.post")] == ["core_e2e"]
-    assert [c.id for c in checks_for("staging.post")] == ["core_e2e"]
+    assert [c.id for c in checks_for("staging.post")] == [
+        "core_e2e",
+        "ai_provider_connectivity",
+        "pdf_worker_parse_smoke",
+    ]
+    assert (
+        sum(c.timeout_seconds for c in checks_for("staging.post"))
+        <= CELL_POLICIES["staging.post"].budget_seconds
+    )
     assert [c.id for c in checks_for("prod.post")] == ["prod_readonly_smoke"]
     assert [c.id for c in checks_for("scheduled_audit")] == [
         "core_e2e",
@@ -713,12 +730,13 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     ]
     api_only_hooks = {
         "ai_provider_connectivity",
+        "pdf_worker_parse_smoke",
         "staging_ai_ocr",
         "market_data_e2e",
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 9
+    assert len(bootstraps) == 10
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"

@@ -33,26 +33,6 @@ def classify_stage(path: str) -> str | None:
     return next((rule.stage for rule in PATH_RULES if path.startswith(rule.path)), None)
 
 
-GENERATED_MATRIX_HEADER = (
-    "# GENERATED from common/testing/matrix.py — do not hand-edit.\n"
-    "# Regenerate: python -m common.testing.test_selection --emit-matrix\n"
-)
-
-
-def emit_execution_matrix_yaml() -> str:
-    """Render common/testing/data/test-execution-matrix.yaml without PyYAML."""
-    lines = [GENERATED_MATRIX_HEADER + "version: 1", "rules:"]
-    for rule in PATH_RULES:
-        lines.extend(
-            (
-                f"  - path: {rule.path}",
-                f"    stage: {rule.stage}",
-                f"    ci_required: {'true' if rule.ci_required else 'false'}",
-            )
-        )
-    return "\n".join(lines) + "\n"
-
-
 @dataclass(frozen=True)
 class CiPathLanes:
     """Positive CI lane requirements for a single repository path."""

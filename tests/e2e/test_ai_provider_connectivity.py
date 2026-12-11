@@ -4,6 +4,7 @@ import os
 
 import httpx
 import pytest
+from infra2_sdk.llm import LlmSettings
 
 from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import (
@@ -14,11 +15,17 @@ from tests.e2e._journey_helpers import (
 )
 from tests.e2e.conftest import TestConfig
 
-PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(os.getenv("PROVIDER_CONNECTIVITY_TIMEOUT_MS", "90000"))
+PROVIDER_CONNECTIVITY_TIMEOUT_MS = int(
+    os.getenv("PROVIDER_CONNECTIVITY_TIMEOUT_MS", "90000")
+)
 
 
 def _sdk_large_model() -> str:
-    return (os.getenv("LLM_LARGE_MODEL") or "glm-5.3-flash").strip()
+    provider = (os.getenv("LLM_PROVIDER") or "zai").strip() or "zai"
+    large = (os.getenv("LLM_LARGE_MODEL") or "").strip() or None
+    return LlmSettings(
+        provider=provider, api_key="validation-placeholder", large_model=large
+    ).role_model("large")
 
 
 @pytest.mark.e2e
@@ -33,15 +40,23 @@ async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None
         ) as client:
             resp = await client.post(
                 api_url("/chat", config.APP_URL),
-                json={"message": "In one short sentence, confirm you can answer finance questions."},
+                json={
+                    "message": "In one short sentence, confirm you can answer finance questions."
+                },
                 headers={"Authorization": f"Bearer {state.access_token}"},
             )
     finally:
         release_ephemeral_e2e_user(state)
     body = resp.text
-    assert resp.status_code == 200, f"AI provider chat connectivity failed: {resp.status_code} {body[:500]}"
+    assert resp.status_code == 200, (
+        f"AI provider chat connectivity failed: {resp.status_code} {body[:500]}"
+    )
     parsed = parse_chat_sse_stream(body, resp.headers)
-    assert parsed.text.strip(), "AI provider chat connectivity returned an empty response"
+    assert parsed.text.strip(), (
+        "AI provider chat connectivity returned an empty response"
+    )
     # Staging pins no model (#2566): the answer comes from the SDK default of the large role.
     answered_by = parsed.model_name
-    assert answered_by == _sdk_large_model(), f"staging must answer with {_sdk_large_model()}, got {answered_by}"
+    assert answered_by == _sdk_large_model(), (
+        f"staging must answer with {_sdk_large_model()}, got {answered_by}"
+    )

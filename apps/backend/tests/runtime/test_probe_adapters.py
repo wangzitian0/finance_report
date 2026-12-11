@@ -406,3 +406,36 @@ async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
     assert AnalyticsCheck(api_url="https://op.example", client_id="cid").probe_config().ok is True
     assert MarketDataCheck(timeout_seconds=0).probe_config().ok is False
     assert MarketDataCheck(timeout_seconds=5).probe_config().ok is True
+
+
+async def test_workflow_engine_check_requires_online_worker() -> None:
+    ok_health = sdk_health.ProbeResult(name="workflow_engine", ok=True, detail="HTTP 200", duration_ms=1.0)
+
+    def _mock_client(status_code: int, payload: object):
+        resp = MagicMock(status_code=status_code)
+        resp.json.return_value = payload
+        client = MagicMock()
+        client.post = AsyncMock(return_value=resp)
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        return client
+
+    with (
+        patch("src.runtime.extension.adapters._probe_http_get", AsyncMock(return_value=ok_health)),
+        patch(
+            "src.runtime.extension.adapters.create_async_http_client",
+            return_value=_mock_client(200, []),
+        ),
+    ):
+        no_worker = await WorkflowEngineCheck(api_url="http://prefect:4200/api", require_active_worker=True).probe()
+    assert no_worker.ok is False and "No ONLINE Prefect worker" in no_worker.detail
+
+    with (
+        patch("src.runtime.extension.adapters._probe_http_get", AsyncMock(return_value=ok_health)),
+        patch(
+            "src.runtime.extension.adapters.create_async_http_client",
+            return_value=_mock_client(200, [{"id": "w1", "status": "ONLINE"}]),
+        ),
+    ):
+        has_worker = await WorkflowEngineCheck(api_url="http://prefect:4200/api", require_active_worker=True).probe()
+    assert has_worker.ok is True and "workers=1" in has_worker.detail
