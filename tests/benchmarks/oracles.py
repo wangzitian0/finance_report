@@ -59,7 +59,9 @@ HALLUCINATED_DISCREPANCY_TOKENS: list[str] = [
 
 _WORD_START = r"(?<![a-z0-9-])"
 _WORD_END = r"(?![a-z0-9-])"
-_ISSUE = r"(?:balance\s+|ledger\s+)?(?:discrepanc(?:y|ies)|imbalance|mismatch|unbalanced)"
+_ISSUE = (
+    r"(?:balance\s+|ledger\s+)?(?:discrepanc(?:y|ies)|imbalance|mismatch|unbalanced)"
+)
 _ADJECTIVE = (
     r"(?:(?:significant|material|major|apparent|visible|notable|unexplained|"
     r"outstanding|further|other|additional|remaining)\s+)?"
@@ -73,7 +75,9 @@ _NEGATION_PREFIX = (
     rf"|rather\s+than|(?:did|do|does)\s*(?:not|n[\x27\']t)\s+{_FIND_VERB}(?:\s+any)?"
     r"|(?:found|find|see|saw|detected)\s+no)"
 )
-_REVIEW_WORD = r"(?:check|verification|audit|review|analysis|analyses|assessment)(?:s|es)?"
+_REVIEW_WORD = (
+    r"(?:check|verification|audit|review|analysis|analyses|assessment)(?:s|es)?"
+)
 _HEADING = rf"(?:balance\s+|ledger\s+)?discrepanc(?:y|ies)(?:\s+{_REVIEW_WORD})?"
 _BETWEEN = (
     r"(?:\s*\([^)]*\))?(?:\s+(?:result|results|status|outcome|summary))?"
@@ -109,7 +113,8 @@ def _dec(d: dict[str, Any], key: str, default: str = "0.00") -> Decimal:
 def assert_triple_accounting_articulation(
     bs: dict[str, Any],
     is_stmt: dict[str, Any] | None = None,
-    tolerance: Decimal = Decimal("0.05"),
+    tolerance: Decimal = Decimal("0.01"),
+    cf_stmt: dict[str, Any] | None = None,
 ) -> None:
     net_worth = Decimal(str(bs["total_assets"])) - Decimal(str(bs["total_liabilities"]))
     bs_ni = _dec(bs, "net_income")
@@ -138,6 +143,38 @@ def assert_triple_accounting_articulation(
         assert abs(bs_ni - is_ni) <= tolerance, (
             f"Pillar 4 Invariant Failure: Balance Sheet Net Income ({bs_ni}) does not match Income Statement Net Income ({is_ni})"
         )
+    if cf_stmt is not None:
+        if "proof_state" in cf_stmt:
+            assert cf_stmt.get("proof_state") == "proven", (
+                f"Pillar 4 Invariant Failure: Cash Flow proof_state={cf_stmt.get('proof_state')!r} != 'proven'"
+            )
+        bridge = (
+            cf_stmt.get("cash_bridge")
+            if isinstance(cf_stmt.get("cash_bridge"), dict)
+            else None
+        )
+        if bridge is not None and bridge.get("discrepancy") is not None:
+            cf_discrepancy = abs(Decimal(str(bridge["discrepancy"])))
+            assert cf_discrepancy <= tolerance, (
+                f"Pillar 4 Invariant Failure: Cash Flow bridge discrepancy {cf_discrepancy} exceeds tolerance {tolerance}"
+            )
+        summary = (
+            cf_stmt.get("summary")
+            if isinstance(cf_stmt.get("summary"), dict)
+            else cf_stmt
+        )
+        cf_beg = _dec(summary, "beginning_cash")
+        cf_net = _dec(summary, "net_cash_flow")
+        cf_end = _dec(summary, "ending_cash")
+        opening_adj = (
+            _dec(bridge, "opening_stock_adjustment")
+            if bridge is not None
+            else Decimal("0.00")
+        )
+        cf_roll_delta = abs(cf_end - (cf_beg + cf_net + opening_adj))
+        assert cf_roll_delta <= tolerance, (
+            f"Pillar 4 Invariant Failure: Cash Flow rollforward mismatch: {cf_beg} + {cf_net} + {opening_adj} != {cf_end}"
+        )
 
 
 def assert_ai_advisor_semantic_grounding(
@@ -145,7 +182,11 @@ def assert_ai_advisor_semantic_grounding(
     expected_figures: list[str],
     forbidden_tokens: list[str] | None = None,
 ) -> None:
-    tokens = forbidden_tokens if forbidden_tokens is not None else HALLUCINATED_DISCREPANCY_TOKENS
+    tokens = (
+        forbidden_tokens
+        if forbidden_tokens is not None
+        else HALLUCINATED_DISCREPANCY_TOKENS
+    )
     sanitized = re.sub(
         "|".join(f"(?:{p})" for p in NEGATED_DISCREPANCY_PATTERNS),
         " [negated_consistency_assertion] ",
@@ -165,7 +206,11 @@ def assert_ai_advisor_semantic_grounding(
 def scan_dom_hygiene(text: str, forbidden_tokens: list[str] | None = None) -> list[str]:
     tokens = forbidden_tokens if forbidden_tokens is not None else FORBIDDEN_DOM_JARGON
     low = text.lower()
-    return [f"Detected forbidden developer jargon: '{t}'" for t in tokens if t.lower() in low]
+    return [
+        f"Detected forbidden developer jargon: '{t}'"
+        for t in tokens
+        if t.lower() in low
+    ]
 
 
 def _skipped(reason: str) -> dict[str, Any]:
@@ -192,7 +237,9 @@ def verify_browser_ui_hygiene(
     active_viewports = (
         list(viewports)
         if viewports is not None
-        else ([viewport] if viewport is not None else list(DEFAULT_BENCHMARK_UI_VIEWPORTS))
+        else (
+            [viewport] if viewport is not None else list(DEFAULT_BENCHMARK_UI_VIEWPORTS)
+        )
     )
     target_auth = auth_context or runner.last_auth_context
     if not target_auth:
@@ -263,7 +310,9 @@ def verify_browser_ui_hygiene(
                             pass
                         page.wait_for_timeout(500)
                         final_path = urlparse(page.url).path
-                        if final_path.startswith("/login") and not route.startswith("/login"):
+                        if final_path.startswith("/login") and not route.startswith(
+                            "/login"
+                        ):
                             record_route_error(
                                 route,
                                 f"redirected to {final_path}: the session is not authenticated",
@@ -301,13 +350,19 @@ def verify_browser_ui_hygiene(
         )
     all_console_issues = console_errors + page_errors
     if all_console_issues:
-        raise AssertionError(f"Pillar 2 Invariant Failure: Browser console errors detected: {all_console_issues}")
+        raise AssertionError(
+            f"Pillar 2 Invariant Failure: Browser console errors detected: {all_console_issues}"
+        )
     if dom_violations:
-        raise AssertionError(f"Pillar 3 Invariant Failure: DOM hygiene violations detected: {dom_violations}")
+        raise AssertionError(
+            f"Pillar 3 Invariant Failure: DOM hygiene violations detected: {dom_violations}"
+        )
     return {
         "status": "PASS",
         "visited_routes": visited_routes,
-        "viewports_verified": [f"{vp['width']}x{vp['height']}" for vp in active_viewports],
+        "viewports_verified": [
+            f"{vp['width']}x{vp['height']}" for vp in active_viewports
+        ],
         "route_errors": route_errors,
         "console_errors": all_console_issues,
         "dom_violations": dom_violations,
