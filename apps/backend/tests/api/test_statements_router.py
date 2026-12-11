@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from datetime import date
@@ -494,17 +495,26 @@ async def test_retry_statement_completion_and_failure(
     await db.commit()
     assert rejected.status == BankStatementStatus.REJECTED
 
+    release_retry = asyncio.Event()
+
+    async def _fail_after_release(*_args, **_kwargs):
+        await release_retry.wait()
+        raise ExtractionError("Retry failed")
+
     _patch_parse_document(
         monkeypatch,
         test_user.id,
         confidence_score=95,
-        side_effect=ExtractionError("Retry failed") if fail_retry else None,
+        side_effect=_fail_after_release if fail_retry else None,
     )
     resp = await client.post(f"/statements/{stmt_id}/runs", json={})
     assert resp.status_code == status.HTTP_202_ACCEPTED
-    if fail_retry:
-        refreshed = await db.get(StatementSummary, stmt_id, populate_existing=True)
-        assert resp.json()["state"] in ("requested", "running") and refreshed.status == BankStatementStatus.PARSING
+    try:
+        if fail_retry:
+            refreshed = await db.get(StatementSummary, stmt_id, populate_existing=True)
+            assert resp.json()["state"] in ("requested", "running") and refreshed.status == BankStatementStatus.PARSING
+    finally:
+        release_retry.set()
     await statement_pipeline.wait_for_parse_tasks()
     final = await db.get(StatementSummary, stmt_id, populate_existing=True)
     assert final is not None
