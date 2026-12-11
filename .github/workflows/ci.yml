@@ -121,6 +121,10 @@ jobs:
           # Keep exactly one setup-uv cache writer per CI run. Other jobs restore
           # the shared cache but do not race to reserve the same save key.
           save-uv-cache: 'true'
+      - name: Verify Delivery Contracts (doctor & ci.pre)
+        run: |
+          apps/backend/.venv/bin/python -m infra2_sdk.delivery doctor --cwd . --env-manifest common/runtime/required-env.generated.json --hooks-manifest runtime-hooks.manifest.json
+          apps/backend/.venv/bin/python -m infra2_sdk.delivery run ci.pre
       - name: Set up frontend environment
         if: needs.changes.outputs.frontend_changed == 'true' || github.event_name != 'pull_request'
         uses: ./.github/actions/setup-frontend-env
@@ -216,7 +220,7 @@ jobs:
             if [[ -n "$PREV_REV" ]]; then
               echo "[schema-migration] N-1 pre-upgrade check from $PREV_REV -> head"
               uv run --frozen alembic upgrade "$PREV_REV"
-              pre_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json)"
+              pre_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --manifest ../../runtime-hooks.manifest.json)"
               echo "$pre_out"
               grep -q "ROLLBACK_CLASS: A" <<<"$pre_out"
             fi
@@ -229,8 +233,8 @@ jobs:
             uv run --frozen alembic upgrade head
             echo "[schema-migration] uv run --frozen alembic check (post downgrade/re-upgrade)"
             uv run --frozen alembic check
-            echo "[schema-migration] uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json"
-            post_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json)"
+            echo "[schema-migration] uv run --frozen python -m infra2_sdk.delivery check-schema --manifest ../../runtime-hooks.manifest.json"
+            post_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --manifest ../../runtime-hooks.manifest.json)"
             echo "$post_out"
             grep -q "ROLLBACK_CLASS: A" <<<"$post_out"
             echo "[schema-migration] pytest tests/schema_migrations against single migrated DB"
