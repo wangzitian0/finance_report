@@ -181,7 +181,10 @@ class Bootloader:
         effective_environ = dict(os.environ)
         missing_injected: list[str] = []
         for field in manifest.fields:
-            extra = Settings.model_fields[field.field].json_schema_extra
+            model_field = Settings.model_fields.get(field.field)
+            if model_field is None:
+                continue
+            extra = model_field.json_schema_extra
             injected = isinstance(extra, dict) and bool(extra.get("injected", False))
             if not (field.required or injected) or field.empty_ok:
                 continue
@@ -205,7 +208,10 @@ class Bootloader:
                 f"{', '.join(sorted(missing_injected))} -- names only; the deployment must inject them (#759)"
             )
         try:
-            assert_env(manifest, environ=effective_environ)
+            raw_env = str(effective_environ.get("ENVIRONMENT", "") or getattr(settings, "environment", "") or "")
+            gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            resolved_tier = resolve_tier_or_production(raw_env, github_actions=gh_actions)
+            assert_env(manifest, environ=effective_environ, tier=resolved_tier)
         except (RuntimeError, ValueError) as exc:
             _, _, missing_part = str(exc).partition(" variable(s): ")
             missing = [item.strip() for item in missing_part.split(",") if item.strip()]
@@ -309,7 +315,15 @@ class Bootloader:
 
     @staticmethod
     async def _check_workflow_engine() -> ProbeResult:
-        return await WorkflowEngineCheck(api_url=settings.prefect_api_url).probe()
+        env_name = str(getattr(settings, "environment", "") or os.getenv("ENVIRONMENT", "") or "")
+        tier = resolve_tier_or_production(
+            env_name,
+            github_actions=os.getenv("GITHUB_ACTIONS", "").lower() == "true",
+        )
+        return await WorkflowEngineCheck(
+            api_url=settings.prefect_api_url,
+            require_active_worker=tier in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION},
+        ).probe()
 
     @staticmethod
     async def _check_telemetry() -> ProbeResult:

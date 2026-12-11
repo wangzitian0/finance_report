@@ -7,7 +7,6 @@ import http.server
 import io
 import json
 import re
-import subprocess
 import sys
 import threading
 import urllib.error
@@ -17,651 +16,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
+from infra2_sdk.delivery import RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.observability import openpanel_query as op_cli  # noqa: E402
-from common.testing import ci_telemetry  # noqa: E402
-from common.testing import github_workflow_timing_summary as timing_summary  # noqa: E402
 from common.testing import quality_board as qb  # noqa: E402
 
-format_duration = timing_summary.format_duration
-format_timing_summary = timing_summary.format_timing_summary
-load_run = timing_summary.load_run
-parse_github_time = timing_summary.parse_github_time
-
-T0 = datetime(2026, 10, 26, 8, 0, 0, tzinfo=UTC)
 BOARD_NOW = datetime(2026, 11, 25, 12, 0, 0, tzinfo=UTC)
-
-
-def _iso(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _expected_budgets() -> dict[str, int]:
-    return {
-        "pr": CELL_POLICIES["ci.pre"].budget_seconds,
-        "main": CELL_POLICIES["ci.post"].budget_seconds,
-        "release": (
-            CELL_POLICIES["staging.pre"].budget_seconds
-            + CELL_POLICIES["staging.operation"].budget_seconds
-            + CELL_POLICIES["staging.post"].budget_seconds
-        ),
-    }
-
-
-def _run_taking(execution_seconds: int, *, queue_seconds: int = 0) -> dict:
-    start = T0 + timedelta(seconds=queue_seconds)
-    end = start + timedelta(seconds=execution_seconds)
-    middle = start + timedelta(seconds=execution_seconds // 2)
-
-    def _job(name: str, began: datetime, ended: datetime) -> dict:
-        return {
-            "name": name,
-            "status": "completed",
-            "conclusion": "success",
-            "startedAt": _iso(began),
-            "completedAt": _iso(ended),
-        }
-
-    return {
-        "url": "https://github.example/actions/runs/9",
-        "status": "completed",
-        "conclusion": "success",
-        "createdAt": _iso(T0),
-        "updatedAt": _iso(end),
-        "jobs": [
-            _job("Fast", start, middle),
-            _job("Backend Tests (Shard 1/6)", start, end),
-            _job("Lint", start, start + timedelta(seconds=5)),
-            _job("Tooling", start, start + timedelta(seconds=9)),
-        ],
-    }
-
-
-def _timing_main_with(
-    monkeypatch,
-    tmp_path: Path,
-    run: dict,
-    *flags: str,
-    existing_comments: str = "",
-    open_issue: str = "",
-) -> tuple[int, list[list[str]], Path]:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    summary_path = tmp_path / "summary.md"
-    gh_calls: list[list[str]] = []
-
-    def fake_run(args, *, check, text, capture_output):
-        if args[:3] == ["gh", "issue", "view"]:
-            return subprocess.CompletedProcess(
-                args, 0, stdout=existing_comments, stderr=""
-            )
-        if args[:3] == ["gh", "issue", "list"]:
-            gh_calls.append(args)
-            return subprocess.CompletedProcess(args, 0, stdout=open_issue, stderr="")
-        gh_calls.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(timing_summary, "load_run", lambda repo, run_id: run)
-    monkeypatch.setattr(timing_summary.subprocess, "run", fake_run)
-    code = timing_summary.main(
-        [
-            "--repo",
-            "owner/repo",
-            "--run-id",
-            "9",
-            "--title",
-            "Main CI Budget",
-            "--summary-path",
-            str(summary_path),
-            *flags,
-        ]
-    )
-    return code, gh_calls, summary_path
-
-
-def test_timing_summary_parsing_formatting_and_budgets(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """"""
-    assert parse_github_time(None) is None
-    assert parse_github_time("") is None
-    parsed = parse_github_time("2026-05-20T10:02:00Z")
-    assert parsed is not None and parsed.isoformat() == "2026-05-20T10:02:00+00:00"
-
-    assert format_duration(None) == "n/a"
-    assert format_duration(42) == "42s"
-    assert format_duration(367) == "6m 7s"
-
-    m1_run = {
-        "url": "https://github.example/actions/runs/1",
-        "createdAt": "2026-05-20T10:00:00Z",
-        "updatedAt": "2026-05-20T10:08:30Z",
-        "jobs": [
-            {
-                "name": "Classify Changes",
-                "status": "completed",
-                "conclusion": "success",
-                "startedAt": "2026-05-20T10:02:00Z",
-                "completedAt": "2026-05-20T10:02:04Z",
-            },
-            {
-                "name": "Backend Tests (Shard 1/5)",
-                "status": "completed",
-                "conclusion": "success",
-                "startedAt": "2026-05-20T10:02:10Z",
-                "completedAt": "2026-05-20T10:07:20Z",
-            },
-        ],
-    }
-    m1_summary = format_timing_summary(m1_run, title="CI Timing Summary")
-    assert "## CI Timing Summary" in m1_summary
-    assert "- Queue delay: `2m 0s`" in m1_summary
-    assert "- Execution window: `5m 20s`" in m1_summary
-    assert "- Run wall time: `7m 20s`" in m1_summary
-    assert (
-        "- Longest completed job: `Backend Tests (Shard 1/5)` at `5m 10s`" in m1_summary
-    )
-    assert "| `Classify Changes` | `success` | `4s` |" in m1_summary
-
-    m2_run = {
-        "url": "https://github.example/actions/runs/2",
-        "createdAt": "2026-05-20T10:00:00Z",
-        "updatedAt": "2026-05-20T10:02:00Z",
-        "jobs": [
-            {
-                "name": "Pending Backend",
-                "status": "in_progress",
-                "conclusion": None,
-                "startedAt": "2026-05-20T10:01:00Z",
-                "completedAt": None,
-            },
-            {
-                "name": "Queued Backend",
-                "status": "queued",
-                "conclusion": None,
-                "startedAt": None,
-                "completedAt": None,
-            },
-        ],
-    }
-    m2_summary = format_timing_summary(m2_run, title="Partial Timing Summary")
-    assert "- Queue delay: `1m 0s`" in m2_summary
-    assert "- Execution window: `1m 0s`" in m2_summary
-    assert "Longest completed job" not in m2_summary
-    assert (
-        "| `Pending Backend` | `in_progress` | `n/a` | `2026-05-20T10:01:00Z` | `n/a` |"
-        in m2_summary
-    )
-    assert "| `Queued Backend` | `queued` | `n/a` | `n/a` | `n/a` |" in m2_summary
-
-    assert timing_summary.PIPELINE_BUDGET_SECONDS == _expected_budgets()
-    m4_verdict = timing_summary.budget_verdict(
-        _run_taking(180, queue_seconds=20 * 60), "pr"
-    )
-    assert m4_verdict.execution_seconds == 180 and m4_verdict.exceeded is False
-
-    main_budget = timing_summary.PIPELINE_BUDGET_SECONDS["main"]
-    assert (
-        f"execution window `{format_duration(main_budget + 60)}` of `{format_duration(main_budget)}` (OVER)"
-        in format_timing_summary(
-            _run_taking(main_budget + 60), title="Main CI Budget", budget_kind="main"
-        )
-    )
-    assert (
-        f"execution window `{format_duration(main_budget - 60)}` of `{format_duration(main_budget)}` (within)"
-        in format_timing_summary(
-            _run_taking(main_budget - 60), title="Main CI Budget", budget_kind="main"
-        )
-    )
-    assert "- Budget `" not in format_timing_summary(
-        _run_taking(main_budget + 60), title="Main CI Budget"
-    )
-
-    calls = []
-
-    class _RunResult:
-        stdout = json.dumps(
-            {"url": "https://github.example/actions/runs/3", "jobs": []}
-        )
-
-    def _fake_load(args, *, check, text, capture_output):
-        calls.append((args, check, text, capture_output))
-        return _RunResult()
-
-    monkeypatch.setattr(timing_summary.subprocess, "run", _fake_load)
-    assert (
-        load_run("owner/repo", "123")["url"] == "https://github.example/actions/runs/3"
-    )
-    assert calls == [
-        (
-            [
-                "gh",
-                "run",
-                "view",
-                "123",
-                "--repo",
-                "owner/repo",
-                "--json",
-                "createdAt,updatedAt,jobs,url,status,conclusion",
-            ],
-            True,
-            True,
-            True,
-        )
-    ]
-
-    summary_path = tmp_path / "summary.md"
-    json_out = tmp_path / "nested" / "timing.json"
-    monkeypatch.setattr(
-        timing_summary,
-        "load_run",
-        lambda repo, run_id: {
-            "url": f"https://github.example/{repo}/{run_id}",
-            "status": "completed",
-            "conclusion": "success",
-            "createdAt": "2026-05-20T10:00:00Z",
-            "updatedAt": "2026-05-20T10:00:05Z",
-            "jobs": [
-                {
-                    "name": "Lint",
-                    "status": "completed",
-                    "conclusion": "success",
-                    "startedAt": "2026-05-20T10:00:01Z",
-                    "completedAt": "2026-05-20T10:00:05Z",
-                }
-            ],
-        },
-    )
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "github_workflow_timing_summary.py",
-            "--repo",
-            "owner/repo",
-            "--run-id",
-            "456",
-            "--title",
-            "Post-merge Timing Summary",
-            "--summary-path",
-            str(summary_path),
-            "--budget",
-            "main",
-            "--json-out",
-            str(json_out),
-        ],
-    )
-    assert timing_summary.main() == 0
-    assert "## Post-merge Timing Summary" in summary_path.read_text(encoding="utf-8")
-    payload = json.loads(json_out.read_text(encoding="utf-8"))
-    assert (
-        payload["schema_version"] == 1
-        and payload["execution_seconds"] == 4
-        and payload["queue_seconds"] == 1
-    )
-    assert payload["budget"]["kind"] == "main"
-    assert (
-        payload["budget"]["budget_seconds"] == CELL_POLICIES["ci.post"].budget_seconds
-    )
-    assert payload["budget"]["state"] == "within"
-    assert len(payload["jobs"]) == 1 and payload["jobs"][0]["name"] == "Lint"
-
-
-@pytest.mark.parametrize("kind", ("pr", "main", "release"))
-def test_budget_verdict_is_over_only_above_the_budget(kind: str) -> None:
-    expected = _expected_budgets()[kind]
-    assert timing_summary.budget_verdict(_run_taking(expected), kind).exceeded is False
-    over = timing_summary.budget_verdict(_run_taking(expected + 1), kind)
-    assert over.exceeded is True and over.budget_seconds == expected
-
-
-def test_budget_numbers_have_one_machine_copy_and_reporting_behavior(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    docs = (ROOT / "common/testing/ci-cd.md").read_text(encoding="utf-8") + (
-        ROOT / "common/runtime/ci-cd.md"
-    ).read_text(encoding="utf-8")
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert timing_summary.PIPELINE_BUDGET_SECONDS == _expected_budgets()
-    for text in (docs, workflow):
-        assert not re.search(
-            r"\b(240|480|780|900)\b|\b4 minutes?\b|\b8 minutes?\b", text
-        )
-    assert "Pipeline time contract" in docs and "pipeline-budget" not in workflow + docs
-
-    main_budget = timing_summary.PIPELINE_BUDGET_SECONDS["main"]
-    over = main_budget + 60
-    code, gh_calls, summary_path = _timing_main_with(
-        monkeypatch,
-        tmp_path / "create",
-        _run_taking(over),
-        "--budget",
-        "main",
-        "--comment",
-    )
-    assert code == 0
-    create = [c for c in gh_calls if c[:3] == ["gh", "issue", "create"]]
-    assert len(create) == 1 and create[0][create[0].index("--label") + 1] == "ci-budget"
-    body = create[0][-1]
-    assert format_duration(over) in body and format_duration(main_budget) in body
-    assert (
-        body.index("Backend Tests (Shard 1/6)")
-        < body.index("Fast")
-        < body.index("Tooling")
-    )
-    assert "Lint" not in body and "(OVER)" in summary_path.read_text(encoding="utf-8")
-
-    code2, gh_calls2, _ = _timing_main_with(
-        monkeypatch,
-        tmp_path / "upd",
-        _run_taking(over),
-        "--budget",
-        "main",
-        "--comment",
-        open_issue="77\n",
-    )
-    assert code2 == 0
-    assert [c for c in gh_calls2 if c[:3] == ["gh", "issue", "create"]] == []
-    assert [c[:6] for c in gh_calls2 if c[:3] == ["gh", "issue", "comment"]] == [
-        ["gh", "issue", "comment", "77", "--repo", "owner/repo"]
-    ]
-
-    pr_over = timing_summary.PIPELINE_BUDGET_SECONDS["pr"] + 60
-    code3, gh_calls3, _ = _timing_main_with(
-        monkeypatch,
-        tmp_path / "pr",
-        _run_taking(pr_over),
-        "--budget",
-        "pr",
-        "--comment",
-        "--pr",
-        "12",
-    )
-    assert code3 == 0 and [c[:6] for c in gh_calls3] == [
-        ["gh", "issue", "comment", "12", "--repo", "owner/repo"]
-    ]
-
-    code4, gh_calls4, _ = _timing_main_with(
-        monkeypatch,
-        tmp_path / "within",
-        _run_taking(main_budget - 60),
-        "--budget",
-        "main",
-        "--comment",
-    )
-    assert code4 == 0 and gh_calls4 == []
-
-    empty = {"url": "u", "createdAt": _iso(T0), "updatedAt": _iso(T0), "jobs": []}
-    assert (
-        _timing_main_with(
-            monkeypatch, tmp_path / "empty_b", empty, "--budget", "release"
-        )[0]
-        == 1
-    )
-    assert _timing_main_with(monkeypatch, tmp_path / "empty_p", empty)[0] == 0
-
-    def _failing_gh(args, *, check, text, capture_output):
-        raise subprocess.CalledProcessError(1, args)
-
-    monkeypatch.setattr(
-        timing_summary,
-        "load_run",
-        lambda repo, run_id: _run_taking(
-            timing_summary.PIPELINE_BUDGET_SECONDS["release"] + 60
-        ),
-    )
-    monkeypatch.setattr(timing_summary.subprocess, "run", _failing_gh)
-    assert (
-        timing_summary.main(
-            [
-                "--repo",
-                "owner/repo",
-                "--run-id",
-                "9",
-                "--summary-path",
-                str(tmp_path / "fail_sum.md"),
-                "--budget",
-                "release",
-                "--comment",
-            ]
-        )
-        == 0
-    )
-    assert "::warning::Could not report the overrun" in capsys.readouterr().out
-
-    for flags in (["--enforce"], ["--comment"]):
-        with pytest.raises(SystemExit) as raised:
-            timing_summary.main(
-                [
-                    "--repo",
-                    "owner/repo",
-                    "--run-id",
-                    "9",
-                    "--summary-path",
-                    str(tmp_path / "s.md"),
-                    *flags,
-                ]
-            )
-        assert raised.value.code == 2
-
-    run = _run_taking(over)
-    flags = ("--budget", "main", "--comment", "--pr", "5")
-    assert len(_timing_main_with(monkeypatch, tmp_path / "r1", run, *flags)[1]) == 1
-    assert (
-        _timing_main_with(
-            monkeypatch,
-            tmp_path / "r2",
-            run,
-            *flags,
-            existing_comments="Run: " + run["url"],
-        )[1]
-        == []
-    )
-    assert (
-        len(
-            _timing_main_with(
-                monkeypatch,
-                tmp_path / "r3",
-                run,
-                *flags,
-                existing_comments="Run: https://github.example/actions/runs/1",
-            )[1]
-        )
-        == 1
-    )
-    assert (
-        len(
-            _timing_main_with(
-                monkeypatch,
-                tmp_path / "r4",
-                run,
-                *flags,
-                existing_comments="Run: https://github.example/actions/runs/90",
-            )[1]
-        )
-        == 1
-    )
-
-
-def test_ci_telemetry_payload_cli_and_non_blocking_coverage_metrics(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    payload = ci_telemetry.build_ci_telemetry_payload(
-        sha="deadbeef" * 5,
-        ref="refs/heads/main",
-        event_name="push",
-        run_id="999",
-        run_url="https://github.com/o/r/actions/runs/999",
-        timing={
-            "execution_seconds": 310,
-            "budget": {"kind": "main", "state": "within"},
-        },
-        backend_coverage={
-            "totals": {
-                "percent_covered": 96.4321,
-                "covered_lines": 9643,
-                "num_statements": 10000,
-                "missing_lines": 357,
-            }
-        },
-        frontend_coverage={
-            "total": {
-                "lines": {"pct": 98.12},
-                "statements": {"pct": 98.05},
-                "functions": {"pct": 98.5},
-                "branches": {"pct": 85.4},
-            }
-        },
-        needs={
-            "lint": {"result": "success"},
-            "backend": {"result": "success"},
-            "frontend-vitest": {"result": "skipped"},
-        },
-        invariant_core={"status": "pass", "passed": 12, "total": 12, "failed": 0},
-        generated_at_utc="2026-11-25T05:00:00Z",
-    )
-    assert (
-        payload["schema_version"] == 1 and payload["timing"]["execution_seconds"] == 310
-    )
-    assert payload["coverage"]["backend"] == {
-        "percent_covered": 96.43,
-        "covered_lines": 9643,
-        "num_statements": 10000,
-        "missing_lines": 357,
-    }
-    assert payload["jobs"] == {
-        "backend": "success",
-        "frontend-vitest": "skipped",
-        "lint": "success",
-    }
-    assert payload["invariant_core"] == {
-        "status": "pass",
-        "ok": True,
-        "passed": 12,
-        "total": 12,
-        "failed": 0,
-    }
-
-    corrupt_be = tmp_path / "be.json"
-    corrupt_be.write_text("{bad json", encoding="utf-8")
-    fe_summary = tmp_path / "fe.json"
-    fe_summary.write_text(
-        json.dumps(
-            {
-                "total": {
-                    "lines": {"pct": 98.2},
-                    "statements": {"pct": 98.1},
-                    "functions": {"pct": 98.3},
-                    "branches": {"pct": 84.9},
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    ic_summary = tmp_path / "ic.json"
-    ic_summary.write_text(
-        json.dumps({"ok": False, "passed": 10, "total": 11, "failed": 1}),
-        encoding="utf-8",
-    )
-    junit_dir = tmp_path / "junit"
-    junit_dir.mkdir()
-    (junit_dir / "backend-shard-1.xml").write_text(
-        (
-            "<testsuite tests='2' failures='0' errors='0' skipped='0'>"
-            "<testcase classname='tests.ledger.test_accounting_equation' name='test_eq'/>"
-            "<testcase classname='src/__tests__/routeMap.test.ts' file='src/__tests__/routeMap.test.ts' name='nav'/>"
-            "</testsuite>"
-        ),
-        encoding="utf-8",
-    )
-    (junit_dir / "playwright-junit.xml").write_text(
-        "<testsuite name='ui-visual-smoke.spec.ts' tests='1'><testcase classname='ui-visual-smoke.spec.ts' name='smoke'/></testsuite>",
-        encoding="utf-8",
-    )
-    out_file = tmp_path / "out/ci-post-telemetry.json"
-    monkeypatch.setenv("TEST_NEEDS", json.dumps({"lint": {"result": "success"}}))
-    assert (
-        ci_telemetry.main(
-            [
-                "--timing-json",
-                str(tmp_path / "missing.json"),
-                "--backend-coverage-json",
-                str(corrupt_be),
-                "--frontend-coverage-json",
-                str(fe_summary),
-                "--invariant-core-json",
-                str(ic_summary),
-                "--junit-dir",
-                str(junit_dir),
-                "--needs-json-env",
-                "TEST_NEEDS",
-                "--sha",
-                "abc1234",
-                "--ref",
-                "refs/heads/main",
-                "--event-name",
-                "push",
-                "--run-id",
-                "42",
-                "--run-url",
-                "https://github.com/o/r/actions/runs/42",
-                "--output",
-                str(out_file),
-            ]
-        )
-        == 0
-    )
-    assert "ignoring unreadable telemetry JSON" in capsys.readouterr().err
-    written = json.loads(out_file.read_text(encoding="utf-8"))
-    assert written["timing"] is None and written["coverage"]["backend"] is None
-    assert written["coverage"]["frontend"]["lines_pct"] == 98.2
-    assert written["invariant_core"] == {
-        "status": "fail",
-        "ok": False,
-        "passed": 10,
-        "total": 11,
-        "failed": 1,
-    }
-    assert written["test_files"] == {
-        "apps/backend/tests/ledger/test_accounting_equation.py": {
-            "passed": 1,
-            "failed": 0,
-            "skipped": 0,
-            "errors": 0,
-            "total": 1,
-            "status": "pass",
-        },
-        "apps/frontend/playwright/ui-visual-smoke.spec.ts": {
-            "passed": 1,
-            "failed": 0,
-            "skipped": 0,
-            "errors": 0,
-            "total": 1,
-            "status": "pass",
-        },
-        "apps/frontend/src/__tests__/routeMap.test.ts": {
-            "passed": 1,
-            "failed": 0,
-            "skipped": 0,
-            "errors": 0,
-            "total": 1,
-            "status": "pass",
-        },
-    }
-
-    ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "--fail-under=" not in ci_yml
-    assert (
-        "coverage-backend-summary.json" in ci_yml
-        and "name: ci-coverage-backend" in ci_yml
-    )
-    vitest_cfg = (ROOT / "apps/frontend/vitest.config.ts").read_text(encoding="utf-8")
-    assert "thresholds:" not in vitest_cfg and "'json-summary'" in vitest_cfg
-    assert not (ROOT / "apps/frontend/src/__tests__/coverageBaseline.test.ts").exists()
 
 
 def _zip_bytes(members: dict[str, bytes]) -> bytes:
@@ -1144,8 +508,18 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
 
     out_dir = tmp_path / "board"
     data = qb.write_dashboard(
-        output_dir=out_dir, repo_root=ROOT, opener=fake_opener, now=BOARD_NOW
+        output_dir=out_dir,
+        repo_root=ROOT,
+        infra2_repo="wangzitian0/infra2",
+        opener=fake_opener,
+        now=BOARD_NOW,
     )
+    # Default write_dashboard does not scrape cross-repo infra2 artifacts.
+    local_only = qb.build_dashboard_data(
+        repo_root=ROOT, opener=fake_opener, now=BOARD_NOW
+    )
+    assert local_only["scheduled_audit"]["runs"] == []
+    assert local_only["stage_records"] == {"staging": None, "production": None}
     assert data["freshness"]["status"] == "FRESH"
     assert data["capability_verdict"]["status"] == "PASS"
     assert data["freshness"]["completeness"] == {
@@ -2080,32 +1454,6 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
         == 1
     )
 
-    telemetry_out = tmp_path / "ci-post-telemetry.json"
-    assert (
-        ci_telemetry.main(
-            [
-                "--invariant-core-json",
-                str(ic_json),
-                "--sha",
-                "1234567",
-                "--ref",
-                "refs/heads/main",
-                "--event-name",
-                "push",
-                "--run-id",
-                "42",
-                "--run-url",
-                "https://github.example/runs/42",
-                "--output",
-                str(telemetry_out),
-            ]
-        )
-        == 0
-    )
-    telemetry_payload = json.loads(telemetry_out.read_text(encoding="utf-8"))
-    assert telemetry_payload["invariant_core"]["status"] == "pass"
-    assert telemetry_payload["invariant_core"]["ok"] is True
-
     # _resolve_suite_ratchet must mark prior_sum with obs_total <= 0 as unmeasured.
     zero_prior = qb._resolve_suite_ratchet(
         runs=[
@@ -2191,7 +1539,7 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
                         "budget_state": "within",
                         "backend": {"percent_covered": 95.0},
                         "frontend": {"lines_pct": 94.0, "branches_pct": 88.0},
-                        "invariant_core": telemetry_payload["invariant_core"],
+                        "invariant_core": {"status": "pass", "ok": True, **ic_summary},
                     }
                 ]
             },
@@ -2316,40 +1664,33 @@ def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
         "</testsuite>",
         encoding="utf-8",
     )
-    file_summary = ci_telemetry.summarize_junit_files(
-        [good_xml, bad_xml], repo_root=ROOT
-    )
-    assert file_summary[ci_telemetry.CORRUPT_XML_SENTINEL]["status"] == "fail"
-    assert file_summary[ci_telemetry.CORRUPT_XML_SENTINEL]["errors"] == 1
-    assert file_summary["tests/e2e/test_gxs_browser_journey.py"]["status"] == "pass"
-
-    node_summary = ci_telemetry.summarize_junit_nodes(
-        [good_xml, bad_xml], repo_root=ROOT
-    )
-    assert node_summary[ci_telemetry.CORRUPT_XML_SENTINEL]["status"] == "fail"
-    assert (
-        node_summary[
-            "tests/e2e/test_gxs_browser_journey.py::test_gxs_browser_upload_to_saved_package"
-        ]["status"]
-        == "pass"
-    )
-    assert (
-        node_summary["tests/e2e/test_gxs_browser_journey.py::test_param"]["status"]
-        == "pass"
-    )
-
-    bytes_nodes = ci_telemetry.summarize_junit_xml_bytes_nodes(
+    bytes_summary = qb.summarize_junit_xml_bytes(
         {
             "ok.xml": good_xml.read_bytes(),
             "bad.xml": b"<not-valid",
         },
         repo_root=ROOT,
     )
-    assert bytes_nodes[ci_telemetry.CORRUPT_XML_SENTINEL]["status"] == "fail"
+    assert bytes_summary[qb.CORRUPT_XML_SENTINEL]["status"] == "fail"
+    assert bytes_summary[qb.CORRUPT_XML_SENTINEL]["errors"] == 1
+    assert bytes_summary["tests/e2e/test_gxs_browser_journey.py"]["status"] == "pass"
+
+    bytes_nodes = qb.summarize_junit_xml_bytes_nodes(
+        {
+            "ok.xml": good_xml.read_bytes(),
+            "bad.xml": b"<not-valid",
+        },
+        repo_root=ROOT,
+    )
+    assert bytes_nodes[qb.CORRUPT_XML_SENTINEL]["status"] == "fail"
     assert (
         bytes_nodes[
             "tests/e2e/test_gxs_browser_journey.py::test_gxs_browser_upload_to_saved_package"
         ]["status"]
+        == "pass"
+    )
+    assert (
+        bytes_nodes["tests/e2e/test_gxs_browser_journey.py::test_param"]["status"]
         == "pass"
     )
 

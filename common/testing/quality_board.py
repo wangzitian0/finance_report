@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -36,14 +37,194 @@ from common.meta.base.user_case_proof import (  # noqa: E402
     summarize_domain_contracts,
     summarize_registry_contracts,
 )
-from common.testing.ci_telemetry import (  # noqa: E402
-    summarize_junit_xml_bytes,
-    summarize_junit_xml_bytes_nodes,
-)
 from common.testing.invariant_core import (  # noqa: E402
     ALL_INVARIANT_CORE_FILES,
     INVARIANT_CORE_PILLARS,
 )
+
+CORRUPT_XML_SENTINEL = "__corrupt_xml__"
+
+
+def _normalize_rel_test_path(raw: str, *, repo_root: Path | None = None) -> str | None:
+    text = raw.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    if not text:
+        return None
+    if text.startswith(("apps/backend/", "apps/frontend/", "tests/e2e/")):
+        return text
+    if text.startswith("tests/"):
+        if repo_root is not None and (repo_root / "apps" / "backend" / text).is_file():
+            return f"apps/backend/{text}"
+        return f"apps/backend/{text}" if not text.startswith("tests/tooling/") else text
+    if text.startswith("src/"):
+        return f"apps/frontend/{text}"
+    if text.endswith(".spec.ts"):
+        if text.startswith("playwright/"):
+            return f"apps/frontend/{text}"
+        return f"apps/frontend/playwright/{text}"
+    return None
+
+
+def normalize_junit_testcase_file(
+    classname: str,
+    file_attr: str,
+    *,
+    repo_root: Path | None = None,
+) -> str | None:
+    """Resolve a JUnit `<testcase>` `file`/`classname` attribute to a repo-relative path."""
+    if file_attr:
+        resolved = _normalize_rel_test_path(file_attr, repo_root=repo_root)
+        if resolved is not None:
+            return resolved
+    if classname:
+        resolved = _normalize_rel_test_path(classname, repo_root=repo_root)
+        if resolved is not None:
+            return resolved
+        parts = [p for p in classname.split(".") if p]
+        if parts and parts[0] == "tests":
+            for idx in range(len(parts), 1, -1):
+                candidate = "/".join(parts[:idx]) + ".py"
+                if parts[1] == "e2e":
+                    if repo_root is None:
+                        if parts[idx - 1].startswith("test_"):
+                            return candidate
+                    elif (repo_root / candidate).is_file():
+                        return candidate
+                else:
+                    be_cand = f"apps/backend/{candidate}"
+                    if repo_root is None:
+                        if parts[idx - 1].startswith("test_"):
+                            return be_cand
+                    elif (repo_root / be_cand).is_file():
+                        return be_cand
+                    elif (repo_root / candidate).is_file():
+                        return candidate
+    return None
+
+
+def _record_corrupt_xml(counts: dict[str, dict[str, int]]) -> None:
+    bucket = counts.setdefault(
+        CORRUPT_XML_SENTINEL, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    )
+    bucket["errors"] += 1
+
+
+def _accumulate_case_outcome(
+    counts: dict[str, dict[str, int]],
+    key: str,
+    case: ET.Element,
+) -> None:
+    bucket = counts.setdefault(
+        key, {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    )
+    if case.find("failure") is not None:
+        bucket["failed"] += 1
+    elif case.find("error") is not None:
+        bucket["errors"] += 1
+    elif case.find("skipped") is not None:
+        bucket["skipped"] += 1
+    else:
+        bucket["passed"] += 1
+
+
+def _accumulate_junit_root(
+    root: ET.Element,
+    counts: dict[str, dict[str, int]],
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    for case in root.iter("testcase"):
+        rel_file = normalize_junit_testcase_file(
+            case.get("classname") or "",
+            case.get("file") or "",
+            repo_root=repo_root,
+        )
+        if rel_file is None:
+            continue
+        _accumulate_case_outcome(counts, rel_file, case)
+
+
+def _accumulate_junit_nodes(
+    root: ET.Element,
+    counts: dict[str, dict[str, int]],
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    for case in root.iter("testcase"):
+        rel_file = normalize_junit_testcase_file(
+            case.get("classname") or "",
+            case.get("file") or "",
+            repo_root=repo_root,
+        )
+        raw_name = (case.get("name") or "").strip()
+        if rel_file is None or not raw_name:
+            continue
+        _accumulate_case_outcome(counts, f"{rel_file}::{raw_name}", case)
+        if "[" in raw_name:
+            base_name = raw_name.split("[", 1)[0].strip()
+            if base_name:
+                _accumulate_case_outcome(counts, f"{rel_file}::{base_name}", case)
+
+
+def _finalize_junit_counts(
+    counts: dict[str, dict[str, int]],
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for rel_file, bucket in sorted(counts.items()):
+        total = (
+            bucket["passed"] + bucket["failed"] + bucket["skipped"] + bucket["errors"]
+        )
+        status = (
+            "pass"
+            if bucket["failed"] == 0
+            and bucket["errors"] == 0
+            and bucket["skipped"] == 0
+            and bucket["passed"] > 0
+            else "fail"
+        )
+        out[rel_file] = {**bucket, "total": total, "status": status}
+    return out
+
+
+def _summarize_junit_blobs(
+    xml_blobs: Mapping[str, bytes],
+    *,
+    repo_root: Path | None = None,
+    accumulator: Any,
+) -> dict[str, dict[str, Any]]:
+    counts: dict[str, dict[str, int]] = {}
+    for name, raw in sorted(xml_blobs.items()):
+        try:
+            root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+        except ET.ParseError as exc:
+            print(
+                f"::warning::ignoring unreadable JUnit XML blob {name}: {exc}",
+                file=sys.stderr,
+            )
+            _record_corrupt_xml(counts)
+            continue
+        accumulator(root, counts, repo_root=repo_root)
+    return _finalize_junit_counts(counts)
+
+
+def summarize_junit_xml_bytes(
+    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per repo-relative test file from in-memory JUnit XMLs."""
+    return _summarize_junit_blobs(
+        xml_blobs, repo_root=repo_root, accumulator=_accumulate_junit_root
+    )
+
+
+def summarize_junit_xml_bytes_nodes(
+    xml_blobs: Mapping[str, bytes], *, repo_root: Path | None = None
+) -> dict[str, dict[str, Any]]:
+    """Aggregate pass/fail/skip/error counts per `file::test_name` node from in-memory JUnit XMLs."""
+    return _summarize_junit_blobs(
+        xml_blobs, repo_root=repo_root, accumulator=_accumulate_junit_nodes
+    )
+
 
 USER_AGENT = "finance-report-quality-board/1.0"
 GITHUB_API_BASE = "https://api.github.com"
@@ -1285,7 +1466,7 @@ def build_dashboard_data(
     *,
     repo_root: Path = REPO_ROOT,
     finance_repo: str = DEFAULT_FINANCE_REPO,
-    infra2_repo: str = DEFAULT_INFRA2_REPO,
+    infra2_repo: str = "",
     staging_health_url: str = DEFAULT_STAGING_HEALTH_URL,
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
@@ -1300,32 +1481,37 @@ def build_dashboard_data(
 
     expected_checks = expected_scheduled_audit_checks(manifest_path)
     ci_post = collect_ci_post(finance_repo, token=finance_token, opener=opener)
-    scheduled_audit = collect_scheduled_audit(
-        infra2_repo,
-        expected_checks=expected_checks,
-        token=infra2_token or finance_token,
-        opener=opener,
-    )
+    infra2_slug = infra2_repo.strip()
+    if infra2_slug:
+        scheduled_audit = collect_scheduled_audit(
+            infra2_slug,
+            expected_checks=expected_checks,
+            token=infra2_token or finance_token,
+            opener=opener,
+        )
+        stage_records = {
+            "staging": _latest_stage_record_for(
+                infra2_slug,
+                prefix=_STAGING_POST_STAGE_PREFIX,
+                token=infra2_token or finance_token,
+                opener=opener,
+            ),
+            "production": _latest_stage_record_for(
+                infra2_slug,
+                prefix=_PROD_STAGE_PREFIXES,
+                token=infra2_token or finance_token,
+                opener=opener,
+            ),
+        }
+    else:
+        scheduled_audit = {"repo": "", "runs": [], "latest": None, "errors": []}
+        stage_records = {"staging": None, "production": None}
     runtime_health = {
         "staging": probe_runtime_health(
             staging_health_url, label="staging", opener=opener
         ),
         "production": probe_runtime_health(
             prod_health_url, label="production", opener=opener
-        ),
-    }
-    stage_records = {
-        "staging": _latest_stage_record_for(
-            infra2_repo,
-            prefix=_STAGING_POST_STAGE_PREFIX,
-            token=infra2_token or finance_token,
-            opener=opener,
-        ),
-        "production": _latest_stage_record_for(
-            infra2_repo,
-            prefix=_PROD_STAGE_PREFIXES,
-            token=infra2_token or finance_token,
-            opener=opener,
         ),
     }
     benchmark_ratchet = _extract_benchmark_ratchet(
@@ -2026,7 +2212,7 @@ def write_dashboard(
     output_dir: Path,
     repo_root: Path = REPO_ROOT,
     finance_repo: str = DEFAULT_FINANCE_REPO,
-    infra2_repo: str = DEFAULT_INFRA2_REPO,
+    infra2_repo: str = "",
     staging_health_url: str = DEFAULT_STAGING_HEALTH_URL,
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
@@ -2061,7 +2247,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--finance-repo", default=DEFAULT_FINANCE_REPO)
-    parser.add_argument("--infra2-repo", default=DEFAULT_INFRA2_REPO)
     parser.add_argument("--staging-health-url", default=DEFAULT_STAGING_HEALTH_URL)
     parser.add_argument("--prod-health-url", default=DEFAULT_PROD_HEALTH_URL)
     args = parser.parse_args(argv)
@@ -2070,16 +2255,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ.get("GITHUB_TOKEN", "").strip()
         or os.environ.get("GH_TOKEN", "").strip()
     )
-    infra2_token = os.environ.get("INFRA2_TOKEN", "").strip() or finance_token
     data = write_dashboard(
         output_dir=args.output_dir,
         repo_root=args.repo_root.resolve(),
         finance_repo=args.finance_repo,
-        infra2_repo=args.infra2_repo,
         staging_health_url=args.staging_health_url,
         prod_health_url=args.prod_health_url,
         finance_token=finance_token,
-        infra2_token=infra2_token,
     )
     fresh = data["freshness"]
     cap = data["capability_verdict"]

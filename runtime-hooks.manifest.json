@@ -1,7 +1,53 @@
 {
   "schema_version": 3,
   "service": "finance_report/app",
+  "schema_check": {
+    "image_repository": "ghcr.io/wangzitian0/finance_report-backend",
+    "metadata": "src.database:Base.metadata",
+    "imports": [
+      "src.counter.extension.sql",
+      "src.identity.extension.sql",
+      "src.orm_registry",
+      "src.platform.extension.sql"
+    ],
+    "alembic_config": "alembic.ini"
+  },
   "checks": [
+    {
+      "id": "local_backend_contracts",
+      "argv": [
+        "sh",
+        "-c",
+        "python -m common.runtime.env_manifests --check && python -m common.runtime.check_toolchain_contract"
+      ],
+      "needs": [
+        "code"
+      ],
+      "writes": false,
+      "accepts_scale": false,
+      "timeout_seconds": 12,
+      "cells": [
+        "local.pre",
+        "ci.pre"
+      ]
+    },
+    {
+      "id": "local_frontend_static",
+      "argv": [
+        "sh",
+        "-c",
+        "cd apps/frontend && npm run lint & p1=$!; (cd apps/frontend && npm run typecheck) & p2=$!; wait $p1 && wait $p2"
+      ],
+      "needs": [
+        "code"
+      ],
+      "writes": false,
+      "accepts_scale": false,
+      "timeout_seconds": 18,
+      "cells": [
+        "local.pre"
+      ]
+    },
     {
       "id": "smoke",
       "argv": [
@@ -15,7 +61,12 @@
       ],
       "writes": false,
       "accepts_scale": false,
-      "timeout_seconds": 120
+      "timeout_seconds": 120,
+      "cells": [
+        "preview.operation",
+        "staging.operation",
+        "prod.operation"
+      ]
     },
     {
       "id": "prod_readonly_smoke",
@@ -41,22 +92,9 @@
         "PROD_SMOKE_EMAIL",
         "PROD_SMOKE_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "preview.post": {
-            "reason": "prod read-only smoke runs in prod.post only",
-            "issue": "wangzitian0/infra2#1877"
-          },
-          "staging.post": {
-            "reason": "prod read-only smoke runs in prod.post only",
-            "issue": "wangzitian0/infra2#1877"
-          },
-          "scheduled_audit": {
-            "reason": "prod read-only smoke runs in prod.post only",
-            "issue": "wangzitian0/infra2#1877"
-          }
-        }
-      }
+      "cells": [
+        "prod.post"
+      ]
     },
     {
       "id": "core_e2e",
@@ -79,6 +117,11 @@
       "optional_env": [
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
+      ],
+      "cells": [
+        "preview.post",
+        "staging.post",
+        "scheduled_audit"
       ]
     },
     {
@@ -100,19 +143,38 @@
       "timeout_seconds": 90,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
-        "LLM_PROVIDER",
-        "LLM_BASE_URL",
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "moved to scheduled_audit (#3304)",
-            "issue": "wangzitian0/finance_report#3304"
-          }
-        }
-      }
+      "cells": [
+        "staging.post",
+        "scheduled_audit"
+      ]
+    },
+    {
+      "id": "pdf_worker_parse_smoke",
+      "argv": [
+        "sh",
+        "-c",
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && STRICT_E2E_GATES=1 python -m pytest tests/e2e/test_pdf_worker_parse_smoke.py -v --tb=short -o addopts= --junitxml=\"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_worker_parse_smoke.junit.xml\""
+      ],
+      "needs": [
+        "code",
+        "running_service",
+        "real_llm",
+        "staging_data"
+      ],
+      "writes": true,
+      "accepts_scale": false,
+      "timeout_seconds": 45,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "optional_env": [
+        "TEST_USER_EMAIL",
+        "TEST_USER_PASSWORD"
+      ],
+      "cells": [
+        "staging.post"
+      ]
     },
     {
       "id": "staging_ai_ocr",
@@ -143,14 +205,9 @@
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "moved to scheduled_audit (#3304)",
-            "issue": "wangzitian0/finance_report#3304"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     },
     {
       "id": "audit_replay",
@@ -181,14 +238,9 @@
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "audit-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     },
     {
       "id": "core_journey",
@@ -215,14 +267,9 @@
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "audit-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     },
     {
       "id": "market_data_e2e",
@@ -241,14 +288,9 @@
       "accepts_scale": false,
       "timeout_seconds": 120,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "moved to scheduled_audit (#3304)",
-            "issue": "wangzitian0/finance_report#3304"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     },
     {
       "id": "pdf_corpus_oracle",
@@ -274,14 +316,9 @@
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "audit-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     },
     {
       "id": "financial_scenario_benchmark",
@@ -307,14 +344,9 @@
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],
-      "cells": {
-        "remove": {
-          "staging.post": {
-            "reason": "audit-only check",
-            "issue": "wangzitian0/infra2#1823"
-          }
-        }
-      }
+      "cells": [
+        "scheduled_audit"
+      ]
     }
   ]
 }

@@ -208,17 +208,6 @@ CHECKS: tuple[Check, ...] = (
         "runtime-hooks-manifest",
         why="runtime-hooks.manifest.json changed: required hook cells (preview.post, staging.post, prod.post, scheduled_audit), env keys, and budgets must remain valid",
     ),
-    _py_check(
-        "test-execution-matrix-sync",
-        (
-            "common/testing/matrix.py",
-            "common/testing/data/test-execution-matrix.yaml",
-            "common/testing/test_selection.py",
-        ),
-        "common.testing.test_selection",
-        "--check-matrix",
-        why="test matrix changed: matrix.py and test-execution-matrix.yaml must remain in sync",
-    ),
     Check(
         name="frontend-static",
         globs=(

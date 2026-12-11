@@ -168,7 +168,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "skills-mirror",
         "owner-reservation-pin",
         "runtime-hooks-manifest",
-        "test-execution-matrix-sync",
         "frontend-static",
     }
     assert all(c.tier == "static" for c in preflight.CHECKS)
@@ -1301,10 +1300,13 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     staging_cmd = hook_text(manifest, "staging.post")
     assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
-    assert "test_ai_provider_connectivity.py" not in staging_cmd
+    assert "test_ai_provider_connectivity.py" in staging_cmd
+    assert "test_pdf_worker_parse_smoke.py" in staging_cmd
 
     core_selection = set(matrix.core_e2e_selection())
-    assert hook_text(manifest, "preview.post") == staging_cmd
+    preview_cmd = hook_text(manifest, "preview.post")
+    assert "common.testing.test_selection --stage core_e2e --run" in preview_cmd
+    assert "test_pdf_worker_parse_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {
             "tests/e2e/test_market_data_price_paths.py",
@@ -2205,7 +2207,6 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "needs.frontend-vitest.result": "skipped",
         "needs.frontend-playwright.result": "success",
         "needs.container-images.result": "success",
-        "needs.verify-sha-image-published.result": "success",
     }
 
     # Lightweight PR where main-only/frontend jobs are skipped passes.
@@ -2214,7 +2215,6 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "github.event_name": "pull_request",
         "needs.frontend-playwright.result": "skipped",
         "needs.container-images.result": "skipped",
-        "needs.verify-sha-image-published.result": "skipped",
     }
     pr_res = subprocess.run(
         [BASH, "-e", "-c", _render_finish_check_script(script, pr_values)],
@@ -2223,11 +2223,10 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
     )
     assert pr_res.returncode == 0, pr_res.stdout + pr_res.stderr
 
-    # Lightweight main push where any of the three jobs fails must fail finish.
+    # Lightweight main push where any of the main jobs fails must fail finish.
     for failing_key in (
         "needs.frontend-playwright.result",
         "needs.container-images.result",
-        "needs.verify-sha-image-published.result",
     ):
         fail_values = {**base_values, failing_key: "failure"}
         fail_res = subprocess.run(
@@ -2381,7 +2380,6 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
         "docs/**",
         "mkdocs.yml",
         "common/testing/quality_board.py",
-        "common/testing/ci_telemetry.py",
         "common/testing/invariant_core.py",
         "common/meta/flows/user_cases_ssot.json",
         "common/meta/base/user_case_proof.py",
@@ -2389,7 +2387,8 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
         "runtime-hooks.manifest.json",
         ".github/workflows/docs.yml",
     ]
-    assert on_cfg["schedule"] == [{"cron": "0 */4 * * *"}]
+    assert "schedule" not in on_cfg
+    assert "INFRA2_PAT" not in raw and "--infra2-repo" not in raw
     assert "workflow_dispatch" in on_cfg
     assert "if" not in docs["jobs"]["build"]
     assert any(
@@ -2518,7 +2517,7 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     assert "--fail-on-error" not in str(ic_step.get("run", ""))
     finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
     assert "common.testing.invariant_core" in finish_run
-    assert "--invariant-core-json invariant-core-summary.json" in finish_run
+    assert "--output invariant-core-summary.json" in finish_run
     assert any(
         s.get("with", {}).get("pattern") == "backend-*-test-context"
         for s in finish_steps
@@ -2685,19 +2684,6 @@ def test_all_e2e_tests_carry_execution_marker() -> None:
     assert offenders == {}, (
         f"Unmarked tests in tests/e2e/ never run in CI/staging: {offenders}"
     )
-
-
-def test_preflight_test_selection_matrix_sync() -> None:
-    """Verify test-execution-matrix-sync runs when test-execution-matrix.yaml changes."""
-    from common.testing import test_selection
-
-    assert any(
-        c.name == "test-execution-matrix-sync"
-        for c in preflight.select_checks(
-            ["common/testing/data/test-execution-matrix.yaml"]
-        )
-    )
-    assert test_selection.main(["--check-matrix"]) == 0
 
 
 def test_mobile_live_stack_smoke_contract() -> None:

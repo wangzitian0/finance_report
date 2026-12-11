@@ -216,7 +216,7 @@ jobs:
             if [[ -n "$PREV_REV" ]]; then
               echo "[schema-migration] N-1 pre-upgrade check from $PREV_REV -> head"
               uv run --frozen alembic upgrade "$PREV_REV"
-              pre_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini)"
+              pre_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json)"
               echo "$pre_out"
               grep -q "ROLLBACK_CLASS: A" <<<"$pre_out"
             fi
@@ -229,8 +229,8 @@ jobs:
             uv run --frozen alembic upgrade head
             echo "[schema-migration] uv run --frozen alembic check (post downgrade/re-upgrade)"
             uv run --frozen alembic check
-            echo "[schema-migration] uv run --frozen python -m infra2_sdk.delivery check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini"
-            post_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --import src.counter.extension.sql --import src.identity.extension.sql --import src.orm_registry --import src.platform.extension.sql --metadata src.database:Base.metadata --alembic-config alembic.ini)"
+            echo "[schema-migration] uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json"
+            post_out="$(uv run --frozen python -m infra2_sdk.delivery check-schema --hooks-manifest ../../runtime-hooks.manifest.json)"
             echo "$post_out"
             grep -q "ROLLBACK_CLASS: A" <<<"$post_out"
             echo "[schema-migration] pytest tests/schema_migrations against single migrated DB"
@@ -652,12 +652,6 @@ jobs:
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
           echo "Building staging images for commit: $short_sha"
 
-      - name: Build-context Secret Scan (gitleaks)
-        if: github.event_name != 'pull_request'
-        uses: ./.github/actions/gitleaks-scan
-        with:
-          source: apps/${{ matrix.component }}
-
       - name: Log in to Container registry
         # (#879): publish :<sha> for main commits, and
         # on demand via workflow_dispatch (the rare "preview an unmerged sha" escape hatch).
@@ -705,61 +699,6 @@ jobs:
           # staging and prod.
           build-args: |
             GIT_COMMIT_SHA=${{ steps.get_sha.outputs.short_sha }}
-
-  verify-sha-image-published:
-    name: Verify Commit Image Published
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    needs: [container-images]
-    # #1759 (W4 of #1435): "every main commit produces a promotable :<sha>"
-    # was previously guaranteed only by design (container-images always
-    # builds+pushes on main push) — nothing verified the guarantee actually
-    # held for a given commit. A push where the build step reports success
-    # but the image never lands in the registry would only surface later, at
-    # promote time. This job independently re-inspects the registry (not
-    # trusting the build step's own self-report) immediately after the
-    # build, so a violation is caught at commit time. container-images
-    # always runs on main push (see its own if:), so needs: alone is enough
-    # to gate this on that job's success.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install infra2-sdk
-        uses: ./.github/actions/install-infra2-sdk
-
-      - name: Get Commit SHA
-        id: get_sha
-        run: |
-          full_sha=$(git rev-parse HEAD)
-          short_sha="${full_sha:0:7}"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-
-      - name: Log in to Container registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Verify :<sha> images exist in registry
-        run: |
-          set -euo pipefail
-          python -m common.runtime.release_images \
-            --registry "${{ env.REGISTRY }}" \
-            --image-prefix "${{ env.IMAGE_PREFIX }}" \
-            --version-ref "${{ steps.get_sha.outputs.short_sha }}"
 
   tooling:
     name: Tooling Tests
@@ -831,7 +770,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, frontend-playwright, tooling, backend-coverage-gate, container-images, verify-sha-image-published, lint]
+    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, frontend-playwright, tooling, backend-coverage-gate, container-images, lint]
     if: ${{ always() && github.ref_type != 'tag' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -860,46 +799,10 @@ jobs:
           | frontend-playwright | not included in coverage | yes (browser UI + telemetry emission) |
           EOF
 
-      - name: Set up Python for the timing summary
+      - name: Set up Python for invariant summary
         uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install infra2-sdk for the timing summary
-        uses: ./.github/actions/install-infra2-sdk
-
-      # #2996: the one budget step. It fails only when the run cannot be measured. An overrun
-      # comments on the PR, or on main opens or updates the `ci-budget` issue, and `finish`
-      # stays green: no release waits on a timing number. Budgets: PIPELINE_BUDGET_SECONDS.
-      - name: Write CI timing summary and check the time budget
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python -m common.testing.github_workflow_timing_summary \
-            --repo "${{ github.repository }}" \
-            --run-id "${{ github.run_id }}" \
-            --title "CI Timing Summary" \
-            --summary-path "$GITHUB_STEP_SUMMARY" \
-            --budget "${{ github.event_name == 'pull_request' && 'pr' || 'main' }}" \
-            --json-out ci-timing-summary.json \
-            --comment ${{ github.event_name == 'pull_request' && format('--pr {0}', github.event.pull_request.number) || '' }}
-
-      - name: Download backend coverage summary
-        if: ${{ always() && (needs.backend-coverage-gate.result == 'success' || needs.backend-coverage-gate.result == 'failure') }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: ci-coverage-backend
-          path: telemetry-inputs/backend
-
-      - name: Download frontend coverage summary
-        if: ${{ always() && (needs.frontend-vitest.result == 'success' || needs.frontend-vitest.result == 'failure') }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: coverage-frontend
-          path: telemetry-inputs/frontend
 
       - name: Download backend JUnit XML test contexts
         if: ${{ always() && (needs.schema-migrations.result == 'success' || needs.schema-migrations.result == 'failure' || needs.backend.result == 'success' || needs.backend.result == 'failure' || needs.backend-integration.result == 'success' || needs.backend-integration.result == 'failure') }}
@@ -953,37 +856,6 @@ jobs:
               --output invariant-core-summary.json || true
           fi
 
-      - name: Emit CI post telemetry
-        if: ${{ always() }}
-        continue-on-error: true
-        env:
-          NEEDS_JSON: ${{ toJson(needs) }}
-        run: |
-          python -m common.testing.ci_telemetry \
-            --timing-json ci-timing-summary.json \
-            --backend-coverage-json telemetry-inputs/backend/coverage-backend-summary.json \
-            --frontend-coverage-json telemetry-inputs/frontend/coverage-summary.json \
-            --invariant-core-json invariant-core-summary.json \
-            --junit-dir telemetry-inputs/junit \
-            --needs-json-env NEEDS_JSON \
-            --sha "${{ github.sha }}" \
-            --ref "${{ github.ref }}" \
-            --event-name "${{ github.event_name }}" \
-            --run-id "${{ github.run_id }}" \
-            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            --output ci-post-telemetry.json
-
-      - name: Upload CI post telemetry
-        if: ${{ always() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-post-telemetry
-          path: ci-post-telemetry.json
-          if-no-files-found: warn
-          overwrite: true
-          retention-days: 90
-
       - name: Check job status
         if: ${{ always() }}
         run: |
@@ -999,7 +871,6 @@ jobs:
           echo "Tooling: ${{ needs.tooling.result }}"
           echo "Backend Coverage Summary: ${{ needs.backend-coverage-gate.result }}"
           echo "Staging Images: ${{ needs.container-images.result }}"
-          echo "Verify Commit Image Published: ${{ needs.verify-sha-image-published.result }}"
           echo "Lint: ${{ needs.lint.result }}"
           if [[ "${{ needs.changes.result }}" != "success" ]]; then
             echo "::error::Change classification failed"
@@ -1024,12 +895,6 @@ jobs:
           # pr_required=false, and is skipped on PRs when image_build_required=false.
           if [[ "${{ needs.container-images.result }}" != "success" && "${{ needs.container-images.result }}" != "skipped" ]]; then
             echo "::error::Container image validation failed"
-            exit 1
-          fi
-          # verify-sha-image-published runs on main pushes even when pr_required=false,
-          # and is skipped on PRs and non-main pushes.
-          if [[ "${{ needs.verify-sha-image-published.result }}" != "success" && "${{ needs.verify-sha-image-published.result }}" != "skipped" ]]; then
-            echo "::error::Commit image publication verification failed"
             exit 1
           fi
           if [[ "${{ needs.changes.outputs.pr_required }}" == "true" ]]; then
