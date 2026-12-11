@@ -91,6 +91,46 @@
       "empty_ok": false,
       "group": "Frontend",
       "description": "Canonical public URL of the frontend application."
+    },
+    {
+      "field": "environment",
+      "env": "ENVIRONMENT",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": false,
+      "group": "Frontend",
+      "description": "Fallback deployment environment tag for frontend server-side telemetry when NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT is unset."
+    },
+    {
+      "field": "git_commit_sha",
+      "env": "GIT_COMMIT_SHA",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": false,
+      "group": "Frontend",
+      "description": "Commit SHA injected into the frontend runtime image for /frontend-version.json and fallback telemetry version."
+    },
+    {
+      "field": "extra_csp_script_src",
+      "env": "EXTRA_CSP_SCRIPT_SRC",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "Frontend",
+      "description": "Additional space- or comma-separated Content-Security-Policy script-src origins or keywords."
+    },
+    {
+      "field": "extra_csp_connect_src",
+      "env": "EXTRA_CSP_CONNECT_SRC",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "Frontend",
+      "description": "Additional space- or comma-separated Content-Security-Policy connect-src origins or keywords."
     }
   ]
 }

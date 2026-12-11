@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 ARG PYTHON_IMAGE=python:3.12.12-slim
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.18
 
@@ -8,16 +9,11 @@ FROM ${PYTHON_IMAGE} AS builder
 WORKDIR /app
 COPY --from=uv-source /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock* ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 
 # Runtime stage
 FROM ${PYTHON_IMAGE}
 WORKDIR /app
-
-# Build arguments
-# NOTE: Build args must be declared before they are referenced in ENV,
-# so keep this ARG above any ENV instructions that use GIT_COMMIT_SHA.
-ARG GIT_COMMIT_SHA=unknown
 
 # Install runtime libraries: curl for health checks and libpq5 for PostgreSQL drivers.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -28,8 +24,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
+# Build arguments
+# NOTE: Declare GIT_COMMIT_SHA below slow dependency layers so commits do not bust
+# apt-get or uv sync caches, while remaining above the ENV that references it.
+ARG GIT_COMMIT_SHA=unknown
 # Inject Git SHA for runtime verification
-ENV GIT_COMMIT_SHA=${GIT_COMMIT_SHA}
+ENV GIT_COMMIT_SHA="${GIT_COMMIT_SHA}"
 
 # Copy application code and migration configuration.
 COPY src ./src

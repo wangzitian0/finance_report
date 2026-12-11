@@ -72,9 +72,12 @@ _HISTOGRAM_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "low_confidence_proportion",
         "finance.correction_loop.low_confidence_proportion",
-        "Fraction of low-confidence items observed in correction-loop replay.",
+        "Fraction of low-confidence items observed in extraction, classification, and correction-loop replay.",
     ),
 )
+_HISTOGRAM_UNITS: dict[str, str] = {
+    "low_confidence_proportion": "1",
+}
 
 CORE_LOOP_DEGRADED_STAGES = (
     "advisor_report_readiness",
@@ -87,7 +90,7 @@ CORE_LOOP_DEGRADED_STAGES = (
 
 CONFIDENCE_TIERS = ("high", "medium", "low")
 CONFIDENCE_STAGES = ("extraction", "classification", "replay")
-LOW_CONFIDENCE_SOURCES = ("replay", "extraction")
+LOW_CONFIDENCE_SOURCES = ("replay", "extraction", "classification")
 
 INVARIANT_VIOLATION_KINDS = (
     "balance_mismatch",
@@ -125,14 +128,14 @@ def enable_series_priming(enabled: bool = True) -> None:
     _prime_new_series = enabled
 
 
-def _add_counter(name: str, counter: Any, attributes: dict[str, str]) -> None:
+def _add_counter(name: str, counter: Any, attributes: dict[str, str], *, value: int = 1) -> None:
     if _prime_new_series:
         key = (name, frozenset(attributes.items()))
         if key not in _primed_series:
             _primed_series.add(key)
             counter.add(0, attributes)
             flush_otel_metrics(timeout_millis=2000)
-    counter.add(1, attributes)
+    counter.add(value, attributes)
 
 
 def _clear_metrics_state() -> None:
@@ -170,7 +173,7 @@ def _create_instruments(meter: Any) -> None:
     for key, metric_name, desc in _COUNTER_SPECS:
         _instruments[key] = meter.create_counter(metric_name, unit="1", description=desc)
     for key, metric_name, desc in _HISTOGRAM_SPECS:
-        _instruments[key] = meter.create_histogram(metric_name, unit="ms", description=desc)
+        _instruments[key] = meter.create_histogram(metric_name, unit=_HISTOGRAM_UNITS.get(key, "ms"), description=desc)
     for metric_name, cb, desc in (
         ("finance.async_parse.in_flight", _observe_async_parse_in_flight, "In-flight async statement parse tasks."),
         ("db.pool.size", _observe_db_pool_size, "SQLAlchemy DB pool size."),
@@ -278,38 +281,38 @@ def record_statement_parse_outcome(*, outcome: str, parser: str = "default") -> 
 
 def record_statement_classification_outcome(*, outcome: str) -> None:
     if (counter := _instruments.get("statement_classification_outcome")) is not None:
-        counter.add(1, {"outcome": outcome})
+        _add_counter("statement_classification_outcome", counter, {"outcome": outcome})
 
 
 def record_reconciliation_match_outcome(*, outcome: str) -> None:
     if (counter := _instruments.get("reconciliation_match_outcome")) is not None:
-        counter.add(1, {"outcome": outcome})
+        _add_counter("reconciliation_match_outcome", counter, {"outcome": outcome})
 
 
 def record_llm_call_failure(*, call_site: str, kind: str) -> None:
     """Count one failed model call. The entry point records it once, whatever the call site does with the failure."""
     if (counter := _instruments.get("llm_call_failed")) is not None:
-        counter.add(1, {"call_site": call_site, "kind": kind})
+        _add_counter("llm_call_failed", counter, {"call_site": call_site, "kind": kind})
 
 
 def record_rate_limit_rejected(*, scope: str) -> None:
     if (counter := _instruments.get("rate_limit_rejected")) is not None:
-        counter.add(1, {"scope": scope})
+        _add_counter("rate_limit_rejected", counter, {"scope": scope})
 
 
 def record_outbox_dead_letter(*, event_type: str, source_pkg: str) -> None:
     if (counter := _instruments.get("outbox_dead_letter")) is not None:
-        counter.add(1, {"event_type": event_type, "source_pkg": source_pkg})
+        _add_counter("outbox_dead_letter", counter, {"event_type": event_type, "source_pkg": source_pkg})
 
 
 def record_market_data_sync_failure(*, reason: str) -> None:
     if (counter := _instruments.get("market_data_sync_failure")) is not None:
-        counter.add(1, {"reason": reason})
+        _add_counter("market_data_sync_failure", counter, {"reason": reason})
 
 
 def record_storage_sweep_failure(*, stage: str) -> None:
     if (counter := _instruments.get("storage_sweep_failure")) is not None:
-        counter.add(1, {"stage": stage})
+        _add_counter("storage_sweep_failure", counter, {"stage": stage})
 
 
 def record_financial_invariant_violation(*, kind: str, institution_class: str = "unknown") -> None:
@@ -322,7 +325,7 @@ def record_financial_invariant_violation(*, kind: str, institution_class: str = 
         return
     safe_class = institution_class if institution_class in INVARIANT_INSTITUTION_CLASSES else "unknown"
     if (counter := _instruments.get("financial_invariant_violation")) is not None:
-        counter.add(1, {"kind": kind, "institution_class": safe_class})
+        _add_counter("financial_invariant_violation", counter, {"kind": kind, "institution_class": safe_class})
 
 
 def record_confidence_tier(*, tier: str, stage: str, count: int = 1) -> None:
@@ -330,7 +333,7 @@ def record_confidence_tier(*, tier: str, stage: str, count: int = 1) -> None:
     if tier not in CONFIDENCE_TIERS or stage not in CONFIDENCE_STAGES or count <= 0:
         return
     if (counter := _instruments.get("confidence_tier_count")) is not None:
-        counter.add(count, {"tier": tier, "stage": stage})
+        _add_counter("confidence_tier_count", counter, {"tier": tier, "stage": stage}, value=count)
 
 
 def record_low_confidence_proportion(*, proportion: float, source: str = "replay") -> None:

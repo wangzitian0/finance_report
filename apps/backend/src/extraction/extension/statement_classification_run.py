@@ -42,6 +42,7 @@ from src.llm import ModelCallFailed, ModelFailureKind
 from src.observability import (
     get_logger,
     record_confidence_tier,
+    record_low_confidence_proportion,
     record_statement_classification_outcome,
 )
 
@@ -413,11 +414,15 @@ async def _classify_in_phases(
         outcome = ClassifyOutcome.PARTIAL if any(not o.wrote_row for o in asked) else ClassifyOutcome.CLASSIFIED
     summary_stats = summarize_outcomes(outcomes)
     by_disp = summary_stats.get("by_disposition", {})
-    record_confidence_tier(tier="high", stage="classification", count=by_disp.get("applied", 0))
-    record_confidence_tier(tier="medium", stage="classification", count=by_disp.get("review", 0))
-    record_confidence_tier(
-        tier="low", stage="classification", count=by_disp.get("tail", 0) + by_disp.get("fallback", 0)
-    )
+    high_count = by_disp.get("applied", 0)
+    medium_count = by_disp.get("review", 0)
+    low_count = by_disp.get("tail", 0) + by_disp.get("fallback", 0)
+    record_confidence_tier(tier="high", stage="classification", count=high_count)
+    record_confidence_tier(tier="medium", stage="classification", count=medium_count)
+    record_confidence_tier(tier="low", stage="classification", count=low_count)
+    total_scored = high_count + medium_count + low_count
+    if total_scored > 0:
+        record_low_confidence_proportion(proportion=low_count / total_scored, source="classification")
     failures = {"model_failures": dict(model_failures)} if model_failures else {}
     return outcome, {"outcome": outcome.value, **summary_stats, **progress, **failures}
 

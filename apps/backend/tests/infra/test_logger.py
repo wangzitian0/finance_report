@@ -119,6 +119,17 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
             "[REDACTED]",
             "user-42",
         )
+        # Single SDK ContextVar: audit.py delegates to infra2_sdk rather than owning a duplicate ContextVar.
+        from src.observability import audit as audit_mod
+
+        assert not hasattr(audit_mod, "_LOG_CONTEXT_VAR")
+        with bind_log_context(request_id="req-sdk-1", statement_id="stmt-sdk-1"):
+            ctx_vars = audit_mod.get_log_context_vars()
+            assert (ctx_vars["user_id"], ctx_vars["statement_id"], ctx_vars["request_id"]) == (
+                "user-42",
+                "stmt-sdk-1",
+                "req-sdk-1",
+            )
     finally:
         clear_log_context_vars()
         root.handlers[:] = saved_handlers
