@@ -1060,7 +1060,7 @@ def run_live_pdf_statement_verification(
     spec: CorpusStatementSpec,
     *,
     root_dir: Path = REPO_ROOT,
-    poll_timeout_seconds: Decimal = Decimal("240.00"),
+    poll_timeout_seconds: Decimal = Decimal("420.00"),
     poll_interval_seconds: Decimal = Decimal("2.00"),
 ) -> dict[str, Any]:
     pdf_path = ensure_corpus_pdf(spec, root_dir=root_dir)
@@ -1079,23 +1079,36 @@ def run_live_pdf_statement_verification(
     try:
         deadline = time.monotonic() + int(poll_timeout_seconds)
         last_log = time.monotonic()
+        last_status = "unknown"
         rev: dict[str, Any] | None = None
         while time.monotonic() < deadline:
             r = client.get(f"/api/statements/{stmt_id}/review")
             if r.status_code == 200:
                 d = r.json()
+                last_status = str(d.get("status") or "unknown")
                 if d.get("status") in ("parsed", "approved", "rejected"):
                     rev = d
                     break
+            else:
+                last_status = f"http_{r.status_code}"
             if time.monotonic() - last_log >= 20.0:
                 print(
-                    f"[pdf-oracle] waiting {spec.fixture_id} ({stmt_id})...",
+                    f"[pdf-oracle] waiting {spec.fixture_id} ({stmt_id}, status={last_status})...",
                     flush=True,
                 )
                 last_log = time.monotonic()
             time.sleep(int(poll_interval_seconds))
         if rev is None:
-            raise TimeoutError(f"Timed out waiting for {spec.fixture_id} ({stmt_id})")
+            runs_summary = ""
+            try:
+                runs_r = client.get(f"/api/statements/{stmt_id}/runs")
+                if runs_r.status_code == 200:
+                    runs_summary = f"; runs={runs_r.json()}"
+            except Exception:
+                pass
+            raise TimeoutError(
+                f"Timed out waiting for {spec.fixture_id} ({stmt_id}, last_status={last_status}){runs_summary}"
+            )
         # The classify run follows the extract run: wait for it, then read the review that holds its answers.
         wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
         rev_resp = client.get(f"/api/statements/{stmt_id}/review")

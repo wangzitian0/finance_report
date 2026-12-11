@@ -330,5 +330,12 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
         assert (await reject_resp.value).status == 200
         await expect(dialog).to_be_hidden(timeout=15000)
         rejected = await get_json(client, f"/statements/{broken_id}")
-        assert rejected["status"] == "rejected"
+        assert rejected["status"] == "parsing"
+        runs_payload = await get_json(client, f"/statements/{broken_id}/runs")
+        assert any(
+            run.get("trigger") == "rerun"
+            and run.get("kind") == "extract"
+            and (run.get("hints") or {}).get("note") == BROKEN_REVIEW_REASON
+            for run in runs_payload.get("items", [])
+        ), runs_payload
         checkpoint(record_property, "UC-14", "UC-19")
