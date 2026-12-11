@@ -1353,3 +1353,117 @@ def test_build_review_envelope_payload_derives_balances_from_extracted_rows_only
     )
     assert no_bal_payload["opening_balance"] is None
     assert no_bal_payload["closing_balance"] is None
+
+
+def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single_account_transfers() -> (
+    None
+):
+    """Dumping unambiguous P&L into 1199 must fail even with allow_ambiguous_transfer_bounds=True."""
+    from tests.benchmarks.pdf_corpus_oracle import (
+        CorpusStatementSpec,
+        CorpusTransaction,
+        compare_oracle_with_platform_reports,
+        compute_independent_three_statement_oracle,
+    )
+
+    spec = CorpusStatementSpec(
+        fixture_id="gxs_bound_test",
+        dimension="dimension_1_sg_retail_digital_sgd",
+        source_platform="generated",
+        local_path="tests/fixtures/pdf/generated/gxs_statement_fixture.pdf",
+        sha256="0" * 64,
+        institution="GXS",
+        account_key="GXS:9912",
+        doc_type="bank_statement",
+        currency="SGD",
+        period_start="2025-03-01",
+        period_end="2025-03-31",
+        opening_balance=Decimal("8500.00"),
+        closing_balance=Decimal("13550.00"),
+        expected_txn_count=5,
+        expected_inflows=Decimal("5650.00"),
+        expected_outflows=Decimal("600.00"),
+        net_movement=Decimal("5050.00"),
+        transactions=(
+            CorpusTransaction("2025-03-02", "Payroll", Decimal("5200.00"), "IN", "Salary"),
+            CorpusTransaction("2025-03-03", "PayNow from ALVIN GOH", Decimal("450.00"), "IN", "Transfer"),
+            CorpusTransaction("2025-03-05", "Payment to GrabPay Wallet", Decimal("200.00"), "OUT", "Transport"),
+            CorpusTransaction("2025-03-14", "Merchant Hawker", Decimal("100.00"), "OUT", "Food & Dining"),
+            CorpusTransaction("2025-03-20", "PayNow to JOHN TAN", Decimal("300.00"), "OUT", "Transfer"),
+        ),
+        has_expected_json=True,
+    )
+    oracle = compute_independent_three_statement_oracle(
+        [spec],
+        report_currency="SGD",
+        treat_transfers_as_clearing_asset=True,
+    )
+    # Valid live classification shift: PayNow IN (+450) -> Income, GrabPay Wallet OUT (200) -> 1199 Transit.
+    bs_valid = {
+        "total_assets": "14050.00",
+        "total_liabilities": "0.00",
+        "total_equity": "8500.00",
+        "net_income": "5550.00",
+        "is_balanced": True,
+        "equation_delta": "0.00",
+        "assets": [
+            {"code": "AUTO-BANK", "name": "GXS", "amount": "13550.00"},
+            {"code": "1199", "name": "Processing", "amount": "500.00"},
+        ],
+        "equity": [{"code": "3199", "name": "Opening Balance Equity", "amount": "8500.00"}],
+    }
+    res_valid = compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=bs_valid,
+        income_statement={
+            "total_income": "5650.00",
+            "total_expenses": "100.00",
+            "net_income": "5550.00",
+        },
+        cash_flow={
+            "summary": {"ending_cash": "14050.00"},
+            "cash_bridge": {"discrepancy": "0.00"},
+            "proof_state": "proven",
+        },
+        retirement_cleanup_statuses=[204],
+        compare_income_statement_totals=True,
+        allow_ambiguous_transfer_bounds=True,
+    )
+    assert res_valid.passed, res_valid.failures
+
+    # Loophole attack: dump unambiguous Payroll (5200) & Dining (100) into 1199 so P&L shows 0/0/0.
+    bs_dump = {
+        "total_assets": "13550.00",
+        "total_liabilities": "0.00",
+        "total_equity": "13550.00",
+        "net_income": "0.00",
+        "is_balanced": True,
+        "equation_delta": "0.00",
+        "assets": [
+            {"code": "AUTO-BANK", "name": "GXS", "amount": "13550.00"},
+        ],
+        "equity": [{"code": "3199", "name": "Opening Balance Equity", "amount": "13550.00"}],
+    }
+    res_dump = compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=bs_dump,
+        income_statement={
+            "total_income": "0.00",
+            "total_expenses": "0.00",
+            "net_income": "0.00",
+        },
+        cash_flow={
+            "summary": {"ending_cash": "13550.00"},
+            "cash_bridge": {"discrepancy": "0.00"},
+            "proof_state": "proven",
+        },
+        retirement_cleanup_statuses=[204],
+        compare_income_statement_totals=True,
+        allow_ambiguous_transfer_bounds=True,
+    )
+    assert not res_dump.passed
+    ni_verdict = next(
+        v for v in res_dump.invariants if v.invariant_id == "retained_earnings_to_net_income"
+    )
+    assert not ni_verdict.passed
+    assert ni_verdict.recorded_delta >= Decimal("5200.00")

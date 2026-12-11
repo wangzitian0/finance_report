@@ -171,6 +171,9 @@ class ExpectedIncomeStatement:
     total_income: Decimal
     total_expenses: Decimal
     net_income: Decimal
+    ambiguous_transfer_in: Decimal = ZERO
+    ambiguous_transfer_out: Decimal = ZERO
+    ambiguous_wallet_out: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -481,6 +484,7 @@ def compute_independent_three_statement_oracle(
 
     cum_inc = cum_exp = inv_assets = clr_assets = ZERO
     p_inc = p_exp = op_cf = inv_cf = fin_cf = ZERO
+    amb_xfer_in = amb_xfer_out = amb_wallet_out = ZERO
 
     for stmt in active:
         txns = stmt.transactions or _synthesize_envelope_transactions(
@@ -507,6 +511,11 @@ def compute_independent_three_statement_oracle(
                 or txn.cash_flow_activity == "transfer_clearing"
             ):
                 clr_assets = _q2(clr_assets + (amt if txn.direction == "OUT" else -amt))
+                if in_p:
+                    if txn.direction == "IN":
+                        amb_xfer_in = _q2(amb_xfer_in + amt)
+                    else:
+                        amb_xfer_out = _q2(amb_xfer_out + amt)
                 if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
             elif txn.cash_flow_activity == "financing":
@@ -521,6 +530,8 @@ def compute_independent_three_statement_oracle(
                     cum_exp = _q2(cum_exp + amt)
                     if in_p:
                         p_exp = _q2(p_exp + amt)
+                        if "wallet" in txn.description.lower():
+                            amb_wallet_out = _q2(amb_wallet_out + amt)
                 if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
 
@@ -568,7 +579,15 @@ def compute_independent_three_statement_oracle(
             _q2(tot_assets - total_liab - end_eq),
         ),
         income_statement=ExpectedIncomeStatement(
-            eff_start, eff_end, target_ccy, p_inc, p_exp, p_ni
+            eff_start,
+            eff_end,
+            target_ccy,
+            p_inc,
+            p_exp,
+            p_ni,
+            ambiguous_transfer_in=amb_xfer_in,
+            ambiguous_transfer_out=amb_xfer_out,
+            ambiguous_wallet_out=amb_wallet_out,
         ),
         cash_flow_statement=ExpectedCashFlowStatement(
             eff_start,
@@ -777,6 +796,7 @@ def compare_oracle_with_platform_reports(
     retirement_cleanup_statuses: Sequence[int] | None = None,
     post_delete_reports: Mapping[str, Mapping[str, Any]] | None = None,
     compare_income_statement_totals: bool = False,
+    allow_ambiguous_transfer_bounds: bool = False,
     extracted_txn_count: int | None = None,
     expected_txn_count: int | None = None,
     tolerance: Decimal = Decimal("0.01"),
@@ -863,12 +883,29 @@ def compare_oracle_with_platform_reports(
         )
         if compare_income_statement_totals:
             ora_inc = oracle.income_statement
-            ni_delta = max(
-                ni_delta,
-                _q2(abs(act_inc - ora_inc.total_income)),
-                _q2(abs(act_exp - ora_inc.total_expenses)),
-                _q2(abs(is_ni - ora_inc.net_income)),
-            )
+            if allow_ambiguous_transfer_bounds:
+                min_inc = ora_inc.total_income
+                max_inc = _q2(ora_inc.total_income + ora_inc.ambiguous_transfer_in)
+                min_exp = _q2(max(ZERO, ora_inc.total_expenses - ora_inc.ambiguous_wallet_out))
+                max_exp = _q2(ora_inc.total_expenses + ora_inc.ambiguous_transfer_out)
+                inc_err = (
+                    _q2(min_inc - act_inc)
+                    if act_inc < min_inc
+                    else (_q2(act_inc - max_inc) if act_inc > max_inc else ZERO)
+                )
+                exp_err = (
+                    _q2(min_exp - act_exp)
+                    if act_exp < min_exp
+                    else (_q2(act_exp - max_exp) if act_exp > max_exp else ZERO)
+                )
+                ni_delta = max(ni_delta, inc_err, exp_err)
+            else:
+                ni_delta = max(
+                    ni_delta,
+                    _q2(abs(act_inc - ora_inc.total_income)),
+                    _q2(abs(act_exp - ora_inc.total_expenses)),
+                    _q2(abs(is_ni - ora_inc.net_income)),
+                )
 
     exp_custody = (
         _q2(-oracle.balance_sheet.total_liabilities)
@@ -1297,7 +1334,9 @@ def run_live_pdf_statement_verification(
             translated_balance_sheet=bs_sgd,
             retirement_cleanup_statuses=[del_resp.status_code],
             post_delete_reports=post_delete_reports,
-            compare_income_statement_totals=False,
+            compare_income_statement_totals=spec.has_expected_json
+            and spec.doc_type != "credit_card",
+            allow_ambiguous_transfer_bounds=True,
             extracted_txn_count=extracted_txn_count,
             expected_txn_count=expected_txns,
         )
