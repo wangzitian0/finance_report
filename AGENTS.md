@@ -36,7 +36,7 @@ Full rules: **[docs/agents/red-lines.md](docs/agents/red-lines.md)**
 Full policy: **[docs/contributing/branch-policy.md](docs/contributing/branch-policy.md)**
 
 - No direct commits to `main`. Conflict-free PRs (`MERGEABLE`, `CLEAN` or `BEHIND <= 24h`) merge without rebasing; rebase only on `DIRTY` conflicts or `> 24h` behind `main`.
-- **Weighted review gate:** Unresolved review threads use literal `severity:` weights (`high = 1.0`, `middle`/`medium = 0.5`, `low = 0.25`, unlabelled = `0.5`); `>= 1.0` blocks (`python -m common.testing.check_pr_review_threads` & `ws-pr-gate`). Reply with evidence before resolving; Copilot review is optional and non-blocking.
+- **Weighted review gate:** Unresolved review threads use literal `severity:` weights (`high = 1.0`, `middle`/`medium = 0.5`, `low = 0.25`, unlabelled = `0.5`); `>= 1.0` blocks (`ws-pr-gate`). Reply with evidence before resolving; Copilot review is optional and non-blocking.
 - A merge that reaches **production** is a production change (Root section `Production reservation`). Only a production change waits for the user. Protected files follow the checklist in [branch-policy.md](docs/contributing/branch-policy.md) §4.
 - Sub-issues close once Stage 1 merges and a passing `smoke` reality probe completes (`ws-delivery-status --assert-complete --reality-probe`); `infra2` `release-train` handles Staging verification and `[PROD GATEKEEPER]` (`deploy vX.Y.Z`).
 - Use `ws-pr-gate` or GitHub events for open PRs (no foreground watch loops). Add `_issue<N>_` worktree naming (`finance_report_issue1234_infra`), PR title scope `[$(basename ...)] ...`, and keep `ongoing` on open PRs only.

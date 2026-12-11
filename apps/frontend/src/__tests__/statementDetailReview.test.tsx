@@ -385,4 +385,25 @@ describe("StatementReviewPage", () => {
       });
     });
   });
+
+  it("renders inline alert and retry button when /review fetch fails", async () => {
+    let failOnce = true;
+    F.mockStmtApi(api, {
+      stmt: { ...stmt, status: "parsed" },
+      extra: (op) => {
+        if (op === OP.REV && failOnce) {
+          failOnce = false;
+          return Promise.reject(new ApiError("Service Unavailable", 503));
+        }
+        return undefined;
+      },
+    });
+    ren(<App />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Failed to load balance verification and review actions.",
+    );
+    clk("Retry");
+    await see("Approve");
+  });
 });

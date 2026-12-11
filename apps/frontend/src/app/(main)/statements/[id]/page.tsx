@@ -176,7 +176,7 @@ export default function StatementDetailPage() {
   }, [polling, fetchStatement, parsingStartTime, showToast, updatePolling]);
 
   const reviewReady = Boolean(statement) && statement?.status !== "parsing";
-  const { data: review, isLoading: reviewLoading, refetch: refetchReview } = useQuery({
+  const { data: review, isLoading: reviewLoading, isError: reviewError, refetch: refetchReview } = useQuery({
     queryKey: ["statement-review", statementId],
     queryFn: () => apiOperation("get_statement_for_review_statements__statement_id__review_get", { path: { statement_id: statementId } }),
     enabled: reviewReady,
@@ -594,6 +594,21 @@ export default function StatementDetailPage() {
       {isParsed && !review && reviewLoading && (
         <div role="status" className="mb-4 text-xs text-muted text-right">
           Loading balance verification...
+        </div>
+      )}
+      {isParsed && !review && reviewError && (
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-[var(--error)]/40 bg-[var(--error-muted)] p-3 flex items-center justify-between gap-3 text-sm"
+        >
+          <span>Failed to load balance verification and review actions.</span>
+          <button
+            type="button"
+            onClick={() => void refetchReview()}
+            className="btn-secondary text-xs shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
       {isParsed && classifyActive && (

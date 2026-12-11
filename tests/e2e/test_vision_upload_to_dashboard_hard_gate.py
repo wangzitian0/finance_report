@@ -43,9 +43,15 @@ async def test_statement_upload_to_dashboard_vision_hard_gate(
     )
     assert len(parsed.get("transactions") or []) == expected_count
 
-    await statement_link.click()
+    async with page.expect_response(
+        lambda r: f"/api/statements/{statement_id}/review" in r.url and r.request.method == "GET",
+        timeout=15000,
+    ) as review_info:
+        await statement_link.click()
+    assert (await review_info.value).status == 200
     await expect(page).to_have_url(re.compile(f"/statements/{re.escape(statement_id)}$"), timeout=15000)
     approve_btn = page.get_by_role("button", name="Approve", exact=True)
+    await expect(approve_btn).to_be_visible(timeout=15000)
     await expect(approve_btn).to_be_disabled(timeout=15000)
     acc_resp = await page.request.post(
         get_url("/api/accounts"),

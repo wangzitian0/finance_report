@@ -122,7 +122,7 @@ jobs:
           # the shared cache but do not race to reserve the same save key.
           save-uv-cache: 'true'
       - name: Set up frontend environment
-        if: needs.changes.outputs.frontend_changed == 'true' || needs.changes.outputs.openapi_inputs_changed == 'true' || github.event_name != 'pull_request'
+        if: needs.changes.outputs.frontend_changed == 'true' || github.event_name != 'pull_request'
         uses: ./.github/actions/setup-frontend-env
         with:
           node-version: ${{ env.NODE_VERSION }}
