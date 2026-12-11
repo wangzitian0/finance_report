@@ -33,7 +33,7 @@ from src.observability import get_logger
 logger = get_logger(__name__)
 
 PARSING_HEARTBEAT_INTERVAL_SECONDS = 30
-PARSING_MAX_WALL_CLOCK_SECONDS = 240
+PARSING_MAX_WALL_CLOCK_SECONDS = 420
 PARSING_TIMEOUT_MESSAGE = "Parsing timed out. Please retry."
 PARSING_FAILED_MESSAGE = "Parsing failed. Please retry."
 

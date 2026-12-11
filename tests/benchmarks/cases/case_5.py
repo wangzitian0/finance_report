@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     )
 
 
-def _import_brokerage_and_update_prices(runner: ScenarioBenchmarkRunner, client: httpx.Client) -> None:
+def _import_brokerage_and_update_prices(runner: ScenarioBenchmarkRunner, client: httpx.Client) -> str:
     brokerage_csv = ("Symbol,Quantity,Market Value,Currency\nAAPL,10,2000.00,USD\nVT,50,5500.00,USD\n").encode("utf-8")
     stmt_id = runner.upload_statement(
         client,
@@ -62,7 +62,6 @@ def _import_brokerage_and_update_prices(runner: ScenarioBenchmarkRunner, client:
         filename="ibkr_positions_20250430.json",
         source_document_id=stmt_id,
     )
-    runner.retire_statement(client, stmt_id)
     assert import_resp.get("created_atomic_positions", 0) >= 2 or import_resp.get("parsed_positions", 0) >= 2
     initial_items = runner.get_holdings(client, as_of_date="2025-04-30").get("items", [])
     initial_aapl = next(
@@ -88,12 +87,13 @@ def _import_brokerage_and_update_prices(runner: ScenarioBenchmarkRunner, client:
             },
         ],
     )
+    return stmt_id
 
 
 def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
     def _body(details: dict[str, Any]) -> None:
         client, _, _ = runner.create_ephemeral_client("case5_holistic")
-        _import_brokerage_and_update_prices(runner, client)
+        brokerage_stmt_id = _import_brokerage_and_update_prices(runner, client)
 
         items = runner.get_holdings(client, as_of_date="2025-04-30").get("items", [])
         aapl_after = next(
@@ -248,6 +248,7 @@ def execute_case_5(runner: ScenarioBenchmarkRunner) -> CaseResult:
 
         archive_files = runner.export_annual_tax_archive(client, year=2025, currency="SGD").get("files", [])
         assert len(archive_files) > 0
+        runner.retire_statement(client, brokerage_stmt_id)
         details.update(
             {
                 "flow_19_brokerage_statement_uploaded": True,

@@ -309,6 +309,12 @@ async def _create_transfer_entry(
         )
     base_amount = to_money(amount * fx_rate)
     native_amount = to_money(amount)
+    # Derive 6-decimal effective rate so native_amount * fx_rate reproduces base_amount within sub-cent precision (#3192).
+    entry_fx_rate = (
+        (base_amount / native_amount).quantize(Decimal("0.000001"))
+        if base_amount > Decimal("0") and native_amount > Decimal("0")
+        else fx_rate
+    )
     proc_dir = Direction.DEBIT if direction == "OUT" else Direction.CREDIT
     cp_dir = Direction.CREDIT if direction == "OUT" else Direction.DEBIT
     command = BalancedPostingCommand.from_mappings(
@@ -327,7 +333,7 @@ async def _create_transfer_entry(
                 "direction": cp_dir,
                 "amount": native_amount,
                 "currency": normalized_ccy,
-                "fx_rate": fx_rate,
+                "fx_rate": entry_fx_rate,
                 "event_type": event_type,
             },
         ],

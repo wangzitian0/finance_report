@@ -226,6 +226,25 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     assert oracle_mod._extract_bs_cash_balance(
         bs_liability_only_with_transit
     ) == Decimal("0.00")
+    assert oracle_mod._extract_bs_cash_and_transit_balance(
+        bs_liability_only_with_transit
+    ) == Decimal("0.00")
+    bs_bank_with_transit_and_inv = {
+        "assets": [
+            {"code": "AUTO-BANK", "name": "DBS Bank", "amount": "15242.05"},
+            {"code": "1199", "name": "Processing", "amount": "300.00"},
+            {"code": "1300", "name": "Investments", "amount": "5000.00"},
+            {"code": "1310", "name": "Investments", "amount": "1000.00"},
+        ],
+        "liabilities": [],
+        "total_assets": "21542.05",
+    }
+    assert oracle_mod._extract_bs_cash_balance(
+        bs_bank_with_transit_and_inv
+    ) == Decimal("15242.05")
+    assert oracle_mod._extract_bs_cash_and_transit_balance(
+        bs_bank_with_transit_and_inv
+    ) == Decimal("15542.05")
 
     class _RejectedClient:
         def post(self, path: str, **_kw: Any) -> Any:

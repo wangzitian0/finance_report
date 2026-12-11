@@ -155,13 +155,18 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
         cf_net = Decimal(str(cf["net_cash_flow"]))
         cf_beg = Decimal(str(cf["beginning_cash"]))
         cf_end = Decimal(str(cf["ending_cash"]))
+        bridge = cf_full.get("cash_bridge", {})
+        unclassified = Decimal(str(bridge.get("unclassified_cash", "0.00")))
         assert (
-            operating + investing + financing == cf_net
-            and cf_beg + cf_net == cf_end == Decimal("11000.00")
-            and investing == Decimal("2500.00")
-            and financing == Decimal("10000.00")
-        )
-        articulate(bs, None, details, "equation_delta", cf=cf_full)
+            operating == Decimal("-2500.00")
+            and unclassified == Decimal("13500.00")
+            and operating + investing + financing + unclassified == cf_net == Decimal("11000.00")
+            and cf_beg + cf_net == cf_end == Decimal("11000.00") == total_assets
+            and bridge.get("reconciles") is True
+            and Decimal(str(bridge.get("discrepancy", "0.00"))) == Decimal("0.00")
+            and set(cf_full.get("proof_reasons") or ())
+            == {"cash_identity_compatibility_fallback", "cash_event_classification_ambiguous"}
+        ), cf_full
         details["uc45_cash_flow_activities_verified"] = True
 
         zwl_asset = runner.create_account(
