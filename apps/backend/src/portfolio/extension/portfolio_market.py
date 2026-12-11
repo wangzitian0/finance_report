@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, Money, to_money
@@ -17,9 +17,9 @@ from src.audit.unit_price import UnitPrice
 from src.ledger import AccountLike, AccountType, list_accounts_by_ids
 from src.observability import get_logger
 from src.portfolio.base.errors import AssetNotFoundError
-from src.portfolio.extension.holdings import PortfolioService
+from src.portfolio.extension.holdings import PointInTimePositionFact, PortfolioService, resolve_point_in_time_positions
 from src.portfolio.orm.portfolio import ManagedPosition
-from src.pricing import FxWarning, ManualValuationLiquidityClass, convert_money
+from src.pricing import FxWarning, ManualValuationLiquidityClass, PricingError, convert_money
 
 logger = get_logger(__name__)
 
@@ -70,21 +70,7 @@ async def portfolio_market_basis_by_account(
     """Return converted portfolio market/cost-basis totals by broker account."""
     eval_date = await portfolio_eval_date(db, user_id, as_of_date)
     positions = list(
-        (
-            await db.execute(
-                select(ManagedPosition)
-                .where(ManagedPosition.user_id == user_id)
-                .where(ManagedPosition.acquisition_date <= eval_date)
-                .where(
-                    or_(
-                        ManagedPosition.disposal_date.is_(None),
-                        ManagedPosition.disposal_date > eval_date,
-                    )
-                )
-            )
-        )
-        .scalars()
-        .all()
+        (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == user_id))).scalars().all()
     )
     if not positions:
         return {}
@@ -111,10 +97,26 @@ async def portfolio_basis_for_positions(
     warnings: list[FxWarning] | None = None,
 ) -> dict[UUID, dict[str, Any]]:
     """Value the held ``positions`` on ``eval_date`` and total them by broker account."""
+    if not positions:
+        return {}
     portfolio_service = PortfolioService()
+    resolved_facts: list[PointInTimePositionFact] = await resolve_point_in_time_positions(
+        db,
+        user_id,
+        as_of_date=eval_date,
+        include_disposed=False,
+        managed_positions=[position for position, _ in positions],
+        account_names={position.account_id: account.name for position, account in positions},
+    )
+    account_by_id = {account.id: account for _, account in positions}
     basis_by_account: dict[UUID, dict[str, Any]] = {}
 
-    for position, account in positions:
+    for item in resolved_facts:
+        position = item.position
+        account = account_by_id.get(position.account_id)
+        if account is None or item.quantity.is_zero():
+            continue
+        source_currency = position.currency.upper()
         try:
             latest_price = await portfolio_service._get_latest_price(db, position, eval_date, user_id)
         except AssetNotFoundError:
@@ -138,9 +140,22 @@ async def portfolio_basis_for_positions(
                     }
                 )
             continue
+        except PricingError as exc:
+            if warnings is None:
+                raise
+            warnings.append(
+                {
+                    "type": "missing_fx_portfolio_rate",
+                    "asset_identifier": position.asset_identifier,
+                    "account_id": str(position.account_id),
+                    "as_of_date": eval_date.isoformat(),
+                    "rate_date": eval_date.isoformat(),
+                    "message": str(exc),
+                }
+            )
+            continue
 
-        source_currency = position.currency.upper()
-        position_quantity = position.quantity_qty.quantize()
+        position_quantity = item.quantity
         market_value = (
             UnitPrice(
                 latest_price,
@@ -149,10 +164,36 @@ async def portfolio_basis_for_positions(
             )
             * position_quantity
         )
-        cost_basis = position.cost_basis_money or Money.zero(Currency.of(source_currency))
+        # Only ledger-recorded trades or ManagedPosition.cost_basis carry ledger cost basis (#2920; never AtomicPosition.cost_basis).
+        recorded = item.recorded_summary
+        if recorded is not None and recorded.distinct_currencies == 1 and recorded.currency:
+            cost_basis = Money(max(recorded.net_cost, Decimal("0.00")), Currency.of(recorded.currency))
+        else:
+            cost_basis = position.cost_basis_money or Money.zero(Currency.of(source_currency))
         if source_currency != target_currency.upper():
-            market_value = await convert_money(db, market_value, target_currency, rate_date=eval_date, lazy_load=True)
-            cost_basis = await convert_money(db, cost_basis, target_currency, rate_date=eval_date, lazy_load=True)
+            try:
+                market_value = await convert_money(
+                    db, market_value, target_currency, rate_date=eval_date, lazy_load=False, derive_stored=True
+                )
+                cost_basis = await convert_money(
+                    db, cost_basis, target_currency, rate_date=eval_date, lazy_load=False, derive_stored=True
+                )
+            except PricingError as exc:
+                if warnings is None:
+                    raise
+                warnings.append(
+                    {
+                        "type": "missing_fx_portfolio_rate",
+                        "base_currency": source_currency,
+                        "quote_currency": target_currency.upper(),
+                        "asset_identifier": position.asset_identifier,
+                        "account_id": str(position.account_id),
+                        "as_of_date": eval_date.isoformat(),
+                        "rate_date": eval_date.isoformat(),
+                        "message": str(exc),
+                    }
+                )
+                continue
 
         basis = basis_by_account.setdefault(
             position.account_id,
@@ -203,9 +244,10 @@ def split_cost_basis_and_residual(
     if line.get("type") != AccountType.ASSET or source_type != "ledger_account" or basis is None:
         return None
     cost_basis = to_money(Decimal(str(basis["cost_basis"])))
-    if cost_basis <= Decimal("0.00") or amount < cost_basis:
+    if cost_basis <= Decimal("0.00") or amount <= Decimal("0.00"):
         return None
-    return cost_basis, to_money(amount - cost_basis)
+    invested = min(amount, cost_basis)
+    return invested, max(to_money(amount - invested), Decimal("0.00"))
 
 
 def portfolio_market_adjustment_lines_from_basis(
@@ -221,7 +263,7 @@ def portfolio_market_adjustment_lines_from_basis(
         market_value = Decimal(str(basis["market_value"]))
         ledger_value = ledger_by_account.get(account_id, Decimal("0"))
         cost_basis = Decimal(str(basis["cost_basis"]))
-        ledger_cost_basis = cost_basis if ledger_value >= cost_basis else Decimal("0")
+        ledger_cost_basis = min(max(ledger_value, Decimal("0")), cost_basis)
         adjustment = to_money(market_value - ledger_cost_basis)
         if adjustment == Decimal("0.00"):
             continue

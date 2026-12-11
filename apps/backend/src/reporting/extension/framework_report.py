@@ -115,11 +115,13 @@ async def _split_portfolio_cost_basis_lines(
     in cash.
     """
     try:
+        fw_portfolio_warnings: list[dict[str, str]] = []
         portfolio_basis_by_account = await portfolio_market_basis_by_account(
             db,
             user_id,
             as_of_date=as_of_date,
             target_currency=target_currency,
+            warnings=fw_portfolio_warnings,
         )
     except PricingError as exc:
         raise ReportError(str(exc)) from exc

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, text_digest
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
@@ -436,6 +437,7 @@ def _select_cash_account_ids(
             account.id
             for account in accounts
             if account.type == AccountType.ASSET
+            and (getattr(account, "code", None) or "").strip().upper() not in NON_CASH_ASSET_CODES
             and (
                 account.code == _AUTO_BANK_ACCOUNT_CODE
                 or (account.code is not None and account.code.strip().upper().startswith(cash_code_prefixes))

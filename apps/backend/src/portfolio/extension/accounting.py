@@ -158,6 +158,7 @@ class InvestmentAccountingService:
             fees=fees,
             fx_rate=fx_rate,
             cost_basis_method=cost_basis_method,
+            base_currency=resolved_base,
         )
         accounts = TradeAccounts(
             cash=resolved_cash_id,
@@ -213,7 +214,7 @@ class InvestmentAccountingService:
             user_id=user_id,
             entry_date=order.transaction_date,
             memo=f"Buy {order.asset_identifier}",
-            base_currency=currency,
+            base_currency=order.base_currency or currency,
             source_id=order.source_id,
             entry=Entry.transfer(
                 debit=investment_account.id,
@@ -343,7 +344,7 @@ class InvestmentAccountingService:
             user_id=user_id,
             entry_date=order.transaction_date,
             memo=f"Sell {order.asset_identifier}",
-            base_currency=currency,
+            base_currency=order.base_currency or currency,
             source_id=order.source_id,
             entry=Entry.of(*legs),
         )
@@ -460,7 +461,7 @@ class InvestmentAccountingService:
             user_id=user_id,
             entry_date=event.payment_date,
             memo=f"Dividend {event.asset_identifier}",
-            base_currency=currency,
+            base_currency=event.base_currency or currency,
             source_id=event.source_id,
             entry=Entry.of(*legs),
         )
@@ -586,6 +587,7 @@ class InvestmentAccountingService:
                 withholding_tax=Money(withholding_tax, Currency.of(ccy)),
                 dividend_type=dividend_type,
                 fx_rate=fx_rate,
+                base_currency=resolved_base,
             ),
             accounts=TradeAccounts(
                 cash=resolved_cash_id,

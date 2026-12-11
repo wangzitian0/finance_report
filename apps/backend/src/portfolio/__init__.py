@@ -66,7 +66,12 @@ from src.portfolio.extension import (
     position_currencies,
     split_cost_basis_and_residual,
 )
-from src.portfolio.extension.positions import PositionService, PositionServiceError, ReconcileResult
+from src.portfolio.extension.positions import (
+    PositionService,
+    PositionServiceError,
+    ReconcileResult,
+    cleanup_positions_after_snapshot_release,
+)
 
 __all__ = [
     "AssetNotFoundError",
@@ -112,6 +117,7 @@ __all__ = [
     "calculate_money_weighted_return",
     "calculate_time_weighted_return",
     "calculate_xirr",
+    "cleanup_positions_after_snapshot_release",
     "find_matching_posted_investment_trade_entry_id",
     "get_asset_class_allocation",
     "get_geography_allocation",

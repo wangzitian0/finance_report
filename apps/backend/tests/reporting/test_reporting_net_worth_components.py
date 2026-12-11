@@ -131,8 +131,14 @@ async def test_portfolio_currency_conversion_and_missing_fx_errors(db: AsyncSess
         db, test_user.id, broker, ticker="META", qty="10", cost="1000.00", mv="1500.00", as_of=rep_date, ccy="USD"
     )
     await db.commit()
-    with pytest.raises(ReportError, match="No FX rate available"):
-        await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    missing_rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    assert missing_rep["total_assets"] == Decimal("0.00")
+    assert any(
+        w.get("type") == "missing_fx_portfolio_rate"
+        and w.get("base_currency") == "USD"
+        and w.get("quote_currency") == "SGD"
+        for w in missing_rep["portfolio_warnings"]
+    )
 
     db.add_all(
         [
@@ -398,3 +404,59 @@ async def test_income_statement_includes_applied_classification_breakdown(db: As
             start_date=rep_date,
             end_date=rep_date,
         )
+
+
+async def test_1cent_cliff_removed_and_offline_inverse_fx_resolves_without_network(
+    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2962: Continuous basis deduction removes the 1-cent cliff and inverse DB FX resolves with lazy_load=False."""
+    from src.portfolio.extension.portfolio_market import (
+        portfolio_market_adjustment_lines_from_basis,
+        split_cost_basis_and_residual,
+    )
+    from src.pricing.extension.market_data import service as market_data_service
+
+    acct_id = uuid4()
+    basis = {
+        acct_id: {
+            "account_name": "IBKR",
+            "account_parent_id": None,
+            "market_value": Decimal("1250.50"),
+            "cost_basis": Decimal("1000.00"),
+            "source_currencies": {"SGD"},
+        }
+    }
+    asset_lines = [
+        {
+            "account_id": acct_id,
+            "name": "IBKR",
+            "type": AccountType.ASSET,
+            "amount": Decimal("999.99"),
+            "allocation_source_type": "ledger_account",
+        }
+    ]
+    adj_lines = portfolio_market_adjustment_lines_from_basis(basis, asset_lines=asset_lines, target_currency="SGD")
+    assert adj_lines[0]["amount"] == Decimal("250.51")
+    assert split_cost_basis_and_residual(Decimal("999.99"), asset_lines[0], basis[acct_id]) == (
+        Decimal("999.99"),
+        Decimal("0.00"),
+    )
+
+    rep_date = date(2025, 3, 31)
+    [broker] = await seed_accounts(db, test_user.id, ("Moomoo USD", AccountType.ASSET))
+    _pos_snap(
+        db, test_user.id, broker, ticker="MSFT", qty="10", cost="1000.00", mv="1000.00", as_of=rep_date, ccy="USD"
+    )
+    # Seed ONLY the inverse SGD/USD rate so derive_stored=True must derive USD/SGD offline
+    db.add(
+        FxRate(base_currency="SGD", quote_currency="USD", rate=Decimal("0.800000"), rate_date=rep_date, source="test")
+    )
+    await db.commit()
+
+    async def _forbid_network(*_args, **_kwargs):
+        raise AssertionError("External FX provider must never be called during reporting valuation")
+
+    monkeypatch.setattr(market_data_service, "resolve_missing_fx_rate", _forbid_network, raising=True)
+    rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    assert rep["total_assets"] == Decimal("1250.00")
+    assert rep["portfolio_warnings"] == []

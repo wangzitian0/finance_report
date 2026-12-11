@@ -17,6 +17,7 @@ from src.ledger import (
 )
 from src.platform import require_base_currency
 from src.pricing import (
+    FxWarning,
     ManualValuationLiquidityClass,
     PrefetchedFxRates,
     PricingError,
@@ -32,7 +33,6 @@ from src.reporting.extension._core import (
 )
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.portfolio import (
-    held_on as _held_on,
     load_portfolio_positions as _load_portfolio_positions,
     portfolio_basis_for_positions as _portfolio_basis_for_positions,
     portfolio_eval_date as _portfolio_eval_date,
@@ -205,8 +205,13 @@ async def get_net_worth_allocation_schedule(
         base_currency=base_currency,
         include_restricted=include_restricted,
     )
+    nw_warnings: list[FxWarning] = []
     portfolio_basis_by_account = await _portfolio_market_basis_by_account(
-        db, user_id, as_of_date=as_of_date, target_currency=target_currency
+        db,
+        user_id,
+        as_of_date=as_of_date,
+        target_currency=target_currency,
+        warnings=nw_warnings,
     )
     grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
     for line in cast(list[dict[str, Any]], balance_sheet["assets"]):
@@ -351,12 +356,9 @@ async def _portfolio_adjustment_totals(
     totals: list[Decimal] = []
     for point, assets in zip(point_dates, ledger_assets, strict=True):
         eval_date = await _portfolio_eval_date(db, user_id, point)
-        held = [(position, account) for position, account in positions if _held_on(position, eval_date)]
-        if not held:
-            totals.append(Decimal("0"))
-            continue
+        ts_warnings: list[FxWarning] = []
         basis = await _portfolio_basis_for_positions(
-            db, user_id, held, eval_date=eval_date, target_currency=target_currency
+            db, user_id, positions, eval_date=eval_date, target_currency=target_currency, warnings=ts_warnings
         )
         asset_lines = [{"account_id": account_id, "amount": amount} for account_id, amount in assets.items()]
         lines = _portfolio_market_adjustment_lines_from_basis(

@@ -44,6 +44,7 @@ class PreparedStatementBrokerageImport:
     initial_account_id: UUID | None
     request_id: str
     parsed_transactions_count: int
+    has_cash_activity: bool = False
 
 
 def log_brokerage_import_failure(
@@ -81,6 +82,7 @@ async def execute_statement_brokerage_import(
     source_filename: str,
     source_document_id: str,
     import_service: Any,
+    has_cash_activity: bool = False,
 ) -> Any:
     """Import brokerage holdings for a statement and flush within the caller's transaction."""
     statement_id = statement.id
@@ -102,7 +104,7 @@ async def execute_statement_brokerage_import(
             "No holdings or positions were extracted from this statement. "
             "Verify the PDF contains a Holdings/Positions table, or re-run extraction with hints.",
         )
-    if statement.account_id is None and import_result.account_id is not None:
+    if statement.account_id is None and import_result.account_id is not None and not has_cash_activity:
         statement.account_id = import_result.account_id
     await clear_brokerage_import_failure(db, statement_id=statement_id, user_id=user_id)
     await db.flush()
@@ -160,6 +162,9 @@ async def prepare_statement_brokerage_import(
         uploaded_document=uploaded_document,
         extraction_result=current_result,
     ) or brokerage_payload_from_statement(statement, transactions)
+    has_cash_activity = current_result is not None and bool(
+        getattr(current_result, "balances", None) or getattr(current_result, "transactions", None)
+    )
     return PreparedStatementBrokerageImport(
         statement=statement,
         statement_id=statement.id,
@@ -169,6 +174,7 @@ async def prepare_statement_brokerage_import(
         initial_account_id=statement.account_id,
         request_id=ensure_request_id(),
         parsed_transactions_count=len(transactions),
+        has_cash_activity=has_cash_activity,
     )
 
 
@@ -199,6 +205,7 @@ async def import_statement_brokerage_positions(
         source_filename=prepared.source_filename,
         source_document_id=prepared.source_document_id,
         import_service=import_service,
+        has_cash_activity=prepared.has_cash_activity,
     )
     audit_logger.info(
         "statement.brokerage_import.completed",

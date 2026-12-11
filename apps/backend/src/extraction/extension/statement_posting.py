@@ -30,12 +30,14 @@ from src.extraction.base.types import (
 from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
 from src.extraction.extension.custody_binding import (
     custody_account_type_for_statement,
+    find_bound_bank_custody_account,
     is_bank_custody_source,
     resolve_bank_custody_account,
     statement_balance_to_ledger_amount,
 )
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
 from src.extraction.extension.reviewed_statement_envelope import get_current_statement_extraction_result
+from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
@@ -49,6 +51,7 @@ from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
@@ -67,6 +70,7 @@ from src.ledger import (
     list_legacy_unproven_statement_source_ids,
     list_non_void_anchored_source_ids,
     list_opening_positions,
+    list_user_accounts,
     submit_system_journal_entry,
     void_journal_entry,
     void_linked_fx_settlement_entries,
@@ -81,6 +85,7 @@ TransferExclusionsProvider = Callable[[AsyncSession, Sequence[UUID]], Awaitable[
 TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 NamedTransferPoster = Callable[[AsyncSession, UUID, Sequence[AtomicTransaction]], Awaitable[int]]
 ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awaitable[int]]
+PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
 
@@ -98,6 +103,7 @@ class StatementPostingDependencies:
     disposition_mode: DispositionMode
     post_named_transfers: NamedTransferPoster | None = None
     release_reconciliation: ReconciliationRelease | None = None
+    release_positions: PositionRelease | None = None
     base_currency_resolver: BaseCurrencyResolver | None = None
     disposition_orchestrator: DispositionOrchestrator | None = None
 
@@ -280,6 +286,13 @@ async def auto_create_posted_entries_for_statement(
     )
 
 
+def _is_non_cash_securities_account(account: AccountLike | None) -> bool:
+    if account is None:
+        return False
+    code = (getattr(account, "code", None) or "").strip().upper()
+    return code in NON_CASH_ASSET_CODES
+
+
 async def resolve_statement_posting_account(
     db: AsyncSession, statement: StatementSummary, user_id: UUID
 ) -> AccountLike:
@@ -290,43 +303,86 @@ async def resolve_statement_posting_account(
             error_id="missing_statement_currency",
         )
 
+    existing_account = (
+        await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
+        if statement.account_id
+        else None
+    )
+    if statement.account_id and existing_account is None:
+        raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
+    non_securities_account_id = None if _is_non_cash_securities_account(existing_account) else statement.account_id
+
     source = await get_current_statement_extraction_result(
         db, user_id=user_id, statement_id=statement.id, statement=statement
     )
     document = (
         await db.get(UploadedDocument, statement.uploaded_document_id) if statement.uploaded_document_id else None
     )
-    if is_bank_custody_source(source, document) and statement.institution and statement.account_last4:
+    if (
+        is_bank_custody_source(source, document)
+        and not _is_non_cash_securities_account(existing_account)
+        and statement.institution
+        and statement.account_last4
+    ):
         resolved_account = await resolve_bank_custody_account(
             db,
             user_id=user_id,
             institution=statement.institution,
             account_last4=statement.account_last4,
             currency=currency,
-            account_id=statement.account_id,
+            account_id=non_securities_account_id,
             create_if_missing=False,
         )
         statement.account_id = resolved_account.id
         await db.flush()
         return resolved_account
 
-    if statement.account_id:
-        account = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
-        if account is None:
-            raise ValidationFailedError(
-                "Statement account mapping is invalid. Confirm the target account before posting."
+    if _is_non_cash_securities_account(existing_account) and statement.institution:
+        inst = statement.institution.strip()
+        last4 = (statement.account_last4 or "").strip()
+        cash_account: AccountLike | None = None
+        if last4:
+            cash_account = await find_bound_bank_custody_account(
+                db,
+                user_id=user_id,
+                institution=inst,
+                account_last4=last4,
+                currency=currency,
             )
-        if account.type not in (AccountType.ASSET, AccountType.LIABILITY) or not account.is_active:
+        if cash_account is None:
+            target_name = f"{inst} *{last4}" if last4 else f"{inst} Cash"
+            matching_accounts = [
+                acct
+                for acct in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
+                if acct.name == target_name
+                and acct.is_active
+                and acct.currency == currency
+                and not _is_non_cash_securities_account(acct)
+            ]
+            if len(matching_accounts) == 1:
+                cash_account = matching_accounts[0]
+        if (
+            cash_account is not None
+            and cash_account.is_active
+            and cash_account.currency == currency
+            and not _is_non_cash_securities_account(cash_account)
+        ):
+            statement.account_id = cash_account.id
+            await db.flush()
+            return cash_account
+
+    if existing_account is not None and not _is_non_cash_securities_account(existing_account):
+        if existing_account.type not in (AccountType.ASSET, AccountType.LIABILITY) or not existing_account.is_active:
             raise ValidationFailedError(
                 "Statement account mapping must reference an active asset or liability account. "
                 "Confirm the target account before posting."
             )
-        if account.currency != currency:
+        if existing_account.currency != currency:
             raise ValidationFailedError(
                 "Statement account mapping must match the statement currency. "
                 "Confirm the target account before posting."
             )
-        return account
+        return existing_account
 
     if not (statement.institution or "").strip() or not (statement.account_last4 or "").strip():
         raise ValidationFailedError(
@@ -352,28 +408,48 @@ async def create_statement_account_from_confirmation(
         opening_balance=statement.opening_balance,
         closing_balance=statement.closing_balance,
     )
+    existing_account = (
+        await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
+        if statement.account_id
+        else None
+    )
+    if statement.account_id and existing_account is None:
+        raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
+    is_securities_account = _is_non_cash_securities_account(existing_account)
+    non_securities_account_id = None if is_securities_account else statement.account_id
+
     if statement.institution and statement.account_last4 and statement.currency:
-        source = await get_current_statement_extraction_result(
-            db, user_id=user_id, statement_id=statement.id, statement=statement
-        )
-        if is_bank_custody_source(source, document):
-            resolved = await resolve_bank_custody_account(
+        if is_securities_account:
+            bound_cash = await find_bound_bank_custody_account(
                 db,
                 user_id=user_id,
                 institution=statement.institution,
                 account_last4=statement.account_last4,
                 currency=statement.currency,
-                account_id=statement.account_id,
-                account_type=custody_account_type,
             )
-            statement.account_id = resolved.id
-            await db.flush()
-            return resolved
-    if statement.account_id:
-        account = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
-        if account:
-            return account
-        raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
+            if bound_cash is not None and not _is_non_cash_securities_account(bound_cash):
+                statement.account_id = bound_cash.id
+                await db.flush()
+                return bound_cash
+        else:
+            source = await get_current_statement_extraction_result(
+                db, user_id=user_id, statement_id=statement.id, statement=statement
+            )
+            if is_bank_custody_source(source, document):
+                resolved = await resolve_bank_custody_account(
+                    db,
+                    user_id=user_id,
+                    institution=statement.institution,
+                    account_last4=statement.account_last4,
+                    currency=statement.currency,
+                    account_id=non_securities_account_id,
+                    account_type=custody_account_type,
+                )
+                statement.account_id = resolved.id
+                await db.flush()
+                return resolved
+    if existing_account is not None and not is_securities_account:
+        return existing_account
 
     currency = (statement.currency or "").strip().upper()
     if not currency:
@@ -390,6 +466,8 @@ async def create_statement_account_from_confirmation(
         )
     if statement.account_last4:
         account_name = f"{account_name} *{statement.account_last4.strip()}"
+    elif is_securities_account:
+        account_name = f"{account_name} Cash"
 
     created = await account_service.get_or_create_named_account(
         db,
@@ -398,6 +476,7 @@ async def create_statement_account_from_confirmation(
         account_type=custody_account_type,
         currency=currency,
         code="AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK",
+        exclude_codes=tuple(sorted(NON_CASH_ASSET_CODES)),
         description=f"Created from confirmed statement import {source_filename}",
     )
     statement.account_id = created.id
@@ -564,6 +643,14 @@ async def release_statement_ledger_effects(
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"statement-release:{user_id}"}
     )
+    affected_assets = await release_atomic_positions_for_statement(
+        db,
+        user_id=user_id,
+        statement_id=statement.id,
+        uploaded_document_id=statement.uploaded_document_id,
+    )
+    if affected_assets and dependencies is not None and dependencies.release_positions is not None:
+        await dependencies.release_positions(db, user_id, affected_assets)
     owned = await statement_owned_transaction_ids(
         db, statement, user_id, was_approved=was_approved, tolerate_unresolved_rows=tolerate_unresolved_rows
     )

@@ -7,20 +7,27 @@ portfolio-owned; the valuation-snapshot half lives in
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, InvalidCurrencyError
 from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
 from src.extraction import list_latest_atomic_positions_by_asset_broker
-from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
-from src.ledger import AccountLike, AccountType, account_service
+from src.portfolio.orm.portfolio import (
+    CostBasisMethod,
+    DividendIncome,
+    InvestmentTransaction,
+    InvestmentTransactionType,
+    ManagedPosition,
+    PositionStatus,
+)
+from src.ledger import AccountLike, AccountType, account_service, list_account_names_by_ids
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
-from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType
 
 logger = get_logger(__name__)
 
@@ -258,3 +265,146 @@ class PositionService:
         for position in positions:
             position.cost_basis_method = cost_basis_method
         return len(positions)
+
+
+async def cleanup_positions_after_snapshot_release(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    affected_assets: Sequence[tuple[str, str | None]],
+) -> int:
+    """Reconcile or remove managed positions after statement snapshots are deleted or detached (#2962)."""
+    if not affected_assets:
+        return 0
+
+    asset_names = {asset for asset, _broker in affected_assets}
+    affected_keys = {(asset, (broker or "").strip().lower()) for asset, broker in affected_assets}
+    affected_wildcard_assets = {asset for asset, broker in affected_assets if not (broker or "").strip()}
+
+    positions = list(
+        (
+            await db.scalars(
+                select(ManagedPosition).where(
+                    ManagedPosition.user_id == user_id,
+                    ManagedPosition.asset_identifier.in_(asset_names),
+                )
+            )
+        ).all()
+    )
+    if not positions:
+        return 0
+
+    account_names = await list_account_names_by_ids(db, user_id=user_id, account_ids={p.account_id for p in positions})
+    remaining_snapshots = await list_latest_atomic_positions_by_asset_broker(
+        db,
+        user_id,
+        asset_identifiers=asset_names,
+    )
+    snap_by_key = {(snap.asset_identifier, (snap.broker or "").strip().lower()): snap for snap in remaining_snapshots}
+    pos_ids = [pos.id for pos in positions]
+    txns = list(
+        (
+            await db.scalars(
+                select(InvestmentTransaction)
+                .where(
+                    InvestmentTransaction.user_id == user_id,
+                    InvestmentTransaction.position_id.in_(pos_ids),
+                )
+                .order_by(InvestmentTransaction.transaction_date.asc(), InvestmentTransaction.created_at.asc())
+            )
+        ).all()
+    )
+    txns_by_pos: dict[UUID, list[InvestmentTransaction]] = {}
+    for txn in txns:
+        if txn.position_id is not None:
+            txns_by_pos.setdefault(txn.position_id, []).append(txn)
+
+    div_counts = {
+        pid: cnt
+        for pid, cnt in (
+            await db.execute(
+                select(DividendIncome.position_id, func.count())
+                .where(DividendIncome.user_id == user_id, DividendIncome.position_id.in_(pos_ids))
+                .group_by(DividendIncome.position_id)
+            )
+        ).all()
+        if pid is not None
+    }
+
+    changed = 0
+    for position in positions:
+        meta_broker = str((position.position_metadata or {}).get("broker") or "").strip().lower()
+        acct_broker = (account_names.get(position.account_id) or "").strip().lower()
+        matches_affected = (
+            position.asset_identifier in affected_wildcard_assets
+            or (position.asset_identifier, meta_broker) in affected_keys
+            or (position.asset_identifier, acct_broker) in affected_keys
+        )
+        if not matches_affected:
+            continue
+
+        snap = snap_by_key.get((position.asset_identifier, meta_broker)) or snap_by_key.get(
+            (position.asset_identifier, acct_broker)
+        )
+        if snap is not None:
+            snapshot_qty = Quantity(snap.quantity, ASSET_QUANTITY_UNIT).quantize()
+            snapshot_ccy = _resolve_snapshot_currency(snap.currency, asset_identifier=snap.asset_identifier).code
+            position.quantity = snap.quantity
+            if position.currency != snapshot_ccy:
+                position.cost_basis = None
+            position.currency = snapshot_ccy
+            position.position_metadata = {
+                **(position.position_metadata or {}),
+                "broker": snap.broker,
+                "latest_snapshot_date": snap.snapshot_date.isoformat(),
+                "latest_snapshot_quantity": str(snap.quantity),
+            }
+            if snapshot_qty.is_zero():
+                position.status = PositionStatus.DISPOSED
+                position.disposal_date = snap.snapshot_date
+            else:
+                position.status = PositionStatus.ACTIVE
+                position.disposal_date = None
+            changed += 1
+            continue
+
+        pos_txns = txns_by_pos.get(position.id, [])
+        if not pos_txns and div_counts.get(position.id, 0) == 0:
+            await db.delete(position)
+            changed += 1
+            continue
+
+        net_qty = Decimal("0")
+        net_cost = Decimal("0.00")
+        last_trade_date = position.acquisition_date
+        for txn in pos_txns:
+            if txn.transaction_type == InvestmentTransactionType.BUY:
+                net_qty += Decimal(txn.quantity or 0)
+                net_cost += Decimal(txn.cost_basis or 0)
+                last_trade_date = txn.transaction_date
+            elif txn.transaction_type == InvestmentTransactionType.SELL:
+                net_qty -= Decimal(txn.quantity or 0)
+                net_cost -= Decimal(txn.cost_basis or 0)
+                last_trade_date = txn.transaction_date
+        quantized_qty = Quantity(max(net_qty, Decimal("0")), ASSET_QUANTITY_UNIT).quantize()
+        position.quantity = quantized_qty.value
+        position.cost_basis = (
+            max(net_cost, Decimal("0.00"))
+            if any(t.transaction_type == InvestmentTransactionType.BUY for t in pos_txns)
+            else None
+        )
+        meta = dict(position.position_metadata or {})
+        meta.pop("latest_snapshot_date", None)
+        meta.pop("latest_snapshot_quantity", None)
+        position.position_metadata = meta or None
+        if quantized_qty.is_zero():
+            position.status = PositionStatus.DISPOSED
+            position.disposal_date = last_trade_date
+        else:
+            position.status = PositionStatus.ACTIVE
+            position.disposal_date = None
+        changed += 1
+
+    if changed:
+        await db.flush()
+    return changed

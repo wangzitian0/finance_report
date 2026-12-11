@@ -42,6 +42,7 @@ class TradeOrder:
     fx_rate: Decimal | None = None
     source_id: UUID | None = None
     cost_basis_method: CostBasisMethodValue = "FIFO"
+    base_currency: str | None = None
 
     def __post_init__(self) -> None:
         if self.quantity.unit.code != INVESTMENT_QUANTITY_UNIT:
@@ -64,6 +65,7 @@ class TradeOrder:
         fx_rate: Decimal | None = None,
         source_id: UUID | None = None,
         cost_basis_method: CostBasisMethodValue = "FIFO",
+        base_currency: str | None = None,
     ) -> TradeOrder:
         """Construct a dimension-safe order from an API/import payload."""
         return cls(
@@ -75,6 +77,7 @@ class TradeOrder:
             fx_rate=fx_rate,
             source_id=source_id,
             cost_basis_method=cost_basis_method,
+            base_currency=base_currency,
         )
 
 
@@ -110,6 +113,7 @@ class DividendEvent:
     fx_rate: Decimal | None = None
     source_id: UUID | None = None
     dividend_type: str = "ordinary"
+    base_currency: str | None = None
 
     def __post_init__(self) -> None:
         if self.gross_amount.currency != self.withholding_tax.currency:
@@ -127,6 +131,7 @@ class DividendEvent:
         fx_rate: Decimal | None = None,
         source_id: UUID | None = None,
         dividend_type: str = "ordinary",
+        base_currency: str | None = None,
     ) -> DividendEvent:
         """Construct a dimension-safe dividend from an API/import payload."""
         return cls(
@@ -137,4 +142,5 @@ class DividendEvent:
             fx_rate=fx_rate,
             source_id=source_id,
             dividend_type=dividend_type,
+            base_currency=base_currency,
         )
