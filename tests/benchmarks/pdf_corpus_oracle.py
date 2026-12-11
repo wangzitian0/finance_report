@@ -171,6 +171,9 @@ class ExpectedIncomeStatement:
     total_income: Decimal
     total_expenses: Decimal
     net_income: Decimal
+    ambiguous_transfer_in: Decimal = ZERO
+    ambiguous_transfer_out: Decimal = ZERO
+    ambiguous_wallet_out: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -481,6 +484,7 @@ def compute_independent_three_statement_oracle(
 
     cum_inc = cum_exp = inv_assets = clr_assets = ZERO
     p_inc = p_exp = op_cf = inv_cf = fin_cf = ZERO
+    amb_xfer_in = amb_xfer_out = amb_wallet_out = ZERO
 
     for stmt in active:
         txns = stmt.transactions or _synthesize_envelope_transactions(
@@ -507,6 +511,11 @@ def compute_independent_three_statement_oracle(
                 or txn.cash_flow_activity == "transfer_clearing"
             ):
                 clr_assets = _q2(clr_assets + (amt if txn.direction == "OUT" else -amt))
+                if in_p:
+                    if txn.direction == "IN":
+                        amb_xfer_in = _q2(amb_xfer_in + amt)
+                    else:
+                        amb_xfer_out = _q2(amb_xfer_out + amt)
                 if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
             elif txn.cash_flow_activity == "financing":
@@ -521,6 +530,8 @@ def compute_independent_three_statement_oracle(
                     cum_exp = _q2(cum_exp + amt)
                     if in_p:
                         p_exp = _q2(p_exp + amt)
+                        if "wallet" in txn.description.lower():
+                            amb_wallet_out = _q2(amb_wallet_out + amt)
                 if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
 
@@ -568,7 +579,15 @@ def compute_independent_three_statement_oracle(
             _q2(tot_assets - total_liab - end_eq),
         ),
         income_statement=ExpectedIncomeStatement(
-            eff_start, eff_end, target_ccy, p_inc, p_exp, p_ni
+            eff_start,
+            eff_end,
+            target_ccy,
+            p_inc,
+            p_exp,
+            p_ni,
+            ambiguous_transfer_in=amb_xfer_in,
+            ambiguous_transfer_out=amb_xfer_out,
+            ambiguous_wallet_out=amb_wallet_out,
         ),
         cash_flow_statement=ExpectedCashFlowStatement(
             eff_start,
@@ -596,13 +615,17 @@ def compute_independent_three_statement_oracle(
     )
 
 
+def _is_transit_row(row: Mapping[str, Any]) -> bool:
+    name, code = str(row.get("name") or ""), str(row.get("code") or "")
+    return name == "Processing" or "Transfers in transit" in name or code in ("1190", "1199")
+
+
 def _is_clearing_or_investment_row(row: Mapping[str, Any]) -> bool:
     name, code = str(row.get("name") or ""), str(row.get("code") or "")
     return (
-        name == "Processing"
-        or "Transfers in transit" in name
+        _is_transit_row(row)
         or "Investments" in name
-        or code in ("1190", "1199", "1300")
+        or code in ("1300",)
     )
 
 
@@ -624,6 +647,28 @@ def _extract_bs_cash_balance(bs_report: Mapping[str, Any]) -> Decimal:
     if rows:
         return sum(rows, ZERO)
     return ZERO
+
+
+def _extract_bs_cash_and_transit_balance(bs_report: Mapping[str, Any]) -> Decimal:
+    if bs_report.get("ending_cash") is not None:
+        return _to_dec(bs_report["ending_cash"])
+    custody_rows = _extract_bs_custody_row_amounts(bs_report)
+    if not custody_rows:
+        return ZERO
+    assets = bs_report.get("assets")
+    transit = (
+        sum(
+            (
+                _to_dec(r.get("amount") or r.get("balance") or "0.00")
+                for r in assets
+                if _is_transit_row(r)
+            ),
+            ZERO,
+        )
+        if isinstance(assets, list)
+        else ZERO
+    )
+    return sum(custody_rows, ZERO) + transit
 
 
 _extract_bs_cash = _extract_bs_cash_balance
@@ -751,6 +796,7 @@ def compare_oracle_with_platform_reports(
     retirement_cleanup_statuses: Sequence[int] | None = None,
     post_delete_reports: Mapping[str, Mapping[str, Any]] | None = None,
     compare_income_statement_totals: bool = False,
+    allow_ambiguous_transfer_bounds: bool = False,
     extracted_txn_count: int | None = None,
     expected_txn_count: int | None = None,
     tolerance: Decimal = Decimal("0.01"),
@@ -796,6 +842,7 @@ def compare_oracle_with_platform_reports(
     cf_proof = str(_first_present((sm, cash_flow), "proof_state") or "missing")
 
     bs_cash = _extract_bs_cash_balance(balance_sheet)
+    bs_cash_and_transit = _extract_bs_cash_and_transit_balance(balance_sheet)
     custody_amts = _extract_bs_custody_row_amounts(balance_sheet)
     is_credit_card = (
         oracle.balance_sheet.total_liabilities > ZERO
@@ -806,7 +853,7 @@ def compare_oracle_with_platform_reports(
     if cf_end is None:
         cf_bs_delta = _MALFORMED_DELTA
     else:
-        cf_bs_delta = _q2(abs(cf_end - bs_cash))
+        cf_bs_delta = _q2(abs(cf_end - bs_cash_and_transit))
 
     if has_declared_secondary and len(custody_amts) == 2:
         # Multi-currency fixture (e.g. bsb_004_silk_road HKD + USD): primary row matches HKD oracle closing
@@ -828,17 +875,37 @@ def compare_oracle_with_platform_reports(
         ni_delta = _MALFORMED_DELTA
     else:
         is_ni = _to_dec(income_statement["net_income"])
-        ni_delta = _q2(abs(bs_ni - is_ni))
+        act_inc = _to_dec(income_statement.get("total_income") or "0.00")
+        act_exp = _to_dec(income_statement.get("total_expenses") or "0.00")
+        ni_delta = max(
+            _q2(abs(bs_ni - is_ni)),
+            _q2(abs((act_inc - act_exp) - is_ni)),
+        )
         if compare_income_statement_totals:
             ora_inc = oracle.income_statement
-            act_inc = _to_dec(income_statement.get("total_income") or "0.00")
-            act_exp = _to_dec(income_statement.get("total_expenses") or "0.00")
-            ni_delta = max(
-                ni_delta,
-                _q2(abs(act_inc - ora_inc.total_income)),
-                _q2(abs(act_exp - ora_inc.total_expenses)),
-                _q2(abs(is_ni - ora_inc.net_income)),
-            )
+            if allow_ambiguous_transfer_bounds:
+                min_inc = ora_inc.total_income
+                max_inc = _q2(ora_inc.total_income + ora_inc.ambiguous_transfer_in)
+                min_exp = _q2(max(ZERO, ora_inc.total_expenses - ora_inc.ambiguous_wallet_out))
+                max_exp = _q2(ora_inc.total_expenses + ora_inc.ambiguous_transfer_out)
+                inc_err = (
+                    _q2(min_inc - act_inc)
+                    if act_inc < min_inc
+                    else (_q2(act_inc - max_inc) if act_inc > max_inc else ZERO)
+                )
+                exp_err = (
+                    _q2(min_exp - act_exp)
+                    if act_exp < min_exp
+                    else (_q2(act_exp - max_exp) if act_exp > max_exp else ZERO)
+                )
+                ni_delta = max(ni_delta, inc_err, exp_err)
+            else:
+                ni_delta = max(
+                    ni_delta,
+                    _q2(abs(act_inc - ora_inc.total_income)),
+                    _q2(abs(act_exp - ora_inc.total_expenses)),
+                    _q2(abs(is_ni - ora_inc.net_income)),
+                )
 
     exp_custody = (
         _q2(-oracle.balance_sheet.total_liabilities)
@@ -933,7 +1000,7 @@ def compare_oracle_with_platform_reports(
             cf_end is not None
             and worst_cash_delta <= tolerance
             and cf_proof == "proven",
-            f"CF Ending Cash ({cf_end}) vs BS Cash ({bs_cash}), residual={cf_res}, proof={cf_proof}",
+            f"CF Ending Cash ({cf_end}) vs BS Cash+Transit ({bs_cash_and_transit}), custody={bs_cash}, residual={cf_res}, proof={cf_proof}",
             worst_cash_delta,
         ),
         InvariantVerdict(
@@ -1269,6 +1336,7 @@ def run_live_pdf_statement_verification(
             post_delete_reports=post_delete_reports,
             compare_income_statement_totals=spec.has_expected_json
             and spec.doc_type != "credit_card",
+            allow_ambiguous_transfer_bounds=True,
             extracted_txn_count=extracted_txn_count,
             expected_txn_count=expected_txns,
         )

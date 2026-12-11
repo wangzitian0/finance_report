@@ -1746,7 +1746,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
 
         first_media = await _load_batch(0)
         context_page: dict[str, Any] | None = first_media[0] if first_media else None
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(2)
         load_lock = asyncio.Lock()
         run_checkpoints = total_pages > 3 and not allow_multiple_accounts
 

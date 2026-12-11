@@ -289,37 +289,36 @@ async def generate_balance_sheet(
             quantize=False,
         )
         cta_adjustment = _quantize_money(cta_unrounded)
-        if cta_adjustment != Decimal("0.00") or unrealized_fx != Decimal("0.00") or cta_unrounded != Decimal("0"):
-            ledger_assets_raw = sum(
-                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.ASSET),
-                Decimal("0"),
-            )
-            ledger_liabilities_raw = sum(
-                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.LIABILITY),
-                Decimal("0"),
-            )
-            ledger_equity_raw = sum(
-                (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.EQUITY),
-                Decimal("0"),
-            )
-            unrounded_delta = ledger_assets_raw - (
-                ledger_liabilities_raw + ledger_equity_raw + net_income_raw + unrealized_fx_raw + cta_unrounded
-            )
-            rounding_residual = calculate_balance_sheet_equation(
-                total_assets=total_assets,
-                total_liabilities=total_liabilities,
-                total_equity=total_equity,
-                net_income=net_income,
-                unrealized_fx=unrealized_fx,
-                net_worth_adjustment=net_worth_adjustment,
-                cta_adjustment=cta_adjustment,
-            ).equation_delta
-            cta_adjustment = absorb_translation_rounding(
-                cta_adjustment=cta_adjustment,
-                residual=rounding_residual,
-                rounded_figure_count=len(assets) + len(liabilities) + len(equity) + 4,
-                unrounded_delta=unrounded_delta,
-            )
+        ledger_assets_raw = sum(
+            (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.ASSET),
+            Decimal("0"),
+        )
+        ledger_liabilities_raw = sum(
+            (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.LIABILITY),
+            Decimal("0"),
+        )
+        ledger_equity_raw = sum(
+            (balances.get(acc.id, Decimal("0")) for acc in accounts if acc.type == AccountType.EQUITY),
+            Decimal("0"),
+        )
+        unrounded_delta = ledger_assets_raw - (
+            ledger_liabilities_raw + ledger_equity_raw + net_income_raw + unrealized_fx_raw + cta_unrounded
+        )
+        rounding_residual = calculate_balance_sheet_equation(
+            total_assets=total_assets,
+            total_liabilities=total_liabilities,
+            total_equity=total_equity,
+            net_income=net_income,
+            unrealized_fx=unrealized_fx,
+            net_worth_adjustment=net_worth_adjustment,
+            cta_adjustment=cta_adjustment,
+        ).equation_delta
+        cta_adjustment = absorb_translation_rounding(
+            cta_adjustment=cta_adjustment,
+            residual=rounding_residual,
+            rounded_figure_count=len(assets) + len(liabilities) + len(equity) + 4,
+            unrounded_delta=unrounded_delta,
+        )
     else:
         cta_adjustment = Decimal("0.00")
 
