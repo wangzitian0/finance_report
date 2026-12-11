@@ -549,7 +549,11 @@ async def test_manifest_driven_full_validate(
             extra["analytics"].call_count,
             extra["market_data"].call_count,
         ) == (1, 1, 1, 0, 0)
-    assert set(Bootloader._health_checks(EnvironmentTier.STAGING)) == {
+    from src.runtime import ADVISORY_DEPENDENCIES
+
+    assert (
+        set(Bootloader._required_checks(EnvironmentTier.STAGING)[0]) | {dep.name for dep in ADVISORY_DEPENDENCIES}
+    ) == {
         "database",
         "object_storage",
         "cache",

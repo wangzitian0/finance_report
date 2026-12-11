@@ -15,12 +15,10 @@ from src.config import (
     LOCAL_TIERS,
     Settings,
     build_env_manifest,
-    is_protected_tier,
     settings,
 )
 from src.observability import get_logger
 from src.runtime import (
-    ADVISORY_DEPENDENCIES,
     DEPENDENCY_MANIFEST,
     AnalyticsCheck,
     DatabaseCheck,
@@ -91,16 +89,6 @@ class Bootloader:
         required = DEPENDENCY_MANIFEST.required_for(tier)
         probed = {name: _PROBE_METHODS[name] for name in required if name in _PROBE_METHODS}
         return probed, sorted(required - probed.keys())
-
-    @staticmethod
-    def _health_checks(tier: EnvironmentTier) -> dict[str, str]:
-        """Return all probe methods for ``/health``: required checks plus advisory 3rd-party probes on VPS tiers."""
-        probed, _ = Bootloader._required_checks(tier)
-        checks = dict(probed)
-        if tier in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
-            for dep in ADVISORY_DEPENDENCIES:
-                checks.setdefault(dep.name, _PROBE_METHODS[dep.name])
-        return checks
 
     @staticmethod
     async def validate(mode: BootMode = BootMode.CRITICAL, tier: EnvironmentTier | None = None) -> bool:
@@ -176,53 +164,6 @@ class Bootloader:
         return app_url.startswith("https://") and "localhost" not in app_url and "127.0.0.1" not in app_url
 
     @staticmethod
-    def _assert_sdk_environment(*, is_protected: bool = False) -> None:
-        manifest = build_env_manifest()
-        effective_environ = dict(os.environ)
-        missing_injected: list[str] = []
-        for field in manifest.fields:
-            model_field = Settings.model_fields.get(field.field)
-            if model_field is None:
-                continue
-            extra = model_field.json_schema_extra
-            injected = isinstance(extra, dict) and bool(extra.get("injected", False))
-            if not (field.required or injected) or field.empty_ok:
-                continue
-            val = getattr(settings, field.field, None)
-            if isinstance(val, str):
-                if not val.strip():
-                    effective_environ.pop(field.env, None)
-                    if is_protected and injected:
-                        missing_injected.append(field.env)
-                elif field.env not in effective_environ:
-                    effective_environ[field.env] = val.strip()
-            elif val is None:
-                effective_environ.pop(field.env, None)
-                if is_protected and injected:
-                    missing_injected.append(field.env)
-            else:
-                effective_environ.setdefault(field.env, str(val))
-        if missing_injected:
-            raise RuntimeError(
-                f"environment lacks {len(missing_injected)} value(s) manifest declares: "
-                f"{', '.join(sorted(missing_injected))} -- names only; the deployment must inject them (#759)"
-            )
-        try:
-            raw_env = str(effective_environ.get("ENVIRONMENT", "") or getattr(settings, "environment", "") or "")
-            gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
-            resolved_tier = resolve_tier_or_production(raw_env, github_actions=gh_actions)
-            assert_env(manifest, environ=effective_environ, tier=resolved_tier)
-        except (RuntimeError, ValueError) as exc:
-            _, _, missing_part = str(exc).partition(" variable(s): ")
-            missing = [item.strip() for item in missing_part.split(",") if item.strip()]
-            if not missing:
-                raise
-            raise RuntimeError(
-                f"environment lacks {len(missing)} value(s) manifest declares: "
-                f"{', '.join(missing)} -- names only; the deployment must inject them (#759)"
-            ) from exc
-
-    @staticmethod
     def _check_llm_roles(environment: str, *, github_actions: bool | None = None) -> bool:
         """Refuse an invalid model role at start, and a pinned role outside production, local_dev, and local_test."""
         try:
@@ -255,7 +196,25 @@ class Bootloader:
             database_url = settings.database_url
             environment = str(getattr(settings, "environment", "")).lower()
             is_protected = Bootloader._is_protected_runtime(environment)
-            Bootloader._assert_sdk_environment(is_protected=is_protected_tier(environment))
+            manifest = build_env_manifest()
+            raw_env = str(getattr(settings, "environment", "") or os.environ.get("ENVIRONMENT", "") or "")
+            gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            resolved_tier = resolve_tier_or_production(raw_env, github_actions=gh_actions)
+            effective_environ = dict(os.environ)
+            for field in manifest.fields:
+                if not (field.required or resolved_tier in field.required_in) or field.empty_ok:
+                    continue
+                val = getattr(settings, field.field, None)
+                if isinstance(val, str):
+                    if not val.strip():
+                        effective_environ.pop(field.env, None)
+                    elif field.env not in effective_environ:
+                        effective_environ[field.env] = val.strip()
+                elif val is None:
+                    effective_environ.pop(field.env, None)
+                else:
+                    effective_environ.setdefault(field.env, str(val))
+            assert_env(manifest, environ=effective_environ, tier=resolved_tier)
             if not Bootloader._check_llm_roles(environment):
                 return False
             if is_protected:

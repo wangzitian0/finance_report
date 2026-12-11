@@ -174,7 +174,7 @@ def _init_otel_instrumentation() -> None:
         logger.warning("OTEL instrumentation not available", exc_info=True)
 
 
-_PROBE_PATHS = frozenset({"/health"})
+_PROBE_PATHS = frozenset({"/health", "/api/health"})
 _RATE_LIMIT_EXEMPT_PATHS = _PROBE_PATHS | frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
 

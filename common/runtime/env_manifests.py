@@ -42,6 +42,7 @@ REQUIRED_HOOK_CELLS = tuple(
 # Names that hook checks read and that no settings model declares.
 HOOK_ONLY_ENV_KEYS = frozenset(
     {
+        "APP_URL",
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD",
         "PROD_SMOKE_EMAIL",

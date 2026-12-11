@@ -1,6 +1,7 @@
 {
   "schema_version": 3,
   "service": "finance_report/app",
+  "inherit": "sdk",
   "schema_check": {
     "image_repository": "ghcr.io/wangzitian0/finance_report-backend",
     "metadata": "src.database:Base.metadata",

@@ -224,12 +224,14 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         assert len(errors) == 1 and "schema_version" in errors[0], errors
 
     payload = _hooks_payload()
+    payload.pop("inherit", None)
     removed = {"core_e2e", "ai_provider_connectivity", "pdf_worker_parse_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     errors = gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
 
     payload = _hooks_payload()
+    payload.pop("inherit", None)
     payload["checks"] = [
         c for c in payload["checks"] if c["id"] != "prod_readonly_smoke"
     ]
@@ -248,6 +250,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     )
 
     hooks = RuntimeHooksManifest.from_file(HOOKS_PATH)
+    assert hooks.inherit == "sdk"
     check_ids = [c.id for c in hooks.checks]
     assert "touched_files" not in check_ids
 
@@ -263,8 +266,9 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         <= CELL_POLICIES["local.pre"].budget_seconds
     )
     assert [c.id for c in checks_for("ci.pre")] == ["local_backend_contracts"]
-    assert [c.id for c in checks_for("preview.post")] == ["core_e2e"]
+    assert [c.id for c in checks_for("preview.post")] == ["health", "core_e2e"]
     assert [c.id for c in checks_for("staging.post")] == [
+        "health",
         "core_e2e",
         "ai_provider_connectivity",
         "pdf_worker_parse_smoke",
@@ -273,8 +277,9 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         sum(c.timeout_seconds for c in checks_for("staging.post"))
         <= CELL_POLICIES["staging.post"].budget_seconds
     )
-    assert [c.id for c in checks_for("prod.post")] == ["prod_readonly_smoke"]
+    assert [c.id for c in checks_for("prod.post")] == ["health", "prod_readonly_smoke"]
     assert [c.id for c in checks_for("scheduled_audit")] == [
+        "health",
         "core_e2e",
         "ai_provider_connectivity",
         "staging_ai_ocr",

@@ -365,6 +365,8 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
+_PROTECTED_REQUIRED_TIERS = (EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION)
+
 ENV_SOURCE_CLASSES: dict[str, dict[str, object]] = {
     "database_url": {"sensitive": True, "required": True},
     "redis_url": {"sensitive": True, "empty_ok": True},
@@ -373,6 +375,13 @@ ENV_SOURCE_CLASSES: dict[str, dict[str, object]] = {
     **{k: {"sensitive": True, "empty_ok": True} for k in ("s3_public_access_key", "s3_public_secret_key")},
     **{k: {"empty_ok": True} for k in ("s3_public_bucket", "openpanel_client_id", "openpanel_environment")},
 }
+for _field_name, (_group, _flags, _desc) in _FIELD_SPECS.items():
+    if "i" in _flags:
+        _entry = ENV_SOURCE_CLASSES.get(_field_name)
+        if _entry is None:
+            ENV_SOURCE_CLASSES[_field_name] = {"required_in": _PROTECTED_REQUIRED_TIERS}
+        elif not _entry.get("required") and not _entry.get("empty_ok"):
+            _entry.setdefault("required_in", _PROTECTED_REQUIRED_TIERS)
 
 
 def build_env_manifest() -> EnvironmentManifest:
