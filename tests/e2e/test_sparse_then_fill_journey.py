@@ -253,6 +253,7 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 ),
                 wait_until="domcontentloaded",
             )
+            await page.get_by_role("button", name="US-like").click()
             readiness_card = page.locator("#package-readiness")
             await expect(readiness_card).to_contain_text(
                 "Statement continuity gap", timeout=30000
