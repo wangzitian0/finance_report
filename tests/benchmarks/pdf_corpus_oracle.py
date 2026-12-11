@@ -29,8 +29,12 @@ from tests.benchmarks.benchmark_summary import sanitize_for_json, write_utf8_ato
 from tests.fixtures.provider_review import wait_for_statement_runs_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MANIFEST_PATH = REPO_ROOT / "tests" / "fixtures" / "benchmarks" / "manifest.yaml"
-DEFAULT_RATCHET_POLICY_PATH = REPO_ROOT / "tests" / "fixtures" / "benchmarks" / "ratchet_policy.json"
+DEFAULT_MANIFEST_PATH = (
+    REPO_ROOT / "tests" / "fixtures" / "benchmarks" / "manifest.yaml"
+)
+DEFAULT_RATCHET_POLICY_PATH = (
+    REPO_ROOT / "tests" / "fixtures" / "benchmarks" / "ratchet_policy.json"
+)
 PENNY = Decimal("0.01")
 ZERO = Decimal("0.00")
 
@@ -50,7 +54,9 @@ SEVEN_ACCOUNTING_INVARIANTS: tuple[str, ...] = (
     "native_vs_translated_fx_consistency",
     "statement_retirement_cleanup",
 )
-NON_PNL_TRANSFER_CATEGORIES = frozenset({"Transfer", "Internal Transfer", "Credit Card Payment"})
+NON_PNL_TRANSFER_CATEGORIES = frozenset(
+    {"Transfer", "Internal Transfer", "Credit Card Payment"}
+)
 
 
 def _q2(value: Decimal) -> Decimal:
@@ -108,6 +114,11 @@ class CorpusStatementSpec:
     net_movement: Decimal
     transactions: tuple[CorpusTransaction, ...] = ()
     download_url: str | None = None
+    has_expected_json: bool = False
+    secondary_account_currency: str | None = None
+    secondary_opening_balance: Decimal | None = None
+    secondary_closing_balance: Decimal | None = None
+    secondary_txn_count: int | None = None
 
     def __post_init__(self) -> None:
         for attr in (
@@ -120,10 +131,19 @@ class CorpusStatementSpec:
             val = getattr(self, attr)
             if isinstance(val, float) or not isinstance(val, Decimal):
                 raise TypeError(f"CorpusStatementSpec.{attr} must be Decimal")
+        for attr in ("secondary_opening_balance", "secondary_closing_balance"):
+            val = getattr(self, attr)
+            if val is not None and (
+                isinstance(val, float) or not isinstance(val, Decimal)
+            ):
+                raise TypeError(f"CorpusStatementSpec.{attr} must be Decimal")
 
     @property
     def balance_chain_delta(self) -> Decimal:
-        return _q2(_q2(self.opening_balance + self.expected_inflows - self.expected_outflows) - self.closing_balance)
+        return _q2(
+            _q2(self.opening_balance + self.expected_inflows - self.expected_outflows)
+            - self.closing_balance
+        )
 
 
 @dataclass(frozen=True)
@@ -174,6 +194,9 @@ class ThreeStatementOracleExpectation:
     cash_flow_statement: ExpectedCashFlowStatement
     statement_chain_deltas: Mapping[str, Decimal] = field(default_factory=dict)
     account_gap_deltas: Mapping[str, Decimal] = field(default_factory=dict)
+    secondary_account_currency: str | None = None
+    secondary_opening_balance: Decimal | None = None
+    secondary_closing_balance: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -225,9 +248,17 @@ def _synthesize_envelope_transactions(
 ) -> tuple[CorpusTransaction, ...]:
     txns: list[CorpusTransaction] = []
     if inflows > ZERO:
-        txns.append(CorpusTransaction(start, "Aggregate Statement Inflows", _q2(inflows), "IN", "Salary"))
+        txns.append(
+            CorpusTransaction(
+                start, "Aggregate Statement Inflows", _q2(inflows), "IN", "Salary"
+            )
+        )
     if outflows > ZERO:
-        txns.append(CorpusTransaction(end, "Aggregate Statement Outflows", _q2(outflows), "OUT", "Expense"))
+        txns.append(
+            CorpusTransaction(
+                end, "Aggregate Statement Outflows", _q2(outflows), "OUT", "Expense"
+            )
+        )
     return tuple(txns)
 
 
@@ -253,7 +284,9 @@ def load_pdf_benchmark_corpus(
                 if inst == "Pingan":
                     cat, act = _classify_pingan_description(desc, d)
                 else:
-                    cat = str(ev.get("suggested_category") or "") or ("Salary" if d == "IN" else "Expense")
+                    cat = str(ev.get("suggested_category") or "") or (
+                        "Salary" if d == "IN" else "Expense"
+                    )
                     act = "operating"
                 txns_list.append(
                     CorpusTransaction(
@@ -269,6 +302,27 @@ def load_pdf_benchmark_corpus(
         else:
             account_key = f"{inst}:{fid}"
             txns = _synthesize_envelope_transactions(p_start, p_end, inflows, outflows)
+
+        sec_ccy = (
+            str(gt["secondary_account_currency"]).strip().upper()
+            if gt.get("secondary_account_currency")
+            else None
+        )
+        sec_open = (
+            _to_dec(str(gt["secondary_opening_balance"]))
+            if gt.get("secondary_opening_balance") is not None
+            else None
+        )
+        sec_close = (
+            _to_dec(str(gt["secondary_closing_balance"]))
+            if gt.get("secondary_closing_balance") is not None
+            else None
+        )
+        sec_txns = (
+            int(gt["secondary_txn_count"])
+            if gt.get("secondary_txn_count") is not None
+            else None
+        )
 
         specs.append(
             CorpusStatementSpec(
@@ -290,7 +344,14 @@ def load_pdf_benchmark_corpus(
                 expected_outflows=outflows,
                 net_movement=_to_dec(str(gt["net_movement"])),
                 transactions=txns,
-                download_url=str(item["download_url"]) if item.get("download_url") else None,
+                download_url=str(item["download_url"])
+                if item.get("download_url")
+                else None,
+                has_expected_json=bool(item.get("expected_json_path")),
+                secondary_account_currency=sec_ccy,
+                secondary_opening_balance=sec_open,
+                secondary_closing_balance=sec_close,
+                secondary_txn_count=sec_txns,
             )
         )
     return tuple(specs)
@@ -305,7 +366,10 @@ def ensure_corpus_pdf(
     """Resolve local PDF fixture, fetching from download_url with strict sha256 check when absent."""
     pdf_path = root_dir / spec.local_path
     if pdf_path.exists():
-        if not spec.download_url or hashlib.sha256(pdf_path.read_bytes()).hexdigest() == spec.sha256:
+        if (
+            not spec.download_url
+            or hashlib.sha256(pdf_path.read_bytes()).hexdigest() == spec.sha256
+        ):
             return pdf_path
     if not spec.download_url:
         raise FileNotFoundError(f"Missing PDF file for {spec.fixture_id}: {pdf_path}")
@@ -321,7 +385,9 @@ def ensure_corpus_pdf(
             f"Downloaded PDF sha256 mismatch for {spec.fixture_id}: expected {spec.sha256}, got {actual_sha}"
         )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(pdf_path.parent), prefix=f".{pdf_path.name}.", suffix=".tmp")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(pdf_path.parent), prefix=f".{pdf_path.name}.", suffix=".tmp"
+    )
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -381,7 +447,9 @@ def compute_independent_three_statement_oracle(
 
     for acc_key, chain in by_account.items():
         first_s, last_s = chain[0], chain[-1]
-        first_open = _convert_currency(first_s.opening_balance, first_s.currency, target_ccy, fx_rates)
+        first_open = _convert_currency(
+            first_s.opening_balance, first_s.currency, target_ccy, fx_rates
+        )
         eq_3199 = _q2(eq_3199 + first_open)
         acc_gap = ZERO
         for ps, ns in zip(chain[:-1], chain[1:], strict=True):
@@ -428,17 +496,21 @@ def compute_independent_three_statement_oracle(
             signed = amt if txn.direction == "IN" else -amt
             in_p = eff_start <= txn.date <= eff_end
             if txn.cash_flow_activity in ("investing_purchase", "investing_sale"):
-                inv_assets = _q2(inv_assets + (amt if txn.cash_flow_activity == "investing_purchase" else -amt))
+                inv_assets = _q2(
+                    inv_assets
+                    + (amt if txn.cash_flow_activity == "investing_purchase" else -amt)
+                )
                 if in_p:
                     inv_cf = _q2(inv_cf + signed)
             elif treat_transfers_as_clearing_asset and (
-                txn.category in NON_PNL_TRANSFER_CATEGORIES or txn.cash_flow_activity == "transfer_clearing"
+                txn.category in NON_PNL_TRANSFER_CATEGORIES
+                or txn.cash_flow_activity == "transfer_clearing"
             ):
                 clr_assets = _q2(clr_assets + (amt if txn.direction == "OUT" else -amt))
-                if in_p:
+                if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
             elif txn.cash_flow_activity == "financing":
-                if in_p:
+                if in_p and stmt.doc_type != "credit_card":
                     fin_cf = _q2(fin_cf + signed)
             else:
                 if txn.direction == "IN":
@@ -449,34 +521,36 @@ def compute_independent_three_statement_oracle(
                     cum_exp = _q2(cum_exp + amt)
                     if in_p:
                         p_exp = _q2(p_exp + amt)
-                if in_p:
+                if in_p and stmt.doc_type != "credit_card":
                     op_cf = _q2(op_cf + signed)
 
     beg_cash = stock_adj = ZERO
     for acc_key, chain in by_account.items():
         first_s = chain[0]
-        first_open = _convert_currency(first_s.opening_balance, first_s.currency, target_ccy, fx_rates)
+        first_open = _convert_currency(
+            first_s.opening_balance, first_s.currency, target_ccy, fx_rates
+        )
         if first_s.doc_type == "credit_card" and first_open < ZERO:
             continue
         if first_s.period_start < eff_start:
             prior = first_open
             for s in chain:
                 if s.period_end < eff_start:
-                    prior = _convert_currency(s.closing_balance, s.currency, target_ccy, fx_rates)
+                    prior = _convert_currency(
+                        s.closing_balance, s.currency, target_ccy, fx_rates
+                    )
             beg_cash = _q2(beg_cash + prior)
         else:
             stock_adj = _q2(stock_adj + first_open + gap_deltas[acc_key])
 
     net_cf = _q2(op_cf + inv_cf + fin_cf)
     cf_end = _q2(beg_cash + net_cf + stock_adj)
-    if cf_end != ending_cash:
-        stock_adj = _q2(ending_cash - beg_cash - net_cf)
-        cf_end = _q2(beg_cash + net_cf + stock_adj)
 
     cum_ni, p_ni = _q2(cum_inc - cum_exp), _q2(p_inc - p_exp)
     tot_assets = _q2(ending_cash + inv_assets + clr_assets)
     tot_eq = _q2(eq_3199 + eq_3198)
     end_eq = _q2(tot_eq + cum_ni)
+    sec_stmt = statements[0] if len(statements) == 1 else None
     return ThreeStatementOracleExpectation(
         balance_sheet=ExpectedBalanceSheet(
             eff_as_of,
@@ -493,7 +567,9 @@ def compute_independent_three_statement_oracle(
             end_eq,
             _q2(tot_assets - total_liab - end_eq),
         ),
-        income_statement=ExpectedIncomeStatement(eff_start, eff_end, target_ccy, p_inc, p_exp, p_ni),
+        income_statement=ExpectedIncomeStatement(
+            eff_start, eff_end, target_ccy, p_inc, p_exp, p_ni
+        ),
         cash_flow_statement=ExpectedCashFlowStatement(
             eff_start,
             eff_end,
@@ -508,6 +584,15 @@ def compute_independent_three_statement_oracle(
         ),
         statement_chain_deltas=chain_deltas,
         account_gap_deltas=gap_deltas,
+        secondary_account_currency=sec_stmt.secondary_account_currency
+        if sec_stmt
+        else None,
+        secondary_opening_balance=sec_stmt.secondary_opening_balance
+        if sec_stmt
+        else None,
+        secondary_closing_balance=sec_stmt.secondary_closing_balance
+        if sec_stmt
+        else None,
     )
 
 
@@ -526,7 +611,9 @@ def _extract_bs_custody_row_amounts(bs_report: Mapping[str, Any]) -> list[Decima
     if not isinstance(assets, list):
         return []
     return [
-        _to_dec(r.get("amount") or r.get("balance") or "0.00") for r in assets if not _is_clearing_or_investment_row(r)
+        _to_dec(r.get("amount") or r.get("balance") or "0.00")
+        for r in assets
+        if not _is_clearing_or_investment_row(r)
     ]
 
 
@@ -542,7 +629,9 @@ def _extract_bs_cash_balance(bs_report: Mapping[str, Any]) -> Decimal:
 _extract_bs_cash = _extract_bs_cash_balance
 
 
-def _extract_bs_custody_closing_balance(bs_report: Mapping[str, Any], *, doc_type: str = "bank_statement") -> Decimal:
+def _extract_bs_custody_closing_balance(
+    bs_report: Mapping[str, Any], *, doc_type: str = "bank_statement"
+) -> Decimal:
     rows = _extract_bs_custody_row_amounts(bs_report)
     if rows:
         return sum(rows, ZERO)
@@ -613,6 +702,45 @@ def _bs_eq_stats(
     )
 
 
+_MALFORMED_DELTA = Decimal("999999.00")
+
+
+def _extract_post_delete_residual(
+    post_delete_reports: Mapping[str, Mapping[str, Any]],
+) -> Decimal | None:
+    """Return max non-zero magnitude across BS/IS/CF after DELETE, or None if a report is missing."""
+    bs = post_delete_reports.get("balance_sheet")
+    inc = post_delete_reports.get("income_statement")
+    cf = post_delete_reports.get("cash_flow")
+    if (
+        not isinstance(bs, Mapping)
+        or not isinstance(inc, Mapping)
+        or not isinstance(cf, Mapping)
+    ):
+        return None
+    if (
+        bs.get("total_assets") is None
+        or inc.get("net_income") is None
+        or not isinstance(cf.get("summary"), Mapping)
+        or cf["summary"].get("ending_cash") is None
+    ):
+        return None
+    sm = cf["summary"]
+    values = [
+        _to_dec(bs.get("total_assets") or "0.00"),
+        _to_dec(bs.get("total_liabilities") or "0.00"),
+        _to_dec(bs.get("total_equity") or "0.00"),
+        _to_dec(bs.get("net_income") or "0.00"),
+        _to_dec(inc.get("total_income") or "0.00"),
+        _to_dec(inc.get("total_expenses") or "0.00"),
+        _to_dec(inc.get("net_income") or "0.00"),
+        _to_dec(sm.get("beginning_cash") or "0.00"),
+        _to_dec(sm.get("net_cash_flow") or "0.00"),
+        _to_dec(sm.get("ending_cash") or "0.00"),
+    ]
+    return max((abs(v) for v in values), default=ZERO)
+
+
 def compare_oracle_with_platform_reports(
     oracle: ThreeStatementOracleExpectation,
     *,
@@ -621,94 +749,177 @@ def compare_oracle_with_platform_reports(
     cash_flow: Mapping[str, Any],
     translated_balance_sheet: Mapping[str, Any] | None = None,
     retirement_cleanup_statuses: Sequence[int] | None = None,
+    post_delete_reports: Mapping[str, Mapping[str, Any]] | None = None,
+    compare_income_statement_totals: bool = False,
     extracted_txn_count: int | None = None,
     expected_txn_count: int | None = None,
-    tolerance: Decimal = Decimal("0.05"),
+    tolerance: Decimal = Decimal("0.01"),
 ) -> OracleComparisonResult:
     if isinstance(tolerance, float) or not isinstance(tolerance, Decimal):
         raise TypeError("tolerance must be Decimal")
 
+    bs_valid_shape = (
+        balance_sheet.get("total_assets") is not None
+        and balance_sheet.get("total_liabilities") is not None
+        and balance_sheet.get("total_equity") is not None
+        and isinstance(balance_sheet.get("is_balanced"), bool)
+    )
     bs_open_eq, bs_ni, ending_eq, worst_eq_delta, bs_bal = _bs_eq_stats(balance_sheet)
+    if not bs_valid_shape:
+        bs_bal = False
+        worst_eq_delta = _MALFORMED_DELTA
     bs_assets = _to_dec(balance_sheet.get("total_assets") or "0.00")
     bs_liab = _to_dec(balance_sheet.get("total_liabilities") or "0.00")
 
-    sm = cash_flow.get("summary") if isinstance(cash_flow.get("summary"), Mapping) else {}
-    bm = cash_flow.get("cash_bridge") if isinstance(cash_flow.get("cash_bridge"), Mapping) else {}
-    raw_end = _first_present((cash_flow, sm), "ending_cash")
-    cf_end = _to_dec(raw_end) if raw_end is not None else oracle.cash_flow_statement.ending_cash
-    raw_net = _first_present((cash_flow, sm), "net_cash_change", "net_cash_flow")
-    cf_net = _to_dec(raw_net) if raw_net is not None else None
-    raw_res = _first_present(
-        (sm, bm, cash_flow),
-        "reconciliation_Residual",
-        "reconciliation_residual",
-        "discrepancy",
+    sm = (
+        cash_flow.get("summary")
+        if isinstance(cash_flow.get("summary"), Mapping)
+        else {}
     )
-    cf_res = _to_dec(raw_res) if raw_res is not None else ZERO
-    cf_proof = str(_first_present((sm, cash_flow), "proof_state") or "proven")
+    bm = (
+        cash_flow.get("cash_bridge")
+        if isinstance(cash_flow.get("cash_bridge"), Mapping)
+        else {}
+    )
+    raw_end = _first_present((cash_flow, sm), "ending_cash")
+    cf_end = _to_dec(raw_end) if raw_end is not None else None
+    raw_res = _first_present(
+        (bm, sm, cash_flow),
+        "discrepancy",
+        "reconciliation_residual",
+    )
+    cf_res = (
+        _to_dec(raw_res)
+        if raw_res is not None
+        else (_MALFORMED_DELTA if cf_end is None else ZERO)
+    )
+    cf_proof = str(_first_present((sm, cash_flow), "proof_state") or "missing")
 
     bs_cash = _extract_bs_cash_balance(balance_sheet)
     custody_amts = _extract_bs_custody_row_amounts(balance_sheet)
-    cf_bs_delta = min(_q2(abs(cf_end - bs_cash)), _q2(abs(cf_end - bs_assets)))
-    if custody_amts:
-        cf_bs_delta = min(cf_bs_delta, *(_q2(abs(cf_end - a)) for a in custody_amts))
-    if cf_net is not None:
-        exp_move = _q2(
-            oracle.balance_sheet.ending_cash
-            - oracle.balance_sheet.opening_balance_equity_3199
-            - oracle.balance_sheet.unexplained_gap_equity_3198
+    is_credit_card = (
+        oracle.balance_sheet.total_liabilities > ZERO
+        and oracle.balance_sheet.ending_cash == ZERO
+    )
+    has_declared_secondary = oracle.secondary_account_currency is not None
+
+    if cf_end is None:
+        cf_bs_delta = _MALFORMED_DELTA
+    else:
+        cf_bs_delta = _q2(abs(cf_end - bs_cash))
+
+    if has_declared_secondary and len(custody_amts) == 2:
+        # Multi-currency fixture (e.g. bsb_004_silk_road HKD + USD): primary row matches HKD oracle closing
+        ora_cash_delta = min(
+            _q2(abs(a - oracle.balance_sheet.ending_cash)) for a in custody_amts
         )
-        cf_bs_delta = min(cf_bs_delta, _q2(abs(cf_net - exp_move)))
+    elif is_credit_card:
+        ora_cash_delta = max(
+            _q2(abs(bs_cash - oracle.balance_sheet.ending_cash)),
+            _q2(abs(bs_liab - oracle.balance_sheet.total_liabilities)),
+        )
+    else:
+        ora_cash_delta = _q2(abs(bs_cash - oracle.balance_sheet.ending_cash))
+
+    worst_cash_delta = max(cf_bs_delta, ora_cash_delta, abs(cf_res))
+
+    if income_statement.get("net_income") is None:
+        is_ni = ZERO
+        ni_delta = _MALFORMED_DELTA
+    else:
+        is_ni = _to_dec(income_statement["net_income"])
+        ni_delta = _q2(abs(bs_ni - is_ni))
+        if compare_income_statement_totals:
+            ora_inc = oracle.income_statement
+            act_inc = _to_dec(income_statement.get("total_income") or "0.00")
+            act_exp = _to_dec(income_statement.get("total_expenses") or "0.00")
+            ni_delta = max(
+                ni_delta,
+                _q2(abs(act_inc - ora_inc.total_income)),
+                _q2(abs(act_exp - ora_inc.total_expenses)),
+                _q2(abs(is_ni - ora_inc.net_income)),
+            )
 
     exp_custody = (
         _q2(-oracle.balance_sheet.total_liabilities)
-        if oracle.balance_sheet.total_liabilities > ZERO and oracle.balance_sheet.ending_cash == ZERO
+        if is_credit_card
         else oracle.balance_sheet.ending_cash
     )
-    ora_cash_delta = min(
-        _q2(abs(bs_cash - oracle.balance_sheet.ending_cash)),
-        _q2(abs(bs_cash - exp_custody)),
-        *(_q2(abs(a - oracle.balance_sheet.ending_cash)) for a in custody_amts),
+    max_chain = max(
+        (abs(d) for d in oracle.statement_chain_deltas.values()), default=ZERO
     )
-    worst_cash_delta = max(cf_bs_delta, ora_cash_delta, abs(cf_res))
-
-    is_ni = _to_dec(income_statement.get("net_income") or "0.00")
-    ni_delta = _q2(abs(bs_ni - is_ni))
-
-    max_chain = max((abs(d) for d in oracle.statement_chain_deltas.values()), default=ZERO)
     cust_chain_delta = ZERO
     if balance_sheet.get("assets") or balance_sheet.get("liabilities"):
-        dt = (
-            "credit_card"
-            if oracle.balance_sheet.total_liabilities > ZERO and oracle.balance_sheet.ending_cash == ZERO
-            else "bank_statement"
-        )
+        dt = "credit_card" if is_credit_card else "bank_statement"
         act_cust = _extract_bs_custody_closing_balance(balance_sheet, doc_type=dt)
-        cust_chain_delta = min(
-            _q2(abs(act_cust - oracle.balance_sheet.ending_cash)),
-            _q2(abs(act_cust - exp_custody)),
-            *(_q2(abs(a - oracle.balance_sheet.ending_cash)) for a in custody_amts),
-        )
+        if has_declared_secondary and len(custody_amts) == 2:
+            cust_chain_delta = min(
+                _q2(abs(a - oracle.balance_sheet.ending_cash)) for a in custody_amts
+            )
+        else:
+            cust_chain_delta = _q2(abs(act_cust - exp_custody))
     worst_chain = max(max_chain, cust_chain_delta)
 
     exp_3198 = oracle.balance_sheet.unexplained_gap_equity_3198
     exp_3199 = oracle.balance_sheet.opening_balance_equity_3199
-    act_3198 = _extract_equity_code_amount(balance_sheet, "3198", "unexplained_gap_equity_3198")
-    if act_3198 is None:
-        act_3198 = _q2(bs_open_eq - exp_3199)
-    gap_delta = _q2(abs(act_3198 - exp_3198))
+    has_equity_list = isinstance(balance_sheet.get("equity"), list)
+    act_3198 = _extract_equity_code_amount(
+        balance_sheet, "3198", "unexplained_gap_equity_3198"
+    )
+    act_3199 = _extract_equity_code_amount(
+        balance_sheet, "3199", "opening_balance_equity_3199"
+    )
+    if not has_equity_list and (act_3198 is None or act_3199 is None):
+        gap_delta = _MALFORMED_DELTA
+        nat_3199_delta = _MALFORMED_DELTA
+    else:
+        act_3198_val = act_3198 if act_3198 is not None else ZERO
+        act_3199_val = act_3199 if act_3199 is not None else ZERO
+        gap_delta = _q2(abs(act_3198_val - exp_3198))
+        if (
+            has_declared_secondary
+            and oracle.secondary_opening_balance is not None
+            and oracle.secondary_opening_balance > ZERO
+            and len(custody_amts) == 2
+            and act_3199_val > exp_3199
+        ):
+            implied_fx = (act_3199_val - exp_3199) / oracle.secondary_opening_balance
+            nat_3199_delta = (
+                ZERO
+                if Decimal("0.05") <= implied_fx <= Decimal("50.0")
+                else abs(act_3199_val - exp_3199)
+            )
+        else:
+            nat_3199_delta = _q2(abs(act_3199_val - exp_3199))
+        act_3198, act_3199 = act_3198_val, act_3199_val
 
-    act_3199 = _extract_equity_code_amount(balance_sheet, "3199", "opening_balance_equity_3199")
-    if act_3199 is None:
-        act_3199 = _q2(bs_open_eq - act_3198)
-    nat_3199_delta = ZERO if len(custody_amts) > 1 and act_3199 > exp_3199 and bs_bal else _q2(abs(act_3199 - exp_3199))
     tr_delta, tr_bal = ZERO, True
     if translated_balance_sheet is not None:
         _, _, _, tr_delta, tr_bal = _bs_eq_stats(translated_balance_sheet)
+        if translated_balance_sheet.get("total_assets") is None or not isinstance(
+            translated_balance_sheet.get("is_balanced"), bool
+        ):
+            tr_bal = False
+            tr_delta = _MALFORMED_DELTA
     worst_fx = max(nat_3199_delta, tr_delta)
 
-    statuses = list(retirement_cleanup_statuses) if retirement_cleanup_statuses is not None else [200]
+    statuses = (
+        list(retirement_cleanup_statuses)
+        if retirement_cleanup_statuses is not None
+        else []
+    )
     bad_st = [c for c in statuses if c not in (200, 202, 204)]
+    post_delete_max = (
+        _extract_post_delete_residual(post_delete_reports)
+        if post_delete_reports is not None
+        else ZERO
+    )
+    post_delete_ok = post_delete_max is not None and post_delete_max == ZERO
+    cleanup_delta = (
+        _MALFORMED_DELTA
+        if post_delete_max is None
+        else max(Decimal(len(bad_st)), post_delete_max)
+    )
 
     verdicts = (
         InvariantVerdict(
@@ -719,14 +930,16 @@ def compare_oracle_with_platform_reports(
         ),
         InvariantVerdict(
             "cash_flow_to_balance_sheet_cash",
-            worst_cash_delta <= tolerance and cf_proof == "proven",
+            cf_end is not None
+            and worst_cash_delta <= tolerance
+            and cf_proof == "proven",
             f"CF Ending Cash ({cf_end}) vs BS Cash ({bs_cash}), residual={cf_res}, proof={cf_proof}",
             worst_cash_delta,
         ),
         InvariantVerdict(
             "retained_earnings_to_net_income",
             ni_delta <= tolerance,
-            f"BS Net Income ({bs_ni}) vs IS Net Income ({is_ni})",
+            f"BS Net Income ({bs_ni}) vs IS Net Income ({is_ni}), delta={ni_delta}",
             ni_delta,
         ),
         InvariantVerdict(
@@ -749,12 +962,16 @@ def compare_oracle_with_platform_reports(
         ),
         InvariantVerdict(
             "statement_retirement_cleanup",
-            len(statuses) > 0 and not bad_st,
-            f"Statement DELETE statuses={statuses}, bad_statuses={bad_st}",
-            Decimal(len(bad_st)),
+            len(statuses) > 0 and not bad_st and post_delete_ok,
+            f"Statement DELETE statuses={statuses}, bad_statuses={bad_st}, post_delete_max={post_delete_max}",
+            cleanup_delta,
         ),
     )
-    if expected_txn_count is not None and expected_txn_count > 0 and extracted_txn_count is not None:
+    if (
+        expected_txn_count is not None
+        and expected_txn_count > 0
+        and extracted_txn_count is not None
+    ):
         verdicts = (
             *verdicts,
             InvariantVerdict(
@@ -771,7 +988,9 @@ def compare_oracle_with_platform_reports(
 evaluate_three_statement_consistency = compare_oracle_with_platform_reports
 
 
-def build_review_envelope_payload(rev: Mapping[str, Any], spec: Any, acc_id: str | None) -> dict[str, Any]:
+def build_review_envelope_payload(
+    rev: Mapping[str, Any], spec: Any, acc_id: str | None
+) -> dict[str, Any]:
     """Build review envelope strictly from extracted values; never backfill missing facts from ground-truth specs."""
     opening = rev.get("opening_balance")
     closing = rev.get("closing_balance")
@@ -803,7 +1022,9 @@ def run_live_pdf_statement_verification(
         files={"file": (pdf_path.name, pdf_path.read_bytes(), "application/pdf")},
     )
     if up.status_code not in (200, 201, 202):
-        raise RuntimeError(f"Upload failed for {spec.fixture_id}: {up.status_code} {up.text}")
+        raise RuntimeError(
+            f"Upload failed for {spec.fixture_id}: {up.status_code} {up.text}"
+        )
     stmt_id = str(up.json()["id"])
     deleted = False
     try:
@@ -821,21 +1042,34 @@ def run_live_pdf_statement_verification(
             raise TimeoutError(f"Timed out waiting for {spec.fixture_id} ({stmt_id})")
         # The classify run follows the extract run: wait for it, then read the review that holds its answers.
         wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
-        rev = client.get(f"/api/statements/{stmt_id}/review").json()
+        rev_resp = client.get(f"/api/statements/{stmt_id}/review")
+        if rev_resp.status_code != 200:
+            raise RuntimeError(
+                f"Review fetch failed for {spec.fixture_id}: {rev_resp.status_code}"
+            )
+        rev = rev_resp.json()
 
         if rev.get("status") == "rejected":
             del_resp = client.delete(f"/api/statements/{stmt_id}")
             deleted = True
             issue_codes = [str(c) for c in (rev.get("issue_codes") or ()) if c]
             meta = rev.get("extraction_metadata")
-            quarantined_rows = meta.get("quarantined_transactions") if isinstance(meta, Mapping) else ()
-            quarantined_count = len(quarantined_rows) if isinstance(quarantined_rows, Sequence) else 0
+            quarantined_rows = (
+                meta.get("quarantined_transactions")
+                if isinstance(meta, Mapping)
+                else ()
+            )
+            quarantined_count = (
+                len(quarantined_rows) if isinstance(quarantined_rows, Sequence) else 0
+            )
             cleanup_ok = del_resp.status_code in (200, 204)
             failures = [
                 f"STATEMENT_REJECTED ({','.join(issue_codes) or 'quarantined'}, quarantined_rows={quarantined_count})"
             ]
             if not cleanup_ok:
-                failures.append(f"statement_retirement_cleanup: DELETE returned {del_resp.status_code}")
+                failures.append(
+                    f"statement_retirement_cleanup: DELETE returned {del_resp.status_code}"
+                )
             return {
                 "fixture_id": spec.fixture_id,
                 "statement_id": stmt_id,
@@ -858,7 +1092,9 @@ def run_live_pdf_statement_verification(
 
         if rev.get("status") == "parsed":
             acc_id = rev.get("account_id")
-            if rev.get("source_envelope_confirmation_required") or rev.get("source_envelope_reviewable"):
+            if rev.get("source_envelope_confirmation_required") or rev.get(
+                "source_envelope_reviewable"
+            ):
                 if not acc_id and hasattr(client, "post"):
                     is_cc = spec.doc_type == "credit_card"
                     ar = client.post(
@@ -870,7 +1106,9 @@ def run_live_pdf_statement_verification(
                             "code": "2100" if is_cc else "1110",
                         },
                     )
-                    if ar.status_code in (200, 201) and isinstance(aj := ar.json(), Mapping):
+                    if ar.status_code in (200, 201) and isinstance(
+                        aj := ar.json(), Mapping
+                    ):
                         acc_id = aj.get("id")
                 er = client.post(
                     f"/api/statements/{stmt_id}/review-envelopes",
@@ -887,28 +1125,50 @@ def run_live_pdf_statement_verification(
             }
             review = client.get(f"/api/statements/{stmt_id}/review")
             if review.status_code == 200 and review.json().get("source_result_digest"):
-                approval_body["expected_source_result_digest"] = review.json()["source_result_digest"]
+                approval_body["expected_source_result_digest"] = review.json()[
+                    "source_result_digest"
+                ]
             ap = client.post(f"/api/statements/{stmt_id}/approvals", json=approval_body)
             if ap.status_code not in (200, 201):
-                raise RuntimeError(f"Approve failed for {spec.fixture_id}: {ap.status_code} {ap.text}")
+                raise RuntimeError(
+                    f"Approve failed for {spec.fixture_id}: {ap.status_code} {ap.text}"
+                )
+
+        def _fetch_report_or_empty(
+            path: str, *, params: Mapping[str, str]
+        ) -> dict[str, Any]:
+            resp = client.get(path, params=params)
+            if resp.status_code != 200:
+                return {"_http_status": resp.status_code}
+            body = resp.json()
+            return body if isinstance(body, dict) else {}
 
         p_range = {
             "start_date": spec.period_start,
             "end_date": spec.period_end,
             "currency": spec.currency,
         }
-        bs_nat = client.get(
-            "/api/reports/balance-sheet",
-            params={"as_of_date": spec.period_end, "currency": spec.currency},
-        ).json()
-        is_nat = client.get("/api/reports/income-statement", params=p_range).json()
-        cf_nat = client.get("/api/reports/cash-flow", params=p_range).json()
-        bs_sgd = client.get(
+        bs_params = {"as_of_date": spec.period_end, "currency": spec.currency}
+        bs_nat = _fetch_report_or_empty("/api/reports/balance-sheet", params=bs_params)
+        is_nat = _fetch_report_or_empty("/api/reports/income-statement", params=p_range)
+        cf_nat = _fetch_report_or_empty("/api/reports/cash-flow", params=p_range)
+        bs_sgd = _fetch_report_or_empty(
             "/api/reports/balance-sheet",
             params={"as_of_date": spec.period_end, "currency": "SGD"},
-        ).json()
+        )
         del_resp = client.delete(f"/api/statements/{stmt_id}")
         deleted = True
+        post_delete_reports = {
+            "balance_sheet": _fetch_report_or_empty(
+                "/api/reports/balance-sheet", params=bs_params
+            ),
+            "income_statement": _fetch_report_or_empty(
+                "/api/reports/income-statement", params=p_range
+            ),
+            "cash_flow": _fetch_report_or_empty(
+                "/api/reports/cash-flow", params=p_range
+            ),
+        }
 
         oracle = compute_independent_three_statement_oracle(
             [spec],
@@ -919,7 +1179,17 @@ def run_live_pdf_statement_verification(
             treat_transfers_as_clearing_asset=True,
         )
         extracted_txns = rev.get("transactions")
-        extracted_txn_count = len(extracted_txns) if isinstance(extracted_txns, Sequence) else None
+        extracted_txn_count = (
+            len(extracted_txns) if isinstance(extracted_txns, Sequence) else None
+        )
+        expected_txns = spec.expected_txn_count
+        if (
+            spec.secondary_txn_count is not None
+            and extracted_txn_count is not None
+            and extracted_txn_count
+            == spec.expected_txn_count + spec.secondary_txn_count
+        ):
+            expected_txns = spec.expected_txn_count + spec.secondary_txn_count
         comp = compare_oracle_with_platform_reports(
             oracle,
             balance_sheet=bs_nat,
@@ -927,8 +1197,11 @@ def run_live_pdf_statement_verification(
             cash_flow=cf_nat,
             translated_balance_sheet=bs_sgd,
             retirement_cleanup_statuses=[del_resp.status_code],
+            post_delete_reports=post_delete_reports,
+            compare_income_statement_totals=spec.has_expected_json
+            and spec.doc_type != "credit_card",
             extracted_txn_count=extracted_txn_count,
-            expected_txn_count=spec.expected_txn_count,
+            expected_txn_count=expected_txns,
         )
         return {
             "fixture_id": spec.fixture_id,
@@ -995,8 +1268,12 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
                 },
             )
             if reg.status_code not in (200, 201):
-                raise RuntimeError(f"Registration failed for {spec.fixture_id}: {reg.status_code} {reg.text}")
-            client.headers.update({"Authorization": f"Bearer {reg.json()['access_token']}"})
+                raise RuntimeError(
+                    f"Registration failed for {spec.fixture_id}: {reg.status_code} {reg.text}"
+                )
+            client.headers.update(
+                {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            )
             res = run_live_pdf_statement_verification(client, spec, root_dir=REPO_ROOT)
         stmt_id = res.get("statement_id")
         statement_status = res.get("statement_status")
@@ -1004,7 +1281,11 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
         quarantined_row_count = res.get("quarantined_row_count")
         del_status = res.get("delete_status")
         comparison = res.get("comparison")
-        comp_failures = list(comparison.get("failures") or []) if isinstance(comparison, dict) else []
+        comp_failures = (
+            list(comparison.get("failures") or [])
+            if isinstance(comparison, dict)
+            else []
+        )
         failures = [str(f) for f in comp_failures]
         passed = bool(isinstance(comparison, dict) and comparison.get("passed"))
         if not passed and not failures:
@@ -1042,7 +1323,11 @@ def _execute_fixtures(
     max_workers: int,
     on_progress: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    run_one = (lambda spec: _run_live_fixture(app_url, spec)) if app_url else _run_offline_fixture
+    run_one = (
+        (lambda spec: _run_live_fixture(app_url, spec))
+        if app_url
+        else _run_offline_fixture
+    )
     if max_workers <= 1 or len(selected) <= 1:
         results: list[dict[str, Any]] = []
         for spec in selected:
@@ -1101,7 +1386,11 @@ def _classify_oracle_error(result: Mapping[str, Any]) -> str:
         return str(codes[0])
     if "Timeout" in combined or "Timed out" in combined:
         return "TIMEOUT"
-    if "FileNotFoundError" in combined or "Missing PDF" in combined or "sha256" in combined:
+    if (
+        "FileNotFoundError" in combined
+        or "Missing PDF" in combined
+        or "sha256" in combined
+    ):
         return "MISSING_PDF_FIXTURE"
     if "Envelope confirmation failed" in combined:
         return "ENVELOPE_CONFIRMATION_FAILED"
@@ -1123,7 +1412,9 @@ def compute_confidence_curve(results: Sequence[Mapping[str, Any]]) -> dict[str, 
         if r.get("status") != "PASS":
             continue
         raw_attempt = r.get("pass_attempt") or r.get("caliber_count") or 1
-        attempt = int(raw_attempt) if isinstance(raw_attempt, int) and raw_attempt >= 1 else 1
+        attempt = (
+            int(raw_attempt) if isinstance(raw_attempt, int) and raw_attempt >= 1 else 1
+        )
         if attempt <= 1:
             pass_at_1 += 1
         if attempt <= 2:
@@ -1149,7 +1440,11 @@ def _build_oracle_report_data(
     passed = sum(1 for r in results if r.get("status") == "PASS")
     failed = total - passed
     durations = [float(r.get("duration_seconds") or 0.0) for r in results]
-    total_duration = round(wall_duration_seconds, 3) if wall_duration_seconds is not None else round(sum(durations), 3)
+    total_duration = (
+        round(wall_duration_seconds, 3)
+        if wall_duration_seconds is not None
+        else round(sum(durations), 3)
+    )
     p50_seconds = _percentile(durations, 0.50)
     p95_seconds = _percentile(durations, 0.95)
     error_code_counts: dict[str, int] = {}
@@ -1175,7 +1470,9 @@ def _build_oracle_report_data(
                     and inv.get("invariant_id") in hard_invariants
                     and inv.get("passed") is False
                 ):
-                    hard_invariant_failures.append(f"{r.get('fixture_id')}:{inv.get('invariant_id')}")
+                    hard_invariant_failures.append(
+                        f"{r.get('fixture_id')}:{inv.get('invariant_id')}"
+                    )
 
     total_expected = (
         int(ratchet_policy["total_expected"])
@@ -1192,10 +1489,14 @@ def _build_oracle_report_data(
         if r.get("status") != "PASS" and not isinstance(r.get("comparison"), Mapping):
             err_blob = f"{r.get('error_message') or ''} {' '.join(str(f) for f in (r.get('failures') or ()))}"
             if "equation" in err_blob.lower():
-                hard_invariant_failures.append(f"{r.get('fixture_id')}:fundamental_accounting_equation")
+                hard_invariant_failures.append(
+                    f"{r.get('fixture_id')}:fundamental_accounting_equation"
+                )
     hard_invariant_ok = not hard_invariant_failures
     all_passed = total > 0 and failed == 0
-    gate_passed = hard_invariant_ok and (passed >= floor_passed if enforced else all_passed)
+    gate_passed = hard_invariant_ok and (
+        passed >= floor_passed if enforced else all_passed
+    )
     confidence_curve = compute_confidence_curve(results)
     return {
         "suite": "pdf_corpus_oracle",
@@ -1231,7 +1532,9 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
     summary = report_data.get("summary") or {}
     results = list(report_data.get("results") or [])
     total = int(summary.get("total", len(results)))
-    passed = int(summary.get("passed", sum(1 for r in results if r.get("status") == "PASS")))
+    passed = int(
+        summary.get("passed", sum(1 for r in results if r.get("status") == "PASS"))
+    )
     failed = int(summary.get("failed", total - passed))
     success = bool(summary.get("success", total > 0 and failed == 0))
     out: dict[str, Any] = {
@@ -1249,9 +1552,13 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
         "p50_seconds": float(summary.get("p50_seconds", 0.0)),
         "p95_seconds": float(summary.get("p95_seconds", 0.0)),
         "error_code_counts": dict(summary.get("error_code_counts") or {}),
-        "confidence_curve": dict(summary.get("confidence_curve") or compute_confidence_curve(results)),
+        "confidence_curve": dict(
+            summary.get("confidence_curve") or compute_confidence_curve(results)
+        ),
         "failures_by_fixture": {
-            str(r["fixture_id"]): list(r.get("failures") or []) for r in results if r.get("status") != "PASS"
+            str(r["fixture_id"]): list(r.get("failures") or [])
+            for r in results
+            if r.get("status") != "PASS"
         },
     }
     if isinstance(summary.get("ratchet"), Mapping):
@@ -1279,7 +1586,9 @@ def _print_oracle_summary(
     json_report: Path | None,
 ) -> None:
     for r in results:
-        print(f"{r['status']} | {r['fixture_id']} ({r.get('duration_seconds', 0.0):.2f}s)")
+        print(
+            f"{r['status']} | {r['fixture_id']} ({r.get('duration_seconds', 0.0):.2f}s)"
+        )
         if r.get("error_message"):
             print(f"  Error: {r['error_message']}")
     s = report_data["summary"]
@@ -1306,11 +1615,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     raw_manifest = yaml.safe_load(args.manifest.read_text(encoding="utf-8")) or {}
     manifest_version = str(raw_manifest.get("version") or "")
     corpus = load_pdf_benchmark_corpus(args.manifest, REPO_ROOT)
-    selected = [s for s in corpus if s.fixture_id in set(args.fixture)] if args.fixture else list(corpus)
+    selected = (
+        [s for s in corpus if s.fixture_id in set(args.fixture)]
+        if args.fixture
+        else list(corpus)
+    )
     if not selected:
         return 2
 
-    ratchet_policy = _load_ratchet_policy("pdf_corpus_oracle") if (args.app_url and not args.fixture) else None
+    ratchet_policy = (
+        _load_ratchet_policy("pdf_corpus_oracle")
+        if (args.app_url and not args.fixture)
+        else None
+    )
 
     run_started = time.perf_counter()
 
@@ -1348,7 +1665,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             selected,
             app_url=args.app_url,
             max_workers=args.max_workers,
-            on_progress=_flush_partial if (args.json_report or args.output_summary) else None,
+            on_progress=_flush_partial
+            if (args.json_report or args.output_summary)
+            else None,
         )
     finally:
         stop_heartbeat.set()
@@ -1360,7 +1679,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         ratchet_policy=ratchet_policy,
         wall_duration_seconds=time.perf_counter() - run_started,
     )
-    _save_oracle_outputs(report_data, json_report=args.json_report, output_summary=args.output_summary)
+    _save_oracle_outputs(
+        report_data, json_report=args.json_report, output_summary=args.output_summary
+    )
     _print_oracle_summary(results, report_data, args.json_report)
     return 0 if report_data["summary"]["success"] else 1
 

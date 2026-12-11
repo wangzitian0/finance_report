@@ -1325,9 +1325,9 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         "tests/e2e/test_statement_full_journey.py",
         "tests/e2e/test_four_asset_net_worth_golden_path.py",
         "tests/e2e/test_personal_financial_report_package.py",
-        "tests/e2e/test_institution_statement_journeys.py",
     )
     assert all(h in replay_files and h not in canary for h in heavy_audit_journeys)
+    assert "tests/e2e/test_institution_statement_journeys.py" not in replay_files
 
     with pytest.raises(SystemExit, match="Unknown corpus"):
         matrix.corpus_files("unknown")

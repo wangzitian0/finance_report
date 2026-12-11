@@ -253,7 +253,7 @@
           "invariant": "All mapped rows have valid txn_date, description, and Decimal amount",
           "backend_test_ref": "apps/backend/tests/extraction/test_csv_parsing.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/uploadPage.test.tsx",
-          "e2e_test_ref": "tests/e2e/test_institution_statement_journeys.py",
+          "e2e_test_ref": "tests/e2e/test_statement_full_journey.py",
           "benchmark_cases": [
             "2"
           ],

@@ -70,7 +70,9 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         h_txns = h_data.get("transactions") or []
         assert h_txns and h_txns[0].get("id")
         anomalies = runner.list_transaction_anomalies(client, str(h_txns[0]["id"]))
-        assert len(anomalies) >= 1 and all(a.get("anomaly_type") and a.get("severity") for a in anomalies), anomalies
+        assert len(anomalies) >= 1 and all(
+            a.get("anomaly_type") and a.get("severity") for a in anomalies
+        ), anomalies
 
         bad_id = runner.upload_statement(
             client,
@@ -85,7 +87,8 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert rejected.get("status") == "parsing", rejected
         runs_payload = client.get(f"/api/statements/{bad_id}/runs").json()
         assert any(
-            run.get("trigger") == "rerun" and (run.get("hints") or {}).get("note") == triage_note
+            run.get("trigger") == "rerun"
+            and (run.get("hints") or {}).get("note") == triage_note
             for run in runs_payload.get("runs", [])
         ), runs_payload
         bad_txn_ids = {t["id"] for t in (rejected.get("transactions") or [])}
@@ -93,7 +96,8 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert not [
             e
             for e in entries_payload.get("items", [])
-            if e.get("source_id") in bad_txn_ids and e.get("status") in ("posted", "reconciled")
+            if e.get("source_id") in bad_txn_ids
+            and e.get("status") in ("posted", "reconciled")
         ]
         runner.retire_statement(client, bad_id)
 
@@ -110,12 +114,19 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         else:
             raise AssertionError(f"Expected corrupted CSV {corrupt_id} to be rejected")
         corrupt_stmt = client.get(f"/api/statements/{corrupt_id}").json()
-        assert corrupt_stmt.get("status") == "rejected" and corrupt_stmt.get("validation_error")
+        assert corrupt_stmt.get("status") == "rejected" and corrupt_stmt.get(
+            "validation_error"
+        )
         runner.retire_statement(client, corrupt_id)
 
         bs = runner.get_balance_sheet(client, as_of_date="2025-04-30")
-        inc = runner.get_income_statement(client, start_date="2025-04-01", end_date="2025-04-30")
-        cfs = runner.get_cash_flow(client, start_date="2025-04-01", end_date="2025-04-30").get("summary", {})
+        inc = runner.get_income_statement(
+            client, start_date="2025-04-01", end_date="2025-04-30"
+        )
+        cfs_full = runner.get_cash_flow(
+            client, start_date="2025-04-01", end_date="2025-04-30"
+        )
+        cfs = cfs_full.get("summary", {})
         total_assets = Decimal(bs["total_assets"])
         total_equity = Decimal(bs["total_equity"])
         delta = Decimal(bs["equation_delta"])
@@ -160,7 +171,9 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         set_verdict(
             details,
             "equation_delta",
-            balanced is True and delta == Decimal("0.00") and total_equity == Decimal("15000.00"),
+            balanced is True
+            and delta == Decimal("0.00")
+            and total_equity == Decimal("15000.00"),
         )
         assert (
             balanced is True
@@ -174,7 +187,7 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
             and net_cash == Decimal("5900.00")
             and end_cash == Decimal("20900.00")
         )
-        articulate(bs, inc, details, "equation_delta")
+        articulate(bs, inc, details, "equation_delta", cf=cfs_full)
 
     return run_case(
         "case_2",

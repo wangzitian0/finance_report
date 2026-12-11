@@ -259,11 +259,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "Core-journey proof UC-50 (#2461): live assistant answers with report amounts.",
     ),
     _e2e(
-        "test_institution_statement_journeys.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real AI/OCR provider (llm marker); per-institution statement shapes (#1613).",
-    ),
-    _e2e(
         "test_ai_provider_connectivity.py",
         (NEEDS_LLM_PROVIDER,),
         "Real provider connectivity probe (llm marker); staging provider gate.",

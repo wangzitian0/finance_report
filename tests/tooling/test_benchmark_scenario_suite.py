@@ -944,3 +944,325 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     assert scen_mod.main(["--app-url", "http://api.test", "--uc", "UC-05"]) == 0
     assert dispatched == [("all", None), ("", "UC-05")]
     assert report_path.is_file()
+
+
+def test_strict_oracle_rejects_http500_plugs_multi_account_bypass_and_delete_residue() -> (
+    None
+):
+    """#3192: Zero silent fallbacks on HTTP 500, 0.02 delta, missing equity, multi-account 3199, IS mismatch, and DELETE residue."""
+    from tests.benchmarks import pdf_corpus_oracle as oracle_mod
+    from tests.benchmarks.oracles import assert_triple_accounting_articulation
+
+    specs = oracle_mod.load_pdf_benchmark_corpus()
+    by_id = {s.fixture_id: s for s in specs}
+    bsb4 = by_id["bsb_004_silk_road"]
+    assert (
+        bsb4.secondary_account_currency,
+        bsb4.secondary_opening_balance,
+        bsb4.secondary_closing_balance,
+        bsb4.secondary_txn_count,
+    ) == ("USD", Decimal("150000.00"), Decimal("170150.85"), 10)
+
+    spec = oracle_mod.CorpusStatementSpec(
+        fixture_id="strict_bank_001",
+        dimension="dimension_1_sg_retail_digital_sgd",
+        source_platform="local_generator",
+        local_path="tests/fixtures/pdf/generated/dbs_posb_sgd.pdf",
+        sha256="0" * 64,
+        institution="DBS",
+        account_key="DBS:0001",
+        doc_type="bank_statement",
+        currency="SGD",
+        period_start="2025-01-01",
+        period_end="2025-01-31",
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1500.00"),
+        expected_txn_count=2,
+        expected_inflows=Decimal("700.00"),
+        expected_outflows=Decimal("200.00"),
+        net_movement=Decimal("500.00"),
+        has_expected_json=True,
+    )
+    oracle = oracle_mod.compute_independent_three_statement_oracle(
+        [spec], treat_transfers_as_clearing_asset=True
+    )
+
+    good_bs = {
+        "total_assets": "1500.00",
+        "total_liabilities": "0.00",
+        "total_equity": "1000.00",
+        "net_income": "500.00",
+        "unrealized_fx_gain_loss": "0.00",
+        "cta_adjustment": "0.00",
+        "net_worth_adjustment_gain_loss": "0.00",
+        "equation_delta": "0.00",
+        "is_balanced": True,
+        "assets": [{"code": "1110", "name": "DBS", "amount": "1500.00"}],
+        "liabilities": [],
+        "equity": [
+            {"code": "3199", "name": "Opening Balance Equity", "amount": "1000.00"}
+        ],
+    }
+    good_inc = {
+        "total_income": "700.00",
+        "total_expenses": "200.00",
+        "net_income": "500.00",
+    }
+    good_cf = {
+        "summary": {
+            "beginning_cash": "0.00",
+            "operating_activities": "500.00",
+            "investing_activities": "0.00",
+            "financing_activities": "0.00",
+            "net_cash_flow": "500.00",
+            "ending_cash": "1500.00",
+        },
+        "cash_bridge": {
+            "discrepancy": "0.00",
+            "opening_stock_adjustment": "1000.00",
+            "reconciles": True,
+        },
+        "proof_state": "proven",
+    }
+    zero_bs = {
+        **good_bs,
+        "total_assets": "0.00",
+        "total_equity": "0.00",
+        "net_income": "0.00",
+        "assets": [],
+        "equity": [],
+    }
+    zero_inc = {"total_income": "0.00", "total_expenses": "0.00", "net_income": "0.00"}
+    zero_cf = {
+        "summary": {
+            "beginning_cash": "0.00",
+            "net_cash_flow": "0.00",
+            "ending_cash": "0.00",
+        },
+        "proof_state": "proven",
+    }
+    clean_post_delete = {
+        "balance_sheet": zero_bs,
+        "income_statement": zero_inc,
+        "cash_flow": zero_cf,
+    }
+
+    ok_comp = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement=good_inc,
+        cash_flow=good_cf,
+        translated_balance_sheet=good_bs,
+        retirement_cleanup_statuses=[204],
+        post_delete_reports=clean_post_delete,
+        compare_income_statement_totals=True,
+    )
+    assert ok_comp.passed is True, ok_comp.failures
+
+    # 1. Mocked HTTP 500 CF body must FAIL loudly (no oracle.ending_cash / 'proven' fallback)
+    cf_500 = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement=good_inc,
+        cash_flow={"detail": "Internal Server Error"},
+        retirement_cleanup_statuses=[204],
+    )
+    assert not cf_500.passed and any(
+        f.startswith("cash_flow_to_balance_sheet_cash:") for f in cf_500.failures
+    )
+
+    # 2. 0.02 CF/BS discrepancy must FAIL under tightened 0.01 tolerance (even when total_assets matches)
+    bad_cf_gap = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement=good_inc,
+        cash_flow={
+            **good_cf,
+            "summary": {**good_cf["summary"], "ending_cash": "1499.98"},
+        },
+        retirement_cleanup_statuses=[204],
+    )
+    assert not bad_cf_gap.passed and any(
+        f.startswith("cash_flow_to_balance_sheet_cash:") for f in bad_cf_gap.failures
+    )
+
+    # 3. Missing equity list must FAIL both 3198 and 3199 checks instead of canceling out algebraically
+    bs_no_equity = {k: v for k, v in good_bs.items() if k != "equity"}
+    no_eq = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=bs_no_equity,
+        income_statement=good_inc,
+        cash_flow=good_cf,
+        retirement_cleanup_statuses=[204],
+    )
+    assert not no_eq.passed
+    assert any(f.startswith("gap_equity_3198_convergence:") for f in no_eq.failures)
+    assert any(
+        f.startswith("native_vs_translated_fx_consistency:") for f in no_eq.failures
+    )
+
+    # 4. Inflated 3199 on single-account multi-custody-row BS is NOT bypassed anymore
+    bs_inflated_3199 = {
+        **good_bs,
+        "total_equity": "2000.00",
+        "total_assets": "2500.00",
+        "assets": [
+            {"code": "1110", "name": "DBS 1", "amount": "1500.00"},
+            {"code": "1111", "name": "DBS 2", "amount": "1000.00"},
+        ],
+        "equity": [
+            {"code": "3199", "name": "Opening Balance Equity", "amount": "2000.00"}
+        ],
+    }
+    bypass_check = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=bs_inflated_3199,
+        income_statement=good_inc,
+        cash_flow=good_cf,
+        retirement_cleanup_statuses=[204],
+    )
+    assert not bypass_check.passed and any(
+        f.startswith("native_vs_translated_fx_consistency:")
+        for f in bypass_check.failures
+    )
+
+    # 5. Income Statement total_income/total_expenses oracle mismatch fails
+    is_mismatch = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement={
+            "total_income": "600.00",
+            "total_expenses": "100.00",
+            "net_income": "500.00",
+        },
+        cash_flow=good_cf,
+        retirement_cleanup_statuses=[204],
+        compare_income_statement_totals=True,
+    )
+    assert not is_mismatch.passed and any(
+        f.startswith("retained_earnings_to_net_income:") for f in is_mismatch.failures
+    )
+
+    # 6. Post-DELETE non-zero residual or missing delete statuses fails cleanup invariant
+    dirty_delete = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement=good_inc,
+        cash_flow=good_cf,
+        retirement_cleanup_statuses=[204],
+        post_delete_reports={
+            "balance_sheet": {**zero_bs, "total_assets": "10.00"},
+            "income_statement": zero_inc,
+            "cash_flow": zero_cf,
+        },
+    )
+    assert not dirty_delete.passed and any(
+        f.startswith("statement_retirement_cleanup:") for f in dirty_delete.failures
+    )
+    missing_statuses = oracle_mod.compare_oracle_with_platform_reports(
+        oracle,
+        balance_sheet=good_bs,
+        income_statement=good_inc,
+        cash_flow=good_cf,
+        retirement_cleanup_statuses=None,
+    )
+    assert not missing_statuses.passed and any(
+        f.startswith("statement_retirement_cleanup:") for f in missing_statuses.failures
+    )
+
+    # 7. run_live_pdf_statement_verification checks HTTP status codes and post-DELETE reports end-to-end
+    class _Http500CfClient:
+        def post(self, path: str, **_kw: Any) -> Any:
+            if path == "/api/statements":
+                return type(
+                    "_R",
+                    (),
+                    {
+                        "status_code": 202,
+                        "text": "",
+                        "json": lambda self: {"id": "s-1"},
+                    },
+                )()
+            return type(
+                "_R",
+                (),
+                {
+                    "status_code": 200,
+                    "text": "",
+                    "json": lambda self: {"status": "approved"},
+                },
+            )()
+
+        def get(self, path: str, **_kw: Any) -> Any:
+            if path.endswith("/runs"):
+                return type(
+                    "_R", (), {"status_code": 200, "json": lambda self: {"runs": []}}
+                )()
+            if path.endswith("/review"):
+                return type(
+                    "_R",
+                    (),
+                    {
+                        "status_code": 200,
+                        "json": lambda self: {
+                            "status": "parsed",
+                            "account_id": "acc-1",
+                            "transactions": [{"id": "t1"}, {"id": "t2"}],
+                        },
+                    },
+                )()
+            if path == "/api/reports/cash-flow":
+                return type(
+                    "_R",
+                    (),
+                    {"status_code": 500, "json": lambda self: {"detail": "boom"}},
+                )()
+            if path == "/api/reports/balance-sheet":
+                return type(
+                    "_R", (), {"status_code": 200, "json": lambda self: good_bs}
+                )()
+            if path == "/api/reports/income-statement":
+                return type(
+                    "_R", (), {"status_code": 200, "json": lambda self: good_inc}
+                )()
+            return type("_R", (), {"status_code": 404, "json": lambda self: {}})()
+
+        def delete(self, _path: str) -> Any:
+            return type("_R", (), {"status_code": 204})()
+
+    local_spec = next(
+        s for s in specs if (oracle_mod.REPO_ROOT / s.local_path).is_file()
+    )
+    live_500 = oracle_mod.run_live_pdf_statement_verification(
+        _Http500CfClient(), local_spec
+    )
+    assert live_500["comparison"]["passed"] is False
+    assert any(
+        f.startswith("cash_flow_to_balance_sheet_cash:")
+        for f in live_500["comparison"]["failures"]
+    )
+
+    # 8. assert_triple_accounting_articulation enforces 0.01 tolerance & Cash Flow tie-out
+    assert_triple_accounting_articulation(good_bs, good_inc, cf_stmt=good_cf)
+    with pytest.raises(AssertionError, match="proof_state"):
+        assert_triple_accounting_articulation(
+            good_bs, good_inc, cf_stmt={**good_cf, "proof_state": "unproven"}
+        )
+    with pytest.raises(AssertionError, match="discrepancy"):
+        assert_triple_accounting_articulation(
+            good_bs,
+            good_inc,
+            cf_stmt={
+                **good_cf,
+                "cash_bridge": {**good_cf["cash_bridge"], "discrepancy": "0.02"},
+            },
+        )
+    with pytest.raises(AssertionError, match="rollforward mismatch"):
+        assert_triple_accounting_articulation(
+            good_bs,
+            good_inc,
+            cf_stmt={
+                **good_cf,
+                "summary": {**good_cf["summary"], "ending_cash": "1499.98"},
+            },
+        )

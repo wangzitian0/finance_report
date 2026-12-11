@@ -1,10 +1,14 @@
 {
   "schema_version": 1,
   "pdf_corpus_oracle": {
-    "floor_passed": 17,
+    "floor_passed": 20,
     "total_expected": 20,
     "hard_invariants": [
       "fundamental_accounting_equation",
+      "cash_flow_to_balance_sheet_cash",
+      "retained_earnings_to_net_income",
+      "statement_balance_chain",
+      "gap_equity_3198_convergence",
       "statement_retirement_cleanup"
     ]
   },
