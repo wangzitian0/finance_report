@@ -8,6 +8,7 @@ import {
   reviewQueue,
   stmtFixture,
   tid,
+  trackPageErrors,
   transfersSummary,
   vis,
 } from "./helpers";
@@ -88,6 +89,7 @@ test.describe("visual smoke", () => {
   test("captures representative app-shell, accounts, statements, and review pages", async ({
     page,
   }, testInfo) => {
+    const assertNoPageErrors = trackPageErrors(page);
     const mobile = testInfo.project.name === MOBILE_PROJECT_NAME;
     if (!mobile) {
       await page.setViewportSize({ width: 1440, height: 1000 });
@@ -105,5 +107,6 @@ test.describe("visual smoke", () => {
     await checkPage(page, "/upload", "Upload", mobile, SF);
     await checkPage(page, "/statements/stmt-visual", SF, mobile);
     await expect(tid(page, sel).getByText(VT)).toBeVisible();
+    assertNoPageErrors();
   });
 });

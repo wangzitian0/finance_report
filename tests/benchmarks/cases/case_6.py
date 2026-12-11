@@ -161,7 +161,7 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
             and investing == Decimal("2500.00")
             and financing == Decimal("10000.00")
         )
-        articulate(bs, None, details, "equation_delta", cf=cf_full), cf
+        articulate(bs, None, details, "equation_delta", cf=cf_full)
         details["uc45_cash_flow_activities_verified"] = True
 
         zwl_asset = runner.create_account(

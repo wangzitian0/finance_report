@@ -1015,10 +1015,11 @@
           "invariant": "Metadata-preserving navigation: Chat prompt carries immutable statement metadata and gracefully recovers from SSE disconnects",
           "backend_test_ref": "apps/backend/tests/ai/test_ai_advisor_service.py",
           "frontend_test_ref": "apps/frontend/src/__tests__/statementDetailReview.test.tsx",
-          "e2e_test_ref": null,
-          "benchmark_cases": [],
-          "gap_issue": "#2965",
-          "gap_kind": "partial"
+          "e2e_test_ref": "tests/e2e/test_assistant_chat_journey.py",
+          "benchmark_cases": [
+            "1"
+          ],
+          "gap_issue": null
         },
         {
           "uc_id": "UC-50",

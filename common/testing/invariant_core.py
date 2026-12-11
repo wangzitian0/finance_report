@@ -48,6 +48,7 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
         "apps/backend/tests/reporting/test_cash_event_projection.py",
         "apps/backend/tests/reporting/test_net_income_average_rates.py",
         "apps/backend/tests/reporting/test_report_integrity.py",
+        "apps/backend/tests/integration/test_three_statement_seam_invariants.py",
     ),
     "ledger_and_fact_schema_invariants": (
         "apps/backend/tests/ledger/test_ledger_schema_invariants.py",
@@ -95,10 +96,14 @@ FRONTEND_INVARIANT_CORE_REL_FILES: frozenset[str] = frozenset(
 )
 
 SCHEMA_MIGRATION_INVARIANT_REL_FILES: frozenset[str] = frozenset(
-    path for path in BACKEND_INVARIANT_CORE_REL_FILES if path.startswith("tests/schema_migrations/")
+    path
+    for path in BACKEND_INVARIANT_CORE_REL_FILES
+    if path.startswith("tests/schema_migrations/")
 )
 BACKEND_INTEGRATION_INVARIANT_REL_FILES: frozenset[str] = frozenset(
-    path for path in BACKEND_INVARIANT_CORE_REL_FILES if path.startswith("tests/integration/")
+    path
+    for path in BACKEND_INVARIANT_CORE_REL_FILES
+    if path.startswith("tests/integration/")
 )
 BACKEND_UNIT_INVARIANT_REL_FILES: frozenset[str] = frozenset(
     BACKEND_INVARIANT_CORE_REL_FILES
@@ -114,7 +119,8 @@ LANE_EXPECTED_FILES: dict[str, frozenset[str]] = {
 }
 
 _REL_FILE_TO_MODULE: dict[str, str] = {
-    rel: rel.removesuffix(".py").replace("/", ".") for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
+    rel: rel.removesuffix(".py").replace("/", ".")
+    for rel in sorted(BACKEND_INVARIANT_CORE_REL_FILES)
 }
 
 
@@ -236,10 +242,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     xml_paths = sorted(args.junit_dir.rglob("*.xml")) if args.junit_dir.is_dir() else []
     summary = summarize_junit_xmls(xml_paths, expected_lanes=args.expect_lane)
     if summary is None:
-        print(f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output.")
+        print(
+            f"No invariant_core JUnit testcases found under {args.junit_dir}; skipping output."
+        )
         return 1 if args.fail_on_error else 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.output.write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(f"Wrote invariant_core summary to {args.output}")
     if args.fail_on_error and not summary["ok"]:
         return 1
