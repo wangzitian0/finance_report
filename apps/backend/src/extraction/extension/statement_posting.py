@@ -59,7 +59,6 @@ from src.ledger import (
     JournalLineLike,
     ValidationError,
     account_service,
-    find_account_id_by_name,
     fit_journal_memo,
     get_account_by_id,
     get_journal_entry_by_id,
@@ -71,6 +70,7 @@ from src.ledger import (
     list_legacy_unproven_statement_source_ids,
     list_non_void_anchored_source_ids,
     list_opening_positions,
+    list_user_accounts,
     submit_system_journal_entry,
     void_journal_entry,
     void_linked_fx_settlement_entries,
@@ -349,25 +349,24 @@ async def resolve_statement_posting_account(
                 account_last4=last4,
                 currency=currency,
             )
-            if cash_account is None:
-                cash_id = await find_account_id_by_name(
-                    db,
-                    user_id=user_id,
-                    name=f"{inst} *{last4}",
-                    account_type=AccountType.ASSET,
-                )
-                if cash_id is not None:
-                    cash_account = await get_owned_account_or_none(db, user_id=user_id, account_id=cash_id)
-        else:
-            cash_id = await find_account_id_by_name(
-                db,
-                user_id=user_id,
-                name=f"{inst} Cash",
-                account_type=AccountType.ASSET,
-            )
-            if cash_id is not None:
-                cash_account = await get_owned_account_or_none(db, user_id=user_id, account_id=cash_id)
-        if cash_account is not None and not _is_non_cash_securities_account(cash_account):
+        if cash_account is None:
+            target_name = f"{inst} *{last4}" if last4 else f"{inst} Cash"
+            matching_accounts = [
+                acct
+                for acct in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
+                if acct.name == target_name
+                and acct.is_active
+                and acct.currency == currency
+                and not _is_non_cash_securities_account(acct)
+            ]
+            if len(matching_accounts) == 1:
+                cash_account = matching_accounts[0]
+        if (
+            cash_account is not None
+            and cash_account.is_active
+            and cash_account.currency == currency
+            and not _is_non_cash_securities_account(cash_account)
+        ):
             statement.account_id = cash_account.id
             await db.flush()
             return cash_account
@@ -477,6 +476,7 @@ async def create_statement_account_from_confirmation(
         account_type=custody_account_type,
         currency=currency,
         code="AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK",
+        exclude_codes=tuple(sorted(NON_CASH_ASSET_CODES)),
         description=f"Created from confirmed statement import {source_filename}",
     )
     statement.account_id = created.id

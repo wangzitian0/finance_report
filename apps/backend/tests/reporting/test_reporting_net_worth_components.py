@@ -414,7 +414,7 @@ async def test_1cent_cliff_removed_and_offline_inverse_fx_resolves_without_netwo
         portfolio_market_adjustment_lines_from_basis,
         split_cost_basis_and_residual,
     )
-    from src.pricing.extension import fx as fx_module
+    from src.pricing.extension.market_data import service as market_data_service
 
     acct_id = uuid4()
     basis = {
@@ -456,7 +456,7 @@ async def test_1cent_cliff_removed_and_offline_inverse_fx_resolves_without_netwo
     async def _forbid_network(*_args, **_kwargs):
         raise AssertionError("External FX provider must never be called during reporting valuation")
 
-    monkeypatch.setattr(fx_module, "_fetch_fx_rate", _forbid_network, raising=False)
+    monkeypatch.setattr(market_data_service, "resolve_missing_fx_rate", _forbid_network, raising=True)
     rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
     assert rep["total_assets"] == Decimal("1250.00")
     assert rep["portfolio_warnings"] == []
