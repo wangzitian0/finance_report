@@ -462,10 +462,14 @@ async def test_retry_statement_invalid_status(client: AsyncClient, db, test_user
         ),
     ],
 )
-async def test_retry_statement_allowed_states(client: AsyncClient, db, storage_stub, test_user, stmt_status, extra):
+async def test_retry_statement_allowed_states(
+    client: AsyncClient, db, monkeypatch, storage_stub, test_user, stmt_status, extra
+):
     statement = await add_statement(db, test_user.id, f"h_{stmt_status.value}", status=stmt_status, **extra)
     await seed_uploaded_document(db, statement, file_path="p", original_filename="f.pdf")
     await db.commit()
+    submit = AsyncMock(return_value=None)
+    monkeypatch.setattr("src.routers.statements.submit_parse_pipeline", submit)
     resp = await client.post(f"/statements/{statement.id}/runs", json={})
     await db.refresh(statement)
     assert resp.status_code == status.HTTP_202_ACCEPTED and resp.json()["state"] in ("requested", "running")
@@ -474,7 +478,7 @@ async def test_retry_statement_allowed_states(client: AsyncClient, db, storage_s
         "rerun",
         BankStatementStatus.PARSING,
     )
-    await statement_pipeline.wait_for_parse_tasks()
+    submit.assert_awaited_once()
 
 
 @pytest.mark.parametrize("fail_retry", [False, True])
