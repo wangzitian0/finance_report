@@ -47,7 +47,9 @@ async def _run_transfer_pair(
                 "",
             ]
         )
-        items.append((acc_id, institution, day, opening, closing, csv_text.encode("utf-8")))
+        items.append(
+            (acc_id, institution, day, opening, closing, csv_text.encode("utf-8"))
+        )
     parsed_items = []
     for acc_id, institution, _, opening, closing, csv_bytes in items:
         stmt_id = await upload_statement(
@@ -142,10 +144,16 @@ async def test_transfer_between_accounts_clears_through_processing(
 
         legs = [
             m
-            for m in (await get_json(client, "/reconciliation/matches?limit=200"))["items"]
+            for m in (await get_json(client, "/reconciliation/matches?limit=200"))[
+                "items"
+            ]
             if m["transaction"]["description"] == TRANSFER_DESCRIPTION
         ]
-        by_kind = {next(iter(m["score_breakdown"])): m for m in legs if len(m["score_breakdown"]) == 1}
+        by_kind = {
+            next(iter(m["score_breakdown"])): m
+            for m in legs
+            if len(m["score_breakdown"]) == 1
+        }
         assert len(legs) == 2 and set(by_kind) == {"transfer_out", "transfer_in"}
         out_leg, in_leg = by_kind["transfer_out"], by_kind["transfer_in"]
         assert (
@@ -153,9 +161,9 @@ async def test_transfer_between_accounts_clears_through_processing(
             and out_leg["transaction"]["direction"] == "OUT"
             and in_leg["transaction"]["direction"] == "IN"
         )
-        assert Decimal(out_leg["transaction"]["amount"]) == Decimal("500.00") and Decimal(
-            in_leg["transaction"]["amount"]
-        ) == Decimal("500.00")
+        assert Decimal(out_leg["transaction"]["amount"]) == Decimal(
+            "500.00"
+        ) and Decimal(in_leg["transaction"]["amount"]) == Decimal("500.00")
 
         entries = (await get_json(client, "/journal-entries?limit=100"))["items"]
         by_id = {e["id"]: e for e in entries}
@@ -163,9 +171,15 @@ async def test_transfer_between_accounts_clears_through_processing(
             by_id[out_leg["journal_entry_ids"][0]],
             by_id[in_leg["journal_entry_ids"][0]],
         )
-        out_lines, in_lines = ({ln["account_id"]: ln for ln in e["lines"]} for e in (out_entry, in_entry))
+        out_lines, in_lines = (
+            {ln["account_id"]: ln for ln in e["lines"]} for e in (out_entry, in_entry)
+        )
         processing_ids = (set(out_lines) - {account_a}) & (set(in_lines) - {account_b})
-        assert account_a in out_lines and account_b in in_lines and len(processing_ids) == 1
+        assert (
+            account_a in out_lines
+            and account_b in in_lines
+            and len(processing_ids) == 1
+        )
         processing_id = processing_ids.pop()
         assert (
             out_lines[account_a]["direction"] == "CREDIT"
@@ -174,12 +188,15 @@ async def test_transfer_between_accounts_clears_through_processing(
             and in_lines[processing_id]["direction"] == "CREDIT"
         )
         assert all(
-            e["source_type"] == "system" and e["status"] in ("posted", "reconciled") for e in (out_entry, in_entry)
+            e["source_type"] == "system" and e["status"] in ("posted", "reconciled")
+            for e in (out_entry, in_entry)
         )
         assert (
             sum(
                 (
-                    Decimal(ln["amount"]) if ln["direction"] == "DEBIT" else -Decimal(ln["amount"])
+                    Decimal(ln["amount"])
+                    if ln["direction"] == "DEBIT"
+                    else -Decimal(ln["amount"])
                     for e in entries
                     for ln in e["lines"]
                     if ln["account_id"] == processing_id
@@ -202,14 +219,22 @@ async def test_transfer_between_accounts_clears_through_processing(
         )
         balances = {
             acc["id"]: Decimal(acc["balance"])
-            for acc in (await get_json(client, "/accounts?include_balance=true"))["items"]
+            for acc in (await get_json(client, "/accounts?include_balance=true"))[
+                "items"
+            ]
         }
-        assert balances[account_a] == Decimal("500.00") and balances[account_b] == Decimal("700.00")
+        assert balances[account_a] == Decimal("500.00") and balances[
+            account_b
+        ] == Decimal("700.00")
         income = await get_json(
             client,
             f"/reports/income-statement?start_date={PERIOD_START}&end_date={PERIOD_END}&currency={CURRENCY}",
         )
-        assert Decimal(income["net_income"]) == Decimal("0.00") and income["income"] == [] and income["expenses"] == []
+        assert (
+            Decimal(income["net_income"]) == Decimal("0.00")
+            and income["income"] == []
+            and income["expenses"] == []
+        )
         assert Decimal(
             (
                 await get_json(
@@ -234,7 +259,7 @@ async def test_transfer_between_accounts_clears_through_processing(
                 (
                     "Transfer Review B",
                     "Transfer Review Bank B",
-                    "2026-04-11",
+                    "2026-04-13",
                     Decimal("200.00"),
                     Decimal("500.00"),
                     "300.00",
@@ -260,11 +285,14 @@ async def test_transfer_between_accounts_clears_through_processing(
             (
                 c
                 for c in checks.get("items", [])
-                if c.get("check_type") == "transfer_pair" and set(c.get("related_txn_ids") or []) == rev_txn_ids
+                if c.get("check_type") == "transfer_pair"
+                and set(c.get("related_txn_ids") or []) == rev_txn_ids
             ),
             None,
         )
-        assert transfer_check is not None, f"expected transfer_pair check, got: {checks}"
+        assert transfer_check is not None, (
+            f"expected transfer_pair check, got: {checks}"
+        )
         await post_json(
             client,
             f"/reconciliation/consistency-checks/{transfer_check['id']}/resolutions",

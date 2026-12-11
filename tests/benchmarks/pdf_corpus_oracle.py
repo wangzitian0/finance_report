@@ -988,12 +988,61 @@ def compare_oracle_with_platform_reports(
 evaluate_three_statement_consistency = compare_oracle_with_platform_reports
 
 
+def _ordered_extracted_transactions(raw_rows: Any) -> list[Mapping[str, Any]]:
+    rows = [r for r in (raw_rows or ()) if isinstance(r, Mapping)]
+    if any(r.get("source_row") is not None for r in rows):
+        return [
+            r
+            for _, r in sorted(
+                enumerate(rows),
+                key=lambda item: (
+                    0 if item[1].get("source_row") is not None else 1,
+                    int(item[1]["source_row"])
+                    if item[1].get("source_row") is not None
+                    else item[0],
+                    item[0],
+                ),
+            )
+        ]
+    if len(rows) >= 2:
+        first_dt = str(rows[0].get("txn_date") or "")
+        last_dt = str(rows[-1].get("txn_date") or "")
+        if first_dt and last_dt and first_dt > last_dt:
+            return list(reversed(rows))
+    return rows
+
+
+def _parse_optional_dec(raw: Any) -> Decimal | None:
+    if raw is None or isinstance(raw, (bool, float)):
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    return _to_dec(raw)
+
+
 def build_review_envelope_payload(
     rev: Mapping[str, Any], spec: Any, acc_id: str | None
 ) -> dict[str, Any]:
     """Build review envelope strictly from extracted values; never backfill missing facts from ground-truth specs."""
     opening = rev.get("opening_balance")
     closing = rev.get("closing_balance")
+    if opening is None or closing is None:
+        ordered_rows = _ordered_extracted_transactions(rev.get("transactions"))
+        if ordered_rows:
+            if opening is None:
+                first = ordered_rows[0]
+                bal = _parse_optional_dec(first.get("balance_after"))
+                amt = _parse_optional_dec(first.get("amount"))
+                direction = str(first.get("direction") or "").upper()
+                if bal is not None and amt is not None:
+                    if direction == "IN":
+                        opening = _q2(bal - amt)
+                    elif direction == "OUT":
+                        opening = _q2(bal + amt)
+            if closing is None:
+                last_bal = _parse_optional_dec(ordered_rows[-1].get("balance_after"))
+                if last_bal is not None:
+                    closing = last_bal
     return {
         "source_result_digest": rev.get("source_result_digest"),
         "account_id": acc_id,
@@ -1029,6 +1078,7 @@ def run_live_pdf_statement_verification(
     deleted = False
     try:
         deadline = time.monotonic() + int(poll_timeout_seconds)
+        last_log = time.monotonic()
         rev: dict[str, Any] | None = None
         while time.monotonic() < deadline:
             r = client.get(f"/api/statements/{stmt_id}/review")
@@ -1037,6 +1087,12 @@ def run_live_pdf_statement_verification(
                 if d.get("status") in ("parsed", "approved", "rejected"):
                     rev = d
                     break
+            if time.monotonic() - last_log >= 20.0:
+                print(
+                    f"[pdf-oracle] waiting {spec.fixture_id} ({stmt_id})...",
+                    flush=True,
+                )
+                last_log = time.monotonic()
             time.sleep(int(poll_interval_seconds))
         if rev is None:
             raise TimeoutError(f"Timed out waiting for {spec.fixture_id} ({stmt_id})")

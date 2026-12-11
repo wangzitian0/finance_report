@@ -36,14 +36,18 @@ from tests.e2e.pdf_fixture_paths import generated_pdf_path
 
 PACKAGE_FIXTURE = REPRESENTATIVE_PACKAGE_FIXTURE
 BANK_DISPOSITIONS = {
-    "Salary": FixtureDisposition("income", "INCOME", "The synthetic fixture declares salary income.", "SALARY"),
+    "Salary": FixtureDisposition(
+        "income", "INCOME", "The synthetic fixture declares salary income.", "SALARY"
+    ),
     "Freelance": FixtureDisposition(
         "income",
         "INCOME",
         "The synthetic fixture declares freelance income.",
         "FREELANCE",
     ),
-    "Rent": FixtureDisposition("expense", "EXPENSE", "The synthetic fixture declares rent expense.", "RENT"),
+    "Rent": FixtureDisposition(
+        "expense", "EXPENSE", "The synthetic fixture declares rent expense.", "RENT"
+    ),
     "Groceries": FixtureDisposition(
         "expense",
         "EXPENSE",
@@ -56,7 +60,9 @@ BANK_DISPOSITIONS = {
         "The synthetic fixture declares utility expense.",
         "UTILITIES",
     ),
-    "Travel": FixtureDisposition("expense", "EXPENSE", "The synthetic fixture declares travel expense.", "TRAVEL"),
+    "Travel": FixtureDisposition(
+        "expense", "EXPENSE", "The synthetic fixture declares travel expense.", "TRAVEL"
+    ),
 }
 MANUAL_SPECS = (
     ("property_value", "Family Home", "illiquid"),
@@ -79,7 +85,9 @@ def _assert_csv_totals(content: str, expected_totals: dict[str, Decimal]) -> Non
         )
 
 
-async def _all_evidence_pages(client: httpx.AsyncClient, path: str, query: str, item_key: str) -> list[dict]:
+async def _all_evidence_pages(
+    client: httpx.AsyncClient, path: str, query: str, item_key: str
+) -> list[dict]:
     items, offset = [], 0
     while True:
         page = await get_json(client, f"{path}?{query}&limit=500&offset={offset}")
@@ -98,7 +106,9 @@ async def test_personal_financial_report_package_post_merge_journey(
 ) -> None:
     page, expected = authenticated_page_unique, PACKAGE_FIXTURE.expected_outputs
     p_start, p_end = expected.period_start, expected.period_end
-    async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0) as client:
+    async with httpx.AsyncClient(
+        headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
+    ) as client:
         csv_path = PACKAGE_FIXTURE.bank.csv_path
         bank_id = await upload_statement(
             client,
@@ -132,7 +142,10 @@ async def test_personal_financial_report_package_post_merge_journey(
                     rationale="Confirmed against the generated CSV header and its six transactions.",
                 ),
             )
-            assert approval["journal_entries_created"] + approval["reviewed_dispositions"] == expected.transaction_count
+            assert (
+                approval["journal_entries_created"] + approval["reviewed_dispositions"]
+                == expected.transaction_count
+            )
         journal_payload = await get_json(client, "/journal-entries?limit=20")
         assert (
             journal_payload["total"] == expected.transaction_count
@@ -146,7 +159,9 @@ async def test_personal_financial_report_package_post_merge_journey(
             "bank_statement",
         }
         for txn_id in {str(t["id"]) for t in parsed_bank["transactions"]}:
-            related = [e for e in journal_payload["items"] if str(e.get("source_id")) == txn_id]
+            related = [
+                e for e in journal_payload["items"] if str(e.get("source_id")) == txn_id
+            ]
             assert (
                 related
                 and {e.get("status") for e in related} <= {"posted", "reconciled"}
@@ -154,7 +169,9 @@ async def test_personal_financial_report_package_post_merge_journey(
             )
         await reconcile_twice_and_assert_clean(client, bank_id)
 
-        pdf_path = unique_pdf_copy(generated_pdf_path(PACKAGE_FIXTURE.brokerage.source, period_end=p_end))
+        pdf_path = unique_pdf_copy(
+            generated_pdf_path(PACKAGE_FIXTURE.brokerage.source, period_end=p_end)
+        )
         brokerage_id = await upload_statement(
             client,
             filename=pdf_path.name,
@@ -163,10 +180,19 @@ async def test_personal_financial_report_package_post_merge_journey(
             institution=PACKAGE_FIXTURE.brokerage.institution,
             label=PACKAGE_FIXTURE.brokerage.source,
         )
-        parsed_brokerage = await wait_for_statement(client, brokerage_id, poll_seconds=5, gate_name="brokerage PDF")
-        _, holdings = await import_brokerage_and_holdings(client, parsed_brokerage["id"])
-        brokerage_value = sum((money_amount(item["market_value"]) for item in holdings), Decimal("0.00"))
-        assert len(holdings) == expected.brokerage_position_count and brokerage_value == expected.brokerage_market_value
+        parsed_brokerage = await wait_for_statement(
+            client, brokerage_id, poll_seconds=5, gate_name="brokerage PDF"
+        )
+        _, holdings = await import_brokerage_and_holdings(
+            client, parsed_brokerage["id"]
+        )
+        brokerage_value = sum(
+            (money_amount(item["market_value"]) for item in holdings), Decimal("0.00")
+        )
+        assert (
+            len(holdings) == expected.brokerage_position_count
+            and brokerage_value == expected.brokerage_market_value
+        )
 
         primary = holdings[0]
         assert (
@@ -211,29 +237,48 @@ async def test_personal_financial_report_package_post_merge_journey(
         assert (
             schedule["holdings"]
             and schedule["notes"]
-            and any(link.startswith("price_source:") for link in schedule["source_links"])
+            and any(
+                link.startswith("price_source:") for link in schedule["source_links"]
+            )
         )
         assert (
             money_amount(schedule["dividend_income"]) == expected.dividend_income
-            and money_amount(schedule["holdings"][0]["dividend_income"]) == expected.dividend_income
+            and money_amount(schedule["holdings"][0]["dividend_income"])
+            == expected.dividend_income
         )
         # The fixture records no purchase: cost and profit are empty, not a number (#2920, #2923).
         assert (
             schedule["unrealized_pnl"],
-            {(row["cost_basis"], row["unrealized_pnl"]) for row in schedule["holdings"]},
-            sum(1 for note in schedule["notes"] if note.startswith("No purchase is recorded for ")),
+            {
+                (row["cost_basis"], row["unrealized_pnl"])
+                for row in schedule["holdings"]
+            },
+            sum(
+                1
+                for note in schedule["notes"]
+                if note.startswith("No purchase is recorded for ")
+            ),
         ) == (None, {(None, None)}, len(schedule["holdings"]))
         assert (
             schedule["data_freshness"]["manual_override_basis"]
             == f"{primary['asset_identifier']}:{expected.market_price_date.isoformat()}"
         )
-        assert date.fromisoformat(schedule["data_freshness"]["latest_price_date"]) >= expected.market_price_date
+        assert (
+            date.fromisoformat(schedule["data_freshness"]["latest_price_date"])
+            >= expected.market_price_date
+        )
 
         await page.goto(get_url("/portfolio"))
-        await expect(page.get_by_text("Investment Performance Report Schedule")).to_be_visible()
-        await expect(page.get_by_text("investment_performance", exact=True)).to_be_visible()
+        await expect(
+            page.get_by_text("Investment Performance Report Schedule")
+        ).to_be_visible()
+        await expect(
+            page.get_by_text("investment_performance", exact=True)
+        ).to_be_visible()
 
-        components = [PACKAGE_FIXTURE.component(ctype, label) for ctype, label, _ in MANUAL_SPECS]
+        components = [
+            PACKAGE_FIXTURE.component(ctype, label) for ctype, label, _ in MANUAL_SPECS
+        ]
         for (ctype, _, expected_liq), comp in zip(MANUAL_SPECS, components):
             assert (
                 await create_manual_valuation(
@@ -251,22 +296,40 @@ async def test_personal_financial_report_package_post_merge_journey(
             f"/pricing/valuation-components?as_of_date={p_end.isoformat()}&include_restricted=true",
         )
         values_by_key = {
-            (item["component_type"], item["source"]): money_amount(item["value"]) for item in manual_components["items"]
+            (item["component_type"], item["source"]): money_amount(item["value"])
+            for item in manual_components["items"]
         }
         assert all(
-            values_by_key[ctype, comp.source] == comp.value for (ctype, _, _), comp in zip(MANUAL_SPECS, components)
+            values_by_key[ctype, comp.source] == comp.value
+            for (ctype, _, _), comp in zip(MANUAL_SPECS, components)
         )
         notes_by_source = {
             s["source"]: s["notes"]
-            for s in (await get_json(client, f"/pricing/manual-valuations?as_of_date={p_end.isoformat()}"))["items"]
+            for s in (
+                await get_json(
+                    client, f"/pricing/manual-valuations?as_of_date={p_end.isoformat()}"
+                )
+            )["items"]
         }
-        restricted_comps = [c for (_, _, liq), c in zip(MANUAL_SPECS, components) if liq == "restricted"]
-        assert all(notes_by_source[comp.source] == comp.notes for comp in restricted_comps)
-
-        pkg_query = (
-            f"start_date={p_start.isoformat()}&end_date={p_end.isoformat()}&as_of_date={p_end.isoformat()}&currency=SGD"
+        restricted_comps = [
+            c for (_, _, liq), c in zip(MANUAL_SPECS, components) if liq == "restricted"
+        ]
+        assert all(
+            notes_by_source[comp.source] == comp.notes for comp in restricted_comps
         )
-        package_doc = await get_json(client, f"/reports/package?{pkg_query}&include_restricted=true")
+
+        expected_total_income = money_amount(expected.income + expected.dividend_income)
+        expected_total_net_income = money_amount(
+            expected.net_income + expected.dividend_income
+        )
+        historical_brokerage_value = money_amount(
+            Decimal(str(primary["quantity"])) * expected.market_price
+        )
+
+        pkg_query = f"start_date={p_start.isoformat()}&end_date={p_end.isoformat()}&as_of_date={p_end.isoformat()}&currency=SGD"
+        package_doc = await get_json(
+            client, f"/reports/package?{pkg_query}&include_restricted=true"
+        )
         sections = package_doc["sections"]
         annualized = sections["annualized_income_long_term"]
         assert (
@@ -275,18 +338,28 @@ async def test_personal_financial_report_package_post_merge_journey(
             annualized["trailing_period_days"],
         ) == ("annualized_income_long_term", p_end.isoformat(), 365)
         assert (
-            money_amount(annualized["income"]["annualized_total"]) == money_amount(expected.income)
+            money_amount(annualized["income"]["annualized_total"])
+            == expected_total_income
+            and money_amount(annualized["income"]["annualized_dividend"])
+            == expected.dividend_income
             and annualized["income"]["currency"] == "SGD"
         )
         assert (
-            annualized["income"]["calculation_basis"] == "posted_or_reconciled_income_journal_lines_trailing_12_months"
+            annualized["income"]["calculation_basis"]
+            == "posted_or_reconciled_income_journal_lines_trailing_12_months"
         )
         assert money_amount(annualized["restricted_fair_value_total"]) == sum(
             (c.value for c in restricted_comps), Decimal("0.00")
         )
-        assert annualized["net_worth_treatment"]["liquid_net_worth_default"] == "exclude_restricted_holdings"
+        assert (
+            annualized["net_worth_treatment"]["liquid_net_worth_default"]
+            == "exclude_restricted_holdings"
+        )
         ann_holdings = {h["ticker"]: h for h in annualized["restricted_holdings"]}
-        assert all(ann_holdings[comp.source]["vesting_schedule"] == comp.notes for comp in restricted_comps)
+        assert all(
+            ann_holdings[comp.source]["vesting_schedule"] == comp.notes
+            for comp in restricted_comps
+        )
         assert {h["compensation_type"] for h in ann_holdings.values()} == {
             "esop",
             "rsu",
@@ -294,7 +367,9 @@ async def test_personal_financial_report_package_post_merge_journey(
         }
 
         notes_sec = sections["notes"]
-        assert PACKAGE_FIXTURE.required_note_ids <= {n["note_id"] for n in notes_sec["notes"]}
+        assert PACKAGE_FIXTURE.required_note_ids <= {
+            n["note_id"] for n in notes_sec["notes"]
+        }
         non_comp = notes_sec["non_compliance_statement"]
         assert (
             all(
@@ -319,8 +394,13 @@ async def test_personal_financial_report_package_post_merge_journey(
         )
         trace_lines = {line["line_id"]: line for line in trace["lines"]}
         assert PACKAGE_FIXTURE.required_traceability_line_ids <= set(trace_lines)
-        manifest_entries = await _all_evidence_pages(client, "/reports/package/manifest-entries", pkg_query, "entries")
-        assert len(manifest_entries) == package_doc["readiness"]["input_coverage"]["manifest_decision_count"]
+        manifest_entries = await _all_evidence_pages(
+            client, "/reports/package/manifest-entries", pkg_query, "entries"
+        )
+        assert (
+            len(manifest_entries)
+            == package_doc["readiness"]["input_coverage"]["manifest_decision_count"]
+        )
         manifest_decisions = {item["decision_id"] for item in manifest_entries}
         for line_id in PACKAGE_FIXTURE.required_traceability_line_ids:
             line = trace_lines[line_id]
@@ -341,12 +421,15 @@ async def test_personal_financial_report_package_post_merge_journey(
                     len(details) == line[anchor_name]["detail_count"]
                     and details
                     and all(
-                        d["review_state"] == "current_authoritative_decision" and d["decision_id"] in manifest_decisions
+                        d["review_state"] == "current_authoritative_decision"
+                        and d["decision_id"] in manifest_decisions
                         for d in details
                     )
                 )
         assert (
-            trace_lines["annualized_income_long_term.restricted_fair_value_total"]["ledger_anchor"]["state"]
+            trace_lines["annualized_income_long_term.restricted_fair_value_total"][
+                "ledger_anchor"
+            ]["state"]
             == "not_applicable"
         )
         assert {"missing_source_anchor", "manual_only_source", "stale_market_data"} <= {
@@ -368,10 +451,17 @@ async def test_personal_financial_report_package_post_merge_journey(
             if liq == "restricted"
         )
 
-        expected_assets = expected.total_assets(Decimal("0.00"))
+        expected_assets = (
+            expected.total_assets(historical_brokerage_value) + expected.dividend_income
+        )
+        expected_net_worth_adjustment = (
+            expected.net_worth_adjustment_gain_loss + historical_brokerage_value
+        )
         assert (
-            money_amount(manual_components["total_assets"]) == expected.manual_asset_total
-            and money_amount(manual_components["total_liabilities"]) == expected.manual_liability_total
+            money_amount(manual_components["total_assets"])
+            == expected.manual_asset_total
+            and money_amount(manual_components["total_liabilities"])
+            == expected.manual_liability_total
             and money_amount(manual_components["net_worth_delta"])
             == expected.manual_asset_total - expected.manual_liability_total
         )
@@ -382,7 +472,8 @@ async def test_personal_financial_report_package_post_merge_journey(
         )
         assert (
             money_amount(balance["total_assets"]) == expected_assets
-            and money_amount(balance["total_liabilities"]) == expected.manual_liability_total
+            and money_amount(balance["total_liabilities"])
+            == expected.manual_liability_total
         )
         assert (
             money_amount(balance["total_equity"])
@@ -392,21 +483,26 @@ async def test_personal_financial_report_package_post_merge_journey(
             == expected_assets - expected.manual_liability_total
         )
         assert (
-            money_amount(balance["net_worth_adjustment_gain_loss"]) == expected.net_worth_adjustment_gain_loss
+            money_amount(balance["net_worth_adjustment_gain_loss"])
+            == expected_net_worth_adjustment
             and money_amount(balance["equation_delta"]) == Decimal("0.00")
             and balance["is_balanced"] is True
         )
-        assert line_total(balance["assets"]) == money_amount(balance["total_assets"]) and line_total(
-            balance["liabilities"]
-        ) == money_amount(balance["total_liabilities"])
+        assert line_total(balance["assets"]) == money_amount(
+            balance["total_assets"]
+        ) and line_total(balance["liabilities"]) == money_amount(
+            balance["total_liabilities"]
+        )
 
         current_balance = await get_json(
             client,
             f"/reports/balance-sheet?as_of_date={date.today().isoformat()}&currency=SGD&include_restricted=true",
         )
-        assert money_amount(current_balance["total_assets"]) == expected.total_assets(brokerage_value) and money_amount(
+        assert money_amount(current_balance["total_assets"]) == (
+            expected.total_assets(brokerage_value) + expected.dividend_income
+        ) and money_amount(balance["total_assets"]) > money_amount(
             current_balance["total_assets"]
-        ) > money_amount(balance["total_assets"])
+        )
 
         income = await get_json(
             client,
@@ -416,19 +512,20 @@ async def test_personal_financial_report_package_post_merge_journey(
             money_amount(income["total_income"]),
             money_amount(income["total_expenses"]),
             money_amount(income["net_income"]),
-        ) == (expected.income, expected.expenses, expected.net_income)
+        ) == (expected_total_income, expected.expenses, expected_total_net_income)
         cash_flow = await get_json(
             client,
             f"/reports/cash-flow?start_date={p_start.isoformat()}&end_date={p_end.isoformat()}&currency=SGD",
         )
+        # Dividend cash posts to default Brokerage Cash (1120), outside bank custody scope (#2673, #2726).
         assert (
             money_amount(cash_flow["summary"]["net_cash_flow"]),
             money_amount(cash_flow["summary"]["beginning_cash"]),
             money_amount(cash_flow["summary"]["ending_cash"]),
         ) == (
-            money_amount(expected.net_income),
+            expected.net_income,
             Decimal("0.00"),
-            money_amount(expected.bank_cash),
+            expected.bank_cash,
         )
 
         for params, expected_csv in (
@@ -460,12 +557,17 @@ async def test_personal_financial_report_package_post_merge_journey(
             ),
         ):
             exp_resp = await client.get(api_url("/reports/exports"), params=params)
-            assert exp_resp.status_code == 200 and "text/csv" in exp_resp.headers["content-type"]
+            assert (
+                exp_resp.status_code == 200
+                and "text/csv" in exp_resp.headers["content-type"]
+            )
             _assert_csv_totals(exp_resp.text, expected_csv)
 
     await page.goto(get_url("/"))
     await page.wait_for_load_state("domcontentloaded")
-    await expect(page.get_by_label("Three-statement cockpit", exact=True)).to_be_visible(timeout=10000)
+    await expect(
+        page.get_by_label("Three-statement cockpit", exact=True)
+    ).to_be_visible(timeout=10000)
     for url, heading in (
         (
             f"/reports?tab=balance-sheet&end={p_end.isoformat()}&currency=SGD",
@@ -482,4 +584,6 @@ async def test_personal_financial_report_package_post_merge_journey(
     ):
         await page.goto(get_url(url))
         await page.wait_for_load_state("domcontentloaded")
-        await expect(page.get_by_role("heading", name=heading)).to_be_visible(timeout=10000)
+        await expect(page.get_by_role("heading", name=heading)).to_be_visible(
+            timeout=10000
+        )
