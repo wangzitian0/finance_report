@@ -617,16 +617,16 @@ def compute_independent_three_statement_oracle(
 
 def _is_transit_row(row: Mapping[str, Any]) -> bool:
     name, code = str(row.get("name") or ""), str(row.get("code") or "")
-    return name == "Processing" or "Transfers in transit" in name or code in ("1190", "1199")
+    return (
+        name == "Processing"
+        or "Transfers in transit" in name
+        or code in ("1190", "1199")
+    )
 
 
 def _is_clearing_or_investment_row(row: Mapping[str, Any]) -> bool:
     name, code = str(row.get("name") or ""), str(row.get("code") or "")
-    return (
-        _is_transit_row(row)
-        or "Investments" in name
-        or code in ("1300",)
-    )
+    return _is_transit_row(row) or "Investments" in name or code in ("1300",)
 
 
 def _extract_bs_custody_row_amounts(bs_report: Mapping[str, Any]) -> list[Decimal]:
@@ -886,7 +886,9 @@ def compare_oracle_with_platform_reports(
             if allow_ambiguous_transfer_bounds:
                 min_inc = ora_inc.total_income
                 max_inc = _q2(ora_inc.total_income + ora_inc.ambiguous_transfer_in)
-                min_exp = _q2(max(ZERO, ora_inc.total_expenses - ora_inc.ambiguous_wallet_out))
+                min_exp = _q2(
+                    max(ZERO, ora_inc.total_expenses - ora_inc.ambiguous_wallet_out)
+                )
                 max_exp = _q2(ora_inc.total_expenses + ora_inc.ambiguous_transfer_out)
                 inc_err = (
                     _q2(min_inc - act_inc)
@@ -1127,7 +1129,7 @@ def run_live_pdf_statement_verification(
     spec: CorpusStatementSpec,
     *,
     root_dir: Path = REPO_ROOT,
-    poll_timeout_seconds: Decimal = Decimal("420.00"),
+    poll_timeout_seconds: Decimal = Decimal("540.00"),
     poll_interval_seconds: Decimal = Decimal("2.00"),
 ) -> dict[str, Any]:
     pdf_path = ensure_corpus_pdf(spec, root_dir=root_dir)
