@@ -8,6 +8,7 @@ import {
   reviewQueue,
   stmtFixture,
   tid,
+  trackPageErrors,
   transfersSummary,
   vis,
 } from "./helpers";
@@ -84,10 +85,22 @@ async function checkPage(
 }
 
 test.describe("visual smoke", () => {
-  test.beforeEach(({ page }) => installApiMocks(page, "v", routes));
+  test.beforeEach(async ({ page }) => {
+    await installApiMocks(page, "v", routes);
+    await page.route("**/openpanel-op1.js**", (r) =>
+      r.fulfill({ status: 200, contentType: "text/javascript", body: "" }),
+    );
+    await page.route("**/openpanel-api/**", (r) =>
+      r.fulfill({ status: 202, contentType: "application/json", body: "{}" }),
+    );
+    await page.route("**/v1/traces", (r) =>
+      r.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+    );
+  });
   test("captures representative app-shell, accounts, statements, and review pages", async ({
     page,
   }, testInfo) => {
+    const assertNoPageErrors = trackPageErrors(page);
     const mobile = testInfo.project.name === MOBILE_PROJECT_NAME;
     if (!mobile) {
       await page.setViewportSize({ width: 1440, height: 1000 });
@@ -105,5 +118,6 @@ test.describe("visual smoke", () => {
     await checkPage(page, "/upload", "Upload", mobile, SF);
     await checkPage(page, "/statements/stmt-visual", SF, mobile);
     await expect(tid(page, sel).getByText(VT)).toBeVisible();
+    assertNoPageErrors();
   });
 });

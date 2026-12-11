@@ -212,15 +212,25 @@ async def test_assistant_answers_from_the_data_of_the_user(
         }
         assert not invented, f"invented amounts {sorted(invented)}: {refusal[:1200]}"
 
+    # Verify UC-17 contextual handoff via sessionStorage pending prompt before /chat renders.
+    await page.goto(get_url("/statements"), wait_until="domcontentloaded")
+    await page.evaluate(
+        "(prompt) => sessionStorage.setItem('ai_chat_pending_prompt', prompt)",
+        QUESTION,
+    )
     await page.goto(get_url("/chat"), wait_until="domcontentloaded")
     await expect(page.get_by_text("Loading chat history...")).to_be_hidden(
         timeout=15000
     )
+    assert (
+        await page.evaluate("() => sessionStorage.getItem('ai_chat_pending_prompt')")
+        is None
+    )
     textarea = page.locator("textarea").first
     await expect(textarea).to_be_visible(timeout=15000)
+    await expect(textarea).to_have_value(QUESTION, timeout=10000)
     assistant_bubbles = page.get_by_test_id("chat-bubble-assistant")
     before_count = await assistant_bubbles.count()
-    await textarea.fill(QUESTION)
     send_btn = page.get_by_role("button", name="Send", exact=True)
     await expect(send_btn).to_be_enabled(timeout=10000)
     async with page.expect_response(
@@ -239,4 +249,4 @@ async def test_assistant_answers_from_the_data_of_the_user(
     assert rendered_answer and not misstated_metrics(rendered_answer, oracle), (
         f"browser /chat answer misstated {oracle}: {rendered_answer[:1200]}"
     )
-    checkpoint(record_property, "UC-50")
+    checkpoint(record_property, "UC-17", "UC-50")

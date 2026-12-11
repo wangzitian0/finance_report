@@ -126,7 +126,7 @@ def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
     )
     assert summary["cases_passed"] == 1
     assert summary["case_verdicts"] == {"3": "PASS"}
-    assert summary["uc_coverage"].endswith("/28")
+    assert summary["uc_coverage"].endswith("/29")
 
     skipped_summary = extract_summary_data(
         {

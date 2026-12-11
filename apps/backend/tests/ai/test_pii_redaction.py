@@ -103,7 +103,16 @@ async def test_chat_endpoint_redacts_credentials_before_persistence_and_llm(
     resp = await client.post("/chat", json={"message": prompt})
     assert resp.status_code == 200, resp.text
 
-    outbound_payload = str(sent.requests) + str(list(sent))
+    request_parts: list[str] = []
+    for req_msgs in sent.requests:
+        for msg in req_msgs:
+            if getattr(msg, "instructions", None):
+                request_parts.append(str(msg.instructions))
+            for part in getattr(msg, "parts", ()):
+                content = getattr(part, "content", None)
+                if content is not None:
+                    request_parts.append(str(content))
+    outbound_payload = "\n".join(request_parts) + "\n" + str(list(sent))
     assert "[REDACTED]" in outbound_payload
     for secret in secrets:
         assert secret not in outbound_payload

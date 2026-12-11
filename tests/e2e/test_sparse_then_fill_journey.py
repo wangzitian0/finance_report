@@ -33,8 +33,12 @@ EXPECTED_FULL_YEAR_NET_INCOME = MONTHLY_NET * 12
 EXPECTED_ENDING_CASH = INITIAL_OPENING_BALANCE + EXPECTED_FULL_YEAR_NET_INCOME
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
 DISPOSITIONS = {
-    "salary credit acme": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY"),
-    "rent payment landlord": FixtureDisposition("expense", "EXPENSE", "Monthly rent expense", "HOUSING"),
+    "salary credit acme": FixtureDisposition(
+        "income", "INCOME", "Monthly salary credit", "SALARY"
+    ),
+    "rent payment landlord": FixtureDisposition(
+        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
+    ),
 }
 
 
@@ -81,8 +85,14 @@ async def _upload_month(
     return filename
 
 
-async def _gap_equity_balance(client: httpx.AsyncClient, reconnects: ReconnectCount) -> Decimal:
-    accounts = (await get_json(client, "/accounts", reconnects=reconnects, include_balance=True, limit=200))["items"]
+async def _gap_equity_balance(
+    client: httpx.AsyncClient, reconnects: ReconnectCount
+) -> Decimal:
+    accounts = (
+        await get_json(
+            client, "/accounts", reconnects=reconnects, include_balance=True, limit=200
+        )
+    )["items"]
     gap_acc = next((acc for acc in accounts if acc.get("code") == "3198"), None)
     if gap_acc is None or gap_acc.get("balance") is None:
         return Decimal("0.00")
@@ -100,8 +110,12 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
         async with httpx.AsyncClient(
             headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
         ) as client:
-            await assert_pinned_via_client(client, record_property, reconnects=reconnects)
-            account_id = await create_account(client, "Sparse Fill Proof Savings", currency=CURRENCY)
+            await assert_pinned_via_client(
+                client, record_property, reconnects=reconnects
+            )
+            account_id = await create_account(
+                client, "Sparse Fill Proof Savings", currency=CURRENCY
+            )
             await create_opening_balances(
                 client,
                 entry_date="2025-12-31",
@@ -131,7 +145,11 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 currency=CURRENCY,
             )
             assert dq_step1["temporal_continuity_invariant"]["is_healthy"] is False
-            upload_actions = [item for item in dq_step1["action_items"] if item["action_type"] == "UPLOAD_STATEMENT"]
+            upload_actions = [
+                item
+                for item in dq_step1["action_items"]
+                if item["action_type"] == "UPLOAD_STATEMENT"
+            ]
             assert any(
                 item["id"].startswith("upload_statement_")
                 and item["id"].endswith("2026-02")
@@ -153,8 +171,13 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 as_of_date=YEAR_END,
                 currency=CURRENCY,
             )
-            assert bs_m1["is_balanced"] is True and Decimal(str(bs_m1["total_assets"])) == Decimal("13500.00")
-            assert bs_m12["is_balanced"] is True and Decimal(str(bs_m12["total_assets"])) == EXPECTED_ENDING_CASH
+            assert bs_m1["is_balanced"] is True and Decimal(
+                str(bs_m1["total_assets"])
+            ) == Decimal("13500.00")
+            assert (
+                bs_m12["is_balanced"] is True
+                and Decimal(str(bs_m12["total_assets"])) == EXPECTED_ENDING_CASH
+            )
             assert await _gap_equity_balance(client, reconnects) == Decimal("35000.00")
 
             inc_step1 = await get_json(
@@ -174,9 +197,15 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 currency=CURRENCY,
             )
             assert Decimal(str(inc_step1["net_income"])) == Decimal("7000.00")
-            assert Decimal(str(cf_step1["summary"]["net_cash_flow"])) == Decimal("7000.00")
-            assert Decimal(str(cf_step1["cash_bridge"]["opening_stock_adjustment"])) == Decimal("35000.00")
-            assert cf_step1["cash_bridge"]["opening_gap_months"] == [f"2026-{m:02d}" for m in range(2, 12)]
+            assert Decimal(str(cf_step1["summary"]["net_cash_flow"])) == Decimal(
+                "7000.00"
+            )
+            assert Decimal(
+                str(cf_step1["cash_bridge"]["opening_stock_adjustment"])
+            ) == Decimal("35000.00")
+            assert cf_step1["cash_bridge"]["opening_gap_months"] == [
+                f"2026-{m:02d}" for m in range(2, 12)
+            ]
 
             pkg_step1 = await get_json(
                 client,
@@ -189,7 +218,9 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 currency=CURRENCY,
             )
             assert pkg_step1["readiness"]["state"] == "blocked"
-            assert "statement_continuity_gap" in {b["code"] for b in pkg_step1["readiness"]["blockers"]}
+            assert "statement_continuity_gap" in {
+                b["code"] for b in pkg_step1["readiness"]["blockers"]
+            }
             snap_step1 = await post_json(
                 client,
                 "/reports/package/snapshots",
@@ -202,6 +233,27 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 expected_status=(200,),
             )
             assert snap_step1["status"] == "blocked"
+
+            # Prove live UI renders the blocked package readiness card and 3198 cash-flow warning before gap fill.
+            await page.goto(
+                get_url(
+                    f"/reports?tab=package&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"
+                ),
+                wait_until="domcontentloaded",
+            )
+            readiness_card = page.locator("#package-readiness")
+            await expect(readiness_card).to_contain_text(
+                "Statement continuity gap", timeout=30000
+            )
+            await page.goto(
+                get_url(
+                    f"/reports?tab=cash-flow&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"
+                ),
+                wait_until="domcontentloaded",
+            )
+            await expect(
+                page.get_by_text("Opening gap adjustment (3198)")
+            ).to_be_visible(timeout=30000)
 
             # Step 2: Upload month 6 (missing months fall from 10 to 9; 3198 falls from 35,000.00 to 31,500.00)
             await _upload_month(
@@ -226,7 +278,9 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
 
             for covered_month in (1, 6, 12):
                 m_start = date(2026, covered_month, 1).isoformat()
-                m_end = date(2026, covered_month, calendar.monthrange(2026, covered_month)[1]).isoformat()
+                m_end = date(
+                    2026, covered_month, calendar.monthrange(2026, covered_month)[1]
+                ).isoformat()
                 m_cf = await get_json(
                     client,
                     "/reports/cash-flow",
@@ -264,8 +318,13 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 end_date=YEAR_END,
                 currency=CURRENCY,
             )
-            assert Decimal(str(inc_step3["net_income"])) == EXPECTED_FULL_YEAR_NET_INCOME
-            assert Decimal(str(cf_step3["summary"]["net_cash_flow"])) == EXPECTED_FULL_YEAR_NET_INCOME
+            assert (
+                Decimal(str(inc_step3["net_income"])) == EXPECTED_FULL_YEAR_NET_INCOME
+            )
+            assert (
+                Decimal(str(cf_step3["summary"]["net_cash_flow"]))
+                == EXPECTED_FULL_YEAR_NET_INCOME
+            )
             assert "opening_gap_months" not in cf_step3["cash_bridge"]
             snap_step3 = await post_json(
                 client,
@@ -281,12 +340,16 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
             assert snap_step3["status"] == "trusted"
 
         await page.goto(
-            get_url(f"/reports?tab=cash-flow&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"),
+            get_url(
+                f"/reports?tab=cash-flow&start={YEAR_START}&end={YEAR_END}&currency={CURRENCY}"
+            ),
             wait_until="domcontentloaded",
         )
         recon_card = page.get_by_label("Cash reconciliation")
         await expect(recon_card).to_contain_text("✓ Reconciles", timeout=30000)
-        await expect(recon_card).to_contain_text(f"{EXPECTED_ENDING_CASH:,.2f}", timeout=30000)
+        await expect(recon_card).to_contain_text(
+            f"{EXPECTED_ENDING_CASH:,.2f}", timeout=30000
+        )
         checkpoint(record_property, "UC-06", "UC-43", "UC-45")
     finally:
         record_property("get_reconnects", reconnects.value)

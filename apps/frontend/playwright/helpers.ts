@@ -12,6 +12,21 @@ export const hdg = (scope: Scope, name: string | RegExp, exact = true) =>
 
 export const vis = (locator: Locator, timeout = T) => expect(locator).toBeVisible({ timeout });
 
+export function trackPageErrors(page: Page): () => void {
+  const errors: string[] = [];
+  const onPageError = (err: Error) => errors.push(`pageerror: ${err.message}`);
+  const onConsoleError = (msg: { type: () => string; text: () => string }) => {
+    if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+  };
+  page.on("pageerror", onPageError);
+  page.on("console", onConsoleError);
+  return () => {
+    page.off("pageerror", onPageError);
+    page.off("console", onConsoleError);
+    expect(errors, `Unhandled browser errors: ${errors.join("; ")}`).toEqual([]);
+  };
+}
+
 export async function installApiMocks(
   page: Page,
   userId: string,

@@ -31,15 +31,15 @@ Static readiness measures checked-in test and benchmark wiring (`READY` / `PARTI
 | **`portfolio`** (Brokerage Positions, Trade Lots, Dividends & Performance) | `business` | 5 | 1 | 4 | 1 | 0 | 4 | — |
 | **`pricing`** (Market Prices, FX Rates & Alternative Asset Valuations) | `business` | 3 | 0 | 3 | 2 | 0 | 1 | — |
 | **`reporting`** (Three Financial Statements, Diagnostics, Packages & Provenance) | `business` | 9 | 3 | 6 | 5 | 0 | 4 | — |
-| **`advisor`** (Natural Language Financial AI Advisor & Contextual Recovery) | `business` | 2 | 1 | 1 | 1 | 1 | 0 | — |
+| **`advisor`** (Natural Language Financial AI Advisor & Contextual Recovery) | `business` | 2 | 1 | 1 | 2 | 0 | 0 | — |
 | **`workflow`** (Upload-to-Report Workflow Status & Event Projection) | `cqrs_projection` | 1 | 0 | 1 | 0 | 0 | 1 | — |
 | **`security`** (Security, Multi-Tenant Isolation, Auth/CSP & PII Redaction) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `multi_tenant_isolation`, `authz_and_route_boundaries`, `pii_redaction_and_sanitization` |
 | **`platform`** (Platform, Schema Migrations, CI Speed & Runtime Reliability) | `foundation` | 0 | 0 | 0 | 0 | 0 | 0 | `ledger_and_fact_schema_invariants`, `decimal_precision` |
-| **Total** | **11 Domains** | **50** | **15** | **35** | **22** | **2** | **26** | — |
+| **Total** | **11 Domains** | **50** | **15** | **35** | **23** | **1** | **26** | — |
 
 ### Contract Closure Queue
 
-- **Open gaps (`gap_issue`)**: UC-02 (#3156), UC-17 (#2965)
+- **Open gaps (`gap_issue`)**: UC-02 (#3156)
 - **Missing unmocked `e2e_test_ref`**: UC-22, UC-24, UC-25, UC-08, UC-09, UC-10, UC-12, UC-15, UC-16, UC-18, UC-23, UC-29, UC-30, UC-31, UC-49, UC-33, UC-34, UC-38, UC-39, UC-37, UC-41, UC-44, UC-45, UC-47, UC-11
 - **Missing `benchmark_cases` (`llm_semantic_e2e`)**: UC-08, UC-10, UC-18, UC-19
 
@@ -163,7 +163,7 @@ Governs read-only financial advisory chat and contextual in-page recovery guidan
 
 | UC ID | Level | Proof Mode | User Case (EN / 中文) | Supporting Domains | UI Surface & Backend Endpoint | Backend Test Ref | Contract |
 |---|---|---|---|---|---|---|---|
-| **UC-17** | `edge` | `llm_semantic_e2e` | Contextual In-Page AI Assistant & Recovery<br>*(页内伴随式 AI 问答与容错)* | — | `/statements/{id}` · `POST /chat` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) | `PARTIAL (#2965)` |
+| **UC-17** | `edge` | `llm_semantic_e2e` | Contextual In-Page AI Assistant & Recovery<br>*(页内伴随式 AI 问答与容错)* | — | `/statements/{id}` · `POST /chat` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) | `READY` |
 | **UC-50** | `core` | `llm_semantic_e2e` | Natural Language Financial AI Assistant with Tool Calling<br>*(自然语言财务 AI 顾问)* | — | `/chat` · `POST /chat` | [`apps/backend/tests/ai/test_ai_advisor_service.py`](../../apps/backend/tests/ai/test_ai_advisor_service.py) | `READY` |
 
 ---
