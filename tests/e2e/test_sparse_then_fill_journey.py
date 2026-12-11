@@ -243,7 +243,8 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 },
                 expected_status=(200,),
             )
-            assert snap_step1["status"] == "blocked"
+            assert snap_step1["status"] == "draft"
+            assert snap_step1["readiness_state"] == "blocked"
 
             # Prove live UI renders the blocked package readiness card and 3198 cash-flow warning before gap fill.
             await page.goto(
