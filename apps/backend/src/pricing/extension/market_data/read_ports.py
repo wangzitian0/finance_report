@@ -27,12 +27,14 @@ async def list_manual_override_prices_on_date(
         return {}
     rows = (
         await db.execute(
-            select(MarketDataOverride.asset_identifier, MarketDataOverride.price).where(
+            select(MarketDataOverride.asset_identifier, MarketDataOverride.price)
+            .where(
                 MarketDataOverride.user_id == user_id,
                 MarketDataOverride.asset_identifier.in_(asset_identifiers),
                 MarketDataOverride.price_date == price_date,
                 MarketDataOverride.source == PriceSource.MANUAL,
             )
+            .order_by(MarketDataOverride.created_at.desc(), MarketDataOverride.id.desc())
         )
     ).all()
     overrides: dict[str, Decimal] = {}

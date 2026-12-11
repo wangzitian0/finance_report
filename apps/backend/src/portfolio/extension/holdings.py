@@ -678,22 +678,14 @@ async def list_point_in_time_valued_positions(
     resolved_base = require_base_currency(base_currency)
     asset_ids = {item.position.asset_identifier for item in resolved}
     synced_prices = await _batch_latest_synced_stock_prices(db, asset_ids, as_of_date)
-    need_extra_pricing = any(
-        item.snapshot is None and item.position.asset_identifier.strip().upper() not in synced_prices
+    overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date)
+    trade_price_pos_ids = {
+        item.position.id
         for item in resolved
-    )
-    overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date) if need_extra_pricing else {}
-    trade_price_pos_ids = (
-        {
-            item.position.id
-            for item in resolved
-            if item.snapshot is None
-            and item.position.asset_identifier not in overrides
-            and item.position.asset_identifier.strip().upper() not in synced_prices
-        }
-        if need_extra_pricing
-        else set()
-    )
+        if item.snapshot is None
+        and item.position.asset_identifier not in overrides
+        and item.position.asset_identifier.strip().upper() not in synced_prices
+    }
     trade_prices = (
         await _batch_latest_trade_prices(db, user_id, trade_price_pos_ids, as_of_date) if trade_price_pos_ids else {}
     )
@@ -1207,19 +1199,14 @@ class PortfolioService:
         resolved_base = require_base_currency(base_currency)
         asset_ids = {item.position.asset_identifier for item in resolved_facts}
         synced_prices = await _batch_latest_synced_stock_prices(db, asset_ids, as_of_date)
-        has_non_snapshot = any(item.snapshot is None for item in resolved_facts)
-        overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date) if has_non_snapshot else {}
-        trade_price_ids = (
-            {
-                item.position.id
-                for item in resolved_facts
-                if item.snapshot is None
-                and item.position.asset_identifier not in overrides
-                and item.position.asset_identifier.strip().upper() not in synced_prices
-            }
-            if has_non_snapshot
-            else set()
-        )
+        overrides = await _batch_manual_overrides(db, user_id, asset_ids, as_of_date)
+        trade_price_ids = {
+            item.position.id
+            for item in resolved_facts
+            if item.snapshot is None
+            and item.position.asset_identifier not in overrides
+            and item.position.asset_identifier.strip().upper() not in synced_prices
+        }
         trade_prices = (
             await _batch_latest_trade_prices(db, user_id, trade_price_ids, as_of_date) if trade_price_ids else {}
         )
