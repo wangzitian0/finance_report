@@ -113,7 +113,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 240,
+      "timeout_seconds": 180,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -141,7 +141,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 90,
+      "timeout_seconds": 60,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -198,7 +198,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 180,
+      "timeout_seconds": 150,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -231,7 +231,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 660,
+      "timeout_seconds": 510,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "LLM_PROVIDER",
@@ -287,7 +287,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 120,
+      "timeout_seconds": 60,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "cells": [
         "scheduled_audit"
@@ -309,7 +309,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1200,
+      "timeout_seconds": 1770,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -337,7 +337,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 600,
+      "timeout_seconds": 420,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",

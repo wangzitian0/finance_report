@@ -239,9 +239,9 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
         "liabilities": [],
         "total_assets": "21542.05",
     }
-    assert oracle_mod._extract_bs_cash_balance(
-        bs_bank_with_transit_and_inv
-    ) == Decimal("15242.05")
+    assert oracle_mod._extract_bs_cash_balance(bs_bank_with_transit_and_inv) == Decimal(
+        "15242.05"
+    )
     assert oracle_mod._extract_bs_cash_and_transit_balance(
         bs_bank_with_transit_and_inv
     ) == Decimal("15542.05")
@@ -1385,11 +1385,33 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
         expected_outflows=Decimal("600.00"),
         net_movement=Decimal("5050.00"),
         transactions=(
-            CorpusTransaction("2025-03-02", "Payroll", Decimal("5200.00"), "IN", "Salary"),
-            CorpusTransaction("2025-03-03", "PayNow from ALVIN GOH", Decimal("450.00"), "IN", "Transfer"),
-            CorpusTransaction("2025-03-05", "Payment to GrabPay Wallet", Decimal("200.00"), "OUT", "Transport"),
-            CorpusTransaction("2025-03-14", "Merchant Hawker", Decimal("100.00"), "OUT", "Food & Dining"),
-            CorpusTransaction("2025-03-20", "PayNow to JOHN TAN", Decimal("300.00"), "OUT", "Transfer"),
+            CorpusTransaction(
+                "2025-03-02", "Payroll", Decimal("5200.00"), "IN", "Salary"
+            ),
+            CorpusTransaction(
+                "2025-03-03",
+                "PayNow from ALVIN GOH",
+                Decimal("450.00"),
+                "IN",
+                "Transfer",
+            ),
+            CorpusTransaction(
+                "2025-03-05",
+                "Payment to GrabPay Wallet",
+                Decimal("200.00"),
+                "OUT",
+                "Transport",
+            ),
+            CorpusTransaction(
+                "2025-03-14",
+                "Merchant Hawker",
+                Decimal("100.00"),
+                "OUT",
+                "Food & Dining",
+            ),
+            CorpusTransaction(
+                "2025-03-20", "PayNow to JOHN TAN", Decimal("300.00"), "OUT", "Transfer"
+            ),
         ),
         has_expected_json=True,
     )
@@ -1410,7 +1432,9 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
             {"code": "AUTO-BANK", "name": "GXS", "amount": "13550.00"},
             {"code": "1199", "name": "Processing", "amount": "500.00"},
         ],
-        "equity": [{"code": "3199", "name": "Opening Balance Equity", "amount": "8500.00"}],
+        "equity": [
+            {"code": "3199", "name": "Opening Balance Equity", "amount": "8500.00"}
+        ],
     }
     res_valid = compare_oracle_with_platform_reports(
         oracle,
@@ -1442,7 +1466,9 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
         "assets": [
             {"code": "AUTO-BANK", "name": "GXS", "amount": "13550.00"},
         ],
-        "equity": [{"code": "3199", "name": "Opening Balance Equity", "amount": "13550.00"}],
+        "equity": [
+            {"code": "3199", "name": "Opening Balance Equity", "amount": "13550.00"}
+        ],
     }
     res_dump = compare_oracle_with_platform_reports(
         oracle,
@@ -1463,7 +1489,100 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
     )
     assert not res_dump.passed
     ni_verdict = next(
-        v for v in res_dump.invariants if v.invariant_id == "retained_earnings_to_net_income"
+        v
+        for v in res_dump.invariants
+        if v.invariant_id == "retained_earnings_to_net_income"
     )
     assert not ni_verdict.passed
     assert ni_verdict.recorded_delta >= Decimal("5200.00")
+
+
+async def test_wait_for_auto_approved_statement_handles_atomic_transition_race() -> (
+    None
+):
+    """A statement transitioning parsed -> approved while classify ends triggers a re-check instead of false failure."""
+    import asyncio
+    from dataclasses import dataclass
+
+    import pytest
+
+    from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+
+    @dataclass
+    class _FakeResp:
+        status_code: int
+        _payload: dict
+
+        def json(self) -> dict:
+            return self._payload
+
+        @property
+        def text(self) -> str:
+            return str(self._payload)
+
+    class _RaceClient:
+        def __init__(self, statuses: list[str]) -> None:
+            self._statuses = list(statuses)
+
+        async def get(self, url: str) -> _FakeResp:
+            if url.endswith("/runs"):
+                return _FakeResp(
+                    200,
+                    {
+                        "items": [
+                            {"id": "run-1", "kind": "classify", "state": "succeeded"}
+                        ]
+                    },
+                )
+            next_status = self._statuses.pop(0)
+            return _FakeResp(
+                200,
+                {
+                    "id": "stmt-1",
+                    "status": next_status,
+                    "confidence_score": 98,
+                    "balance_validated": True,
+                    "validation_error": None,
+                },
+            )
+
+    async def _fetch_entries(_stmt: dict) -> tuple[bool, list[dict]]:
+        return True, [{"id": "je-1"}]
+
+    # Race case: first GET sees parsed before commit, recheck sees approved, next poll succeeds.
+    race_client = _RaceClient(["parsed", "approved", "approved"])
+    stmt, entries = await wait_for_auto_approved_statement(
+        race_client,  # type: ignore[arg-type]
+        api_url=lambda p: f"/api{p}",
+        statement_id="stmt-1",
+        timeout_ms=5000,
+        poll_seconds=0.0,
+        fetch_entries=_fetch_entries,
+    )
+    assert stmt["status"] == "approved"
+    assert len(entries) == 1
+
+    # Genuine non-auto-approve case: recheck still sees parsed -> fails deterministically.
+    stuck_client = _RaceClient(["parsed", "parsed"])
+    with pytest.raises(pytest.fail.Exception, match="status=parsed"):
+        await wait_for_auto_approved_statement(
+            stuck_client,  # type: ignore[arg-type]
+            api_url=lambda p: f"/api{p}",
+            statement_id="stmt-2",
+            timeout_ms=5000,
+            poll_seconds=0.0,
+            fetch_entries=_fetch_entries,
+        )
+    await asyncio.sleep(0)
+
+
+def test_scenario_heartbeat_emits_lines_and_stops(capsys) -> None:
+    """Periodic scenario heartbeat emits output to keep stall detectors alive and exits cleanly."""
+    import time
+
+    from tests.benchmarks.run_financial_scenario_benchmark import _scenario_heartbeat
+
+    with _scenario_heartbeat(interval_seconds=0.02):
+        time.sleep(0.08)
+    out = capsys.readouterr().out
+    assert "[scenario-bench] heartbeat " in out

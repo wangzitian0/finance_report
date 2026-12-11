@@ -10,10 +10,12 @@ import io
 import json
 import math
 import sys
+import threading
 import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -1029,28 +1031,51 @@ def _dispatch_cases(
 
     run_all = "all" in requested
     results: list[CaseResult] = []
-    for cid in sorted(executors):
-        if run_all or cid in requested:
-            print(f"[scenario-bench] START {cid}", flush=True)
-            res = executors[cid](runner)
+    with _scenario_heartbeat():
+        for cid in sorted(executors):
+            if run_all or cid in requested:
+                print(f"[scenario-bench] START {cid}", flush=True)
+                res = executors[cid](runner)
+                print(
+                    f"[scenario-bench] {res.status} {res.case_id} ({res.duration_seconds:.2f}s)",
+                    flush=True,
+                )
+                results.append(res)
+                if on_progress is not None:
+                    on_progress(list(results))
+        if run_all or "ui" in requested or getattr(runner, "verify_ui", False):
+            print("[scenario-bench] START case_ui", flush=True)
+            res_ui = execute_case_ui(runner)
             print(
-                f"[scenario-bench] {res.status} {res.case_id} ({res.duration_seconds:.2f}s)",
+                f"[scenario-bench] {res_ui.status} {res_ui.case_id} ({res_ui.duration_seconds:.2f}s)",
                 flush=True,
             )
-            results.append(res)
+            results.append(res_ui)
             if on_progress is not None:
                 on_progress(list(results))
-    if run_all or "ui" in requested or getattr(runner, "verify_ui", False):
-        print("[scenario-bench] START case_ui", flush=True)
-        res_ui = execute_case_ui(runner)
-        print(
-            f"[scenario-bench] {res_ui.status} {res_ui.case_id} ({res_ui.duration_seconds:.2f}s)",
-            flush=True,
-        )
-        results.append(res_ui)
-        if on_progress is not None:
-            on_progress(list(results))
     return results
+
+
+@contextmanager
+def _scenario_heartbeat(interval_seconds: float = 30.0):
+    """Emit periodic stdout heartbeats so long cases do not trip 90s stall detectors."""
+    stop_event = threading.Event()
+    started = time.monotonic()
+
+    def _beat() -> None:
+        while not stop_event.wait(interval_seconds):
+            print(
+                f"[scenario-bench] heartbeat {int(time.monotonic() - started)}s",
+                flush=True,
+            )
+
+    thread = threading.Thread(target=_beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        thread.join(timeout=2.0)
 
 
 DEFAULT_RATCHET_POLICY_PATH = (
