@@ -365,7 +365,7 @@ async def test_seam4_reports_return_503_without_raw_sql_leak_on_db_error(
     assert "secret_internal_table" not in is_resp.text
 
 
-async def test_seam4_chat_suggestions_returns_503_on_timeout(
+async def test_seam4_chat_suggestions_degrades_to_200_on_timeout(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def slow_suggestions(*_args, **_kwargs):
@@ -373,4 +373,7 @@ async def test_seam4_chat_suggestions_returns_503_on_timeout(
 
     monkeypatch.setattr(AIAdvisorService, "get_advisor_suggestions", slow_suggestions)
     resp = await client.get("/chat/suggestions", params={"include_structured": "true"})
-    assert resp.status_code == 503, resp.text
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["suggestions"]
+    assert payload["structured_suggestions"] == []

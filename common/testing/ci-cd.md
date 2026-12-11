@@ -12,7 +12,7 @@
   - Pure `apps/frontend/**` changes set `frontend_changed=true` and `vitest_required=true` (`frontend-build`, `frontend-vitest`, `frontend-playwright`) and skip backend jobs and `tooling`.
   - `tests/e2e/**`, `tests/benchmarks/**`, `tests/fixtures/**`, `tests/tooling/**`, and `common/testing/**` (except `change_classifier.py`) set `tooling_required=true` (`tooling`) and skip backend/frontend runtime lanes.
   - Shared `common/<other>/**`, `runtime-hooks.manifest.json`, `.github/workflows/ci.yml`, `common/testing/change_classifier.py`, and unknown top-level paths fail closed (`backend_required=true`, `vitest_required=true`, `tooling_required=true`).
-- In `lint`, `setup-frontend-env` runs only when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'` (`preflight.OPENAPI_INPUT_GLOBS`), or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan` and `check_pr_review_threads` (PRs only).
+- In `lint`, `setup-frontend-env` runs only when `frontend_changed == 'true'` or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan`.
 - `frontend-playwright` reuses the `.next` tarball artifact from `frontend-build` and runs the UI and telemetry emission suites against one `next start` server on frontend changes (`frontend_changed == 'true'`) and `workflow_dispatch`, skipping redundant frontend rebuilds on backend-only commits.
 - `main`-only `container-images -> verify-sha-image-published` verifies the `:<sha>` tag digest in GHCR.
 - `finish` aggregates all jobs, appends the `Pipeline time contract` summary (derived from `infra2_sdk.delivery.CELL_POLICIES` via `common.testing.github_workflow_timing_summary`), and uploads non-blocking `ci-post-telemetry` artifacts via `common.testing.ci_telemetry`.
@@ -49,7 +49,7 @@ Local verification is one command: the focused single-process test of the change
 
 ## PR Review Thread Merge Gate
 
-`python -m common.testing.check_pr_review_threads` (run in `lint` on PRs) scores unresolved, non-outdated review threads by literal `severity:` label (`high = 1.0`, `middle`/`medium = 0.5`, `low = 0.25`, unlabelled = `0.5`) and exits 1 when the total score is `>= 1.0`. Resolved and outdated threads do not count, and Copilot review is optional and non-blocking (no special author rule).
+`ws-pr-gate` scores unresolved, non-outdated review threads by literal `severity:` label (`high = 1.0`, `middle`/`medium = 0.5`, `low = 0.25`, unlabelled = `0.5`) and exits 1 when the total score is `>= 1.0`. Resolved and outdated threads do not count, and Copilot review is optional and non-blocking (no special author rule).
 
 ## Test Optimization
 

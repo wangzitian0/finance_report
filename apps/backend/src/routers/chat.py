@@ -234,19 +234,17 @@ async def suggestions(
         except TimeoutError as exc:
             record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
             logger.warning(
-                "Timed out loading structured chat suggestions",
+                "Timed out loading structured chat suggestions; serving static fallback",
                 timeout_seconds=SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS,
                 error=str(exc),
             )
-            raise ServiceUnavailableError("Structured chat suggestions timed out.") from exc
         except (DomainError, SQLAlchemyError) as exc:
             record_core_loop_degraded(stage="chat_suggestions", reason=type(exc).__name__)
             logger.warning(
-                "Failed to load structured chat suggestions",
+                "Failed to load structured chat suggestions; serving static fallback",
                 error=str(exc),
                 error_type=type(exc).__name__,
             )
-            raise ServiceUnavailableError("Structured chat suggestions are temporarily unavailable.") from exc
     return ChatSuggestionsResponse(
         suggestions=_SUGGESTIONS["zh" if resolved == "zh" else "en"], structured_suggestions=structured
     )
