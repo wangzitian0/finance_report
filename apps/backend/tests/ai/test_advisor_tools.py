@@ -126,6 +126,10 @@ async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools
     inc = json.loads(await get_income_statement(ctx, start_date="2025-03-01", end_date="2025-03-31"))  # type: ignore[arg-type]
     assert Decimal(str(inc["total_income"])) == Decimal("2500.00")
 
+    empty_inc = json.loads(await get_income_statement(ctx, start_date="2019-03-01", end_date="2019-03-31"))  # type: ignore[arg-type]
+    assert empty_inc["has_records"] is False
+    assert "total_expenses" not in empty_inc and "total_income" not in empty_inc
+
     cf = json.loads(await get_cash_flow(ctx, start_date="2025-03-01", end_date="2025-03-31"))  # type: ignore[arg-type]
     assert "summary" in cf
 

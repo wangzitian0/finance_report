@@ -123,6 +123,21 @@ async def get_income_statement(
             )
     except (ValueError, DomainError, ReportError) as exc:
         return _serialize_tool_payload({"error": str(exc)})
+    if not report.get("income") and not report.get("expenses"):
+        return _serialize_tool_payload(
+            {
+                "start_date": resolved_start.isoformat(),
+                "end_date": resolved_end.isoformat(),
+                "currency": resolved_currency,
+                "has_records": False,
+                "message": (
+                    f"No recorded income or expense transactions exist between "
+                    f"{resolved_start.isoformat()} and {resolved_end.isoformat()}. "
+                    "Do not state 0.00 or any monetary amount for this period; "
+                    "tell the user that no records cover this period."
+                ),
+            }
+        )
     return _serialize_tool_payload(report)
 
 

@@ -74,10 +74,24 @@ MANUAL_SPECS = (
 
 
 def _assert_csv_totals(content: str, expected_totals: dict[str, Decimal]) -> None:
+    parsed_rows = list(csv.reader(StringIO(content)))
+    header_idx = next(
+        (
+            idx
+            for idx, row in enumerate(parsed_rows)
+            if "section" in row and "amount" in row
+        ),
+        None,
+    )
+    assert header_idx is not None, (
+        f"CSV export missing section/amount header row: {parsed_rows[:3]}"
+    )
+    header = parsed_rows[header_idx]
+    sec_idx, amt_idx = header.index("section"), header.index("amount")
     rows = {
-        row.get("section"): money_amount(row["amount"])
-        for row in csv.DictReader(StringIO(content))
-        if row.get("section")
+        row[sec_idx]: money_amount(row[amt_idx])
+        for row in parsed_rows[header_idx + 1 :]
+        if len(row) > max(sec_idx, amt_idx) and row[sec_idx]
     }
     for section, expected_value in expected_totals.items():
         assert section in rows and rows[section] == expected_value, (

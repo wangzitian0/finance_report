@@ -88,15 +88,26 @@ async def _upload_month(
 async def _gap_equity_balance(
     client: httpx.AsyncClient, reconnects: ReconnectCount
 ) -> Decimal:
-    accounts = (
-        await get_json(
-            client, "/accounts", reconnects=reconnects, include_balance=True, limit=200
-        )
-    )["items"]
-    gap_acc = next((acc for acc in accounts if acc.get("code") == "3198"), None)
-    if gap_acc is None or gap_acc.get("balance") is None:
+    bs = await get_json(
+        client,
+        "/reports/balance-sheet",
+        reconnects=reconnects,
+        as_of_date=YEAR_END,
+        currency=CURRENCY,
+    )
+    gap_line = next(
+        (
+            line
+            for line in bs.get("equity", [])
+            if str(line.get("name") or "")
+            .lower()
+            .startswith("unexplained statement gap equity")
+        ),
+        None,
+    )
+    if gap_line is None or gap_line.get("amount") is None:
         return Decimal("0.00")
-    return abs(Decimal(str(gap_acc["balance"])))
+    return abs(Decimal(str(gap_line["amount"])))
 
 
 @pytest.mark.e2e

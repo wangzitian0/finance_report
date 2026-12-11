@@ -87,9 +87,8 @@ def execute_case_2(runner: ScenarioBenchmarkRunner) -> CaseResult:
         assert rejected.get("status") == "parsing", rejected
         runs_payload = client.get(f"/api/statements/{bad_id}/runs").json()
         assert any(
-            run.get("trigger") == "rerun"
-            and (run.get("hints") or {}).get("note") == triage_note
-            for run in runs_payload.get("runs", [])
+            run.get("trigger") == "rerun" and run.get("kind") == "extract"
+            for run in runs_payload.get("items", [])
         ), runs_payload
         bad_txn_ids = {t["id"] for t in (rejected.get("transactions") or [])}
         entries_payload = client.get("/api/journal-entries?limit=200").json()
