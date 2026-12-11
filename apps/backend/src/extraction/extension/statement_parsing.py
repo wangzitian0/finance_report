@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,12 +65,19 @@ from src.extraction.extension.statement_runs import (
     heartbeat_run,
     lock_statement_for_run,
 )
+from src.extraction.extension.statement_summary import summarize_statement_confidence_tiers
 from src.extraction.extension.transaction_identity import TransactionIdentityReviewRequired
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import user_exists
 from src.llm import LLMError
-from src.observability import get_logger, record_statement_parse_outcome, safe_error_message
+from src.observability import (
+    get_logger,
+    record_confidence_tier,
+    record_low_confidence_proportion,
+    record_statement_parse_outcome,
+    safe_error_message,
+)
 from src.platform import DomainError
 from src.runtime.extension.storage import StorageError
 
@@ -268,6 +275,15 @@ def _count_brokerage_positions(payload: dict[str, Any] | None) -> int | None:
 
 def _append_validation_note(existing: str | None, note: str) -> str:
     return (f"{existing}; {note}" if existing else note)[:500]
+
+
+def _record_extraction_confidence_metrics(statements: Sequence[StatementSummary]) -> None:
+    high, medium, low, low_prop = summarize_statement_confidence_tiers(statements)
+    record_confidence_tier(tier="high", stage="extraction", count=high)
+    record_confidence_tier(tier="medium", stage="extraction", count=medium)
+    record_confidence_tier(tier="low", stage="extraction", count=low)
+    if high + medium + low > 0:
+        record_low_confidence_proportion(proportion=float(low_prop), source="extraction")
 
 
 async def route_brokerage_for_review_if_present(
@@ -538,6 +554,7 @@ async def handle_parse_failure(
             safe_error_message=_redacted(message, limit=300),
         )
         record_statement_parse_outcome(outcome="failure")
+        _record_extraction_confidence_metrics((refreshed,))
     except Exception as inner_exc:  # noqa: BLE001 - best-effort failure cleanup must not mask original failure
         logger.exception(
             "Failed to mark statement as rejected",
@@ -866,6 +883,7 @@ async def _persist_statement_ingestion_phase(
                 )
                 classify_run_id = classify_run.id
 
+            persisted_statements: list[StatementSummary] = [statement]
             sibling_classify_ids: list[UUID] = []
             if len(extraction_results) > 1:
                 all_summaries = list(
@@ -949,6 +967,7 @@ async def _persist_statement_ingestion_phase(
                         payload=brokerage_payload_from_extraction_result(sib_result),
                         request_id=request_id,
                     )
+                    persisted_statements.append(sibling)
                     if sibling.status is BankStatementStatus.PARSED:
                         sib_classify = await create_run(
                             session,
@@ -978,6 +997,7 @@ async def _persist_statement_ingestion_phase(
             record_statement_parse_outcome(
                 outcome="rejected" if statement.status is BankStatementStatus.REJECTED else "success"
             )
+            _record_extraction_confidence_metrics(persisted_statements)
             return StatementIngestionOutcome(
                 statement_id=statement_id,
                 status=StatementIngestionStatus.COMPLETED,

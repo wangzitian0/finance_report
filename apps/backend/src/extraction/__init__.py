@@ -298,6 +298,7 @@ from src.extraction.extension.statement_summary import (
     list_user_statement_summaries,
     resolve_custody_account_id,
     resolve_uploaded_documents_for_statements,
+    summarize_statement_confidence_tiers,
 )
 from src.extraction.extension.statement_validation import (
     acquire_user_statement_approval_lock,
@@ -590,6 +591,7 @@ __all__ = [
     "track_parse_task",
     "wait_for_parse_tasks",
     "supports_reviewed_statement_envelope",
+    "summarize_statement_confidence_tiers",
     "validate_balance_chain",
     "validation",
 ]

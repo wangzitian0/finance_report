@@ -97,6 +97,10 @@ def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
         (gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8")
     )
     assert {f["env"] for f in frontend["fields"]} == {
+        "ENVIRONMENT",
+        "EXTRA_CSP_CONNECT_SRC",
+        "EXTRA_CSP_SCRIPT_SRC",
+        "GIT_COMMIT_SHA",
         "NEXT_PUBLIC_API_URL",
         "NEXT_PUBLIC_APP_URL",
         "NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT",

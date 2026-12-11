@@ -15,10 +15,11 @@ extraction rather than leaking the ``StatementSummary`` ORM instance.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from decimal import Decimal
+from typing import Any, Protocol
 from uuid import UUID
 
 from sqlalchemy import select
@@ -239,3 +240,35 @@ async def list_statements_page(
     )
     documents = await resolve_uploaded_documents_for_statements(db, statements, user_id)
     return list(statements), documents, total
+
+
+_CONFIDENCE_QUANT = Decimal("0.00001")
+
+
+class _ConfidenceRow(Protocol):
+    status: BankStatementStatus | str | None
+    confidence_score: int | None
+    balance_validated: bool | None
+
+
+def summarize_statement_confidence_tiers(
+    statements: Iterable[_ConfidenceRow],
+) -> tuple[int, int, int, Decimal]:
+    """Count non-retired statements by confidence tier (HIGH >=85, MEDIUM 60-84, LOW <60 or balance_validated=False)."""
+    high = 0
+    medium = 0
+    low = 0
+    for stmt in statements:
+        if stmt.status == BankStatementStatus.RETIRED:
+            continue
+        score = stmt.confidence_score
+        balance_ok = stmt.balance_validated is not False
+        if score is not None and score >= 85 and balance_ok:
+            high += 1
+        elif score is not None and score >= 60 and balance_ok:
+            medium += 1
+        else:
+            low += 1
+    total = high + medium + low
+    proportion = (Decimal(low) / Decimal(total)).quantize(_CONFIDENCE_QUANT) if total else Decimal("0")
+    return high, medium, low, proportion

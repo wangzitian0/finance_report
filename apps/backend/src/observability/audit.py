@@ -10,16 +10,14 @@ for financial mutations and security warnings. Identity's request-context bindin
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextvars import ContextVar
 import re
 from typing import Any
 from uuid import UUID, uuid4
 
+from infra2_sdk._core import LOG_CONTEXT_VAR as _SDK_LOG_CONTEXT_VAR, merged_log_context as _sdk_merged_log_context
 from infra2_sdk.telemetry import current_request_id as _sdk_request_id, redact as _sdk_redact
 
 from src.observability.pii_redaction import detect_pii
-
-_LOG_CONTEXT_VAR: ContextVar[dict[str, Any] | None] = ContextVar("finance_report_log_context", default=None)
 
 _CREDENTIAL_CODE_RE = re.compile(r"(?i)(\b(?:pin(?:\s+code)?|otp|cvv2?|cvc2?)\b(?:\s*(?:is|=|:)\s*|\s+))\d{3,8}\b")
 _CREDENTIAL_PROSE_SECRET_RE = re.compile(
@@ -49,18 +47,18 @@ MAX_SAFE_ERROR_CHARS = 300
 
 
 def bind_log_context_vars(**fields: Any) -> dict[str, Any]:
-    """Bind request/user context fields into task-local stdlib logging context."""
-    current = dict(_LOG_CONTEXT_VAR.get() or {})
+    """Bind request/user context fields into the SDK task-local logging context."""
+    current = dict(_SDK_LOG_CONTEXT_VAR.get() or {})
     for key, value in fields.items():
         if value is not None:
             current[key] = value
-    _LOG_CONTEXT_VAR.set(current)
+    _SDK_LOG_CONTEXT_VAR.set(current)
     return dict(current)
 
 
 def get_log_context_vars() -> dict[str, Any]:
     """Return active task-local log context combined with SDK request_id when bound."""
-    ctx = dict(_LOG_CONTEXT_VAR.get() or {})
+    ctx = dict(_sdk_merged_log_context())
     if "request_id" not in ctx and (rid := _sdk_request_id()):
         ctx["request_id"] = str(rid)
     return ctx
@@ -68,7 +66,7 @@ def get_log_context_vars() -> dict[str, Any]:
 
 def clear_log_context_vars() -> None:
     """Clear task-local log context fields."""
-    _LOG_CONTEXT_VAR.set(None)
+    _SDK_LOG_CONTEXT_VAR.set(None)
 
 
 def _redact_credentials(text: str) -> str:
@@ -96,11 +94,7 @@ def redact_log_text(text: str) -> str:
 
 
 def current_request_id() -> str | None:
-    value = _sdk_request_id()
-    if value:
-        return str(value)
-    bound = (_LOG_CONTEXT_VAR.get() or {}).get("request_id")
-    return str(bound) if bound else None
+    return _sdk_request_id()
 
 
 def ensure_request_id() -> str:

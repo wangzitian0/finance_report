@@ -18,13 +18,12 @@ attempts is a separate workflow concern.
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, list_statement_confidence_rows
+from src.extraction import list_statement_confidence_rows, summarize_statement_confidence_tiers
 from src.observability import record_confidence_tier, record_low_confidence_proportion
 from src.reconciliation.orm.correction import CorrectionLog
 
@@ -61,35 +60,6 @@ class ReplayResult:
     @property
     def reduced(self) -> bool:
         return self.proportion_after < self.proportion_before
-
-
-class _ConfidenceRow(Protocol):
-    status: BankStatementStatus | str | None
-    confidence_score: int | None
-    balance_validated: bool | None
-
-
-def summarize_statement_confidence_tiers(
-    statements: Iterable[_ConfidenceRow],
-) -> tuple[int, int, int, Decimal]:
-    """Count non-retired statements by confidence tier (HIGH >=85, MEDIUM 60-84, LOW <60 or balance_validated=False)."""
-    high = 0
-    medium = 0
-    low = 0
-    for stmt in statements:
-        if stmt.status == BankStatementStatus.RETIRED:
-            continue
-        score = stmt.confidence_score
-        balance_ok = stmt.balance_validated is not False
-        if score is not None and score >= 85 and balance_ok:
-            high += 1
-        elif score is not None and score >= 60 and balance_ok:
-            medium += 1
-        else:
-            low += 1
-    total = high + medium + low
-    proportion = (Decimal(low) / Decimal(total)).quantize(_QUANT) if total else Decimal("0")
-    return high, medium, low, proportion
 
 
 def build_corpus_from_corrections(corrections: Iterable[CorrectionLog]) -> list[CorrectionRecord]:
