@@ -675,3 +675,57 @@ async def test_3tier_point_in_time_holdings_trades_snapshots_performance_and_all
     basis_june15 = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=june15, target_currency="SGD")
     assert basis_june15[inv.id]["market_value"] == Decimal("2000.00")
     assert timedelta(days=1).days == 1
+
+
+async def test_manual_price_override_precedence_over_synced_price_and_snapshot(db: AsyncSession, test_user) -> None:
+    """Manual price overrides take priority #1 over synced stock prices and atomic snapshots."""
+    from src.portfolio.extension.holdings import list_point_in_time_valued_positions
+    from src.pricing.base.observation import PriceSource
+    from src.pricing.orm.market_data import StockPrice
+    from src.pricing.orm.market_data_override import MarketDataOverride
+
+    as_of = date(2025, 4, 30)
+    db.add(Account(user_id=test_user.id, name="IBKR", type=AccountType.ASSET, code="AUTO-ASSET", currency="USD"))
+    db.add(
+        AtomicPosition(
+            user_id=test_user.id,
+            snapshot_date=as_of,
+            asset_identifier="AAPL",
+            broker="IBKR",
+            quantity=Decimal("10"),
+            market_value=Decimal("2000.00"),
+            currency="USD",
+            dedup_hash="aapl_override_precedence_20250430",
+            source_documents={},
+        )
+    )
+    db.add(
+        StockPrice(
+            symbol="AAPL",
+            price=Decimal("212.50"),
+            currency="USD",
+            price_date=as_of,
+            source="yahoo",
+        )
+    )
+    db.add(
+        MarketDataOverride(
+            user_id=test_user.id,
+            asset_identifier="AAPL",
+            price_date=as_of,
+            price=Decimal("225.00"),
+            currency="USD",
+            source=PriceSource.MANUAL,
+        )
+    )
+    await db.flush()
+    await PositionService().reconcile_positions(db, test_user.id)
+
+    holdings = await PortfolioService().get_holdings(db, test_user.id, as_of_date=as_of, base_currency="USD")
+    valued = await list_point_in_time_valued_positions(db, test_user.id, as_of_date=as_of, base_currency="USD")
+
+    assert len(holdings) == 1
+    assert holdings[0].asset_identifier == "AAPL"
+    assert holdings[0].market_value == Decimal("2250.00")
+    assert len(valued) == 1
+    assert valued[0].base_market_value == Decimal("2250.00")
