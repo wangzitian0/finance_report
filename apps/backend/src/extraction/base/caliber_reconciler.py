@@ -267,7 +267,7 @@ def _nav_value(payload: dict[str, Any]) -> Decimal | None:
     return None
 
 
-def _check_brokerage_positions(
+def check_brokerage_positions(
     positions: Sequence[dict[str, Any]],
     header_payload: dict[str, Any],
     rows_payload: dict[str, Any],
@@ -430,7 +430,7 @@ def _check_multi_account_observations(
 
         if sub_positions and (is_brokerage or not balance_is_evaluable(sub_open, sub_close, sub_per_ccy)):
             position_account_count += 1
-            pos_ok, pos_reasons, pos_pages = _check_brokerage_positions(
+            pos_ok, pos_reasons, pos_pages = check_brokerage_positions(
                 sub_positions,
                 h_acct or {},
                 acct,
@@ -555,7 +555,7 @@ def reconcile_caliber_observations(
 
     pos_match = True
     if positions and (is_brokerage or not evaluable):
-        pos_match, pos_reasons, pos_pages = _check_brokerage_positions(
+        pos_match, pos_reasons, pos_pages = check_brokerage_positions(
             positions,
             header_payload,
             rows_payload,

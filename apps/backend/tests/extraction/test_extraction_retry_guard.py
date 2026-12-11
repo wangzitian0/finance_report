@@ -662,3 +662,88 @@ async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_map
         )
     assert len(txns) == 1
     assert (txns[0]["reference"], txns[0]["currency"], txns[0]["balance_after"]) == ("R123", "SGD", "987.50")
+
+
+async def test_extraction_brokerage_positions_snapshot_retry_and_caliber_disagreement():
+    """#2964: Valid brokerage snapshot stops at 1 attempt; invalid position math or disagreed caliber retries."""
+    from src.extraction.base.caliber_reconciler import CaliberReconciliationVerdict
+    from src.extraction.base.result import ExtractionCaliber
+
+    def _snap(*, mv: str, price: str = "100.00", qty: str = "10", total_nav: str = "1000.00"):
+        return {
+            "institution": "Futu",
+            "period_start": "2025-06-01",
+            "period_end": "2025-06-30",
+            "opening_balance": "0.00",
+            "closing_balance": total_nav,
+            "total_nav": total_nav,
+            "currency": "HKD",
+            "positions": [{"symbol": "AAPL", "quantity": qty, "unit_price": price, "market_value": mv}],
+            "transactions": [],
+        }
+
+    # 1) Valid brokerage position snapshot stops at Attempt 1
+    svc_ok = ExtractionService()
+    mock_ok = AsyncMock(side_effect=[_snap(mv="1000.00")])
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(svc_ok, "extract_financial_data", mock_ok),
+    ):
+        slices, _ = await svc_ok._extract_with_balance_retry(
+            file_content=b"x", institution="Futu", file_type="pdf", file_url=None, filename="futu.pdf"
+        )
+    assert mock_ok.await_count == 1
+    assert slices[0].payload["positions"][0]["market_value"] == "1000.00"
+
+    # 2) Invalid position math retries and picks fixed Attempt 2
+    svc_bad_math = ExtractionService()
+    mock_bad_math = AsyncMock(side_effect=[_snap(mv="9999.00"), _snap(mv="1000.00")])
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(svc_bad_math, "extract_financial_data", mock_bad_math),
+    ):
+        slices, _ = await svc_bad_math._extract_with_balance_retry(
+            file_content=b"x", institution="Futu", file_type="pdf", file_url=None, filename="futu.pdf"
+        )
+    assert mock_bad_math.await_count == 2
+    assert slices[0].payload["positions"][0]["market_value"] == "1000.00"
+
+    # 3) Internally consistent positions with disagreed caliber verdict triggers retry
+    svc_disagree = ExtractionService()
+    disagreed_verdict = CaliberReconciliationVerdict(
+        agreed=False,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=False,
+        header_vs_rows_meta_match=True,
+        checkpoint_breaks=(),
+        chain_break_index=None,
+        discrepancy_pages=(1,),
+        review_reasons=("Header NAV disagreed",),
+    )
+    agreed_verdict = CaliberReconciliationVerdict(
+        agreed=True,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=True,
+        header_vs_rows_meta_match=True,
+        checkpoint_breaks=(),
+        chain_break_index=None,
+        discrepancy_pages=(),
+        review_reasons=(),
+    )
+    call_idx = 0
+
+    async def fake_meta_disagree(**_kwargs):
+        nonlocal call_idx
+        call_idx += 1
+        svc_disagree.last_caliber_verdict = disagreed_verdict if call_idx == 1 else agreed_verdict
+        return _snap(mv="1000.00"), (call_idx != 1)
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(svc_disagree, "_extract_financial_data_with_meta", side_effect=fake_meta_disagree),
+    ):
+        await svc_disagree._extract_with_balance_retry(
+            file_content=b"x", institution="Futu", file_type="pdf", file_url=None, filename="futu.pdf"
+        )
+    assert call_idx == 2
+    assert svc_disagree.last_caliber_verdict is agreed_verdict

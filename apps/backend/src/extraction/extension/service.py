@@ -1068,6 +1068,18 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         slices = split_multi_account_extraction(raw_extracted)
                         readings = [s.payload for s in slices]
                         findings = document_findings(readings, institution_given=bool(institution))
+                        if (
+                            self.last_caliber_verdict is not None
+                            and not self.last_caliber_verdict.agreed
+                            and not any(f.code is FindingCode.BALANCE_MISMATCH for f in findings)
+                        ):
+                            findings.append(
+                                Finding(
+                                    FindingCode.BALANCE_MISMATCH,
+                                    "; ".join(self.last_caliber_verdict.review_reasons)
+                                    or "Multi-caliber reconciliation disagreed on statement totals or line items.",
+                                )
+                            )
                         score = score_pass(readings, findings)
                     except _PASS_FAILURES as exc:
                         if best is None and isinstance(exc, DuplicateCurrencyError):
