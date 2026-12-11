@@ -212,9 +212,10 @@ async def test_extraction_media_batches_run_bounded_parallel_with_accurate_page_
 
 
 async def test_extraction_vision_stops_when_second_pass_does_not_improve():
-    """Vision retries stop once a subsequent pass no longer improves over the best kept reading."""
+    """Non-balance retries stop when unimproved, while balance failures retry up to max_attempts."""
     service = ExtractionService()
     tampered_payload = _bank("12.50")
+    missing_inst_payload = {**_bank("0"), "institution": None}
     calls: list[str] = []
 
     async def fake_with_meta(**kwargs):
@@ -240,8 +241,30 @@ async def test_extraction_vision_stops_when_second_pass_does_not_improve():
             file_type="pdf",
         )
     assert len(slices) == 1
-    assert len(calls) == 2 and "opening balance" in calls[1]
+    assert len(calls) == 3 and "opening balance" in calls[1]
     assert service._active_modality == "pdf_vision"
+
+    calls.clear()
+
+    async def fake_missing_inst(**kwargs):
+        calls.append(str(kwargs.get("feedback") or ""))
+        return dict(missing_inst_payload), False
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(
+            service,
+            "_extract_financial_data_with_meta",
+            side_effect=fake_missing_inst,
+        ),
+    ):
+        await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4 dummy", filename="noinst.pdf"),
+            institution=None,
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(calls) == 2
 
 
 async def test_extraction_pre_model_diagnostics_flushed_even_when_cancelled():
@@ -464,3 +487,178 @@ def test_split_paged_extractions_folds_balanceless_card_and_isolates_paged_meta(
     ]
     single = split_paged_extractions_by_account(card_parts)
     assert len(single) == 1 and single[0]["account_last4"] == "1111" and len(single[0]["transactions"]) == 2
+
+
+async def test_extraction_brokerage_retries_preserves_best_verdict_and_wall_clock_retries():
+    """#2964: Brokerage retries on failure, keeps best caliber verdict, and wall-clock timeout raises retryable."""
+    from src.extraction.base.caliber_reconciler import CaliberObservation, CaliberReconciliationVerdict
+    from src.extraction.base.result import ExtractionCaliber
+    from src.extraction.base.types import RetryableStatementIngestionError
+    from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError
+
+    service = ExtractionService()
+    good_verdict = CaliberReconciliationVerdict(
+        agreed=True,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=True,
+        header_vs_rows_meta_match=True,
+        checkpoint_breaks=(),
+        chain_break_index=None,
+        discrepancy_pages=(),
+        review_reasons=(),
+    )
+    bad_verdict = CaliberReconciliationVerdict(
+        agreed=False,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=False,
+        header_vs_rows_meta_match=False,
+        checkpoint_breaks=(),
+        chain_break_index=0,
+        discrepancy_pages=(1,),
+        review_reasons=("Disagreed",),
+    )
+
+    attempt = 0
+
+    async def fake_with_meta(**kwargs):
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            service.last_caliber_observations = [
+                CaliberObservation(caliber=ExtractionCaliber.LINE_ITEMS, payload=_bank("2.00"), page_numbers=(1,))
+            ]
+            service.last_caliber_verdict = good_verdict
+            return {**_bank("2.00"), "institution": "IBKR"}, True
+        service.last_caliber_observations = [
+            CaliberObservation(caliber=ExtractionCaliber.LINE_ITEMS, payload=_bank("20.00"), page_numbers=(1,))
+        ]
+        service.last_caliber_verdict = bad_verdict
+        return {**_bank("20.00"), "institution": "IBKR"}, False
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 2),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="ibkr_cash.pdf"),
+            institution="IBKR",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert attempt == 2
+    assert slices[0].payload["transactions"][0]["amount"] == "98.00"
+    assert service.last_caliber_verdict is good_verdict
+    assert issubclass(ParseWallClockTimeoutError, ExtractionError)
+    assert not issubclass(ParseWallClockTimeoutError, RetryableStatementIngestionError)
+
+
+async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_mapping():
+    """#2964: High thinking omits temperature/do_sample, respects 6-page cap, uses JPEG fallback, and maps CSV."""
+    import json
+    import fitz
+
+    from src.extraction.extension.service import MAX_ESCALATED_PAGES_PER_STATEMENT
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    seen_decoding: list[tuple[object, object, object]] = []
+
+    async def fake_complete(call_site, role, content, *, model=None, decoding=None, extra_body=None, max_attempts=2):
+        seen_decoding.append((decoding.thinking, decoding.temperature, extra_body))
+        return json.dumps(
+            {
+                "institution": "DBS",
+                "currency": "SGD",
+                "opening_balance": "0.00",
+                "closing_balance": "10.00",
+                "transactions": [{"date": "2026-01-01", "amount": "10.00", "direction": "IN", "currency": "SGD"}],
+            }
+        )
+
+    with patch("src.extraction.extension.service.complete_text", side_effect=fake_complete):
+        await service._extract_json_with_model(
+            messages=[{"role": "user", "content": "pass1"}], model="glm-5.3-flash", escalate=False
+        )
+        await service._extract_json_with_model(
+            messages=[{"role": "user", "content": "pass2"}], model="glm-5.3-flash", escalate=True
+        )
+    assert seen_decoding[0] == (False, 0.0, {"do_sample": False})
+    assert seen_decoding[1] == ("high", None, None)
+
+    # Budget caps thinking="high" at MAX_ESCALATED_PAGES_PER_STATEMENT across batches
+    recorded_escalations: list[bool | None] = []
+    from src.extraction.extension.service import _RETRY_ESCALATE_CV, _ESCALATED_PAGE_BUDGET_CV, _ESCALATE_THINKING_CV
+
+    async def capture_escalate(*, messages, model, seed_override, user_id):
+        recorded_escalations.append(_ESCALATE_THINKING_CV.get())
+        return {
+            "institution": "DBS",
+            "currency": "SGD",
+            "opening_balance": "0.00",
+            "closing_balance": "10.00",
+            "transactions": [{"date": "2026-01-01", "amount": "2.00", "direction": "IN"}],
+        }
+
+    batches = [
+        [{"type": "text", "text": f"[Page {i}]"} for i in range(1, 5)]
+    ] * 2  # 4 + 4 pages; budget=6 -> 1st True, 2nd False
+    t1 = _RETRY_ESCALATE_CV.set(True)
+    t2 = _ESCALATED_PAGE_BUDGET_CV.set([MAX_ESCALATED_PAGES_PER_STATEMENT])
+    try:
+        with patch.object(service, "_extract_json_with_model", side_effect=capture_escalate):
+            await service._extract_json_from_media_batches(
+                media_batches=batches,
+                model="glm-5.3-flash",
+                prompt="extract",
+                seed_override=None,
+                user_id=None,
+            )
+    finally:
+        _ESCALATED_PAGE_BUDGET_CV.reset(t2)
+        _RETRY_ESCALATE_CV.reset(t1)
+    assert True in recorded_escalations and False in recorded_escalations
+
+    # Media JPEG fallback produces data:image/jpeg before <1.0x when raster PNG exceeds byte budget
+    import random
+
+    doc = fitz.open()
+    page = doc.new_page()
+    raw_pixels = random.Random(0).randbytes(240 * 240 * 3)
+    raster_with_data = fitz.Pixmap(fitz.csRGB, 240, 240, raw_pixels, False)
+    page.insert_image(fitz.Rect(72, 72, 472, 472), pixmap=raster_with_data)
+    item, _size = service._render_pdf_page_image_payload(doc, fitz, 0, render_scale=2.5, max_page_bytes_override=15_000)
+    doc.close()
+    assert item["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+    # AI CSV mapping wires reference, currency, balance_after
+    csv_mapping_reply = json.dumps(
+        {
+            "date": "Dt",
+            "description": "Memo",
+            "amount": "Amt",
+            "debit": None,
+            "credit": None,
+            "balance": "RunBal",
+            "reference": "RefCode",
+            "currency": "Ccy",
+        }
+    )
+    with patch("src.llm.extension.agent.complete_text", new=AsyncMock(return_value=csv_mapping_reply)):
+        txns, _, _ = await service._ai_parse_csv(
+            headers=["Dt", "Memo", "Amt", "RunBal", "RefCode", "Ccy"],
+            rows=[
+                {
+                    "Dt": "2026-01-05",
+                    "Memo": "Lunch",
+                    "Amt": "-12.50",
+                    "RunBal": "987.50",
+                    "RefCode": "R123",
+                    "Ccy": "SGD",
+                }
+            ],
+            institution="Unknown Bank",
+            parse_date=lambda s: __import__("datetime").date.fromisoformat(s),
+            parse_amount=lambda s: Decimal(s),
+        )
+    assert len(txns) == 1
+    assert (txns[0]["reference"], txns[0]["currency"], txns[0]["balance_after"]) == ("R123", "SGD", "987.50")

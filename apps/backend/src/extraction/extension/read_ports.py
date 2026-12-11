@@ -348,23 +348,35 @@ async def list_active_statement_summaries_for_data_quality(
         .scalars()
         .all()
     )
-    return [
-        StatementDataQualityRow(
-            status=row.status,
-            period_start=row.period_start,
-            period_end=row.period_end,
-            account_id=row.account_id,
-            institution=row.institution,
-            account_last4=row.account_last4,
-            closing_balance=row.closing_balance,
-            effective_opening_balance_amount=row.effective_opening_balance(),
-            currency=row.currency,
-            uploaded_document_id=row.uploaded_document_id,
-            file_hash=row.file_hash,
-            chain_sort_key=row.chain_sort_key(),
+    results: list[StatementDataQualityRow] = []
+    for row in rows:
+        raw_caliber = (
+            row.extraction_metadata.get("caliber_reconciliation") if isinstance(row.extraction_metadata, dict) else None
         )
-        for row in rows
-    ]
+        caliber_agreed = (
+            raw_caliber.get("agreed")
+            if isinstance(raw_caliber, dict) and isinstance(raw_caliber.get("agreed"), bool)
+            else None
+        )
+        results.append(
+            StatementDataQualityRow(
+                status=row.status,
+                period_start=row.period_start,
+                period_end=row.period_end,
+                account_id=row.account_id,
+                institution=row.institution,
+                account_last4=row.account_last4,
+                closing_balance=row.closing_balance,
+                effective_opening_balance_amount=row.effective_opening_balance(),
+                currency=row.currency,
+                uploaded_document_id=row.uploaded_document_id,
+                file_hash=row.file_hash,
+                chain_sort_key=row.chain_sort_key(),
+                caliber_agreed=caliber_agreed,
+                confidence_score=row.confidence_score,
+            )
+        )
+    return results
 
 
 async def count_pending_statement_summaries(db: AsyncSession, user_id: UUID) -> int:

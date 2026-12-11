@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
+import re
 from uuid import UUID
 
 from sqlalchemy import desc, or_, select
@@ -168,12 +170,92 @@ async def record_correction(
     return correction
 
 
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+")
+
+
 def _normalize_desc(text: str | None) -> str:
     return " ".join((text or "").strip().casefold().split())
 
 
 def _desc_tokens(text: str | None) -> set[str]:
-    return {tok for tok in _normalize_desc(text).split() if len(tok) >= 3}
+    norm = _normalize_desc(text)
+    tokens: set[str] = {tok for tok in norm.split() if len(tok) >= 2}
+    for run in _CJK_RUN_RE.findall(norm):
+        if len(run) == 1:
+            tokens.add(run)
+        else:
+            for idx in range(len(run) - 1):
+                tokens.add(run[idx : idx + 2])
+    return tokens
+
+
+@dataclass(frozen=True, slots=True)
+class ExactCorrectionPrior:
+    """Exact confirmed user correction prior matched by (normalized_description, direction)."""
+
+    category: str
+    corrected_account_id: UUID | None = None
+
+
+async def lookup_exact_correction_priors(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    rows: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], ExactCorrectionPrior]:
+    """Return latest confirmed user CorrectionLog decision for exact (normalized_description, direction) keys."""
+    normalized_targets = {(_normalize_desc(desc), direction) for desc, direction in rows if _normalize_desc(desc)}
+    if not normalized_targets:
+        return {}
+
+    target_descs = {desc for desc, _ in normalized_targets}
+    corr_rows = (
+        await db.execute(
+            select(
+                CorrectionLog.transaction_id,
+                CorrectionLog.corrected_category,
+                CorrectionLog.corrected_account_id,
+                CorrectionLog.transaction_description,
+            )
+            .where(CorrectionLog.user_id == user_id)
+            .order_by(desc(CorrectionLog.created_at), desc(CorrectionLog.id))
+            .limit(500)
+        )
+    ).all()
+    if not corr_rows:
+        return {}
+
+    matching_rows = [row for row in corr_rows if _normalize_desc(row.transaction_description) in target_descs]
+    if not matching_rows:
+        return {}
+
+    txn_ids = {row.transaction_id for row in matching_rows if row.transaction_id is not None}
+    txns_by_id = await get_atomic_transactions_by_ids(db, txn_ids, user_id=user_id) if txn_ids else {}
+
+    priors: dict[tuple[str, str], ExactCorrectionPrior] = {}
+    for row in matching_rows:
+        norm_desc = _normalize_desc(row.transaction_description)
+        category = str(row.corrected_category or "").strip()
+        if not norm_desc or not category:
+            continue
+        txn = txns_by_id.get(row.transaction_id) if row.transaction_id is not None else None
+        raw_dir = txn.direction if txn is not None else None
+        dir_str = raw_dir.value if raw_dir is not None and hasattr(raw_dir, "value") else None
+        if dir_str is not None:
+            key = (norm_desc, dir_str)
+            if key in normalized_targets and key not in priors:
+                priors[key] = ExactCorrectionPrior(
+                    category=category,
+                    corrected_account_id=row.corrected_account_id,
+                )
+        else:
+            for target_desc, target_dir in normalized_targets:
+                if target_desc == norm_desc and (target_desc, target_dir) not in priors:
+                    priors[(target_desc, target_dir)] = ExactCorrectionPrior(
+                        category=category,
+                        corrected_account_id=row.corrected_account_id,
+                    )
+    return priors
 
 
 async def get_few_shot_examples(
@@ -195,7 +277,7 @@ async def get_few_shot_examples(
             )
             .where(CorrectionLog.user_id == user_id)
             .order_by(desc(CorrectionLog.created_at), desc(CorrectionLog.id))
-            .limit(100)
+            .limit(500)
         )
     ).all()
 

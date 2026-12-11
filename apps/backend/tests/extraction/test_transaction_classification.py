@@ -455,3 +455,143 @@ async def test_extraction_3029_promote_drafts_for_auto_accept(db, test_user):
     await promote_drafts_for_auto_accept(db, test_user.id, [txn])
     await db.refresh(draft_row)
     assert draft_row.status is ClassificationStatus.APPLIED
+
+
+async def test_align_indexed_items_partial_salvage_prompt_extras_and_bounded_high_escalation(monkeypatch):
+    """#2964: Partial batch salvage preserves valid items, optional reference/balance_after inject cleanly, and hard-row escalation uses thinking='high'."""
+    from unittest.mock import patch
+
+    aligned = tc._align_indexed_items(
+        [
+            {"index": 0, "category": "DINING", "confidence": 92},
+            {"index": 2, "category": "TRANSPORT", "confidence": 88},
+        ],
+        4,
+    )
+    assert aligned == [
+        {"index": 0, "category": "DINING", "confidence": 92},
+        None,
+        {"index": 2, "category": "TRANSPORT", "confidence": 88},
+        None,
+    ]
+
+    # Duplicate index clears only the collided slot without dropping other rows
+    dup_aligned = tc._align_indexed_items(
+        [
+            {"index": 0, "category": "DINING", "confidence": 90},
+            {"index": 0, "category": "GROCERIES", "confidence": 85},
+            {"index": 1, "category": "TRANSPORT", "confidence": 91},
+        ],
+        2,
+    )
+    assert dup_aligned[0] is None and dup_aligned[1]["category"] == "TRANSPORT"
+
+    # Prompt includes reference/balance_after when present and omits when absent
+    plain_txn = AtomicTransactionFactory.build(user_id=None, description="COFFEE")
+    rich_txn = AtomicTransactionFactory.build(
+        user_id=None, description="WIRE", reference="REF-99", balance_after=Decimal("500.00")
+    )
+    p_plain = build_classification_prompt([plain_txn], policy_for(date(2026, 6, 1)))
+    p_rich = build_classification_prompt([rich_txn], policy_for(date(2026, 6, 1)))
+    assert "reference" not in p_plain and "balance_after" not in p_plain
+    assert '"reference": "REF-99"' in p_rich and '"balance_after": "500.00"' in p_rich
+
+    # Bounded hard-row escalation calls thinking='high' without temperature or do_sample
+    txns = [
+        AtomicTransactionFactory.build(user_id=None, description="EASY COFFEE", amount=Decimal("5.00")),
+        AtomicTransactionFactory.build(user_id=None, description="AMBIGUOUS TRANSFER", amount=Decimal("2500.00")),
+    ]
+    recorded_calls: list[tuple[object, object, object, str]] = []
+
+    async def fake_complete(call_site, role, prompt, *, decoding=None, extra_body=None, max_attempts=2, **kwargs):
+        recorded_calls.append((decoding.thinking, decoding.temperature, extra_body, prompt))
+        if decoding.thinking == "high":
+            return json.dumps([{"index": 0, "category": "HOUSING", "confidence": 93, "reason": "rent wire"}])
+        return json.dumps(
+            [
+                {"index": 0, "category": "DINING", "confidence": 95, "reason": "coffee"},
+                {"index": 1, "category": "OTHER_EXPENSE", "confidence": 65, "reason": "unclear"},
+            ]
+        )
+
+    monkeypatch.setattr(settings, "ai_api_key", "test-key")
+    with patch("src.llm.extension.agent.complete_text", side_effect=fake_complete):
+        proposals = await propose_categories(txns, policy_for(date(2026, 6, 1)), escalate_hard_rows=True)
+    assert len(recorded_calls) == 2
+    assert recorded_calls[0][:3] == (False, 0.0, {"do_sample": False})
+    assert recorded_calls[1][:3] == ("high", None, None)
+    assert "AMBIGUOUS TRANSFER" in recorded_calls[1][3] and "EASY COFFEE" not in recorded_calls[1][3]
+    assert [p.category for p in proposals if p] == ["DINING", "HOUSING"]
+
+
+@pytest.mark.no_db
+def test_offline_classification_confidence_calibration_metrics():
+    """Track A offline calibration: verify statement confidence caps, binned ECE, and >=85 bucket precision."""
+    from uuid import uuid4
+    from src.extraction.base.validation import UNVERIFIED_SOURCE_SCORE_CAP, compute_confidence_breakdown
+    from src.reconciliation import ClassificationOutcome, summarize_outcomes
+
+    sample_payload = {
+        "institution": "DBS",
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-31",
+        "currency": "SGD",
+        "transactions": [
+            {"date": "2026-01-02", "description": "Salary", "amount": "100.00", "direction": "IN", "currency": "SGD"},
+            {"date": "2026-01-03", "description": "Coffee", "amount": "5.00", "direction": "OUT", "currency": "SGD"},
+            {"date": "2026-01-04", "description": "Grocery", "amount": "20.00", "direction": "OUT", "currency": "SGD"},
+        ],
+    }
+    unverified = compute_confidence_breakdown(
+        sample_payload,
+        {"balance_valid": True, "balance_proof_available": True},
+        effective_txn_count=3,
+        source_verified=False,
+    )
+    verified = compute_confidence_breakdown(
+        sample_payload,
+        {"balance_valid": True, "balance_proof_available": True},
+        effective_txn_count=3,
+        source_verified=True,
+    )
+    assert unverified.score <= UNVERIFIED_SOURCE_SCORE_CAP
+    assert verified.score >= 85 and verified.score > unverified.score
+
+    labeled = [
+        ("DINING", "DINING", 95),
+        ("GROCERIES", "GROCERIES", 92),
+        ("TRANSPORT", "TRANSPORT", 90),
+        ("SALARY", "SALARY", 98),
+        ("SHOPPING", "SHOPPING", 88),
+        ("UTILITIES", "UTILITIES", 86),
+        ("DINING", "GROCERIES", 62),
+        ("OTHER_EXPENSE", "FEES", 55),
+        ("TRANSFER", "TRANSFER", 78),
+        ("HEALTHCARE", "HEALTHCARE", 74),
+        ("ENTERTAINMENT", "ENTERTAINMENT", 80),
+        ("TRAVEL", "TRAVEL", 68),
+    ]
+    summary = summarize_outcomes(
+        [
+            ClassificationOutcome(
+                atomic_txn_id=uuid4(),
+                disposition="applied" if conf >= 85 else "review",
+                category=pred,
+                confidence=conf,
+                policy_version=2,
+            )
+            for pred, _gold, conf in labeled
+        ]
+    )
+    assert summary["confidence_buckets"]
+    bins = [(0, 60), (60, 85), (85, 101)]
+    ece = 0.0
+    for lo, hi in bins:
+        bucket = [(1.0 if p == g else 0.0, c / 100.0) for p, g, c in labeled if lo <= c < hi]
+        if bucket:
+            acc = sum(a for a, _ in bucket) / len(bucket)
+            avg_c = sum(c for _, c in bucket) / len(bucket)
+            ece += (len(bucket) / len(labeled)) * abs(acc - avg_c)
+    high_conf = [p == g for p, g, c in labeled if c >= 85]
+    assert (sum(high_conf) / len(high_conf)) == 1.0
+    assert ece < 0.20

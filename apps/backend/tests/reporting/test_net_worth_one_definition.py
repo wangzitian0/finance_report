@@ -574,3 +574,52 @@ async def test_issue_2659_case_3_different_first_dates_for_mortgage_and_property
         ("2026-03-31", Decimal("0.00"), BANK_BALANCE),
         ("2026-04-30", Decimal("0.00"), BANK_BALANCE),
     ]
+
+
+async def test_data_quality_caliber_disagreed_and_fx_gap_action_item(db: AsyncSession, test_user, monkeypatch) -> None:
+    """#2964: Restricted/FX fallback emits RESOLVE_FX_RATE action item, and disagreed calibers penalize quality."""
+    from src.extraction import BankStatementStatus
+    from src.pricing import NoObservationError
+    from src.reporting.extension import data_quality_service as dqs
+    from src.reporting.extension.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
+    from src.reporting.extension.reporting_calc import ReportError
+    from tests.factories import StatementSummaryFactory, UploadedDocumentFactory
+
+    (bank,) = await seed_accounts(db, test_user.id, ("DBS Savings", AccountType.ASSET))
+    doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    await StatementSummaryFactory.create_async(
+        db,
+        test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash=doc.file_hash,
+        account_id=bank.id,
+        status=BankStatementStatus.APPROVED,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("100.00"),
+        closing_balance=Decimal("100.00"),
+        balance_validated=True,
+        extraction_metadata={"caliber_reconciliation": {"agreed": False}},
+    )
+    await db.commit()
+
+    async def diag_fx_then_balanced(*_a, include_restricted: bool = True, **_kw):
+        if include_restricted:
+            err = ReportError("No FX rate available")
+            err.__cause__ = NoObservationError("missing FX")
+            raise err
+        return EquationDiagnosticResult(
+            is_balanced=True,
+            equation_delta=Decimal("0.00"),
+            primary_category=EquationDiagnosticCategory.BALANCED,
+            confidence=1.0,
+            suggested_action="Balanced without restricted",
+        )
+
+    monkeypatch.setattr(dqs, "run_balance_sheet_diagnostics", diag_fx_then_balanced)
+    quality = await dqs.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
+    assert any(item.id == "resolve_valuation_fx_rate" for item in quality.action_items)
+    assert quality.lineage_anchors_invariant.is_healthy is False
+    assert "disagreed" in quality.lineage_anchors_invariant.summary
+    assert quality.score < 100

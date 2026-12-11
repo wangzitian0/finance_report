@@ -141,7 +141,9 @@ from src.reconciliation.extension.transfer_pairs import (
 )
 from src.reconciliation.extension.correction_loop import CorrectionLoopService
 from src.reconciliation.extension.correction_service import (
+    ExactCorrectionPrior,
     get_few_shot_examples,
+    lookup_exact_correction_priors,
     record_correction,
 )
 from src.reconciliation.extension.prompts.classification import (
@@ -151,6 +153,7 @@ from src.reconciliation.extension.prompts.classification import (
 from src.reconciliation.extension.transaction_classification import (
     CLASSIFICATION_PARALLEL_BATCHES,
     CLASSIFICATION_PHASE_DEADLINE_SECONDS,
+    MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT,
     POLICY_VERSIONS,
     CategoryProposal,
     ClassificationOutcome,
@@ -165,6 +168,7 @@ from src.reconciliation.extension.transaction_classification import (
     balance_sheet_booking,
     build_classification_prompt,
     classification_suggestions,
+    classify_escalation_scope,
     list_applied_classification_stats_by_account,
     list_pending_classification_suggestions_page,
     model_batches,
@@ -250,6 +254,8 @@ __all__ = [
     "build_many_to_one_groups",
     "build_reconciliation_prompt",
     "classification_suggestions",
+    "classify_escalation_scope",
+    "MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT",
     "classify_internal_transfer",
     "count_pending_review_items",
     "count_unmatched_transactions",
@@ -263,6 +269,8 @@ __all__ = [
     "extract_merchant_tokens",
     "get_active_reconciliation_statement",
     "get_few_shot_examples",
+    "lookup_exact_correction_priors",
+    "ExactCorrectionPrior",
     "get_owned_adjustment_account",
     "get_owned_reconciliation_transaction",
     "get_pending_items",

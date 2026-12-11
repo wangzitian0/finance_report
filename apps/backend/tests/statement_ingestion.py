@@ -226,6 +226,15 @@ async def classify_transactions(
         return []
     plan = await plan_classification(db, user_id, transactions, policy)
     answered: list[ClassificationOutcome] = []
+    if plan.prior_answers and plan.policy is not None:
+        answered.extend(
+            await write_answers(
+                db,
+                plan,
+                [txn for txn, _ in plan.prior_answers],
+                [prop for _, prop in plan.prior_answers],
+            )
+        )
     if plan.to_propose:
         with patch.object(transaction_classification, "propose_categories", proposer) if proposer else nullcontext():
             try:
@@ -233,7 +242,7 @@ async def classify_transactions(
             except ModelCallFailed:
                 # The classify run leaves the rows of a failed batch without an answer (and counts the batch).
                 proposals = [None] * len(plan.to_propose)
-        answered = await write_answers(db, plan, plan.to_propose, proposals)
+        answered.extend(await write_answers(db, plan, plan.to_propose, proposals))
     await settle_drafts(db, plan)
     by_txn = {outcome.atomic_txn_id: outcome for outcome in [*plan.base_outcomes(), *answered]}
     return [by_txn[txn.id] for txn in transactions]

@@ -327,9 +327,12 @@ def _append_bank_csv_rows(
             "direction": direction,
             "description": _resolve_row_description(row, cols, profile),
         }
-        if profile.include_reference:
+        if profile.include_reference or cols.ref:
             ref_val = row.get(cols.ref, "") if cols.ref else ""
-            txn["reference"] = str(ref_val).strip() if ref_val else None
+            if ref_val:
+                txn["reference"] = str(ref_val).strip()
+            elif profile.include_reference:
+                txn["reference"] = None
         if cols.currency:
             ccy_raw = str(row.get(cols.currency, "") or "").strip().upper()
             if len(ccy_raw) == 3 and ccy_raw.isalpha():
@@ -587,6 +590,9 @@ class _CsvMixin:
             amount=mapping.get("amount"),
             direction=None,
             desc=mapping.get("description"),
+            ref=mapping.get("reference") if isinstance(mapping.get("reference"), str) else None,
+            currency=mapping.get("currency") if isinstance(mapping.get("currency"), str) else None,
+            balance=mapping.get("balance") if isinstance(mapping.get("balance"), str) else None,
         )
         transactions: list[dict] = []
         period_start, period_end = _append_bank_csv_rows(

@@ -259,6 +259,199 @@ def _check_checkpoints(
     return breaks, target_pages
 
 
+def _nav_value(payload: dict[str, Any]) -> Decimal | None:
+    for key in ("total_nav", "closing_nav", "total_market_value", "net_asset_value"):
+        parsed = _safe_parse_decimal(payload.get(key))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _check_brokerage_positions(
+    positions: Sequence[dict[str, Any]],
+    header_payload: dict[str, Any],
+    rows_payload: dict[str, Any],
+    *,
+    total_pages: int,
+    fallback_pages: Sequence[int],
+) -> tuple[bool, list[str], list[int]]:
+    reasons: list[str] = []
+    pages: list[int] = []
+    default_page = fallback_pages[0] if fallback_pages else 1
+
+    def _row_page(row: dict[str, Any]) -> int:
+        p = _parse_optional_int(row.get("page"))
+        if p is not None and 1 <= p <= max(1, total_pages):
+            return p
+        return default_page
+
+    header_nav = _nav_value(header_payload)
+    rows_nav = _nav_value(rows_payload)
+    if header_nav is not None and rows_nav is not None and abs(header_nav - rows_nav) > STATEMENT_BALANCE_TOLERANCE:
+        reasons.append(f"Header caliber total_nav ({header_nav}) disagrees with line-item caliber ({rows_nav})")
+
+    for idx, pos in enumerate(positions):
+        label = str(pos.get("symbol") or pos.get("asset_identifier") or pos.get("isin") or f"row {idx + 1}").strip()
+        qty = _safe_parse_decimal(pos.get("quantity"))
+        mv = _safe_parse_decimal(pos.get("market_value") or pos.get("value") or pos.get("marketValue"))
+        unit_price = _safe_parse_decimal(pos.get("unit_price") or pos.get("price") or pos.get("closing_price"))
+        if qty is None or mv is None or not qty.is_finite() or not mv.is_finite():
+            reasons.append(f"Brokerage position {label} is missing finite quantity or market_value")
+            pages.append(_row_page(pos))
+            continue
+        if unit_price is not None and unit_price.is_finite():
+            expected_mv = qty * unit_price
+            tol = max(STATEMENT_BALANCE_TOLERANCE, abs(qty) * Decimal("0.01"), abs(mv) * Decimal("0.005"))
+            asset_type = str(pos.get("asset_type") or "").strip().lower()
+            bond_expected = (qty * unit_price) / Decimal("100") if asset_type == "bond" else None
+            if abs(expected_mv - mv) > tol and (bond_expected is None or abs(bond_expected - mv) > tol):
+                reasons.append(
+                    f"Brokerage position {label} arithmetic mismatch: {qty} * {unit_price} != market_value {mv}"
+                )
+                pages.append(_row_page(pos))
+
+    expected_nav = header_nav if header_nav is not None else rows_nav
+    if expected_nav is not None:
+        pos_currencies = {
+            str(p.get("currency") or "").strip().upper() for p in positions if str(p.get("currency") or "").strip()
+        }
+        if len(pos_currencies) <= 1:
+            total_mv = sum(
+                (
+                    _safe_parse_decimal(p.get("market_value") or p.get("value") or p.get("marketValue")) or Decimal("0")
+                    for p in positions
+                ),
+                Decimal("0"),
+            )
+            nav_tol = max(STATEMENT_BALANCE_TOLERANCE, Decimal("0.05"), abs(expected_nav) * Decimal("0.005"))
+            if abs(total_mv - expected_nav) > nav_tol:
+                reasons.append(
+                    f"Brokerage positions sum ({total_mv}) disagrees with printed total NAV ({expected_nav})"
+                )
+                for p in positions:
+                    pages.append(_row_page(p))
+
+    return not reasons, reasons, pages
+
+
+def _account_match_key(acct: dict[str, Any]) -> tuple[str, str]:
+    last4 = str(acct.get("account_last4") or acct.get("account_number") or "").strip().upper()
+    if len(last4) > 4:
+        last4 = last4[-4:]
+    ccy = str(acct.get("currency") or "").strip().upper()
+    return (last4, ccy)
+
+
+def _check_multi_account_observations(
+    header_accounts: Sequence[dict[str, Any]],
+    rows_accounts: Sequence[dict[str, Any]],
+    *,
+    is_brokerage: bool,
+    total_pages: int,
+    fallback_pages: Sequence[int],
+) -> tuple[bool | None, bool | None, int | None, list[str], list[int], list[int]]:
+    accounts = rows_accounts or header_accounts
+    meta_agreed: bool | None = None
+    header_closing_match: bool | None = None
+    chain_break_index: int | None = None
+    reasons: list[str] = []
+    localized_pages: list[int] = []
+    heuristic_pages: list[int] = []
+
+    header_by_key = {_account_match_key(acct): acct for acct in header_accounts if any(_account_match_key(acct))}
+
+    evaluable_count = 0
+    all_evaluable_ok = True
+    position_account_count = 0
+    all_positions_ok = True
+
+    for idx, acct in enumerate(accounts):
+        key = _account_match_key(acct)
+        h_acct = header_by_key.get(key)
+        if h_acct is None and len(header_accounts) == len(rows_accounts) and header_accounts:
+            h_acct = header_accounts[idx]
+        if h_acct is not None and rows_accounts:
+            sub_meta_ok, sub_meta_reasons = _check_header_vs_rows_meta(h_acct, acct)
+            meta_agreed = sub_meta_ok if meta_agreed is None else (meta_agreed and sub_meta_ok)
+            reasons.extend(sub_meta_reasons)
+
+        label = key[0] or key[1] or f"#{idx + 1}"
+        sub_per_ccy = bank_currency_balances(h_acct or {}) or bank_currency_balances(acct)
+        sub_open = _safe_parse_decimal((h_acct or {}).get("opening_balance"))
+        if sub_open is None:
+            sub_open = _safe_parse_decimal(acct.get("opening_balance"))
+        sub_close = _safe_parse_decimal((h_acct or {}).get("closing_balance"))
+        if sub_close is None:
+            sub_close = _safe_parse_decimal(acct.get("closing_balance"))
+        sub_ccy = str((h_acct or {}).get("currency") or acct.get("currency") or "").strip().upper() or None
+        sub_txns = _dict_rows(acct, "transactions")
+        sub_positions = _dict_rows(acct, "positions") or _dict_rows(h_acct or {}, "positions")
+        sub_row_pages = _resolve_row_pages(sub_txns, (), fallback_pages=fallback_pages, total_pages=total_pages)
+
+        if balance_is_evaluable(sub_open, sub_close, sub_per_ccy):
+            evaluable_count += 1
+            bal_res = evaluate_statement_balance(
+                opening=sub_open,
+                closing=sub_close,
+                currency=sub_ccy,
+                currency_balances=sub_per_ccy,
+                transactions=sub_txns,
+                tolerance=STATEMENT_BALANCE_TOLERANCE,
+            )
+            if not bal_res.get("balance_valid"):
+                all_evaluable_ok = False
+                reasons.append(
+                    f"Account {label}: {bal_res.get('notes') or 'balances do not reconcile with line items'}"
+                )
+                gap = _safe_parse_decimal(bal_res.get("raw_difference") or bal_res.get("difference"))
+                if gap is not None and gap > Decimal("0"):
+                    amounts = [_safe_parse_decimal(t.get("amount")) or Decimal("0") for t in sub_txns]
+                    for suspect_idx in balance_gap_suspect_rows(amounts, gap):
+                        if suspect_idx < len(sub_row_pages):
+                            heuristic_pages.append(sub_row_pages[suspect_idx])
+                acct_page = _parse_optional_int(acct.get("page"))
+                if acct_page is not None and 1 <= acct_page <= max(1, total_pages):
+                    heuristic_pages.append(acct_page)
+
+        sub_chain = detect_balance_chain_break(
+            sub_txns,
+            opening_balance=sub_open,
+            tolerance=STATEMENT_BALANCE_TOLERANCE,
+        )
+        if sub_chain is not None:
+            if chain_break_index is None:
+                chain_break_index = sub_chain.index
+            break_page = sub_row_pages[sub_chain.index] if sub_chain.index < len(sub_row_pages) else 1
+            localized_pages.append(break_page)
+            reasons.append(
+                f"Account {label} running-balance discontinuity at row {sub_chain.index + 1} (page {break_page}): "
+                f"expected {sub_chain.expected_balance}, observed {sub_chain.observed_balance}"
+            )
+
+        if sub_positions and (is_brokerage or not balance_is_evaluable(sub_open, sub_close, sub_per_ccy)):
+            position_account_count += 1
+            pos_ok, pos_reasons, pos_pages = _check_brokerage_positions(
+                sub_positions,
+                h_acct or {},
+                acct,
+                total_pages=total_pages,
+                fallback_pages=fallback_pages,
+            )
+            if not pos_ok:
+                all_positions_ok = False
+                reasons.extend(f"Account {label}: {r}" for r in pos_reasons)
+                localized_pages.extend(pos_pages)
+
+    if evaluable_count > 0:
+        header_closing_match = all_evaluable_ok and (all_positions_ok if position_account_count > 0 else True)
+    elif position_account_count > 0:
+        header_closing_match = all_positions_ok
+    else:
+        reasons.append("Printed opening and closing balances are missing across multi-account calibers")
+
+    return header_closing_match, meta_agreed, chain_break_index, reasons, localized_pages, heuristic_pages
+
+
 def reconcile_caliber_observations(
     observations: Sequence[CaliberObservation],
     *,
@@ -290,20 +483,59 @@ def reconcile_caliber_observations(
 
     header_payload = header_obs.payload if header_obs is not None else {}
     rows_payload = rows_obs.payload if rows_obs is not None else header_payload
+    fallback_pages = rows_obs.page_numbers if rows_obs is not None else ()
+    header_accounts = _dict_rows(header_payload, "accounts")
+    rows_accounts = _dict_rows(rows_payload, "accounts")
+
+    if header_accounts or rows_accounts:
+        (
+            header_closing_match,
+            meta_agreed,
+            chain_break_index,
+            review_reasons,
+            localized_pages,
+            heuristic_pages,
+        ) = _check_multi_account_observations(
+            header_accounts,
+            rows_accounts,
+            is_brokerage=is_brokerage,
+            total_pages=total_pages,
+            fallback_pages=fallback_pages,
+        )
+        checkpoint_breaks: list[DiscrepancyTarget] = []
+        agreed = bool((header_closing_match is True) and (meta_agreed is not False) and chain_break_index is None)
+        candidate_pages = localized_pages or heuristic_pages
+        if not agreed and not candidate_pages and total_pages >= 1:
+            candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
+        deduped_pages = tuple(
+            sorted({p for p in candidate_pages if 1 <= p <= max(1, total_pages)})[:max_targeted_pages]
+        )
+        deduped_reasons = tuple(dict.fromkeys(reason for reason in review_reasons if reason))
+        return CaliberReconciliationVerdict(
+            agreed=agreed,
+            calibers_checked=calibers_checked,
+            header_closing_match=header_closing_match,
+            header_vs_rows_meta_match=meta_agreed,
+            checkpoint_breaks=tuple(checkpoint_breaks),
+            chain_break_index=chain_break_index,
+            discrepancy_pages=deduped_pages,
+            review_reasons=deduped_reasons,
+        )
+
     transactions = _dict_rows(rows_payload, "transactions")
     positions = _dict_rows(rows_payload, "positions") or _dict_rows(header_payload, "positions")
     row_pages = _resolve_row_pages(
         transactions,
         rows_obs.row_page_numbers if rows_obs is not None else (),
-        fallback_pages=rows_obs.page_numbers if rows_obs is not None else (),
+        fallback_pages=fallback_pages,
         total_pages=total_pages,
     )
 
-    review_reasons: list[str] = []
-    localized_pages: list[int] = []
-    heuristic_pages: list[int] = []
+    review_reasons = []
+    localized_pages = []
+    heuristic_pages = []
 
-    meta_agreed: bool | None = None
+    meta_agreed = None
     if header_obs is not None and rows_obs is not None:
         meta_agreed, meta_reasons = _check_header_vs_rows_meta(header_payload, rows_payload)
         review_reasons.extend(meta_reasons)
@@ -318,11 +550,23 @@ def reconcile_caliber_observations(
     currency = str(header_payload.get("currency") or rows_payload.get("currency") or "").strip().upper() or None
 
     evaluable = balance_is_evaluable(opening_val, closing_val, per_currency)
-    header_closing_match: bool | None = None
-    chain_break_index: int | None = None
+    header_closing_match = None
+    chain_break_index = None
+
+    pos_match = True
+    if positions and (is_brokerage or not evaluable):
+        pos_match, pos_reasons, pos_pages = _check_brokerage_positions(
+            positions,
+            header_payload,
+            rows_payload,
+            total_pages=total_pages,
+            fallback_pages=fallback_pages,
+        )
+        review_reasons.extend(pos_reasons)
+        localized_pages.extend(pos_pages)
 
     if is_brokerage and positions and not evaluable:
-        header_closing_match = True
+        header_closing_match = pos_match
     elif evaluable:
         bal_res = evaluate_statement_balance(
             opening=opening_val,
@@ -332,8 +576,8 @@ def reconcile_caliber_observations(
             transactions=transactions,
             tolerance=STATEMENT_BALANCE_TOLERANCE,
         )
-        header_closing_match = bool(bal_res.get("balance_valid"))
-        if not header_closing_match:
+        header_closing_match = bool(bal_res.get("balance_valid")) and pos_match
+        if not bal_res.get("balance_valid"):
             review_reasons.append(str(bal_res.get("notes") or "Header balances do not reconcile with line items"))
             gap = _safe_parse_decimal(bal_res.get("raw_difference") or bal_res.get("difference"))
             if gap is not None and gap > Decimal("0"):
@@ -419,29 +663,31 @@ def splice_targeted_page_rows(
     ]
 
     targeted_txns = _dict_rows(targeted_payload, "transactions")
-    replacement_rows: list[tuple[int, dict[str, Any]]] = []
+    replacement_by_page: dict[int, list[dict[str, Any]]] = {}
     for row in targeted_txns:
         p = _parse_optional_int(row.get("page")) or default_target_page
         if p in target_set:
-            replacement_rows.append((p, row))
+            replacement_by_page.setdefault(p, []).append(row)
         elif len(target_set) == 1:
-            replacement_rows.append((default_target_page, {**row, "page": default_target_page}))
+            replacement_by_page.setdefault(default_target_page, []).append({**row, "page": default_target_page})
 
     merged_pairs: list[tuple[int, dict[str, Any]]] = []
-    inserted = False
-    first_target_page = min(target_set)
+    emitted_pages: set[int] = set()
+    sorted_targets = sorted(target_set)
     for page_num, row in zip(resolved_base_pages, base_txns):
+        for tp in sorted_targets:
+            if tp not in emitted_pages and page_num >= tp:
+                for rep_row in replacement_by_page.get(tp, ()):
+                    merged_pairs.append((tp, rep_row))
+                emitted_pages.add(tp)
         if page_num in target_set:
-            if not inserted:
-                merged_pairs.extend(replacement_rows)
-                inserted = True
             continue
-        if not inserted and page_num > first_target_page:
-            merged_pairs.extend(replacement_rows)
-            inserted = True
         merged_pairs.append((page_num, row))
-    if not inserted:
-        merged_pairs.extend(replacement_rows)
+    for tp in sorted_targets:
+        if tp not in emitted_pages:
+            for rep_row in replacement_by_page.get(tp, ()):
+                merged_pairs.append((tp, rep_row))
+            emitted_pages.add(tp)
 
     updated_payload = dict(base_rows_payload)
     updated_payload["transactions"] = [row for _, row in merged_pairs]

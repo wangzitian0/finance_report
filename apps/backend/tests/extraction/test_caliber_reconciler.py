@@ -475,3 +475,89 @@ def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
     decision = records[-1]
     assert decision.result is TraceResult.REVIEW
     assert supports_reviewed_statement_envelope(reconciled, promoted_authoritative=False) is True
+
+
+@pytest.mark.no_db
+def test_splice_targeted_page_rows_preserves_multi_page_order_for_non_contiguous_pages() -> None:
+    base_payload = {
+        "transactions": [
+            {"page": 1, "date": "2026-01-01", "description": "P1", "amount": "10.00", "direction": "IN"},
+            {"page": 2, "date": "2026-01-05", "description": "P2_old", "amount": "20.00", "direction": "IN"},
+            {"page": 3, "date": "2026-01-10", "description": "P3", "amount": "30.00", "direction": "IN"},
+            {"page": 4, "date": "2026-01-15", "description": "P4", "amount": "40.00", "direction": "IN"},
+            {"page": 5, "date": "2026-01-20", "description": "P5_old", "amount": "50.00", "direction": "IN"},
+        ]
+    }
+    targeted_payload = {
+        "transactions": [
+            {"page": 5, "date": "2026-01-20", "description": "P5_new", "amount": "55.00", "direction": "IN"},
+            {"page": 2, "date": "2026-01-05", "description": "P2_new", "amount": "25.00", "direction": "IN"},
+        ]
+    }
+    spliced, pages = splice_targeted_page_rows(
+        base_payload,
+        (1, 2, 3, 4, 5),
+        targeted_payload=targeted_payload,
+        targeted_pages=(2, 5),
+    )
+    assert [row["description"] for row in spliced["transactions"]] == ["P1", "P2_new", "P3", "P4", "P5_new"]
+    assert pages == (1, 2, 3, 4, 5)
+
+
+@pytest.mark.no_db
+def test_reconcile_caliber_evaluates_multi_account_and_brokerage_position_arithmetic() -> None:
+    multi_header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "Carson Bank"},
+        page_numbers=(1, 2),
+    )
+    multi_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "accounts": [
+                {
+                    "account_last4": "1111",
+                    "currency": "USD",
+                    "opening_balance": "100.00",
+                    "closing_balance": "150.00",
+                    "transactions": [{"date": "2026-01-05", "amount": "50.00", "direction": "IN"}],
+                },
+                {
+                    "account_last4": "2222",
+                    "currency": "USD",
+                    "opening_balance": "200.00",
+                    "closing_balance": "300.00",
+                    "transactions": [{"date": "2026-01-06", "amount": "25.00", "direction": "IN"}],
+                },
+            ]
+        },
+        page_numbers=(1, 2),
+    )
+    multi_verdict = reconcile_caliber_observations([multi_header, multi_rows], total_pages=2)
+    assert multi_verdict.agreed is False
+    assert any("2222" in reason for reason in multi_verdict.review_reasons)
+
+    bad_pos = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "total_nav": "1000.00",
+            "positions": [{"symbol": "AAPL", "quantity": "10", "price": "190.00", "market_value": "500.00"}],
+        },
+        page_numbers=(1,),
+    )
+    bad_verdict = reconcile_caliber_observations([bad_pos], total_pages=1, is_brokerage=True)
+    assert bad_verdict.agreed is False
+    assert bad_verdict.header_closing_match is False
+    assert any("AAPL" in r or "NAV" in r for r in bad_verdict.review_reasons)
+
+    good_pos = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "total_nav": "1900.25",
+            "positions": [{"symbol": "AAPL", "quantity": "10", "price": "190.025", "market_value": "1900.25"}],
+        },
+        page_numbers=(1,),
+    )
+    good_verdict = reconcile_caliber_observations([good_pos], total_pages=1, is_brokerage=True)
+    assert good_verdict.agreed is True
+    assert good_verdict.header_closing_match is True
