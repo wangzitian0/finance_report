@@ -12,9 +12,9 @@ from pydantic import ValidationError
 
 from src.config import (
     DEFAULT_LLM_ROLE_MODELS,
-    ENV_SOURCE_CLASSES,
     Settings,
     _extract_env_candidate_names,
+    build_env_manifest,
     parse_comma_list,
     parse_key_value_pairs,
     settings,
@@ -161,7 +161,11 @@ def test_config_contracts_formats_pool_and_model_roles(monkeypatch) -> None:
         DEFAULT_LLM_ROLE_MODELS["small_model"],
         DEFAULT_LLM_ROLE_MODELS["multimodal_model"],
     )
-    assert all(field not in ENV_SOURCE_CLASSES for field in ("large_model", "small_model", "multimodal_model"))
+    by_field = {f.field: f for f in build_env_manifest().fields}
+    assert all(
+        not by_field[field].required and not by_field[field].required_in
+        for field in ("large_model", "small_model", "multimodal_model")
+    )
     assert (s.next_public_app_url, s.otel_resource_attributes) == ("http://localhost:3000", None)
 
     monkeypatch.setenv("DB_POOL_SIZE", "20")
@@ -241,4 +245,6 @@ def test_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> Non
 @pytest.mark.no_db
 def test_runtime_env_llm_api_key_store_key_is_llm_api_key() -> None:
     assert Settings.model_fields["ai_api_key"].json_schema_extra["store_key"] == "LLM_API_KEY"
-    assert ENV_SOURCE_CLASSES["ai_api_key"] == {"sensitive": True, "empty_ok": True}
+    by_field = {f.field: f for f in build_env_manifest().fields}
+    assert by_field["ai_api_key"].sensitive is True
+    assert by_field["ai_api_key"].empty_ok is True

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
+from infra2_sdk.http import create_http_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -251,20 +252,11 @@ _PROD_STAGE_PREFIXES = (
 HttpOpener = Callable[[urllib.request.Request, float], Any]
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from forwarding GitHub Authorization headers onto Azure/blob 302 targets."""
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
-    ) -> None:
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-
-
 def default_opener(request: urllib.request.Request, timeout: float = 15.0) -> Any:
-    return _NO_REDIRECT_OPENER.open(request, timeout=timeout)
+    """Default HTTP opener sentinel; `_fetch_bytes` routes default calls through `infra2_sdk.http.create_http_client`."""
+    headers = {k: v for k, v in request.header_items()}
+    with create_http_client(timeout=timeout, follow_redirects=False) as client:
+        return client.request(request.get_method(), request.full_url, headers=headers)
 
 
 def _github_headers(token: str) -> dict[str, str]:
@@ -308,6 +300,22 @@ def _fetch_bytes(
     opener: HttpOpener = default_opener,
     timeout: float = 15.0,
 ) -> tuple[int, dict[str, str], bytes]:
+    if opener is default_opener:
+        with create_http_client(timeout=timeout, follow_redirects=False) as client:
+            resp = client.get(url, headers=dict(headers))
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = resp.headers.get("location") or resp.headers.get("Location")
+                if not location:
+                    resp.raise_for_status()
+                # Signed Azure blob / GitHub release redirect target rejects Authorization headers.
+                stripped_headers = {
+                    "User-Agent": headers.get("User-Agent", USER_AGENT)
+                }
+                resp = client.get(location, headers=stripped_headers)
+            resp.raise_for_status()
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return int(resp.status_code), resp_headers, bytes(resp.content)
+
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
         with opener(request, timeout) as resp:

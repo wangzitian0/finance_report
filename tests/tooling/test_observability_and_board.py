@@ -1981,3 +1981,60 @@ def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
         == "STALE"
     )
     assert ssot_path.is_file()
+
+
+def test_quality_board_fetch_bytes_uses_sdk_http_and_strips_auth_on_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default _fetch_bytes delegates to infra2_sdk.http.create_http_client without forwarding Authorization."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    class _FakeResp:
+        def __init__(
+            self, status_code: int, headers: dict[str, str], content: bytes
+        ) -> None:
+            self.status_code = status_code
+            self.headers = headers
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    class _FakeClient:
+        def __init__(self, *, timeout: float, follow_redirects: bool) -> None:
+            assert timeout == 7.5 and follow_redirects is False
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def get(
+            self, url: str, headers: dict[str, str] | None = None
+        ) -> _FakeResp:
+            seen.append((url, dict(headers or {})))
+            if len(seen) == 1:
+                return _FakeResp(
+                    302,
+                    {"Location": "https://blob.example/artifact.zip"},
+                    b"",
+                )
+            return _FakeResp(200, {"Content-Type": "application/zip"}, b"PK-data")
+
+    monkeypatch.setattr(qb, "create_http_client", _FakeClient)
+    status, resp_headers, body = qb._fetch_bytes(
+        "https://api.github.com/repos/o/r/actions/artifacts/1/zip",
+        headers={"Authorization": "Bearer secret", "User-Agent": "ua"},
+        timeout=7.5,
+    )
+    assert status == 200 and body == b"PK-data"
+    assert resp_headers["content-type"] == "application/zip"
+    assert seen == [
+        (
+            "https://api.github.com/repos/o/r/actions/artifacts/1/zip",
+            {"Authorization": "Bearer secret", "User-Agent": "ua"},
+        ),
+        ("https://blob.example/artifact.zip", {"User-Agent": "ua"}),
+    ]

@@ -30,6 +30,10 @@ set -a
 . /secrets/.env
 set +a
 
+if [ -f /app/required-env.generated.json ]; then
+  python3 -m infra2_sdk.config assert /app/required-env.generated.json --deployed
+fi
+
 # Idempotent: upserts the deployment by (flow name, deployment name) rather
 # than duplicating it, so re-running on every container start/restart is safe.
 python3 scripts/register_prefect_deployment.py

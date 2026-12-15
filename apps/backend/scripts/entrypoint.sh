@@ -6,6 +6,10 @@ export PATH=$PATH:$(pwd)
 
 echo "🚀 Starting container entrypoint..."
 
+if [ -f /app/required-env.generated.json ]; then
+    python3 -m infra2_sdk.config assert /app/required-env.generated.json
+fi
+
 python3 - << 'EOF'
 import os
 import sys

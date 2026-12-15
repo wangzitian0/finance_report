@@ -320,8 +320,9 @@ async def complete_text(
     if deps is not None:
         run_kwargs["deps"] = deps
     try:
-        async with agent.run_stream(user_content, **run_kwargs) as stream:
-            return str(await stream.get_output())
+        async with agent:
+            async with agent.run_stream(user_content, **run_kwargs) as stream:
+                return str(await stream.get_output())
     except Exception as exc:
         raise _wrap(call_site, exc) from exc
 
@@ -362,9 +363,12 @@ async def iterate_text(
     if deps is not None:
         run_kwargs["deps"] = deps
     try:
-        async with aclosing(_sdk_stream_text(agent, user_content, usage_limits=usage_limits, **run_kwargs)) as pieces:
-            async for piece in pieces:
-                yield piece
+        async with agent:
+            async with aclosing(
+                _sdk_stream_text(agent, user_content, usage_limits=usage_limits, **run_kwargs)
+            ) as pieces:
+                async for piece in pieces:
+                    yield piece
     except Exception as exc:
         raise _wrap(call_site, exc) from exc
 

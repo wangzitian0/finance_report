@@ -724,7 +724,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.1.0" },
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.1/infra2_sdk-4.16.1-py3-none-any.whl" },
+    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.2/infra2_sdk-4.16.2-py3-none-any.whl" },
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.45b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.45b0" },
     { name = "prefect", specifier = ">=3.7.0" },
@@ -1035,8 +1035,8 @@ wheels = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.16.1"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.1/infra2_sdk-4.16.1-py3-none-any.whl" }
+version = "4.16.2"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.2/infra2_sdk-4.16.2-py3-none-any.whl" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
@@ -1044,7 +1044,7 @@ dependencies = [
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.1/infra2_sdk-4.16.1-py3-none-any.whl", hash = "sha256:909faee190d0f20cf55f2a9a145ace8b82286f97f159224b932a688ac62f1f67" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.16.2/infra2_sdk-4.16.2-py3-none-any.whl", hash = "sha256:ad11f4add933960e3e6230f0d7aa8570f5e8ab8dd80c42da266c5ade9325ea99" },
 ]
 
 [package.optional-dependencies]
@@ -1069,6 +1069,7 @@ llm = [
 ]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
 ]
 redis = [
     { name = "redis" },
@@ -1111,6 +1112,8 @@ requires-dist = [
     { name = "opentelemetry-sdk", marker = "extra == 'telemetry'", specifier = ">=1.24,<2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'all'", specifier = ">=3.2,<4" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2,<4" },
+    { name = "psycopg-pool", marker = "extra == 'all'", specifier = ">=3.2,<4" },
+    { name = "psycopg-pool", marker = "extra == 'postgres'", specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "pydantic-ai-slim", extras = ["openai", "openrouter", "zai"], marker = "extra == 'all'", specifier = ">=2.71.0,<3" },
     { name = "pydantic-ai-slim", extras = ["openai", "openrouter", "zai"], marker = "extra == 'llm'", specifier = ">=2.71.0,<3" },
@@ -2035,6 +2038,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f4/04/206ac77650b2313b3e6b2fb0d00ba3bb663095586b824d350a1937738575/psycopg_binary-3.3.9-cp315-cp315-musllinux_1_2_riscv64.whl", hash = "sha256:0f049ea20c87608eab3df8f055e8e29743a7af42f5e3e1bdb653611194fa64eb", size = 3322175, upload-time = "2026-11-12T09:03:55.836Z" },
     { url = "https://files.pythonhosted.org/packages/ec/27/22d7d9865c4722abc12be9a15be1f671624f7d440afb66cbd719dcb44a3e/psycopg_binary-3.3.9-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:6ab13f8174a0a63d0b9ec39ac27dd129a4d78f22099f146455b5c3a73957cfb2", size = 3629954, upload-time = "2026-11-12T09:04:01.437Z" },
     { url = "https://files.pythonhosted.org/packages/fb/4e/d066faaffcb5b9d0ef593c2903e767bdd22a12ee36e117c3f13d59cc5efb/psycopg_binary-3.3.9-cp315-cp315-win_amd64.whl", hash = "sha256:d5281f3453caebc911b2c5553398d59e217a8101f6b2596311256ba3772167fb", size = 3010099, upload-time = "2026-11-12T09:04:04.907Z" },
+]
+
+[[package]]
+name = "psycopg-pool"
+version = "3.3.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions", version = "4.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "typing-extensions", version = "4.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/f4/bc762708d6dafd1038b15bd4c933cfa4ed9074af3fae9c79991db4858856/psycopg_pool-3.3.4.tar.gz", hash = "sha256:ef1db57fb80c10f7a9bd378fc076a528daf16c1bc6175ca2dedf938ccf05b01f", size = 33892, upload-time = "2026-12-08T10:27:08.997Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/e4/1f7849571176e45c606c1ee06d9a47963a21ec32bf6e1d9e1bbddcb2fc29/psycopg_pool-3.3.4-py3-none-any.whl", hash = "sha256:be97c68ac0bf7c9eb95cd9640a5844e0eff3c5151df8805894d8873f30a8cecd", size = 42507, upload-time = "2026-12-08T10:27:04.944Z" },
 ]
 
 [[package]]

@@ -756,3 +756,24 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
             assert "python -m playwright install chromium" in cmd, (
                 f"{cid} missing python -m playwright"
             )
+
+
+def test_backend_image_exports_manifest_and_entrypoints_assert_env() -> None:
+    """Backend Dockerfile exports the canonical SDK manifest and both entrypoints run `config assert`."""
+    dockerfile = (ROOT / "apps/backend/Dockerfile").read_text(encoding="utf-8")
+    assert "infra2_sdk.config export src.config:Settings" in dockerfile
+    assert "--json /app/required-env.generated.json" in dockerfile
+
+    api_entry = (ROOT / "apps/backend/scripts/entrypoint.sh").read_text(encoding="utf-8")
+    assert "infra2_sdk.config assert /app/required-env.generated.json" in api_entry
+
+    worker_entry = (
+        ROOT / "apps/backend/scripts/prefect_worker_entrypoint.sh"
+    ).read_text(encoding="utf-8")
+    assert (
+        "infra2_sdk.config assert /app/required-env.generated.json --deployed"
+        in worker_entry
+    )
+
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "ENVIRONMENT: ${ENVIRONMENT:-development}" in compose

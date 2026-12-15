@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import inspect
 import re
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -269,8 +267,8 @@ _undocumented = lambda routes: [
 
 
 @pytest.mark.no_db
-def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
-    tmp_path: Path, monkeypatch: Any, openapi_schema: dict[str, Any]
+def test_issue3014_routes_have_docstrings_and_app_version_reads_env(
+    monkeypatch: Any, openapi_schema: dict[str, Any]
 ) -> None:
     probe = APIRouter()
 
@@ -287,17 +285,11 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_git_tag(
         and "version='0.1.0'" not in main_src
         and openapi_schema["info"]["version"] == app.version
     )
-    git_bin = shutil.which("git")
-    for args in (
-        ("init",),
-        ("config", "user.email", "test@example.com"),
-        ("config", "user.name", "Test User"),
-        ("commit", "--allow-empty", "-m", "init"),
-        ("tag", "v0.2.99"),
-    ):
-        subprocess.run([git_bin, *args], cwd=tmp_path, check=True, capture_output=True)
     monkeypatch.delenv("SERVICE_VERSION", raising=False)
-    assert _resolve_app_version(tmp_path) == "0.2.99"
+    monkeypatch.setenv("GIT_COMMIT_SHA", "abc1234")
+    assert _resolve_app_version() == "abc1234"
+    monkeypatch.setenv("GIT_COMMIT_SHA", "unknown")
+    assert _resolve_app_version() == "0.1.0"
     monkeypatch.setenv("SERVICE_VERSION", "v9.8.7")
     assert _resolve_app_version() == "9.8.7"
 

@@ -119,7 +119,6 @@ def specs() -> tuple[ManifestSpec, ...]:
             path=BACKEND_MANIFEST,
             model=module.Settings,
             source=MANIFEST_SOURCE,
-            overrides=module.ENV_SOURCE_CLASSES,
             builder=module.build_env_manifest,
         ),
     )

@@ -172,9 +172,9 @@ async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None
 
         return _Client
 
-    monkeypatch.setattr(market_data.httpx, "AsyncClient", make_client(False))
+    monkeypatch.setattr(httpx, "AsyncClient", make_client(False))
     ok = await market_data._fetch_yahoo_fx_rate("HKD", "SGD", date(2025, 6, 30))
-    monkeypatch.setattr(market_data.httpx, "AsyncClient", make_client(True))
+    monkeypatch.setattr(httpx, "AsyncClient", make_client(True))
     err = await market_data._fetch_yahoo_fx_rate("HKD", "SGD", date(2025, 6, 30))
     rows = market_data._parse_yahoo_fx_response_series(
         {

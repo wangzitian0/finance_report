@@ -111,6 +111,12 @@ register_rate_limit_window|rl||Per-IP registration rate-limit window in seconds.
     _FIELD_SPECS[_n] = (_GROUPS[_g], set(filter(None, _fl.split(","))), _d)
 
 
+_PROTECTED_REQUIRED_TIERS = (EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION)
+_SENSITIVE_REQUIRED_FIELDS = frozenset({"database_url", "s3_access_key", "s3_secret_key", "secret_key"})
+_SENSITIVE_EMPTY_OK_FIELDS = frozenset({"redis_url", "ai_api_key", "s3_public_access_key", "s3_public_secret_key"})
+_EMPTY_OK_FIELDS = frozenset({"s3_public_bucket", "openpanel_client_id", "openpanel_environment"})
+
+
 def _f(
     name: str, default: Any, *, ex: str | None = None, ge: int | None = None, le: int | None = None, **extra: Any
 ) -> Any:
@@ -118,9 +124,17 @@ def _f(
     schema_extra: dict[str, Any] = {"group": group}
     if "i" in flags:
         schema_extra["injected"] = True
+    if name in _SENSITIVE_REQUIRED_FIELDS:
+        schema_extra.update({"sensitive": True, "required": True})
+    elif name in _SENSITIVE_EMPTY_OK_FIELDS:
+        schema_extra.update({"sensitive": True, "empty_ok": True})
+    elif name in _EMPTY_OK_FIELDS:
+        schema_extra["empty_ok"] = True
+    if "i" in flags and not schema_extra.get("required") and not schema_extra.get("empty_ok"):
+        schema_extra.setdefault("required_in", _PROTECTED_REQUIRED_TIERS)
+    schema_extra.update(extra)
     if ex is not None:
         schema_extra["example"] = ex
-    schema_extra.update(extra)
     kw: dict[str, Any] = {"default": default, "description": desc, "json_schema_extra": schema_extra}
     al = next((x[3:] for x in flags if x.startswith("al:")), None)
     if al is not None:
@@ -365,29 +379,10 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-_PROTECTED_REQUIRED_TIERS = (EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION)
-
-ENV_SOURCE_CLASSES: dict[str, dict[str, object]] = {
-    "database_url": {"sensitive": True, "required": True},
-    "redis_url": {"sensitive": True, "empty_ok": True},
-    "ai_api_key": {"sensitive": True, "empty_ok": True},
-    **{k: {"sensitive": True, "required": True} for k in ("s3_access_key", "s3_secret_key", "secret_key")},
-    **{k: {"sensitive": True, "empty_ok": True} for k in ("s3_public_access_key", "s3_public_secret_key")},
-    **{k: {"empty_ok": True} for k in ("s3_public_bucket", "openpanel_client_id", "openpanel_environment")},
-}
-for _field_name, (_group, _flags, _desc) in _FIELD_SPECS.items():
-    if "i" in _flags:
-        _entry = ENV_SOURCE_CLASSES.get(_field_name)
-        if _entry is None:
-            ENV_SOURCE_CLASSES[_field_name] = {"required_in": _PROTECTED_REQUIRED_TIERS}
-        elif not _entry.get("required") and not _entry.get("empty_ok"):
-            _entry.setdefault("required_in", _PROTECTED_REQUIRED_TIERS)
-
 
 def build_env_manifest() -> EnvironmentManifest:
     """Build the single canonical SDK ``EnvironmentManifest`` from ``Settings``."""
     return EnvironmentManifest.from_model(
         Settings,
         source="apps/backend/src/config.py::Settings",
-        overrides=ENV_SOURCE_CLASSES,
     )
