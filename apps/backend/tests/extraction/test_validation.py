@@ -8,6 +8,7 @@ from src.extraction.base.validation import (
     bank_currency_balances,
     compute_confidence_breakdown,
     evaluate_statement_balance,
+    split_multi_account_extraction,
     validate_balance_per_currency,
     validate_completeness,
 )
@@ -286,3 +287,63 @@ def test_currency_buckets_require_printed_opening_and_closing() -> None:
     )
     assert missing_header["balance_valid"] is False and missing_header["balance_computable"] is False
     assert "Printed opening and closing balances are required" in (missing_header["notes"] or "")
+
+
+def test_split_multi_account_extraction_splits_unbalanced_multiccy_flat_payload() -> None:
+    """Flat multi-currency payloads without complete printed balances split per currency without fabricating balances."""
+    flat_payload = {
+        "institution": "Silk Road Banking",
+        "account_last4": "7323",
+        "currency": "HKD",
+        "period_start": "2025-09-01",
+        "period_end": "2025-09-30",
+        "opening_balance": None,
+        "closing_balance": "18364.12",
+        "balances": [{"currency": "HKD", "opening": None, "closing": "18364.12"}],
+        "transactions": [
+            {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+            {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+        ],
+    }
+    slices = split_multi_account_extraction(flat_payload)
+    assert len(slices) == 2
+    assert slices[0].sub_account_key == ""
+    assert slices[0].payload["currency"] == "HKD"
+    assert slices[0].payload.get("opening_balance") is None
+    assert slices[0].payload.get("closing_balance") == "18364.12"
+    assert len(slices[0].payload["transactions"]) == 1
+    assert slices[1].sub_account_key == "7323:USD"
+    assert slices[1].payload["currency"] == "USD"
+    assert "opening_balance" not in slices[1].payload
+    assert len(slices[1].payload["transactions"]) == 1
+
+    balanced_multiccy = {
+        "institution": "OCBC",
+        "account_last4": "4455",
+        "currency": "SGD",
+        "balances": [
+            {"currency": "SGD", "opening": "100.00", "closing": "110.00"},
+            {"currency": "USD", "opening": "200.00", "closing": "220.00"},
+        ],
+        "transactions": [
+            {"date": "2025-09-01", "amount": "10.00", "direction": "IN", "currency": "SGD"},
+            {"date": "2025-09-02", "amount": "20.00", "direction": "IN", "currency": "USD"},
+        ],
+    }
+    balanced_slices = split_multi_account_extraction(balanced_multiccy)
+    assert len(balanced_slices) == 1
+    assert balanced_slices[0].sub_account_key == ""
+
+    brokerage_payload = {
+        "institution": "Futu",
+        "account_last4": "9999",
+        "currency": "USD",
+        "positions": [{"symbol": "AAPL", "quantity": "1", "market_value": "200.00", "currency": "USD"}],
+        "transactions": [
+            {"date": "2025-09-01", "amount": "10.00", "direction": "IN", "currency": "HKD"},
+            {"date": "2025-09-02", "amount": "20.00", "direction": "IN", "currency": "USD"},
+        ],
+    }
+    brokerage_slices = split_multi_account_extraction(brokerage_payload)
+    assert len(brokerage_slices) == 1
+    assert brokerage_slices[0].sub_account_key == ""

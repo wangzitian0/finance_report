@@ -345,20 +345,47 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
             for p in account_parts
         )
 
+    def _part_currencies(account_parts: list[dict[str, Any]]) -> set[str]:
+        currencies: set[str] = set()
+        for part in account_parts:
+            header_ccy = str(part.get("currency") or "").strip().upper()
+            if header_ccy:
+                currencies.add(header_ccy)
+            for txn in part.get("transactions") or ():
+                if isinstance(txn, dict):
+                    txn_ccy = str(txn.get("currency") or "").strip().upper()
+                    if txn_ccy:
+                        currencies.add(txn_ccy)
+        return currencies
+
     if len(grouped) > 1:
         with_balances = [suffix for suffix, ap in grouped.items() if _has_declared_balances(ap)]
         if len(with_balances) == 1:
             primary_suffix = with_balances[0]
-            cleaned_parts = [
-                {k: v for k, v in p.items() if k != "account_last4"}
-                if (p.get("account_last4") and sanitize_account_last4(str(p["account_last4"])) != primary_suffix)
-                else p
-                for p in cleaned_parts
-            ]
-            for suffix in list(grouped):
-                if suffix != primary_suffix:
-                    for extra_part in grouped.pop(suffix):
-                        grouped[primary_suffix].append({k: v for k, v in extra_part.items() if k != "account_last4"})
+            primary_currencies = _part_currencies(grouped[primary_suffix])
+            folded_suffixes = {
+                suffix
+                for suffix, ap in grouped.items()
+                if suffix != primary_suffix
+                and (
+                    not (extra_ccys := _part_currencies(ap))
+                    or not primary_currencies
+                    or extra_ccys <= primary_currencies
+                )
+            }
+            if folded_suffixes:
+                cleaned_parts = [
+                    {k: v for k, v in p.items() if k != "account_last4"}
+                    if (p.get("account_last4") and sanitize_account_last4(str(p["account_last4"])) in folded_suffixes)
+                    else p
+                    for p in cleaned_parts
+                ]
+                for suffix in list(grouped):
+                    if suffix in folded_suffixes:
+                        for extra_part in grouped.pop(suffix):
+                            grouped[primary_suffix].append(
+                                {k: v for k, v in extra_part.items() if k != "account_last4"}
+                            )
 
     if len(grouped) <= 1:
         merged_single = merge_paged_extractions(cleaned_parts)
