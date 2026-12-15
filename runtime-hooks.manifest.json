@@ -134,7 +134,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 30,
+      "timeout_seconds": 120,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "TEST_USER_EMAIL",
