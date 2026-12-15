@@ -57,12 +57,14 @@ __all__ = [
     "AnchoredJournalCommand",
     "BalancedPostingCommand",
     "JournalCommandLine",
+    "SystemJournalCommandSpec",
     "current_anchored_journal_entries",
     "ledger_trace_policy_registry",
     "submit_anchored_journal_entries",
     "submit_anchored_journal_entry",
     "submit_balanced_posting_command",
     "submit_manual_journal_entry",
+    "submit_system_journal_entries",
     "submit_system_journal_entry",
     "validate_manual_journal_entry_for_post",
     "void_journal_entry",
@@ -541,6 +543,122 @@ async def submit_system_journal_entry(
             decision_anchor=anchor,
             post_immediately=post_immediately,
         ),
+        base_currency=base_currency,
+        trace_repository=repository,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SystemJournalCommandSpec:
+    """One deterministic system journal command in a batch submission (#3395)."""
+
+    entry_date: date
+    memo: str
+    lines_data: list[dict]
+    operation: str
+    source_id: UUID | None = None
+    source_type: JournalEntrySourceType = JournalEntrySourceType.SYSTEM
+    post_immediately: bool = True
+
+
+async def submit_system_journal_entries(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    commands: Sequence[SystemJournalCommandSpec],
+    base_currency: str,
+) -> list[JournalEntry]:
+    """Batch-post deterministic system commands through the anchored command port (#3395)."""
+    if not commands:
+        return []
+
+    policy = SystemJournalCommandPolicy()
+    repository = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,)))
+    scope = TraceScope.tenant(user_id)
+
+    prepared: list[tuple[SystemJournalCommandSpec, list[dict], str, VersionedTraceRef, TraceLineage]] = []
+    unique_lineages: dict[TraceLineage, None] = {}
+    for cmd in commands:
+        normalized_lines = _normalized_lines_data(cmd.lines_data, base_currency=base_currency)
+        source_identity, target = _versioned_command_target(
+            entry_date=cmd.entry_date,
+            memo=cmd.memo,
+            normalized_lines=normalized_lines,
+            base_currency=base_currency,
+            prefix=f"ledger-system:{cmd.operation}",
+            explicit_suffix=cmd.source_id,
+        )
+        lineage = TraceLineage.from_refs(target, policy.assertion)
+        unique_lineages[lineage] = None
+        prepared.append((cmd, normalized_lines, source_identity, target, lineage))
+
+    current_by_lineage = await repository.current_decisions(scope, list(unique_lineages))
+    records_to_emit: list[TraceRecord] = []
+    emitted_anchors: dict[TraceLineage, DecisionAnchor] = {}
+    anchors: list[DecisionAnchor] = []
+    occurred_at = datetime.now(UTC)
+
+    for cmd, _normalized_lines, _source_identity, target, lineage in prepared:
+        current = current_by_lineage.get(lineage)
+        if current is not None:
+            if current.target != target:
+                raise DecisionAnchorError("a different system command already owns this immutable source")
+            anchors.append(DecisionAnchor.from_record(current))
+            continue
+        cached_anchor = emitted_anchors.get(lineage)
+        if cached_anchor is not None:
+            if cached_anchor.target != target:
+                raise DecisionAnchorError("a different system command already owns this immutable source")
+            anchors.append(cached_anchor)
+            continue
+        execution_id = f"ledger-system:{target.id}:{target.version}"
+        observation = TraceRecord.observation(
+            scope=scope,
+            target=target,
+            target_class=TraceTargetClass.FINANCIAL,
+            assertion=VersionedTraceRef("ledger_system_input", cmd.operation, "1"),
+            authority=policy.authority,
+            result=TraceResult.PASS,
+            execution_id=execution_id,
+            evidence_manifest_digest=target.version,
+            occurred_at=occurred_at,
+            score=None,
+            reason_code="ledger_system_command_materialized",
+        )
+        decision = TraceRecord.decision(
+            scope=scope,
+            target=target,
+            policy=policy,
+            execution_id=execution_id,
+            occurred_at=occurred_at,
+            parents=(observation,),
+        )
+        records_to_emit.extend((observation, decision))
+        anchor = DecisionAnchor.from_record(decision)
+        emitted_anchors[lineage] = anchor
+        anchors.append(anchor)
+
+    if records_to_emit:
+        await TraceEmitter(repository).emit_many(records_to_emit)
+
+    anchored_commands = [
+        AnchoredJournalCommand.from_mappings(
+            entry_date=cmd.entry_date,
+            memo=cmd.memo,
+            lines_data=normalized_lines,
+            base_currency=base_currency,
+            source_type=cmd.source_type,
+            source_id=cmd.source_id,
+            source_identity=source_identity,
+            decision_anchor=anchor,
+            post_immediately=cmd.post_immediately,
+        )
+        for (cmd, normalized_lines, source_identity, _target, _lineage), anchor in zip(prepared, anchors, strict=True)
+    ]
+    return await submit_anchored_journal_entries(
+        db,
+        user_id=user_id,
+        commands=anchored_commands,
         base_currency=base_currency,
         trace_repository=repository,
     )

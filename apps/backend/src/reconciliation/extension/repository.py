@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from src.extraction import (
     AtomicTransactionView,
     list_effective_atomic_transactions,
     lock_atomic_transaction,
+    lock_atomic_transactions,
 )
 from src.ledger import (
     JournalEntryLike,
@@ -123,6 +125,29 @@ class SqlReconciliationRepository(ReconciliationRepository):
             )
         )
         return result.scalar_one_or_none()
+
+    async def claim_transactions_for_decision(self, txn_ids: Sequence[UUID]) -> dict[UUID, ReconciliationMatch]:
+        """Lock source rows in sorted UUID order and return existing non-rejected matches (#3395)."""
+        ids = sorted(set(txn_ids))
+        if not ids:
+            return {}
+        await lock_atomic_transactions(self._db, ids)
+        rows = (
+            (
+                await self._db.execute(
+                    select(ReconciliationMatch).where(
+                        ReconciliationMatch.atomic_txn_id.in_(ids),
+                        ReconciliationMatch.status.notin_(
+                            (ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)
+                        ),
+                        ReconciliationMatch.superseded_by_id.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return {match.atomic_txn_id: match for match in rows if match.atomic_txn_id is not None}
 
     async def add_match(self, match: ReconciliationMatch) -> None:
         self._db.add(match)

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import event, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
@@ -41,6 +41,7 @@ from src.reconciliation.orm.reconciliation import (
 )
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 from tests.db_lock_probe import backend_pid, backend_waits_for_a_lock
+from tests.factories import UserFactory
 
 pytestmark = pytest.mark.asyncio
 
@@ -549,3 +550,64 @@ async def test_reconciliation_named_transfer_legs_1_the_status_names_who_decided
             base_currency="SGD",
         )
     ] == [expected]
+
+
+async def test_post_named_transfer_legs_o1_sql_query_count(db_engine) -> None:
+    """#3395: post_named_transfer_legs executes O(1) SQL queries across 5 vs 25 legs."""
+    sessions = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def _seed_and_run(txn_count: int) -> tuple[int, int]:
+        async with sessions() as session:
+            user = await UserFactory.create_async(session, email=f"named-legs-o1-{txn_count}-{uuid4()}@example.invalid")
+            stmt, _bank = await _stmt(session, user.id, f"named_o1_{txn_count}_{uuid4().hex}")
+            txns = [
+                await add_txn(
+                    session,
+                    stmt,
+                    txn_date=date(2025, 3, 1) + timedelta(days=idx),
+                    description=f"Wallet topup {idx}",
+                    amount=Decimal("25.00") + Decimal(idx),
+                    direction="OUT",
+                )
+                for idx in range(txn_count)
+            ]
+            await session.commit()
+            user_id = user.id
+            txn_ids = [txn.id for txn in txns]
+
+        async with sessions() as run_session:
+            from src.extraction.orm.layer2 import AtomicTransaction
+
+            loaded = list(
+                (await run_session.execute(select(AtomicTransaction).where(AtomicTransaction.id.in_(txn_ids))))
+                .scalars()
+                .all()
+            )
+            named = [NamedTransfer(transaction=txn, category="TRANSFER", score=92) for txn in loaded]
+            query_count = 0
+
+            def _count_queries(*_args) -> None:
+                nonlocal query_count
+                query_count += 1
+
+            sync_engine = db_engine.sync_engine
+            event.listen(sync_engine, "before_cursor_execute", _count_queries)
+            try:
+                matches = await post_named_transfer_legs(
+                    run_session,
+                    user_id=user_id,
+                    named=named,
+                    base_currency="SGD",
+                )
+                await run_session.commit()
+            finally:
+                event.remove(sync_engine, "before_cursor_execute", _count_queries)
+            assert len(matches) == txn_count
+            assert await verify_accounting_equation(run_session, user_id=user_id, base_currency="SGD") is True
+            return query_count, len(matches)
+
+    q_5, count_5 = await _seed_and_run(5)
+    q_25, count_25 = await _seed_and_run(25)
+    assert (count_5, count_25) == (5, 25)
+    assert abs(q_25 - q_5) <= 2, f"Expected O(1) SQL queries across 5 vs 25 legs, got {q_5} vs {q_25}"
+    assert q_25 <= 40, f"Expected bounded batch query count, got {q_25}"

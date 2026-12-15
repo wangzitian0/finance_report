@@ -199,6 +199,7 @@ from src.extraction.extension.read_ports import (
     list_uploaded_doc_account_map,
     list_user_atomic_transaction_ids,
     lock_atomic_transaction,
+    lock_atomic_transactions,
     lock_effective_atomic_transaction,
     lock_effective_atomic_transactions,
     lock_effective_transaction_statements,
@@ -211,6 +212,7 @@ from src.extraction.extension.review_queue import (
     create_entry_from_txn,
     get_or_create_account,
     resolve_custody_account_id_for_transaction,
+    resolve_custody_accounts_for_transactions,
 )
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeConflict,
@@ -448,6 +450,7 @@ __all__ = [
     "list_uploaded_doc_account_map",
     "list_user_atomic_transaction_ids",
     "lock_atomic_transaction",
+    "lock_atomic_transactions",
     "lock_effective_atomic_transaction",
     "lock_effective_atomic_transactions",
     "lock_effective_transaction_statements",
@@ -566,6 +569,7 @@ __all__ = [
     "retire_statement",
     "resolve_custody_account_id",
     "resolve_custody_account_id_for_transaction",
+    "resolve_custody_accounts_for_transactions",
     "custody_account_type_for_statement",
     "register_statement_source",
     "resolve_ingest_currency",

@@ -23,7 +23,9 @@ from src.reconciliation.base.errors import (
     ConsistencyCheckNotFoundError,
     InvalidCheckActionError,
 )
-from src.reconciliation.extension.anomaly import detect_anomalies
+from src.reconciliation.extension.anomaly import build_anomaly_metrics_batch, detect_anomalies
+
+_DEFAULT_DETECT_ANOMALIES = detect_anomalies
 from src.reconciliation.extension.scoring import score_description
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.consistency_check import CheckStatus, CheckType, ConsistencyCheck
@@ -257,28 +259,65 @@ async def detect_anomalies_batch(
 ) -> list[ConsistencyCheck]:
     _ = statement_id
     transactions = await list_effective_atomic_transactions(db, user_id)
+    if not transactions:
+        return []
+
+    existing_rows = (
+        (
+            await db.execute(
+                select(ConsistencyCheck).where(
+                    ConsistencyCheck.user_id == user_id,
+                    ConsistencyCheck.check_type == CheckType.ANOMALY,
+                    ConsistencyCheck.status == CheckStatus.PENDING,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    existing_keys: set[tuple[tuple[str, ...], str | None]] = {
+        (
+            tuple(str(item) for item in (row.related_txn_ids or ())),
+            row.details.get("anomaly_type") if isinstance(row.details, dict) else None,
+        )
+        for row in existing_rows
+    }
+
+    use_precomputed = detect_anomalies is _DEFAULT_DETECT_ANOMALIES
+    metrics_by_txn_id = build_anomaly_metrics_batch(transactions) if use_precomputed else {}
 
     checks: list[ConsistencyCheck] = []
     for txn in transactions:
-        for anomaly in await detect_anomalies(db, txn, user_id=user_id):
-            await _add_pending_check_if_absent(
-                db,
-                checks,
-                user_id=user_id,
-                run_id=run_id,
-                check_type=CheckType.ANOMALY,
-                related_txn_ids=[str(txn.id)],
-                details={
-                    "anomaly_type": anomaly.anomaly_type,
-                    "message": anomaly.message,
-                    "amount": str(txn.amount),
-                    "date": str(txn.txn_date),
-                },
-                severity=anomaly.severity,
-                anomaly_type=anomaly.anomaly_type,
+        anomalies = (
+            await detect_anomalies(db, txn, user_id=user_id, metrics=metrics_by_txn_id[txn.id])
+            if use_precomputed
+            else await detect_anomalies(db, txn, user_id=user_id)
+        )
+        txn_key = (str(txn.id),)
+        for anomaly in anomalies:
+            dedup_key = (txn_key, anomaly.anomaly_type)
+            if dedup_key in existing_keys:
+                continue
+            existing_keys.add(dedup_key)
+            checks.append(
+                ConsistencyCheck(
+                    user_id=user_id,
+                    run_id=run_id,
+                    check_type=CheckType.ANOMALY,
+                    status=CheckStatus.PENDING,
+                    related_txn_ids=[str(txn.id)],
+                    details={
+                        "anomaly_type": anomaly.anomaly_type,
+                        "message": anomaly.message,
+                        "amount": str(txn.amount),
+                        "date": str(txn.txn_date),
+                    },
+                    severity=anomaly.severity,
+                )
             )
 
     if checks:
+        db.add_all(checks)
         await db.flush()
     return checks
 

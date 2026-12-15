@@ -1439,7 +1439,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     )
     argv = calls[-1]
     assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
-    assert matrix.CORE_E2E_PARALLELISM > 1
+    assert 1 < matrix.CORE_E2E_PARALLELISM <= 2
     nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
     assert nodes == matrix.core_e2e_selection()
 
