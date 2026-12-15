@@ -11,14 +11,12 @@ from pathlib import Path
 
 from common.testing.matrix import (
     CI_DEFINITION_PATHS as CI_DEFINITION_PATHS,
-    CI_FRONTEND_PREFIXES,
-    CI_LIGHTWEIGHT_EXACT as LIGHTWEIGHT_EXACT,
-    CI_LIGHTWEIGHT_PREFIXES as LIGHTWEIGHT_PREFIXES,
+    CI_LIGHTWEIGHT_PREFIXES,
     classify_ci_path,
 )
 from common.testing.preflight import API_TYPES_INPUT_GLOBS
 
-FRONTEND_PREFIXES = CI_FRONTEND_PREFIXES
+LIGHTWEIGHT_PREFIXES = CI_LIGHTWEIGHT_PREFIXES
 
 IMAGE_BUILD_EXACT = frozenset(
     {
@@ -63,13 +61,6 @@ def is_image_build_relevant(path: str) -> bool:
     normalized = normalize_path(path)
     return normalized in IMAGE_BUILD_EXACT or normalized.startswith(
         IMAGE_BUILD_PREFIXES
-    )
-
-
-def is_lightweight(path: str) -> bool:
-    normalized = normalize_path(path)
-    return normalized in LIGHTWEIGHT_EXACT or normalized.startswith(
-        LIGHTWEIGHT_PREFIXES
     )
 
 

@@ -33,7 +33,7 @@ from src.runtime.extension.adapters import (
     TelemetryCheck,
     WorkflowEngineCheck,
 )
-from src.runtime.extension.storage import StorageError, StorageService, redact_presigned_url
+from src.runtime.extension.storage import StorageError, StorageService
 from src.runtime.extension.storage_sweep import sweep_orphaned_storage_objects
 
 __all__ = [
@@ -55,7 +55,6 @@ __all__ = [
     "StorageService",
     "TelemetryCheck",
     "WorkflowEngineCheck",
-    "redact_presigned_url",
     "resolve_tier_or_production",
     "sweep_orphaned_storage_objects",
 ]

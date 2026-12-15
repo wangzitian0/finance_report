@@ -132,7 +132,6 @@ class E2ERow:
     needs: tuple[str, ...]
     audited: bool
     reason: str
-    nodes: tuple[str, ...] = ()
     frontend_paths: tuple[str, ...] = ()
 
     @property
@@ -324,12 +323,6 @@ CORE_E2E_PARALLELISM = 2
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
-STAGE_ENV: dict[str, dict[str, str]] = {
-    CORE_E2E_STAGE: {},
-    STAGING_AI_OCR_STAGE: {},
-}
-
-
 STAGE_PARALLELISM: dict[str, int] = {
     CORE_E2E_STAGE: CORE_E2E_PARALLELISM,
     STAGING_AI_OCR_STAGE: 2,
@@ -341,16 +334,9 @@ def stage_parallelism(stage: str) -> int:
     return STAGE_PARALLELISM.get(stage, 1)
 
 
-def stage_env(stage: str) -> dict[str, str]:
-    """Return a copy of the env defaults of a selection stage."""
-    return dict(STAGE_ENV[stage])
-
-
 def core_e2e_selection() -> tuple[str, ...]:
     """Derive the shared Preview and Staging non-LLM E2E set from E2E_ROWS."""
-    return tuple(
-        node for row in E2E_ROWS if row.core_e2e for node in (row.nodes or (row.file,))
-    )
+    return tuple(row.file for row in E2E_ROWS if row.core_e2e)
 
 
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]

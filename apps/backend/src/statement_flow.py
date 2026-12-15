@@ -39,6 +39,7 @@ from src.observability import (
 )
 from src.pricing import run_daily_market_data_sync
 from src.runtime import resolve_tier_or_production, sweep_orphaned_storage_objects
+from src.runtime.extension.storage_sweep import _is_preview
 
 logger = get_logger(__name__)
 
@@ -79,7 +80,10 @@ async def classify_statement_flow(*, run_id: str) -> int:
             run_id=UUID(run_id),
             posting_dependencies=compose_statement_posting_dependencies(),
         )
-        if settings.environment != "testing" and os.environ.get("ENVIRONMENT") != "testing":
+        if (
+            resolve_tier_or_production(os.environ.get("ENVIRONMENT") or settings.environment)
+            is not EnvironmentTier.LOCAL_TEST
+        ):
             try:
                 async with async_session_maker() as session:
                     bind = session.get_bind()
@@ -107,8 +111,7 @@ async def market_data_sync_flow() -> dict[str, int]:
 async def storage_sweep_flow() -> dict[str, int]:
     """Scheduled daily orphaned S3 object sweep (skips preview environments)."""
     with flow_run_telemetry():
-        env_name = (os.environ.get("ENVIRONMENT") or settings.environment or "").strip().lower()
-        if resolve_tier_or_production(env_name) is EnvironmentTier.PREVIEW:
+        if _is_preview():
             return {"deleted": 0}
         deleted = await sweep_orphaned_storage_objects(known_paths_provider=get_known_storage_paths)
         return {"deleted": deleted}

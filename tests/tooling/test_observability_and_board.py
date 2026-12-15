@@ -13,8 +13,8 @@ import urllib.error
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
+import httpx
 import pytest
 from infra2_sdk.delivery import RuntimeHooksManifest
 
@@ -34,25 +34,6 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
         for name, data in members.items():
             zf.writestr(name, data)
     return buf.getvalue()
-
-
-class _FakeResp:
-    def __init__(self, payload: bytes, *, status: int = 200) -> None:
-        self._payload = payload
-        self.status = status
-        self.headers: dict[str, str] = {}
-
-    def read(self) -> bytes:
-        return self._payload
-
-    def getcode(self) -> int:
-        return self.status
-
-    def __enter__(self) -> _FakeResp:
-        return self
-
-    def __exit__(self, *_a: object) -> bool:
-        return False
 
 
 def test_quality_board_freshness_security_hardening_and_rendering(
@@ -353,69 +334,13 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
             ).encode("utf-8")
         }
     )
-    expected_audit_checks = qb.expected_scheduled_audit_checks(
-        ROOT / "runtime-hooks.manifest.json"
-    )
-    audit_zip = _zip_bytes(
-        {
-            "scheduled-audit-result.json": json.dumps(
-                {
-                    "scheduled_audit_results": [
-                        {
-                            "service": "finance_report/app",
-                            "version_ref": "v0.2.98",
-                            "status": "pass",
-                            "summary": f"all {len(expected_audit_checks)} passed",
-                            "duration_seconds": 320.0,
-                            "checks": [
-                                {"name": name, "ok": True, "seconds": 45}
-                                for name in expected_audit_checks
-                            ],
-                            "oracle_summaries": {
-                                "pdf_corpus_oracle_summary": {
-                                    "fixtures_passed": 20,
-                                    "fixtures_total": 20,
-                                    "ratchet": {
-                                        "floor_passed": 12,
-                                        "hard_invariant_ok": True,
-                                    },
-                                },
-                                "financial_scenario_benchmark_summary": {
-                                    "cases_passed": 6,
-                                    "cases_total": 6,
-                                    "case_verdicts": {"1": "PASS", "2": "FAIL"},
-                                    "uc_coverage": "27/27",
-                                    "ratchet": {
-                                        "floor_passed": 3,
-                                        "hard_invariant_ok": True,
-                                    },
-                                },
-                            },
-                        }
-                    ]
-                }
-            ).encode("utf-8"),
-            "finance_report_app/staging_ai_ocr_core_journey.junit.xml": (
-                "<testsuite tests='2' failures='0' errors='0' skipped='0'>"
-                "<testcase classname='tests.e2e.test_auth_flows' name='test_login'/>"
-                "<testcase classname='tests.e2e.test_stage1_routing_journey' name='test_stage1'/>"
-                "</testsuite>"
-            ).encode("utf-8"),
-        }
-    )
-    stage_zip = _zip_bytes(
-        {
-            "stage.json": json.dumps(
-                {"env": "staging.provider_regression", "verdict": "pass"}
-            ).encode("utf-8")
-        }
-    )
 
-    def fake_opener(request: Any, _timeout: float) -> _FakeResp:
-        url = request.full_url
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
         if "name=ci-post-telemetry" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {
                         "artifacts": [
                             {
@@ -429,52 +354,16 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             }
                         ]
                     }
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
         if url == "https://api.github.com/ci.zip":
-            return _FakeResp(ci_zip)
-        if "workflows/ci.yml/runs" in url or "reconcile-iac-inputs.yml/runs" in url:
-            return _FakeResp(b'{"workflow_runs": []}')
-        if "name=scheduled-audit-results" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 22,
-                                "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(hours=2)
-                                ),
-                                "archive_download_url": "https://api.github.com/audit.zip",
-                                "workflow_run": {"id": 202},
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/audit.zip":
-            return _FakeResp(audit_zip)
-        if "/actions/runs/202/artifacts" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 23,
-                                "name": "stage-staging.provider_regression-post-sha-abc",
-                                "expired": False,
-                                "archive_download_url": "https://api.github.com/stage.zip",
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/stage.zip":
-            return _FakeResp(stage_zip)
+            return httpx.Response(200, content=ci_zip)
+        if "workflows/ci.yml/runs" in url:
+            return httpx.Response(200, content=b'{"workflow_runs": []}')
         if "report-staging" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {
                         "status": "healthy",
                         "version": "v0.2.98",
@@ -486,11 +375,12 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             }
                         },
                     }
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
         if "report.zitian" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {
                         "status": "healthy",
                         "version": "<script>alert(1)</script>",
@@ -502,33 +392,23 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                             }
                         },
                     }
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
-        raise AssertionError(f"unexpected URL in fake_opener: {url}")
+        raise AssertionError(f"unexpected URL in fake_handler: {url}")
 
+    fake_transport = httpx.MockTransport(fake_handler)
     out_dir = tmp_path / "board"
     data = qb.write_dashboard(
         output_dir=out_dir,
         repo_root=ROOT,
-        infra2_repo="wangzitian0/infra2",
-        opener=fake_opener,
+        transport=fake_transport,
         now=BOARD_NOW,
     )
-    # Default write_dashboard does not scrape cross-repo infra2 artifacts.
-    local_only = qb.build_dashboard_data(
-        repo_root=ROOT, opener=fake_opener, now=BOARD_NOW
-    )
-    assert local_only["scheduled_audit"]["runs"] == []
-    assert local_only["stage_records"] == {"staging": None, "production": None}
-    assert data["freshness"]["status"] == "FRESH"
-    assert data["capability_verdict"]["status"] == "PASS"
-    assert data["freshness"]["completeness"] == {
-        "completed": len(expected_audit_checks),
-        "expected": len(expected_audit_checks),
-    }
-    # Current ratchet_policy.json floors override stale artifact floors (12 -> 20, 3 -> 6)
+    assert data["scheduled_audit"]["runs"] == []
+    assert data["freshness"]["status"] == "STALE_CRITICAL"
+    assert data["capability_verdict"]["status"] == "FAIL"
+    # Current ratchet_policy.json floors apply even when scheduled_audit is empty.
     assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["floor_passed"] == 20
-    assert data["benchmark_ratchet"]["pdf_corpus_oracle"]["artifact_floor_passed"] == 12
     assert (
         data["benchmark_ratchet"]["financial_scenario_benchmark"]["floor_passed"] == 6
     )
@@ -549,9 +429,8 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
                 assert got_dom[k] == v
 
     by_uc = {c["uc_id"]: c for c in data["user_cases"]["cases"]}
-    assert by_uc["UC-01"]["verdict"] == "PASS"
+    assert by_uc["UC-01"]["verdict"] == "STALE"
     assert by_uc["UC-02"]["verdict"] == "GAP"
-    assert by_uc["UC-14"]["verdict"] == "FAIL"
     assert by_uc["UC-04"]["verdict"] == "STALE"
 
     assert data["domain_health"]["total_domains"] == 11
@@ -598,24 +477,13 @@ def test_quality_board_write_dashboard_end_to_end(tmp_path: Path) -> None:
     assert fail_by_id["security"]["health"] == "FAIL"
     assert fail_by_id["platform"]["health"] == "FAIL"
 
-    assert data["scheduled_audit"]["runs"][0]["stage_record_verdict"] == "pass"
-
     html_text = (out_dir / "index.html").read_text(encoding="utf-8")
     assert "4. Domain Health Matrix (11 Canonical Domains)" in html_text
     assert "4b. Live User Case Truth by Domain" in html_text
     assert "4c. Live User Case Execution Ledger (UC-01–UC-50)" in html_text
-    assert 'class="banner banner-fresh"' in html_text
-    assert 'data-freshness="FRESH"' in html_text
-    assert 'data-capability="PASS"' in html_text
-    assert "Freshness Heartbeat: FRESH" in html_text
-    assert "Capability Verdict: PASS" in html_text
     assert "84.50%" in html_text
     assert "2026-11-25 20:00:00 UTC+8" in html_text
     assert "2026-11-25T12:00:00Z" in html_text
-    assert (
-        f"Nightly Completeness: <strong>{len(expected_audit_checks)}/{len(expected_audit_checks)}</strong>"
-        in html_text
-    )
     assert "<script>alert(1)</script>" not in html_text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_text
 
@@ -1062,82 +930,8 @@ def test_quality_board_preserves_last_completed_and_4_state_measurement() -> Non
     assert '<span class="badge badge-bad">unmeasured</span>' in html_text
 
 
-def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -> None:
-    """Failed/timed-out checks do not count as completed; stage records filter to finance_report; CI paginates."""
-    audit_zip = _zip_bytes(
-        {
-            "scheduled-audit-result.json": json.dumps(
-                {
-                    "scheduled_audit_results": [
-                        {
-                            "service": "finance_report/app",
-                            "version_ref": "v0.3.12",
-                            "status": "fail",
-                            "summary": "run exited with code 1",
-                            "checks": [
-                                {"name": "audit_replay", "ok": False, "skipped": False},
-                                {"name": "core_journey", "ok": True, "skipped": False},
-                                {
-                                    "name": "pdf_corpus_oracle",
-                                    "ok": False,
-                                    "skipped": False,
-                                },
-                                {
-                                    "name": "financial_scenario_benchmark",
-                                    "ok": False,
-                                    "skipped": False,
-                                },
-                            ],
-                        }
-                    ]
-                }
-            ).encode("utf-8")
-        }
-    )
-    other_stage_zip = _zip_bytes(
-        {
-            "stage-prod.release_integrity-post-tag-v3.2.79.json": json.dumps(
-                {
-                    "env": "prod.release_integrity",
-                    "subject": "tag:v3.2.79",
-                    "verdict": "pass",
-                    "checks": [
-                        {
-                            "name": "platform/todo:prod_gate",
-                            "ok": True,
-                            "detail": "[v3.2.79] passed",
-                        }
-                    ],
-                }
-            ).encode("utf-8")
-        }
-    )
-    fr_stage_zip = _zip_bytes(
-        {
-            "stage-prod.release_integrity-operation-tag-v3.2.77.json": json.dumps(
-                {
-                    "env": "prod.release_integrity",
-                    "subject": "tag:v3.2.77",
-                    "verdict": "fail",
-                    "finished_at": "2026-11-30T09:05:27Z",
-                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/46381700400",
-                    "units": ["app:finance_report/app", "app:truealpha/app"],
-                    "checks": [
-                        {
-                            "name": "finance_report/app:prod_gate",
-                            "ok": True,
-                            "detail": "[v0.3.13] prod_gate passed",
-                        },
-                        {
-                            "name": "truealpha/app:prod_gate",
-                            "ok": False,
-                            "detail": "[v0.3.28] failed",
-                        },
-                    ],
-                }
-            ).encode("utf-8")
-        }
-    )
+def test_quality_board_ci_pagination() -> None:
+    """CI post-telemetry paginates beyond PR artifact bursts to find main runs."""
     ci_zip = _zip_bytes(
         {
             "ci-post-telemetry.json": json.dumps(
@@ -1164,77 +958,9 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
 
     seen_urls: list[str] = []
 
-    def fake_opener(request: Any, _timeout: float) -> _FakeResp:
-        url = request.full_url
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
         seen_urls.append(url)
-        if "name=scheduled-audit-results" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 1,
-                                "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(hours=1)
-                                ),
-                                "archive_download_url": "https://api.github.com/audit-fail.zip",
-                                "workflow_run": {"id": 46342462543},
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/audit-fail.zip":
-            return _FakeResp(audit_zip)
-        if "/actions/runs/46342462543/artifacts" in url:
-            return _FakeResp(b'{"artifacts": []}')
-        if "workflows/reconcile-iac-inputs.yml/runs" in url:
-            assert "event=push" not in url
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "workflow_runs": [
-                            {"id": 9001, "event": "push"},
-                            {"id": 9002, "event": "workflow_dispatch"},
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if "/actions/runs/9001/artifacts" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 501,
-                                "name": "stage-prod.release_integrity-post-tag-v3.2.79",
-                                "expired": False,
-                                "archive_download_url": "https://api.github.com/other-stage.zip",
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/other-stage.zip":
-            return _FakeResp(other_stage_zip)
-        if "/actions/runs/9002/artifacts" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 502,
-                                "name": "stage-prod.release_integrity-operation-tag-v3.2.77",
-                                "expired": False,
-                                "archive_download_url": "https://api.github.com/fr-stage.zip",
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/fr-stage.zip":
-            return _FakeResp(fr_stage_zip)
         if "name=ci-post-telemetry" in url and "&page=1" in url:
             pr_burst = [
                 {
@@ -1246,10 +972,13 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
                 }
                 for i in range(100)
             ]
-            return _FakeResp(json.dumps({"artifacts": pr_burst}).encode("utf-8"))
+            return httpx.Response(
+                200, content=json.dumps({"artifacts": pr_burst}).encode("utf-8")
+            )
         if "name=ci-post-telemetry" in url and "&page=2" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {
                         "artifacts": [
                             {
@@ -1263,39 +992,17 @@ def test_quality_board_audit_completed_checks_stage_filter_and_ci_pagination() -
                             }
                         ]
                     }
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
         if url == "https://api.github.com/ci-page2.zip":
-            return _FakeResp(ci_zip)
+            return httpx.Response(200, content=ci_zip)
         if "workflows/ci.yml/runs" in url:
-            return _FakeResp(b'{"workflow_runs": []}')
+            return httpx.Response(200, content=b'{"workflow_runs": []}')
         raise AssertionError(f"unexpected URL: {url}")
 
-    expected = (
-        "audit_replay",
-        "core_journey",
-        "pdf_corpus_oracle",
-        "financial_scenario_benchmark",
+    ci_data = qb.collect_ci_post(
+        "wangzitian0/finance_report", transport=httpx.MockTransport(fake_handler)
     )
-    audit = qb.collect_scheduled_audit(
-        "wangzitian0/infra2", expected_checks=expected, opener=fake_opener
-    )
-    assert audit["completeness"] == {"completed": 1, "expected": 4, "ratio": 0.25}
-
-    prod_rec = qb._latest_stage_record_for(
-        "wangzitian0/infra2",
-        prefix=(
-            "stage-prod.release_integrity-post-",
-            "stage-prod.release_integrity-operation-",
-        ),
-        token="",
-        opener=fake_opener,
-    )
-    assert prod_rec is not None
-    assert prod_rec["subject"] == "tag:v0.3.13"
-    assert prod_rec["verdict"] == "pass"
-
-    ci_data = qb.collect_ci_post("wangzitian0/finance_report", opener=fake_opener)
     assert ci_data["artifacts_count"] == 1
     assert ci_data["latest"]["sha"] == "abcdef1"
     assert any("page=2" in u for u in seen_urls)
@@ -1487,22 +1194,6 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
                 "staging": {"env": "staging", "status": "healthy"},
                 "production": {"env": "production", "status": "healthy"},
             },
-            "stage_records": {
-                "staging": {
-                    "env": "staging",
-                    "subject": "tag:v0.3.16",
-                    "verdict": "pass",
-                    "finished_at": "2026-11-25T04:00:00Z",
-                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/1001",
-                },
-                "production": {
-                    "env": "production",
-                    "subject": "tag:v0.3.15",
-                    "verdict": "pass",
-                    "finished_at": "2026-11-25T03:00:00Z",
-                    "run_url": "https://github.com/wangzitian0/infra2/actions/runs/1000",
-                },
-            },
             "scheduled_audit": {
                 "completeness": {"completed": 4, "expected": 4},
                 "latest": {"status": "pass"},
@@ -1548,106 +1239,43 @@ def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit
     )
     assert "Freshness Heartbeat: FRESH" in rendered
     assert "Capability Verdict: PASS" in rendered
-    assert "tag:v0.3.16" in rendered and "tag:v0.3.15" in rendered
-    assert "2026-11-25 12:00:00 UTC+8" in rendered
-    assert "https://github.com/wangzitian0/infra2/actions/runs/1001" in rendered
     assert "artifact floor: 18" in rendered
     assert "UC coverage: 27/27" in rendered
     assert '<span class="badge badge-ok">pass</span>' in rendered
 
 
-def test_probe_runtime_health_and_collect_scheduled_audit_support_nested_and_sdk415() -> (
-    None
-):
-    """probe_runtime_health handles ok=bool (v4.15+); collect_scheduled_audit reads nested result JSON."""
+def test_probe_runtime_health_supports_sdk415_ok_bool() -> None:
+    """probe_runtime_health handles ok=bool (v4.15+)."""
     health = qb.probe_runtime_health(
         "https://staging.example/api/health",
         label="staging",
-        opener=lambda _req, _timeout=None: _FakeResp(
-            json.dumps(
-                {
-                    "status": "healthy",
-                    "version": "v0.3.99",
-                    "timestamp": "2026-12-08T04:00:00Z",
-                    "checks": {
-                        "postgres": {"ok": True, "detail": "ok", "duration_ms": 1.2},
-                        "redis": {"ok": False, "detail": "down", "duration_ms": 2.0},
-                    },
-                }
-            ).encode("utf-8")
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                content=json.dumps(
+                    {
+                        "status": "healthy",
+                        "version": "v0.3.99",
+                        "timestamp": "2026-12-08T04:00:00Z",
+                        "checks": {
+                            "postgres": {
+                                "ok": True,
+                                "detail": "ok",
+                                "duration_ms": 1.2,
+                            },
+                            "redis": {
+                                "ok": False,
+                                "detail": "down",
+                                "duration_ms": 2.0,
+                            },
+                        },
+                    }
+                ).encode("utf-8"),
+            )
         ),
     )
     assert health["checks"]["postgres"]["status"] == "present"
     assert health["checks"]["redis"]["status"] == "absent"
-
-    import io
-    import zipfile
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            "scheduled-audit-artifacts/scheduled-audit-result.json",
-            json.dumps(
-                {
-                    "scheduled_audit_results": [
-                        {
-                            "service": "finance_report/app",
-                            "status": "pass",
-                            "version_ref": "v0.3.99",
-                            "checks": [
-                                {
-                                    "name": "ai_provider_connectivity",
-                                    "ok": True,
-                                    "skipped": False,
-                                    "seconds": 5.0,
-                                },
-                                {
-                                    "name": "market_data_e2e",
-                                    "ok": True,
-                                    "skipped": False,
-                                    "seconds": 9.0,
-                                },
-                            ],
-                        }
-                    ]
-                }
-            ),
-        )
-    nested_zip = buf.getvalue()
-
-    def _opener(req, _timeout=None):
-        url = req.full_url
-        if "artifacts?name=scheduled-audit-results" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 1,
-                                "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(minutes=10)
-                                ),
-                                "archive_download_url": "https://api.github.com/nested.zip",
-                                "workflow_run": {"id": 555},
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/nested.zip":
-            return _FakeResp(nested_zip)
-        if "/actions/runs/555/artifacts" in url:
-            return _FakeResp(b'{"artifacts": []}')
-        raise AssertionError(f"unexpected URL: {url}")
-
-    audit = qb.collect_scheduled_audit(
-        "wangzitian0/infra2",
-        expected_checks=("ai_provider_connectivity", "market_data_e2e"),
-        opener=_opener,
-    )
-    assert audit["completeness"] == {"completed": 2, "expected": 2, "ratio": 1.0}
-    assert audit["latest"]["version_ref"] == "v0.3.99"
 
 
 def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
@@ -1746,36 +1374,13 @@ def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
             ).encode("utf-8")
         }
     )
-    nested_audit_zip = _zip_bytes(
-        {
-            "scheduled-audit-artifacts/scheduled-audit-result.json": json.dumps(
-                {
-                    "scheduled_audit_results": [
-                        {
-                            "service": "finance_report/app",
-                            "status": "pass",
-                            "version_ref": "v0.3.99",
-                            "checks": [],
-                        }
-                    ]
-                }
-            ).encode("utf-8"),
-            "scheduled-audit-artifacts/finance_report_app/financial_scenario_benchmark.json": json.dumps(
-                {
-                    "results": [
-                        {"case_id": "case_1", "status": "PASSED"},
-                        {"case_id": "case_2", "status": "SKIPPED"},
-                    ]
-                }
-            ).encode("utf-8"),
-        }
-    )
 
-    def _board_opener(req, _timeout=None):
-        url = req.full_url
+    def _board_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
         if "name=ci-post-telemetry" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {
                         "artifacts": [
                             {
@@ -1789,41 +1394,22 @@ def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
                             }
                         ]
                     }
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
         if url == "https://api.github.com/failed-ci.zip":
-            return _FakeResp(failed_ci_zip)
+            return httpx.Response(200, content=failed_ci_zip)
         if "workflows/ci.yml/runs" in url:
-            return _FakeResp(
-                json.dumps(
+            return httpx.Response(
+                200,
+                content=json.dumps(
                     {"workflow_runs": [{"id": 701, "conclusion": "failure"}]}
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
-        if "name=scheduled-audit-results" in url:
-            return _FakeResp(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "id": 7022,
-                                "expired": False,
-                                "created_at": qb.format_utc(
-                                    BOARD_NOW - timedelta(minutes=10)
-                                ),
-                                "archive_download_url": "https://api.github.com/nested-audit.zip",
-                                "workflow_run": {"id": 702},
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            )
-        if url == "https://api.github.com/nested-audit.zip":
-            return _FakeResp(nested_audit_zip)
-        if "/actions/runs/702/artifacts" in url:
-            return _FakeResp(b'{"artifacts": []}')
         raise AssertionError(f"unexpected URL: {url}")
 
-    failed_ci = qb.collect_ci_post("wangzitian0/finance_report", opener=_board_opener)
+    failed_ci = qb.collect_ci_post(
+        "wangzitian0/finance_report", transport=httpx.MockTransport(_board_handler)
+    )
     assert failed_ci["latest"]["run_failed"] is True
     assert (
         "apps/backend/tests/identity/test_auth_router.py"
@@ -1837,14 +1423,6 @@ def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
         "apps/backend/tests/identity/test_auth_router.py::test_login"
         not in failed_ci["latest"]["test_nodes"]
     )
-
-    nested_audit = qb.collect_scheduled_audit(
-        "wangzitian0/infra2", expected_checks=(), opener=_board_opener
-    )
-    assert nested_audit["latest"]["benchmark_case_verdicts"] == {
-        "1": "PASS",
-        "2": "FAIL",
-    }
 
     ssot_path = ROOT / "common/meta/flows/user_cases_ssot.json"
     mini_ssot = tmp_path / "ssot.json"
@@ -2002,8 +1580,14 @@ def test_quality_board_fetch_bytes_uses_sdk_http_and_strips_auth_on_redirect(
                 raise RuntimeError(f"HTTP {self.status_code}")
 
     class _FakeClient:
-        def __init__(self, *, timeout: float, follow_redirects: bool) -> None:
-            assert timeout == 7.5 and follow_redirects is False
+        def __init__(
+            self,
+            *,
+            timeout: float,
+            follow_redirects: bool,
+            transport: object | None = None,
+        ) -> None:
+            assert timeout == 7.5 and follow_redirects is False and transport is None
 
         def __enter__(self) -> _FakeClient:
             return self
@@ -2011,9 +1595,7 @@ def test_quality_board_fetch_bytes_uses_sdk_http_and_strips_auth_on_redirect(
         def __exit__(self, *_args: object) -> None:
             return None
 
-        def get(
-            self, url: str, headers: dict[str, str] | None = None
-        ) -> _FakeResp:
+        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeResp:
             seen.append((url, dict(headers or {})))
             if len(seen) == 1:
                 return _FakeResp(

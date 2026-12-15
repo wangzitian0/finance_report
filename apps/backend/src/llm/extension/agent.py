@@ -261,7 +261,7 @@ def _agent(
         raise model_call_failed(call_site, ModelFailureKind.NOT_CONFIGURED, msg) from exc
 
 
-def load_model_client() -> bool:
+async def load_model_client() -> bool:
     """Build one agent at process start, so that no request waits for the import of the provider client (#3358).
 
     The first ``create_llm_agent`` of a process imports the provider packages (646 modules at ``v0.3.24``). An import
@@ -271,7 +271,9 @@ def load_model_client() -> bool:
     if not src.config.settings.ai_api_key:
         return False
     try:
-        _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 1)
+        agent = _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 1)
+        async with agent:
+            pass
     except ModelCallFailed:
         return False
     return True

@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -26,7 +25,7 @@ from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
 from src.config import LOCAL_TIERS, build_env_manifest, settings
-from src.database import async_session_maker, engine, get_db, get_test_session_maker, init_db
+from src.database import async_session_maker, engine, get_db, get_test_session_maker
 from src.extraction import (
     get_known_storage_paths,
     reap_stale_parsing_runs,
@@ -203,10 +202,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan - init DB and background workers on startup."""
     _ = app
     await Bootloader.validate(mode=BootMode.CRITICAL)
-    Bootloader.print_config()
-    await init_db()
     # The import of the provider client runs here, before the first request (#3358).
-    load_model_client()
+    await load_model_client()
     stop_event = asyncio.Event()
     tasks: list[asyncio.Task[None]] = [
         asyncio.create_task(BACKGROUND_JOB_LOOPS[job.name](stop_event))
@@ -232,9 +229,6 @@ app = FastAPI(
     lifespan=lifespan,
     telemetry={},
 )
-
-
-_ADVISORY_PROBE_TIMEOUT_SECONDS = 1.5
 
 
 async def _check_database_probe() -> ProbeResult:
@@ -274,8 +268,6 @@ async def _probe_advisory_dependencies(tier: EnvironmentTier) -> dict[str, dict[
         "llm": LlmCheck(
             api_key=getattr(settings, "ai_api_key", None),
             provider=settings.ai_provider,
-            small_model=settings.small_model,
-            multimodal_model=settings.multimodal_model,
             base_url=getattr(settings, "ai_base_url", None),
         ).probe_config(),
         "analytics": AnalyticsCheck(
@@ -357,7 +349,7 @@ init_service(
 )
 
 
-_otel_disabled = os.getenv("OTEL_SDK_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+_otel_disabled = os.getenv("OTEL_SDK_DISABLED", "").strip().lower() == "true"
 if not _otel_disabled:
     configure_otel_metrics()
     configure_database_pool_metrics(engine)
@@ -401,7 +393,6 @@ async def global_rate_limit_middleware(request: Request, call_next: Any) -> Resp
         client_ip = get_client_ip(request, trust_proxy=settings.trust_proxy)
         allowed, retry_after = await api_rate_limiter.is_allowed_async(client_ip)
         if not allowed:
-            request_id = current_request_id() or request.headers.get("X-Request-ID") or str(uuid4())
             record_rate_limit_rejected(scope="global_api")
             log_security_warning(
                 logger,
@@ -415,8 +406,7 @@ async def global_rate_limit_middleware(request: Request, call_next: Any) -> Resp
                 429,
                 ErrorCode.TOO_MANY_REQUESTS.value,
                 "Rate limit exceeded. Please try again later.",
-                request_id=request_id,
-                headers={"Retry-After": str(retry_after), "X-Request-ID": request_id},
+                headers={"Retry-After": str(retry_after)},
             )
         return await call_next(request)
     finally:
@@ -496,7 +486,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             "database_busy",
             "Database is temporarily busy. Please retry shortly.",
             request_id=request_id,
-            headers={"Retry-After": "2", "X-Request-ID": request_id},
+            headers={"Retry-After": "2"},
         )
     logger.exception(
         "HTTP Request Failed",
@@ -509,7 +499,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         ErrorCode.INTERNAL_ERROR.value,
         detail,
         request_id=request_id,
-        headers={"X-Request-ID": request_id} if request_id else None,
         extra={"trace": traceback.format_exc()} if settings.debug else None,
     )
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from src.llm.base import (
-    LLMConfigError,
     LLMError,
     ModelCallFailed,
     ModelFailureKind,
@@ -14,7 +13,6 @@ from src.llm.extension import AgentRunContext, AgentTool, ai_semantic_score, loa
 __all__ = [
     "AgentRunContext",
     "AgentTool",
-    "LLMConfigError",
     "LLMError",
     "ModelCallFailed",
     "ModelFailureKind",

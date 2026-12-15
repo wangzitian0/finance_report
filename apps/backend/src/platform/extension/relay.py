@@ -22,12 +22,16 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import cast
 
+from infra2_sdk.telemetry import redact
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.observability import get_logger
 from src.platform.base.bus import SubscriberRegistry
 from src.platform.base.event import DomainEvent
 from src.platform.base.outbox import OutboxRow
 from src.platform.extension.sql import SqlOutboxRepository
+
+logger = get_logger(__name__)
 
 
 class _StoredEvent(DomainEvent):
@@ -100,7 +104,13 @@ class OutboxRelay:
                 published += 1
                 mutated = True
             except Exception as exc:  # noqa: BLE001 - per-event handler isolation boundary moves failing events to dead-letter
-                error_text = f"{type(exc).__name__}: {exc}"
+                error_text = redact(f"{type(exc).__name__}: {exc}")
+                logger.warning(
+                    "Outbox event handler failed",
+                    event_type=event_type,
+                    source_pkg=source_pkg,
+                    error=error_text,
+                )
                 moved = await repo.record_failure(
                     row,
                     error=error_text,

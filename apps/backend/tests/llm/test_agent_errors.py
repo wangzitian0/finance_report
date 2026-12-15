@@ -25,7 +25,7 @@ from pydantic_ai.usage import UsageLimits
 
 import src.llm.extension.agent as agent_module
 from src.config import settings
-from src.llm import LLMConfigError, LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
+from src.llm import LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
 from src.llm.extension.agent import CallSite, complete_text, iterate_text
 
 pytestmark = pytest.mark.no_db
@@ -414,8 +414,7 @@ def test_the_summary_of_a_failure_is_bounded(failures) -> None:
 
 def test_the_errors_of_a_model_call_are_llm_errors_with_a_retry_flag() -> None:
     failed = ModelCallFailed(ModelFailureKind.RATE_LIMIT, "ModelRateLimitError (http=429)")
-    assert (isinstance(failed, LLMError), failed.retryable, issubclass(LLMConfigError, LLMError)) == (True, True, True)
-    assert LLMConfigError("no provider is configured").retryable is False
+    assert (isinstance(failed, LLMError), failed.retryable) == (True, True)
 
 
 def test_estimate_tokens_is_four_characters_for_a_token_and_zero_for_an_empty_text() -> None:

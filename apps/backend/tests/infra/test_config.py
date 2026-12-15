@@ -209,8 +209,6 @@ def test_runtime_env_ai_key_alias_1_resolution_and_probe(monkeypatch, tmp_path: 
                 LlmCheck(
                     api_key=s.ai_api_key,
                     provider=s.ai_provider,
-                    small_model=s.small_model,
-                    multimodal_model=s.multimodal_model,
                     base_url=s.ai_base_url,
                 ).probe()
             ).ok is (expected_status == "present")
@@ -240,11 +238,3 @@ def test_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> Non
 
     both = _llm_settings(monkeypatch, LLM_PROVIDER="canon-provider", AI_PROVIDER="legacy-provider")
     assert both.ai_provider == "canon-provider"
-
-
-@pytest.mark.no_db
-def test_runtime_env_llm_api_key_store_key_is_llm_api_key() -> None:
-    assert Settings.model_fields["ai_api_key"].json_schema_extra["store_key"] == "LLM_API_KEY"
-    by_field = {f.field: f for f in build_env_manifest().fields}
-    assert by_field["ai_api_key"].sensitive is True
-    assert by_field["ai_api_key"].empty_ok is True

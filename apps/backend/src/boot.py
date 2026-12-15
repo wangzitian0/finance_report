@@ -57,24 +57,6 @@ def _env_names(field: str) -> tuple[str, ...]:
     return (alias,) if isinstance(alias, str) else (field.upper(),)
 
 
-_SAFE_PRINT_FIELDS = (
-    "debug",
-    "environment",
-    "base_currency",
-    "ai_provider",
-    "ai_base_url",
-    "large_model",
-    "small_model",
-    "multimodal_model",
-    "s3_endpoint",
-    "s3_bucket",
-    "cors_origin_regex",
-    "otel_exporter_otlp_endpoint",
-    "otel_service_name",
-)
-_SENSITIVE_PRINT_FIELDS = ("database_url", "ai_api_key", "s3_access_key", "s3_secret_key")
-
-
 class BootMode(str, Enum):
     CRITICAL = "critical"
     FULL = "full"
@@ -140,23 +122,6 @@ class Bootloader:
         return True
 
     @staticmethod
-    def print_config() -> None:
-        if os.getenv("DEBUG", "").lower() not in ("true", "1", "yes"):
-            return
-        print("\n" + "=" * 60 + "\nConfig loaded (DEBUG mode)\n" + "=" * 60)
-        for field in _SAFE_PRINT_FIELDS:
-            value = getattr(settings, field, None)
-            if value is not None:
-                print(f"  {field}: {value}")
-        print("")
-        for field in _SENSITIVE_PRINT_FIELDS:
-            print(f"  {field}: {'set' if getattr(settings, field, None) else 'not set'}")
-        print("\nFields using defaults:")
-        defaults_used = [f for f in _SAFE_PRINT_FIELDS if not any(os.getenv(n) for n in _env_names(f))]
-        print("\n".join(f"  - {f}" for f in defaults_used) if defaults_used else "  (none)")
-        print("=" * 60 + "\n")
-
-    @staticmethod
     def _is_protected_runtime(environment: str) -> bool:
         if resolve_tier_or_production(environment) not in LOCAL_TIERS:
             return True
@@ -200,21 +165,7 @@ class Bootloader:
             raw_env = str(getattr(settings, "environment", "") or os.environ.get("ENVIRONMENT", "") or "")
             gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
             resolved_tier = resolve_tier_or_production(raw_env, github_actions=gh_actions)
-            effective_environ = dict(os.environ)
-            for field in manifest.fields:
-                if not (field.required or resolved_tier in field.required_in) or field.empty_ok:
-                    continue
-                val = getattr(settings, field.field, None)
-                if isinstance(val, str):
-                    if not val.strip():
-                        effective_environ.pop(field.env, None)
-                    elif field.env not in effective_environ:
-                        effective_environ[field.env] = val.strip()
-                elif val is None:
-                    effective_environ.pop(field.env, None)
-                else:
-                    effective_environ.setdefault(field.env, str(val))
-            assert_env(manifest, environ=effective_environ, tier=resolved_tier)
+            assert_env(manifest, environ=os.environ, tier=resolved_tier)
             if not Bootloader._check_llm_roles(environment):
                 return False
             if is_protected:
@@ -263,8 +214,6 @@ class Bootloader:
         return await LlmCheck(
             api_key=getattr(settings, "ai_api_key", None),
             provider=settings.ai_provider,
-            small_model=settings.small_model,
-            multimodal_model=settings.multimodal_model,
             base_url=getattr(settings, "ai_base_url", None),
         ).probe()
 

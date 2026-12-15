@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -47,16 +47,15 @@ def run_pytest(
     nodes: Sequence[str],
     marker: str,
     *,
-    stage_env: Mapping[str, str],
     junit_path: Path | None = None,
     workers: int = 1,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
     """Run ``python -m pytest`` in the repository root; return its exit code.
 
-    Child env: stage env defaults, overridden by the parent env, plus the forced
-    ``STRICT_E2E_GATES=1``: without it a rejected AI/OCR statement is a skip (#2914).
-    ``workers > 1`` runs the nodes in that many pytest-xdist processes (#3241).
+    Child env inherits parent env plus forced ``STRICT_E2E_GATES=1``: without
+    it a rejected AI/OCR statement is a skip (#2914). ``workers > 1`` runs
+    the nodes in that many pytest-xdist processes (#3241).
     """
     flags = [
         "-v",
@@ -79,7 +78,7 @@ def run_pytest(
         resolved_junit.parent.mkdir(parents=True, exist_ok=True)
         flags.append(f"--junitxml={resolved_junit}")
     argv = [sys.executable, "-m", "pytest", *nodes, *flags]
-    env = {**stage_env, **os.environ, "STRICT_E2E_GATES": "1"}
+    env = {**os.environ, "STRICT_E2E_GATES": "1"}
     stop_event = threading.Event()
     started = time.monotonic()
 
@@ -142,7 +141,6 @@ def main(
         except ValueError as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 2
-        env = matrix.stage_env(args.stage)
         junit_path = _resolve_junit_path(
             args.junit_path,
             hook_artifacts_dir=os.environ.get("HOOK_ARTIFACTS_DIR"),
@@ -156,7 +154,9 @@ def main(
         ):
             error_code = str(gate.get("error_code") or "provider_rate_limited")
             status_code = gate.get("status_code", 429)
-            detail = f"HTTP {status_code} {error_code}: {gate.get('detail', '')}".strip()
+            detail = (
+                f"HTTP {status_code} {error_code}: {gate.get('detail', '')}".strip()
+            )
             print(
                 f"[test-selection] FAST-FAIL: skipping {args.stage}/{args.corpus} ({detail})",
                 file=sys.stderr,
@@ -181,7 +181,6 @@ def main(
         return run_pytest(
             nodes,
             marker,
-            stage_env=env,
             junit_path=junit_path,
             workers=matrix.stage_parallelism(args.stage),
             runner=runner,

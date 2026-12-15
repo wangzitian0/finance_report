@@ -1,7 +1,7 @@
 """Generate the live, freshness-tracked finance_report quality dashboard.
 
 Builds `site/board/index.html` and `site/board/data.json` from `infra2_sdk.delivery`
-(`RuntimeHooksManifest`, `CELL_POLICIES`), repo SSOTs, and GitHub Actions telemetry.
+(`RuntimeHooksManifest`), repo SSOTs, and GitHub Actions telemetry.
 """
 
 from __future__ import annotations
@@ -11,19 +11,17 @@ import html
 import io
 import json
 import os
-import re
 import sys
 import time
-import urllib.error
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
+import httpx
+from infra2_sdk.delivery import RuntimeHooksManifest
 from infra2_sdk.http import create_http_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -237,19 +235,9 @@ WARN_CI_AGE_HOURS = 48.0
 CRITICAL_CI_AGE_HOURS = 96.0
 
 DEFAULT_FINANCE_REPO = "wangzitian0/finance_report"
-DEFAULT_INFRA2_REPO = "wangzitian0/infra2"
 DEFAULT_STAGING_HEALTH_URL = "https://report-staging.zitian.party/api/health"
 DEFAULT_PROD_HEALTH_URL = "https://report.zitian.party/api/health"
 RATCHET_POLICY_REL_PATH = Path("tests/fixtures/benchmarks/ratchet_policy.json")
-
-_SCHEDULED_AUDIT_STAGE_PREFIX = f"stage-{CELL_POLICIES['scheduled_audit'].stage_id}-"
-_STAGING_POST_STAGE_PREFIX = f"stage-{CELL_POLICIES['staging.post'].stage_id}-post-"
-_PROD_STAGE_PREFIXES = (
-    f"stage-{CELL_POLICIES['prod.post'].stage_id}-post-",
-    f"stage-{CELL_POLICIES['prod.operation'].stage_id}-operation-",
-)
-
-HttpOpener = Callable[[urllib.request.Request, float], Any]
 
 
 def _github_headers(token: str) -> dict[str, str]:
@@ -290,58 +278,35 @@ def _fetch_bytes(
     url: str,
     *,
     headers: Mapping[str, str],
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     timeout: float = 15.0,
 ) -> tuple[int, dict[str, str], bytes]:
-    if opener is None:
-        with create_http_client(timeout=timeout, follow_redirects=False) as client:
-            resp = client.get(url, headers=dict(headers))
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("location") or resp.headers.get("Location")
-                if not location:
-                    resp.raise_for_status()
-                # Signed Azure blob / GitHub release redirect target rejects Authorization headers.
-                stripped_headers = {
-                    "User-Agent": headers.get("User-Agent", USER_AGENT)
-                }
-                resp = client.get(location, headers=stripped_headers)
-            resp.raise_for_status()
-            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-            return int(resp.status_code), resp_headers, bytes(resp.content)
-
-    request = urllib.request.Request(url, headers=dict(headers), method="GET")
-    try:
-        with opener(request, timeout) as resp:
-            status = int(getattr(resp, "status", resp.getcode()))
-            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-            return status, resp_headers, resp.read()
-    except urllib.error.HTTPError as err:
-        if err.code in (301, 302, 303, 307, 308):
-            location = err.headers.get("Location") if err.headers else None
+    with create_http_client(
+        timeout=timeout, follow_redirects=False, transport=transport
+    ) as client:
+        resp = client.get(url, headers=dict(headers))
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("location") or resp.headers.get("Location")
             if not location:
-                raise
+                resp.raise_for_status()
             # Signed Azure blob / GitHub release redirect target rejects Authorization headers.
             stripped_headers = {"User-Agent": headers.get("User-Agent", USER_AGENT)}
-            redirect_req = urllib.request.Request(
-                location, headers=stripped_headers, method="GET"
-            )
-            with opener(redirect_req, timeout) as resp2:
-                status2 = int(getattr(resp2, "status", resp2.getcode()))
-                headers2 = {k.lower(): v for k, v in resp2.headers.items()}
-                return status2, headers2, resp2.read()
-        raise
+            resp = client.get(location, headers=stripped_headers)
+        resp.raise_for_status()
+        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+        return int(resp.status_code), resp_headers, bytes(resp.content)
 
 
 def fetch_github_json(
     path: str,
     *,
     token: str = "",
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     timeout: float = 15.0,
 ) -> Any:
     url = path if path.startswith("http") else f"{GITHUB_API_BASE}{path}"
     _status, _headers, body = _fetch_bytes(
-        url, headers=_github_headers(token), opener=opener, timeout=timeout
+        url, headers=_github_headers(token), transport=transport, timeout=timeout
     )
     return json.loads(body.decode("utf-8"))
 
@@ -350,12 +315,15 @@ def download_artifact_files(
     archive_url: str,
     *,
     token: str = "",
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     timeout: float = 30.0,
 ) -> dict[str, bytes]:
     """Download a GitHub Actions artifact zip archive into `{member_name: raw_bytes}`."""
     _status, _headers, payload = _fetch_bytes(
-        archive_url, headers=_github_headers(token), opener=opener, timeout=timeout
+        archive_url,
+        headers=_github_headers(token),
+        transport=transport,
+        timeout=timeout,
     )
     out: dict[str, bytes] = {}
     with zipfile.ZipFile(io.BytesIO(payload)) as zf:
@@ -764,14 +732,17 @@ def probe_runtime_health(
     url: str,
     *,
     label: str,
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
     """Read-only probe of `/api/health`; never suppresses errors."""
     started = time.monotonic()
     try:
         status_code, _headers, raw = _fetch_bytes(
-            url, headers={"User-Agent": USER_AGENT}, opener=opener, timeout=timeout
+            url,
+            headers={"User-Agent": USER_AGENT},
+            transport=transport,
+            timeout=timeout,
         )
         latency_ms = round((time.monotonic() - started) * 1000.0, 1)
         payload = json.loads(raw.decode("utf-8"))
@@ -826,7 +797,7 @@ def collect_ci_post(
     repo: str,
     *,
     token: str = "",
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     limit: int = 15,
 ) -> dict[str, Any]:
     """Collect recent `ci-post-telemetry` artifacts and fallback `main` CI run summaries."""
@@ -838,7 +809,7 @@ def collect_ci_post(
             listing = fetch_github_json(
                 f"/repos/{repo}/actions/artifacts?name=ci-post-telemetry&per_page=100&page={page}",
                 token=token,
-                opener=opener,
+                transport=transport,
             )
             raw_page = listing.get("artifacts") or ()
             if not raw_page:
@@ -854,7 +825,7 @@ def collect_ci_post(
         for art in selected:
             try:
                 files = download_artifact_files(
-                    str(art["archive_download_url"]), token=token, opener=opener
+                    str(art["archive_download_url"]), token=token, transport=transport
                 )
                 raw = files.get("ci-post-telemetry.json")
                 if raw is None:
@@ -911,7 +882,7 @@ def collect_ci_post(
         wf = fetch_github_json(
             f"/repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=8",
             token=token,
-            opener=opener,
+            transport=transport,
         )
         for r in wf.get("workflow_runs") or ():
             recent_main_runs.append(
@@ -956,333 +927,6 @@ def collect_ci_post(
         "recent_main_runs": recent_main_runs,
         "errors": errors,
     }
-
-
-def _find_finance_audit_entry(
-    audit_json: Mapping[str, Any],
-) -> Mapping[str, Any] | None:
-    for item in audit_json.get("scheduled_audit_results") or ():
-        if isinstance(item, Mapping) and item.get("service") == "finance_report/app":
-            return item
-    return None
-
-
-def collect_scheduled_audit(
-    infra2_repo: str,
-    *,
-    expected_checks: Sequence[str],
-    token: str = "",
-    opener: HttpOpener | None = None,
-    limit: int = 7,
-) -> dict[str, Any]:
-    """Collect recent `scheduled-audit-results` artifacts and stage records from `infra2`."""
-    runs: list[dict[str, Any]] = []
-    errors: list[str] = []
-    try:
-        listing = fetch_github_json(
-            f"/repos/{infra2_repo}/actions/artifacts?name=scheduled-audit-results&per_page=15",
-            token=token,
-            opener=opener,
-        )
-        artifacts = [
-            a for a in (listing.get("artifacts") or ()) if not a.get("expired")
-        ][:limit]
-        for art in artifacts:
-            wf_run = art.get("workflow_run") or {}
-            run_id = str(wf_run.get("id") or "")
-            run_url = (
-                f"https://github.com/{infra2_repo}/actions/runs/{run_id}"
-                if run_id
-                else ""
-            )
-            try:
-                files = download_artifact_files(
-                    str(art["archive_download_url"]), token=token, opener=opener
-                )
-                raw_result = files.get("scheduled-audit-result.json")
-                if raw_result is None:
-                    for fname, fbytes in sorted(files.items()):
-                        if fname.endswith("/scheduled-audit-result.json"):
-                            raw_result = fbytes
-                            break
-                audit_payload = (
-                    json.loads(raw_result.decode("utf-8")) if raw_result else {}
-                )
-                guard_report = None
-                raw_guard = files.get("deploy-guard-audit-report.json")
-                if raw_guard is None:
-                    for fname, fbytes in sorted(files.items()):
-                        if fname.endswith("/deploy-guard-audit-report.json"):
-                            raw_guard = fbytes
-                            break
-                if raw_guard:
-                    try:
-                        guard_report = json.loads(raw_guard.decode("utf-8"))
-                    except ValueError:
-                        guard_report = None
-                entry = _find_finance_audit_entry(audit_payload) or {}
-                raw_checks = [
-                    {
-                        "name": str(c.get("name") or ""),
-                        "ok": False if c.get("skipped") else bool(c.get("ok")),
-                        "skipped": bool(c.get("skipped")),
-                        "seconds": round(float(c.get("seconds") or 0.0), 2),
-                        "detail": str(c.get("detail") or "")[:200],
-                    }
-                    for c in (entry.get("checks") or ())
-                    if isinstance(c, Mapping)
-                ]
-                if not raw_checks and isinstance(guard_report, Mapping):
-                    for gc in guard_report.get("checks") or ():
-                        if (
-                            isinstance(gc, Mapping)
-                            and str(gc.get("name") or "") in expected_checks
-                        ):
-                            raw_checks.append(
-                                {
-                                    "name": str(gc["name"]),
-                                    "ok": gc.get("outcome") == "pass",
-                                    "skipped": gc.get("outcome") == "skipped",
-                                    "seconds": round(
-                                        float(gc.get("seconds") or 0.0), 2
-                                    ),
-                                    "detail": str(gc.get("detail") or "")[:200],
-                                }
-                            )
-                oracle_summaries = dict(entry.get("oracle_summaries") or {})
-                junit_blobs: dict[str, bytes] = {}
-                for fname, raw_bytes in sorted(files.items()):
-                    if (
-                        "finance_report_app/" in fname
-                        and fname.endswith(".json")
-                        and "summary" in Path(fname).name
-                    ):
-                        stem = Path(fname).stem
-                        if stem not in oracle_summaries:
-                            try:
-                                oracle_summaries[stem] = json.loads(
-                                    raw_bytes.decode("utf-8")
-                                )
-                            except ValueError:
-                                pass
-                    elif "finance_report_app/" in fname and fname.endswith(".xml"):
-                        junit_blobs[fname] = raw_bytes
-                e2e_test_files = (
-                    summarize_junit_xml_bytes(junit_blobs, repo_root=REPO_ROOT)
-                    if junit_blobs
-                    else {}
-                )
-                e2e_test_nodes = (
-                    summarize_junit_xml_bytes_nodes(junit_blobs, repo_root=REPO_ROOT)
-                    if junit_blobs
-                    else {}
-                )
-                benchmark_case_verdicts: dict[str, str] = {}
-                scen_sum = oracle_summaries.get("financial_scenario_benchmark_summary")
-                if isinstance(scen_sum, Mapping) and isinstance(
-                    scen_sum.get("case_verdicts"), Mapping
-                ):
-                    benchmark_case_verdicts = {
-                        str(k).removeprefix("case_"): str(v).upper()
-                        for k, v in scen_sum["case_verdicts"].items()
-                    }
-                else:
-                    raw_scen_bytes = files.get(
-                        "finance_report_app/financial_scenario_benchmark.json"
-                    )
-                    if raw_scen_bytes is None:
-                        for fname, fbytes in sorted(files.items()):
-                            if fname.endswith(
-                                "/finance_report_app/financial_scenario_benchmark.json"
-                            ):
-                                raw_scen_bytes = fbytes
-                                break
-                    if raw_scen_bytes is not None:
-                        try:
-                            raw_scen = json.loads(raw_scen_bytes.decode("utf-8"))
-                            for res in raw_scen.get("results") or ():
-                                if isinstance(res, Mapping) and res.get("case_id"):
-                                    cid = str(res["case_id"]).removeprefix("case_")
-                                    st = str(res.get("status") or "UNKNOWN").upper()
-                                    benchmark_case_verdicts[cid] = (
-                                        "PASS"
-                                        if st == "PASSED"
-                                        else (
-                                            "FAIL"
-                                            if st
-                                            in {"FAIL", "FAILED", "ERROR", "SKIPPED"}
-                                            else st
-                                        )
-                                    )
-                        except ValueError:
-                            pass
-                stage_record_status: str | None = None
-                if run_id:
-                    try:
-                        run_arts = fetch_github_json(
-                            f"/repos/{infra2_repo}/actions/runs/{run_id}/artifacts",
-                            token=token,
-                            opener=opener,
-                        )
-                        for ra in run_arts.get("artifacts") or ():
-                            if str(ra.get("name") or "").startswith(
-                                _SCHEDULED_AUDIT_STAGE_PREFIX
-                            ) and not ra.get("expired"):
-                                rec_files = download_artifact_files(
-                                    str(ra["archive_download_url"]),
-                                    token=token,
-                                    opener=opener,
-                                )
-                                first_rec = next(iter(rec_files.values()), None)
-                                if first_rec:
-                                    rec_json = json.loads(first_rec.decode("utf-8"))
-                                    stage_record_status = str(
-                                        rec_json.get("verdict") or ""
-                                    )
-                                break
-                    except Exception:  # noqa: BLE001 - stage record is supplemental here
-                        pass
-
-                completed_names = {
-                    c["name"]
-                    for c in raw_checks
-                    if c["name"] and c.get("ok") is True and not c.get("skipped")
-                }
-                expected_set = set(expected_checks)
-                completed_count = (
-                    len(completed_names & expected_set)
-                    if expected_set
-                    else len(completed_names)
-                )
-                runs.append(
-                    {
-                        "run_id": run_id,
-                        "run_url": run_url,
-                        "created_at": str(art.get("created_at") or ""),
-                        "version_ref": str(entry.get("version_ref") or "unknown"),
-                        "status": str(entry.get("status") or "unknown"),
-                        "summary": str(entry.get("summary") or "")[:240],
-                        "duration_seconds": entry.get("duration_seconds"),
-                        "completed_checks": completed_count,
-                        "expected_checks": len(expected_checks),
-                        "checks": raw_checks,
-                        "oracle_summaries": oracle_summaries,
-                        "e2e_test_files": e2e_test_files,
-                        "e2e_test_nodes": e2e_test_nodes,
-                        "benchmark_case_verdicts": benchmark_case_verdicts,
-                        "stage_record_verdict": stage_record_status,
-                    }
-                )
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"artifact {art.get('id')}: {type(exc).__name__}: {exc}")
-    except Exception as exc:  # noqa: BLE001
-        errors.append(
-            f"scheduled-audit-results listing failed: {type(exc).__name__}: {exc}"
-        )
-
-    latest = runs[0] if runs else None
-    completed = int(latest["completed_checks"]) if latest else 0
-    expected = len(expected_checks)
-    ratio = round(completed / expected, 4) if expected > 0 else 0.0
-    return {
-        "repo": infra2_repo,
-        "expected_check_ids": list(expected_checks),
-        "artifacts_count": len(runs),
-        "latest_at_utc": latest["created_at"] if latest else None,
-        "completeness": {
-            "completed": completed,
-            "expected": expected,
-            "ratio": ratio,
-        },
-        "latest": latest,
-        "runs": runs,
-        "errors": errors,
-    }
-
-
-def _extract_finance_stage_record(
-    artifact_name: str,
-    rec: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    """Return a stage record only when it belongs to `finance_report`."""
-    owner_fields = [
-        str(rec.get(k) or "").strip() for k in ("service", "app", "repo") if rec.get(k)
-    ]
-    if owner_fields and not any("finance_report" in val for val in owner_fields):
-        return None
-
-    fr_checks = [
-        c
-        for c in (rec.get("checks") or ())
-        if isinstance(c, Mapping) and "finance_report" in str(c.get("name") or "")
-    ]
-    units = [str(u) for u in (rec.get("units") or ())]
-    has_fr_unit = any("finance_report" in u for u in units)
-    if not owner_fields and not fr_checks and not has_fr_unit:
-        return None
-
-    subject = str(rec.get("subject") or "")
-    verdict = str(rec.get("verdict") or "")
-    if fr_checks:
-        verdict = "pass" if all(bool(c.get("ok")) for c in fr_checks) else "fail"
-        for c in fr_checks:
-            detail = str(c.get("detail") or "")
-            m = re.match(r"^\[([^\]]+)\]", detail)
-            if m:
-                subject = f"tag:{m.group(1)}"
-                break
-
-    return {
-        "artifact_name": artifact_name,
-        "env": str(rec.get("env") or ""),
-        "subject": subject,
-        "verdict": verdict,
-        "finished_at": str(rec.get("finished_at") or ""),
-        "run_url": str(rec.get("run_url") or ""),
-    }
-
-
-def _latest_stage_record_for(
-    infra2_repo: str,
-    *,
-    prefix: str | Sequence[str],
-    token: str,
-    opener: HttpOpener,
-) -> dict[str, Any] | None:
-    prefixes = (prefix,) if isinstance(prefix, str) else tuple(prefix)
-    try:
-        wf = fetch_github_json(
-            f"/repos/{infra2_repo}/actions/workflows/reconcile-iac-inputs.yml/runs?status=completed&per_page=20",
-            token=token,
-            opener=opener,
-        )
-        for run in wf.get("workflow_runs") or ():
-            rid = str(run.get("id") or "")
-            arts = fetch_github_json(
-                f"/repos/{infra2_repo}/actions/runs/{rid}/artifacts",
-                token=token,
-                opener=opener,
-            )
-            artifacts = arts.get("artifacts") or ()
-            for candidate_prefix in prefixes:
-                for art in artifacts:
-                    art_name = str(art.get("name") or "")
-                    if art_name.startswith(candidate_prefix) and not art.get("expired"):
-                        files = download_artifact_files(
-                            str(art["archive_download_url"]),
-                            token=token,
-                            opener=opener,
-                        )
-                        first = next(iter(files.values()), None)
-                        if not first:
-                            continue
-                        rec = json.loads(first.decode("utf-8"))
-                        extracted = _extract_finance_stage_record(art_name, rec)
-                        if extracted is not None:
-                            return extracted
-    except Exception:  # noqa: BLE001
-        return None
-    return None
 
 
 def compute_freshness(
@@ -1467,52 +1111,29 @@ def build_dashboard_data(
     *,
     repo_root: Path = REPO_ROOT,
     finance_repo: str = DEFAULT_FINANCE_REPO,
-    infra2_repo: str = "",
     staging_health_url: str = DEFAULT_STAGING_HEALTH_URL,
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
-    infra2_token: str = "",
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Collect live dashboard JSON payload from all quality and runtime sources."""
     current = (now or datetime.now(UTC)).astimezone(UTC)
-    manifest_path = repo_root / "runtime-hooks.manifest.json"
     ssot_path = repo_root / "common" / "meta" / "flows" / "user_cases_ssot.json"
 
-    expected_checks = expected_scheduled_audit_checks(manifest_path)
-    ci_post = collect_ci_post(finance_repo, token=finance_token, opener=opener)
-    infra2_slug = infra2_repo.strip()
-    if infra2_slug:
-        scheduled_audit = collect_scheduled_audit(
-            infra2_slug,
-            expected_checks=expected_checks,
-            token=infra2_token or finance_token,
-            opener=opener,
-        )
-        stage_records = {
-            "staging": _latest_stage_record_for(
-                infra2_slug,
-                prefix=_STAGING_POST_STAGE_PREFIX,
-                token=infra2_token or finance_token,
-                opener=opener,
-            ),
-            "production": _latest_stage_record_for(
-                infra2_slug,
-                prefix=_PROD_STAGE_PREFIXES,
-                token=infra2_token or finance_token,
-                opener=opener,
-            ),
-        }
-    else:
-        scheduled_audit = {"repo": "", "runs": [], "latest": None, "errors": []}
-        stage_records = {"staging": None, "production": None}
+    ci_post = collect_ci_post(finance_repo, token=finance_token, transport=transport)
+    scheduled_audit: dict[str, Any] = {
+        "repo": "",
+        "runs": [],
+        "latest": None,
+        "errors": [],
+    }
     runtime_health = {
         "staging": probe_runtime_health(
-            staging_health_url, label="staging", opener=opener
+            staging_health_url, label="staging", transport=transport
         ),
         "production": probe_runtime_health(
-            prod_health_url, label="production", opener=opener
+            prod_health_url, label="production", transport=transport
         ),
     }
     benchmark_ratchet = _extract_benchmark_ratchet(
@@ -1550,7 +1171,6 @@ def build_dashboard_data(
         "freshness": freshness,
         "capability_verdict": capability_verdict,
         "runtime_health": runtime_health,
-        "stage_records": stage_records,
         "scheduled_audit": scheduled_audit,
         "benchmark_ratchet": benchmark_ratchet,
         "ci_post": ci_post,
@@ -1814,39 +1434,6 @@ def _safe_http_url(url: object) -> str:
     return "#"
 
 
-def _stage_record_card(env_label: str, rec: Any) -> str:
-    title = html.escape(env_label.upper())
-    if not isinstance(rec, Mapping):
-        return (
-            '<div class="card">'
-            f'<div class="card-head"><h3>{title} Release Stage</h3>'
-            f"{_badge('unrecorded', 'muted')}</div>"
-            '<p class="muted">No infra2 stage record observed.</p>'
-            "</div>"
-        )
-    subject = html.escape(str(rec.get("subject") or "n/a"))
-    verdict = str(rec.get("verdict") or "unknown")
-    verdict_kind = (
-        "ok" if verdict == "pass" else ("bad" if verdict == "fail" else "warn")
-    )
-    raw_finished = str(rec.get("finished_at") or "")
-    dt = parse_iso_utc(raw_finished)
-    finished_utc8 = format_utc8(dt) if dt is not None else (raw_finished or "n/a")
-    raw_url = str(rec.get("run_url") or "").strip()
-    run_link = (
-        f'<a href="{_safe_http_url(raw_url)}">infra2 run</a>'
-        if raw_url.startswith(("https://", "http://"))
-        else '<span class="muted">no run link</span>'
-    )
-    return (
-        '<div class="card">'
-        f'<div class="card-head"><h3>{title} · <code>{subject}</code></h3>'
-        f"<div>{_badge(verdict, verdict_kind)}</div></div>"
-        f'<p class="muted">Finished: {html.escape(finished_utc8)} · {run_link}</p>'
-        "</div>"
-    )
-
-
 def render_html(data: Mapping[str, Any]) -> str:
     """Render a standalone HTML dashboard with explicit freshness + capability verdicts and XSS escaping."""
     fresh = data.get("freshness") or {}
@@ -1884,10 +1471,6 @@ def render_html(data: Mapping[str, Any]) -> str:
     health_html = _health_card(runtime.get("staging") or {}) + _health_card(
         runtime.get("production") or {}
     )
-    stage_records = data.get("stage_records") or {}
-    stage_html = _stage_record_card(
-        "staging", stage_records.get("staging")
-    ) + _stage_record_card("production", stage_records.get("production"))
 
     audit = data.get("scheduled_audit") or {}
     audit_rows = []
@@ -2163,9 +1746,6 @@ def render_html(data: Mapping[str, Any]) -> str:
   <h2>1. Runtime Dependencies (/api/health)</h2>
   <section class="grid">{health_html}</section>
 
-  <h2>1b. Release Stage Records (infra2)</h2>
-  <section class="grid">{stage_html}</section>
-
   <h2>2. Nightly scheduled_audit &amp; Oracle Verdicts</h2>
   <table>
     <thead><tr><th>Run</th><th>Created (UTC)</th><th>Version</th><th>Status</th><th>Complete</th><th>Checks</th><th>Oracle Summary</th></tr></thead>
@@ -2213,24 +1793,20 @@ def write_dashboard(
     output_dir: Path,
     repo_root: Path = REPO_ROOT,
     finance_repo: str = DEFAULT_FINANCE_REPO,
-    infra2_repo: str = "",
     staging_health_url: str = DEFAULT_STAGING_HEALTH_URL,
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
-    infra2_token: str = "",
-    opener: HttpOpener | None = None,
+    transport: httpx.BaseTransport | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate and write `data.json` and `index.html` into `output_dir`."""
     data = build_dashboard_data(
         repo_root=repo_root,
         finance_repo=finance_repo,
-        infra2_repo=infra2_repo,
         staging_health_url=staging_health_url,
         prod_health_url=prod_health_url,
         finance_token=finance_token,
-        infra2_token=infra2_token,
-        opener=opener,
+        transport=transport,
         now=now,
     )
     output_dir.mkdir(parents=True, exist_ok=True)

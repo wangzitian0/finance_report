@@ -165,10 +165,6 @@ def test_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity()
 
     by_env = _by_env()
     real = gen.settings_module()
-    assert (
-        real.Settings.model_fields["ai_api_key"].json_schema_extra["store_key"]
-        == "LLM_API_KEY"
-    )
     api_key = by_env["LLM_API_KEY"]
     assert api_key.empty_ok is True and api_key.sensitive is True
     assert (
@@ -764,7 +760,9 @@ def test_backend_image_exports_manifest_and_entrypoints_assert_env() -> None:
     assert "infra2_sdk.config export src.config:Settings" in dockerfile
     assert "--json /app/required-env.generated.json" in dockerfile
 
-    api_entry = (ROOT / "apps/backend/scripts/entrypoint.sh").read_text(encoding="utf-8")
+    api_entry = (ROOT / "apps/backend/scripts/entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
     assert "infra2_sdk.config assert /app/required-env.generated.json" in api_entry
 
     worker_entry = (

@@ -42,7 +42,7 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.llm import LLMConfigError, ModelCallFailed, ModelFailureKind, estimate_tokens
+from src.llm import LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
 from src.reconciliation import ReconciliationStatus
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reporting import ReportError
@@ -878,7 +878,7 @@ async def test_every_llm_error_of_the_stream_becomes_a_status_of_the_advisor(
     session = await service._get_or_create_session(db, test_user.id, None, "Hello")
 
     async def failing(*_a, **_k):
-        raise LLMConfigError("no provider is configured")
+        raise LLMError("no provider is configured", status_code=503)
         yield ("", "")
 
     monkeypatch.setattr(service, "_stream_openrouter", failing)

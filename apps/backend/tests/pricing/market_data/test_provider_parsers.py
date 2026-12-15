@@ -366,9 +366,10 @@ async def test_provider_http_wrappers_and_non_ticker_short_circuit(monkeypatch: 
 
     class FakeAsyncClient:
         response: FakeResponse
+        seen_kwargs: list[dict[str, object]] = []
 
-        def __init__(self, **_kwargs: object) -> None:
-            pass
+        def __init__(self, **kwargs: object) -> None:
+            FakeAsyncClient.seen_kwargs.append(kwargs)
 
         async def __aenter__(self) -> "FakeAsyncClient":
             return self
@@ -392,6 +393,7 @@ async def test_provider_http_wrappers_and_non_ticker_short_circuit(monkeypatch: 
     from src.pricing.extension.market_data import _providers as market_data_providers
 
     monkeypatch.setattr(market_data_providers, "create_async_http_client", FakeAsyncClient)
+    FakeAsyncClient.seen_kwargs = []
     FakeAsyncClient.response = FakeResponse(payload=chart_payload)
     ok_yahoo = [
         await market_data._fetch_yahoo_fx_rate("USD", "SGD", d5),
@@ -399,6 +401,7 @@ async def test_provider_http_wrappers_and_non_ticker_short_circuit(monkeypatch: 
         await market_data._fetch_yahoo_fx_rate_series("USD", "SGD", d5, d5),
         await market_data._fetch_yahoo_stock_price_series("AAPL", d5, d5),
     ]
+    assert FakeAsyncClient.seen_kwargs and all(kw.get("propagate_trace") is False for kw in FakeAsyncClient.seen_kwargs)
     FakeAsyncClient.response = FakeResponse(text=csv_payload)
     ok_stooq = [
         await market_data._fetch_stooq_fx_rate("USD", "SGD", d5),

@@ -27,8 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import os
 from pathlib import Path
 from typing import Any
+
+from infra2_sdk.config import EnvironmentTier
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,9 +60,8 @@ async def _ensure_work_pool_exists(name: str) -> None:
 
 
 def main() -> int:
-    import os
-
     from src.config import settings
+    from src.runtime import resolve_tier_or_production
     from src.statement_flow import (
         classify_statement_flow,
         market_data_sync_flow,
@@ -89,8 +91,8 @@ def main() -> int:
             {"interval": 300},
         ),
     ]
-    env_name = (os.environ.get("ENVIRONMENT") or settings.environment or "").strip().lower()
-    if env_name == "staging":
+    env_name = os.environ.get("ENVIRONMENT") or settings.environment or ""
+    if resolve_tier_or_production(env_name) is EnvironmentTier.STAGING:
         deployments.append(
             (
                 staging_db_hygiene_flow,
