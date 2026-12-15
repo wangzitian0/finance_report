@@ -28,10 +28,14 @@ def supports_reviewed_statement_envelope(
 ) -> bool:
     """Whether typed human confirmation can resolve this source's review state."""
     if result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT:
-        return (
-            bool(result.missing_required_facts)
-            and set(result.missing_required_facts) <= _POSITION_SNAPSHOT_REVIEWABLE_FACTS
+        if result.missing_required_facts:
+            return set(result.missing_required_facts) <= _POSITION_SNAPSHOT_REVIEWABLE_FACTS
+        requires_promotion_review = (
+            not promoted_authoritative
+            if promoted_authoritative is not None
+            else result.confidence * 100 < HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
         )
+        return bool(result.positions) and requires_promotion_review
     if result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER:
         return False
     explicit_txn_currencies = {txn.currency for txn in result.transactions if txn.currency is not None}

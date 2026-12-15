@@ -1216,7 +1216,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 model=model,
                 decoding=decoding,
                 extra_body=None if use_high else {"do_sample": False},
-                max_attempts=2,
+                max_attempts=3,
             )
             if not content or not content.strip():
                 logger.error("AI returned empty response", error_id=ErrorIds.EXTRACTION_EMPTY_RESPONSE, model=model)

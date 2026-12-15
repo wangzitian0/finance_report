@@ -641,3 +641,31 @@ def test_reading_findings_guides_missing_institution_check():
     assert len(missing) == 1
     assert "institution" in missing[0].feedback
     assert "page headers, footers, legal disclaimers, URLs, and logo text" in missing[0].feedback
+
+
+@pytest.mark.no_db
+def test_reading_findings_flags_out_of_period_transaction_dates():
+    """Out-of-period transaction dates trigger ROW_INVALID feedback while a 7-day pre-period window is allowed."""
+    from src.extraction.base.findings import FindingCode, reading_findings
+
+    findings = reading_findings(
+        {
+            "institution": "DBS",
+            "currency": "SGD",
+            "period_start": "2025-03-01",
+            "period_end": "2025-03-31",
+            "opening_balance": "1000.00",
+            "closing_balance": "1200.00",
+            "transactions": [
+                {"date": "2025-02-26", "amount": "100.00", "direction": "IN"},
+                {"date": "2025-03-15", "amount": "100.00", "direction": "IN"},
+                {"date": "2025-05-03", "amount": "50.00", "direction": "OUT"},
+                {"date": "2025-02-01", "amount": "50.00", "direction": "IN"},
+            ],
+        },
+        institution_given=True,
+    )
+    row_invalid = [f for f in findings if f.code is FindingCode.ROW_INVALID]
+    assert len(row_invalid) == 1
+    assert row_invalid[0].rows == (3, 4)
+    assert "2025-03-01 to 2025-03-31" in row_invalid[0].feedback

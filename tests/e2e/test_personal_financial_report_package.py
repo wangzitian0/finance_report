@@ -14,6 +14,7 @@ from tests.fixtures.personal_report_package import REPRESENTATIVE_PACKAGE_FIXTUR
 from tests.fixtures.provider_review import (
     FixtureDisposition,
     FixtureEnvelope,
+    _confirm_fixture_envelope,
     approve_statement_with_fixture_review,
 )
 
@@ -197,6 +198,39 @@ async def test_personal_financial_report_package_post_merge_journey(
         parsed_brokerage = await wait_for_statement(
             client, brokerage_id, poll_seconds=5, gate_name="brokerage PDF"
         )
+        brokerage_review = await get_json(
+            client, f"/statements/{parsed_brokerage['id']}/review"
+        )
+        if brokerage_review.get("source_envelope_confirmation_required") or brokerage_review.get(
+            "source_envelope_reviewable"
+        ):
+            brokerage_envelope = FixtureEnvelope(
+                currency=str(brokerage_review.get("currency") or "SGD").upper(),
+                period_start=(
+                    date.fromisoformat(brokerage_review["period_start"])
+                    if brokerage_review.get("period_start")
+                    else p_start
+                ),
+                period_end=(
+                    date.fromisoformat(brokerage_review["period_end"])
+                    if brokerage_review.get("period_end")
+                    else p_end
+                ),
+                opening_balance=(
+                    money_amount(brokerage_review["opening_balance"])
+                    if brokerage_review.get("opening_balance") is not None
+                    else Decimal("0.00")
+                ),
+                closing_balance=(
+                    money_amount(brokerage_review["closing_balance"])
+                    if brokerage_review.get("closing_balance") is not None
+                    else Decimal("0.00")
+                ),
+                rationale="Confirmed brokerage source envelope against the generated package fixture.",
+            )
+            await _confirm_fixture_envelope(
+                client, api_url, parsed_brokerage["id"], brokerage_envelope
+            )
         _, holdings = await import_brokerage_and_holdings(
             client, parsed_brokerage["id"]
         )
