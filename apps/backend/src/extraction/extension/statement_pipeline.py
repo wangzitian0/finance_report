@@ -72,7 +72,7 @@ async def submit_parse_pipeline(
     content: bytes,
     use_case_factory: Callable[[], StatementIngestionUseCase],
 ) -> asyncio.Task[None] | None:
-    """Dispatch non-CSV parsing to Prefect when configured; run deterministic CSVs in-process."""
+    """Dispatch non-CSV or forced-Prefect parsing to Prefect when configured; run deterministic CSVs in-process."""
 
     def _run_in_process() -> asyncio.Task[None]:
         use_case = use_case_factory()
@@ -92,7 +92,7 @@ async def submit_parse_pipeline(
         )
         return task
 
-    if settings.prefect_api_url and not job.filename.lower().endswith(".csv"):
+    if settings.prefect_api_url and (job.force_prefect or not job.filename.lower().endswith(".csv")):
         import time
 
         from prefect.deployments import run_deployment

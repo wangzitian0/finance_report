@@ -14,7 +14,7 @@ from src.extraction.extension import statement_pipeline
 pytestmark = pytest.mark.no_db
 
 
-def _parse_job(filename: str = "stmt.pdf") -> ParseJob:
+def _parse_job(filename: str = "stmt.pdf", *, force_prefect: bool = False) -> ParseJob:
     return ParseJob(
         statement_id=uuid4(),
         run_id=uuid4(),
@@ -25,6 +25,7 @@ def _parse_job(filename: str = "stmt.pdf") -> ParseJob:
         file_hash="abc",
         storage_key=f"statements/{filename}",
         request_id="req-1",
+        force_prefect=force_prefect,
     )
 
 
@@ -76,6 +77,7 @@ async def test_csv_parse_runs_in_process_when_prefect_configured(monkeypatch: py
     factory = MagicMock(return_value=use_case)
 
     csv_job = _parse_job(filename="Statement.CSV")
+    assert csv_job.force_prefect is False
     task = await statement_pipeline.submit_parse_pipeline(
         job=csv_job,
         content=b"date,description,amount\n",
@@ -88,6 +90,39 @@ async def test_csv_parse_runs_in_process_when_prefect_configured(monkeypatch: py
     use_case.execute.assert_awaited_once_with(csv_job, content=b"date,description,amount\n")
     run_deployment_mock.assert_not_called()
     assert any(event == "statement.parse.submitted_in_process" for event, _ in logger_info_calls)
+
+
+async def test_csv_parse_with_force_prefect_dispatches_to_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit force_prefect=True dispatches deterministic CSV reruns to Prefect instead of running in-process."""
+    import prefect.deployments as prefect_deployments
+
+    monkeypatch.setattr(statement_pipeline.settings, "prefect_api_url", "http://prefect:4200/api")
+    run_deployment_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(prefect_deployments, "run_deployment", run_deployment_mock)
+
+    logger_info_calls: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        statement_pipeline.logger,
+        "info",
+        lambda event, **kwargs: logger_info_calls.append((event, kwargs)),
+    )
+
+    factory = MagicMock()
+    forced_csv_job = _parse_job(filename="Statement.CSV", force_prefect=True)
+    task = await statement_pipeline.submit_parse_pipeline(
+        job=forced_csv_job,
+        content=b"date,description,amount\n",
+        use_case_factory=factory,
+    )
+
+    assert task is None
+    factory.assert_not_called()
+    run_deployment_mock.assert_awaited_once_with(
+        name=statement_pipeline.PARSE_DEPLOYMENT,
+        parameters={"job": forced_csv_job.to_prefect_params()},
+        timeout=0,
+    )
+    assert any(event == "statement.parse.submitted_to_prefect" for event, _ in logger_info_calls)
 
 
 def test_register_prefect_deployment_registers_all_pool_flows(monkeypatch: pytest.MonkeyPatch) -> None:

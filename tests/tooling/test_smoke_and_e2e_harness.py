@@ -1632,10 +1632,10 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
 
 
 @pytest.mark.asyncio
-async def test_deterministic_worker_smoke_exercises_s3_db_and_classify_run_without_llm(
+async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_without_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify deterministic_worker_smoke uploads CSV, reads S3 doc, and polls classify run."""
+    """Verify deterministic_worker_smoke uploads CSV, reads S3 doc, and polls extract rerun."""
     from tests.e2e import test_deterministic_worker_smoke as worker_mod
 
     calls: list[tuple[str, str]] = []
@@ -1663,11 +1663,11 @@ async def test_deterministic_worker_smoke_exercises_s3_db_and_classify_run_witho
                     json=lambda: {"id": "stmt-worker-1"},
                 )
             if url.endswith("/api/statements/stmt-worker-1/runs"):
-                assert kwargs["json"] == {"kind": "classify"}
+                assert kwargs["json"] == {"kind": "extract"}
                 return MagicMock(
                     status_code=202,
-                    text='{"id": "run-cls-2", "kind": "classify", "state": "requested"}',
-                    json=lambda: {"id": "run-cls-2", "kind": "classify", "state": "requested"},
+                    text='{"id": "run-ext-2", "kind": "extract", "state": "requested"}',
+                    json=lambda: {"id": "run-ext-2", "kind": "extract", "state": "requested"},
                 )
             raise AssertionError(f"Unexpected POST {url}")
 
@@ -1683,15 +1683,15 @@ async def test_deterministic_worker_smoke_exercises_s3_db_and_classify_run_witho
                 if runs_polls == 1:
                     payload = {"items": [{"id": "run-init-1", "kind": "extract", "state": "succeeded"}]}
                 elif runs_polls == 2:
-                    payload = {"items": [{"id": "run-cls-2", "kind": "classify", "state": "running"}]}
+                    payload = {"items": [{"id": "run-ext-2", "kind": "extract", "state": "running"}]}
                 else:
                     payload = {
                         "items": [
                             {
-                                "id": "run-cls-2",
-                                "kind": "classify",
+                                "id": "run-ext-2",
+                                "kind": "extract",
                                 "state": "succeeded",
-                                "outcome": "skipped_disabled",
+                                "error_code": None,
                             }
                         ]
                     }

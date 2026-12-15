@@ -224,7 +224,7 @@ async def test_post_runs_of_a_csv_statement_with_hints_gives_400(client, db, mon
     rejected = await client.post(f"/statements/{statement.id}/runs", json={"hints": {"keywords": ["x"]}})
     accepted = await client.post(f"/statements/{statement.id}/runs", json={})
     assert rejected.status_code == 400 and "PDF and image" in rejected.json()["detail"]
-    assert accepted.status_code == 202 and len(jobs) == 1
+    assert accepted.status_code == 202 and len(jobs) == 1 and jobs[0].force_prefect is True
 
 
 async def test_get_runs_lists_the_attempts_in_order_with_their_hints(client, db, test_user):
