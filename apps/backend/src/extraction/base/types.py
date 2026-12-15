@@ -138,6 +138,7 @@ class ParseJob:
     file_hash: str
     storage_key: str
     request_id: str | None = None
+    force_prefect: bool = False
 
     def to_prefect_params(self) -> PrefectParseParams:
         """Return the explicit JSON-safe contract accepted by the Prefect flow."""

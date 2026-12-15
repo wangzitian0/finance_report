@@ -28,7 +28,7 @@ _TERMINAL_FAILURE_STATES = frozenset({"failed", "cancelled"})
 async def test_staging_deterministic_prefect_worker_smoke(
     auth_headers_unique: dict[str, str],
 ) -> None:
-    """Prove S3/DB roundtrip and Prefect worker task pickup/execution in <15s with zero LLM calls."""
+    """Prove S3/DB roundtrip and Prefect worker S3 CSV extract pickup/execution with zero LLM calls."""
     run_token = uuid.uuid4().hex[:12]
     csv_bytes = (
         "Date,Description,Amount,Currency\n"
@@ -70,18 +70,18 @@ async def test_staging_deterministic_prefect_worker_smoke(
             f"S3 document readback mismatch: status={doc_resp.status_code} len={len(doc_resp.content)}"
         )
 
-        classify_run = await post_json(
+        extract_run = await post_json(
             client,
             f"/statements/{statement_id}/runs",
-            json={"kind": "classify"},
+            json={"kind": "extract"},
             expected_status=(200, 202),
-            label="worker smoke classify",
+            label="worker smoke extract",
         )
-        run_id = str(classify_run.get("id") or "")
-        assert run_id and classify_run.get("kind") == "classify", classify_run
+        run_id = str(extract_run.get("id") or "")
+        assert run_id and extract_run.get("kind") == "extract", extract_run
 
         deadline = time.monotonic() + WORKER_SMOKE_TIMEOUT_SECONDS
-        last_state = str(classify_run.get("state") or "requested")
+        last_state = str(extract_run.get("state") or "requested")
         while time.monotonic() < deadline:
             runs_payload = await get_json(client, f"/statements/{statement_id}/runs")
             matched = next(
@@ -91,13 +91,14 @@ async def test_staging_deterministic_prefect_worker_smoke(
             if matched is not None:
                 last_state = str(matched.get("state") or "")
                 if last_state == "succeeded":
-                    assert matched.get("outcome") == "skipped_disabled", matched
+                    assert matched.get("kind") == "extract", matched
+                    assert matched.get("error_code") is None, matched
                     return
                 assert last_state not in _TERMINAL_FAILURE_STATES, (
-                    f"Prefect worker classify run {run_id} failed: {matched}"
+                    f"Prefect worker extract run {run_id} failed: {matched}"
                 )
             await asyncio.sleep(0.5)
     raise AssertionError(
-        f"Prefect worker did not execute classify run {run_id} for statement {statement_id} "
+        f"Prefect worker did not execute extract run {run_id} for statement {statement_id} "
         f"within {WORKER_SMOKE_TIMEOUT_SECONDS}s (last state: {last_state!r})"
     )

@@ -108,6 +108,7 @@ async def _queue_statement_reparse(
             file_hash=file_hash,
             storage_key=storage_key,
             request_id=request_id,
+            force_prefect=True,
         ),
         content=started.content,
         file_type=file_type,
