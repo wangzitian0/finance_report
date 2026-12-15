@@ -208,7 +208,7 @@ def _project_backend_dockerfile(content: str, toolchain: dict) -> str:
         content,
         (
             "FROM ${UV_IMAGE} AS uv-source",
-            "FROM ${PYTHON_IMAGE} AS builder",
+            "FROM ${PYTHON_IMAGE} AS deps-export",
             "COPY --from=uv-source /uv /usr/local/bin/uv",
             "FROM ${PYTHON_IMAGE}",
         ),
