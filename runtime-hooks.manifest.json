@@ -187,7 +187,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 45,
+      "timeout_seconds": 25,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -251,7 +251,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 960,
+      "timeout_seconds": 780,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "LLM_PROVIDER",
@@ -282,7 +282,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 300,
+      "timeout_seconds": 240,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -307,7 +307,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 45,
+      "timeout_seconds": 25,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "cells": [
         "scheduled_audit"
@@ -329,7 +329,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1530,
+      "timeout_seconds": 1845,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -357,7 +357,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 330,
+      "timeout_seconds": 295,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
