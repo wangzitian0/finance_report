@@ -113,7 +113,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 180,
+      "timeout_seconds": 150,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -141,7 +141,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 60,
+      "timeout_seconds": 45,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -231,7 +231,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 510,
+      "timeout_seconds": 660,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "LLM_PROVIDER",
@@ -262,7 +262,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 420,
+      "timeout_seconds": 540,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -287,7 +287,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 60,
+      "timeout_seconds": 45,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "cells": [
         "scheduled_audit"
@@ -309,7 +309,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1770,
+      "timeout_seconds": 1620,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -337,7 +337,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 420,
+      "timeout_seconds": 360,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",

@@ -22,8 +22,8 @@ from src.database import get_db, get_db_readonly
 from src.identity import get_current_user_id
 from src.request_context import RequestContext
 
-DbSession = Annotated[AsyncSession, Depends(get_db)]
-ReadDbSession = Annotated[AsyncSession, Depends(get_db_readonly)]
+DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
+ReadDbSession = Annotated[AsyncSession, Depends(get_db_readonly, scope="function")]
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
 
 
