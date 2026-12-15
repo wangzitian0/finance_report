@@ -11,7 +11,6 @@ if [ -f /app/required-env.generated.json ]; then
 fi
 
 python3 - << 'EOF'
-import os
 import sys
 import time
 from alembic.config import Config
@@ -19,11 +18,6 @@ from alembic import command
 from infra2_sdk.storage import Postgres
 
 def run_db_setup():
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        print("❌ ERROR: DATABASE_URL not set")
-        sys.exit(1)
-
     pg = Postgres.from_env()
     sync_url = pg.dsn.replace("postgresql://", "postgresql+psycopg://", 1)
 

@@ -252,13 +252,6 @@ _PROD_STAGE_PREFIXES = (
 HttpOpener = Callable[[urllib.request.Request, float], Any]
 
 
-def default_opener(request: urllib.request.Request, timeout: float = 15.0) -> Any:
-    """Default HTTP opener sentinel; `_fetch_bytes` routes default calls through `infra2_sdk.http.create_http_client`."""
-    headers = {k: v for k, v in request.header_items()}
-    with create_http_client(timeout=timeout, follow_redirects=False) as client:
-        return client.request(request.get_method(), request.full_url, headers=headers)
-
-
 def _github_headers(token: str) -> dict[str, str]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -297,10 +290,10 @@ def _fetch_bytes(
     url: str,
     *,
     headers: Mapping[str, str],
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 15.0,
 ) -> tuple[int, dict[str, str], bytes]:
-    if opener is default_opener:
+    if opener is None:
         with create_http_client(timeout=timeout, follow_redirects=False) as client:
             resp = client.get(url, headers=dict(headers))
             if resp.status_code in (301, 302, 303, 307, 308):
@@ -343,7 +336,7 @@ def fetch_github_json(
     path: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 15.0,
 ) -> Any:
     url = path if path.startswith("http") else f"{GITHUB_API_BASE}{path}"
@@ -357,7 +350,7 @@ def download_artifact_files(
     archive_url: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 30.0,
 ) -> dict[str, bytes]:
     """Download a GitHub Actions artifact zip archive into `{member_name: raw_bytes}`."""
@@ -771,7 +764,7 @@ def probe_runtime_health(
     url: str,
     *,
     label: str,
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
     """Read-only probe of `/api/health`; never suppresses errors."""
@@ -833,7 +826,7 @@ def collect_ci_post(
     repo: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     limit: int = 15,
 ) -> dict[str, Any]:
     """Collect recent `ci-post-telemetry` artifacts and fallback `main` CI run summaries."""
@@ -979,7 +972,7 @@ def collect_scheduled_audit(
     *,
     expected_checks: Sequence[str],
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     limit: int = 7,
 ) -> dict[str, Any]:
     """Collect recent `scheduled-audit-results` artifacts and stage records from `infra2`."""
@@ -1479,7 +1472,7 @@ def build_dashboard_data(
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
     infra2_token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Collect live dashboard JSON payload from all quality and runtime sources."""
@@ -2225,7 +2218,7 @@ def write_dashboard(
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
     infra2_token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate and write `data.json` and `index.html` into `output_dir`."""

@@ -230,6 +230,7 @@ app = FastAPI(
     description="Personal financial management system with double-entry bookkeeping",
     version=APP_VERSION,
     lifespan=lifespan,
+    telemetry={},
 )
 
 
