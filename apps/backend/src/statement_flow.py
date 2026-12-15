@@ -39,7 +39,6 @@ from src.observability import (
 )
 from src.pricing import run_daily_market_data_sync
 from src.runtime import resolve_tier_or_production, sweep_orphaned_storage_objects
-from src.runtime.extension.storage_sweep import _is_preview
 
 logger = get_logger(__name__)
 
@@ -111,8 +110,6 @@ async def market_data_sync_flow() -> dict[str, int]:
 async def storage_sweep_flow() -> dict[str, int]:
     """Scheduled daily orphaned S3 object sweep (skips preview environments)."""
     with flow_run_telemetry():
-        if _is_preview():
-            return {"deleted": 0}
         deleted = await sweep_orphaned_storage_objects(known_paths_provider=get_known_storage_paths)
         return {"deleted": deleted}
 

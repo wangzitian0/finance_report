@@ -7,7 +7,14 @@ export PATH=$PATH:$(pwd)
 echo "🚀 Starting container entrypoint..."
 
 if [ -f /app/required-env.generated.json ]; then
-    python3 -m infra2_sdk.config assert /app/required-env.generated.json
+    case "$(printf '%s' "${ENVIRONMENT:-}" | tr '[:upper:]' '[:lower:]')" in
+        development|dev|local|test|testing|preview|pr-*|branch-*)
+            python3 -m infra2_sdk.config assert /app/required-env.generated.json
+            ;;
+        *)
+            python3 -m infra2_sdk.config assert /app/required-env.generated.json --deployed
+            ;;
+    esac
 fi
 
 python3 - << 'EOF'

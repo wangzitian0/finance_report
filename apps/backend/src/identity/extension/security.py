@@ -17,6 +17,7 @@ from typing import Any
 
 import bcrypt
 import jwt
+from infra2_sdk.config import EnvironmentTier
 
 # Imported by its bare published root (the package-model idiom, mirroring
 # ``observability``): ``src.config`` is a kernel package whose ``settings`` is read
@@ -24,6 +25,7 @@ import jwt
 # and the cross-domain gate sees only the bare-root import.
 import src.config
 from src.observability import get_logger
+from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
 
@@ -62,9 +64,9 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
 
 def hash_password(password: str) -> str:
     """Hash a password using bcrypt (per-password salt)."""
-    raw_env = getattr(src.config.settings, "environment", "") or os.environ.get("ENVIRONMENT", "")
-    env = raw_env.strip().lower()
-    is_testing = (env == "testing" or "pytest" in sys.modules) and not src.config.is_protected_tier(env)
+    raw_env = os.environ.get("ENVIRONMENT") or getattr(src.config.settings, "environment", "")
+    tier = resolve_tier_or_production(raw_env)
+    is_testing = tier is EnvironmentTier.LOCAL_TEST or ("pytest" in sys.modules and tier in src.config.LOCAL_TIERS)
     rounds = 4 if is_testing else 12
     salt = bcrypt.gensalt(rounds=rounds)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")

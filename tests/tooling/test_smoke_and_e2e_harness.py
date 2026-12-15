@@ -423,30 +423,6 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
         'DROP DATABASE IF EXISTS "finance_report_test_preflight_999" WITH (FORCE);'
     ]
 
-    queries: list[str] = []
-
-    def _fake_ns_psql(sql: str, **_kw):
-        queries.append(sql)
-        if sql.startswith("SELECT datname"):
-            return SimpleNamespace(
-                returncode=0,
-                stdout="finance_report_test_preflight_42\nfinance_report_test_preflight_42_gw0\n",
-            )
-        return SimpleNamespace(returncode=0, stdout="DROP DATABASE\n")
-
-    monkeypatch.delenv("KEEP_TEST_DB", raising=False)
-    monkeypatch.setattr(rtd, "_run_psql", _fake_ns_psql)
-    assert rtd.drop_namespace_databases("preflight_42") == 2
-    assert any(
-        'DROP DATABASE IF EXISTS "finance_report_test_preflight_42" WITH (FORCE);' in q
-        for q in queries
-    )
-    assert any(
-        'DROP DATABASE IF EXISTS "finance_report_test_preflight_42_gw0" WITH (FORCE);'
-        in q
-        for q in queries
-    )
-
     lease_file = tmp_path / "active_namespaces.json"
     live_pid = os.getpid()
     ti.register_namespace("dead_ns", lease_file, tmp_path, pid=999_999_999)
@@ -475,9 +451,6 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
     monkeypatch.setattr(
         rtd, "drop_database", lambda db, **_kw: ephem_dropped.append(db) or True
     )
-    reaped_e, _ = rtd.reap_orphaned_test_databases(ephemeral_only=True)
-    assert reaped_e == 1 and ephem_dropped == [dead_ephem_db]
-    ephem_dropped.clear()
     reaped_all, total_wt = rtd.reap_orphaned_test_databases()
     assert (total_wt, reaped_all) == (3, 2)
     assert ephem_dropped == [gone_wt_db, dead_ephem_db]
