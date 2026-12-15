@@ -775,113 +775,6 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     t2 = parse_ast_cached(sample)
     assert t2 is not t1 and t2.body[0].value.value == 42  # type: ignore[attr-defined]
 
-    pt_root = tmp_path / "pt"
-    (pt_root / "tests" / "tooling").mkdir(parents=True)
-    (pt_root / "tests" / "tooling" / "test_preflight.py").write_text(
-        "def test_ok(): pass\n", encoding="utf-8"
-    )
-    (pt_root / "tests" / "tooling" / "test_direct_root.py").write_text(
-        "def test_ok(): pass\n", encoding="utf-8"
-    )
-    (pt_root / "apps" / "backend" / "tests" / "unit").mkdir(parents=True)
-    (
-        pt_root / "apps" / "backend" / "tests" / "unit" / "test_journal_service.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
-    (
-        pt_root / "apps" / "backend" / "tests" / "unit" / "test_direct_backend.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
-    (pt_root / "apps" / "backend" / "tests" / "audit" / "money").mkdir(parents=True)
-    (
-        pt_root
-        / "apps"
-        / "backend"
-        / "tests"
-        / "audit"
-        / "money"
-        / "test_money_value_type.py"
-    ).write_text("def test_ok(): pass\n", encoding="utf-8")
-
-    root_targets, backend_targets = preflight.resolve_changed_pytest_targets(
-        [
-            "common/testing/__init__.py",
-            "common/testing/preflight.py",
-            "common/audit/money/money.py",
-            "tests/tooling/test_direct_root.py",
-            "apps/backend/src/services/journal_service.py",
-            "apps/backend/tests/unit/test_direct_backend.py",
-            "docs/README.md",
-        ],
-        repo_root=pt_root,
-    )
-    assert root_targets == [
-        "tests/tooling/test_direct_root.py",
-        "tests/tooling/test_preflight.py",
-    ]
-    assert backend_targets == [
-        "tests/audit/money/test_money_value_type.py",
-        "tests/unit/test_direct_backend.py",
-        "tests/unit/test_journal_service.py",
-    ]
-
-    recorded: list[tuple[list[str], str]] = []
-    capsys.readouterr()
-    assert (
-        preflight.run(
-            [
-                "--tier=static",
-                "--pytest-changed",
-                "--changed",
-                "tests/tooling/test_ci_and_delivery_contracts.py",
-                "apps/backend/tests/infra/test_transaction_boundaries.py",
-            ],
-            runner=lambda argv, cwd: recorded.append((list(argv), cwd)) or 0,
-        )
-        == 0
-    )
-    out = capsys.readouterr().out
-    assert "[ok] pytest-changed:root" in out and "[ok] pytest-changed:backend" in out
-    pytest_cmds = [argv for argv, _c in recorded if "pytest" in argv]
-    assert len(pytest_cmds) == 2
-    assert all(
-        "-x" in cmd and "--no-cov" in cmd and cmd[cmd.index("-n") + 1] == "0"
-        for cmd in pytest_cmds
-    )
-
-    assert (
-        preflight.run(
-            [
-                "--tier=static",
-                "--quiet",
-                "--pytest-changed",
-                "--changed",
-                "tests/tooling/test_ci_and_delivery_contracts.py",
-            ],
-            runner=lambda argv, _c: 1 if "pytest" in argv else 0,
-        )
-        == 1
-    )
-    qfail = capsys.readouterr().out
-    assert (
-        "[FAIL] pytest-changed:root" in qfail
-        and "preflight: 1 gate(s) failed: pytest-changed:root" in qfail
-    )
-
-    assert (
-        preflight.run(
-            [
-                "--tier=static",
-                "--pytest-changed",
-                "--changed",
-                "nonexistent_dir/unmatched.bin",
-            ],
-            runner=lambda _a, _c: 0,
-        )
-        == 0
-    )
-    assert (
-        "preflight: no relevant gates for the current diff." in capsys.readouterr().out
-    )
-
 
 # ---------------------------------------------------------------------------
 # Change classifier & CI routing contracts
@@ -1235,7 +1128,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         p
         for p in read_paths
         if not p.startswith("apps/")
-        and not classifier.is_lightweight(p)
+        and matrix.classify_ci_path(p).heavy_required
         and not classify_changed_paths([p]).tooling_required
     )
     assert uncovered == [], (

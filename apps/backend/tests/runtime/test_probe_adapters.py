@@ -34,19 +34,10 @@ def _http(code: int, payload: object = None) -> MagicMock:
     return resp
 
 
-async def test_telemetry_check_http_and_tcp() -> None:
+async def test_telemetry_check_http() -> None:
     absent = await TelemetryCheck(endpoint=None).probe()
     assert (absent.name, absent.ok) == ("telemetry", False) and isinstance(absent, sdk_health.ProbeResult)
-
-    reader, writer = (
-        AsyncMock(readline=AsyncMock(return_value=b"+PONG\r\n")),
-        MagicMock(close=MagicMock(), wait_closed=AsyncMock()),
-    )
-    with patch("asyncio.open_connection", AsyncMock(return_value=(reader, writer))) as open_conn:
-        assert (await TelemetryCheck(endpoint="otel-collector:4317").probe()).ok is True
-    open_conn.assert_awaited_once_with("otel-collector", 4317)
-    with patch("asyncio.open_connection", AsyncMock(side_effect=OSError("no route"))):
-        assert (await TelemetryCheck(endpoint="otel-collector:4317").probe()).ok is False
+    assert (await TelemetryCheck(endpoint="otel-collector:4317").probe()).ok is False
 
     for code, expected in (
         (200, True),
@@ -266,75 +257,6 @@ async def test_database_and_object_storage_checks() -> None:
     ) and "secret key" in bad.detail
 
 
-async def test_object_storage_public_and_write_delete_probe() -> None:
-    kw = {
-        "endpoint": "http://minio:9000",
-        "access_key": "minio",
-        "secret_key": "secret-s3-key",
-        "region": "us-east-1",
-        "bucket": "statements",
-    }
-    ok_primary = sdk_health.ProbeResult(name="object_storage", ok=True, detail="bucket accessible", duration_ms=1.0)
-    ok_public = sdk_health.ProbeResult(name="object_storage", ok=True, detail="bucket accessible", duration_ms=1.1)
-    bad_public = sdk_health.ProbeResult(
-        name="object_storage", ok=False, detail="DNS error with secret-s3-key", duration_ms=1.1
-    )
-
-    with patch("infra2_sdk.storage.S3.probe", side_effect=[ok_primary, bad_public]):
-        failed_pub = await ObjectStorageCheck(public_endpoint="https://s3.zitian.party", **kw).probe()
-    assert failed_pub.ok is False and "public S3 probe failed" in failed_pub.detail
-    assert "secret-s3-key" not in failed_pub.detail and "[REDACTED]" in failed_pub.detail
-
-    asym = await ObjectStorageCheck(
-        public_endpoint="https://s3.zitian.party", public_access_key="pub-only", public_secret_key="  ", **kw
-    ).probe()
-    assert asym.ok is False and "Incomplete public S3 credentials" in asym.detail
-
-    with patch("infra2_sdk.storage.S3.probe", side_effect=[ok_primary, ok_public]) as probe_fn:
-        ok = await ObjectStorageCheck(
-            public_endpoint="https://s3.zitian.party",
-            public_access_key=" ",
-            public_secret_key="",
-            public_bucket="  ",
-            verify_write=True,
-            **kw,
-        ).probe()
-    assert ok.ok is True and "write/delete ok" in ok.detail
-    assert probe_fn.call_count == 2
-    assert probe_fn.call_args_list[0].kwargs == {
-        "name": "object_storage",
-        "key_prefix": "_health_probe/",
-        "write": True,
-    }
-    assert probe_fn.call_args_list[1].kwargs == {"name": "object_storage"}
-    with patch("infra2_sdk.storage.S3.probe", side_effect=[ok_primary, ok_public]) as custom_fn:
-        custom_ok = await ObjectStorageCheck(
-            public_endpoint="https://s3.zitian.party",
-            public_bucket="statements-pub",
-            public_access_key="pub-ak",
-            public_secret_key="pub-sk",
-            **kw,
-        ).probe()
-    assert custom_ok.ok is True
-    assert custom_fn.call_count == 2
-
-    failing_round_trip = sdk_health.ProbeResult(
-        name="object_storage",
-        ok=False,
-        detail="PermissionError: AccessDenied secret-s3-key",
-        duration_ms=1.0,
-    )
-    with patch("infra2_sdk.storage.S3.probe", return_value=failing_round_trip) as fail_fn:
-        err = await ObjectStorageCheck(verify_write=True, **kw).probe()
-    assert err.ok is False and "AccessDenied" in err.detail
-    assert "secret-s3-key" not in err.detail and "[REDACTED]" in err.detail
-    assert fail_fn.call_args.kwargs == {
-        "name": "object_storage",
-        "key_prefix": "_health_probe/",
-        "write": True,
-    }
-
-
 def test_every_declared_dependency_has_a_probe_adapter() -> None:
     assert all(Bootloader._required_checks(tier)[1] == [] for tier in EnvironmentTier)
     sdk_owned = {
@@ -373,7 +295,7 @@ async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
     import src.runtime.extension.adapters as adapters_mod
 
     adapters_mod._S3_PROBE_CACHE.clear()
-    adapters_mod._REDIS_PROBE_CACHE.clear()
+    assert not hasattr(adapters_mod, "_REDIS_PROBE_CACHE")
 
     ok_res = sdk_health.ProbeResult(name="object_storage", ok=True, detail="bucket accessible", duration_ms=0.5)
     with patch("infra2_sdk.storage.S3.probe", return_value=ok_res):
@@ -388,17 +310,11 @@ async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
         assert (await chk.probe()) is ok_res
     assert len(adapters_mod._S3_PROBE_CACHE) == 1
 
-    fake_client = MagicMock()
-    fake_client.ping.side_effect = [True, True, ConnectionError("lost")]
-    with patch("infra2_sdk.storage.Redis.client", return_value=fake_client) as client_factory:
+    redis_ok = sdk_health.ProbeResult(name="cache", ok=True, detail="ok", duration_ms=0.3)
+    with patch("infra2_sdk.storage.Redis.probe", return_value=redis_ok) as redis_probe:
         rc = RedisCheck(url="redis://cache:6379/0")
-        assert (await rc.probe()).ok is True
-        assert (await rc.probe()).ok is True
-        assert client_factory.call_count == 1
-        err = await rc.probe()
-        assert err.ok is False
-        assert "redis://cache:6379/0" not in adapters_mod._REDIS_PROBE_CACHE
-        fake_client.close.assert_called_once()
+        assert (await rc.probe()) is redis_ok
+        redis_probe.assert_called_once_with(write=False, name="cache")
 
     assert LlmCheck(api_key="", provider="zai", base_url="https://ai.example/v1").probe_config().ok is False
     assert LlmCheck(api_key="k", provider="zai", base_url="https://ai.example/v1").probe_config().ok is True

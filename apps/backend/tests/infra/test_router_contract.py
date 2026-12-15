@@ -69,7 +69,6 @@ _TRANSLATED_DOMAIN_EXCEPTIONS = frozenset(
         "HintsNotApplicable",
         "InvestmentAccountingError",
         "InvestmentAccountingValidationError",
-        "LLMConfigError",
         "PackageDocumentVersionError",
         "PortfolioError",
         "PositionServiceError",

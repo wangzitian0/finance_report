@@ -16,10 +16,10 @@ Owns dependency declarations (`DEPENDENCY_MANIFEST` & `ADVISORY_DEPENDENCIES` ba
 - Each `BackgroundJobSpec` declares `name`, `cli_name`, `concurrency`, `failure_metric`, `summary`, and `scheduler` (`"prefect"` or `"in_process"`).
 - `apps/backend/src/main.py` starts every `scheduler="in_process"` loop in `lifespan` (`outbox_relay`; durable batch jobs run on Prefect pool `finance-report`) and exposes `run_background_job_once(cli_name)` for manual CLI replay of all registered jobs.
 - `python -m common.runtime.dev.cli job --list` lists registered jobs and `python -m common.runtime.dev.cli job --run-once <cli_name>` executes one pass.
-- `RedisCheck.probe()` uses authenticated `redis.asyncio.from_url(...).ping()` with secret redaction on failures.
-- `ObjectStorageCheck.probe()` checks primary internal S3 via `head_bucket` on `/health`; optional `verify_write` and `S3_PUBLIC_*` checks belong in smoke/canary.
+- `RedisCheck.probe()` delegates directly to `infra2_sdk.storage.Redis.probe(write=False)` with secret redaction on failures.
+- `ObjectStorageCheck.probe()` delegates directly to `infra2_sdk.storage.S3.probe(write=False)` for primary internal S3 reachability on `/health`.
 - `LlmCheck.probe()` verifies provider HTTP reachability and Bearer auth on `/models` (or `/chat/completions` when `/models` returns 404/405).
-- `TelemetryCheck.probe()` posts empty OTLP JSON to `/v1/traces` for HTTP(S) endpoints and uses TCP connect only for schemeless host:port targets.
+- `TelemetryCheck.probe()` posts empty OTLP JSON to `/v1/traces` for HTTP(S) endpoints.
 - `AnalyticsCheck.probe()` requires `OPENPANEL_CLIENT_ID` and verifies `ready: true` on OpenPanel `/healthcheck`.
 - `llm`, `analytics`, and `market_data` are advisory (non-SLA) on `EnvironmentTier.STAGING` and `EnvironmentTier.PRODUCTION`: `/health` checks zero-network config presence (reporting `advisory_status="degraded"` without outbound HTTP calls or failing `checks`).
 

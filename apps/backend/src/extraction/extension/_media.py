@@ -7,12 +7,13 @@ from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
 
+from infra2_sdk.telemetry import redact
+
 import src.config
 from src.extraction.extension._base import (
     ExtractionError,
     logger,
 )
-from src.runtime import redact_presigned_url
 
 # Bound from the bare published root (config publishes no named symbols).
 settings = src.config.settings
@@ -435,7 +436,7 @@ class _MediaMixin:
                     logger.warning(
                         "PDF page rendering failed, falling back to external PDF URL",
                         error=str(render_error),
-                        url=redact_presigned_url(file_url),
+                        url=redact(file_url),
                     )
                 else:
                     raise
@@ -520,7 +521,7 @@ class _MediaMixin:
         if file_url:
             logger.warning(
                 "Rejected internal/private file URL for AI extraction",
-                url=redact_presigned_url(file_url),
+                url=redact(file_url),
             )
         raise ExtractionError(
             f"No valid file content or accessible URL provided for {file_type} extraction. "

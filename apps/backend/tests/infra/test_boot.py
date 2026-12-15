@@ -11,7 +11,7 @@ import pytest
 from infra2_sdk.service import ProbeResult
 
 from src.boot import Bootloader, BootMode
-from src.config import DEFAULT_LLM_ROLE_MODELS, Settings
+from src.config import DEFAULT_LLM_ROLE_MODELS, Settings, build_env_manifest
 
 _ORIG_DB, _ORIG_S3 = Bootloader._check_database, Bootloader._check_s3
 ZAI_CODING_BASE_URL = "https://api.z.ai/api/coding/paas/v4"
@@ -50,6 +50,7 @@ _BASE_SETTINGS = {
     "s3_presign_expiry_seconds": 300,
     "api_rate_limit_requests": 300,
     "git_commit_sha": "deadbeef",
+    "configuration_sha256": "deadbeef" * 8,
 }
 _SDK_ROLES = dict(DEFAULT_LLM_ROLE_MODELS)
 _GUARD_DEV = {
@@ -87,6 +88,7 @@ def mock_settings(monkeypatch):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with patch("src.boot.settings") as mock:
         mock.configure_mock(**_BASE_SETTINGS)
+        mock._monkeypatch = monkeypatch
         yield mock
 
 
@@ -101,10 +103,31 @@ def boot_mocks():
         yield types.SimpleNamespace(logger=log, db=db, s3=s3, ai=ai)
 
 
+_REQUIRED_ENV_BY_FIELD = {
+    f.field: f.env for f in build_env_manifest().fields if (f.required or f.required_in) and not f.empty_ok
+}
+
+
 def _configure(mock_settings, environment: str, app_url: str, **overrides: object) -> None:
-    mock_settings.configure_mock(
-        **{**_SDK_ROLES, **_GUARD_STRONG, "environment": environment, "next_public_app_url": app_url, **overrides}
-    )
+    values = {
+        **_BASE_SETTINGS,
+        **_SDK_ROLES,
+        **_GUARD_STRONG,
+        "environment": environment,
+        "next_public_app_url": app_url,
+        **overrides,
+    }
+    mock_settings.configure_mock(**values)
+    mp = getattr(mock_settings, "_monkeypatch", None)
+    if mp is not None:
+        for field_name, env_name in _REQUIRED_ENV_BY_FIELD.items():
+            val = values.get(field_name)
+            if val is None:
+                mp.delenv(env_name, raising=False)
+            elif isinstance(val, bool):
+                mp.setenv(env_name, "true" if val else "false")
+            else:
+                mp.setenv(env_name, str(val))
 
 
 _CANONICAL_NAMES = {
@@ -339,47 +362,6 @@ def test_runtime_guard_proofs_3_protected_runtime_classification(
 
 
 @pytest.mark.parametrize(
-    ("debug", "env", "expected_fragments"),
-    [
-        (False, {"DEBUG": "false"}, None),
-        (True, {"DEBUG": "true"}, ("Config loaded (DEBUG mode)", "database_url: set", "Fields using defaults:")),
-        (
-            True,
-            {
-                "DEBUG": "true",
-                "ENVIRONMENT": "development",
-                "BASE_CURRENCY": "USD",
-                "LLM_LARGE_MODEL": "test-large-model",
-                "LLM_SMALL_MODEL": "gemini",
-                "LLM_PROVIDER": "zai",
-                "LLM_BASE_URL": ZAI_CODING_BASE_URL,
-                "LLM_MULTIMODAL_MODEL": "test-vision-model",
-                "S3_ENDPOINT": "http://localhost:9000",
-                "S3_BUCKET": "statements",
-                "CORS_ORIGIN_REGEX": ".*",
-                "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel:4317",
-                "OTEL_SERVICE_NAME": "finance-report",
-            },
-            ("(none)",),
-        ),
-    ],
-)
-def test_print_config_modes(
-    mock_settings, capsys, debug: bool, env: dict[str, str], expected_fragments: tuple[str, ...] | None
-) -> None:
-    mock_settings.configure_mock(
-        debug=debug,
-        environment="development",
-        otel_exporter_otlp_endpoint="http://otel:4317" if debug else None,
-        ai_api_key="k" if expected_fragments == ("(none)",) else None,
-    )
-    with patch.dict(os.environ, env, clear=False):
-        Bootloader.print_config()
-    out = capsys.readouterr().out
-    assert out == "" if expected_fragments is None else all(f in out for f in expected_fragments)
-
-
-@pytest.mark.parametrize(
     ("mode", "outcome", "expected_code"),
     [("full", True, 0), ("critical", False, 1), ("dry-run", KeyboardInterrupt(), 130)],
 )
@@ -440,7 +422,7 @@ async def test_full_mode_handles_db_status(
     ["secret_key", "database_url", "s3_secret_key", "s3_access_key", "s3_endpoint", "s3_bucket", "next_public_app_url"],
 )
 def test_static_config_fails_closed_when_required_injected_setting_missing_in_protected_runtime(
-    mock_settings, attr_name: str
+    monkeypatch, mock_settings, attr_name: str
 ) -> None:
     _configure(
         mock_settings,
@@ -451,6 +433,14 @@ def test_static_config_fails_closed_when_required_injected_setting_missing_in_pr
         s3_bucket="statements",
     )
     setattr(mock_settings, attr_name, "   ")
+    monkeypatch.setenv(_REQUIRED_ENV_BY_FIELD[attr_name], "   ")
+    assert Bootloader._check_static_config() is False
+
+
+def test_static_config_deployed_tier_fails_closed_when_env_missing_from_os_environ(monkeypatch, mock_settings) -> None:
+    _configure(mock_settings, "staging", "https://report-staging.zitian.party")
+    assert Bootloader._check_static_config() is True
+    monkeypatch.delenv("SECRET_KEY", raising=False)
     assert Bootloader._check_static_config() is False
 
 
@@ -510,6 +500,7 @@ def test_static_config_injected_scope_and_manifest_tiers(mock_settings, boot_moc
     monkeypatch.setenv("S3_PUBLIC_BUCKET", "")
     assert Bootloader._check_static_config() is True
     mock_settings.prefect_api_url = None
+    monkeypatch.delenv("PREFECT_API_URL", raising=False)
     assert Bootloader._check_static_config() is False
     err = boot_mocks.logger.error.call_args.kwargs["error"]
     assert "PREFECT_API_URL" in err and "S3_PUBLIC_BUCKET" not in err

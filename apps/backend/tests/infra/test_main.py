@@ -183,11 +183,14 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
     )
     assert "postgresql" in Settings().database_url or "sqlite" in Settings().database_url
 
+    import json
+
     mock_logger = MagicMock()
     monkeypatch.setattr(main_module, "logger", mock_logger)
     req = MagicMock(spec=Request, state=MagicMock(request_id="req-123"))
     resp = await main_module.global_exception_handler(req, RuntimeError("boom"))
-    assert (resp.status_code, resp.headers["X-Request-ID"], mock_logger.exception.call_args.kwargs.get("error_id")) == (
+    body = json.loads(bytes(resp.body))
+    assert (resp.status_code, body["request_id"], mock_logger.exception.call_args.kwargs.get("error_id")) == (
         500,
         "req-123",
         ErrorIds.UNHANDLED_EXCEPTION,
@@ -216,8 +219,6 @@ async def test_lifespan_starts_and_stops_all_background_jobs_and_run_once(monkey
 
     in_process_jobs = [job for job in BACKGROUND_JOBS if job.scheduler == "in_process"]
     monkeypatch.setattr(Bootloader, "validate", AsyncMock())
-    monkeypatch.setattr(Bootloader, "print_config", lambda: None)
-    monkeypatch.setattr(main_module, "init_db", AsyncMock())
     monkeypatch.setattr(
         main_module,
         "BACKGROUND_JOB_LOOPS",
@@ -308,7 +309,6 @@ async def test_global_exception_handler_maps_transient_pg_lock_and_timeout_to_50
         body = json.loads(bytes(resp.body))
         assert resp.status_code == 503
         assert resp.headers["Retry-After"] == "2"
-        assert resp.headers["X-Request-ID"] == "req-lock-1"
         assert body["error_id"] == "database_busy"
         assert body["request_id"] == "req-lock-1"
     assert mock_logger.warning.call_count == 2

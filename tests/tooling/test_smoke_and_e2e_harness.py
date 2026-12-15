@@ -813,7 +813,9 @@ def test_verify_session_target_prefix_sha_and_rejects_unknown_or_unhealthy(
     )
     monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
     monkeypatch.setattr(
-        jh, "resolve_expected_commit", lambda ref: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+        jh,
+        "resolve_expected_commit",
+        lambda ref: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
     )
     monkeypatch.setattr(
         jh.urllib.request,
@@ -838,7 +840,9 @@ def test_verify_session_target_prefix_sha_and_rejects_unknown_or_unhealthy(
         )
         with pytest.raises(PytestExit) as exc_info:
             jh.verify_session_target(
-                session, app_url="https://report-staging.example", expected_sha="v0.3.51"
+                session,
+                app_url="https://report-staging.example",
+                expected_sha="v0.3.51",
             )
         assert exc_info.value.returncode == 1
 
@@ -1244,7 +1248,6 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
     test_selection.run_pytest(
         ["tests/e2e/test_auth_flows.py"],
         "e2e",
-        stage_env={},
         runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
     )
     assert "asyncio_default_fixture_loop_scope=session" in calls[-1]
@@ -1554,13 +1557,20 @@ def test_e2e_server_error_trap_captures_5xx_with_request_id() -> None:
         hits,
     )
     assert hits == [
-        RateLimitHit(method="GET", path="/api/chat/suggestions", status=503, request_id="rid-503-abc")
+        RateLimitHit(
+            method="GET",
+            path="/api/chat/suggestions",
+            status=503,
+            request_id="rid-503-abc",
+        )
     ]
     report = SimpleNamespace(outcome="passed", longrepr=None)
     assert fail_report_for_rate_limits(report, hits) is True
     assert report.outcome == "failed"
     assert "E2E_SERVER_ERROR" in str(report.longrepr)
-    assert "HTTP 503 GET /api/chat/suggestions (x-request-id=rid-503-abc)" in str(report.longrepr)
+    assert "HTTP 503 GET /api/chat/suggestions (x-request-id=rid-503-abc)" in str(
+        report.longrepr
+    )
 
 
 @pytest.mark.asyncio
@@ -1579,7 +1589,9 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     fake_state = SimpleNamespace(
         email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
     )
-    monkeypatch.setattr(probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state))
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
     monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
     monkeypatch.setattr(probe_mod, "_sdk_large_model", lambda: "gpt-test")
 
@@ -1587,21 +1599,29 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
     mock_client.post = AsyncMock(
-        return_value=MagicMock(status_code=429, text="provider_rate_limited", headers={})
+        return_value=MagicMock(
+            status_code=429, text="provider_rate_limited", headers={}
+        )
     )
     with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
         with pytest.raises(AssertionError, match="429"):
             await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
 
     gate = provider_gate.read_provider_rate_limit()
-    assert gate is not None and gate["status_code"] == 429 and gate["error_code"] == "provider_rate_limited"
+    assert (
+        gate is not None
+        and gate["status_code"] == 429
+        and gate["error_code"] == "provider_rate_limited"
+    )
 
     # test_selection fast-fails LLM corpora (canary, audit_replay) with JUnit XML, but not core_journey.
     canary_junit = artifacts_dir / "staging_ai_ocr_canary.junit.xml"
     assert (
         test_selection.main(
             ["--stage", "staging_ai_ocr", "--corpus", "canary", "--run"],
-            runner=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+            runner=lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("should fast-fail")
+            ),
         )
         == 1
     )
@@ -1611,7 +1631,10 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     assert (
         test_selection.main(
             ["--stage", "staging_ai_ocr", "--corpus", "core_journey", "--run"],
-            runner=lambda argv, **_kw: (called_stages.append(list(argv)), SimpleNamespace(returncode=0))[1],
+            runner=lambda argv, **_kw: (
+                called_stages.append(list(argv)),
+                SimpleNamespace(returncode=0),
+            )[1],
         )
         == 0
     )
@@ -1719,7 +1742,11 @@ async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_withou
                 return MagicMock(
                     status_code=202,
                     text='{"id": "run-ext-2", "kind": "extract", "state": "requested"}',
-                    json=lambda: {"id": "run-ext-2", "kind": "extract", "state": "requested"},
+                    json=lambda: {
+                        "id": "run-ext-2",
+                        "kind": "extract",
+                        "state": "requested",
+                    },
                 )
             raise AssertionError(f"Unexpected POST {url}")
 
@@ -1727,15 +1754,29 @@ async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_withou
             nonlocal runs_polls
             calls.append(("GET", url))
             if url.endswith("/api/statements/stmt-worker-1"):
-                return MagicMock(status_code=200, text="{}", json=lambda: {"status": "parsed"})
+                return MagicMock(
+                    status_code=200, text="{}", json=lambda: {"status": "parsed"}
+                )
             if url.endswith("/api/statements/stmt-worker-1/document"):
                 return MagicMock(status_code=200, content=uploaded_bytes[0])
             if url.endswith("/api/statements/stmt-worker-1/runs"):
                 runs_polls += 1
                 if runs_polls == 1:
-                    payload = {"items": [{"id": "run-init-1", "kind": "extract", "state": "succeeded"}]}
+                    payload = {
+                        "items": [
+                            {
+                                "id": "run-init-1",
+                                "kind": "extract",
+                                "state": "succeeded",
+                            }
+                        ]
+                    }
                 elif runs_polls == 2:
-                    payload = {"items": [{"id": "run-ext-2", "kind": "extract", "state": "running"}]}
+                    payload = {
+                        "items": [
+                            {"id": "run-ext-2", "kind": "extract", "state": "running"}
+                        ]
+                    }
                 else:
                     payload = {
                         "items": [

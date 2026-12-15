@@ -253,7 +253,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = _f("access_token_expire_minutes", 1440)
     trust_proxy: bool = _f("trust_proxy", False)
     ai_provider: str = _f("ai_provider", DEFAULT_LLM_PROVIDER)
-    ai_api_key: str = _f("ai_api_key", "", store_key="LLM_API_KEY")
+    ai_api_key: str = _f("ai_api_key", "")
     environment: str = _f("environment", "development")
     debug: bool = _f("debug", False, ex="true")
     base_currency: str = _f("base_currency", "SGD")

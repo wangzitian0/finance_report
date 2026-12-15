@@ -141,7 +141,7 @@ class RateLimiter:
 
     def is_allowed(self, key: str) -> tuple[bool, int]:
         """Check if request is allowed for the given key."""
-        now = time.time()
+        now = time.monotonic()
         window_start = now - self.config.window_seconds
         with self._lock:
             state = self._local_state.get(key)
@@ -179,8 +179,9 @@ class RateLimiter:
         cache_key = (redis_url, loop_key)
         client = self._redis_clients.get(cache_key)
         if client is None:
-            redis_cfg = self._redis or Redis(url=redis_url, connect_timeout=2.0, socket_timeout=2.0)
-            client = redis_cfg.async_client(decode_responses=True)
+            if self._redis is None:
+                raise RuntimeError("RateLimiter Redis backend is not configured")
+            client = self._redis.async_client(decode_responses=True)
             self._redis_clients[cache_key] = client
         return client
 

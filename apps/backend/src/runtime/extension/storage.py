@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
-from urllib.parse import urlsplit, urlunsplit
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -18,24 +16,12 @@ from src.observability import get_logger
 logger = get_logger(__name__)
 settings = src.config.settings
 
-__all__ = ["StorageError", "StorageService", "redact_presigned_url"]
+__all__ = ["StorageError", "StorageService"]
 
 _T = TypeVar("_T")
 _REAL_BOTO3_CLIENT = boto3.client
 _S3_CLIENT_CACHE: dict[tuple[str, str | None, str, str, str], tuple[Any, S3]] = {}
 _S3_CLIENT_CACHE_LOCK = threading.Lock()
-
-
-def redact_presigned_url(url: str | None) -> str | None:
-    """Strip presigned query secrets and URL fragments while handling empty or invalid inputs."""
-    if not url:
-        return url
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return "<invalid-url>"
-    query = "&".join(f"{pair.split('=', 1)[0]}=REDACTED" for pair in parts.query.split("&") if pair)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
 def _build_s3_client(
@@ -60,25 +46,13 @@ def _build_s3_client(
             cached = _S3_CLIENT_CACHE.get(cache_key)
         if cached is not None:
             return cached
-    use_env = (
-        normalized_endpoint is not None
-        and os.environ.get("S3_ENDPOINT", "").strip() == normalized_endpoint
-        and os.environ.get("S3_BUCKET", "").strip() == bucket
-        and os.environ.get("S3_ACCESS_KEY", "").strip() == (access_key_id or "")
-        and os.environ.get("S3_SECRET_KEY", "").strip() == (secret_access_key or "")
-        and (os.environ.get("S3_REGION", "").strip() or "us-east-1") == region
-    )
-    sdk_s3 = (
-        S3.from_env()
-        if use_env
-        else S3(
-            bucket=bucket,
-            endpoint_url=normalized_endpoint,
-            access_key_id=access_key_id or "",
-            secret_access_key=secret_access_key or "",
-            region=region,
-            use_path_style=True,
-        )
+    sdk_s3 = S3(
+        bucket=bucket,
+        endpoint_url=normalized_endpoint,
+        access_key_id=access_key_id or "",
+        secret_access_key=secret_access_key or "",
+        region=region,
+        use_path_style=True,
     )
     built = (sdk_s3.client(), sdk_s3)
     if not use_cache:

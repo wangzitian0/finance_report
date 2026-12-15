@@ -16,9 +16,11 @@ import time
 from alembic.config import Config
 from alembic import command
 from infra2_sdk.storage import Postgres
+from infra2_sdk.telemetry import redact
 
 def run_db_setup():
     pg = Postgres.from_env()
+    redact_msg = lambda val: redact(val, extra_secrets=(pg.url, pg.dsn))
     sync_url = pg.dsn.replace("postgresql://", "postgresql+psycopg://", 1)
 
     print("⏳ Waiting for database...")
@@ -35,13 +37,13 @@ def run_db_setup():
                 print(f"  Retrying connection...")
             if i % 10 == 9:
                 print(f"  Still waiting ({i+1}/60)...")
-                print(f"    Last error: {type(e).__name__}: {e}")
+                print(f"    Last error: {type(e).__name__}: {redact_msg(e)}")
             time.sleep(1)
 
     if not conn:
         print("❌ ERROR: Database connection timeout (60s)")
         if last_error:
-            print(f"   Last error: {type(last_error).__name__}: {last_error}")
+            print(f"   Last error: {type(last_error).__name__}: {redact_msg(last_error)}")
         sys.exit(1)
 
     print("✅ Database connected")
@@ -89,10 +91,10 @@ def run_db_setup():
 
     except Exception as e:
         print(f"❌ Migration failed: {type(e).__name__}")
-        print(f"   {str(e)}")
+        print(f"   {redact_msg(e)}")
         import traceback
         print("\nStacktrace:")
-        traceback.print_exc()
+        print(redact_msg(traceback.format_exc()), file=sys.stderr)
         sys.exit(1)
     finally:
         if conn: conn.close()
@@ -105,4 +107,4 @@ echo "🎬 Starting application..."
 if [ "$#" -eq 0 ]; then
     exec python3 -c 'from infra2_sdk.service import serve; from src.main import app; serve(app, timeout_keep_alive=120)'
 fi
-exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120 --no-use-colors "$@"
+exec uvicorn src.main:app --host 0.0.0.0 --port "${PORT:-8000}" --timeout-keep-alive 120 --no-access-log --no-use-colors "$@"

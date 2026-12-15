@@ -239,6 +239,7 @@ async def _fetch_provider_response(
             timeout=settings.market_data_yahoo_timeout_seconds,
             connect_timeout=settings.market_data_yahoo_timeout_seconds,
             user_agent="finance-report-audit/1.0",
+            propagate_trace=False,
         ) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()

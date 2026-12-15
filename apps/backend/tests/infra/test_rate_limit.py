@@ -55,7 +55,7 @@ async def test_global_rate_limit_middleware(
 
 def test_rate_limiter_evicts_expired_and_bounds_local_keys(monkeypatch) -> None:
     now = [100.0]
-    monkeypatch.setattr("src.platform.extension.rate_limit.time.time", lambda: now[0])
+    monkeypatch.setattr("src.platform.extension.rate_limit.time.monotonic", lambda: now[0])
     limiter = RateLimiter(RateLimitConfig(max_requests=2, window_seconds=10, block_seconds=30), max_keys=3)
     for key in ("ip-1", "ip-2", "ip-3", "ip-4"):
         assert limiter.is_allowed(key) == (True, 0)

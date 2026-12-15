@@ -170,18 +170,6 @@ async def get_db_readonly(request: Request = cast(Request, None)) -> AsyncGenera
             await session.close()
 
 
-async def init_db() -> None:
-    """
-    Database initialization is handled by the container entrypoint
-    via Alembic migrations. This ensures consistency across all
-    environments and prevents schema-code mismatch.
-    """
-    from src.observability import get_logger
-
-    logger = get_logger(__name__)
-    logger.info("Database initialized (schema managed by migrations)")
-
-
 def split_postgresql_ddl(sql: str) -> tuple[str, ...]:
     """Split PostgreSQL DDL script by semicolon while respecting $$ dollar quotes."""
     statements: list[str] = []

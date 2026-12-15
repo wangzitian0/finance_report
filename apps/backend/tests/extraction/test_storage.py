@@ -5,7 +5,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError
 
-from src.runtime import StorageError, StorageService, redact_presigned_url
+from infra2_sdk.telemetry import redact
+
+from src.runtime import StorageError, StorageService
 from src.runtime.extension import storage as storage_module
 
 pytestmark = pytest.mark.no_db
@@ -21,29 +23,22 @@ def _client_err(code: str, msg: str, op: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": msg}}, op)
 
 
-def test_init_and_redact_presigned_url(mock_boto_client):
+def test_init_and_presigned_url_redaction(mock_boto_client):
     StorageService._checked_buckets.clear()
     service = StorageService(bucket="test-bucket")
     assert service.bucket == "test-bucket" and mock_boto_client.call_count >= 1
 
-    url = "https://s3.example.test/bucket/path/file.pdf?X-Amz-Signature=secret&token=abc#frag"
-    redacted = redact_presigned_url(url)
+    url = (
+        "https://s3.example.test/bucket/path/file.pdf"
+        "?X-Amz-Credential=AKIA123&X-Amz-Signature=secret-sig&X-Amz-Security-Token=tok-secret&token=abc-secret"
+    )
+    redacted = redact(url)
     assert (
-        redacted,
-        "secret" not in redacted,
-        "token=abc" not in redacted,
-        "#frag" not in redacted,
-        redact_presigned_url(None),
-        redact_presigned_url(""),
-        redact_presigned_url("http://[::1"),
-    ) == (
-        "https://s3.example.test/bucket/path/file.pdf?X-Amz-Signature=REDACTED&token=REDACTED",
-        True,
-        True,
-        True,
-        None,
-        "",
-        "<invalid-url>",
+        "AKIA123" not in redacted
+        and "secret-sig" not in redacted
+        and "tok-secret" not in redacted
+        and "abc-secret" not in redacted
+        and redact("") == ""
     )
 
 

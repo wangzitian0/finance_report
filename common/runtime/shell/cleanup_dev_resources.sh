@@ -30,12 +30,12 @@ done
 SERVICES=("finance-report-db" "finance-report-minio" "finance-report-minio-init")
 echo "🐳 Checking for lingering containers (${SERVICES[*]})..."
 
-if command -v docker >/dev/null 2>&1; then
-    RUNTIME="docker"
-elif command -v podman >/dev/null 2>&1; then
+if command -v podman >/dev/null 2>&1; then
     RUNTIME="podman"
+elif command -v docker >/dev/null 2>&1; then
+    RUNTIME="docker"
 else
-    echo "⚠️  No docker/podman found. Skipping container cleanup."
+    echo "⚠️  No podman/docker found. Skipping container cleanup."
     RUNTIME=""
 fi
 

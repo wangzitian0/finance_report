@@ -13,7 +13,6 @@ from src.database import (
     create_app_engine,
     create_session_maker_from_db,
     get_db,
-    init_db,
     set_test_session_maker,
     split_postgresql_ddl,
 )
@@ -21,7 +20,7 @@ from src.identity.extension.sql import User
 from tests.conftest import _DIRTY_TABLES, _cleanup_dirty_tables
 
 
-async def test_get_db_create_session_maker_and_init_db(public_client, db):
+async def test_get_db_and_create_session_maker(public_client, db):
     async for s in get_db():
         assert isinstance(s, AsyncSession) and (s.is_active or s.in_transaction())
         break
@@ -52,7 +51,6 @@ async def test_get_db_create_session_maker_and_init_db(public_client, db):
         assert isinstance(maker, async_sessionmaker)
         async with maker() as ns:
             assert isinstance(ns, AsyncSession)
-        await init_db()
 
         mock_s = Mock(spec=AsyncSession, bind=None, get_bind=Mock(return_value=Mock(async_engine="bad")))
         database.set_test_session_maker(None)

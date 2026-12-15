@@ -17,7 +17,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PY = "{python}"
-MATCHING_PATHS = "{matching_paths}"
 
 Runner = Callable[[Sequence[str], str], int]
 Git = Callable[[Sequence[str]], str]
@@ -369,18 +368,8 @@ def _default_quiet_runner(argv: Sequence[str], cwd: str) -> int:
 def _resolve(
     command: tuple[str, ...],
     python: str,
-    *,
-    matching_paths: Sequence[str] = (),
 ) -> list[str]:
-    resolved: list[str] = []
-    for part in command:
-        if part == PY:
-            resolved.append(python)
-        elif part == MATCHING_PATHS:
-            resolved.extend(matching_paths)
-        else:
-            resolved.append(part)
-    return resolved
+    return [python if part == PY else part for part in command]
 
 
 def _unquote_porcelain_path(raw: str) -> str:
@@ -466,15 +455,7 @@ def run_checks(
     prepared: list[tuple[Check, str, list[tuple[str, ...]]]] = []
     for check in checks:
         cwd = str(root / check.cwd)
-        matching_paths = tuple(
-            path
-            for path in changed_files
-            if any(_matches(path, glob) for glob in check.globs)
-        )
-        resolved_cmds = [
-            tuple(_resolve(command, python, matching_paths=matching_paths))
-            for command in check.commands
-        ]
+        resolved_cmds = [tuple(_resolve(command, python)) for command in check.commands]
         prepared.append((check, cwd, resolved_cmds))
 
     batch_snapshot = (
@@ -566,55 +547,6 @@ def run_checks(
         )
         results = [CheckResult(r.name, False) for r in results]
     return results
-
-
-def _collect_matching_tests(
-    search_dir: Path, base_root: Path, stem: str, dest: set[str]
-) -> None:
-    if search_dir.is_dir():
-        for match in search_dir.rglob(f"test_{stem}*.py"):
-            if match.is_file():
-                dest.add(str(match.relative_to(base_root)))
-
-
-def resolve_changed_pytest_targets(
-    changed_files_list: Iterable[str],
-    *,
-    repo_root: Path = REPO_ROOT,
-) -> tuple[list[str], list[str]]:
-    """Map changed repo-relative paths to (root_test_targets, backend_test_targets)."""
-    root_selected: set[str] = set()
-    backend_selected: set[str] = set()
-    backend_root = repo_root / "apps" / "backend"
-    backend_tests_dir = backend_root / "tests"
-    root_tests_dir = repo_root / "tests"
-
-    for rel in changed_files_list:
-        path_obj = Path(rel)
-        if not rel.endswith(".py"):
-            continue
-        if rel.startswith("apps/backend/tests/") and path_obj.name.startswith("test_"):
-            if (repo_root / rel).is_file():
-                backend_selected.add(rel.removeprefix("apps/backend/"))
-            continue
-        if rel.startswith("tests/") and path_obj.name.startswith("test_"):
-            if (repo_root / rel).is_file():
-                root_selected.add(rel)
-            continue
-        stem = path_obj.stem
-        if stem == "__init__":
-            continue
-        if rel.startswith("apps/backend/src/"):
-            _collect_matching_tests(
-                backend_tests_dir, backend_root, stem, backend_selected
-            )
-        elif rel.startswith("common/"):
-            _collect_matching_tests(root_tests_dir, repo_root, stem, root_selected)
-            _collect_matching_tests(
-                backend_tests_dir, backend_root, stem, backend_selected
-            )
-
-    return sorted(root_selected), sorted(backend_selected)
 
 
 def _static_cache_path(repo_root: Path, git: Git) -> Path | None:
@@ -738,57 +670,31 @@ def _gate_owner_reservation_pin(repo_root: Path) -> int:
 
 
 def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
-    from infra2_sdk.delivery import (
-        CELL_POLICIES,
-        RuntimeHooksManifest,
-    )
-
-    from common.runtime.env_manifests import (
-        REQUIRED_HOOK_CELLS,
-        runtime_hooks_gate_errors,
-    )
-
-    hooks_path = repo_root / "runtime-hooks.manifest.json"
-    errors = runtime_hooks_gate_errors(hooks_path)
-    if errors:
-        print("ERROR: " + "\n".join(errors), file=sys.stderr)
-        return 1
-    sdk_proc = subprocess.run(
+    proc = subprocess.run(
         [
             sys.executable,
             "-m",
             "infra2_sdk.delivery",
-            "check-hooks",
-            str(hooks_path),
-            "--strict-train",
+            "doctor",
+            "--cwd",
+            str(repo_root),
+            "--env-manifest",
+            "common/runtime/required-env.generated.json",
+            "--hooks-manifest",
+            "runtime-hooks.manifest.json",
         ],
         cwd=repo_root,
         capture_output=True,
         text=True,
         check=False,
     )
-    if sdk_proc.returncode != 0:
-        msg = (sdk_proc.stderr or sdk_proc.stdout).strip()
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout).strip()
         print(
-            f"ERROR: infra2_sdk.delivery check-hooks --strict-train failed: {msg}",
+            f"ERROR: infra2_sdk.delivery doctor failed: {msg}",
             file=sys.stderr,
         )
         return 1
-    hooks = RuntimeHooksManifest.from_file(hooks_path)
-    by_id = {c.id: c for c in hooks.checks}
-    if by_id["prod_readonly_smoke"].writes is not False:
-        print("ERROR: prod_readonly_smoke must set writes=false", file=sys.stderr)
-        return 1
-    for cell_name in REQUIRED_HOOK_CELLS:
-        cell_checks = [c for c in hooks.checks if cell_name in c.resolve_cells()]
-        total_timeout = sum(c.timeout_seconds for c in cell_checks)
-        budget = CELL_POLICIES[cell_name].budget_seconds
-        if total_timeout > budget:
-            print(
-                f"ERROR: {cell_name} timeout sum {total_timeout}s exceeds budget {budget}s",
-                file=sys.stderr,
-            )
-            return 1
     print("[RUNTIME-HOOKS-MANIFEST] PASSED.")
     return 0
 
@@ -818,7 +724,6 @@ def run(
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--only", action="append", default=None, metavar="NAME")
     parser.add_argument("--gate", default=None, metavar="NAME")
-    parser.add_argument("--pytest-changed", action="store_true")
     parser.add_argument("--ci", action="store_true")
     parser.add_argument("-q", "--quiet", action="store_true")
     args = parser.parse_args(argv)
@@ -872,12 +777,7 @@ def run(
     effective_runner = (
         _default_quiet_runner if runner is _default_runner and args.quiet else runner
     )
-    root_targets, backend_targets = (
-        resolve_changed_pytest_targets(files, repo_root=root)
-        if args.pytest_changed
-        else ([], [])
-    )
-    if not selected and not root_targets and not backend_targets:
+    if not selected:
         print("preflight: no relevant gates for the current diff.")
         return 0
 
@@ -886,7 +786,6 @@ def run(
         and not args.only
         and not args.all
         and args.changed is None
-        and not args.pytest_changed
         and not args.ci
         and os.environ.get("PREFLIGHT_NO_CACHE") != "1"
         and (
@@ -922,10 +821,6 @@ def run(
         os.environ["TEST_NAMESPACE"] = generated_ns
 
     failed: list[str] = []
-    pytest_suites_ran = 0
-    ran_pytest = bool(args.pytest_changed and (root_targets or backend_targets)) or any(
-        cmd[1:3] == ("-m", "pytest") for check in selected for cmd in check.commands
-    )
     try:
         if selected:
             if not args.quiet:
@@ -947,43 +842,9 @@ def run(
                 _report_result(result.name, result.ok)
                 if not result.ok:
                     failed.append(result.name)
-
-        if args.pytest_changed and not failed:
-            for label, targets, target_cwd in (
-                ("pytest-changed:root", root_targets, root),
-                ("pytest-changed:backend", backend_targets, root / "apps" / "backend"),
-            ):
-                if not targets or failed:
-                    continue
-                pytest_suites_ran += 1
-                cmd = [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    *targets,
-                    "-x",
-                    "-q",
-                    "--no-cov",
-                    "-n",
-                    "0",
-                    "-o",
-                    "addopts=",
-                ]
-                ok = effective_runner(cmd, str(target_cwd)) == 0
-                _report_result(label, ok)
-                if not ok:
-                    failed.append(label)
     finally:
         if not had_external_ns:
             os.environ.pop("TEST_NAMESPACE", None)
-            if runner is _default_runner and ran_pytest:
-                from common.testing.db_isolation import (
-                    drop_namespace_databases,
-                    reap_orphaned_test_databases,
-                )
-
-                drop_namespace_databases(generated_ns)
-                reap_orphaned_test_databases(ephemeral_only=True, repo_root=root)
 
     if failed:
         print(f"preflight: {len(failed)} gate(s) failed: {', '.join(failed)}")
@@ -991,7 +852,7 @@ def run(
     if use_cache and fingerprint:
         _write_static_stamp(resolved_cache_file, fingerprint)
     if args.quiet:
-        print(f"preflight: all {len(selected) + pytest_suites_ran} gates passed.")
+        print(f"preflight: all {len(selected)} gates passed.")
     else:
         print("preflight: all relevant gates passed.")
     return 0

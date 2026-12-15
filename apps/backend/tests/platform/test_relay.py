@@ -57,7 +57,8 @@ async def test_run_once_isolates_poison_pill_via_savepoint_and_marks_failed(db):
     registry, good_seen, dead_letters = SubscriberRegistry(), [], []
 
     def bad_handler(e: DomainEvent) -> None:
-        raise ValueError(f"boom-{e.payload()['count']}")
+        count = e.payload()["count"]
+        raise ValueError(f"boom-{count} postgresql://relay_user:supersecret@db.internal/app")
 
     registry.subscribe("bad.Event", bad_handler)
     registry.subscribe("good.Event", lambda e: good_seen.append(e.payload()["count"]))
@@ -80,6 +81,7 @@ async def test_run_once_isolates_poison_pill_via_savepoint_and_marks_failed(db):
     rows = (await db.execute(sa.select(OutboxRecord).order_by(OutboxRecord.id))).scalars().all()
     assert (rows[0].status, rows[0].attempt_count) == (STATUS_PENDING, 1)
     assert "boom-1" in (rows[0].last_error or "")
+    assert "supersecret" not in (rows[0].last_error or "")
     assert rows[1].status == STATUS_PUBLISHED
 
     # Pass 2: bad row hits max_attempts=2 -> moves to failed & triggers dead-letter callback.

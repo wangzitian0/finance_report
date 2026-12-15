@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from src.platform.base.errors import DomainError, ServiceUnavailableError
+from src.platform.base.errors import DomainError
 
 
 class LLMError(DomainError):
@@ -24,16 +24,6 @@ class LLMError(DomainError):
     ) -> None:
         super().__init__(message, status_code=status_code, error_id=error_id)
         self.retryable = retryable
-
-
-class LLMConfigError(ServiceUnavailableError, LLMError):
-    """Configuration is missing or invalid (no provider, bad or absent key).
-
-    Never retryable.
-    """
-
-    def __init__(self, message: str) -> None:
-        super().__init__(message, retryable=False)
 
 
 class ModelFailureKind(StrEnum):
