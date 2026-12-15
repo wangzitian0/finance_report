@@ -98,12 +98,13 @@ def verify_session_target(
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     req = urllib.request.Request(health_url, headers={"User-Agent": HANDSHAKE_USER_AGENT})
     last_exc: Exception | None = None
-    live_sha: str | None = None
+    payload: dict[str, Any] | None = None
     cf_ray: str | None = None
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=15.0, context=ctx) as resp:
-                live_sha = json.loads(resp.read().decode("utf-8")).get("git_sha")
+                raw_payload = json.loads(resp.read().decode("utf-8"))
+                payload = raw_payload if isinstance(raw_payload, dict) else {}
                 headers = getattr(resp, "headers", None)
                 cf_ray = headers.get("cf-ray") if headers is not None else None
             last_exc = None
@@ -112,12 +113,44 @@ def verify_session_target(
             last_exc = exc
             if attempt < 2:
                 sleep_fn(float(attempt + 1))
-    if last_exc is not None:
+    if last_exc is not None or payload is None:
         pytest.exit(
             f"Fatal: Target health check failed at {health_url}: {last_exc}",
             returncode=1,
         )
-    if live_sha != expected_sha:
+    status_val = str(payload.get("status") or "").strip().lower()
+    if payload.get("ok") is False or not (
+        payload.get("ok") is True
+        or status_val in {"healthy", "ready", "alive", "ok", "pass"}
+    ):
+        pytest.exit(
+            f"Fatal: Unhealthy target environment at {health_url}: status={status_val or 'missing'} ok={payload.get('ok')!r}",
+            returncode=1,
+        )
+    live_sha = str(payload.get("git_sha") or "").strip()
+    if not live_sha or live_sha.lower() == "unknown":
+        pytest.exit(
+            f"Fatal: Missing or unknown git_sha at {health_url}: {live_sha!r}",
+            returncode=1,
+        )
+    expected_commit = resolve_expected_commit(expected_sha)
+    matched = (
+        live_sha == expected_sha
+        or bool(
+            expected_commit
+            and re.fullmatch(r"[0-9a-f]{7,40}", live_sha, re.IGNORECASE)
+            and expected_commit.lower().startswith(live_sha.lower())
+        )
+        or bool(
+            re.fullmatch(r"[0-9a-f]{7,40}", expected_sha, re.IGNORECASE)
+            and re.fullmatch(r"[0-9a-f]{7,40}", live_sha, re.IGNORECASE)
+            and (
+                expected_sha.lower().startswith(live_sha.lower())
+                or live_sha.lower().startswith(expected_sha.lower())
+            )
+        )
+    )
+    if not matched:
         pytest.exit(
             f"Fatal: Stale target environment at {health_url}: expected {expected_sha}, got {live_sha}",
             returncode=1,

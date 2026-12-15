@@ -772,7 +772,7 @@ def test_verify_session_target_retries_transient_timeout(
         attempts += 1
         if attempts < 3:
             raise TimeoutError("The read operation timed out")
-        return _Resp(b'{"git_sha": "v0.3.14"}')
+        return _Resp(b'{"status": "healthy", "git_sha": "v0.3.14"}')
 
     monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
     monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
@@ -789,6 +789,58 @@ def test_verify_session_target_retries_transient_timeout(
     )
     assert attempts == 3
     assert sleeps == [1.0, 2.0]
+
+
+def test_verify_session_target_prefix_sha_and_rejects_unknown_or_unhealthy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+
+    class _Resp(BytesIO):
+        headers: dict[str, str] = {}
+
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _n: None)
+        )
+    )
+    monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        jh, "resolve_expected_commit", lambda ref: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+    )
+    monkeypatch.setattr(
+        jh.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _Resp(b'{"status": "healthy", "git_sha": "a1b2c3d"}'),
+    )
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.51"
+    )
+
+    from _pytest.outcomes import Exit as PytestExit
+
+    for bad_body in (
+        b'{"status": "unhealthy", "git_sha": "a1b2c3d"}',
+        b'{"status": "healthy", "git_sha": "unknown"}',
+        b'{"status": "healthy", "git_sha": ""}',
+    ):
+        monkeypatch.setattr(
+            jh.urllib.request,
+            "urlopen",
+            lambda *_a, _b=bad_body, **_kw: _Resp(_b),
+        )
+        with pytest.raises(PytestExit) as exc_info:
+            jh.verify_session_target(
+                session, app_url="https://report-staging.example", expected_sha="v0.3.51"
+            )
+        assert exc_info.value.returncode == 1
 
 
 def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
@@ -1320,7 +1372,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         url = req.full_url if hasattr(req, "full_url") else str(req)
         seen_urls.append(url)
         if url.endswith("/api/health"):
-            return _HdrResp(b'{"git_sha": "v0.3.19"}', "abc-SIN")
+            return _HdrResp(b'{"status": "healthy", "git_sha": "v0.3.19"}', "abc-SIN")
         return _HdrResp(b'{"status": "alive"}', None)
 
     lines: list[str] = []
@@ -1344,7 +1396,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         url = req.full_url if hasattr(req, "full_url") else str(req)
         seen_urls.append(url)
         if url.endswith("/api/health"):
-            return _HdrResp(b'{"git_sha": "v0.3.19"}', None)
+            return _HdrResp(b'{"status": "healthy", "git_sha": "v0.3.19"}', None)
         return _HdrResp(b'{"status": "alive"}', "xyz-LAX")
 
     monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen_no_cf_ray)

@@ -66,7 +66,7 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
     from infra2_sdk.service import ProbeResult, init_service
     from src import main as main_module
     from src.boot import Bootloader
-    from src.config import ENV_SOURCE_CLASSES, Settings
+    from src.config import Settings, build_env_manifest
 
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
@@ -92,9 +92,7 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
     monkeypatch.setattr(main_module.settings, "market_data_yahoo_timeout_seconds", 0, raising=False)
 
     test_app = FastAPI()
-    manifest = EnvironmentManifest.from_model(
-        Settings, source="apps/backend/src/config.py::Settings", overrides=ENV_SOURCE_CLASSES
-    )
+    manifest = build_env_manifest()
     init_service(
         test_app,
         "finance-report-backend",

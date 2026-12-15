@@ -4,13 +4,10 @@
 import asyncio
 import logging
 import os
-import shutil
-import subprocess
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -178,10 +175,6 @@ _PROBE_PATHS = frozenset({"/health", "/api/health"})
 _RATE_LIMIT_EXEMPT_PATHS = _PROBE_PATHS | frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
 
-def _is_probe_scope(scope: Mapping[str, Any]) -> bool:
-    return scope.get("path") in _PROBE_PATHS
-
-
 def _sync_fastapi_telemetry_status(target_app: FastAPI) -> bool:
     """Sync request_instrumentation_active from FastAPI's built-in OTel middleware."""
     native = getattr(target_app, "_native_telemetry", None)
@@ -192,26 +185,12 @@ def _sync_fastapi_telemetry_status(target_app: FastAPI) -> bool:
     return active
 
 
-def _resolve_app_version(repo_dir: Path | None = None) -> str:
-    """Resolve application version from SERVICE_VERSION env, latest git tag, or GIT_COMMIT_SHA."""
-    if repo_dir is None and (env_version := os.getenv("SERVICE_VERSION", "").strip()):
+def _resolve_app_version() -> str:
+    """Resolve application version from SERVICE_VERSION or GIT_COMMIT_SHA without spawning git at import time."""
+    if env_version := os.getenv("SERVICE_VERSION", "").strip():
         return env_version.lstrip("v")
-    git_bin = shutil.which("git")
-    if git_bin:
-        try:
-            tag = subprocess.check_output(
-                [git_bin, "describe", "--tags", "--abbrev=0"],
-                cwd=repo_dir or Path(__file__).resolve().parent,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                timeout=2,
-            ).strip()
-            if tag:
-                return tag.lstrip("v")
-        except (OSError, subprocess.SubprocessError):
-            pass
     if sha := os.getenv("GIT_COMMIT_SHA", "").strip():
-        if sha != "unknown":
+        if sha.lower() != "unknown":
             return sha
     return "0.1.0"
 
@@ -251,7 +230,7 @@ app = FastAPI(
     description="Personal financial management system with double-entry bookkeeping",
     version=APP_VERSION,
     lifespan=lifespan,
-    telemetry={"exclude": _is_probe_scope},
+    telemetry={},
 )
 
 

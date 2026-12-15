@@ -389,7 +389,9 @@ async def test_provider_http_wrappers_and_non_ticker_short_circuit(monkeypatch: 
         }
     }
     csv_payload = "Date,Close\n2026-01-05,150.25\n"
-    monkeypatch.setattr(market_data.httpx, "AsyncClient", FakeAsyncClient)
+    from src.pricing.extension.market_data import _providers as market_data_providers
+
+    monkeypatch.setattr(market_data_providers, "create_async_http_client", FakeAsyncClient)
     FakeAsyncClient.response = FakeResponse(payload=chart_payload)
     ok_yahoo = [
         await market_data._fetch_yahoo_fx_rate("USD", "SGD", d5),

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
+from infra2_sdk.http import create_http_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -251,22 +252,6 @@ _PROD_STAGE_PREFIXES = (
 HttpOpener = Callable[[urllib.request.Request, float], Any]
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from forwarding GitHub Authorization headers onto Azure/blob 302 targets."""
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
-    ) -> None:
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-
-
-def default_opener(request: urllib.request.Request, timeout: float = 15.0) -> Any:
-    return _NO_REDIRECT_OPENER.open(request, timeout=timeout)
-
-
 def _github_headers(token: str) -> dict[str, str]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -305,9 +290,25 @@ def _fetch_bytes(
     url: str,
     *,
     headers: Mapping[str, str],
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 15.0,
 ) -> tuple[int, dict[str, str], bytes]:
+    if opener is None:
+        with create_http_client(timeout=timeout, follow_redirects=False) as client:
+            resp = client.get(url, headers=dict(headers))
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = resp.headers.get("location") or resp.headers.get("Location")
+                if not location:
+                    resp.raise_for_status()
+                # Signed Azure blob / GitHub release redirect target rejects Authorization headers.
+                stripped_headers = {
+                    "User-Agent": headers.get("User-Agent", USER_AGENT)
+                }
+                resp = client.get(location, headers=stripped_headers)
+            resp.raise_for_status()
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return int(resp.status_code), resp_headers, bytes(resp.content)
+
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
         with opener(request, timeout) as resp:
@@ -335,7 +336,7 @@ def fetch_github_json(
     path: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 15.0,
 ) -> Any:
     url = path if path.startswith("http") else f"{GITHUB_API_BASE}{path}"
@@ -349,7 +350,7 @@ def download_artifact_files(
     archive_url: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 30.0,
 ) -> dict[str, bytes]:
     """Download a GitHub Actions artifact zip archive into `{member_name: raw_bytes}`."""
@@ -763,7 +764,7 @@ def probe_runtime_health(
     url: str,
     *,
     label: str,
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     timeout: float = 10.0,
 ) -> dict[str, Any]:
     """Read-only probe of `/api/health`; never suppresses errors."""
@@ -825,7 +826,7 @@ def collect_ci_post(
     repo: str,
     *,
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     limit: int = 15,
 ) -> dict[str, Any]:
     """Collect recent `ci-post-telemetry` artifacts and fallback `main` CI run summaries."""
@@ -971,7 +972,7 @@ def collect_scheduled_audit(
     *,
     expected_checks: Sequence[str],
     token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     limit: int = 7,
 ) -> dict[str, Any]:
     """Collect recent `scheduled-audit-results` artifacts and stage records from `infra2`."""
@@ -1471,7 +1472,7 @@ def build_dashboard_data(
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
     infra2_token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Collect live dashboard JSON payload from all quality and runtime sources."""
@@ -2217,7 +2218,7 @@ def write_dashboard(
     prod_health_url: str = DEFAULT_PROD_HEALTH_URL,
     finance_token: str = "",
     infra2_token: str = "",
-    opener: HttpOpener = default_opener,
+    opener: HttpOpener | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate and write `data.json` and `index.html` into `output_dir`."""

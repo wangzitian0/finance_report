@@ -65,8 +65,8 @@ _KIND_STATUS: dict[ModelFailureKind, tuple[int, bool]] = {
 class ModelCallFailed(LLMError):
     """A model call did not give a usable answer. The one error that a call site of the entry point may catch.
 
-    The entry point (``src.llm.extension.agent``) raises it for each failure below the SDK, whatever the SDK made
-    of it: the SDK keeps the class of a provider error and turns every other error into a bare ``RuntimeError``.
+    The entry point (``src.llm.extension.agent``) raises it for each failure below the SDK: the SDK scrubs
+    ``ModelAPIError`` in-place and passes non-``ModelAPIError`` exception classes through unchanged.
     ``kind`` says what happened, ``summary`` is the text that the SDK redacted (class, HTTP status, provider code;
     never the prompt). A call site decides what a failure means for its result; it never returns a value that
     looks like an answer.

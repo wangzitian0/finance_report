@@ -300,3 +300,40 @@ async def test_failed_model_calls_log_only_class_not_raw_summary(fake_llm, exc_f
     for entry in model_logs:
         assert "PROMPT_SECRET_MARKER" not in repr(entry)
         assert "summary" not in entry and "error_class" in entry
+
+
+async def test_per_call_agents_enter_and_exit_async_context(monkeypatch) -> None:
+    """Both complete_text and iterate_text close per-call agent HTTP clients via `async with agent:`."""
+    lifecycle: list[str] = []
+
+    class _FakeAgent:
+        async def __aenter__(self):
+            lifecycle.append("enter")
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            lifecycle.append(f"exit:{exc_type.__name__ if exc_type else 'ok'}")
+            return False
+
+        def run_stream(self, _content, **_kwargs):
+            class _Stream:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_a):
+                    return False
+
+                async def get_output(self):
+                    return "ok"
+
+            return _Stream()
+
+    monkeypatch.setattr(agent_module, "_agent", lambda *_a, **_kw: _FakeAgent())
+    assert await complete_text(SITE, "small", "hi", decoding=DECODING) == "ok"
+
+    async def _fake_stream(*_a, **_kw):
+        yield "piece"
+
+    monkeypatch.setattr(agent_module, "_sdk_stream_text", _fake_stream)
+    assert [p async for p in iterate_text(SITE, "small", "hi", decoding=DECODING)] == ["piece"]
+    assert lifecycle == ["enter", "exit:ok", "enter", "exit:ok"]

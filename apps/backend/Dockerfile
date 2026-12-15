@@ -62,6 +62,11 @@ COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
 COPY scripts ./scripts
 
+# Bake canonical env manifest via SDK CLI so container entrypoints can run `infra2_sdk.config assert`.
+RUN /app/.venv/bin/python -m infra2_sdk.config export src.config:Settings \
+    --source apps/backend/src/config.py::Settings \
+    --json /app/required-env.generated.json
+
 # Ensure shell scripts are executable and normalize Windows line endings.
 RUN chmod +x scripts/*.sh && \
     sed -i 's/\r$//' scripts/entrypoint.sh scripts/prefect_worker_entrypoint.sh

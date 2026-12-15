@@ -14,7 +14,7 @@ import difflib
 import importlib.util
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -89,7 +89,6 @@ class ManifestSpec:
     path: str
     model: type[Any]
     source: str
-    overrides: Mapping[str, Mapping[str, object]] | None = None
     builder: Any = None
 
     def build(self) -> EnvironmentManifest:
@@ -98,7 +97,6 @@ class ManifestSpec:
         return EnvironmentManifest.from_model(
             self.model,
             source=self.source,
-            overrides=self.overrides,
         )
 
 
@@ -119,7 +117,6 @@ def specs() -> tuple[ManifestSpec, ...]:
             path=BACKEND_MANIFEST,
             model=module.Settings,
             source=MANIFEST_SOURCE,
-            overrides=module.ENV_SOURCE_CLASSES,
             builder=module.build_env_manifest,
         ),
     )

@@ -1,7 +1,5 @@
 """Market data sync service (package)."""
 
-import httpx  # noqa: F401
-
 from src.pricing.extension.market_data._base import MARKET_DATA_QUANTITY_UNIT
 from src.pricing.extension.market_data._providers import (
     _FX_SYNC_SPEC,
