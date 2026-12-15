@@ -6,6 +6,12 @@ import httpx
 import pytest
 from infra2_sdk.llm import LlmSettings
 
+from common.testing.provider_gate import (
+    clear_provider_rate_limit,
+    is_rate_limit_response,
+    is_rate_limit_text,
+    record_provider_rate_limit,
+)
 from common.testing.sse_chat import parse_chat_sse_stream
 from tests.e2e._journey_helpers import (
     api_url,
@@ -33,6 +39,7 @@ def _sdk_large_model() -> str:
 @pytest.mark.critical
 @pytest.mark.llm
 async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None:
+    clear_provider_rate_limit()
     state = await register_e2e_user(config.APP_URL, "e2e-ai-connectivity")
     try:
         async with httpx.AsyncClient(
@@ -49,10 +56,20 @@ async def test_staging_ai_provider_chat_connectivity(config: TestConfig) -> None
     finally:
         release_ephemeral_e2e_user(state)
     body = resp.text
+    if is_rate_limit_response(resp.status_code, body):
+        record_provider_rate_limit(
+            f"HTTP {resp.status_code}: {body[:300]}",
+            status_code=resp.status_code,
+        )
     assert resp.status_code == 200, (
         f"AI provider chat connectivity failed: {resp.status_code} {body[:500]}"
     )
-    parsed = parse_chat_sse_stream(body, resp.headers)
+    try:
+        parsed = parse_chat_sse_stream(body, resp.headers)
+    except RuntimeError as exc:
+        if is_rate_limit_text(str(exc)):
+            record_provider_rate_limit(str(exc), status_code=429)
+        raise
     assert parsed.text.strip(), (
         "AI provider chat connectivity returned an empty response"
     )

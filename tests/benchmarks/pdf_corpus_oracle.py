@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 import yaml
 
+from common.testing.provider_gate import is_rate_limit_text, read_provider_rate_limit
 from tests.benchmarks.benchmark_summary import sanitize_for_json, write_utf8_atomic
 from tests.fixtures.provider_review import wait_for_statement_runs_sync
 
@@ -1455,6 +1456,33 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
     return out
 
 
+def _rate_limited_result(spec: CorpusStatementSpec, message: str) -> dict[str, Any]:
+    return {
+        "fixture_id": spec.fixture_id,
+        "institution": spec.institution,
+        "dimension": spec.dimension,
+        "currency": spec.currency,
+        "status": "FAIL",
+        "duration_seconds": 0.0,
+        "statement_id": None,
+        "delete_status": None,
+        "comparison": None,
+        "failures": [message],
+        "error_message": message,
+        "issue_codes": ["provider_rate_limited"],
+    }
+
+
+def _result_is_rate_limited(result: Mapping[str, Any]) -> bool:
+    if result.get("status") == "PASS":
+        return False
+    codes = result.get("issue_codes") or ()
+    if "provider_rate_limited" in codes:
+        return True
+    blob = f"{result.get('error_message') or ''} {' '.join(str(f) for f in (result.get('failures') or ()))}"
+    return is_rate_limit_text(blob)
+
+
 def _execute_fixtures(
     selected: Sequence[CorpusStatementSpec],
     *,
@@ -1462,11 +1490,23 @@ def _execute_fixtures(
     max_workers: int,
     on_progress: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    run_one = (
-        (lambda spec: _run_live_fixture(app_url, spec))
-        if app_url
-        else _run_offline_fixture
-    )
+    abort_rate_limited = threading.Event()
+    rate_limit_lock = threading.Lock()
+    rate_limit_hits = 0
+
+    def _run_live(spec: CorpusStatementSpec) -> dict[str, Any]:
+        nonlocal rate_limit_hits
+        if abort_rate_limited.is_set():
+            return _rate_limited_result(spec, "Aborted after upstream provider_rate_limited (HTTP 429)")
+        res = _run_live_fixture(app_url, spec)  # type: ignore[arg-type]
+        if _result_is_rate_limited(res):
+            with rate_limit_lock:
+                rate_limit_hits += 1
+                if rate_limit_hits >= 2:
+                    abort_rate_limited.set()
+        return res
+
+    run_one = _run_live if app_url else _run_offline_fixture
     if max_workers <= 1 or len(selected) <= 1:
         results: list[dict[str, Any]] = []
         for spec in selected:
@@ -1702,6 +1742,8 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
     }
     if isinstance(summary.get("ratchet"), Mapping):
         out["ratchet"] = dict(summary["ratchet"])
+    if summary.get("fail_fast_reason"):
+        out["fail_fast_reason"] = str(summary["fail_fast_reason"])
     return out
 
 
@@ -1767,6 +1809,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (args.app_url and not args.fixture)
         else None
     )
+
+    if args.app_url and (gate := read_provider_rate_limit()) is not None:
+        error_code = str(gate.get("error_code") or "provider_rate_limited")
+        status_code = gate.get("status_code", 429)
+        reason = f"Skipped live Z.AI corpus after ai_provider_connectivity returned HTTP {status_code} ({error_code})"
+        print(f"[pdf-oracle] FAST-FAIL: {reason}", flush=True)
+        report_data = _build_oracle_report_data(
+            [],
+            manifest_version=manifest_version,
+            app_url=args.app_url,
+            ratchet_policy=ratchet_policy,
+            wall_duration_seconds=0.0,
+        )
+        report_data["summary"]["error_code_counts"] = {error_code: 1}
+        report_data["summary"]["fail_fast_reason"] = reason
+        _save_oracle_outputs(
+            report_data, json_report=args.json_report, output_summary=args.output_summary
+        )
+        return 1
 
     run_started = time.perf_counter()
 

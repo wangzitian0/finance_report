@@ -225,7 +225,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
-    removed = {"core_e2e", "ai_provider_connectivity", "pdf_worker_parse_smoke"}
+    removed = {"health", "core_e2e", "deterministic_worker_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     errors = gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
@@ -233,7 +233,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     payload = _hooks_payload()
     payload.pop("inherit", None)
     payload["checks"] = [
-        c for c in payload["checks"] if c["id"] != "prod_readonly_smoke"
+        c for c in payload["checks"] if c["id"] not in {"health", "prod_readonly_smoke"}
     ]
     assert gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'prod.post'"
@@ -269,9 +269,8 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert [c.id for c in checks_for("preview.post")] == ["health", "core_e2e"]
     assert [c.id for c in checks_for("staging.post")] == [
         "health",
+        "deterministic_worker_smoke",
         "core_e2e",
-        "ai_provider_connectivity",
-        "pdf_worker_parse_smoke",
     ]
     assert (
         sum(c.timeout_seconds for c in checks_for("staging.post"))
@@ -280,7 +279,6 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert [c.id for c in checks_for("prod.post")] == ["health", "prod_readonly_smoke"]
     assert [c.id for c in checks_for("scheduled_audit")] == [
         "health",
-        "core_e2e",
         "ai_provider_connectivity",
         "staging_ai_ocr",
         "audit_replay",
@@ -290,8 +288,11 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "financial_scenario_benchmark",
     ]
     by_id = {c.id: c for c in hooks.checks}
+    assert "infra2_sdk.delivery surface" in " ".join(by_id["health"].argv)
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
+        "health",
+        "deterministic_worker_smoke",
         "core_e2e",
         "core_journey",
         "market_data_e2e",
@@ -733,7 +734,7 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     ]
     api_only_hooks = {
         "ai_provider_connectivity",
-        "pdf_worker_parse_smoke",
+        "deterministic_worker_smoke",
         "staging_ai_ocr",
         "market_data_e2e",
         "pdf_corpus_oracle",

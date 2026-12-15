@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import ChatPanel from "@/components/chat/ChatPanel";
 import { CONSENT_KEY, PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
@@ -12,16 +12,20 @@ export default function ChatPageClient() {
   const [sessionPrompt] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     try {
-      const stored = sessionStorage.getItem(PENDING_CHAT_PROMPT_KEY);
-      if (stored) {
-        sessionStorage.removeItem(PENDING_CHAT_PROMPT_KEY);
-        return stored;
-      }
+      return sessionStorage.getItem(PENDING_CHAT_PROMPT_KEY) || null;
     } catch {
       // ignore storage errors
     }
     return null;
   });
+  useEffect(() => {
+    if (!sessionPrompt) return;
+    try {
+      sessionStorage.removeItem(PENDING_CHAT_PROMPT_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, [sessionPrompt]);
   const initialPrompt = sessionPrompt || searchParams.get("prompt");
   const [consentGiven, setConsentGiven] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -65,7 +69,10 @@ export default function ChatPageClient() {
       )}
 
       <div className="mt-4 sm:mt-6 card p-4 sm:p-6 max-w-full overflow-hidden">
-        <ChatPanel initialPrompt={initialPrompt} />
+        <ChatPanel
+          initialPrompt={initialPrompt}
+          autoSendInitialPrompt={!sessionPrompt}
+        />
       </div>
 
       <div className="mt-3 text-center">
