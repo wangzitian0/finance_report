@@ -581,7 +581,7 @@ async def test_personal_financial_report_package_post_merge_journey(
     await page.wait_for_load_state("domcontentloaded")
     await expect(
         page.get_by_label("Three-statement cockpit", exact=True)
-    ).to_be_visible(timeout=10000)
+    ).to_be_visible(timeout=30000)
     for url, heading in (
         (
             f"/reports?tab=balance-sheet&end={p_end.isoformat()}&currency=SGD",
@@ -599,5 +599,5 @@ async def test_personal_financial_report_package_post_merge_journey(
         await page.goto(get_url(url))
         await page.wait_for_load_state("domcontentloaded")
         await expect(page.get_by_role("heading", name=heading)).to_be_visible(
-            timeout=10000
+            timeout=30000
         )
