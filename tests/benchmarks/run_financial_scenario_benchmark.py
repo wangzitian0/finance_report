@@ -29,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from common.runtime.sdk_pin import read_sdk_pin  # noqa: E402
+from common.testing.provider_gate import read_provider_rate_limit  # noqa: E402
 from tests.benchmarks.benchmark_summary import (  # noqa: E402
     extract_summary_data,
     sanitize_for_json,
@@ -1285,6 +1286,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     runner.verify_ui = args.verify_ui
     core_case_ids = {f"case_{i}" for i in range(1, 7)}
+
+    if (
+        args.app_url
+        and not getattr(args, "disable_ai", False)
+        and (gate := read_provider_rate_limit()) is not None
+    ):
+        error_code = str(gate.get("error_code") or "provider_rate_limited")
+        status_code = gate.get("status_code", 429)
+        reason = f"Skipped live Z.AI scenario suite after ai_provider_connectivity returned HTTP {status_code} ({error_code})"
+        print(f"[scenario-bench] FAST-FAIL: {reason}", flush=True)
+        ratchet_policy = (
+            _load_scenario_ratchet_policy()
+            if (not args.domain and not args.uc)
+            else None
+        )
+        ratchet = evaluate_scenario_ratchet([], ratchet_policy)
+        report_data = _build_report_data(args, [], False, ratchet=ratchet)
+        report_data["summary"]["error_code_counts"] = {"PROVIDER_RATE_LIMITED": 1}
+        report_data["summary"]["fail_fast_reason"] = reason
+        _save_reports(args, report_data)
+        return 1
 
     def _flush_partial(partial_results: list[CaseResult]) -> None:
         if not (args.json_report or args.output_summary):

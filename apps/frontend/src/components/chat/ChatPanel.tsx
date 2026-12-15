@@ -38,6 +38,7 @@ type ChatSessionResponse = Schemas["ChatSessionResponse"];
 type ChatHistoryResponse = Schemas["ChatHistoryResponse"];
 interface ChatPanelProps {
   initialPrompt?: string | null;
+  autoSendInitialPrompt?: boolean;
 }
 
 const getBrowserLanguage = () =>
@@ -97,7 +98,10 @@ const parseChatMetadata = (
   }
 };
 
-export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
+export default function ChatPanel({
+  initialPrompt,
+  autoSendInitialPrompt = true,
+}: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatBubbleViewModel[]>([]);
   const [input, setInput] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -365,7 +369,7 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
 
   useEffect(() => {
     if (initialPromptHandled || !initialPrompt || loadingHistory) return;
-    if (messages.length > 0) {
+    if (messages.length > 0 || historyError !== null || !autoSendInitialPrompt) {
       setInput(initialPrompt);
       setInitialPromptHandled(true);
       return;
@@ -373,6 +377,8 @@ export default function ChatPanel({ initialPrompt }: ChatPanelProps) {
     setInitialPromptHandled(true);
     void sendMessage(initialPrompt);
   }, [
+    autoSendInitialPrompt,
+    historyError,
     initialPrompt,
     initialPromptHandled,
     loadingHistory,

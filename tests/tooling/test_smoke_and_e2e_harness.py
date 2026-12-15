@@ -1509,3 +1509,200 @@ def test_e2e_server_error_trap_captures_5xx_with_request_id() -> None:
     assert report.outcome == "failed"
     assert "E2E_SERVER_ERROR" in str(report.longrepr)
     assert "HTTP 503 GET /api/chat/suggestions (x-request-id=rid-503-abc)" in str(report.longrepr)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP 429 in ai_provider_connectivity records sentinel and fast-fails heavy Z.AI checks."""
+    from common.testing import provider_gate, test_selection
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    artifacts_dir = tmp_path / "hooks"
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    monkeypatch.setattr(probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state))
+    monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
+    monkeypatch.setattr(probe_mod, "_sdk_large_model", lambda: "gpt-test")
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(
+        return_value=MagicMock(status_code=429, text="provider_rate_limited", headers={})
+    )
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        with pytest.raises(AssertionError, match="429"):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    gate = provider_gate.read_provider_rate_limit()
+    assert gate is not None and gate["status_code"] == 429 and gate["error_code"] == "provider_rate_limited"
+
+    # test_selection fast-fails LLM corpora (canary, audit_replay) with JUnit XML, but not core_journey.
+    canary_junit = artifacts_dir / "staging_ai_ocr_canary.junit.xml"
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "canary", "--run"],
+            runner=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+        )
+        == 1
+    )
+    assert "provider_rate_limited" in canary_junit.read_text(encoding="utf-8")
+
+    called_stages: list[list[str]] = []
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "core_journey", "--run"],
+            runner=lambda argv, **_kw: (called_stages.append(list(argv)), SimpleNamespace(returncode=0))[1],
+        )
+        == 0
+    )
+    assert len(called_stages) == 1
+
+    # pdf_corpus_oracle fast-fails without running any live fixture.
+    oracle_report = tmp_path / "pdf_corpus_oracle.json"
+    oracle_summary = tmp_path / "pdf_corpus_oracle_summary.json"
+    monkeypatch.setattr(
+        oracle_mod,
+        "_execute_fixtures",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+    )
+    assert (
+        oracle_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--json-report",
+                str(oracle_report),
+                "--output-summary",
+                str(oracle_summary),
+            ]
+        )
+        == 1
+    )
+    oracle_sum = json.loads(oracle_summary.read_text(encoding="utf-8"))
+    assert oracle_sum["status"] == "FAIL"
+    assert oracle_sum["error_code_counts"] == {"provider_rate_limited": 1}
+    assert "429" in oracle_sum["fail_fast_reason"]
+
+    # run_financial_scenario_benchmark fast-fails without dispatching scenarios.
+    scen_report = tmp_path / "scen.json"
+    scen_summary = tmp_path / "scen_summary.json"
+    monkeypatch.setattr(
+        scen_mod,
+        "_dispatch_cases",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+    )
+    assert (
+        scen_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--case",
+                "1,2",
+                "--json-report",
+                str(scen_report),
+                "--output-summary",
+                str(scen_summary),
+            ]
+        )
+        == 1
+    )
+    scen_sum = json.loads(scen_summary.read_text(encoding="utf-8"))
+    assert scen_sum["status"] == "FAIL"
+    assert scen_sum["error_code_counts"] == {"PROVIDER_RATE_LIMITED": 1}
+
+    # A subsequent healthy ai_provider_connectivity run clears the sentinel.
+    mock_client.post = AsyncMock(
+        return_value=MagicMock(
+            status_code=200,
+            text='event: meta\ndata: {"model_name": "gpt-test"}\n\nevent: delta\ndata: {"text": "ok"}\n\n',
+            headers={"X-Advisor-Metadata": json.dumps({"model": "gpt-test"})},
+        )
+    )
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+    assert provider_gate.read_provider_rate_limit() is None
+
+
+@pytest.mark.asyncio
+async def test_deterministic_worker_smoke_exercises_s3_db_and_classify_run_without_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify deterministic_worker_smoke uploads CSV, reads S3 doc, and polls classify run."""
+    from tests.e2e import test_deterministic_worker_smoke as worker_mod
+
+    calls: list[tuple[str, str]] = []
+    uploaded_bytes: list[bytes] = []
+    runs_polls = 0
+
+    class _FakeClient:
+        def __init__(self, **_kw: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def post(self, url: str, **kwargs: Any) -> Any:
+            calls.append(("POST", url))
+            if url.endswith("/api/statements"):
+                _, content, _ = kwargs["files"]["file"]
+                uploaded_bytes.append(content)
+                return MagicMock(
+                    status_code=202,
+                    text='{"id": "stmt-worker-1"}',
+                    json=lambda: {"id": "stmt-worker-1"},
+                )
+            if url.endswith("/api/statements/stmt-worker-1/runs"):
+                assert kwargs["json"] == {"kind": "classify"}
+                return MagicMock(
+                    status_code=202,
+                    text='{"id": "run-cls-2", "kind": "classify", "state": "requested"}',
+                    json=lambda: {"id": "run-cls-2", "kind": "classify", "state": "requested"},
+                )
+            raise AssertionError(f"Unexpected POST {url}")
+
+        async def get(self, url: str, **_kwargs: Any) -> Any:
+            nonlocal runs_polls
+            calls.append(("GET", url))
+            if url.endswith("/api/statements/stmt-worker-1"):
+                return MagicMock(status_code=200, text="{}", json=lambda: {"status": "parsed"})
+            if url.endswith("/api/statements/stmt-worker-1/document"):
+                return MagicMock(status_code=200, content=uploaded_bytes[0])
+            if url.endswith("/api/statements/stmt-worker-1/runs"):
+                runs_polls += 1
+                if runs_polls == 1:
+                    payload = {"items": [{"id": "run-init-1", "kind": "extract", "state": "succeeded"}]}
+                elif runs_polls == 2:
+                    payload = {"items": [{"id": "run-cls-2", "kind": "classify", "state": "running"}]}
+                else:
+                    payload = {
+                        "items": [
+                            {
+                                "id": "run-cls-2",
+                                "kind": "classify",
+                                "state": "succeeded",
+                                "outcome": "skipped_disabled",
+                            }
+                        ]
+                    }
+                return MagicMock(status_code=200, text="{}", json=lambda p=payload: p)
+            raise AssertionError(f"Unexpected GET {url}")
+
+    monkeypatch.setattr(worker_mod.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(worker_mod.asyncio, "sleep", AsyncMock())
+    await worker_mod.test_staging_deterministic_prefect_worker_smoke(
+        {"Authorization": "Bearer tok-worker"}
+    )
+    assert any(method == "GET" and url.endswith("/document") for method, url in calls)
+    assert any(method == "POST" and url.endswith("/runs") for method, url in calls)
+    assert runs_polls == 3

@@ -43,6 +43,15 @@ describe("ChatPanel", () => {
     await W(() => E(stream).toHaveBeenCalledWith(X.OPS.CHAT_POST, E.objectContaining({ body: { message: "Analyze my data", session_id: "sess-1" } })));
   });
 
+  it("prefills textarea without auto-sending when autoSendInitialPrompt is false", async () => {
+    localStorage.clear();
+    mockChat(X.CHAT_SUGGESTIONS, { sessions: [] });
+    R(<ChatPanel initialPrompt="Explain this transaction" autoSendInitialPrompt={false} />);
+    await W(() => X.noTxt(/Loading chat history/i));
+    E(S.getByRole("textbox")).toHaveValue("Explain this transaction");
+    E(stream).not.toHaveBeenCalled();
+  });
+
   it("surfaces visible error alerts when suggestions or history fail", async () => {
     await X.runChatErrorStates(() => R(<ChatPanel />), stream);
     localStorage.clear();

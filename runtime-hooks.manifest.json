@@ -70,6 +70,29 @@
       ]
     },
     {
+      "id": "health",
+      "argv": [
+        "sh",
+        "-c",
+        "url=\"${APP_URL:?APP_URL is not set}\"; ref=\"${APP_VERSION_REF:-}\"; sha=\"$(git rev-parse --verify --end-of-options \"${ref}^{commit}\" 2>/dev/null || true)\"; if [ -z \"$sha\" ] && printf '%s' \"$ref\" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then sha=\"$ref\"; fi; exec python -m infra2_sdk.delivery surface --url \"${url%/}/api/health\" ${sha:+--expected-sha \"$sha\"} --sha-field git_sha --timeout-seconds 20 --interval-seconds 2"
+      ],
+      "needs": [
+        "running_service"
+      ],
+      "writes": false,
+      "accepts_scale": false,
+      "timeout_seconds": 30,
+      "required_env": [
+        "APP_URL"
+      ],
+      "cells": [
+        "preview.post",
+        "staging.post",
+        "prod.post",
+        "scheduled_audit"
+      ]
+    },
+    {
       "id": "prod_readonly_smoke",
       "argv": [
         "python",
@@ -98,6 +121,30 @@
       ]
     },
     {
+      "id": "deterministic_worker_smoke",
+      "argv": [
+        "sh",
+        "-c",
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && STRICT_E2E_GATES=1 python -m pytest tests/e2e/test_deterministic_worker_smoke.py -v --tb=short -o addopts= --junitxml=\"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/deterministic_worker_smoke.junit.xml\""
+      ],
+      "needs": [
+        "code",
+        "running_service",
+        "staging_data"
+      ],
+      "writes": true,
+      "accepts_scale": false,
+      "timeout_seconds": 30,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "optional_env": [
+        "TEST_USER_EMAIL",
+        "TEST_USER_PASSWORD"
+      ],
+      "cells": [
+        "staging.post"
+      ]
+    },
+    {
       "id": "core_e2e",
       "argv": [
         "python",
@@ -121,8 +168,7 @@
       ],
       "cells": [
         "preview.post",
-        "staging.post",
-        "scheduled_audit"
+        "staging.post"
       ]
     },
     {
@@ -148,33 +194,7 @@
         "TEST_USER_PASSWORD"
       ],
       "cells": [
-        "staging.post",
         "scheduled_audit"
-      ]
-    },
-    {
-      "id": "pdf_worker_parse_smoke",
-      "argv": [
-        "sh",
-        "-c",
-        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && STRICT_E2E_GATES=1 python -m pytest tests/e2e/test_pdf_worker_parse_smoke.py -v --tb=short -o addopts= --junitxml=\"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/pdf_worker_parse_smoke.junit.xml\""
-      ],
-      "needs": [
-        "code",
-        "running_service",
-        "real_llm",
-        "staging_data"
-      ],
-      "writes": true,
-      "accepts_scale": false,
-      "timeout_seconds": 45,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
-      "optional_env": [
-        "TEST_USER_EMAIL",
-        "TEST_USER_PASSWORD"
-      ],
-      "cells": [
-        "staging.post"
       ]
     },
     {

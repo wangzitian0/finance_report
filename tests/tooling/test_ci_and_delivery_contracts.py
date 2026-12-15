@@ -1300,13 +1300,15 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     staging_cmd = hook_text(manifest, "staging.post")
     assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
-    assert "test_ai_provider_connectivity.py" in staging_cmd
-    assert "test_pdf_worker_parse_smoke.py" in staging_cmd
+    assert "test_ai_provider_connectivity.py" not in staging_cmd
+    assert "test_ai_provider_connectivity.py" in audit_cmd
+    assert "test_deterministic_worker_smoke.py" in staging_cmd
+    assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
 
     core_selection = set(matrix.core_e2e_selection())
     preview_cmd = hook_text(manifest, "preview.post")
     assert "common.testing.test_selection --stage core_e2e --run" in preview_cmd
-    assert "test_pdf_worker_parse_smoke.py" not in preview_cmd
+    assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {
             "tests/e2e/test_market_data_price_paths.py",

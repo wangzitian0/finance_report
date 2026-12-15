@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChatPage from "@/app/(main)/chat/page";
-import { CONSENT_KEY } from "@/lib/advisor/chatStorage";
+import { CONSENT_KEY, PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 import { setTestUrl } from "./helpers/nextNavigation";
 import * as X from "./helpers/shellTestFixtures";
 
@@ -73,5 +73,32 @@ describe("ChatPage", () => {
       expect.stringContaining("/api/chat/history"),
       expect.any(Object),
     );
+  });
+
+  it("prefills pending sessionStorage prompt without auto-sending and clears storage after mount", async () => {
+    sessionStorage.setItem(PENDING_CHAT_PROMPT_KEY, "Review flagged row");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/chat/suggestions")) {
+        return jsonResponse(200, X.CHAT_SUGGESTIONS);
+      }
+      if (url.includes("/api/chat/history")) {
+        return jsonResponse(200, { sessions: [] });
+      }
+      return jsonResponse(404, { detail: "Unexpected route" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ChatPage />);
+
+    await waitFor(() =>
+      expect(sessionStorage.getItem(PENDING_CHAT_PROMPT_KEY)).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("textbox")).toHaveValue("Review flagged row"),
+    );
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/api/chat/message") || (String(input).endsWith("/api/chat"))),
+    ).toBe(false);
   });
 });

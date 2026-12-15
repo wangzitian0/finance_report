@@ -13,12 +13,14 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from common.testing import matrix  # noqa: E402
+from common.testing.provider_gate import read_provider_rate_limit  # noqa: E402
 
 
 def _resolve_junit_path(
@@ -147,6 +149,35 @@ def main(
             stage=args.stage,
             corpus=args.corpus if args.stage == matrix.STAGING_AI_OCR_STAGE else None,
         )
+        if (
+            args.stage == matrix.STAGING_AI_OCR_STAGE
+            and args.corpus in {"canary", "audit_replay"}
+            and (gate := read_provider_rate_limit()) is not None
+        ):
+            error_code = str(gate.get("error_code") or "provider_rate_limited")
+            status_code = gate.get("status_code", 429)
+            detail = f"HTTP {status_code} {error_code}: {gate.get('detail', '')}".strip()
+            print(
+                f"[test-selection] FAST-FAIL: skipping {args.stage}/{args.corpus} ({detail})",
+                file=sys.stderr,
+                flush=True,
+            )
+            if junit_path is not None:
+                resolved_junit = (
+                    junit_path if junit_path.is_absolute() else ROOT_DIR / junit_path
+                )
+                resolved_junit.parent.mkdir(parents=True, exist_ok=True)
+                case_name = escape(f"{args.stage}_{args.corpus}_rate_limit_fast_fail")
+                msg_attr = escape(detail)
+                resolved_junit.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<testsuites><testsuite name="pytest" tests="1" errors="0" failures="1" skipped="0">'
+                    f'<testcase classname="common.testing.test_selection" name="{case_name}" time="0.0">'
+                    f'<failure message="{msg_attr}">{msg_attr}</failure>'
+                    "</testcase></testsuite></testsuites>\n",
+                    encoding="utf-8",
+                )
+            return 1
         return run_pytest(
             nodes,
             marker,
