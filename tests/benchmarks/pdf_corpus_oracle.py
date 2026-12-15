@@ -1541,6 +1541,15 @@ def _result_is_rate_limited(result: Mapping[str, Any]) -> bool:
     return is_rate_limit_text(blob)
 
 
+def _fixture_pdf_size(spec: CorpusStatementSpec, root_dir: Path = REPO_ROOT) -> int:
+    """Return local PDF byte size when present so parallel scheduling can run longest jobs first."""
+    try:
+        local_path = root_dir / spec.local_path
+        return local_path.stat().st_size if local_path.is_file() else 0
+    except OSError:
+        return 0
+
+
 def _execute_fixtures(
     selected: Sequence[CorpusStatementSpec],
     *,
@@ -1577,9 +1586,14 @@ def _execute_fixtures(
             if on_progress is not None:
                 on_progress(list(results))
         return results
+    # Submit longest PDFs first to eliminate tail stragglers while returning manifest order.
+    indexed = sorted(
+        enumerate(selected),
+        key=lambda pair: (-_fixture_pdf_size(pair[1]), pair[0]),
+    )
     ordered: dict[int, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(max_workers, len(selected))) as pool:
-        futures = {pool.submit(run_one, spec): idx for idx, spec in enumerate(selected)}
+        futures = {pool.submit(run_one, spec): idx for idx, spec in indexed}
         for fut in as_completed(futures):
             idx = futures[fut]
             res = fut.result()
