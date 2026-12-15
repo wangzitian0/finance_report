@@ -747,3 +747,33 @@ async def test_extraction_brokerage_positions_snapshot_retry_and_caliber_disagre
         )
     assert call_idx == 2
     assert svc_disagree.last_caliber_verdict is agreed_verdict
+
+
+def test_split_paged_extractions_preserves_different_currency_balanceless_subaccount():
+    """Different-currency sub-accounts must stay separate even when only one sub-account declares balances."""
+    from src.extraction.base.paged_extraction import split_paged_extractions_by_account
+
+    multiccy_parts = [
+        {
+            "institution": "Silk Road Banking",
+            "account_last4": "0838",
+            "currency": "HKD",
+            "opening_balance": "42580.00",
+            "closing_balance": "18364.12",
+            "transactions": [
+                {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+            ],
+        },
+        {
+            "account_last4": "0002",
+            "currency": "USD",
+            "transactions": [
+                {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+            ],
+        },
+    ]
+    split = {a["account_last4"]: a for a in split_paged_extractions_by_account(multiccy_parts)}
+    assert set(split) == {"0838", "0002"}
+    assert split["0838"]["currency"] == "HKD"
+    assert split["0002"]["currency"] == "USD"
+    assert len(split["0002"]["transactions"]) == 1

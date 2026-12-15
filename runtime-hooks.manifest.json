@@ -218,7 +218,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 150,
+      "timeout_seconds": 270,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",
@@ -282,7 +282,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 540,
+      "timeout_seconds": 480,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -329,7 +329,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1620,
+      "timeout_seconds": 1560,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",

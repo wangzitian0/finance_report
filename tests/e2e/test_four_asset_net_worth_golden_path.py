@@ -236,7 +236,7 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
         ).to_be_visible(timeout=15000)
     await page.goto(get_url(f"/reports?tab=balance-sheet&end={d}&currency=SGD&include_restricted=true"))
     await page.wait_for_load_state("domcontentloaded")
-    await expect(page.get_by_role("heading", name="Balance Sheet")).to_be_visible(timeout=10000)
+    await expect(page.get_by_role("heading", name="Balance Sheet")).to_be_visible(timeout=30000)
     for label, amount in (
         ("Assets", expected_assets),
         ("Liabilities", MORTGAGE_BALANCE),

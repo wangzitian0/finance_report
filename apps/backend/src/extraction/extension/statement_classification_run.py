@@ -59,6 +59,7 @@ logger = get_logger(__name__)
 #: The key in the `result_summary` of an extract run: the parse marked the statement as an auto-approve candidate.
 AUTO_APPROVE_CANDIDATE = "auto_approve_candidate"
 _NOT_ASKED = frozenset({"already_classified"})
+_RATE_LIMIT_RETRY_BACKOFFS: tuple[float, ...] = (4.0, 8.0)
 
 
 class ClassifyOutcome(StrEnum):
@@ -340,19 +341,38 @@ async def _classify_in_phases(
     async def ask_batch(index: int, plan: ClassificationPlan, batch):
         async with slots:
             began = time.perf_counter()
-            try:
-                proposals = await ask_model(
-                    batch,
-                    plan.policy,
-                    hints=hints,
-                    few_shot_examples=few_shot_examples,
-                    statement_context=statement_context,
-                )
-                failure = None
-            except ModelCallFailed as exc:
-                # The entry point counted and logged the failure. The rows of this batch get no answer, and the
-                # summary below counts the batch: a failed call is not an abstaining model.
-                proposals, failure = [None] * len(batch), exc.kind
+            proposals = [None] * len(batch)
+            failure: ModelFailureKind | None = None
+            for attempt in range(len(_RATE_LIMIT_RETRY_BACKOFFS) + 1):
+                try:
+                    proposals = await ask_model(
+                        batch,
+                        plan.policy,
+                        hints=hints,
+                        few_shot_examples=few_shot_examples,
+                        statement_context=statement_context,
+                    )
+                    failure = None
+                    break
+                except ModelCallFailed as exc:
+                    if exc.kind is ModelFailureKind.RATE_LIMIT and attempt < len(_RATE_LIMIT_RETRY_BACKOFFS):
+                        delay = _RATE_LIMIT_RETRY_BACKOFFS[attempt]
+                        if phase_deadline_at is not None and (phase_deadline_at - time.monotonic()) <= delay + 5.0:
+                            failure = exc.kind
+                            break
+                        logger.warning(
+                            "statement.classification.rate_limit_retry",
+                            run_id=str(run_id),
+                            batch_index=index,
+                            attempt=attempt + 1,
+                            delay_seconds=delay,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    # The entry point counted and logged the failure. The rows of this batch get no answer, and the
+                    # summary below counts the batch: a failed call is not an abstaining model.
+                    failure = exc.kind
+                    break
             return index, plan, batch, proposals, _ms(began), failure
 
     with classify_escalation_scope():

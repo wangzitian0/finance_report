@@ -649,5 +649,52 @@ def split_multi_account_extraction(extracted: dict[str, Any]) -> list[AccountExt
                 slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
             return slices
 
+    try:
+        has_complete_multi_balances = bank_currency_balances(extracted) is not None
+    except (ValueError, InvalidOperation, TypeError):
+        has_complete_multi_balances = False
+    raw_txns = [t for t in (extracted.get("transactions") or []) if isinstance(t, dict)]
+    txn_ccys = list(dict.fromkeys(ccy for t in raw_txns if (ccy := str(t.get("currency") or "").strip().upper())))
+    if not has_complete_multi_balances and not extracted.get("positions") and len(txn_ccys) >= 2:
+        header_ccy = str(extracted.get("currency") or "").strip().upper() or None
+        primary_ccy = header_ccy if header_ccy in txn_ccys else txn_ccys[0]
+        ordered_ccys = [primary_ccy, *(ccy for ccy in txn_ccys if ccy != primary_ccy)]
+        raw_balances = extracted.get("balances")
+        partial_by_ccy: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_balances, list):
+            for entry in raw_balances:
+                if isinstance(entry, dict):
+                    ccy = str(entry.get("currency") or "").strip().upper()
+                    if ccy and ccy not in partial_by_ccy:
+                        partial_by_ccy[ccy] = entry
+        seen_keys: set[str] = {""}
+        slices = []
+        base_fields = {
+            k: v
+            for k, v in extracted.items()
+            if k not in ("transactions", "balances", "opening_balance", "closing_balance")
+        }
+        for idx, ccy in enumerate(ordered_ccys):
+            sub = dict(base_fields)
+            sub["currency"] = ccy
+            sub["transactions"] = [
+                t for t in raw_txns if (str(t.get("currency") or "").strip().upper() or primary_ccy) == ccy
+            ]
+            partial = partial_by_ccy.get(ccy)
+            if partial is not None:
+                if partial.get("opening") is not None:
+                    sub["opening_balance"] = partial["opening"]
+                if partial.get("closing") is not None:
+                    sub["closing_balance"] = partial["closing"]
+            elif idx == 0 and (header_ccy is None or header_ccy == ccy):
+                if extracted.get("opening_balance") is not None:
+                    sub["opening_balance"] = extracted["opening_balance"]
+                if extracted.get("closing_balance") is not None:
+                    sub["closing_balance"] = extracted["closing_balance"]
+            key = _sub_account_key(idx, sanitize_account_last4(sub.get("account_last4")), ccy, seen_keys)
+            analysis = analyze_statement_balance_payload(sub)
+            slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
+        return slices
+
     analysis = analyze_statement_balance_payload(extracted)
     return [AccountExtractionSlice(payload=analysis.payload, sub_account_key="", analysis=analysis)]
