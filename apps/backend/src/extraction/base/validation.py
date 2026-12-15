@@ -711,10 +711,10 @@ def split_multi_account_extraction(
                     sub["opening_balance"] = partial["opening"]
                 if partial.get("closing") is not None:
                     sub["closing_balance"] = partial["closing"]
-            elif idx == 0 and (header_ccy is None or header_ccy == ccy):
-                if extracted.get("opening_balance") is not None:
+            if idx == 0 and (header_ccy is None or header_ccy == ccy):
+                if sub.get("opening_balance") is None and extracted.get("opening_balance") is not None:
                     sub["opening_balance"] = extracted["opening_balance"]
-                if extracted.get("closing_balance") is not None:
+                if sub.get("closing_balance") is None and extracted.get("closing_balance") is not None:
                     sub["closing_balance"] = extracted["closing_balance"]
             key = _sub_account_key(idx, sanitize_account_last4(sub.get("account_last4")), ccy, seen_keys)
             analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)

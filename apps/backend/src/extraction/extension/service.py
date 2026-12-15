@@ -1730,14 +1730,24 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     call_fn=_call,
                     forced_target_pages=forced_target_pages,
                 )
-                rows_only_merged = {
-                    k: v
-                    for k, v in final_rows_payload.items()
-                    if k not in ("opening_balance", "closing_balance", "balances")
+                meta_balance_keys = {
+                    key
+                    for key in ("opening_balance", "closing_balance", "balances")
+                    if clean_meta.get(key) not in (None, "", [])
                 }
-                merged = merge_paged_extractions(
-                    [clean_meta, rows_only_merged], allow_multiple_accounts=allow_multiple_accounts
-                )
+                rows_only_merged = {k: v for k, v in final_rows_payload.items() if k not in meta_balance_keys}
+                try:
+                    merged = merge_paged_extractions(
+                        [clean_meta, rows_only_merged], allow_multiple_accounts=allow_multiple_accounts
+                    )
+                except MultipleAccountsError as exc:
+                    logger.info("Multiple accounts in single-batch extraction", parts_by_account=exc.parts_by_account)
+                    account_parts = split_paged_extractions_by_account([clean_meta, rows_only_merged])
+                    shared = {
+                        key: next((p.get(key) for p in (clean_meta, rows_only_merged) if p.get(key)), None)
+                        for key in ("institution", "period_start", "period_end")
+                    }
+                    merged = {**shared, "accounts": account_parts}
                 self.last_caliber_observations = observations
                 self.last_caliber_verdict = verdict
                 return merged, verdict.agreed

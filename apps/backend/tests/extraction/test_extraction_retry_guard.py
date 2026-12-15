@@ -777,3 +777,99 @@ def test_split_paged_extractions_preserves_different_currency_balanceless_subacc
     assert split["0838"]["currency"] == "HKD"
     assert split["0002"]["currency"] == "USD"
     assert len(split["0002"]["transactions"]) == 1
+
+
+async def test_single_batch_merge_rescues_null_meta_balances_and_splits_multi_account():
+    """Single-batch calibers preserve rows balances when meta is null and split distinct account_last4 slices."""
+    service = ExtractionService()
+
+    # Case 1: clean_meta has null opening/closing/balances while rows caliber extracted them -> preserved.
+    meta_null = {
+        "institution": "Silk Road Banking",
+        "account_last4": "0838",
+        "currency": "HKD",
+        "period_start": "2025-09-01",
+        "period_end": "2025-09-30",
+        "opening_balance": None,
+        "closing_balance": None,
+    }
+    rows_with_bal = {
+        "opening_balance": "42580.00",
+        "closing_balance": "42426.99",
+        "balances": [{"currency": "HKD", "opening": "42580.00", "closing": "42426.99"}],
+        "transactions": [
+            {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+        ],
+    }
+
+    responses_case1 = [meta_null, rows_with_bal]
+    with patch.object(service, "_extract_json_with_model", side_effect=lambda **_kw: responses_case1.pop(0)):
+        merged1, _ = await service._extract_json_from_media_batches(
+            media_batches=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]],
+            model="glm-5.3-flash",
+            prompt="BASE",
+            seed_override=None,
+            user_id=None,
+            split_single_batch=True,
+        )
+    assert merged1["opening_balance"] == "42580.00"
+    assert merged1["closing_balance"] == "42426.99"
+
+    # Case 2: clean_meta has non-empty balances -> takes precedence; distinct account_last4 -> splits into accounts.
+    meta_multi = {
+        "institution": "Silk Road Banking",
+        "account_last4": "0838",
+        "currency": "HKD",
+        "period_start": "2025-09-01",
+        "period_end": "2025-09-30",
+        "opening_balance": "42580.00",
+        "closing_balance": "42426.99",
+    }
+    rows_multi = {
+        "account_last4": "0002",
+        "currency": "USD",
+        "opening_balance": "9999.00",
+        "closing_balance": "9817.96",
+        "transactions": [
+            {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+        ],
+    }
+    responses_case2 = [meta_multi, rows_multi]
+    with patch.object(service, "_extract_json_with_model", side_effect=lambda **_kw: responses_case2.pop(0)):
+        merged2, _ = await service._extract_json_from_media_batches(
+            media_batches=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]],
+            model="glm-5.3-flash",
+            prompt="BASE",
+            seed_override=None,
+            user_id=None,
+            split_single_batch=True,
+        )
+    assert "accounts" in merged2
+    by_last4 = {acc["account_last4"]: acc for acc in merged2["accounts"]}
+    assert set(by_last4) == {"0838", "0002"}
+    assert by_last4["0838"]["opening_balance"] == "42580.00"
+
+
+def test_split_multi_account_extraction_falls_back_when_partial_balances_have_none():
+    """Slice 0 inherits top-level balances when partial balances entry has None opening or closing."""
+    from src.extraction.base.validation import split_multi_account_extraction
+
+    slices = split_multi_account_extraction(
+        {
+            "institution": "Silk Road Banking",
+            "currency": "HKD",
+            "period_start": "2025-09-01",
+            "period_end": "2025-09-30",
+            "opening_balance": "42580.00",
+            "closing_balance": "42426.99",
+            "balances": [{"currency": "HKD", "opening": None, "closing": "42426.99"}],
+            "transactions": [
+                {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+                {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+            ],
+        }
+    )
+    assert len(slices) == 2
+    assert slices[0].payload["currency"] == "HKD"
+    assert slices[0].payload["opening_balance"] == "42580.00"
+    assert slices[0].payload["closing_balance"] == "42426.99"
