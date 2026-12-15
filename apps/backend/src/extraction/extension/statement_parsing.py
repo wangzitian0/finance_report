@@ -92,7 +92,7 @@ TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 Sleep = Callable[[float], Awaitable[None]]
 
 MAX_PARSE_ATTEMPTS = 3
-PARSE_RETRY_DELAY_SECONDS = 30
+PARSE_RETRY_DELAY_SECONDS = 10
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

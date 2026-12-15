@@ -1586,3 +1586,45 @@ def test_scenario_heartbeat_emits_lines_and_stops(capsys) -> None:
         time.sleep(0.08)
     out = capsys.readouterr().out
     assert "[scenario-bench] heartbeat " in out
+
+
+def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -> None:
+    """_RetryingOracleClient retries transient socket disconnects on GET/DELETE with Connection: close."""
+    import tests.benchmarks.pdf_corpus_oracle as oracle_mod
+
+    monkeypatch.setattr(oracle_mod, "_ORACLE_RETRY_BACKOFFS", (0.0, 0.0))
+    get_headers: list[dict[str, Any]] = []
+    get_calls = 0
+
+    class _FakeInner:
+        headers = httpx.Headers({})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def get(self, url: str, **kwargs: Any) -> httpx.Response:
+            nonlocal get_calls
+            get_calls += 1
+            get_headers.append(dict(kwargs.get("headers") or {}))
+            if get_calls == 1:
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return httpx.Response(200, json={"ok": True})
+
+        def delete(self, url: str, **kwargs: Any) -> httpx.Response:
+            if not kwargs.get("headers", {}).get("Connection"):
+                raise httpx.ReadError("reset")
+            return httpx.Response(204)
+
+        def post(self, url: str, **kwargs: Any) -> httpx.Response:
+            raise httpx.RemoteProtocolError("non-idempotent")
+
+    with oracle_mod._RetryingOracleClient(_FakeInner()) as client:  # type: ignore[arg-type]
+        resp = client.get("/api/statements/1")
+        assert resp.status_code == 200 and get_calls == 2
+        assert get_headers == [{}, {"Connection": "close"}]
+        assert client.delete("/api/statements/1").status_code == 204
+        with pytest.raises(httpx.RemoteProtocolError):
+            client.post("/api/statements")
