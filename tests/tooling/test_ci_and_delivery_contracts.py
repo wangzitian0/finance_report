@@ -2176,6 +2176,22 @@ def test_frontend_dockerfile_keeps_git_commit_sha_out_of_builder() -> None:
     assert "ENV GIT_COMMIT_SHA=${GIT_COMMIT_SHA}" in runtime_part
 
 
+def test_backend_dockerfile_splits_sdk_from_thirdparty_before_git_sha() -> None:
+    """Ensure third-party deps and infra2-sdk install in separate runtime layers before GIT_COMMIT_SHA."""
+    dockerfile = (ROOT / "apps/backend/Dockerfile").read_text(encoding="utf-8")
+    export_part, runtime_part = dockerfile.split("# Runtime stage", 1)
+    assert "AS deps-export" in export_part
+    assert "--no-emit-package infra2-sdk" in export_part
+    assert "requirements-thirdparty.txt" in export_part
+    assert "requirements-sdk.txt" in export_part
+
+    thirdparty_idx = runtime_part.index("requirements-thirdparty.txt")
+    sdk_idx = runtime_part.index("requirements-sdk.txt")
+    sha_idx = runtime_part.index("ARG GIT_COMMIT_SHA=unknown")
+    assert thirdparty_idx < sdk_idx < sha_idx
+    assert "--no-deps" in runtime_part[sdk_idx:sha_idx]
+
+
 def _render_finish_check_script(script: str, values: dict[str, str]) -> str:
     rendered = script
     for expr, val in values.items():
@@ -2239,11 +2255,27 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
 
 
 def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
-    """#3404 Slice 3: container-images skips overwriting published :<sha> tags and drops orphaned backend-coverage-gate."""
+    """#3404/#3408: write-once :<sha>, GHCR :buildcache, non-fork PR cache read, and per-component PR gating."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     assert "backend-coverage-gate" not in workflow["jobs"]
     assert "backend-coverage-gate" not in workflow["jobs"]["finish"]["needs"]
-    steps = workflow["jobs"]["container-images"]["steps"]
+    ci_job = workflow["jobs"]["container-images"]
+    matrix_expr = str(ci_job["strategy"]["matrix"]["component"])
+    assert "needs.changes.outputs.backend_required == 'true'" in matrix_expr
+    assert "needs.changes.outputs.frontend_changed == 'true'" in matrix_expr
+
+    steps = ci_job["steps"]
+    login_step = next(
+        s
+        for s in steps
+        if isinstance(s, dict) and s.get("name") == "Log in to Container registry"
+    )
+    login_if = str(login_step["if"])
+    assert (
+        "github.event.pull_request.head.repo.full_name == github.repository" in login_if
+    )
+    assert "github.event_name != 'pull_request'" in login_if
+
     guard = next(
         s for s in steps if isinstance(s, dict) and s.get("id") == "write_once"
     )
@@ -2256,6 +2288,26 @@ def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> Non
         assert "steps.write_once.outputs.already_published != 'true'" in str(
             build_step["if"]
         )
+        cache_from = str(build_step["with"]["cache-from"])
+        cache_to = str(build_step["with"]["cache-to"])
+        assert "type=registry" in cache_from and ":buildcache" in cache_from
+        assert (
+            "type=registry" in cache_to
+            and ":buildcache,mode=max" in cache_to
+            and "refs/heads/main" in cache_to
+            and "workflow_dispatch" in cache_to
+        )
+        assert "type=gha" not in cache_from and "type=gha" not in cache_to
+
+    for path in (
+        *classifier.IMAGE_BUILD_EXACT,
+        *(f"{p}entrypoint.sh" for p in classifier.IMAGE_BUILD_PREFIXES),
+    ):
+        res = classify_changed_paths([path])
+        if path.startswith("apps/backend/"):
+            assert res.backend_required is True and res.frontend_changed is False, path
+        elif path.startswith("apps/frontend/"):
+            assert res.frontend_changed is True and res.backend_required is False, path
 
 
 def test_frontend_env_action_and_check_api_types_fail_closed(
