@@ -94,6 +94,7 @@ from src.extraction.extension.custody_binding import (
     BankCustodyAllocation,
     CustodyBindingNotEstablishedError,
     custody_account_type_for_statement,
+    is_credit_card_statement,
     release_rejected_custody,
     resolve_bank_custody,
     validate_custody_account,
@@ -135,6 +136,22 @@ _PASSTHROUGH_ERRORS = (
 
 
 MAX_ESCALATED_PAGES_PER_STATEMENT = 6
+_CREDIT_CARD_BILLING_MARKERS: tuple[str, ...] = (
+    "minimum payment",
+    "credit limit",
+    "available credit",
+    "credit card statement",
+    "card statement",
+    "cardmember",
+    "cardholder",
+    "payment due date",
+)
+_CREDIT_CARD_DIRECTION_GUIDANCE = (
+    "\n\nCredit card statement direction rule: purchases, charges, fees, and interest are ALWAYS "
+    '"OUT" (spending that increases the balance owed), and payments, refunds, and credits are ALWAYS '
+    '"IN" (money paid to the card that reduces the balance owed) — even when the statement prints '
+    "purchases as positive (+) or unsigned and payments as negative (-) or CR.\n"
+)
 _ESCALATE_THINKING_CV: ContextVar[bool] = ContextVar("extraction_escalate_thinking", default=False)
 _RETRY_ESCALATE_CV: ContextVar[bool] = ContextVar("extraction_retry_escalate", default=False)
 _ESCALATED_PAGE_BUDGET_CV: ContextVar[list[int] | None] = ContextVar("extraction_escalated_page_budget", default=None)
@@ -178,6 +195,28 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         self._diagnostics_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         self.last_caliber_observations: list[CaliberObservation] = []
         self.last_caliber_verdict: CaliberReconciliationVerdict | None = None
+
+    @staticmethod
+    def _looks_like_credit_card_pdf(
+        file_content: bytes | None,
+        *,
+        filename: str | None = None,
+        institution: str | None = None,
+    ) -> bool:
+        if is_credit_card_statement(institution=institution, filename=filename):
+            return True
+        if not file_content or not file_content.lstrip().startswith(b"%PDF"):
+            return False
+        try:
+            import fitz
+
+            with fitz.open(stream=file_content, filetype="pdf") as doc:
+                if len(doc) == 0:
+                    return False
+                page1_text = doc[0].get_text().lower()
+        except Exception:  # noqa: BLE001
+            return False
+        return any(marker in page1_text for marker in _CREDIT_CARD_BILLING_MARKERS)
 
     async def _emit_diagnostics(
         self,
@@ -1022,6 +1061,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         )
         # The check results of the last pass. The next pass sends them to the model.
         feedback = ""
+        is_credit_card = self._looks_like_credit_card_pdf(file_content, filename=filename, institution=institution)
         retry_started = time.monotonic()
         budget_token = _ESCALATED_PAGE_BUDGET_CV.set([MAX_ESCALATED_PAGES_PER_STATEMENT])
         try:
@@ -1065,7 +1105,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                                 hints=hints,
                                 feedback=feedback,
                             )
-                        slices = split_multi_account_extraction(raw_extracted)
+                        slices = split_multi_account_extraction(raw_extracted, is_credit_card=is_credit_card)
                         readings = [s.payload for s in slices]
                         findings = document_findings(readings, institution_given=bool(institution))
                         if (
@@ -1216,7 +1256,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 model=model,
                 decoding=decoding,
                 extra_body=None if use_high else {"do_sample": False},
-                max_attempts=2,
+                max_attempts=3,
             )
             if not content or not content.strip():
                 logger.error("AI returned empty response", error_id=ErrorIds.EXTRACTION_EMPTY_RESPONSE, model=model)
@@ -1375,6 +1415,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
         prompt = get_parsing_prompt(institution, document_kind=document_kind)
         guidance = feedback + parsing_hints_block(hints)
+        if document_kind == "bank" and self._looks_like_credit_card_pdf(
+            file_content, filename=filename, institution=institution
+        ):
+            guidance += _CREDIT_CARD_DIRECTION_GUIDANCE
         model = self.multimodal_model
         if not model:
             raise ExtractionError("Multimodal model is not configured")

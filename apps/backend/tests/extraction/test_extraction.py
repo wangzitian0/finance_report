@@ -641,3 +641,105 @@ def test_reading_findings_guides_missing_institution_check():
     assert len(missing) == 1
     assert "institution" in missing[0].feedback
     assert "page headers, footers, legal disclaimers, URLs, and logo text" in missing[0].feedback
+
+
+@pytest.mark.no_db
+def test_reading_findings_flags_out_of_period_transaction_dates():
+    """Out-of-period transaction dates trigger ROW_INVALID feedback while a 7-day pre-period window is allowed."""
+    from src.extraction.base.findings import FindingCode, reading_findings
+
+    findings = reading_findings(
+        {
+            "institution": "DBS",
+            "currency": "SGD",
+            "period_start": "2025-03-01",
+            "period_end": "2025-03-31",
+            "opening_balance": "1000.00",
+            "closing_balance": "1200.00",
+            "transactions": [
+                {"date": "2025-02-26", "amount": "100.00", "direction": "IN"},
+                {"date": "2025-03-15", "amount": "100.00", "direction": "IN"},
+                {"date": "2025-05-03", "amount": "50.00", "direction": "OUT"},
+                {"date": "2025-02-01", "amount": "50.00", "direction": "IN"},
+            ],
+        },
+        institution_given=True,
+    )
+    row_invalid = [f for f in findings if f.code is FindingCode.ROW_INVALID]
+    assert len(row_invalid) == 1
+    assert row_invalid[0].rows == (3, 4)
+    assert "2025-03-01 to 2025-03-31" in row_invalid[0].feedback
+
+
+@pytest.mark.no_db
+def test_analyze_statement_balance_payload_inverts_credit_card_with_in_purchases():
+    """Credit-card positive balance-owed payloads with IN purchases flip balances and row directions."""
+    from src.extraction.base.validation import analyze_statement_balance_payload
+
+    payload = {
+        "institution": "Liberty National Bank",
+        "currency": "USD",
+        "opening_balance": "1847.32",
+        "closing_balance": "9532.91",
+        "transactions": [
+            {
+                "date": "2025-10-02",
+                "description": "Purchases",
+                "amount": "7699.43",
+                "direction": "IN",
+                "balance_after": "9546.75",
+            },
+            {
+                "date": "2025-10-05",
+                "description": "Payment, Credits",
+                "amount": "13.84",
+                "direction": "OUT",
+                "balance_after": "9532.91",
+            },
+        ],
+    }
+
+    unchanged = analyze_statement_balance_payload(
+        {**payload, "transactions": [dict(t) for t in payload["transactions"]]}, is_credit_card=False
+    )
+    assert unchanged.printed_opening_balance == Decimal("1847.32")
+    assert unchanged.printed_closing_balance == Decimal("9532.91")
+    assert [t["direction"] for t in unchanged.payload["transactions"]] == ["IN", "OUT"]
+
+    flipped = analyze_statement_balance_payload(
+        {**payload, "transactions": [dict(t) for t in payload["transactions"]]}, is_credit_card=True
+    )
+    assert flipped.printed_opening_balance == Decimal("-1847.32")
+    assert flipped.printed_closing_balance == Decimal("-9532.91")
+    assert [t["direction"] for t in flipped.payload["transactions"]] == ["OUT", "IN"]
+    assert [t["balance_after"] for t in flipped.payload["transactions"]] == ["-9546.75", "-9532.91"]
+
+
+@pytest.mark.no_db
+def test_looks_like_credit_card_pdf_detects_billing_markers_without_bank_false_positives():
+    """Page-1 billing markers identify card statements while bank repayment lines stay unaffected."""
+
+    def _pdf_with_text(lines: list[str]) -> bytes:
+        buf = BytesIO()
+        c = canvas.Canvas(buf)
+        y = 750
+        for line in lines:
+            c.drawString(72, y, line)
+            y -= 20
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    card_pdf = _pdf_with_text(["Liberty National Bank", "New Balance 9,532.91", "Minimum Payment Due 95.33"])
+    bank_pdf = _pdf_with_text(["DBS Savings Account", "05 Mar 2025 Credit Card Repayment 500.00"])
+
+    assert (
+        ExtractionService._looks_like_credit_card_pdf(
+            card_pdf, filename="bsb_002_liberty_national.pdf", institution="Liberty National Bank"
+        )
+        is True
+    )
+    assert (
+        ExtractionService._looks_like_credit_card_pdf(bank_pdf, filename="dbs_statement.pdf", institution="DBS Bank")
+        is False
+    )

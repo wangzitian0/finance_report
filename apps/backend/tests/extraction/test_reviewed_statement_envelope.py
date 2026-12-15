@@ -575,6 +575,43 @@ async def test_multi_currency_statement_is_not_single_currency_envelope_reviewab
     assert supports_reviewed_statement_envelope(mismatched_single_ccy) is False
 
 
+@pytest.mark.no_db
+async def test_reviewed_statement_envelope_supports_position_snapshot_needing_promotion_review():
+    snapshot = StatementExtractionResult.create(
+        producer_version="brokerage-parser@1",
+        source_content_digest="f" * 64,
+        source_type=StatementSourceType.BROKERAGE,
+        evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+        institution="Moomoo Personal Package",
+        account_last4="9001",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        balances=(),
+        transactions=(),
+        positions=(
+            ExtractedPositionFact(
+                fact_id="pos-1",
+                symbol="AAPL",
+                quantity=Decimal("10"),
+                market_value=Decimal("2000.00"),
+                currency="SGD",
+                confidence=Decimal("0.92"),
+            ),
+        ),
+        confidence=Decimal("0.92"),
+        balance_validated=None,
+        warnings=(),
+        review_reasons=("multi-caliber discrepancy",),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.LIVE_LLM, provider="zai", model="glm-5.3-flash"
+        ),
+        statement_currency="SGD",
+    )
+    assert snapshot.missing_required_facts == ()
+    assert supports_reviewed_statement_envelope(snapshot, promoted_authoritative=False) is True
+    assert supports_reviewed_statement_envelope(snapshot, promoted_authoritative=True) is False
+
+
 async def test_db_session_dependency_commits_before_http_response_start():
     """DbSession and ReadDbSession use function scope so commit finishes before HTTP status is sent."""
     from typing import get_args
