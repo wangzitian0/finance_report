@@ -575,6 +575,7 @@ async def test_multi_currency_statement_is_not_single_currency_envelope_reviewab
     assert supports_reviewed_statement_envelope(mismatched_single_ccy) is False
 
 
+@pytest.mark.no_db
 async def test_reviewed_statement_envelope_supports_position_snapshot_needing_promotion_review():
     snapshot = StatementExtractionResult.create(
         producer_version="brokerage-parser@1",

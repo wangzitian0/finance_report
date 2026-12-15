@@ -121,7 +121,9 @@ class AccountExtractionSlice:
     analysis: BalanceNormalizationResult
 
 
-def analyze_statement_balance_payload(extracted: dict[str, Any]) -> BalanceNormalizationResult:
+def analyze_statement_balance_payload(
+    extracted: dict[str, Any], *, is_credit_card: bool = False
+) -> BalanceNormalizationResult:
     """Normalize printed balances & middle-row directions without writing derived endpoints back as printed facts."""
     if not isinstance(extracted, dict):
         return BalanceNormalizationResult(
@@ -202,6 +204,27 @@ def analyze_statement_balance_payload(extracted: dict[str, Any]) -> BalanceNorma
                 extracted["opening_balance"] = str(opening_dec)
                 extracted["closing_balance"] = str(closing_dec)
                 for txn in transactions:
+                    bal = _safe_parse_decimal(txn.get("balance_after"))
+                    if bal is not None and bal > Decimal("0"):
+                        txn["balance_after"] = str(-bal)
+            elif (
+                is_credit_card
+                and opening_dec >= Decimal("0")
+                and closing_dec >= Decimal("0")
+                and (opening_dec > Decimal("0") or closing_dec > Decimal("0"))
+                and net != Decimal("0")
+                and abs((opening_dec + net) - closing_dec) <= Decimal("0.01")
+            ):
+                opening_dec = -opening_dec
+                closing_dec = -closing_dec
+                extracted["opening_balance"] = str(opening_dec)
+                extracted["closing_balance"] = str(closing_dec)
+                for txn in transactions:
+                    raw_amt = _safe_parse_decimal(txn.get("amount"))
+                    if raw_amt is not None:
+                        amt, direction = normalize_amount_direction(raw_amt, txn.get("direction"))
+                        txn["amount"] = str(amt)
+                        txn["direction"] = "OUT" if direction == "IN" else "IN"
                     bal = _safe_parse_decimal(txn.get("balance_after"))
                     if bal is not None and bal > Decimal("0"):
                         txn["balance_after"] = str(-bal)
@@ -630,7 +653,9 @@ def _sub_account_key(index: int, acct: str | None, currency: str | None, seen: s
     return candidate
 
 
-def split_multi_account_extraction(extracted: dict[str, Any]) -> list[AccountExtractionSlice]:
+def split_multi_account_extraction(
+    extracted: dict[str, Any], *, is_credit_card: bool = False
+) -> list[AccountExtractionSlice]:
     """Split a consolidated multi-account payload into 1..N normalized AccountExtractionSlice values."""
     accounts = extracted.get("accounts")
     if isinstance(accounts, list):
@@ -645,7 +670,7 @@ def split_multi_account_extraction(extracted: dict[str, Any]) -> list[AccountExt
                 last4 = sanitize_account_last4(sub.get("account_last4"))
                 ccy = str(sub.get("currency") or "").strip().upper() or None
                 key = _sub_account_key(idx, last4, ccy, seen_keys)
-                analysis = analyze_statement_balance_payload(sub)
+                analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)
                 slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
             return slices
 
@@ -692,9 +717,9 @@ def split_multi_account_extraction(extracted: dict[str, Any]) -> list[AccountExt
                 if extracted.get("closing_balance") is not None:
                     sub["closing_balance"] = extracted["closing_balance"]
             key = _sub_account_key(idx, sanitize_account_last4(sub.get("account_last4")), ccy, seen_keys)
-            analysis = analyze_statement_balance_payload(sub)
+            analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)
             slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
         return slices
 
-    analysis = analyze_statement_balance_payload(extracted)
+    analysis = analyze_statement_balance_payload(extracted, is_credit_card=is_credit_card)
     return [AccountExtractionSlice(payload=analysis.payload, sub_account_key="", analysis=analysis)]
