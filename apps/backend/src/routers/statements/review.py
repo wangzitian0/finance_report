@@ -137,23 +137,31 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
     db, user_id = ctx.db, ctx.user_id
     statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
     uploaded_document = await _pkg._resolve_uploaded_document(db, statement, user_id)
+    # Load caliber/result records before resolve_statement_transactions so the session identity map caches
+    # statement.current_extraction_result_id and avoids a separate primary-key fetch per review request (#3347).
+    caliber_records = await _pkg.list_statement_caliber_results(db, user_id=user_id, statement_id=statement.id)
     transactions = await _pkg.resolve_statement_transactions(db, statement)
 
     validation_result = await _pkg.validate_balance_chain(
         db, statement_id, statement=statement, transactions=transactions
     )
-    reviewed_envelope = await _pkg.current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement.id)
-    source_result = await _pkg.get_current_statement_extraction_result(
-        db, user_id=user_id, statement_id=statement.id, statement=statement
-    )
+    if statement.current_extraction_result_id is not None:
+        reviewed_envelope = await _pkg.current_reviewed_statement_envelope(
+            db, user_id=user_id, statement_id=statement.id
+        )
+        source_result = await _pkg.get_current_statement_extraction_result(
+            db, user_id=user_id, statement_id=statement.id, statement=statement
+        )
+    else:
+        reviewed_envelope = None
+        source_result = None
     source_result_digest = source_result.content_digest if source_result is not None else None
-    caliber_records = await _pkg.list_statement_caliber_results(db, user_id=user_id, statement_id=statement.id)
     caliber_observations, caliber_reconciliation = _build_caliber_review_payload(
         caliber_records,
         statement.extraction_metadata if isinstance(statement.extraction_metadata, dict) else None,
     )
 
-    suggestions = await _pkg.classification_suggestions(db, [t.id for t in transactions])
+    suggestions = await _pkg.classification_suggestions(db, [t.id for t in transactions]) if transactions else {}
     base_response = compose_statement_response(statement, uploaded_document, transactions, suggestions=suggestions)
     source_missing_facts = list(source_result.missing_required_facts) if source_result is not None else []
     merged_issue_codes = list(base_response.issue_codes)

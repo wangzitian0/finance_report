@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal, overload
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, TraceEmitter, TraceRecord
@@ -39,6 +39,7 @@ from src.ledger import (
     account_service,
     fit_journal_memo,
     get_owned_account_or_none,
+    list_accounts_by_ids,
     submit_anchored_journal_entries,
     submit_anchored_journal_entry,
 )
@@ -130,6 +131,130 @@ async def resolve_custody_account_id_for_transaction(
         if secondary is not None:
             return secondary.id
     return primary.id
+
+
+async def resolve_custody_accounts_for_transactions(
+    db: AsyncSession,
+    atomic_txns: Sequence[AtomicTransaction],
+    *,
+    user_id: UUID,
+    create_if_missing: bool = False,
+) -> dict[UUID, AccountLike]:
+    """Batch-resolve custody accounts (including multi-currency sub-buckets) for transactions (#3395)."""
+    if not atomic_txns:
+        return {}
+
+    bank_doc_ids_by_txn: dict[UUID, list[UUID]] = {}
+    all_doc_ids_by_txn: dict[UUID, list[UUID]] = {}
+    all_doc_ids: set[UUID] = set()
+    for txn in atomic_txns:
+        bank_ids = extract_source_document_ids(txn.source_documents, doc_type=DocumentType.BANK_STATEMENT.value)
+        brokerage_ids = extract_source_document_ids(
+            txn.source_documents, doc_type=DocumentType.BROKERAGE_STATEMENT.value
+        )
+        bank_doc_ids_by_txn[txn.id] = bank_ids
+        combined = [*bank_ids, *brokerage_ids]
+        all_doc_ids_by_txn[txn.id] = combined
+        all_doc_ids.update(combined)
+
+    if not all_doc_ids:
+        return {}
+
+    doc_hash_rows = (
+        await db.execute(
+            select(UploadedDocument.id, UploadedDocument.file_hash).where(
+                UploadedDocument.user_id == user_id,
+                UploadedDocument.id.in_(all_doc_ids),
+            )
+        )
+    ).all()
+    hash_by_doc_id = {doc_id: file_hash for doc_id, file_hash in doc_hash_rows}
+    if not hash_by_doc_id:
+        return {}
+
+    summaries = list(
+        (
+            await db.execute(
+                select(StatementSummary).where(
+                    StatementSummary.user_id == user_id,
+                    or_(
+                        StatementSummary.uploaded_document_id.in_(all_doc_ids),
+                        StatementSummary.file_hash.in_(set(hash_by_doc_id.values())),
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    summary_by_doc_id = {s.uploaded_document_id: s for s in summaries if s.uploaded_document_id is not None}
+    summary_by_hash = {s.file_hash: s for s in summaries}
+    account_id_by_hash = {s.file_hash: s.account_id for s in summaries if s.account_id is not None}
+
+    primary_id_by_txn: dict[UUID, UUID] = {}
+    for txn in atomic_txns:
+        for doc_id in bank_doc_ids_by_txn[txn.id]:
+            account_id = account_id_by_hash.get(hash_by_doc_id.get(doc_id))
+            if account_id is not None:
+                primary_id_by_txn[txn.id] = account_id
+                break
+
+    if not primary_id_by_txn:
+        return {}
+
+    primary_accounts = await list_accounts_by_ids(
+        db,
+        user_id=user_id,
+        account_ids=set(primary_id_by_txn.values()),
+    )
+
+    resolved: dict[UUID, AccountLike] = {}
+    secondary_cache: dict[tuple[UUID, str], AccountLike | None] = {}
+    for txn in atomic_txns:
+        primary_id = primary_id_by_txn.get(txn.id)
+        if primary_id is None:
+            continue
+        primary = primary_accounts.get(primary_id)
+        if primary is None:
+            continue
+        txn_currency = (getattr(txn, "currency", None) or "").strip().upper()
+        if not txn_currency or primary.currency.upper() == txn_currency:
+            resolved[txn.id] = primary
+            continue
+
+        doc_ids = all_doc_ids_by_txn[txn.id]
+        resolved_statement = next(
+            (summary_by_doc_id[doc_id] for doc_id in doc_ids if doc_id in summary_by_doc_id),
+            None,
+        )
+        if resolved_statement is None:
+            resolved_statement = next(
+                (
+                    summary_by_hash[h]
+                    for doc_id in doc_ids
+                    if (h := hash_by_doc_id.get(doc_id)) and h in summary_by_hash
+                ),
+                None,
+            )
+
+        if resolved_statement is not None and len(resolved_statement.typed_currency_balances()) > 1:
+            cache_key = (resolved_statement.id, txn_currency)
+            if cache_key not in secondary_cache:
+                secondary_cache[cache_key] = await resolve_secondary_currency_custody_account(
+                    db,
+                    statement=resolved_statement,
+                    user_id=user_id,
+                    currency=txn_currency,
+                    account_type=primary.type,
+                    create_if_missing=create_if_missing,
+                )
+            secondary = secondary_cache[cache_key]
+            if secondary is not None:
+                resolved[txn.id] = secondary
+                continue
+        resolved[txn.id] = primary
+
+    return resolved
 
 
 async def get_or_create_account(

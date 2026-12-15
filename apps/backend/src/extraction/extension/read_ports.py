@@ -659,6 +659,22 @@ async def lock_atomic_transaction(
     return (await db.execute(stmt.with_for_update(key_share=True))).scalar_one_or_none()
 
 
+async def lock_atomic_transactions(
+    db: AsyncSession,
+    txn_ids: Sequence[UUID],
+    *,
+    user_id: UUID | None = None,
+) -> None:
+    """Acquire ``FOR NO KEY UPDATE`` locks on atomic transaction rows in sorted UUID order."""
+    ids = sorted(set(txn_ids))
+    if not ids:
+        return
+    stmt = select(AtomicTransaction.id).where(AtomicTransaction.id.in_(ids))
+    if user_id is not None:
+        stmt = stmt.where(AtomicTransaction.user_id == user_id)
+    await db.execute(stmt.order_by(AtomicTransaction.id).with_for_update(key_share=True))
+
+
 async def lock_effective_atomic_transactions(
     db: AsyncSession,
     user_id: UUID,

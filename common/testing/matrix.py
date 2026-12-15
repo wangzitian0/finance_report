@@ -319,8 +319,8 @@ E2E_ROWS: tuple[E2ERow, ...] = (
 
 CORE_E2E_STAGE = "core_e2e"
 CORE_E2E_MARKER = "(smoke or e2e) and not llm"
-CORE_E2E_PARALLELISM = 4
-"""pytest-xdist worker count of the core E2E stage; journeys share no data, and each worker has its own session user (#3241)."""
+CORE_E2E_PARALLELISM = 2
+"""pytest-xdist worker count of the core E2E stage; capped at 2 so concurrent bursts fit db_pool_size=15 (#3241, #3347)."""
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 

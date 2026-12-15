@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.extraction import BankStatementStatus, TransactionDirection
 from src.extraction.orm.statement_summary import StatementSummary
@@ -390,3 +390,60 @@ async def test_consistency_checks_strictly_partition_by_currency(db: AsyncSessio
             description=description,
         )
     assert await detect_transfer_pairs(db, test_user.id) == []
+
+
+async def test_detect_anomalies_batch_o1_sql_query_count(db_engine) -> None:
+    """#3395: detect_anomalies_batch executes constant O(1) SQL queries across 5 vs 25 txns."""
+    sessions = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def _seed_and_measure(txn_count: int) -> tuple[int, list[ConsistencyCheck]]:
+        async with sessions() as session:
+            user = await UserFactory.create_async(session, email=f"anom-o1-{txn_count}-{uuid4()}@example.invalid")
+            stmt = await _stmt(session, user.id, f"anom_o1_{txn_count}_{uuid4().hex}")
+            base_day = date(2026, 2, 1)
+            txns = []
+            for idx in range(txn_count):
+                is_spike = idx == txn_count - 1
+                txn = await _txn(
+                    session,
+                    user.id,
+                    "2500.00" if is_spike else "12.00",
+                    TransactionDirection.OUT,
+                    base_day + timedelta(days=idx % 10),
+                    f"UniqueShop{idx} Coffee" if idx % 3 == 0 else "RegularCafe Purchase",
+                    doc_id=stmt.uploaded_document_id,
+                )
+                txns.append(txn)
+            # Pre-seed an existing pending NEW_MERCHANT check to verify bulk deduplication without N+1 selects.
+            await _check(
+                session,
+                user.id,
+                check_type=CheckType.ANOMALY,
+                txns=[str(txns[0].id)],
+                details={"anomaly_type": "NEW_MERCHANT"},
+            )
+            await session.commit()
+            uid, stmt_id = user.id, stmt.id
+
+        async with sessions() as run_session:
+            query_count = 0
+
+            def _count_queries(*_args) -> None:
+                nonlocal query_count
+                query_count += 1
+
+            sync_engine = db_engine.sync_engine
+            event.listen(sync_engine, "before_cursor_execute", _count_queries)
+            try:
+                created = await detect_anomalies_batch(run_session, uid, stmt_id)
+                await run_session.commit()
+            finally:
+                event.remove(sync_engine, "before_cursor_execute", _count_queries)
+            return query_count, created
+
+    q_5, created_5 = await _seed_and_measure(5)
+    q_25, created_25 = await _seed_and_measure(25)
+    assert abs(q_25 - q_5) <= 1, f"Expected O(1) SQL queries across 5 vs 25 txns, got {q_5} vs {q_25}"
+    assert q_25 <= 5, f"Expected <= 5 SQL queries, got {q_25}"
+    assert any(c.details.get("anomaly_type") == "LARGE_AMOUNT" for c in created_5)
+    assert any(c.details.get("anomaly_type") == "LARGE_AMOUNT" for c in created_25)

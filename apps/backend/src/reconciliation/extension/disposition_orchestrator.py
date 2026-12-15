@@ -50,6 +50,7 @@ from src.extraction import (
     mark_statement_economic_review_required,
     posted_entry_txn_ids,
     resolve_custody_account_id_for_transaction,
+    resolve_custody_accounts_for_transactions,
     resolve_statement_posting_account,
     resolve_statement_transactions,
     statement_disposition_policy_for_user,
@@ -69,6 +70,8 @@ from src.ledger import (
     JournalEntryLike,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
+    TransferEntryRequest,
+    create_transfer_entries_batch,
     find_processing_account,
     find_transfer_pairs,
     get_account_by_id,
@@ -77,6 +80,7 @@ from src.ledger import (
     list_accounts_by_ids,
     list_processing_transfer_legs,
     list_processing_transfer_legs_page,
+    mark_journal_entry_reconciled,
     submit_balanced_posting_command,
 )
 from src.observability import get_logger
@@ -92,6 +96,8 @@ from src.reconciliation.extension.matching import (
     sync_reconciliation_matches_journal_entry_links_batch,
 )
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
+
+_DEFAULT_POST_TRANSFER_LEG = post_transfer_leg
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reconciliation.extension.scoring import score_description
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
@@ -230,8 +236,11 @@ async def post_named_transfer_legs(
             base_currency=resolved_base_currency,
         )
         return []
+    if not named:
+        return []
 
-    matches: list[ReconciliationMatch] = []
+    fx_cache: dict[tuple[str, Any], Decimal | None] = {}
+    fx_candidates: list[tuple[NamedTransfer, str, Decimal | None]] = []
     for item in named:
         txn = item.transaction
         txn_ccy = (txn.currency or "").strip().upper()
@@ -245,59 +254,168 @@ async def post_named_transfer_legs(
             continue
         fx_rate: Decimal | None = None
         if txn_ccy != resolved_base_currency:
-            try:
-                fx_rate = await fx_rate_provider(db, txn_ccy, resolved_base_currency, txn.txn_date, lazy_load=True)
-            except fx_rate_error as exc:
-                logger.info(
-                    "Named transfer skipped: FX rate unavailable",
-                    txn_id=str(txn.id),
-                    currency=txn_ccy,
-                    base_currency=resolved_base_currency,
-                    error=str(exc),
-                )
+            cache_key = (txn_ccy, txn.txn_date)
+            if cache_key in fx_cache:
+                fx_rate = fx_cache[cache_key]
+                if fx_rate is None:
+                    continue
+            else:
+                try:
+                    fx_rate = await fx_rate_provider(db, txn_ccy, resolved_base_currency, txn.txn_date, lazy_load=True)
+                    fx_cache[cache_key] = fx_rate
+                except fx_rate_error as exc:
+                    fx_cache[cache_key] = None
+                    logger.info(
+                        "Named transfer skipped: FX rate unavailable",
+                        txn_id=str(txn.id),
+                        currency=txn_ccy,
+                        base_currency=resolved_base_currency,
+                        error=str(exc),
+                    )
+                    continue
+        fx_candidates.append((item, txn_ccy, fx_rate))
+
+    if not fx_candidates:
+        return []
+
+    unclaimed: list[tuple[NamedTransfer, str, Decimal | None]] = []
+    seen_txn_ids: set[UUID] = set()
+    if hasattr(repo, "claim_transactions_for_decision"):
+        claimed_map = await repo.claim_transactions_for_decision(
+            [item.transaction.id for item, _ccy, _rate in fx_candidates]
+        )
+        for item, txn_ccy, fx_rate in fx_candidates:
+            tid = item.transaction.id
+            if tid in seen_txn_ids or tid in claimed_map:
                 continue
-        if await repo.claim_transaction_for_decision(txn.id) is not None:
-            continue
-        try:
-            async with db.begin_nested():
-                custody_id = await resolve_custody_account_id_for_transaction(
-                    db, txn, user_id=user_id, create_if_missing=True
+            seen_txn_ids.add(tid)
+            unclaimed.append((item, txn_ccy, fx_rate))
+    else:
+        for item, txn_ccy, fx_rate in fx_candidates:
+            tid = item.transaction.id
+            if tid in seen_txn_ids or await repo.claim_transaction_for_decision(tid) is not None:
+                continue
+            seen_txn_ids.add(tid)
+            unclaimed.append((item, txn_ccy, fx_rate))
+
+    if not unclaimed:
+        return []
+
+    matches: list[ReconciliationMatch] = []
+    known_entries: list[JournalEntryLike] = []
+    if post_transfer_leg is _DEFAULT_POST_TRANSFER_LEG:
+        custody_by_txn_id = await resolve_custody_accounts_for_transactions(
+            db,
+            [item.transaction for item, _ccy, _rate in unclaimed],
+            user_id=user_id,
+            create_if_missing=True,
+        )
+        eligible: list[tuple[NamedTransfer, Decimal | None, AccountLike]] = []
+        for item, txn_ccy, fx_rate in unclaimed:
+            txn = item.transaction
+            custody = custody_by_txn_id.get(txn.id)
+            if custody is None:
+                logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
+                continue
+            if custody.user_id != user_id or custody.currency.upper() != txn_ccy:
+                logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
+                continue
+            eligible.append((item, fx_rate, custody))
+
+        if eligible:
+            requests = [
+                TransferEntryRequest(
+                    account_id=custody.id,
+                    amount=item.transaction.amount,
+                    txn_date=item.transaction.txn_date,
+                    description=item.transaction.description,
+                    currency=item.transaction.currency,
+                    direction="OUT" if item.transaction.direction == "OUT" else "IN",
+                    source_id=item.transaction.id,
+                    fx_rate=fx_rate,
                 )
-                if custody_id is None:
-                    logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
-                    raise _SkipTransferLeg
-                custody = await get_account_by_id(db, custody_id)
-                if custody is None or custody.user_id != user_id or custody.currency.upper() != txn_ccy:
-                    logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
-                    raise _SkipTransferLeg
-                match = await post_transfer_leg(
-                    db,
-                    repository=repo,
-                    user_id=user_id,
-                    txn=txn,
-                    custody_account_id=custody_id,
+                for item, fx_rate, custody in eligible
+            ]
+            counterparties_by_id = {custody.id: custody for _item, _fx, custody in eligible}
+            entries = await create_transfer_entries_batch(
+                db,
+                user_id=user_id,
+                requests=requests,
+                base_currency=resolved_base_currency,
+                processing=processing,
+                counterparties_by_id=counterparties_by_id,
+            )
+            for (item, _fx_rate, _custody), entry in zip(eligible, entries, strict=True):
+                mark_journal_entry_reconciled(entry)
+                known_entries.append(entry)
+                is_out = item.transaction.direction == "OUT"
+                leg_key = "transfer_out" if is_out else "transfer_in"
+                extra_breakdown: dict[str, float | str] = (
+                    {"user_category": item.category}
+                    if item.decided_by_user
+                    else {"ai_category": item.category, "ai_score": float(item.score)}
+                )
+                match = ReconciliationMatch(
+                    atomic_txn_id=item.transaction.id,
+                    journal_entry_ids=[str(entry.id)],
+                    match_score=100 if item.decided_by_user else item.score,
+                    score_breakdown={leg_key: 100.0, **extra_breakdown},
                     status=ReconciliationStatus.ACCEPTED
                     if accepted_by == "user" or item.decided_by_user
                     else ReconciliationStatus.AUTO_ACCEPTED,
-                    match_score=100 if item.decided_by_user else item.score,
-                    extra_breakdown=(
-                        {"user_category": item.category}
-                        if item.decided_by_user
-                        else {"ai_category": item.category, "ai_score": float(item.score)}
-                    ),
-                    base_currency=resolved_base_currency,
-                    fx_rate=fx_rate,
+                    disposition_kind=DispositionKind.TRANSFER_LEG,
                 )
-        except (_SkipTransferLeg, ProcessingCurrencyConflictError, TransferAccountCurrencyMismatchError) as exc:
-            if not isinstance(exc, _SkipTransferLeg):
-                logger.info(
-                    "Named transfer skipped: the ledger refused the currency", txn_id=str(txn.id), error=str(exc)
-                )
-            continue
-        matches.append(match)
+                matches.append(match)
+            db.add_all(matches)
+    else:
+        for item, txn_ccy, fx_rate in unclaimed:
+            txn = item.transaction
+            try:
+                async with db.begin_nested():
+                    custody_id = await resolve_custody_account_id_for_transaction(
+                        db, txn, user_id=user_id, create_if_missing=True
+                    )
+                    if custody_id is None:
+                        logger.info("Named transfer skipped: the statement has no linked account", txn_id=str(txn.id))
+                        raise _SkipTransferLeg
+                    custody = await get_account_by_id(db, custody_id)
+                    if custody is None or custody.user_id != user_id or custody.currency.upper() != txn_ccy:
+                        logger.info("Named transfer skipped: linked account currency mismatch", txn_id=str(txn.id))
+                        raise _SkipTransferLeg
+                    match = await post_transfer_leg(
+                        db,
+                        repository=repo,
+                        user_id=user_id,
+                        txn=txn,
+                        custody_account_id=custody_id,
+                        status=ReconciliationStatus.ACCEPTED
+                        if accepted_by == "user" or item.decided_by_user
+                        else ReconciliationStatus.AUTO_ACCEPTED,
+                        match_score=100 if item.decided_by_user else item.score,
+                        extra_breakdown=(
+                            {"user_category": item.category}
+                            if item.decided_by_user
+                            else {"ai_category": item.category, "ai_score": float(item.score)}
+                        ),
+                        base_currency=resolved_base_currency,
+                        fx_rate=fx_rate,
+                    )
+            except (_SkipTransferLeg, ProcessingCurrencyConflictError, TransferAccountCurrencyMismatchError) as exc:
+                if not isinstance(exc, _SkipTransferLeg):
+                    logger.info(
+                        "Named transfer skipped: the ledger refused the currency", txn_id=str(txn.id), error=str(exc)
+                    )
+                continue
+            matches.append(match)
+
     if matches:
         await db.flush()
-        await sync_reconciliation_matches_journal_entry_links_batch(db, matches, user_id=user_id)
+        await sync_reconciliation_matches_journal_entry_links_batch(
+            db,
+            matches,
+            user_id=user_id,
+            known_candidates=known_entries or None,
+        )
         paired_ids = await paired_transfer_entry_ids(db, user_id=user_id)
         pairs = await find_transfer_pairs(
             db,

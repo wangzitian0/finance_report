@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -27,11 +29,18 @@ from src.ledger.base.processing import (
     _calculate_pair_confidence,
     _validate_transfer_params,
 )
+from src.ledger.base.read_models import AccountLike
 from src.ledger.base.types.entry import Entry
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import account_service
-from src.ledger.extension.anchored_posting import BalancedPostingCommand, submit_balanced_posting_command
+from src.ledger.extension.anchored_posting import (
+    BalancedPostingCommand,
+    SystemJournalCommandSpec,
+    submit_balanced_posting_command,
+    submit_system_journal_entries,
+)
 from src.ledger.extension.post import post_entry
+from src.ledger.extension.read_ports import list_accounts_by_ids
 from src.ledger.extension.repository import void_journal_entry
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import Direction, JournalEntry, JournalLine, active_journal_entry_filter
@@ -343,6 +352,146 @@ async def _create_transfer_entry(
         source_id=source_id,
     )
     return await submit_balanced_posting_command(db, user_id=user_id, command=command)
+
+
+@dataclass(frozen=True, slots=True)
+class TransferEntryRequest:
+    """One transfer-leg specification for batch creation onto 1199 Processing (#3395)."""
+
+    account_id: UUID
+    amount: Decimal
+    txn_date: date
+    description: str
+    currency: str
+    direction: Literal["IN", "OUT"]
+    source_id: UUID | None = None
+    fx_rate: Decimal | None = None
+
+
+def _transfer_lines_and_operation(
+    req: TransferEntryRequest,
+    *,
+    processing_id: UUID,
+    proc_ccy: str,
+    counterparty: AccountLike | None,
+    has_base_currency: bool,
+) -> tuple[list[dict[str, object]], str]:
+    _validate_transfer_params(req.amount, req.description)
+    normalized_ccy = Currency.of(req.currency).code
+    if counterparty is None:
+        raise ValidationError(f"Account {req.account_id} not found")
+    cp_ccy = Currency.of(counterparty.currency).code
+    if cp_ccy != normalized_ccy:
+        raise TransferAccountCurrencyMismatchError(
+            f"Transfer account currency is {cp_ccy}; got transaction currency {normalized_ccy}"
+        )
+
+    event_type = "transfer_out" if req.direction == "OUT" else "transfer_in"
+    operation = f"processing-transfer-{req.direction.lower()}"
+    if normalized_ccy == proc_ccy:
+        debit_id, credit_id = (
+            (processing_id, req.account_id) if req.direction == "OUT" else (req.account_id, processing_id)
+        )
+        entry = Entry.transfer(
+            debit=debit_id,
+            credit=credit_id,
+            money=Money(req.amount, Currency.of(proc_ccy)),
+            event_type=event_type,
+        )
+        lines_data: list[dict[str, object]] = [
+            {
+                "account_id": leg.account_id,
+                "direction": leg.direction,
+                "amount": leg.money.amount,
+                "currency": leg.money.currency.code,
+                "fx_rate": leg.fx_rate,
+                "event_type": leg.event_type,
+                "tags": leg.tags,
+            }
+            for leg in entry.legs
+        ]
+        return lines_data, operation
+
+    if req.fx_rate is None or req.fx_rate <= Decimal("0"):
+        if not has_base_currency and req.fx_rate is None:
+            raise ProcessingCurrencyConflictError(f"Processing account currency is {proc_ccy}; got {normalized_ccy}")
+        raise TransferAccountCurrencyMismatchError(
+            f"FX rate required to post {normalized_ccy} transfer leg onto {proc_ccy} Processing account"
+        )
+    base_amount = to_money(req.amount * req.fx_rate)
+    native_amount = to_money(req.amount)
+    entry_fx_rate = (
+        (base_amount / native_amount).quantize(Decimal("0.000001"))
+        if base_amount > Decimal("0") and native_amount > Decimal("0")
+        else req.fx_rate
+    )
+    proc_dir = Direction.DEBIT if req.direction == "OUT" else Direction.CREDIT
+    cp_dir = Direction.CREDIT if req.direction == "OUT" else Direction.DEBIT
+    return [
+        {
+            "account_id": processing_id,
+            "direction": proc_dir,
+            "amount": base_amount,
+            "currency": proc_ccy,
+            "event_type": event_type,
+        },
+        {
+            "account_id": req.account_id,
+            "direction": cp_dir,
+            "amount": native_amount,
+            "currency": normalized_ccy,
+            "fx_rate": entry_fx_rate,
+            "event_type": event_type,
+        },
+    ], operation
+
+
+async def create_transfer_entries_batch(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    requests: Sequence[TransferEntryRequest],
+    base_currency: str | None = None,
+    processing: Account | None = None,
+    counterparties_by_id: Mapping[UUID, AccountLike] | None = None,
+) -> list[JournalEntry]:
+    """Batch-create single-leg transfer journal entries onto the user's Processing (1199) account (#3395)."""
+    if not requests:
+        return []
+    target_base = Currency.of(base_currency).code if base_currency else Currency.of(requests[0].currency).code
+    resolved_processing = processing or await get_or_create_processing_account(db, user_id, currency=target_base)
+    proc_ccy = Currency.of(resolved_processing.currency).code
+    if base_currency is not None and proc_ccy != target_base:
+        raise ProcessingCurrencyConflictError(
+            f"Processing account currency is {proc_ccy}; got base currency {target_base}"
+        )
+
+    accounts = (
+        counterparties_by_id
+        if counterparties_by_id is not None
+        else await list_accounts_by_ids(db, user_id=user_id, account_ids={req.account_id for req in requests})
+    )
+    commands: list[SystemJournalCommandSpec] = []
+    for req in requests:
+        lines_data, operation = _transfer_lines_and_operation(
+            req,
+            processing_id=resolved_processing.id,
+            proc_ccy=proc_ccy,
+            counterparty=accounts.get(req.account_id),
+            has_base_currency=base_currency is not None,
+        )
+        commands.append(
+            SystemJournalCommandSpec(
+                entry_date=req.txn_date,
+                memo=fit_journal_memo(f"Transfer {req.direction}: {req.description}"),
+                lines_data=lines_data,
+                operation=operation,
+                source_id=req.source_id,
+                source_type=JournalEntrySourceType.SYSTEM,
+                post_immediately=True,
+            )
+        )
+    return await submit_system_journal_entries(db, user_id=user_id, commands=commands, base_currency=proc_ccy)
 
 
 async def get_processing_balance(db: AsyncSession, user_id: UUID, *, currency: str) -> Decimal:

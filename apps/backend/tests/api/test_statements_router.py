@@ -807,7 +807,7 @@ async def test_upload_statement_releases_db_transaction_during_s3_and_handles_co
 
 
 async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliation(
-    client: AsyncClient, db, test_user
+    client: AsyncClient, db, db_engine, test_user
 ) -> None:
     from uuid import uuid4
 
@@ -893,8 +893,13 @@ async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliat
     await persist_statement_extraction_result(db, statement=stmt, result=reconciled_res, source_trace_record_id=uuid4())
     await db.commit()
 
-    resp = await client.get(f"/statements/{stmt.id}/review")
+    from tests.query_budget import capture_sql
+
+    with capture_sql(db_engine, normalize=True) as review_sql:
+        resp = await client.get(f"/statements/{stmt.id}/review")
     assert resp.status_code == status.HTTP_200_OK, resp.text
+    result_record_queries = [q for q in review_sql if "FROM statement_extraction_results" in q]
+    assert len(result_record_queries) == 1, result_record_queries
     body = resp.json()
     calibers = {obs["caliber"]: obs for obs in body["caliber_observations"]}
     assert {"header_summary", "reconciled"} <= set(calibers)
