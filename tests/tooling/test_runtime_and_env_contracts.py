@@ -755,7 +755,9 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
 
 
 def test_backend_image_exports_manifest_and_entrypoints_assert_env() -> None:
-    """Backend Dockerfile exports the canonical SDK manifest and both entrypoints run `config assert`."""
+    """Backend Dockerfile exports the canonical SDK manifest and both entrypoints run fail-closed assert_env."""
+    from infra2_sdk.config import EnvironmentManifest, EnvironmentTier, assert_env
+
     dockerfile = (ROOT / "apps/backend/Dockerfile").read_text(encoding="utf-8")
     assert "infra2_sdk.config export src.config:Settings" in dockerfile
     assert "--json /app/required-env.generated.json" in dockerfile
@@ -764,14 +766,63 @@ def test_backend_image_exports_manifest_and_entrypoints_assert_env() -> None:
         encoding="utf-8"
     )
     assert "infra2_sdk.config assert /app/required-env.generated.json" in api_entry
+    assert (
+        "infra2_sdk.config assert /app/required-env.generated.json --deployed"
+        in api_entry
+    )
 
     worker_entry = (
         ROOT / "apps/backend/scripts/prefect_worker_entrypoint.sh"
     ).read_text(encoding="utf-8")
-    assert (
-        "infra2_sdk.config assert /app/required-env.generated.json --deployed"
-        in worker_entry
+    assert "_BACKEND_HTTP_OR_OPTIONAL_WORKER_ENVS" in worker_entry
+    assert "assert_env(worker_manifest" in worker_entry
+
+    # Simulate Staging/Production prefect-worker env from infra2 compose (omits HTTP-only decision vars & OTEL).
+    worker_excluded = frozenset(
+        {
+            "API_RATE_LIMIT_REQUESTS",
+            "CORS_ORIGINS",
+            "DEBUG",
+            "NEXT_PUBLIC_APP_URL",
+            "OPENPANEL_API_URL",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_RESOURCE_ATTRIBUTES",
+        }
     )
+    manifest = EnvironmentManifest.from_file(
+        ROOT / "common/runtime/required-env.generated.json"
+    )
+    worker_manifest = manifest.model_copy(
+        update={
+            "fields": tuple(f for f in manifest.fields if f.env not in worker_excluded)
+        }
+    )
+    base_worker_env = {
+        "ENVIRONMENT": "staging",
+        "DATABASE_URL": "postgresql+asyncpg://user:pass@db:5432/app",
+        "S3_ENDPOINT": "http://s3:9000",
+        "S3_PUBLIC_ENDPOINT": "https://s3.example.test",
+        "S3_BUCKET": "statements-staging",
+        "S3_ACCESS_KEY": "ak",
+        "S3_SECRET_KEY": "sk",
+        "S3_PRESIGN_EXPIRY_SECONDS": "900",
+        "SECRET_KEY": "x" * 32,
+        "LLM_PROVIDER": "zai",
+        "PREFECT_API_URL": "http://prefect:4200/api",
+        "OTEL_SERVICE_NAME": "finance-report-worker",
+        "GIT_COMMIT_SHA": "abcdef1",
+        "CONFIGURATION_SHA256": "deadbeef" * 8,
+    }
+    assert_env(worker_manifest, environ=base_worker_env, tier=EnvironmentTier.STAGING)
+    assert_env(
+        worker_manifest,
+        environ={**base_worker_env, "ENVIRONMENT": "production"},
+        tier=EnvironmentTier.PRODUCTION,
+    )
+    for required_worker_key in ("PREFECT_API_URL", "DATABASE_URL", "S3_BUCKET"):
+        broken = {k: v for k, v in base_worker_env.items() if k != required_worker_key}
+        with pytest.raises(ValueError, match=required_worker_key):
+            assert_env(worker_manifest, environ=broken, tier=EnvironmentTier.STAGING)
 
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "ENVIRONMENT: ${ENVIRONMENT:-development}" in compose

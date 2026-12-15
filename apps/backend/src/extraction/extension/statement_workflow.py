@@ -10,6 +10,7 @@ import asyncio
 import os
 from uuid import UUID
 
+from infra2_sdk.config import EnvironmentTier
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -33,6 +34,7 @@ from src.extraction.extension.statement_validation import (
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountLike
 from src.observability import get_logger, safe_error_message
+from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
 
@@ -101,7 +103,7 @@ def request_tenant_statistics_refresh(db: AsyncSession) -> None:
     PostgreSQL make no request.
     """
     global _refresh_task, _refresh_requested
-    if settings.environment == "testing" or os.environ.get("ENVIRONMENT") == "testing":
+    if resolve_tier_or_production(os.environ.get("ENVIRONMENT") or settings.environment) is EnvironmentTier.LOCAL_TEST:
         return
     bind = db.get_bind()
     if bind is None or bind.dialect.name != "postgresql":

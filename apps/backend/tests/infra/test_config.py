@@ -238,3 +238,18 @@ def test_runtime_env_llm_alias_retired_provider_and_base_url(monkeypatch) -> Non
 
     both = _llm_settings(monkeypatch, LLM_PROVIDER="canon-provider", AI_PROVIDER="legacy-provider")
     assert both.ai_provider == "canon-provider"
+
+
+@pytest.mark.no_db
+def test_telemetry_contract_resolves_alias_and_fails_closed_on_unknown_tier(monkeypatch) -> None:
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=production")
+    assert Settings(_env_file=None).environment == "prod"
+
+    monkeypatch.setenv("ENVIRONMENT", "prod-eu")
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.version=abc")
+    with pytest.raises(ValidationError, match="deployment.environment"):
+        Settings(_env_file=None)

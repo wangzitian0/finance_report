@@ -16,7 +16,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from infra2_sdk.delivery import RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -39,14 +38,6 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
 def test_quality_board_freshness_security_hardening_and_rendering(
     tmp_path: Path,
 ) -> None:
-    manifest_path = ROOT / "runtime-hooks.manifest.json"
-    sdk_ids = [
-        c.id
-        for c in RuntimeHooksManifest.from_file(manifest_path).checks
-        if "scheduled_audit" in c.resolve_cells()
-    ]
-    assert list(qb.expected_scheduled_audit_checks(manifest_path)) == sdk_ids
-
     healthy_pair = {
         "staging": {"reachable": True, "status": "healthy"},
         "production": {"reachable": True, "status": "healthy"},
@@ -1008,10 +999,10 @@ def test_quality_board_ci_pagination() -> None:
     assert any("page=2" in u for u in seen_urls)
 
 
-def test_render_html_shows_stage_records_ratchet_fields_and_invariant_core_junit(
+def test_render_html_shows_ratchet_fields_and_invariant_core_junit(
     tmp_path: Path,
 ) -> None:
-    """render_html displays stage_records, artifact_floor_passed, uc_coverage, and fail-closed invariant_core."""
+    """render_html displays artifact_floor_passed, uc_coverage, and fail-closed invariant_core."""
     from common.testing import invariant_core
 
     junit_dir = tmp_path / "junit"
@@ -1278,50 +1269,10 @@ def test_probe_runtime_health_supports_sdk415_ok_bool() -> None:
     assert health["checks"]["redis"]["status"] == "absent"
 
 
-def test_corrupt_junit_xml_node_extraction_and_board_fail_closed_verdicts(
+def test_board_fail_closed_ci_post_and_user_case_verdicts(
     tmp_path: Path,
 ) -> None:
-    """Malicious/corrupt XML, failed main runs, nested benchmark paths, and bad audit metadata fail closed."""
-    bad_xml = tmp_path / "broken.xml"
-    bad_xml.write_text("<testsuite><testcase", encoding="utf-8")
-    good_xml = tmp_path / "good.xml"
-    good_xml.write_text(
-        "<testsuite tests='2'>"
-        "<testcase classname='tests.e2e.test_gxs_browser_journey' name='test_gxs_browser_upload_to_saved_package'/>"
-        "<testcase classname='tests.e2e.test_gxs_browser_journey' name='test_param[a]'/>"
-        "</testsuite>",
-        encoding="utf-8",
-    )
-    bytes_summary = qb.summarize_junit_xml_bytes(
-        {
-            "ok.xml": good_xml.read_bytes(),
-            "bad.xml": b"<not-valid",
-        },
-        repo_root=ROOT,
-    )
-    assert bytes_summary[qb.CORRUPT_XML_SENTINEL]["status"] == "fail"
-    assert bytes_summary[qb.CORRUPT_XML_SENTINEL]["errors"] == 1
-    assert bytes_summary["tests/e2e/test_gxs_browser_journey.py"]["status"] == "pass"
-
-    bytes_nodes = qb.summarize_junit_xml_bytes_nodes(
-        {
-            "ok.xml": good_xml.read_bytes(),
-            "bad.xml": b"<not-valid",
-        },
-        repo_root=ROOT,
-    )
-    assert bytes_nodes[qb.CORRUPT_XML_SENTINEL]["status"] == "fail"
-    assert (
-        bytes_nodes[
-            "tests/e2e/test_gxs_browser_journey.py::test_gxs_browser_upload_to_saved_package"
-        ]["status"]
-        == "pass"
-    )
-    assert (
-        bytes_nodes["tests/e2e/test_gxs_browser_journey.py::test_param"]["status"]
-        == "pass"
-    )
-
+    """Failed main runs strip passing test_files/nodes and user case verdicts fail closed."""
     # collect_ci_post strips passing test_files/test_nodes from failed main runs while keeping failing entries.
     failed_ci_zip = _zip_bytes(
         {

@@ -76,7 +76,9 @@ def get_namespace(
 ) -> str:
     """Derive a bounded test namespace from env overrides, current git branch, or working tree path."""
     branch = branch_name if branch_name is not None else os.environ.get("BRANCH_NAME")
-    workspace = workspace_id if workspace_id is not None else os.environ.get("WORKSPACE_ID")
+    workspace = (
+        workspace_id if workspace_id is not None else os.environ.get("WORKSPACE_ID")
+    )
 
     if branch:
         namespace = sanitize_namespace(branch)
@@ -97,8 +99,12 @@ def get_namespace(
         git_branch = result.stdout.strip()
         if git_branch:
             namespace = sanitize_namespace(git_branch)
-            path_hash = hashlib.sha256(str(cwd_getter().absolute()).encode()).hexdigest()[:8]
-            return shorten_identifier(f"{namespace}_{path_hash}", MAX_NAMESPACE_LENGTH, separator="_")
+            path_hash = hashlib.sha256(
+                str(cwd_getter().absolute()).encode()
+            ).hexdigest()[:8]
+            return shorten_identifier(
+                f"{namespace}_{path_hash}", MAX_NAMESPACE_LENGTH, separator="_"
+            )
     except Exception:  # noqa: BLE001
         pass
 
@@ -138,7 +144,9 @@ def _namespace_lock(active_namespaces_file: Path, *, exclusive: bool) -> Iterato
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
-def _load_namespace_leases(active_namespaces_file: Path = ACTIVE_NAMESPACES_FILE) -> dict[str, list[int]]:
+def _load_namespace_leases(
+    active_namespaces_file: Path = ACTIVE_NAMESPACES_FILE,
+) -> dict[str, list[int]]:
     if not active_namespaces_file.exists():
         return {}
     try:
@@ -183,7 +191,9 @@ def _save_namespace_leases(
         raise
 
 
-def load_active_namespaces(active_namespaces_file: Path = ACTIVE_NAMESPACES_FILE) -> list[str]:
+def load_active_namespaces(
+    active_namespaces_file: Path = ACTIVE_NAMESPACES_FILE,
+) -> list[str]:
     """Return sorted active namespaces whose holder PIDs are still alive."""
     if not active_namespaces_file.exists():
         return []
@@ -231,7 +241,9 @@ def unregister_namespace(
         _save_namespace_leases(leases, active_namespaces_file, cache_dir)
 
 
-def extract_dirty_table(statement: str, known_tables: Collection[str] | None = None) -> str | None:
+def extract_dirty_table(
+    statement: str, known_tables: Collection[str] | None = None
+) -> str | None:
     """Return the lowercase dirty table name, ``'__ALL__'`` when unknown/multi-table, or ``None`` for reads."""
     cleaned = _LEADING_SQL_COMMENT_RE.sub("", statement)
     kw_match = _LEADING_SQL_KEYWORD_RE.match(cleaned)
@@ -255,7 +267,9 @@ def extract_dirty_table(statement: str, known_tables: Collection[str] | None = N
     return table_name
 
 
-def _psql_connection_params(database_url: str | None = None) -> tuple[str, str, str, str]:
+def _psql_connection_params(
+    database_url: str | None = None,
+) -> tuple[str, str, str, str]:
     raw_url = (database_url or os.environ.get("DATABASE_URL") or "").strip()
     if raw_url:
         parsed = urlparse(raw_url)
@@ -282,7 +296,21 @@ def _run_psql(
     if password:
         env["PGPASSWORD"] = password
     flags = ["-t", "-A"] if tuples_only else []
-    cmd = ["psql", "-w", "-h", host, "-p", port, "-U", user, "-d", "postgres", *flags, "-c", sql]
+    cmd = [
+        "psql",
+        "-w",
+        "-h",
+        host,
+        "-p",
+        port,
+        "-U",
+        user,
+        "-d",
+        "postgres",
+        *flags,
+        "-c",
+        sql,
+    ]
     try:
         return subprocess.run(
             cmd,
@@ -309,17 +337,6 @@ def is_live_ephemeral_pid(namespace: str | None) -> bool:
         return False
     match = re.fullmatch(r"(?:preflight|mutation)_(\d+)", namespace)
     return bool(match and _is_pid_alive(int(match.group(1))))
-
-
-def is_ephemeral_db_name(db_name: str) -> bool:
-    """Return True when ``db_name`` belongs to a temporary preflight, mutation, or planner run."""
-    return db_name.startswith(
-        (
-            f"{TEST_DB_PREFIX}preflight_",
-            f"{TEST_DB_PREFIX}mutation_",
-            f"{TEST_DB_PREFIX}planner_seq_",
-        )
-    )
 
 
 def active_worktree_db_names(repo_root: Path | None = None) -> set[str]:
@@ -375,7 +392,11 @@ def _matches_active_worktree_db(db_name: str, worktree_dbs: set[str]) -> bool:
         return True
     if "_gw" in db_name:
         prefix = db_name.rsplit("_gw", 1)[0]
-        return any(wt_db[: len(prefix)] == prefix for wt_db in worktree_dbs if len(wt_db) >= len(prefix))
+        return any(
+            wt_db[: len(prefix)] == prefix
+            for wt_db in worktree_dbs
+            if len(wt_db) >= len(prefix)
+        )
     return False
 
 
@@ -414,39 +435,16 @@ def drop_database(
         return False
     if dry_run:
         return True
-    res = _run_psql(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);', database_url=database_url)
-    return res is not None and res.returncode == 0
-
-
-def drop_namespace_databases(namespace: str, *, database_url: str | None = None) -> int:
-    """Drop ephemeral databases created for ``namespace`` (including ``_gw*`` workers)."""
-    if not namespace or os.environ.get("KEEP_TEST_DB") == "1":
-        return 0
-    try:
-        safe = sanitize_namespace(namespace)
-    except ValueError:
-        return 0
-    prefix = get_test_db_name(safe)
-    escaped = prefix.replace("\\", "\\\\").replace("_", "\\_")
     res = _run_psql(
-        f"SELECT datname FROM pg_database WHERE datname = '{prefix}' OR datname LIKE '{escaped}\\_gw%' ESCAPE '\\';",
-        database_url=database_url,
-        tuples_only=True,
+        f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);', database_url=database_url
     )
-    if res is None or res.returncode != 0:
-        return 0
-    dropped = 0
-    for name in (line.strip() for line in res.stdout.splitlines() if line.strip()):
-        if drop_database(name, database_url=database_url):
-            dropped += 1
-    return dropped
+    return res is not None and res.returncode == 0
 
 
 def reap_orphaned_test_databases(
     *,
     dry_run: bool = False,
     clean_all: bool = False,
-    ephemeral_only: bool = False,
     repo_root: Path | None = None,
     database_url: str | None = None,
 ) -> tuple[int, int]:
@@ -454,16 +452,12 @@ def reap_orphaned_test_databases(
     databases = list_test_databases(database_url=database_url)
     if not databases:
         return 0, 0
-    if ephemeral_only and not any(is_ephemeral_db_name(db) for db in databases):
-        return 0, len(databases)
     active_dbs = list_active_databases(database_url=database_url)
     active_namespaces = set(load_active_namespaces())
-    worktree_dbs = set() if clean_all or ephemeral_only else active_worktree_db_names(repo_root)
+    worktree_dbs = set() if clean_all else active_worktree_db_names(repo_root)
     reaped = 0
     for db in databases:
         if db in active_dbs:
-            continue
-        if ephemeral_only and not is_ephemeral_db_name(db):
             continue
         if not clean_all:
             if _matches_active_worktree_db(db, worktree_dbs):
@@ -483,10 +477,16 @@ def reap_orphaned_test_databases(
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for listing or reaping orphaned test databases."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true", help="List databases without dropping")
-    parser.add_argument("--all", action="store_true", help="Drop all idle test databases")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="List databases without dropping"
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="Drop all idle test databases"
+    )
     args = parser.parse_args(argv)
-    reaped, total = reap_orphaned_test_databases(dry_run=args.dry_run, clean_all=args.all)
+    reaped, total = reap_orphaned_test_databases(
+        dry_run=args.dry_run, clean_all=args.all
+    )
     action = "Would drop" if args.dry_run else "Dropped"
     print(f"db_isolation: {action} {reaped}/{total} test database(s).")
     return 0

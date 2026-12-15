@@ -575,9 +575,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         commands=(("echo", "ok"),),
         why="pass",
     )
-    res = preflight.run_checks(
-        [pass_check], changed_files=["foo.py"], runner=lambda _a, _c: 0, ci=True
-    )
+    res = preflight.run_checks([pass_check], runner=lambda _a, _c: 0, ci=True)
     assert len(res) == 1 and res[0].ok
     out = capsys.readouterr().out
     assert (
@@ -593,9 +591,7 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         commands=(("echo", "fail"),),
         why="fail why",
     )
-    fres = preflight.run_checks(
-        [fail_check], changed_files=["foo.py"], runner=lambda _a, _c: 1, ci=True
-    )
+    fres = preflight.run_checks([fail_check], runner=lambda _a, _c: 1, ci=True)
     assert not fres[0].ok
     fout = capsys.readouterr().out
     assert "::error::Gate test-fail failed: fail why" in fout
@@ -655,11 +651,6 @@ def test_preflight_ci_logging_quiet_timeout_and_child_env(
         assert preflight._default_quiet_runner(["sleep", "9"], cwd="/tmp") == 124
         assert "timed out after 180s" in capsys.readouterr().out
 
-    monkeypatch.delenv("TEST_NAMESPACE", raising=False)
-    assert preflight._child_env()["TEST_NAMESPACE"].startswith("preflight_")
-    monkeypatch.setenv("TEST_NAMESPACE", "explicit_ns")
-    assert preflight._child_env()["TEST_NAMESPACE"] == "explicit_ns"
-
 
 def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -695,7 +686,6 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
     )
     res = preflight.run_checks(
         [mutating],
-        changed_files=("dirty file.txt",),
         runner=lambda _a, cwd: (Path(cwd) / "dirty file.txt").write_text(
             "v2\n", encoding="utf-8"
         )
@@ -899,7 +889,7 @@ def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
                 f"Exact classifier path missing: {path_str}"
             )
     for prefix_tuple in (
-        classifier.LIGHTWEIGHT_PREFIXES,
+        matrix.CI_LIGHTWEIGHT_PREFIXES,
         classifier.IMAGE_BUILD_PREFIXES,
     ):
         for prefix in prefix_tuple:

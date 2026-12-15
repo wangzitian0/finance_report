@@ -20,11 +20,11 @@ LOCAL_TIERS = frozenset({EnvironmentTier.LOCAL_DEV, EnvironmentTier.LOCAL_TEST, 
 
 
 def is_protected_tier(environment: str) -> bool:
-    """Return True when ``environment`` resolves strictly to staging or production."""
+    """Return True when ``environment`` resolves to staging/production or fails closed on unknown values."""
     try:
         return resolve_tier(environment) in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}
     except ValueError:
-        return False
+        return True
 
 
 EMPTY_FALLBACK_FIELDS = frozenset(
@@ -329,7 +329,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _require_telemetry_contract_in_deployed_envs(self) -> "Settings":
         environment = self.environment.strip().lower()
-        if not is_protected_tier(environment) or not self.otel_exporter_otlp_endpoint:
+        try:
+            tier = resolve_tier(environment)
+        except ValueError:
+            tier = EnvironmentTier.PRODUCTION
+        if tier not in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION} or not self.otel_exporter_otlp_endpoint:
             return self
         attrs = parse_key_value_pairs(self.otel_resource_attributes)
         tag_pairs = [
@@ -345,11 +349,11 @@ class Settings(BaseSettings):
                 "the canonical infra2 environment SSOT."
             )
         for tag_key, declared in tag_pairs:
-            if declared != environment:
+            if declared != tier.value:
                 raise ValueError(
                     "Telemetry contract violation: OTEL_RESOURCE_ATTRIBUTES declares "
-                    f"{tag_key}={declared!r} but the running environment is "
-                    f"{environment!r} — telemetry would be attributed to the wrong tier "
+                    f"{tag_key}={declared!r} but the running environment resolves to "
+                    f"{tier.value!r} — telemetry would be attributed to the wrong tier "
                     "(#1828 G-telemetry-tag-consistent). infra2 issues the tag at deploy; "
                     "see the canonical infra2 environment SSOT."
                 )

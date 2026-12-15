@@ -199,6 +199,7 @@ CHECKS: tuple[Check, ...] = (
         (
             "runtime-hooks.manifest.json",
             "common/runtime/env_manifests.py",
+            "common/runtime/required-env.generated.json",
             "apps/backend/src/config.py",
             "apps/frontend/required-env.manifest.json",
         ),
@@ -324,12 +325,6 @@ def changed_files(
     return sorted(out)
 
 
-def _child_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env.setdefault("TEST_NAMESPACE", f"preflight_{os.getpid()}")
-    return env
-
-
 def _exec_runner(argv: Sequence[str], cwd: str, *, quiet: bool = False) -> int:
     try:
         kwargs = (
@@ -338,7 +333,6 @@ def _exec_runner(argv: Sequence[str], cwd: str, *, quiet: bool = False) -> int:
         proc = subprocess.run(
             list(argv),
             cwd=cwd,
-            env=_child_env(),
             check=False,
             timeout=DEFAULT_SUBPROCESS_TIMEOUT,
             **kwargs,
@@ -413,7 +407,6 @@ def _run_captured_commands(
             proc = subprocess.run(
                 list(cmd),
                 cwd=cwd,
-                env=_child_env(),
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -438,7 +431,6 @@ def _run_captured_commands(
 def run_checks(
     checks: Sequence[Check],
     *,
-    changed_files: Sequence[str] = (),
     runner: Runner = _default_runner,
     python: str | None = None,
     ci: bool = False,
@@ -670,6 +662,12 @@ def _gate_owner_reservation_pin(repo_root: Path) -> int:
 
 
 def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
+    from common.runtime.env_manifests import runtime_hooks_gate_errors
+
+    errors = runtime_hooks_gate_errors(repo_root / "runtime-hooks.manifest.json")
+    if errors:
+        print("ERROR: " + "\n".join(errors), file=sys.stderr)
+        return 1
     proc = subprocess.run(
         [
             sys.executable,
@@ -815,36 +813,26 @@ def run(
         elif not ok:
             print(f"  [FAIL] {name}")
 
-    had_external_ns = "TEST_NAMESPACE" in os.environ
-    generated_ns = f"preflight_{os.getpid()}"
-    if not had_external_ns:
-        os.environ["TEST_NAMESPACE"] = generated_ns
-
     failed: list[str] = []
-    try:
-        if selected:
-            if not args.quiet:
-                msg = (
-                    f"preflight: running {len(selected)} named gate(s)..."
-                    if args.only
-                    else f"preflight: running {len(selected)} gate(s) for {len(files)} changed file(s)..."
-                )
-                print(msg)
-            results = run_checks(
-                selected,
-                changed_files=files,
-                runner=effective_runner,
-                ci=args.ci,
-                quiet=args.quiet,
-                repo_root=root,
+    if selected:
+        if not args.quiet:
+            msg = (
+                f"preflight: running {len(selected)} named gate(s)..."
+                if args.only
+                else f"preflight: running {len(selected)} gate(s) for {len(files)} changed file(s)..."
             )
-            for result in results:
-                _report_result(result.name, result.ok)
-                if not result.ok:
-                    failed.append(result.name)
-    finally:
-        if not had_external_ns:
-            os.environ.pop("TEST_NAMESPACE", None)
+            print(msg)
+        results = run_checks(
+            selected,
+            runner=effective_runner,
+            ci=args.ci,
+            quiet=args.quiet,
+            repo_root=root,
+        )
+        for result in results:
+            _report_result(result.name, result.ok)
+            if not result.ok:
+                failed.append(result.name)
 
     if failed:
         print(f"preflight: {len(failed)} gate(s) failed: {', '.join(failed)}")

@@ -53,11 +53,10 @@ Vault path convention: `secret/data/{project}/{environment}/{component}`
    (`Field(validation_alias=...)`).
 2. Regenerate `.env.example` and `common/runtime/required-env.generated.json`.
 3. Validate: `python -m common.runtime.env_manifests --check` (the CI gate).
-4. Name its producer in `config.ENV_SOURCE_CLASSES` (a side table, so no public
-   `Field()` changes): `human` → the operator puts the value in 1Password and the
+4. Name its producer in `apps/backend/src/config.py` `Settings` (`Field(..., json_schema_extra=...)` via `_f(..., source=...)`): `human` → the operator puts the value in 1Password and the
    deploy copies it into Vault; `runtime` → the deploy generates it; `decision` →
    infra2 states it in the compose env for `finance_report/app` (needs an infra2
-   compose PR); unlisted → `code` default, never stored. Regenerate the manifest
+   compose PR); omitted → `code` default, never stored. Regenerate the manifest
    (`python -m common.runtime.env_manifests`): infra2 renders its vault-agent
    template and policy from it, so there is no hand-written `secrets.ctmpl` to
    edit and no git pointer to update here.
@@ -82,7 +81,7 @@ ssh <vps-host> docker exec finance_report-backend env
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Variable not found | Wrong/missing source class in `config.ENV_SOURCE_CLASSES` (a `code` default is never rendered; a `decision` value must be in infra2's compose env) | Fix the class, regenerate the manifest; infra2 re-renders the template from it |
+| Variable not found | Wrong/missing `source=` metadata on `Settings` in `apps/backend/src/config.py` (a `code` default is never rendered; a `decision` value must be in infra2's compose env) | Fix the `source=` classification, regenerate the manifest; infra2 re-renders the template from it |
 | Vault render failed / "Waiting for secrets" timeout | `ENVIRONMENT` or `VAULT_ADDR`/AppRole creds missing in container | Fix the Dokploy ENV; re-run `infra2` `reconcile-iac-inputs.yml` / `SyncPipeline` v2 if creds absent |
 | `NEXT_PUBLIC_` empty in browser | Not in Dockerfile ARG | Add ARG + ENV, rebuild |
 | CORS error | `CORS_ORIGINS` mismatch — a `decision` value stated in infra2's compose env, not in Vault | Change it in the infra2 compose / `compose_env_overrides` and redeploy |

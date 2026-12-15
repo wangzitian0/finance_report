@@ -11,12 +11,9 @@ from pathlib import Path
 
 from common.testing.matrix import (
     CI_DEFINITION_PATHS as CI_DEFINITION_PATHS,
-    CI_LIGHTWEIGHT_PREFIXES,
     classify_ci_path,
 )
 from common.testing.preflight import API_TYPES_INPUT_GLOBS
-
-LIGHTWEIGHT_PREFIXES = CI_LIGHTWEIGHT_PREFIXES
 
 IMAGE_BUILD_EXACT = frozenset(
     {
