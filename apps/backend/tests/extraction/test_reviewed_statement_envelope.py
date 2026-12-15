@@ -4,18 +4,23 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import DBAPIError
 
 from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.orm.trace_record import TraceRecordParentRow
+from src.database import get_db
+from src.deps import DbSession, ReadDbSession
 from src.extraction import BankStatementStatus
 from src.extraction.base.result import (
     ExtractedPositionFact,
     ExtractedTransactionFact,
     ExtractionMethod,
     SourceProvenance,
+    StatementBalanceFact,
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
@@ -496,3 +501,116 @@ async def test_position_snapshot_missing_institution_can_confirm_reviewed_envelo
     assert statement.institution == "Interactive Brokers"
     assert contribution.is_authoritative is True
     assert contribution.account_id == account.id
+
+
+async def test_multi_currency_statement_is_not_single_currency_envelope_reviewable():
+    """Multi-currency ledgers must never advertise or require a single-currency envelope."""
+
+    def _txn(fact_id: str, currency: str) -> ExtractedTransactionFact:
+        return ExtractedTransactionFact(
+            fact_id=fact_id,
+            transaction_date=date(2026, 1, 2),
+            description=f"Transfer {currency}",
+            amount=Decimal("10.00"),
+            direction="IN",
+            currency=currency,
+            balance_after=None,
+            confidence=Decimal("0.90"),
+        )
+
+    def _result(
+        *,
+        balances: tuple[StatementBalanceFact, ...],
+        statement_currency: str | None,
+        transactions: tuple[ExtractedTransactionFact, ...],
+        balance_validated: bool | None,
+        confidence: Decimal,
+    ) -> StatementExtractionResult:
+        return StatementExtractionResult.create(
+            producer_version="llm@1",
+            source_content_digest="a" * 64,
+            source_type=StatementSourceType.BANK,
+            evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+            institution="Silk Road Banking",
+            account_last4="0004",
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31),
+            balances=balances,
+            transactions=transactions,
+            positions=(),
+            confidence=confidence,
+            balance_validated=balance_validated,
+            warnings=(),
+            review_reasons=("multi-currency statement",),
+            provenance=SourceProvenance(
+                intake_mode="pdf", method=ExtractionMethod.LIVE_LLM, provider="zai", model="glm-5.3-flash"
+            ),
+            statement_currency=statement_currency,
+        )
+
+    single_balance_multi_ccy = _result(
+        balances=(StatementBalanceFact(currency="HKD", opening=Decimal("100.00"), closing=Decimal("110.00")),),
+        statement_currency="HKD",
+        transactions=(_txn("txn-hkd", "HKD"), _txn("txn-usd", "USD")),
+        balance_validated=True,
+        confidence=Decimal("0.70"),
+    )
+    missing_balance_multi_ccy = _result(
+        balances=(),
+        statement_currency=None,
+        transactions=(_txn("txn-hkd", "HKD"), _txn("txn-usd", "USD")),
+        balance_validated=None,
+        confidence=Decimal("0.90"),
+    )
+    mismatched_single_ccy = _result(
+        balances=(StatementBalanceFact(currency="HKD", opening=Decimal("100.00"), closing=Decimal("110.00")),),
+        statement_currency="HKD",
+        transactions=(_txn("txn-usd", "USD"),),
+        balance_validated=True,
+        confidence=Decimal("0.70"),
+    )
+
+    assert supports_reviewed_statement_envelope(single_balance_multi_ccy) is False
+    assert supports_reviewed_statement_envelope(missing_balance_multi_ccy) is False
+    assert supports_reviewed_statement_envelope(mismatched_single_ccy) is False
+
+
+async def test_db_session_dependency_commits_before_http_response_start():
+    """DbSession and ReadDbSession use function scope so commit finishes before HTTP status is sent."""
+    from typing import get_args
+
+    assert get_args(DbSession)[1].scope == "function"
+    assert get_args(ReadDbSession)[1].scope == "function"
+
+    events: list[str] = []
+
+    async def _fake_db():
+        try:
+            yield object()
+            events.append("commit")
+        finally:
+            events.append("close")
+
+    app = FastAPI()
+
+    @app.delete("/retire", status_code=204)
+    async def _retire(_db: DbSession):
+        events.append("handler")
+
+    app.dependency_overrides[get_db] = _fake_db
+
+    async def _asgi_recorder(scope, receive, send):
+        async def _send_wrapper(message):
+            if message["type"] == "http.response.start":
+                events.append(f"response:{message['status']}")
+            await send(message)
+
+        await app(scope, receive, _send_wrapper)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_asgi_recorder), base_url="http://testserver"
+    ) as client:
+        response = await client.delete("/retire")
+
+    assert response.status_code == 204
+    assert events == ["handler", "commit", "close", "response:204"]

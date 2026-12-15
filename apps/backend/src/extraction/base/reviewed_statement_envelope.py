@@ -34,6 +34,14 @@ def supports_reviewed_statement_envelope(
         )
     if result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER:
         return False
+    explicit_txn_currencies = {txn.currency for txn in result.transactions if txn.currency is not None}
+    if len(explicit_txn_currencies) > 1 or len(result.balances) > 1:
+        return False
+    declared_currency = result.statement_currency or (
+        result.balances[0].currency if len(result.balances) == 1 else None
+    )
+    if declared_currency is not None and any(c != declared_currency for c in explicit_txn_currencies):
+        return False
     if result.missing_required_facts:
         return set(result.missing_required_facts) <= _ENVELOPE_REVIEWABLE_FACTS
     requires_promotion_review = (
