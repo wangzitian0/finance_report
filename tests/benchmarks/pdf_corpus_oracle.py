@@ -1387,6 +1387,58 @@ def _run_offline_fixture(spec: CorpusStatementSpec) -> dict[str, Any]:
     }
 
 
+_TRANSIENT_ORACLE_ERRORS = (
+    httpx.RemoteProtocolError,
+    httpx.ReadError,
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+)
+_ORACLE_RETRY_BACKOFFS: tuple[float, ...] = (0.5, 1.5)
+
+
+class _RetryingOracleClient:
+    """Thin wrapper over httpx.Client retrying idempotent GET/DELETE across Cloudflare socket drops."""
+
+    def __init__(self, inner: httpx.Client) -> None:
+        self._inner = inner
+
+    @property
+    def headers(self) -> httpx.Headers:
+        return self._inner.headers
+
+    def __enter__(self) -> _RetryingOracleClient:
+        self._inner.__enter__()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self._inner.__exit__(*args)
+
+    def _call_with_retry(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        fn = getattr(self._inner, method)
+        for attempt in range(len(_ORACLE_RETRY_BACKOFFS) + 1):
+            call_kwargs = dict(kwargs)
+            if attempt > 0:
+                hdrs = dict(call_kwargs.get("headers") or {})
+                hdrs["Connection"] = "close"
+                call_kwargs["headers"] = hdrs
+            try:
+                return fn(url, **call_kwargs)
+            except _TRANSIENT_ORACLE_ERRORS:
+                if attempt >= len(_ORACLE_RETRY_BACKOFFS):
+                    raise
+                time.sleep(_ORACLE_RETRY_BACKOFFS[attempt])
+        raise AssertionError("unreachable")
+
+    def get(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._call_with_retry("get", url, **kwargs)
+
+    def delete(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._call_with_retry("delete", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._inner.post(url, **kwargs)
+
+
 def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]:
     t0 = time.perf_counter()
     stmt_id: str | None = None
@@ -1398,7 +1450,13 @@ def _run_live_fixture(app_url: str, spec: CorpusStatementSpec) -> dict[str, Any]
     failures: list[str] = []
     error_message: str | None = None
     try:
-        with httpx.Client(base_url=app_url.rstrip("/"), timeout=180.0) as client:
+        with _RetryingOracleClient(
+            httpx.Client(
+                base_url=app_url.rstrip("/"),
+                timeout=180.0,
+                transport=httpx.HTTPTransport(retries=2),
+            )
+        ) as client:
             reg = client.post(
                 "/api/auth/register",
                 json={
