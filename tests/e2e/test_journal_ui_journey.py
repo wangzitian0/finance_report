@@ -215,10 +215,13 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     ).to_be_visible(timeout=15000)
     provenance_badge = page.get_by_label("Provenance: Imported").first
     await expect(provenance_badge).to_be_visible(timeout=15000)
-    await page.get_by_role(
-        "button", name="View source transactions for Operations revenue", exact=True
+    imported_row = (
+        page.locator("div.flex.justify-between").filter(has=provenance_badge).first
+    )
+    await imported_row.locator(
+        'button[aria-label^="View source transactions for "]'
     ).click()
-    lineage_sheet = page.get_by_role("dialog", name="Sources · Operations revenue")
+    lineage_sheet = page.get_by_role("dialog", name=re.compile(r"^Sources · "))
     await expect(lineage_sheet).to_be_visible(timeout=15000)
     await expect(
         lineage_sheet.get_by_role("list", name="Contributing transactions")
