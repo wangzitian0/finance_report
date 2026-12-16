@@ -205,18 +205,20 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     ).to_be_visible(timeout=15000)
 
     await page.goto(
-        get_url("/reports?tab=balance-sheet&end=2025-04-30&currency=SGD"),
+        get_url(
+            "/reports?tab=income-statement&start=2025-04-01&end=2025-04-30&currency=SGD"
+        ),
         wait_until="domcontentloaded",
     )
     await expect(
-        page.get_by_role("heading", name="Balance Sheet", exact=True)
+        page.get_by_role("heading", name="Income Statement", exact=True)
     ).to_be_visible(timeout=15000)
     provenance_badge = page.get_by_label("Provenance: Imported").first
     await expect(provenance_badge).to_be_visible(timeout=15000)
     await page.get_by_role(
-        "button", name="View source transactions for Operating Cash", exact=True
+        "button", name="View source transactions for Operations revenue", exact=True
     ).click()
-    lineage_sheet = page.get_by_role("dialog", name="Sources · Operating Cash")
+    lineage_sheet = page.get_by_role("dialog", name="Sources · Operations revenue")
     await expect(lineage_sheet).to_be_visible(timeout=15000)
     await expect(
         lineage_sheet.get_by_role("list", name="Contributing transactions")
