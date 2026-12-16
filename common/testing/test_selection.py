@@ -70,7 +70,7 @@ def run_pytest(
         marker,
     ]
     if workers > 1 and len(nodes) > 1:
-        flags.extend(("--numprocesses", str(workers)))
+        flags.extend(("--numprocesses", str(workers), "--maxschedchunk=1"))
     if junit_path is not None:
         resolved_junit = (
             junit_path if junit_path.is_absolute() else ROOT_DIR / junit_path

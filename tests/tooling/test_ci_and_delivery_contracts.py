@@ -1260,6 +1260,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     argv = calls[-1]
     assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
     assert matrix.CORE_E2E_PARALLELISM == 3
+    assert "--maxschedchunk=1" in argv
     nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
     assert nodes == matrix.core_e2e_selection()
 
@@ -1271,6 +1272,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
         == 0
     )
     assert workers_flag not in calls[-1]
+    assert "--maxschedchunk=1" not in calls[-1]
 
 
 # ---------------------------------------------------------------------------
