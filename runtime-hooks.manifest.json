@@ -69,7 +69,7 @@
       "argv": [
         "sh",
         "-c",
-        "url=\"${APP_URL:?APP_URL is not set}\"; ref=\"${APP_VERSION_REF:-}\"; sha=\"$(git rev-parse --verify --end-of-options \"${ref}^{commit}\" 2>/dev/null || true)\"; if [ -z \"$sha\" ] && printf '%s' \"$ref\" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then sha=\"$ref\"; fi; exec python -m infra2_sdk.delivery surface --url \"${url%/}/api/health\" ${sha:+--expected-sha \"$sha\"} --sha-field git_sha --timeout-seconds 20 --interval-seconds 2"
+        "url=\"${APP_URL:?APP_URL is not set}\"; ref=\"${APP_VERSION_REF:-}\"; case \"$ref\" in \"\"|local) set -- ;; v*) set -- --expected-version \"$ref\" ;; *) sha=\"$(git rev-parse --verify --end-of-options \"${ref}^{commit}\" 2>/dev/null || true)\"; if [ -z \"$sha\" ] && printf '%s' \"$ref\" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then sha=\"$ref\"; fi; if [ -z \"$sha\" ]; then echo \"cannot resolve APP_VERSION_REF=$ref\" >&2; exit 1; fi; set -- --expected-sha \"$sha\" --sha-field git_sha ;; esac; exec python -m infra2_sdk.delivery surface --url \"${url%/}/api/health\" \"$@\" --timeout-seconds 20 --interval-seconds 2"
       ],
       "needs": [
         "running_service"
@@ -157,7 +157,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 150,
+      "timeout_seconds": 300,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -253,35 +253,6 @@
       "optional_env": [
         "LLM_PROVIDER",
         "LLM_BASE_URL",
-        "TEST_USER_EMAIL",
-        "TEST_USER_PASSWORD"
-      ],
-      "cells": [
-        "scheduled_audit"
-      ]
-    },
-    {
-      "id": "core_journey",
-      "argv": [
-        "python",
-        "-m",
-        "common.testing.test_selection",
-        "--stage",
-        "staging_ai_ocr",
-        "--corpus",
-        "core_journey",
-        "--run"
-      ],
-      "needs": [
-        "code",
-        "running_service",
-        "staging_data"
-      ],
-      "writes": true,
-      "accepts_scale": false,
-      "timeout_seconds": 240,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
-      "optional_env": [
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
       ],

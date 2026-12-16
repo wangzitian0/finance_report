@@ -6,7 +6,6 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
-      - 'common/testing/invariant_core.py'
       - 'tests/fixtures/benchmarks/ratchet_policy.json'
       - 'runtime-hooks.manifest.json'
       - '.github/workflows/docs.yml'

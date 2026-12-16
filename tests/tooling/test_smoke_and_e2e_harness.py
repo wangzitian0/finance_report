@@ -1172,15 +1172,14 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
         released.append(state)
 
     monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", _fake_release)
-    monkeypatch.setattr(probe_mod, "_sdk_large_model", lambda: "gpt-test")
 
     fake_resp = MagicMock(
         status_code=200,
         text=(
-            'event: meta\ndata: {"model_name": "gpt-test"}\n\n'
+            'event: meta\ndata: {"model_name": "any-live-model"}\n\n'
             'event: delta\ndata: {"text": "Yes, I can answer finance questions."}\n\n'
         ),
-        headers={"X-Advisor-Metadata": json.dumps({"model": "gpt-test"})},
+        headers={"X-Advisor-Metadata": json.dumps({"model": "any-live-model"})},
     )
     mock_client = AsyncMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -1195,6 +1194,19 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
         mock_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-1"
     )
     assert released == [fake_state]
+
+    empty_model_resp = MagicMock(
+        status_code=200,
+        text='event: delta\ndata: {"text": "Yes."}\n\n',
+        headers={},
+    )
+    mock_empty_client = AsyncMock()
+    mock_empty_client.__aenter__ = AsyncMock(return_value=mock_empty_client)
+    mock_empty_client.__aexit__ = AsyncMock(return_value=False)
+    mock_empty_client.post = AsyncMock(return_value=empty_model_resp)
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_empty_client):
+        with pytest.raises(AssertionError, match="non-empty model_name"):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
 
 
 def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -> None:
@@ -1466,7 +1478,6 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
         probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
     )
     monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
-    monkeypatch.setattr(probe_mod, "_sdk_large_model", lambda: "gpt-test")
 
     mock_client = AsyncMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -1487,7 +1498,7 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
         and gate["error_code"] == "provider_rate_limited"
     )
 
-    # test_selection fast-fails LLM corpora (canary, audit_replay) with JUnit XML, but not core_journey.
+    # test_selection fast-fails LLM corpora (canary, audit_replay) with JUnit XML, but not deterministic core_e2e.
     canary_junit = artifacts_dir / "staging_ai_ocr_canary.junit.xml"
     assert (
         test_selection.main(
@@ -1503,7 +1514,7 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     called_stages: list[list[str]] = []
     assert (
         test_selection.main(
-            ["--stage", "staging_ai_ocr", "--corpus", "core_journey", "--run"],
+            ["--stage", "core_e2e", "--run"],
             runner=lambda argv, **_kw: (
                 called_stages.append(list(argv)),
                 SimpleNamespace(returncode=0),
@@ -1705,3 +1716,33 @@ def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> No
     assert "STRICT_E2E_GATES=1" in smoke.argv
     assert list(smoke.required_env) == ["PROD_SMOKE_EMAIL", "PROD_SMOKE_PASSWORD"]
     assert list(smoke.optional_env) == []
+
+
+def test_critical_skip_gate_fails_closed_on_any_skipped_e2e() -> None:
+    from tests.e2e.critical_skip_gate import (
+        critical_skip_failure_message,
+        should_convert_skip_to_failure,
+    )
+
+    for when in ("setup", "call", "teardown"):
+        assert (
+            should_convert_skip_to_failure(
+                strict_gates_enabled=True, skipped=True, when=when
+            )
+            is True
+        )
+    assert (
+        should_convert_skip_to_failure(
+            strict_gates_enabled=False, skipped=True, when="call"
+        )
+        is False
+    )
+    assert (
+        should_convert_skip_to_failure(
+            strict_gates_enabled=True, skipped=False, when="call"
+        )
+        is False
+    )
+    assert "tests/e2e/test_foo.py::test_bar" in critical_skip_failure_message(
+        "tests/e2e/test_foo.py::test_bar"
+    )

@@ -126,7 +126,7 @@ jobs:
           apps/backend/.venv/bin/python -m infra2_sdk.delivery doctor --cwd . --env-manifest common/runtime/required-env.generated.json --hooks-manifest runtime-hooks.manifest.json
           apps/backend/.venv/bin/python -m infra2_sdk.delivery run ci.pre
       - name: Set up frontend environment
-        if: needs.changes.outputs.frontend_changed == 'true' || github.event_name != 'pull_request'
+        if: needs.changes.outputs.frontend_changed == 'true' || needs.changes.outputs.openapi_inputs_changed == 'true' || github.event_name != 'pull_request'
         uses: ./.github/actions/setup-frontend-env
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -563,65 +563,6 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  frontend-playwright:
-    name: Frontend Playwright
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    needs: [changes, frontend-build]
-    # Runs the provider-free UI Playwright suite (chromium + mobile-chrome) and
-    # the hermetic telemetry emission project against a single next start server
-    # whenever frontend-build succeeded on PR/main frontend changes or manual dispatch.
-    if: >-
-      !cancelled()
-      && github.ref_type != 'tag'
-      && needs.changes.result == 'success'
-      && needs.frontend-build.result == 'success'
-      && (
-        github.event_name == 'workflow_dispatch'
-        || (needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true')
-      )
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up frontend environment
-        uses: ./.github/actions/setup-frontend-env
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Download Next.js build output
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-next-build
-          path: ${{ runner.temp }}
-
-      - name: Extract Next.js build output
-        run: tar -xzf "$RUNNER_TEMP/frontend-next-build.tar.gz"
-        working-directory: apps/frontend
-
-      - name: Install Frontend Playwright Browser
-        uses: ./.github/actions/install-playwright
-        with:
-          command: npx playwright
-          working-directory: apps/frontend
-
-      - name: Run Frontend Playwright Tests (UI + Mobile + Telemetry)
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: test-results/playwright-junit.xml
-        run: npm run test:e2e -- --reporter=line,html,junit
-        working-directory: apps/frontend
-
-      - name: Upload frontend Playwright test context
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-playwright-test-context
-          path: |
-            apps/frontend/test-results/
-            apps/frontend/playwright-report/
-          overwrite: true
-          retention-days: 14
-
   container-images:
     name: Build Staging Images
     runs-on: ubuntu-24.04
@@ -753,7 +694,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, frontend-playwright, tooling, container-images, lint]
+    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, tooling, container-images, lint]
     if: ${{ always() && github.ref_type != 'tag' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -779,65 +720,7 @@ jobs:
           | tooling | not included in backend coverage summary (`--no-cov`) | yes (contracts & tools) |
           | frontend-build | not included in coverage | yes (production build; typecheck runs in lint via `next typegen && tsc`) |
           | frontend-vitest | reports frontend Vitest coverage metrics | yes |
-          | frontend-playwright | not included in coverage | yes (browser UI + telemetry emission) |
           EOF
-
-      - name: Set up Python for invariant summary
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Download backend JUnit XML test contexts
-        if: ${{ always() && (needs.schema-migrations.result == 'success' || needs.schema-migrations.result == 'failure' || needs.backend.result == 'success' || needs.backend.result == 'failure' || needs.backend-integration.result == 'success' || needs.backend-integration.result == 'failure') }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          pattern: backend-*-test-context
-          path: telemetry-inputs/junit
-          merge-multiple: true
-
-      - name: Download frontend Vitest JUnit XML test context
-        if: ${{ always() && (needs.frontend-vitest.result == 'success' || needs.frontend-vitest.result == 'failure') }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-vitest-test-context
-          path: telemetry-inputs/junit/frontend
-
-      - name: Download frontend Playwright JUnit XML test context
-        if: ${{ always() && (needs.frontend-playwright.result == 'success' || needs.frontend-playwright.result == 'failure') }}
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-playwright-test-context
-          path: telemetry-inputs/junit/playwright
-
-      - name: Summarize invariant_core JUnit results
-        if: ${{ always() }}
-        run: |
-          EXPECT_ARGS=()
-          if [ "${{ needs.schema-migrations.result }}" = "success" ]; then
-            EXPECT_ARGS+=(--expect-lane schema-migrations)
-          fi
-          if [ "${{ needs.backend.result }}" = "success" ]; then
-            EXPECT_ARGS+=(--expect-lane backend)
-          fi
-          if [ "${{ needs.backend-integration.result }}" = "success" ]; then
-            EXPECT_ARGS+=(--expect-lane backend-integration)
-          fi
-          if [ "${{ needs.frontend-vitest.result }}" = "success" ]; then
-            EXPECT_ARGS+=(--expect-lane frontend-vitest)
-          fi
-          if [ "${#EXPECT_ARGS[@]}" -gt 0 ]; then
-            python -m common.testing.invariant_core \
-              --junit-dir telemetry-inputs/junit \
-              --output invariant-core-summary.json \
-              "${EXPECT_ARGS[@]}" --fail-on-error
-          else
-            python -m common.testing.invariant_core \
-              --junit-dir telemetry-inputs/junit \
-              --output invariant-core-summary.json
-          fi
 
       - name: Check job status
         if: ${{ always() }}
@@ -850,7 +733,6 @@ jobs:
           echo "Backend: ${{ needs.backend.result }}"
           echo "Frontend Build: ${{ needs.frontend-build.result }}"
           echo "Frontend Vitest: ${{ needs.frontend-vitest.result }}"
-          echo "Frontend Playwright: ${{ needs.frontend-playwright.result }}"
           echo "Tooling: ${{ needs.tooling.result }}"
           echo "Staging Images: ${{ needs.container-images.result }}"
           echo "Lint: ${{ needs.lint.result }}"
@@ -864,13 +746,6 @@ jobs:
           fi
           if [[ "${{ needs.tooling.result }}" != "success" && "${{ needs.tooling.result }}" != "skipped" ]]; then
             echo "::error::Tooling tests failed"
-            exit 1
-          fi
-          # / #1689: frontend-playwright (UI + telemetry
-          # emission on a single next start server) runs when frontend-build succeeds on
-          # frontend changes and workflow_dispatch, skipping redundant builds on backend-only commits.
-          if [[ "${{ needs.frontend-playwright.result }}" != "success" && "${{ needs.frontend-playwright.result }}" != "skipped" ]]; then
-            echo "::error::Frontend Playwright failed"
             exit 1
           fi
           # container-images runs on main pushes and workflow_dispatch even when
@@ -907,10 +782,8 @@ jobs:
                 exit 1
               fi
             fi
-            # : frontend-build is right-moved off PRs
-            # that touch no apps/frontend/** path (frontend_changed=false),
-            # which is a pass, not a gap — mirrors frontend-playwright's
-            # skip-is-a-pass clause below.
+            # frontend-build is right-moved off PRs that touch no
+            # apps/frontend/** path (frontend_changed=false), which is a pass.
             if [[ "${{ needs.frontend-build.result }}" != "success" && "${{ needs.frontend-build.result }}" != "skipped" ]]; then
               echo "::error::Frontend build/typecheck failed"
               exit 1

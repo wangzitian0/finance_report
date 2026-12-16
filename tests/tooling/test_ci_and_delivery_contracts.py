@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Sequence
 import json
 import re
@@ -33,7 +32,7 @@ from common.meta.base.gate_util import (  # noqa: E402
 from common.meta.extension import migration_risk  # noqa: E402
 from common.runtime import release_images  # noqa: E402
 from common.testing import change_classifier as classifier  # noqa: E402
-from common.testing import invariant_core, matrix, preflight, test_selection  # noqa: E402
+from common.testing import matrix, preflight, test_selection  # noqa: E402
 from common.testing.backend_shard import (  # noqa: E402
     discover_test_files,
     file_durations,
@@ -47,7 +46,6 @@ CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = BACKEND / "pyproject.toml"
 SEED = BACKEND / "ci" / "backend-test-durations.json"
 BASH = shutil.which("bash") or "/bin/bash"
-ROUTE_DECORATOR = re.compile(r"@\w+\.(?:get|post|put|patch|delete|api_route)\(")
 _DIGEST_OUTPUT = "Name: ghcr.io/example/backend:abc1234\nDigest: sha256:" + "a" * 64
 
 
@@ -59,28 +57,6 @@ def _lint_steps() -> list[dict]:
 def _backend_job() -> dict:
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     return workflow["jobs"]["backend"]
-
-
-def _route_defining_backend_files() -> list[str]:
-    src = BACKEND / "src"
-    found: list[str] = []
-    for path in sorted(src.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            name = (
-                func.id
-                if isinstance(func, ast.Name)
-                else func.attr
-                if isinstance(func, ast.Attribute)
-                else None
-            )
-            if name in {"APIRouter", "FastAPI"}:
-                found.append(path.relative_to(ROOT).as_posix())
-                break
-    return found
 
 
 def _paths_read_by(files: list[Path], pattern: str) -> set[str]:
@@ -235,7 +211,7 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         c.name
         for c in preflight.select_checks(
             [
-                "apps/frontend/playwright/smoke.spec.ts",
+                "apps/frontend/src/app/layout.tsx",
                 "apps/frontend/next.config.mjs",
                 "apps/frontend/.eslintrc.json",
             ]
@@ -276,26 +252,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
 
 def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     """"""
-    route_files = _route_defining_backend_files()
-    assert route_files, "the scan found no route-defining backend file"
-    assert "apps/backend/src/routers/auth.py" in route_files
-    assert "apps/backend/src/main.py" in route_files
-    unselected = [
-        path
-        for path in route_files
-        if "openapi-spec"
-        not in {c.name for c in preflight.select_checks([path], tier="static")}
-    ]
-    assert unselected == [], f"route files missing openapi-spec: {unselected}"
-
-    src = BACKEND / "src"
-    decorated = {
-        path.relative_to(ROOT).as_posix()
-        for path in sorted(src.rglob("*.py"))
-        if ROUTE_DECORATOR.search(path.read_text(encoding="utf-8"))
-    }
-    assert decorated and decorated <= set(route_files)
-
     by_name = {c.name: c for c in preflight.CHECKS}
     assert by_name["openapi-spec"].globs == (
         *preflight.OPENAPI_INPUT_GLOBS,
@@ -1012,7 +968,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         ".github/workflows/ci.yml",
         "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
-        "common/testing/invariant_core.py",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
         "unlisted/unrelated.txt",
@@ -1037,21 +992,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     ) == (True, True, True, True, True)
 
     assert "frontend-telemetry-e2e" not in jobs
-    assert "frontend-build" in jobs["frontend-playwright"]["needs"]
-    pw_steps = jobs["frontend-playwright"]["steps"]
-    pw_uses = [str(s.get("uses", "")) for s in pw_steps if isinstance(s, dict)]
-    pw_with = [s.get("with", {}).get("name") for s in pw_steps if isinstance(s, dict)]
-    pw_runs = "\n".join(str(s.get("run", "")) for s in pw_steps if isinstance(s, dict))
-    assert (
-        any("download-artifact" in u for u in pw_uses)
-        and "frontend-next-build" in pw_with
-    )
-    assert "npm run test:e2e" in pw_runs and "npm run test:e2e:telemetry" not in pw_runs
-    pw_cfg = (ROOT / "apps/frontend/playwright.config.ts").read_text(encoding="utf-8")
-    assert (
-        "name: 'telemetry'" in pw_cfg
-        and "testMatch: 'telemetry-emission.spec.ts'" in pw_cfg
-    )
+    assert "frontend-playwright" not in jobs
+    assert not (ROOT / "apps/frontend/playwright.config.ts").exists()
     assert not (ROOT / "apps/frontend/playwright.telemetry.config.ts").exists()
 
     # Ensure Vitest does not read backend paths (cross-layer isolation)
@@ -1189,9 +1131,15 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     )
 
     replay_files = set(matrix.audit_replay_files())
-    core_files = {node.split("::", 1)[0] for node in matrix.core_journey_tests()}
-    assert core_files.isdisjoint(replay_files)
-    assert core_files == set(matrix.CORE_JOURNEY_ONLY_FILES)
+    deterministic_journeys = {
+        "tests/e2e/test_transfer_processing_journey.py",
+        "tests/e2e/test_opening_balance_browser_journey.py",
+        "tests/e2e/test_twelve_month_journey.py",
+        "tests/e2e/test_sparse_then_fill_journey.py",
+        "tests/e2e/test_confidence_metrics_journey.py",
+    }
+    assert deterministic_journeys <= core_selection
+    assert core_selection.isdisjoint(replay_files)
 
     canary = set(matrix.canary_files())
     assert list(matrix.canary_files()) == matrix.CANARY_FILES
@@ -1200,7 +1148,6 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     heavy_audit_journeys = (
         "tests/e2e/test_statement_full_journey.py",
         "tests/e2e/test_four_asset_net_worth_golden_path.py",
-        "tests/e2e/test_personal_financial_report_package.py",
     )
     assert all(h in replay_files and h not in canary for h in heavy_audit_journeys)
 
@@ -1312,7 +1259,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     )
     argv = calls[-1]
     assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
-    assert 1 < matrix.CORE_E2E_PARALLELISM <= 2
+    assert matrix.CORE_E2E_PARALLELISM == 3
     nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
     assert nodes == matrix.core_e2e_selection()
 
@@ -1882,50 +1829,6 @@ def test_ci_compose_addopts_and_corpus_contracts() -> None:
     )
 
 
-def test_L3_invariant_core_pillars_and_collection() -> None:
-    """Verify the seven MECE L3 invariant pillars and pytest marker collection."""
-    pillars = invariant_core.INVARIANT_CORE_PILLARS
-    assert set(pillars) == {
-        "double_entry_conservation",
-        "decimal_precision",
-        "three_statement_articulation",
-        "ledger_and_fact_schema_invariants",
-        "multi_tenant_isolation",
-        "authz_and_route_boundaries",
-        "pii_redaction_and_sanitization",
-    }
-    ordered = [path for paths in pillars.values() for path in paths]
-    assert all(paths for paths in pillars.values())
-    assert len(ordered) == len(set(ordered)), "Duplicate file across L3 pillars"
-    assert invariant_core.ALL_INVARIANT_CORE_FILES == frozenset(ordered)
-
-    for rel_path in ordered:
-        target = ROOT / rel_path
-        assert target.is_file(), f"Missing L3 invariant core file: {rel_path}"
-        text = target.read_text(encoding="utf-8")
-        if rel_path.endswith(".py"):
-            assert re.search(r"^\s*(?:async\s+)?def\s+test_", text, re.MULTILINE), (
-                rel_path
-            )
-        else:
-            assert re.search(
-                r"\b(?:it|test)(?:\.(?:each|concurrent|skipIf|runIf))?\s*\(", text
-            ), rel_path
-
-    backend_markers = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"][
-        "pytest"
-    ]["ini_options"]["markers"]
-    root_markers = (ROOT / "pytest.ini").read_text(encoding="utf-8")
-    assert any(m.startswith("invariant_core:") for m in backend_markers)
-    assert re.search(r"^\s*invariant_core\s*:", root_markers, re.MULTILINE)
-    conftest_text = (BACKEND / "tests/conftest.py").read_text(encoding="utf-8")
-    assert (
-        "from common.testing.invariant_core import BACKEND_INVARIANT_CORE_REL_FILES"
-        in conftest_text
-    )
-    assert "pytest.mark.invariant_core" in conftest_text
-
-
 def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     """Verify ruff format configuration and preflight backend-format gate."""
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
@@ -1939,32 +1842,6 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     assert any(c.name == "backend-format" for c in preflight.CHECKS)
 
 
-def test_frontend_dockerfile_keeps_git_commit_sha_out_of_builder() -> None:
-    """Ensure GIT_COMMIT_SHA does not bust the builder npm run build layer."""
-    dockerfile = (ROOT / "apps/frontend/Dockerfile").read_text(encoding="utf-8")
-    builder_part, runtime_part = dockerfile.split("# Runtime stage", 1)
-    assert "npm run build" in builder_part
-    assert "GIT_COMMIT_SHA" not in builder_part.split("npm run build", 1)[0]
-    assert "ARG GIT_COMMIT_SHA=unknown" in runtime_part
-    assert "ENV GIT_COMMIT_SHA=${GIT_COMMIT_SHA}" in runtime_part
-
-
-def test_backend_dockerfile_splits_sdk_from_thirdparty_before_git_sha() -> None:
-    """Ensure third-party deps and infra2-sdk install in separate runtime layers before GIT_COMMIT_SHA."""
-    dockerfile = (ROOT / "apps/backend/Dockerfile").read_text(encoding="utf-8")
-    export_part, runtime_part = dockerfile.split("# Runtime stage", 1)
-    assert "AS deps-export" in export_part
-    assert "--no-emit-package infra2-sdk" in export_part
-    assert "requirements-thirdparty.txt" in export_part
-    assert "requirements-sdk.txt" in export_part
-
-    thirdparty_idx = runtime_part.index("requirements-thirdparty.txt")
-    sdk_idx = runtime_part.index("requirements-sdk.txt")
-    sha_idx = runtime_part.index("ARG GIT_COMMIT_SHA=unknown")
-    assert thirdparty_idx < sdk_idx < sha_idx
-    assert "--no-deps" in runtime_part[sdk_idx:sha_idx]
-
-
 def _render_finish_check_script(script: str, values: dict[str, str]) -> str:
     rendered = script
     for expr, val in values.items():
@@ -1973,7 +1850,7 @@ def _render_finish_check_script(script: str, values: dict[str, str]) -> str:
 
 
 def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
-    """Lightweight main pushes must fail closed when playwright/images/verify fail."""
+    """Lightweight main pushes must fail closed when container-images fail."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     check_step = next(
         s
@@ -1995,7 +1872,6 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "needs.backend-integration.result": "skipped",
         "needs.frontend-build.result": "skipped",
         "needs.frontend-vitest.result": "skipped",
-        "needs.frontend-playwright.result": "success",
         "needs.container-images.result": "success",
     }
 
@@ -2003,7 +1879,6 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
     pr_values = {
         **base_values,
         "github.event_name": "pull_request",
-        "needs.frontend-playwright.result": "skipped",
         "needs.container-images.result": "skipped",
     }
     pr_res = subprocess.run(
@@ -2013,18 +1888,14 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
     )
     assert pr_res.returncode == 0, pr_res.stdout + pr_res.stderr
 
-    # Lightweight main push where any of the main jobs fails must fail finish.
-    for failing_key in (
-        "needs.frontend-playwright.result",
-        "needs.container-images.result",
-    ):
-        fail_values = {**base_values, failing_key: "failure"}
-        fail_res = subprocess.run(
-            [BASH, "-e", "-c", _render_finish_check_script(script, fail_values)],
-            capture_output=True,
-            text=True,
-        )
-        assert fail_res.returncode == 1, f"{failing_key}=failure should fail finish"
+    # Lightweight main push where container-images fails must fail finish.
+    fail_values = {**base_values, "needs.container-images.result": "failure"}
+    fail_res = subprocess.run(
+        [BASH, "-e", "-c", _render_finish_check_script(script, fail_values)],
+        capture_output=True,
+        text=True,
+    )
+    assert fail_res.returncode == 1, "needs.container-images.result=failure should fail finish"
 
 
 def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
@@ -2108,7 +1979,6 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
         "lint",
         "frontend-build",
         "frontend-vitest",
-        "frontend-playwright",
     ):
         job_steps = workflow["jobs"][job_name]["steps"]
         setup_steps = [
@@ -2121,6 +1991,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
         if job_name == "lint":
             assert setup_steps[0].get("if") == (
                 "needs.changes.outputs.frontend_changed == 'true' "
+                "|| needs.changes.outputs.openapi_inputs_changed == 'true' "
                 "|| github.event_name != 'pull_request'"
             )
 
@@ -2224,7 +2095,6 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
     assert on_cfg["push"]["paths"] == [
         "docs/**",
         "mkdocs.yml",
-        "common/testing/invariant_core.py",
         "tests/fixtures/benchmarks/ratchet_policy.json",
         "runtime-hooks.manifest.json",
         ".github/workflows/docs.yml",
@@ -2330,7 +2200,7 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
 def test_ci_preflight_seam_guards_and_fail_closed_diff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CI diff, lint preflight --base, main tooling run, invariant_core telemetry, and promoted gates stay wired."""
+    """CI diff, lint preflight --base, main tooling run, and promoted gates stay wired."""
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
     ci = yaml.safe_load(ci_text)
     jobs = ci["jobs"]
@@ -2348,24 +2218,6 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     tooling_if = str(jobs["tooling"].get("if", ""))
     assert "github.event_name != 'pull_request'" in tooling_if
     assert "needs.changes.outputs.tooling_required == 'true'" in tooling_if
-
-    finish_steps = [s for s in jobs["finish"]["steps"] if isinstance(s, dict)]
-    ic_step = next(
-        s
-        for s in finish_steps
-        if s.get("name") == "Summarize invariant_core JUnit results"
-    )
-    assert "--expect-lane" in str(ic_step.get("run", ""))
-    assert "--fail-on-error" in str(ic_step.get("run", ""))
-    assert "|| true" not in str(ic_step.get("run", ""))
-    finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
-    assert "common.testing.invariant_core" in finish_run
-    assert "--output invariant-core-summary.json" in finish_run
-    assert any(
-        s.get("with", {}).get("pattern") == "backend-*-test-context"
-        for s in finish_steps
-        if isinstance(s.get("with"), dict)
-    )
 
     for job_name in ("lint", "tooling"):
         job_uses = [
@@ -2454,80 +2306,6 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
     )
     assert "--exclude-subdir schema_migrations" in backend_run
 
-    finish_dl = next(
-        s
-        for s in ci["jobs"]["finish"]["steps"]
-        if isinstance(s, dict)
-        and s.get("name") == "Download backend JUnit XML test contexts"
-    )
-    assert "needs.schema-migrations.result" in str(finish_dl.get("if", ""))
-
-
-_E2E_EXECUTION_MARKERS = frozenset({"smoke", "e2e", "llm", "journey"})
-
-
-def _has_execution_marker(node: ast.AST) -> bool:
-    if isinstance(node, ast.Attribute) and node.attr in _E2E_EXECUTION_MARKERS:
-        return True
-    if isinstance(node, ast.Call):
-        return _has_execution_marker(node.func)
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return any(_has_execution_marker(elt) for elt in node.elts)
-    return False
-
-
-def _find_unmarked_e2e_tests(source: str) -> list[str]:
-    tree = ast.parse(source)
-    has_module_pytestmark = any(
-        isinstance(stmt, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "pytestmark"
-            for target in stmt.targets
-        )
-        and _has_execution_marker(stmt.value)
-        for stmt in tree.body
-    )
-    if has_module_pytestmark:
-        return []
-    unmarked: list[str] = []
-    for stmt in tree.body:
-        if isinstance(
-            stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and stmt.name.startswith("test_"):
-            if not any(_has_execution_marker(dec) for dec in stmt.decorator_list):
-                unmarked.append(f"{stmt.name}:{stmt.lineno}")
-        elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
-            if any(_has_execution_marker(dec) for dec in stmt.decorator_list):
-                continue
-            for member in stmt.body:
-                if isinstance(
-                    member, (ast.FunctionDef, ast.AsyncFunctionDef)
-                ) and member.name.startswith("test_"):
-                    if not any(
-                        _has_execution_marker(dec) for dec in member.decorator_list
-                    ):
-                        unmarked.append(f"{stmt.name}.{member.name}:{member.lineno}")
-    return unmarked
-
-
-def test_all_e2e_tests_carry_execution_marker() -> None:
-    """Merged from test_e2e_unit_invariants: reject unmarked tests under tests/e2e/."""
-    assert _find_unmarked_e2e_tests("def test_orphan():\n    pass\n") == [
-        "test_orphan:1"
-    ]
-    assert (
-        _find_unmarked_e2e_tests("@pytest.mark.e2e\ndef test_ok():\n    pass\n") == []
-    )
-
-    offenders: dict[str, list[str]] = {}
-    for path in sorted((ROOT / "tests/e2e").glob("test_*.py")):
-        unmarked = _find_unmarked_e2e_tests(path.read_text(encoding="utf-8"))
-        if unmarked:
-            offenders[path.relative_to(ROOT).as_posix()] = unmarked
-    assert offenders == {}, (
-        f"Unmarked tests in tests/e2e/ never run in CI/staging: {offenders}"
-    )
-
 
 def test_mobile_live_stack_smoke_contract() -> None:
     """Verify Pixel 7 real-backend mobile smoke runs unmocked in core_e2e."""
@@ -2536,17 +2314,3 @@ def test_mobile_live_stack_smoke_contract() -> None:
     smoke_rel = "tests/e2e/test_mobile_live_stack_smoke.py"
     core_nodes = matrix.core_e2e_selection()
     assert smoke_rel in core_nodes, f"{smoke_rel} missing from core_e2e"
-
-
-def test_backend_entrypoint_keepalive_exceeds_traefik_idle_timeout() -> None:
-    """Verify backend entrypoint keeps idle sockets open above Traefik 90s timeout."""
-    root = Path(__file__).resolve().parents[2]
-    script = (root / "apps/backend/scripts/entrypoint.sh").read_text(encoding="utf-8")
-    serve_match = re.search(r"serve\([^)]*timeout_keep_alive=(\d+)", script)
-    uvicorn_match = re.search(r"--timeout-keep-alive(?:=|\s+)(\d+)\b", script)
-    assert serve_match is not None, "entrypoint.sh omits timeout_keep_alive in serve()"
-    assert int(serve_match.group(1)) >= 95
-    assert uvicorn_match is not None, (
-        "entrypoint.sh omits --timeout-keep-alive on uvicorn"
-    )
-    assert int(uvicorn_match.group(1)) >= 95

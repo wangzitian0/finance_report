@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-import subprocess
-import sys
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -17,7 +15,6 @@ import pytest
 from fastapi import UploadFile
 from reportlab.pdfgen import canvas
 from sqlalchemy import func, select, text, update
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -142,7 +139,6 @@ from tests.statement_ingestion import (
     parse_and_load_statement_projection,
 )
 
-BACKEND_DIR = Path(__file__).resolve().parents[2]
 CSV = (
     b"Statement Currency,Date,Description,Debit Amount,Credit Amount\n"
     b"SGD,2026-01-05,Salary,,5000.00\n"
@@ -394,28 +390,6 @@ async def make_result_record(db, statement) -> StatementExtractionResultRecord:
     db.add(row)
     await db.commit()
     return row
-
-
-def migration_db_url(name: str) -> str:
-    return (
-        make_url(
-            os.environ.get("DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test")
-        )
-        .set(database=name)
-        .render_as_string(hide_password=False)
-    )
-
-
-def run_alembic(database_url: str, *arguments: str) -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", *arguments],
-        cwd=BACKEND_DIR,
-        env={**os.environ, "DATABASE_URL": database_url, "ENVIRONMENT": "testing"},
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
 
 
 async def run_create_race(maker, statement_id: UUID, user_id: UUID):

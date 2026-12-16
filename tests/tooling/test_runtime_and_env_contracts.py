@@ -278,25 +278,25 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "ai_provider_connectivity",
         "staging_ai_ocr",
         "audit_replay",
-        "core_journey",
         "market_data_e2e",
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     ]
     by_id = {c.id: c for c in hooks.checks}
-    assert "infra2_sdk.delivery surface" in " ".join(by_id["health"].argv)
+    health_cmd = " ".join(by_id["health"].argv)
+    assert "infra2_sdk.delivery surface" in health_cmd
+    assert "--expected-version" in health_cmd
+    assert by_id["core_e2e"].timeout_seconds == 300
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",
         "deterministic_worker_smoke",
         "core_e2e",
-        "core_journey",
         "market_data_e2e",
         "prod_readonly_smoke",
     ):
         assert "real_llm" not in by_id[non_llm].needs, non_llm
     assert "real_llm" in by_id["financial_scenario_benchmark"].needs
-    assert "real_provider" not in by_id["core_journey"].needs
 
     audit_checks = checks_for("scheduled_audit")
     assert (
@@ -696,7 +696,7 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 10
+    assert len(bootstraps) == 9
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"

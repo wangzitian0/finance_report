@@ -5,17 +5,16 @@
 ## CI Job Structure
 
 `.github/workflows/ci.yml` runs `changes` then fans out to `lint` and the test lanes:
-- `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-build`, `frontend-vitest`, `frontend-playwright` (provider-free UI + telemetry emission), `tooling` (`tests/tooling/`), and `container-images` (`push` only on main push or `workflow_dispatch`; PR CI dry-runs staging image builds before merge when `image_build_required=true`).
+- `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-build`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `container-images` (`push` only on main push or `workflow_dispatch`; PR CI dry-runs staging image builds before merge when `image_build_required=true`).
 - On PRs, routing derives positively from `common/testing/matrix.py` via `common/testing/change_classifier.py`:
   - `docs/**`, `AGENTS.md`, `README.md`, `vision.md`, `.github/workflows/docs.yml`, and `.github/copilot-instructions.md` are lightweight (`heavy_required=false`; only `lint` runs).
   - Pure `apps/backend/**` changes set `backend_required=true` (`schema-migrations`, `backend`, `backend-integration`) and skip `frontend-vitest` and `tooling`.
-  - Pure `apps/frontend/**` changes set `frontend_changed=true` and `vitest_required=true` (`frontend-build`, `frontend-vitest`, `frontend-playwright`) and skip backend jobs and `tooling`.
+  - Pure `apps/frontend/**` changes set `frontend_changed=true` and `vitest_required=true` (`frontend-build`, `frontend-vitest`) and skip backend jobs and `tooling`.
   - `tests/e2e/**`, `tests/benchmarks/**`, `tests/fixtures/**`, `tests/tooling/**`, and `common/testing/**` (except `change_classifier.py`) set `tooling_required=true` (`tooling`) and skip backend/frontend runtime lanes.
   - Shared `common/<other>/**`, `runtime-hooks.manifest.json`, `.github/workflows/ci.yml`, `common/testing/change_classifier.py`, and unknown top-level paths fail closed (`backend_required=true`, `vitest_required=true`, `tooling_required=true`).
-- In `lint`, `setup-frontend-env` runs only when `frontend_changed == 'true'` or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan`.
-- `frontend-playwright` reuses the `.next` tarball artifact from `frontend-build` and runs the UI and telemetry emission suites against one `next start` server on frontend changes (`frontend_changed == 'true'`) and `workflow_dispatch`, skipping redundant frontend rebuilds on backend-only commits.
+- In `lint`, `setup-frontend-env` runs when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'`, or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan`.
 - `container-images` inspects GHCR first on `main`/dispatch (`docker buildx imagetools inspect`) so already-published `:<sha>` tags stay immutable (write-once), and otherwise builds + pushes the commit image.
-- `finish` aggregates all jobs and summarizes `invariant_core` JUnit results non-blockingly alongside the deterministic job-status gate.
+- `finish` aggregates all jobs via the deterministic job-status gate.
 
 ### Env x Stage Contract
 

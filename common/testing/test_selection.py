@@ -113,7 +113,7 @@ def main(
     parser.add_argument(
         "--corpus",
         default="all",
-        help="AI/OCR corpus selector when --stage=staging_ai_ocr (all, canary, audit_replay, core_journey).",
+        help="AI/OCR corpus selector when --stage=staging_ai_ocr (all, canary, audit_replay).",
     )
     parser.add_argument(
         "--run", action="store_true", help="Run pytest on the selection."
