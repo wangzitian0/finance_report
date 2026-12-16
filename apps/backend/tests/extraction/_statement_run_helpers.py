@@ -1989,17 +1989,24 @@ async def verify_failure_and_retry_convergence(db, db_engine, test_user, monkeyp
                 raise StorageError("immediate cleanup unavailable")
             self.keys.remove(key)
 
-    storage, orig_commit = FailingThenRecoveringStorage(), db.commit
+    from src.routers.statements import ingestion as statements_ingestion
+
+    storage = FailingThenRecoveringStorage()
     monkeypatch.setattr(statements_router, "StorageService", lambda: storage)
-    monkeypatch.setattr(db, "commit", lambda: (_ for _ in ()).throw(RuntimeError("database commit unavailable")))
+    await db.commit()
     upload = UploadFile(filename="failure-convergence.pdf", file=BytesIO(b"source bytes"))
-    with pytest.raises(DomainError) as exc:
-        await statements_router.upload_statement(
-            file=upload, institution="Example Bank", ctx=RequestContext(db, test_user.id)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            AsyncSession,
+            "commit",
+            lambda _self: (_ for _ in ()).throw(RuntimeError("database commit unavailable")),
         )
+        # Ensure upload_statement's get_session_maker uses our db_engine session maker.
+        mp.setattr(statements_ingestion, "get_session_maker", lambda: maker)
+        with pytest.raises(DomainError) as exc:
+            await statements_router.upload_statement(file=upload, institution="Example Bank", user_id=test_user.id)
     await upload.close()
     orphan_key = next(iter(storage.keys))
-    monkeypatch.setattr(db, "commit", orig_commit)
     assert (
         exc.value.status_code,
         storage.delete_attempts,
