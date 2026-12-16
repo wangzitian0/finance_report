@@ -60,7 +60,7 @@ async def test_registration_login_logout_and_tenant_isolation(page: Page) -> Non
     async with page.expect_response("**/api/auth/login") as bad_login_info:
         await page.get_by_role("button", name="Sign In").click()
     assert (await bad_login_info.value).status == 401
-    await expect(page.get_by_role("alert")).to_be_visible(timeout=5000)
+    await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).to_be_visible(timeout=5000)
 
     # Valid login restores User A's session and User A's account data.
     await page.get_by_label("Password", exact=True).fill(password)
