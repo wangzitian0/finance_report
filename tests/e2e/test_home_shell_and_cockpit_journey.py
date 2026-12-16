@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -25,6 +26,7 @@ async def test_everyday_user_shell(authenticated_page: Page) -> None:
 @pytest.mark.e2e
 async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: Page) -> None:
     page = authenticated_page_unique
+    entry_day = date.today().isoformat()
     created_ids: dict[str, str] = {}
     for name, acc_type in (
         ("Cockpit Cash", "ASSET"),
@@ -41,7 +43,7 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
     entry_resp = await page.request.post(
         get_url("/api/journal-entries"),
         data={
-            "entry_date": date.today().isoformat(),
+            "entry_date": entry_day,
             "memo": "Cockpit Double-Entry Proof",
             "rationale": "Seed non-zero assets, liabilities, and equity for UC-40 cockpit proof.",
             "lines": [
@@ -66,15 +68,20 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
     post_resp = await page.request.post(get_url(f"/api/journal-entries/{entry_id}/postings"))
     assert post_resp.status == 200, await post_resp.text()
 
-    await page.goto(get_url("/?currency=SGD"), wait_until="domcontentloaded")
-    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
-    await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
     async with page.expect_response(
-        lambda r: "/api/reports/balance-sheet" in r.url and r.request.method == "GET"
+        lambda r: "/api/reports/balance-sheet" in r.url
+        and f"as_of_date={entry_day}" in r.url
+        and r.request.method == "GET"
     ) as report_resp:
-        await page.get_by_role("button", name="Period 1M", exact=True).click()
+        await page.goto(get_url(f"/?currency=SGD&end={entry_day}"), wait_until="domcontentloaded")
     bs_resp = await report_resp.value
     assert bs_resp.status == 200
+    await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
+    await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
+    period_1m = page.get_by_role("button", name="Period 1M", exact=True)
+    await period_1m.click()
+    await expect(period_1m).to_have_attribute("aria-pressed", "true", timeout=10000)
+    await expect(page).to_have_url(re.compile(r"[?&]period=1M(?:&|$)"), timeout=10000)
     bs = await bs_resp.json()
     assets = Decimal(str(bs["total_assets"]))
     liabilities = Decimal(str(bs["total_liabilities"]))
