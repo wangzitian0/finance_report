@@ -283,7 +283,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     health_cmd = " ".join(by_id["health"].argv)
     assert "infra2_sdk.delivery surface" in health_cmd
     assert "--expected-version" in health_cmd
-    assert by_id["core_e2e"].timeout_seconds == 300
+    assert by_id["core_e2e"].timeout_seconds == 330
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",
