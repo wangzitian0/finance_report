@@ -99,12 +99,13 @@ describe("FrontendTelemetry", () => {
   });
   afterEach(() => O.resetOtelForTests());
 
-  it("renders nothing and forwards runtime props to initOtel as the env map", () => {
+  it("renders nothing and normalizes endpoint + attaches git.commit.sha when provided", () => {
     const { container } = render(
       createElement(FrontendTelemetry, {
-        endpoint: "https://otel.zitian.party/v1/traces",
+        endpoint: "https://otel.zitian.party/",
         environment: "staging",
-        serviceVersion: "abc1234",
+        serviceVersion: "v0.3.54",
+        gitSha: "abcdef1234567890",
       }),
     );
     E(container).toBeEmptyDOMElement();
@@ -112,8 +113,9 @@ describe("FrontendTelemetry", () => {
     E(M.url.c).toBe("https://otel.zitian.party/v1/traces");
     E(M.res.c).toMatchObject({
       s: "finance-report-frontend",
-      v: "abc1234",
+      v: "v0.3.54",
       "deployment.environment.name": "staging",
+      "git.commit.sha": "abcdef1234567890",
     });
   });
 

@@ -24,22 +24,37 @@ describe("API catch-all route", () => {
 });
 
 describe("frontend version route", () => {
-  it("returns deployed frontend version metadata for deploy readiness", async () => {
+  it("returns SERVICE_VERSION when set and falls back to GIT_COMMIT_SHA", async () => {
     const previousSha = process.env.GIT_COMMIT_SHA;
+    const previousVersion = process.env.SERVICE_VERSION;
     process.env.GIT_COMMIT_SHA = "test-sha-123";
+    delete process.env.SERVICE_VERSION;
     try {
-      const response = versionGET();
-      expect(response.status).toBe(200);
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
-      await expect(response.json()).resolves.toEqual({
+      const fallbackResp = versionGET();
+      expect(fallbackResp.status).toBe(200);
+      expect(fallbackResp.headers.get("Cache-Control")).toBe("no-store");
+      await expect(fallbackResp.json()).resolves.toEqual({
         git_sha: "test-sha-123",
         version: "test-sha-123",
+      });
+
+      process.env.SERVICE_VERSION = "v0.3.54";
+      const taggedResp = versionGET();
+      expect(taggedResp.status).toBe(200);
+      await expect(taggedResp.json()).resolves.toEqual({
+        git_sha: "test-sha-123",
+        version: "v0.3.54",
       });
     } finally {
       if (previousSha === undefined) {
         delete process.env.GIT_COMMIT_SHA;
       } else {
         process.env.GIT_COMMIT_SHA = previousSha;
+      }
+      if (previousVersion === undefined) {
+        delete process.env.SERVICE_VERSION;
+      } else {
+        process.env.SERVICE_VERSION = previousVersion;
       }
     }
   });

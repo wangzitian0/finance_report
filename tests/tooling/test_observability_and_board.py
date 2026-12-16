@@ -38,7 +38,9 @@ def test_openpanel_query_cli_payloads_security_and_output(
     assert op_cli.build_payload(events_ns) == {
         "event": "upload_clicked",
         "limit": 50,
-        "filters": [{"name": "environment", "operator": "is", "value": ["staging"]}],
+        "filters": [
+            {"name": "deployment_environment", "operator": "is", "value": ["staging"]}
+        ],
     }
     funnel_ns = argparse.Namespace(
         command="funnel", env=None, limit=10, steps="a, b , ,c", api_url=None
@@ -325,3 +327,38 @@ def test_invariant_core_junit_aggregation_and_fail_closed(
         )
         == 1
     )
+
+
+def test_openpanel_analytics_ssot_events_are_emitted_in_apps() -> None:
+    """Every custom event declared in openpanel_analytics.json matches frontend/backend emitters (#3428)."""
+    contract = json.loads(
+        (ROOT / "common/observability/data/openpanel_analytics.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert contract["events_board"]["breakdown"] == "deployment_environment"
+    declared = set(contract["events_board"]["events"])
+    for funnel in contract["funnels"]:
+        declared.update(funnel["steps"])
+    custom_events = declared - {"screen_view"}
+
+    analytics_ts = (
+        ROOT / "apps/frontend/src/lib/observability/analytics.ts"
+    ).read_text(encoding="utf-8")
+    backend_text = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (ROOT / "apps/backend/src").rglob("*.py")
+    )
+    frontend_text = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (ROOT / "apps/frontend/src").rglob("*.ts*")
+        if "__tests__" not in p.parts
+    )
+    for event_name in sorted(custom_events):
+        in_fe = f'"{event_name}"' in analytics_ts and (
+            event_name in frontend_text
+        )
+        in_be = f'"{event_name}"' in backend_text
+        assert in_fe or in_be, (
+            f"Declared OpenPanel event {event_name!r} is missing from apps/"
+        )

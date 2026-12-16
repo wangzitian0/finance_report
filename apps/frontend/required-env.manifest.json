@@ -49,7 +49,7 @@
       "has_default": true,
       "sensitive": false,
       "empty_ok": true,
-      "group": "Frontend",
+      "group": "analytics",
       "description": "URL of the OpenPanel script. The content security policy allows its origin. Empty uses the OpenPanel default."
     },
     {
@@ -59,7 +59,7 @@
       "has_default": true,
       "sensitive": false,
       "empty_ok": true,
-      "group": "telemetry",
+      "group": "analytics",
       "description": "OpenPanel browser analytics client id. Empty disables browser analytics."
     },
     {
@@ -69,7 +69,7 @@
       "has_default": true,
       "sensitive": false,
       "empty_ok": false,
-      "group": "telemetry",
+      "group": "analytics",
       "description": "OpenPanel track API URL forwarded to the Next.js OpenPanel script."
     },
     {
@@ -79,7 +79,7 @@
       "has_default": true,
       "sensitive": false,
       "empty_ok": true,
-      "group": "telemetry",
+      "group": "analytics",
       "description": "Deployment environment tag attached to browser OpenPanel analytics events."
     },
     {
@@ -111,6 +111,16 @@
       "empty_ok": false,
       "group": "Frontend",
       "description": "Commit SHA injected into the frontend runtime image for /frontend-version.json and fallback telemetry version."
+    },
+    {
+      "field": "service_version",
+      "env": "SERVICE_VERSION",
+      "required": false,
+      "has_default": true,
+      "sensitive": false,
+      "empty_ok": true,
+      "group": "runtime_identity",
+      "description": "Deployed service release version tag exposed on /frontend-version.json and browser OTel service.version."
     },
     {
       "field": "extra_csp_script_src",

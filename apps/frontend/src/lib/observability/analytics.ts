@@ -50,7 +50,7 @@ export type AnalyticsProps = Record<string, AnalyticsPropValue>;
  * legitimate funnel context still flows.
  */
 const PII_KEY_PATTERN =
-  /(e[-_]?mail|amount|balance|account[-_]?number|acct|iban|card[-_]?number|ssn|phone|password|secret|token)/i;
+  /(e[-_]?mail|amount|balance|account[-_]?number|acct|iban|card[-_]?number|ssn|phone|password|passwd|secret|token|api[-_]?key|access[-_]?key|credential|authorization|cookie|database_url|redis_url)/i;
 
 /** A value that looks like an email address is dropped even under a benign key. */
 const EMAIL_VALUE_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
