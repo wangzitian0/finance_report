@@ -8,7 +8,7 @@ echo "🚀 Starting container entrypoint..."
 
 if [ -f /app/required-env.generated.json ]; then
     case "$(printf '%s' "${ENVIRONMENT:-}" | tr '[:upper:]' '[:lower:]')" in
-        development|dev|local|test|testing|preview|pr-*|branch-*)
+        development|dev|local|test|testing|preview|branch-*)
             python3 -m infra2_sdk.config assert /app/required-env.generated.json
             ;;
         *)

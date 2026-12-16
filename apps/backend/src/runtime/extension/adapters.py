@@ -221,10 +221,10 @@ class RedisCheck:
             return _absent(self.name)
         start = time.perf_counter()
         try:
-            redis_cfg = Redis(url=self._url, connect_timeout=2.0, socket_timeout=2.0)
+            with Redis(url=self._url, connect_timeout=2.0, socket_timeout=2.0) as redis_cfg:
+                return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, redact(exc, extra_secrets=(self._url,)), start)
-        return await asyncio.to_thread(redis_cfg.probe, write=False, name=self.name)
 
 
 async def _probe_http_get(

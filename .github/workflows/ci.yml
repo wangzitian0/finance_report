@@ -705,7 +705,7 @@ jobs:
           cache-to: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && format('type=registry,ref={0}/{1}-{2}:buildcache,mode=max', env.REGISTRY, env.IMAGE_PREFIX, matrix.component) || '' }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:${{ steps.get_sha.outputs.short_sha }}
           build-args: |
-            GIT_COMMIT_SHA=${{ steps.get_sha.outputs.short_sha }}
+            GIT_COMMIT_SHA=${{ github.sha }}
 
       - name: Build Frontend SHA image
         if: matrix.component == 'frontend' && steps.write_once.outputs.already_published != 'true'
@@ -723,7 +723,7 @@ jobs:
           # the same-origin relative /api path, so one image promotes unchanged across
           # staging and prod.
           build-args: |
-            GIT_COMMIT_SHA=${{ steps.get_sha.outputs.short_sha }}
+            GIT_COMMIT_SHA=${{ github.sha }}
 
   tooling:
     name: Tooling Tests

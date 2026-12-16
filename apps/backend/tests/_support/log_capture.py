@@ -24,10 +24,16 @@ def capture_structured_logs() -> Iterator[list[dict[str, Any]]]:
 
     class _CaptureHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
+            from infra2_sdk._core import merged_log_context
+
+            from src.observability.audit import safe_log_fields
+
             entry: dict[str, Any] = {
                 "event": record.getMessage(),
                 "log_level": record.levelname.lower(),
             }
+            if active_ctx := merged_log_context():
+                entry.update(safe_log_fields(active_ctx))
             for key, value in record.__dict__.items():
                 if key in _STD_RECORD_ATTRS or key.startswith("_"):
                     continue

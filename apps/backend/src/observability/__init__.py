@@ -36,11 +36,8 @@ import src.config
 from src.observability.analytics import track
 from src.observability.audit import (
     RISKY_LOG_FIELD_NAMES,
-    bind_log_context_vars,
-    clear_log_context_vars,
     current_request_id,
     ensure_request_id,
-    get_log_context_vars,
     log_financial_mutation,
     log_security_warning,
     redact_log_text,
@@ -111,13 +108,12 @@ class _StructuredLogger:
     def bind(self, **kwargs: Any) -> _StructuredLogger:
         return _StructuredLogger(self._name, {**self._bound, **kwargs})
 
-    def _emit(self, level: int, method: str, event: str, /, *args: Any, **kwargs: Any) -> None:
+    def _emit(self, level: int, event: str, /, *args: Any, **kwargs: Any) -> None:
         exc_info = kwargs.pop("exc_info", None)
         stack_info = kwargs.pop("stack_info", False)
         stacklevel = kwargs.pop("stacklevel", 1) + 1
         caller_extra = kwargs.pop("extra", None)
-        ctx_vars = get_log_context_vars()
-        merged = {**ctx_vars, **self._bound, **(caller_extra or {}), **kwargs}
+        merged = {**self._bound, **(caller_extra or {}), **kwargs}
         safe = _sanitize_fields(merged)
         safe_args = tuple(_sanitize_value(arg) for arg in args)
         msg = redact_log_text(event) if isinstance(event, str) else event
@@ -137,22 +133,22 @@ class _StructuredLogger:
         )
 
     def debug(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.DEBUG, "debug", event, *args, **kwargs)
+        self._emit(logging.DEBUG, event, *args, **kwargs)
 
     def info(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.INFO, "info", event, *args, **kwargs)
+        self._emit(logging.INFO, event, *args, **kwargs)
 
     def warning(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.WARNING, "warning", event, *args, **kwargs)
+        self._emit(logging.WARNING, event, *args, **kwargs)
 
     def error(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.ERROR, "error", event, *args, **kwargs)
+        self._emit(logging.ERROR, event, *args, **kwargs)
 
     def critical(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.CRITICAL, "critical", event, *args, **kwargs)
+        self._emit(logging.CRITICAL, event, *args, **kwargs)
 
     def exception(self, event: str, *args: Any, **kwargs: Any) -> None:
-        self._emit(logging.ERROR, "error", event, *args, exc_info=kwargs.pop("exc_info", True), **kwargs)
+        self._emit(logging.ERROR, event, *args, exc_info=kwargs.pop("exc_info", True), **kwargs)
 
 
 def get_logger(name: str | None = None) -> _StructuredLogger:
@@ -188,15 +184,12 @@ __all__ = [
     "CORE_LOOP_DEGRADED_STAGES",
     "INVARIANT_VIOLATION_KINDS",
     "ErrorIds",
-    "bind_log_context_vars",
-    "clear_log_context_vars",
     "configure_database_pool_metrics",
     "configure_otel_metrics",
     "current_request_id",
     "ensure_request_id",
     "flow_run_telemetry",
     "detect_pii",
-    "get_log_context_vars",
     "get_logger",
     "get_observability_status",
     "is_fastapi_instrumentation_active",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from infra2_sdk.telemetry import track_event
+from infra2_sdk.analytics import track_event
 
 import src.config
 

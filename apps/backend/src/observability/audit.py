@@ -14,7 +14,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid4
 
-from infra2_sdk.telemetry import Telemetry, current_request_id as _sdk_request_id, redact as _sdk_redact
+from infra2_sdk.telemetry import current_request_id as _sdk_request_id, redact as _sdk_redact
 
 from src.observability.pii_redaction import detect_pii
 
@@ -43,24 +43,6 @@ RISKY_LOG_FIELD_NAMES = frozenset(
     }
 )
 MAX_SAFE_ERROR_CHARS = 300
-
-
-def bind_log_context_vars(**fields: Any) -> dict[str, Any]:
-    """Bind request/user context fields into the SDK task-local logging context."""
-    return Telemetry.set_log_context(**fields)
-
-
-def get_log_context_vars() -> dict[str, Any]:
-    """Return active task-local log context combined with SDK request_id when bound."""
-    ctx = Telemetry.get_log_context()
-    if "request_id" not in ctx and (rid := _sdk_request_id()):
-        ctx["request_id"] = str(rid)
-    return ctx
-
-
-def clear_log_context_vars() -> None:
-    """Clear task-local log context fields."""
-    Telemetry.clear_log_context()
 
 
 def _redact_credentials(text: str) -> str:
@@ -92,13 +74,8 @@ def current_request_id() -> str | None:
 
 
 def ensure_request_id() -> str:
-    """Return the bound request id, creating and binding one when absent."""
-    value = current_request_id()
-    if value is not None:
-        return value
-    generated = str(uuid4())
-    bind_log_context_vars(request_id=generated)
-    return generated
+    """Return the bound request id, falling back to a fresh UUID when absent."""
+    return current_request_id() or str(uuid4())
 
 
 def safe_error_message(message: object, *, limit: int = MAX_SAFE_ERROR_CHARS) -> str:

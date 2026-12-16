@@ -278,7 +278,7 @@ _PINNED = {
 }
 
 
-@pytest.mark.parametrize("environment", ("staging", "github_ci", "preview", "prod-eu", "pr-123"))
+@pytest.mark.parametrize("environment", ("staging", "github_ci", "preview", "prod-eu", "branch-main"))
 @pytest.mark.parametrize("role", sorted(_PINNED))
 def test_llm_2953_a_pinned_model_role_stops_every_deployed_environment_but_production(
     mock_settings, environment: str, role: str
@@ -471,10 +471,24 @@ def test_static_config_injected_scope_and_manifest_tiers(mock_settings, boot_moc
     for k in ("PREFECT_API_URL", "S3_PUBLIC_ENDPOINT"):
         monkeypatch.delenv(k, raising=False)
     _configure(
+        mock_settings,
+        "branch-main",
+        "https://report-branch-main.zitian.party",
+        prefect_api_url=None,
+        s3_public_endpoint=None,
+    )
+    assert Bootloader._is_protected_runtime("branch-main") and Bootloader._check_static_config()
+    boot_mocks.logger.error.assert_not_called()
+
+    # Retired pr-* aliases now fail closed to PRODUCTION under infra2-sdk v4.16.4+.
+    _configure(
         mock_settings, "pr-123", "https://report-pr-123.zitian.party", prefect_api_url=None, s3_public_endpoint=None
     )
-    assert Bootloader._is_protected_runtime("pr-123") and Bootloader._check_static_config()
-    boot_mocks.logger.error.assert_not_called()
+    assert (
+        Bootloader._is_protected_runtime("pr-123")
+        and Bootloader._check_static_config() is False
+        and "PREFECT_API_URL" in boot_mocks.logger.error.call_args.kwargs["error"]
+    )
 
     _configure(
         mock_settings,

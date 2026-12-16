@@ -841,6 +841,7 @@ export interface components {
         [key: string]: _S["CheckDetail"];
       };
       git_sha: string;
+      image_digest?: string | null;
       reasons: string[];
       service: string;
       status: string;

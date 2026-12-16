@@ -41,5 +41,5 @@ def test_track_never_raises_on_transport_error(monkeypatch) -> None:
         ("openpanel_environment", "production"),
     ):
         monkeypatch.setattr(settings, k, v)
-    monkeypatch.setattr("infra2_sdk.telemetry._post_openpanel_event", lambda *_a, **_k: False)
+    monkeypatch.setattr("infra2_sdk.analytics._post_openpanel_event", lambda *_a, **_k: False)
     assert analytics.track("report_generated") is True

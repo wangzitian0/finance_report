@@ -9,11 +9,16 @@ shared structured-logging/redaction helpers live in the ``observability`` packag
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 from uuid import UUID
 
-from src.observability import bind_log_context_vars
+from infra2_sdk.telemetry import bind_log_context
 
 
-def bind_authenticated_user_context(user_id: UUID | str) -> None:
-    """Bind the authenticated user id into the request log context."""
-    bind_log_context_vars(user_id=str(user_id))
+@contextmanager
+def bind_authenticated_user_context(user_id: UUID | str) -> Iterator[dict[str, Any]]:
+    """Bind the authenticated user id into the scoped SDK log context."""
+    with bind_log_context(user_id=str(user_id)) as ctx:
+        yield ctx
