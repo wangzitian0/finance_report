@@ -19,7 +19,7 @@
 
 ## Governance
 
-Boundary and tier checks run via `common.meta.extension.check_app_boundary`, `common.meta.extension.check_base_purity`, and `common.meta.extension.check_tier_imports`. Accuracy harness (`apps/backend/tests/reconciliation/test_reconciliation_audit.py`) gates `>= 95%` accuracy, `< 0.5%` FP, `< 2%` FN, `< 10s` runtime.
+Accuracy harness (`apps/backend/tests/reconciliation/test_reconciliation_audit.py`) gates `>= 95%` accuracy, `< 0.5%` FP, `< 2%` FN, `< 10s` runtime.
 
 ## Scoring, thresholds, and the state machine
 

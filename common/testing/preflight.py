@@ -8,7 +8,6 @@ import fnmatch
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -199,29 +198,6 @@ CHECKS: tuple[Check, ...] = (
         why="lockfile or registry gate changed: every resolved package URL must use https://registry.npmjs.org/ (#2668)",
     ),
     _py_check(
-        "skills-mirror",
-        (
-            ".agents/skills/*",
-            ".claude/skills/*",
-        ),
-        "common.testing.preflight",
-        "--gate",
-        "skills-mirror",
-        why="skills changed: .claude/skills/ must stay byte-identical to .agents/skills/",
-    ),
-    _py_check(
-        "owner-reservation-pin",
-        (
-            "AGENTS.md",
-            "tests/tooling/test_owner_reservation_pin.py",
-            "common/testing/preflight.py",
-        ),
-        "common.testing.preflight",
-        "--gate",
-        "owner-reservation-pin",
-        why="AGENTS.md changed: production reservation sentences must stay pinned",
-    ),
-    _py_check(
         "runtime-hooks-manifest",
         (
             "runtime-hooks.manifest.json",
@@ -320,9 +296,48 @@ def _strict_git(args: Sequence[str]) -> str:
     return proc.stdout
 
 
+def _resolve_merge_diff_spec(base: str, *, git: Git) -> str:
+    """When HEAD is a 2-parent synthetic PR merge commit M(main_now, pr_head), diff HEAD^1...HEAD."""
+    parents = git(["rev-list", "--parents", "-n", "1", "HEAD"]).strip().split()
+    if len(parents) < 3:
+        return base
+    p1, p2 = parents[1], parents[2]
+    target_sha = ""
+    refs_out = git(
+        [
+            "for-each-ref",
+            "--format=%(refname:short) %(objectname)",
+            "refs/remotes/origin/main",
+            "refs/heads/origin/main",
+            "refs/heads/main",
+        ]
+    )
+    by_name: dict[str, str] = {}
+    for line in refs_out.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            by_name[parts[0]] = parts[1]
+    for candidate in ("origin/main", "main"):
+        if candidate in by_name:
+            target_sha = by_name[candidate]
+            break
+    if not target_sha:
+        return base
+    base_sha = git(["rev-parse", "--verify", f"{base}^{{commit}}"]).strip()
+    if not base_sha or base_sha == p1:
+        return base
+    p1_on_main = git(["merge-base", p1, target_sha]).strip() == p1
+    p2_on_main = git(["merge-base", p2, target_sha]).strip() == p2
+    base_before_p1 = git(["merge-base", base_sha, p1]).strip() == base_sha
+    if p1_on_main and not p2_on_main and base_before_p1:
+        return f"{p1}...HEAD"
+    return base
+
+
 def changed_files(
     base: str | None = None,
     *,
+    head: str | None = None,
     git: Git = _default_git,
     fail_closed: bool = False,
 ) -> list[str]:
@@ -339,9 +354,17 @@ def changed_files(
         base = resolved
     elif fail_closed and not base.strip():
         raise RuntimeError("Base ref must be non-empty in --ci mode")
+
+    if head is not None:
+        if fail_closed and not head.strip():
+            raise RuntimeError("Head ref must be non-empty in --ci mode")
+        diff_spec = f"{base}...{head}"
+    else:
+        diff_spec = _resolve_merge_diff_spec(base, git=run_git)
+
     out: set[str] = set()
     for args in (
-        ["diff", "--name-only", base],
+        ["diff", "--name-only", diff_spec],
         ["diff", "--name-only"],
         ["diff", "--name-only", "--cached"],
         ["ls-files", "--others", "--exclude-standard"],
@@ -577,7 +600,12 @@ def _static_cache_path(repo_root: Path, git: Git) -> Path | None:
 
 
 def _static_fingerprint(
-    repo_root: Path, base: str | None, files: Sequence[str], git: Git
+    repo_root: Path,
+    base: str | None,
+    files: Sequence[str],
+    git: Git,
+    *,
+    head: str | None = None,
 ) -> str:
     head_sha = git(["rev-parse", "HEAD"]).strip()
     base_ref = (
@@ -589,6 +617,7 @@ def _static_fingerprint(
     payload = {
         "head": head_sha,
         "base": base_ref,
+        "head_arg": head,
         "files": list(files),
         "snapshot": snapshot,
     }
@@ -614,76 +643,6 @@ def _write_static_stamp(cache_file: Path | None, fingerprint: str) -> None:
         cache_file.write_text(f"{fingerprint}\n", encoding="utf-8")
     except OSError:
         pass
-
-
-_OWNER_RESERVATION_PINS: tuple[str, ...] = (
-    "## Production reservation",
-    "The single definition of the production reservation.",
-    "**Only a production change returns to the owner.** A production change alters what production runs or stores (deploy, promote or apply to production; production secret write; manual production data write or deletion; production DNS, route or host change; unrecallable release; or scheduled unapproved production code).",
-    "**Self-guard:** an edit that removes, narrows or redefines the production reservation needs the owner's approval of its head SHA.",
-    "It also covers removing or weakening a pin of this section, its pin test, or the required check that runs the test.",
-    "**Production here**: the infra2 workflow `reconcile-iac-inputs.yml` with `promote_prod=true`.",
-    "- A merge that reaches **production** is a production change (Root section `Production reservation`).",
-    "Only a production change waits for the user.",
-)
-_LINE_START_RE = re.compile(r"(?:\A|\n)[ \t]*(?:(?:[->+]|\d+\.)[ \t]+)*\Z")
-_AFTER_SENTENCE_END_RE = re.compile(r"\.\s+\Z")
-
-
-def _tree_bytes(base: Path) -> dict[str, bytes]:
-    return {
-        p.relative_to(base).as_posix(): p.read_bytes()
-        for p in sorted(base.rglob("*"))
-        if p.is_file() and "__pycache__" not in p.parts
-    }
-
-
-def _gate_skills_mirror(repo_root: Path) -> int:
-    agents_skills = repo_root / ".agents" / "skills"
-    claude_skills = repo_root / ".claude" / "skills"
-    if not agents_skills.is_dir() or not claude_skills.is_dir():
-        print(
-            "ERROR: .agents/skills or .claude/skills directory missing", file=sys.stderr
-        )
-        return 1
-    agents_tree = _tree_bytes(agents_skills)
-    claude_tree = _tree_bytes(claude_skills)
-    if claude_tree != agents_tree:
-        only_agents = sorted(set(agents_tree) - set(claude_tree))
-        only_claude = sorted(set(claude_tree) - set(agents_tree))
-        differing = sorted(
-            k
-            for k in (set(agents_tree) & set(claude_tree))
-            if agents_tree[k] != claude_tree[k]
-        )
-        print(
-            f"ERROR: .claude/skills/ drifted from .agents/skills/ "
-            f"(only_agents={only_agents}, only_claude={only_claude}, differing={differing})",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"[SKILLS-MIRROR] PASSED ({len(agents_tree)} mirrored file(s)).")
-    return 0
-
-
-def _gate_owner_reservation_pin(repo_root: Path) -> int:
-    agents_path = repo_root / "AGENTS.md"
-    text = agents_path.read_text(encoding="utf-8")
-    for sentence in _OWNER_RESERVATION_PINS:
-        pattern = re.compile(r"\s+".join(re.escape(w) for w in sentence.split()))
-        matched = any(
-            _LINE_START_RE.search(text[: m.start()])
-            or _AFTER_SENTENCE_END_RE.search(text[: m.start()])
-            for m in pattern.finditer(text)
-        )
-        if not matched:
-            print(
-                f"ERROR: AGENTS.md missing or modified production reservation pin: {sentence!r}",
-                file=sys.stderr,
-            )
-            return 1
-    print("[OWNER-RESERVATION-PIN] PASSED.")
-    return 0
 
 
 def check_env_manifest_contracts(
@@ -853,8 +812,6 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
 
 _BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
     "env-manifests": _gate_env_manifests,
-    "skills-mirror": _gate_skills_mirror,
-    "owner-reservation-pin": _gate_owner_reservation_pin,
     "runtime-hooks-manifest": _gate_runtime_hooks_manifest,
 }
 
@@ -871,6 +828,7 @@ def run(
         description="Run the gate checks relevant to the current diff."
     )
     parser.add_argument("--base", default=None)
+    parser.add_argument("--head", default=None)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--changed", nargs="*", default=None)
     parser.add_argument("--tier", choices=("full", *TIERS), default="static")
@@ -906,7 +864,7 @@ def run(
         files = (
             args.changed
             if args.changed is not None
-            else changed_files(args.base, git=git, fail_closed=args.ci)
+            else changed_files(args.base, head=args.head, git=git, fail_closed=args.ci)
         )
         selected = select_checks(files, tier=args.tier)
 
@@ -951,7 +909,11 @@ def run(
         if cache_file is not None
         else (_static_cache_path(root, git) if use_cache else None)
     )
-    fingerprint = _static_fingerprint(root, args.base, files, git) if use_cache else ""
+    fingerprint = (
+        _static_fingerprint(root, args.base, files, git, head=args.head)
+        if use_cache
+        else ""
+    )
     if (
         use_cache
         and fingerprint

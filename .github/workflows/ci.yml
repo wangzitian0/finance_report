@@ -32,9 +32,8 @@ jobs:
     outputs:
       pr_required: ${{ steps.gates.outputs.pr_required }}
       pr_reason: ${{ steps.gates.outputs.pr_reason }}
-      # True only when the Docker build context changed (Dockerfile/deps/lockfiles/
-      # build config/entrypoint). Pure app-source changes are proven by frontend-build
-      # and the backend test jobs, so container-images is right-moved off them.
+      # True when Docker build inputs or backend/frontend app source changed.
+      # PR runs dry-run container image builds for the changed component(s).
       image_build_required: ${{ steps.classify.outputs.image_build_required }}
       # Per-lane change flags consumed by downstream jobs.
       vitest_required: ${{ steps.classify.outputs.vitest_required }}
@@ -159,7 +158,7 @@ jobs:
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ "${CI_EVENT_NAME}" = "pull_request" ]; then
-            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci --base "${{ github.event.pull_request.base.sha }}"
+            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
           else
             apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --all --ci
           fi
@@ -571,10 +570,8 @@ jobs:
     # Main push (and manual dispatch) ALWAYS build + push the immutable
     # per-commit :<sha> image: the Dockerfiles COPY app source into the image, so
     # every commit's image content differs, and promote-not-rebuild (deploy_v2
-    # release) requires a :<sha> artifact for any releasable commit. A build-context
-    # gate alone (image_build_required) leaves source-only / submodule-only commits
-    # with no :<sha> image to promote. PR keeps the narrow build-context-only
-    # dry-run for speed (no push happens on PRs anyway), gated per changed component.
+    # release) requires a :<sha> artifact for any releasable commit. PR runs a
+    # no-push dry-run gated per changed component via image_build_required.
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
       || github.event_name == 'workflow_dispatch'

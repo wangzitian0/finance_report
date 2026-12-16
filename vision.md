@@ -262,8 +262,7 @@ This file holds no contracts, status, or enumerations. They live with their
 owners:
 
 - **Implementation contracts** → each owning package's `common/<pkg>/readme.md`
-  (membership in `common/meta/base/layering.py::PACKAGE_LAYER`), plus
-  `common/meta/flows/user_cases_ssot.json` for end-to-end user cases.
+  (membership in `common/meta/base/layering.py::PACKAGE_LAYER`).
   The staged confidence pipeline (raw -> extracted -> validated ->
   confirmed -> reconciled -> trusted -> reports) is owned by
   `common/extraction/confirmation-workflow.md`; supported source classes by
@@ -272,5 +271,5 @@ owners:
 - **Agent process & governance** → `AGENTS.md` and `docs/agents/`.
 
 Vision changes should be rare and directional. Implementation belongs in
-domain specs (`common/<pkg>/readme.md`), user cases (`user_cases_ssot.json`),
+domain specs (`common/<pkg>/readme.md`), end-to-end journeys (`tests/e2e/`),
 and executable tests.

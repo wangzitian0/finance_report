@@ -5,11 +5,11 @@ This file indexes project consistency and traceability audits. Use generated rep
 |---|---|
 | `python -m common.testing.preflight --tier=static` | Pre-push structural, lint, OpenAPI, and boundary verification |
 | [traceability-exceptions.md](traceability-exceptions.md) | Classified helper/SSOT tests that serve as shared test infrastructure |
-Live verification runs through `check_app_boundary.py`, `check_base_purity.py`, `check_tier_imports.py`, and CI unit/E2E suites (`common/meta/flows/user_cases_ssot.json`).
+Live verification runs through `python -m common.testing.preflight --tier=static` and CI unit/integration/E2E suites.
 ## Historical Audits
 | Report | Date | Scope | Status |
 |---|---|---|---|
-| [Issue #548](https://github.com/wangzitian0/finance_report/issues/548) | 2026-02 era | Removed archive inventory | Retention index only; active truth lives in package specs (`common/<pkg>/readme.md`), `common/meta/flows/user_cases_ssot.json`, README, generated reports, and CI artifacts |
+| [Issue #548](https://github.com/wangzitian0/finance_report/issues/548) | 2026-02 era | Removed archive inventory | Retention index only; active truth lives in package specs (`common/<pkg>/readme.md`), README, generated reports, and CI artifacts |
 ## Audit Rules
 1. Current counts should come from generated tooling, not hand-maintained prose. 2. New project audits should explain what was checked and link to generated evidence. 3. When an audit finds work that belongs in code or tests, create an issue and reference it instead of encoding future behavior in prose.
 ## Retired Standalone Reports

@@ -12,20 +12,17 @@ reconciliation, reports, AI-assisted review, and portfolio tracking.
 Engineering truth uses a streamlined two-layer model:
 
 ```text
-vision.md -> bounded-context invariants & tests -> user_cases_ssot.json -> UI / API / E2E
+vision.md -> bounded-context invariants & tests -> UI / API / E2E
 ```
 
 - **README** is the project entry point: governance checks, architecture map,
   and local development commands.
-- **Layer 1 — Bounded Contexts & Structural Boundaries** (`common/<pkg>/`,
+- **Layer 1 — Bounded Contexts & Package Specs** (`common/<pkg>/`,
   `apps/backend/src/<pkg>/`): each package owns its domain rules, verified by
-  executable domain tests and structural boundary guards
-  (`common/meta/extension/check_app_boundary.py`, `common/meta/extension/check_base_purity.py`,
-  `common/meta/extension/check_tier_imports.py`).
-- **Layer 2 — Business User Cases** (`common/meta/flows/user_cases_ssot.json`):
-  owns the 50 end-to-end business user cases (`UC-01..UC-50` across 8 domains),
-  binding UI routes, backend endpoints, and backend/frontend/E2E tests (see
-  [`docs/reference/user-cases.md`](docs/reference/user-cases.md)).
+  executable domain tests and layered dependency structure (`common/meta/base/layering.py`).
+- **Layer 2 — End-to-End & Benchmark Journeys** (`tests/e2e/`, `tests/benchmarks/`):
+  verify full-stack user workflows, live AI extraction, and 3-statement mathematical
+  invariants.
 - **Project governance index** (`docs/project/README.md`): links domain package
   specs, milestone trackers, and project audit reports.
 
@@ -39,8 +36,8 @@ own implementation status.
 | Layer | Owner | What It Shows | Proof / Guard |
 |---|---|---|---|
 | Goal & culture | `vision.md` | North-star goal, axioms, trade-off rules, and direction for ambiguous choices | Decision filter |
-| Bounded contexts & boundaries | `common/<pkg>/`, `apps/backend/src/<pkg>/` | Package specs (`readme.md`) and five-layer dependency/purity boundaries | `check_app_boundary.py`, `check_base_purity.py`, `check_tier_imports.py` |
-| Business user cases | `common/meta/flows/user_cases_ssot.json` | 50 end-to-end business user cases (`UC-01..UC-50`) across 8 domains | `tests/tooling/test_user_cases_consistency.py` |
+| Bounded contexts & specs | `common/<pkg>/`, `apps/backend/src/<pkg>/` | Package specs (`readme.md`) and five-layer dependency topology | `common/meta/base/layering.py`, domain tests |
+| End-to-end journeys | `tests/e2e/`, `tests/benchmarks/` | Full-stack journeys and 3-statement mathematical oracles | `tests/e2e/`, `tests/tooling/test_benchmark_scenario_suite.py` |
 | Project governance index | `docs/project/README.md` | Milestone tracker, domain package index, and audit reports | [Project Index](docs/project/README.md) |
 
 Implementation facts live in code and executable tests rather than prose.
@@ -59,7 +56,7 @@ Bounded-context specs live in [`common/readme.md`](common/readme.md) and [`docs/
 
 ## Core Business Journeys
 
-The 50 end-to-end business user cases live in [`common/meta/flows/user_cases_ssot.json`](common/meta/flows/user_cases_ssot.json) and are documented in [`docs/reference/user-cases.md`](docs/reference/user-cases.md). Six core financial outcomes anchor E2E and benchmark proof:
+Six core financial outcomes anchor E2E and benchmark proof:
 
 | Outcome ID | Purpose |
 |---|---|
@@ -136,8 +133,7 @@ apps/
 └── frontend/    # Next.js + TypeScript
 
 common/          # Bounded-context domain specs (meta, testing, runtime,
-                 # ledger, extraction, llm, ...), meta/flows/user_cases_ssot.json,
-                 # and shared cross-cutting validators
+                 # ledger, extraction, llm, ...) and shared cross-cutting validators
 docs/project/    # Project governance index and audit reports
 ```
 
@@ -146,7 +142,6 @@ docs/project/    # Project governance index and audit reports
 | Resource | Purpose |
 |---|---|
 | [vision.md](vision.md) | Decision filter and long-term direction |
-| [common/meta/flows/user_cases_ssot.json](common/meta/flows/user_cases_ssot.json) | 50 end-to-end business user cases SSOT ([docs/reference/user-cases.md](docs/reference/user-cases.md)) |
 | [docs/project/](docs/project/) | Project governance index and audits |
 | [common/readme.md](common/readme.md) | Bounded-context architecture and structural boundary guards |
 | [docs/index.md](docs/index.md) | Documentation portal and system architecture |

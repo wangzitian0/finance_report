@@ -110,6 +110,12 @@ SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
         "tests/e2e/test_production_readonly_smoke.py",
     }
 )
+AUDIT_REPLAY_OVERLAP_FILES: frozenset[str] = frozenset(
+    {
+        "tests/e2e/test_statement_full_journey.py",
+        "tests/e2e/test_zero_click_statement_journey.py",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -341,7 +347,9 @@ def gate_files() -> list[str]:
         {
             row.file
             for row in E2E_ROWS
-            if NEEDS_LLM_PROVIDER in row.needs and row.file != _CONNECTIVITY_FILE
+            if NEEDS_LLM_PROVIDER in row.needs
+            and row.file != _CONNECTIVITY_FILE
+            and row.file not in AUDIT_REPLAY_OVERLAP_FILES
         }
     )
 

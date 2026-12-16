@@ -18,6 +18,7 @@ from src.extraction import (
     find_statement_for_document_ids,
     get_atomic_transactions_by_ids,
     get_owned_atomic_transaction,
+    list_atomic_txn_source_document_ids,
     list_user_atomic_transaction_ids,
     lock_atomic_transaction,
 )
@@ -45,21 +46,7 @@ async def _resolve_statement_for_transaction(
     for_update: bool = False,
 ) -> StatementSummaryView | None:
     """Resolve the parent StatementSummary for an AtomicTransaction."""
-    doc_ids: list[UUID] = []
-    source_docs = txn.source_documents
-    if isinstance(source_docs, list):
-        for doc in source_docs:
-            if isinstance(doc, dict) and "doc_id" in doc:
-                try:
-                    doc_ids.append(UUID(str(doc["doc_id"])))
-                except (ValueError, TypeError):
-                    pass
-    elif isinstance(source_docs, dict) and "doc_id" in source_docs:
-        try:
-            doc_ids.append(UUID(str(source_docs["doc_id"])))
-        except (ValueError, TypeError):
-            pass
-
+    doc_ids = await list_atomic_txn_source_document_ids(db, txn)
     return await find_statement_for_document_ids(db, user_id, doc_ids, for_update=for_update)
 
 

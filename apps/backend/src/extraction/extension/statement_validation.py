@@ -19,6 +19,11 @@ from src.extraction.extension.reviewed_statement_envelope import (
     get_current_statement_extraction_result,
     require_current_statement_envelope_trust,
 )
+from src.extraction.extension.source_document_links import (
+    atomic_txn_matches_any_document,
+    atomic_txn_matches_document,
+    list_atomic_txn_source_document_ids_batch,
+)
 from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run
 from src.extraction.extension.transaction_identity import (
     resolve_transaction_identity,
@@ -58,7 +63,7 @@ async def resolve_statement_transactions(
 
     query = select(AtomicTransaction).where(
         AtomicTransaction.user_id == statement.user_id,
-        AtomicTransaction.source_documents.contains([{"doc_id": str(uploaded_doc_id)}]),
+        atomic_txn_matches_document(uploaded_doc_id),
     )
     metadata = statement.extraction_metadata
     payload: dict[str, Any] | None = None
@@ -587,31 +592,28 @@ async def _batch_sibling_row_counters(
 
     if fallback_docs:
         doc_ids = list({doc_id for _, doc_id in fallback_docs})
-        doc_id_strs = {str(doc_id) for doc_id in doc_ids}
+        target_doc_ids = set(doc_ids)
         rows = (
             (
                 await db.execute(
                     select(AtomicTransaction).where(
                         AtomicTransaction.user_id == user_id,
-                        or_(*[AtomicTransaction.source_documents.contains([{"doc_id": s}]) for s in doc_id_strs]),
+                        atomic_txn_matches_any_document(doc_ids),
                     )
                 )
             )
             .scalars()
             .all()
         )
-        counters_by_doc: dict[str, Counter[tuple]] = {s: Counter() for s in doc_id_strs}
+        doc_ids_by_txn = await list_atomic_txn_source_document_ids_batch(db, rows)
+        counters_by_doc: dict[UUID, Counter[tuple]] = {doc_id: Counter() for doc_id in doc_ids}
         for txn in rows:
             key = _row_key(txn)
-            matched_docs = {
-                entry.get("doc_id")
-                for entry in (txn.source_documents or ())
-                if isinstance(entry, dict) and entry.get("doc_id") in counters_by_doc
-            }
-            for doc_str in matched_docs:
-                counters_by_doc[doc_str][key] += 1
+            for doc_id in doc_ids_by_txn.get(txn.id, ()):
+                if doc_id in target_doc_ids:
+                    counters_by_doc[doc_id][key] += 1
         for other, doc_id in fallback_docs:
-            counters[other.id] = counters_by_doc.get(str(doc_id), Counter())
+            counters[other.id] = counters_by_doc.get(doc_id, Counter())
 
     return counters
 

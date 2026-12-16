@@ -9,11 +9,11 @@ Each package converges by **layer**:
 - **extension**: Impure repository adapters, domain services, ORM models, and transport/event publishers.
 - **data**: CQRS read projections (leaf sinks, zero FK constraints into write tables, bitemporal + idempotent with provenance ids).
 
-`check_app_boundary` prevents boundary leaks between domain packages and `routers/` / `schemas/` (**The app delivery layer**).
+Domain packages must not leak internals across `routers/` / `schemas/` (**The app delivery layer**); cross-package imports flow downward only through each package's `__init__.py`.
 
 ## Cross-domain DB & flow rules
 
 - Intra-domain FKs are free; cross-domain bare `ForeignKey` is allowed (`UserOwnedMixin` tenancy), cross-domain `relationship()` is banned.
-- End-to-end business user cases live in `common/meta/flows/user_cases_ssot.json`, never duplicated in legacy planning tables.
+- End-to-end business journeys are verified in `tests/e2e/` and `tests/benchmarks/`, never duplicated in legacy planning tables.
 
 See: [`readme.md`](./readme.md) · [`../../vision.md`](../../vision.md)

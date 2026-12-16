@@ -4,8 +4,8 @@
 
 ## Canonical Hierarchy
 
-- **Domain invariants**: Verified directly in each package's backend/frontend test suite and enforced structurally by `common.meta.extension.check_app_boundary`, `common.meta.extension.check_base_purity`, and `common.meta.extension.check_tier_imports`.
-- **User Cases & Domains**: `common/meta/flows/user_cases_ssot.json` owns the 50 end-to-end `UC-01..UC-50` journeys (`core`/`edge`) across 11 canonical Domains (`8` business + `workflow` + foundation `security`/`platform`).
+- **Domain invariants**: Verified directly in each package's backend/frontend test suite under the layering rules in `common/meta/base/layering.py`.
+- **End-to-End Journeys**: `tests/e2e/` and `tests/benchmarks/` verify cross-domain flows (`core`/`edge`) across business and foundation domains.
 - **Documentation boundary**: Keep package specs in `common/<pkg>/readme.md`; never mirror test tables into markdown docs.
 
 ## Proof Semantics & Local Checks

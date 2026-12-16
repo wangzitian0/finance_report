@@ -20,11 +20,10 @@ never in the way — trust is shown at the moment of doubt, not up front.
 - **Upload is ONE primary statement entry**, with CSV + Manual folded as
   secondary — never a flat list of parallel entries (`UC-05` / `UC-07`).
 - **Mobile/PWA uses the bottom-tab IA**: Home · Chat · Add · Audit · More;
-  machinery lives under the Audit hub (`common/meta/flows/user_cases_ssot.json`).
+  machinery lives under the Audit hub.
 - **No internal jargon in UI copy** — no repo-speak (SSOT, AC, tier, layer-2);
   plain words an everyday user recognizes.
-- Check the owning User Case in `common/meta/flows/user_cases_ssot.json` and
-  `common/<pkg>/readme.md` before proposing IA changes.
+- Check the owning package spec in `common/<pkg>/readme.md` before proposing IA changes.
 
 ## The walk
 

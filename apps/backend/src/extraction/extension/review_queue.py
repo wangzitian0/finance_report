@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType, TraceEmitter, TraceRecord
 from src.extraction.base.disposition import DispositionDecision, DispositionStatus, intent_matches_counter_account
 from src.extraction.base.source_vocabulary import DocumentType, TransactionDirection
-from src.extraction.base.types import extract_source_document_ids
+from src.extraction.extension.source_document_links import (
+    filter_source_links_by_doc_type,
+    list_atomic_txn_source_links_batch,
+)
 from src.extraction.extension.currency_resolution import CurrencyUnresolvedError
 from src.extraction.extension.custody_binding import (
     find_bound_bank_custody_account,
@@ -53,9 +56,11 @@ logger = get_logger(__name__)
 async def _resolve_statement_summary(
     db: AsyncSession, txn: AtomicTransaction, *, user_id: UUID
 ) -> StatementSummary | None:
+    links_by_txn = await list_atomic_txn_source_links_batch(db, [txn])
+    links = links_by_txn.get(txn.id, [])
     doc_ids = [
-        *extract_source_document_ids(txn.source_documents, doc_type=DocumentType.BANK_STATEMENT.value),
-        *extract_source_document_ids(txn.source_documents, doc_type=DocumentType.BROKERAGE_STATEMENT.value),
+        *filter_source_links_by_doc_type(links, doc_type=DocumentType.BANK_STATEMENT.value),
+        *filter_source_links_by_doc_type(links, doc_type=DocumentType.BROKERAGE_STATEMENT.value),
     ]
     if not doc_ids:
         return None
@@ -144,14 +149,14 @@ async def resolve_custody_accounts_for_transactions(
     if not atomic_txns:
         return {}
 
+    links_by_txn = await list_atomic_txn_source_links_batch(db, atomic_txns)
     bank_doc_ids_by_txn: dict[UUID, list[UUID]] = {}
     all_doc_ids_by_txn: dict[UUID, list[UUID]] = {}
     all_doc_ids: set[UUID] = set()
     for txn in atomic_txns:
-        bank_ids = extract_source_document_ids(txn.source_documents, doc_type=DocumentType.BANK_STATEMENT.value)
-        brokerage_ids = extract_source_document_ids(
-            txn.source_documents, doc_type=DocumentType.BROKERAGE_STATEMENT.value
-        )
+        links = links_by_txn.get(txn.id, [])
+        bank_ids = filter_source_links_by_doc_type(links, doc_type=DocumentType.BANK_STATEMENT.value)
+        brokerage_ids = filter_source_links_by_doc_type(links, doc_type=DocumentType.BROKERAGE_STATEMENT.value)
         bank_doc_ids_by_txn[txn.id] = bank_ids
         combined = [*bank_ids, *brokerage_ids]
         all_doc_ids_by_txn[txn.id] = combined

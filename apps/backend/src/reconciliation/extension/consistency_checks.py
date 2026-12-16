@@ -9,6 +9,7 @@ from src.extraction import (
     AtomicTransactionView,
     TransactionDirection,
     get_atomic_transactions_by_ids,
+    list_atomic_txn_source_document_ids_batch,
     list_effective_atomic_transactions,
     list_uploaded_doc_account_map,
 )
@@ -44,15 +45,6 @@ TRANSFER_TOLERANCE = Decimal("0.001")
 TRANSFER_DATE_TOLERANCE_DAYS = 3
 
 
-def _extract_doc_ids(txn: AtomicTransactionView) -> set[str]:
-    """Extract normalized document IDs from a transaction's source_documents list."""
-    doc_ids: set[str] = set()
-    for doc in txn.source_documents or []:
-        if isinstance(doc, dict) and doc.get("doc_id"):
-            doc_ids.add(str(doc["doc_id"]))
-    return doc_ids
-
-
 async def _load_doc_account_map(db: AsyncSession, user_id: UUID) -> dict[str, str]:
     """Map uploaded_document_id strings to their linked StatementSummary account_id or statement_id."""
     rows = await list_uploaded_doc_account_map(db, user_id)
@@ -62,9 +54,13 @@ async def _load_doc_account_map(db: AsyncSession, user_id: UUID) -> dict[str, st
     return mapping
 
 
-def _txn_account_scope(txn: AtomicTransactionView, doc_account_map: dict[str, str]) -> str:
+def _txn_account_scope(
+    txn: AtomicTransactionView,
+    doc_ids_by_txn: dict[UUID, set[str]],
+    doc_account_map: dict[str, str],
+) -> str:
     """Resolve the statement/account scope for a transaction when linked to a known statement."""
-    for doc_id in sorted(_extract_doc_ids(txn)):
+    for doc_id in sorted(doc_ids_by_txn.get(txn.id, ())):
         if doc_id in doc_account_map:
             return doc_account_map[doc_id]
     return ""
@@ -124,12 +120,16 @@ async def detect_duplicates(
 ) -> list[ConsistencyCheck]:
     _ = statement_id
     all_txns = await list_effective_atomic_transactions(db, user_id)
+    doc_ids_by_txn = {
+        tid: {str(did) for did in doc_ids}
+        for tid, doc_ids in (await list_atomic_txn_source_document_ids_batch(db, all_txns)).items()
+    }
     doc_account_map = await _load_doc_account_map(db, user_id)
 
     groups: dict[str, list[AtomicTransactionView]] = {}
     for txn in all_txns:
         currency_code = txn.currency.upper() if txn.currency else ""
-        account_scope = _txn_account_scope(txn, doc_account_map)
+        account_scope = _txn_account_scope(txn, doc_ids_by_txn, doc_account_map)
         desc_prefix = txn.description[:50] if txn.description else ""
         key = f"{currency_code}_{txn.txn_date}_{txn.amount}_{txn.direction.value}_{desc_prefix}_{account_scope}"
         groups.setdefault(key, []).append(txn)
@@ -199,6 +199,10 @@ async def detect_transfer_pairs(
         user_id,
         exclude_ids=[tid for tid in paired_txn_ids if tid is not None],
     )
+    doc_ids_by_txn = {
+        tid: {str(did) for did in doc_ids}
+        for tid, doc_ids in (await list_atomic_txn_source_document_ids_batch(db, all_txns)).items()
+    }
     doc_account_map = await _load_doc_account_map(db, user_id)
     out_txns = [t for t in all_txns if t.direction == TransactionDirection.OUT]
 
@@ -213,13 +217,13 @@ async def detect_transfer_pairs(
 
     for out_txn in out_txns:
         out_curr = out_txn.currency.upper() if out_txn.currency else ""
-        out_docs = _extract_doc_ids(out_txn)
-        out_scope = _txn_account_scope(out_txn, doc_account_map)
+        out_docs = doc_ids_by_txn.get(out_txn.id, set())
+        out_scope = _txn_account_scope(out_txn, doc_ids_by_txn, doc_account_map)
         for in_txn in in_txns_by_key.get((out_curr, out_txn.amount), []):
             if str(in_txn.id) in matched_in:
                 continue
-            in_docs = _extract_doc_ids(in_txn)
-            in_scope = _txn_account_scope(in_txn, doc_account_map)
+            in_docs = doc_ids_by_txn.get(in_txn.id, set())
+            in_scope = _txn_account_scope(in_txn, doc_ids_by_txn, doc_account_map)
             if (out_docs and in_docs and (out_docs & in_docs)) or (out_scope and in_scope and out_scope == in_scope):
                 continue
 

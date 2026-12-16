@@ -14,7 +14,6 @@ auth library, and non-existent frontend paths. Facts live with their owners:
 - Product goal & culture → [`vision.md`](../vision.md)
 - Shared domain specifications & vocabulary → each package's `common/<pkg>/readme.md`
   (membership in [`common/meta/base/layering.py`](../common/meta/base/layering.py))
-- End-to-end user cases → [`common/meta/flows/user_cases_ssot.json`](../common/meta/flows/user_cases_ssot.json)
 - Security & integrity hard stops → [`docs/agents/red-lines.md`](../docs/agents/red-lines.md)
 - Tech stack & commands → [`README.md`](../README.md)
 
