@@ -1256,7 +1256,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 model=model,
                 decoding=decoding,
                 extra_body=None if use_high else {"do_sample": False},
-                max_attempts=3,
+                max_attempts=2,
             )
             if not content or not content.strip():
                 logger.error("AI returned empty response", error_id=ErrorIds.EXTRACTION_EMPTY_RESPONSE, model=model)
@@ -1785,7 +1785,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         else:
             all_flat = [img for batch in media_batches for img in batch]
             head_end = min(len(all_flat), pages_per_call)
-            tail_start = max(head_end, len(all_flat) - pages_per_call)
+            tail_start = max(head_end, len(all_flat) - 1)
             meta_media = [*all_flat[:head_end], *all_flat[tail_start:]]
             meta_page_numbers = [*range(1, head_end + 1), *range(tail_start + 1, len(all_flat) + 1)]
 
@@ -1804,50 +1804,59 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         load_lock = asyncio.Lock()
         run_checkpoints = total_pages > 3 and not allow_multiple_accounts
 
+        async def _bounded_call(
+            messages: list[dict[str, Any]],
+            *,
+            batch_index: int,
+            pages: int,
+            escalate: bool | None = None,
+        ) -> dict[str, Any]:
+            async with sem:
+                return await _call(messages, batch_index=batch_index, pages=pages, escalate=escalate)
+
         async def _run_part_and_checkpoints(
             part_index: int, preloaded: list[dict[str, Any]] | None = None
         ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-            async with sem:
-                if preloaded is not None:
-                    media = preloaded
-                else:
-                    async with load_lock:
-                        media = await _load_batch(part_index - 1)
-                page_start, page_end = page_ranges[part_index - 1]
-                has_context_page = part_index > 1
-                part_prompt = build_paged_prompt(
+            if preloaded is not None:
+                media = preloaded
+            else:
+                async with load_lock:
+                    media = await _load_batch(part_index - 1)
+            page_start, page_end = page_ranges[part_index - 1]
+            has_context_page = part_index > 1
+            part_prompt = build_paged_prompt(
+                prompt,
+                part_index=part_index,
+                part_count=part_count,
+                page_start=page_start,
+                page_end=page_end,
+                total_pages=total_pages,
+                has_context_page=has_context_page,
+                hints_block=hints_block,
+            )
+            part_media = [context_page, *media] if has_context_page and context_page is not None else list(media)
+            messages = _messages(part_prompt, part_media)
+            pages = len(media)
+            if run_checkpoints:
+                cp_prompt = build_page_checkpoints_prompt(
                     prompt,
-                    part_index=part_index,
-                    part_count=part_count,
-                    page_start=page_start,
-                    page_end=page_end,
+                    page_numbers=list(range(page_start, page_end + 1)),
                     total_pages=total_pages,
-                    has_context_page=has_context_page,
                     hints_block=hints_block,
                 )
-                part_media = [context_page, *media] if has_context_page and context_page is not None else list(media)
-                messages = _messages(part_prompt, part_media)
-                pages = len(media)
-                if run_checkpoints:
-                    cp_prompt = build_page_checkpoints_prompt(
-                        prompt,
-                        page_numbers=list(range(page_start, page_end + 1)),
-                        total_pages=total_pages,
-                        hints_block=hints_block,
-                    )
-                    cp_messages = _messages(cp_prompt, list(media))
-                    del media, part_media, preloaded
-                    part_res, cp_res = await asyncio.gather(
-                        _call(messages, batch_index=part_index, pages=pages),
-                        _call(cp_messages, batch_index=part_index + 50, pages=pages),
-                    )
-                    return part_res, cp_res
+                cp_messages = _messages(cp_prompt, list(media))
                 del media, part_media, preloaded
-                part_res = await _call(messages, batch_index=part_index, pages=pages)
-                return part_res, None
+                part_res, cp_res = await asyncio.gather(
+                    _bounded_call(messages, batch_index=part_index, pages=pages),
+                    _bounded_call(cp_messages, batch_index=part_index + 50, pages=pages),
+                )
+                return part_res, cp_res
+            del media, part_media, preloaded
+            part_res = await _bounded_call(messages, batch_index=part_index, pages=pages)
+            return part_res, None
 
         meta_part, *part_outputs = await asyncio.gather(
-            _call(meta_messages, batch_index=0, pages=meta_pages),
+            _bounded_call(meta_messages, batch_index=0, pages=meta_pages),
             *(
                 _run_part_and_checkpoints(part_index, first_media if part_index == 1 else None)
                 for part_index in range(1, part_count + 1)

@@ -353,6 +353,27 @@ def _is_hard_classify_row(txn: AtomicTransactionView, proposal: CategoryProposal
     return proposal.category in {TransactionCategory.TRANSFER.value, UNCLASSIFIED}
 
 
+def _is_usable_proposal(
+    txn: AtomicTransactionView,
+    proposal: CategoryProposal | None,
+    policy: ClassificationPolicy,
+) -> bool:
+    """Return True when a proposal satisfies catalog, direction, and confidence rules."""
+    if proposal is None:
+        return False
+    try:
+        category = TransactionCategory(proposal.category)
+    except ValueError:
+        return False
+    if category not in policy.catalog:
+        return False
+    if category in BALANCE_SHEET_ACCOUNTS:
+        return proposal.confidence >= policy.review_threshold
+    if category in NON_PNL_CATEGORIES:
+        return proposal.confidence > 0
+    return category_fits_direction(category, txn.direction) and proposal.confidence >= policy.review_threshold
+
+
 async def propose_categories(
     transactions: Sequence[AtomicTransactionView],
     policy: ClassificationPolicy,
@@ -419,7 +440,10 @@ async def propose_categories(
 
     merged = list(proposals)
     for orig_idx, new_proposal in zip(selected, escalated, strict=True):
-        if new_proposal is not None:
+        if new_proposal is not None and (
+            _is_usable_proposal(transactions[orig_idx], new_proposal, policy)
+            or not _is_usable_proposal(transactions[orig_idx], merged[orig_idx], policy)
+        ):
             merged[orig_idx] = new_proposal
     return merged
 

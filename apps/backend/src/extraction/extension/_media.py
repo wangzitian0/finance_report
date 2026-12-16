@@ -114,13 +114,13 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
         )
 
     def pop_head_tail_meta_pages(self) -> tuple[list[dict[str, Any]], list[int]]:
-        """Render the deduplicated first ``batch_size`` and last ``batch_size`` pages for Stage 1 metadata (#2813).
+        """Render the deduplicated first ``batch_size`` pages and last page for Stage 1 metadata (#2813).
 
         Also caches batch 0 so Stage 2 does not re-render pages 1..batch_size.
         """
         self.total_image_bytes = 0
         head_end = min(self.total_pages, self.batch_size)
-        tail_start = max(head_end, self.total_pages - self.batch_size)
+        tail_start = max(head_end, self.total_pages - 1)
         indices = [*range(0, head_end), *range(tail_start, self.total_pages)]
         meta_pages = self._render_pages(indices)
         self._cached_batch_index = 0
@@ -178,7 +178,7 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
 
 
 class _MediaMixin:
-    PDF_VISION_MAX_PAGES = 5
+    PDF_VISION_MAX_PAGES = 3
     PDF_VISION_MAX_TOTAL_PAGES = 30
     PDF_VISION_RENDER_SCALE = 1.6
     PDF_VISION_TARGETED_RENDER_SCALE = 2.5

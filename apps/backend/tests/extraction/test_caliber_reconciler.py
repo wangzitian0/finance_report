@@ -258,7 +258,7 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
 
     async def fake_model(*, messages, model, **kwargs):
         text = messages[0]["content"][0]["text"]
-        if "HEADER & BALANCES CHECK ONLY" in text:
+        if "HEADER & BALANCES CHECK ONLY" in text or "STAGE 1 — DOCUMENT METADATA" in text:
             return {
                 "institution": "OCBC",
                 "account_last4": "4321",
@@ -269,14 +269,17 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
                 "closing_balance": "1300.00",
             }
         if "PAGE CHECKPOINTS CALIBER ONLY" in text:
-            return {
-                "page_checkpoints": [
-                    {"page": 1, "carried_forward_balance": "1100.00", "row_count": 1},
-                    {"page": 2, "carried_forward_balance": "1200.00", "row_count": 1},
-                    {"page": 3, "carried_forward_balance": "1250.00", "row_count": 1},
-                    {"page": 4, "carried_forward_balance": "1300.00", "row_count": 1},
-                ]
-            }
+            all_checkpoints = [
+                {"page": 1, "carried_forward_balance": "1100.00", "row_count": 1},
+                {"page": 2, "carried_forward_balance": "1200.00", "row_count": 1},
+                {"page": 3, "carried_forward_balance": "1250.00", "row_count": 1},
+                {"page": 4, "carried_forward_balance": "1300.00", "row_count": 1},
+            ]
+            if "(pages 1, 2, 3 " in text:
+                return {"page_checkpoints": all_checkpoints[:3]}
+            if "(pages 4 " in text:
+                return {"page_checkpoints": all_checkpoints[3:]}
+            return {"page_checkpoints": all_checkpoints}
         if "TARGETED PAGE VERIFICATION" in text:
             return {
                 "transactions": [
@@ -290,24 +293,31 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
                     }
                 ]
             }
+        all_txns = [
+            {"page": 1, "date": "2026-01-02", "description": "P1 Deposit", "amount": "100.00", "direction": "IN"},
+            {"page": 2, "date": "2026-01-10", "description": "P2 Deposit", "amount": "100.00", "direction": "IN"},
+            {
+                "page": 3,
+                "date": "2026-01-18",
+                "description": "P3 Wrong Sign",
+                "amount": "50.00",
+                "direction": "OUT",
+            },
+            {"page": 4, "date": "2026-01-25", "description": "P4 Deposit", "amount": "50.00", "direction": "IN"},
+        ]
+        if "PARTIAL DOCUMENT (1/2):" in text:
+            part_txns = all_txns[:3]
+        elif "PARTIAL DOCUMENT (2/2):" in text:
+            part_txns = all_txns[3:]
+        else:
+            part_txns = all_txns
         return {
             "institution": "OCBC",
             "account_last4": "4321",
             "currency": "SGD",
             "period_start": "2026-01-01",
             "period_end": "2026-01-31",
-            "transactions": [
-                {"page": 1, "date": "2026-01-02", "description": "P1 Deposit", "amount": "100.00", "direction": "IN"},
-                {"page": 2, "date": "2026-01-10", "description": "P2 Deposit", "amount": "100.00", "direction": "IN"},
-                {
-                    "page": 3,
-                    "date": "2026-01-18",
-                    "description": "P3 Wrong Sign",
-                    "amount": "50.00",
-                    "direction": "OUT",
-                },
-                {"page": 4, "date": "2026-01-25", "description": "P4 Deposit", "amount": "50.00", "direction": "IN"},
-            ],
+            "transactions": part_txns,
         }
 
     service._render_pdf_targeted_pages = spy_render_targeted
