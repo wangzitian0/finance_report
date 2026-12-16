@@ -595,3 +595,54 @@ def test_offline_classification_confidence_calibration_metrics():
     high_conf = [p == g for p, g, c in labeled if c >= 85]
     assert (sum(high_conf) / len(high_conf)) == 1.0
     assert ece < 0.20
+
+
+@pytest.mark.no_db
+async def test_propose_categories_preserves_usable_pass1_when_pass2_degrades(monkeypatch):
+    """Pass-2 high-thinking regressions (direction mismatch or <review_threshold) must not overwrite usable Pass-1 rows."""
+    from unittest.mock import patch
+
+    from src.extraction import TransactionDirection
+
+    txns = [
+        AtomicTransactionFactory.build(
+            user_id=None, direction=TransactionDirection.IN, description="ACME PAYROLL", amount=Decimal("100.00")
+        ),
+        AtomicTransactionFactory.build(
+            user_id=None, direction=TransactionDirection.OUT, description="LUNCH BISTRO", amount=Decimal("12.00")
+        ),
+        AtomicTransactionFactory.build(
+            user_id=None, direction=TransactionDirection.OUT, description="LANDLORD WIRE", amount=Decimal("2000.00")
+        ),
+        AtomicTransactionFactory.build(
+            user_id=None, direction=TransactionDirection.OUT, description="MYSTERY SHOP", amount=Decimal("15.00")
+        ),
+    ]
+
+    async def fake_complete(call_site, role, prompt, *, decoding=None, extra_body=None, max_attempts=2, **kwargs):
+        if decoding.thinking == "high":
+            return json.dumps(
+                [
+                    {"index": 0, "category": "DINING", "confidence": 95, "reason": "wrong direction"},
+                    {"index": 1, "category": "DINING", "confidence": 40, "reason": "downgraded confidence"},
+                    {"index": 2, "category": "HOUSING", "confidence": 92, "reason": "upgraded rent"},
+                    {"index": 3, "category": "SHOPPING", "confidence": 55, "reason": "better guess"},
+                ]
+            )
+        return json.dumps(
+            [
+                {"index": 0, "category": "SALARY", "confidence": 80, "reason": "payroll"},
+                {"index": 1, "category": "DINING", "confidence": 75, "reason": "bistro"},
+                {"index": 2, "category": "OTHER_EXPENSE", "confidence": 90, "reason": "wire"},
+                {"index": 3, "category": "DINING", "confidence": 40, "reason": "unclear"},
+            ]
+        )
+
+    monkeypatch.setattr(settings, "ai_api_key", "test-key")
+    with patch("src.llm.extension.agent.complete_text", side_effect=fake_complete):
+        proposals = await propose_categories(txns, policy_for(date(2026, 6, 1)), escalate_hard_rows=True)
+
+    assert proposals[0] is not None and proposals[0].category == "SALARY" and proposals[0].confidence == 80
+    assert proposals[1] is not None and proposals[1].category == "DINING" and proposals[1].confidence == 75
+    assert proposals[2] is not None and proposals[2].category == "HOUSING" and proposals[2].confidence == 92
+    assert proposals[3] is not None and proposals[3].category == "SHOPPING" and proposals[3].confidence == 55

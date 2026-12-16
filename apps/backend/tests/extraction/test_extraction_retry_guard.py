@@ -873,3 +873,92 @@ def test_split_multi_account_extraction_falls_back_when_partial_balances_have_no
     assert slices[0].payload["currency"] == "HKD"
     assert slices[0].payload["opening_balance"] == "42580.00"
     assert slices[0].payload["closing_balance"] == "42426.99"
+
+
+def test_multipage_batching_bounds_wall_clock_and_meta_pages():
+    """Verify PDF batch cap (3p), supervisor wall clock (300s), and head+last meta page selection."""
+    import fitz
+
+    from src.extraction.extension._media import _PdfVisionBatchSequence
+    from src.extraction.extension.statement_parsing_supervisor import PARSING_MAX_WALL_CLOCK_SECONDS
+
+    assert ExtractionService.PDF_VISION_MAX_PAGES == 3
+    assert PARSING_MAX_WALL_CLOCK_SECONDS == 300
+
+    doc = fitz.open()
+    for page_no in range(1, 6):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"Page {page_no}")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    service = ExtractionService()
+    seq = _PdfVisionBatchSequence(
+        owner=service,
+        file_content=pdf_bytes,
+        page_count=5,
+        batch_size=service.PDF_VISION_MAX_PAGES,
+    )
+    meta_pages, meta_page_numbers = seq.pop_head_tail_meta_pages()
+    assert len(seq) == 2
+    assert meta_page_numbers == [1, 2, 3, 5]
+    assert len(meta_pages) == 4
+    assert seq._cached_batch_index == 0
+    assert seq._cached_batch is not None and len(seq._cached_batch) == 3
+
+
+async def test_multibatch_extraction_caps_in_flight_calls_to_two():
+    """Multi-batch PDF vision extraction bounds concurrent model calls to <=2 even with checkpoints enabled."""
+    import asyncio
+
+    service = ExtractionService()
+    active = 0
+    max_active = 0
+    total_calls = 0
+
+    async def fake_extract(*, messages, model, seed_override=None, user_id=None, escalate=None):
+        nonlocal active, max_active, total_calls
+        active += 1
+        max_active = max(max_active, active)
+        total_calls += 1
+        try:
+            await asyncio.sleep(0.02)
+            text = str(messages[-1]["content"][0]["text"])
+            if "page_checkpoints" in text:
+                return {"page_checkpoints": []}
+            if "transactions" in text or "Extract transactions" in text or "Part " in text:
+                return {
+                    "institution": "Silk Road Banking",
+                    "account_last4": "0838",
+                    "currency": "HKD",
+                    "transactions": [{"date": "2025-09-01", "amount": "10.00", "direction": "OUT", "currency": "HKD"}],
+                }
+            return {
+                "institution": "Silk Road Banking",
+                "account_last4": "0838",
+                "currency": "HKD",
+                "period_start": "2025-09-01",
+                "period_end": "2025-09-30",
+                "opening_balance": "100.00",
+                "closing_balance": "80.00",
+            }
+        finally:
+            active -= 1
+
+    batches = [
+        [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}} for _ in range(3)],
+        [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}} for _ in range(2)],
+    ]
+    with patch.object(service, "_extract_json_with_model", side_effect=fake_extract):
+        merged, _ = await service._extract_json_from_media_batches(
+            media_batches=batches,
+            model="glm-5.3-flash",
+            prompt="Extract transactions",
+            seed_override=None,
+            user_id=None,
+            allow_multiple_accounts=False,
+            split_single_batch=False,
+        )
+    assert total_calls == 5
+    assert max_active <= 2
+    assert len(merged["transactions"]) == 2
