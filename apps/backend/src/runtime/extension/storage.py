@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar
+from functools import lru_cache
+from typing import TypeVar
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -19,46 +20,59 @@ settings = src.config.settings
 __all__ = ["StorageError", "StorageService"]
 
 _T = TypeVar("_T")
-_REAL_BOTO3_CLIENT = boto3.client
-_S3_CLIENT_CACHE: dict[tuple[str, str | None, str, str, str], tuple[Any, S3]] = {}
-_S3_CLIENT_CACHE_LOCK = threading.Lock()
 
 
-def _build_s3_client(
+@lru_cache(maxsize=16)
+def _cached_s3(
+    bucket: str,
+    endpoint_url: str | None,
+    public_endpoint_url: str | None,
+    access_key_id: str,
+    secret_access_key: str,
+    region: str,
+) -> S3:
+    return S3(
+        bucket=bucket,
+        endpoint_url=endpoint_url,
+        public_endpoint_url=public_endpoint_url,
+        access_key_id=access_key_id,
+        secret_access_key=secret_access_key,
+        region=region,
+        use_path_style=True,
+    )
+
+
+def _get_s3(
     *,
     bucket: str,
     endpoint_url: str | None,
+    public_endpoint_url: str | None = None,
     access_key_id: str | None,
     secret_access_key: str | None,
     region: str,
-) -> tuple[Any, S3]:
+) -> S3:
     normalized_endpoint = endpoint_url.strip() if isinstance(endpoint_url, str) and endpoint_url.strip() else None
-    use_cache = normalized_endpoint is not None and boto3.client is _REAL_BOTO3_CLIENT
-    cache_key = (
-        bucket,
-        normalized_endpoint,
-        access_key_id or "",
-        secret_access_key or "",
-        region,
+    normalized_public = (
+        public_endpoint_url.strip() if isinstance(public_endpoint_url, str) and public_endpoint_url.strip() else None
     )
-    if use_cache:
-        with _S3_CLIENT_CACHE_LOCK:
-            cached = _S3_CLIENT_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
-    sdk_s3 = S3(
+    if normalized_endpoint is not None and getattr(boto3.client, "__module__", "") == "boto3":
+        return _cached_s3(
+            bucket,
+            normalized_endpoint,
+            normalized_public,
+            access_key_id or "",
+            secret_access_key or "",
+            region,
+        )
+    return S3(
         bucket=bucket,
         endpoint_url=normalized_endpoint,
+        public_endpoint_url=normalized_public,
         access_key_id=access_key_id or "",
         secret_access_key=secret_access_key or "",
         region=region,
         use_path_style=True,
     )
-    built = (sdk_s3.client(), sdk_s3)
-    if not use_cache:
-        return built
-    with _S3_CLIENT_CACHE_LOCK:
-        return _S3_CLIENT_CACHE.setdefault(cache_key, built)
 
 
 class StorageError(Exception):
@@ -75,23 +89,23 @@ class StorageService:
         self.bucket = bucket or settings.s3_bucket
         self._region = (settings.s3_region or "").strip() or "us-east-1"
         self.public_bucket = settings.s3_public_bucket or self.bucket
-        self.client, self._sdk_s3 = _build_s3_client(
+        self._sdk_s3 = _get_s3(
             bucket=self.bucket,
             endpoint_url=settings.s3_endpoint,
             access_key_id=settings.s3_access_key,
             secret_access_key=settings.s3_secret_key,
             region=self._region,
         )
+        self.client = self._sdk_s3.client()
         self._public_sdk_s3: S3 | None = None
         if settings.s3_public_endpoint:
-            self._public_sdk_s3 = S3(
+            self._public_sdk_s3 = _get_s3(
                 bucket=self.public_bucket,
                 endpoint_url=self._sdk_s3.endpoint_url,
                 public_endpoint_url=settings.s3_public_endpoint,
                 access_key_id=settings.s3_public_access_key or self._sdk_s3.access_key_id,
                 secret_access_key=settings.s3_public_secret_key or self._sdk_s3.secret_access_key,
                 region=self._region,
-                use_path_style=True,
             )
 
     def _ensure_bucket(self) -> None:

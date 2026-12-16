@@ -25,5 +25,4 @@ class ErrorIds:
     REPORT_FX_FALLBACK = "ERR_RPT_002"
 
     # System & Runtime (ERR_SYS_xxx)
-    HEALTH_CHECK_FAILED = "ERR_SYS_001"
     UNHANDLED_EXCEPTION = "ERR_SYS_002"

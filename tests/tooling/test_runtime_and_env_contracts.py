@@ -21,12 +21,11 @@ for _path in (ROOT, BACKEND_DIR):
         sys.path.insert(0, str(_path))
 
 from common.runtime import check_toolchain_contract as toolchain_contract  # noqa: E402
-from common.runtime import env_manifests as gen  # noqa: E402
 from common.runtime import sdk_pin  # noqa: E402
 from common.runtime.sdk_pin import read_sdk_pin  # noqa: E402
 from common.testing import lockfile_registry, preflight  # noqa: E402
 
-HOOKS_PATH = gen.ROOT_DIR / "runtime-hooks.manifest.json"
+HOOKS_PATH = ROOT / "runtime-hooks.manifest.json"
 NEXT_CONFIG = ROOT / "apps" / "frontend" / "next.config.mjs"
 ANALYTICS = ROOT / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
 
@@ -48,11 +47,13 @@ _TOOLCHAIN_INPUTS = (
 
 
 def _committed_manifest() -> dict:
-    return json.loads((gen.ROOT_DIR / gen.BACKEND_MANIFEST).read_text(encoding="utf-8"))
+    return json.loads((ROOT / preflight.BACKEND_MANIFEST).read_text(encoding="utf-8"))
 
 
 def _by_env() -> dict:
-    return {field.env: field for field in gen.specs()[0].build().fields}
+    import src.config as real
+
+    return {field.env: field for field in real.build_env_manifest().fields}
 
 
 def _hooks_payload() -> dict:
@@ -86,14 +87,14 @@ def _write_lockfile(path: Path, packages: dict[str, dict[str, object]]) -> Path:
 
 
 def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """"""
-    assert gen.main(["--check"]) == 0, capsys.readouterr().out
-    assert "env manifests: ok" in capsys.readouterr().out
+    assert preflight._gate_env_manifests(ROOT) == 0
+    assert "[ENV-MANIFESTS] PASSED." in capsys.readouterr().out
 
     frontend = json.loads(
-        (gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8")
+        (ROOT / preflight.FRONTEND_MANIFEST).read_text(encoding="utf-8")
     )
     assert {f["env"] for f in frontend["fields"]} == {
         "ENVIRONMENT",
@@ -114,57 +115,53 @@ def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
     frontend["fields"][0]["env"] = "ENV"
     bad = tmp_path / "required-env.manifest.json"
     bad.write_text(json.dumps(frontend), encoding="utf-8")
-    with monkeypatch.context() as mp:
-        mp.setattr(gen, "HAND_WRITTEN", (str(bad),))
-        assert gen.main(["--check"]) == 1
-        assert "ENV is deprecated: use ENVIRONMENT" in capsys.readouterr().out
+    errors = preflight.check_env_manifest_contracts(ROOT, frontend_manifest=bad)
+    assert any("ENV is deprecated: use ENVIRONMENT" in err for err in errors), errors
 
     stale_frontend = json.loads(
-        (gen.ROOT_DIR / gen.FRONTEND_MANIFEST).read_text(encoding="utf-8")
+        (ROOT / preflight.FRONTEND_MANIFEST).read_text(encoding="utf-8")
     )
     for entry in stale_frontend["fields"]:
         if entry["env"] == "OPENPANEL_API_URL":
             entry["empty_ok"] = True
     mismatch = tmp_path / "mismatch-required-env.manifest.json"
     mismatch.write_text(json.dumps(stale_frontend), encoding="utf-8")
-    with monkeypatch.context() as mp:
-        mp.setattr(gen, "HAND_WRITTEN", (str(mismatch),))
-        assert gen.main(["--check"]) == 1
-        assert "OPENPANEL_API_URL.empty_ok disagrees with" in capsys.readouterr().out
-
-    stale = tmp_path / ".env.example"
-    stale.write_text(
-        gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8").replace(
-            "DEBUG=true", "DEBUG=false"
-        ),
-        encoding="utf-8",
+    mismatch_errors = preflight.check_env_manifest_contracts(
+        ROOT, frontend_manifest=mismatch
     )
-    monkeypatch.setattr(gen, "ENV_EXAMPLE_PATH", stale)
-    assert gen.main(["--check"]) == 1
-    assert "+DEBUG=true" in capsys.readouterr().out
+    assert any("OPENPANEL_API_URL" in err for err in mismatch_errors), mismatch_errors
 
 
 def test_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity() -> (
     None
 ):
     """"""
-    fields = gen.collect_backend_fields()
-    by_env_manifest = {entry["env"]: entry for entry in _committed_manifest()["fields"]}
-    env_example_keys = gen.env_example_documented_keys(
-        gen.ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
-    )
-    vault_fields = [f for f in fields if f["vault"]]
-    assert vault_fields, "no vault-tagged fields found — the gate would be vacuous"
-    for field in vault_fields:
-        assert field["key"] in by_env_manifest, field["key"]
-        assert field["key"] in env_example_keys, (
-            f"vault-tagged {field['key']} missing from .env.example"
-        )
-    assert _committed_manifest()["source"] == gen.MANIFEST_SOURCE
-    assert _committed_manifest()["contract_version"] == 3
+    import src.config as real
 
+    committed = _committed_manifest()
+    by_env_manifest = {entry["env"]: entry for entry in committed["fields"]}
+    env_example_text = (ROOT / ".env.example").read_text(encoding="utf-8")
+    env_example_keys = {
+        line.lstrip("# ").split("=", 1)[0].strip()
+        for line in env_example_text.splitlines()
+        if "=" in line
+    }
     by_env = _by_env()
-    real = gen.settings_module()
+    by_field = {f.field: f for f in by_env.values()}
+    injected_envs = [
+        by_field[name].env
+        for name, field in real.Settings.model_fields.items()
+        if isinstance(field.json_schema_extra, dict)
+        and field.json_schema_extra.get("injected")
+    ]
+    assert injected_envs, "no injected fields found — the gate would be vacuous"
+    for env_name in injected_envs:
+        assert env_name in by_env_manifest, env_name
+        assert env_name in env_example_keys, (
+            f"vault-tagged {env_name} missing from .env.example"
+        )
+    assert committed["source"] == preflight.BACKEND_MANIFEST_SOURCE
+    assert committed["contract_version"] == 3
     api_key = by_env["LLM_API_KEY"]
     assert api_key.empty_ok is True and api_key.sensitive is True
     assert (
@@ -211,19 +208,19 @@ def test_runtime_guard_proofs_12_to_14_vault_producers_aliases_and_sensitivity()
 
 
 def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
-    assert gen.runtime_hooks_gate_errors() == []
+    assert preflight.runtime_hooks_gate_errors() == []
 
     for old_version in (1, 2):
         payload = _hooks_payload()
         payload["schema_version"] = old_version
-        errors = gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
+        errors = preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
         assert len(errors) == 1 and "schema_version" in errors[0], errors
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
     removed = {"health", "core_e2e", "deterministic_worker_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
-    errors = gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
+    errors = preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
 
     payload = _hooks_payload()
@@ -231,7 +228,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     payload["checks"] = [
         c for c in payload["checks"] if c["id"] not in {"health", "prod_readonly_smoke"}
     ]
-    assert gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
+    assert preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'prod.post'"
     ]
 
@@ -242,7 +239,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     ]
     assert any(
         "'NOT_A_REAL_KEY'" in err
-        for err in gen.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
+        for err in preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     )
 
     hooks = RuntimeHooksManifest.from_file(HOOKS_PATH)

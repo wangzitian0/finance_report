@@ -51,13 +51,13 @@ Vault path convention: `secret/data/{project}/{environment}/{component}`
 
 1. Add to `apps/backend/src/config.py` with type + default
    (`Field(validation_alias=...)`).
-2. Regenerate `.env.example` and `common/runtime/required-env.generated.json`.
-3. Validate: `python -m common.runtime.env_manifests --check` (the CI gate).
+2. Regenerate `common/runtime/required-env.generated.json` (`PYTHONPATH=apps/backend uv run --project apps/backend python -m infra2_sdk.config export src.config:Settings --source apps/backend/src/config.py::Settings --json common/runtime/required-env.generated.json`).
+3. Validate: `make env-check` (runs `python -m common.testing.preflight --gate env-manifests`, the CI gate).
 4. Name its producer in `apps/backend/src/config.py` `Settings` (`Field(..., json_schema_extra=...)` via `_f(..., source=...)`): `human` → the operator puts the value in 1Password and the
    deploy copies it into Vault; `runtime` → the deploy generates it; `decision` →
    infra2 states it in the compose env for `finance_report/app` (needs an infra2
-   compose PR); omitted → `code` default, never stored. Regenerate the manifest
-   (`python -m common.runtime.env_manifests`): infra2 renders its vault-agent
+   compose PR); omitted → `code` default, never stored. Regenerate
+   `common/runtime/required-env.generated.json` via `infra2_sdk.config export`: infra2 renders its vault-agent
    template and policy from it, so there is no hand-written `secrets.ctmpl` to
    edit and no git pointer to update here.
 
@@ -144,7 +144,7 @@ the compose sets `ENVIRONMENT` plus the `decision` values.
 ## The Proof
 
 ```bash
-python -m common.runtime.env_manifests --check   # layer consistency (CI gate)
+uv run --project apps/backend python -m common.testing.preflight --gate env-manifests   # layer consistency (CI gate)
 cd apps/backend && uv run python -m src.boot --mode critical  # runtime boot check
 # From infra2: verify keys present via masked wrapper (never raw vault kv get):
 cd "$WS_PATH/infra2-sdk-dev" && invoke env.list-all --project=finance_report --service=app

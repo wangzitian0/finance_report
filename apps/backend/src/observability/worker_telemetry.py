@@ -25,6 +25,8 @@ def _apply_worker_env() -> str:
     os.environ["OTEL_SERVICE_NAME"] = service_name
     if settings.otel_exporter_otlp_endpoint:
         os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = settings.otel_exporter_otlp_endpoint
+    else:
+        os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT", None)
     if settings.otel_resource_attributes:
         os.environ.setdefault("OTEL_RESOURCE_ATTRIBUTES", settings.otel_resource_attributes)
     os.environ.setdefault("ENVIRONMENT", settings.environment)
@@ -43,9 +45,6 @@ def flush_worker_telemetry() -> None:
 def flow_run_telemetry() -> Iterator[None]:
     """Run a worker flow inside ``infra2_sdk.telemetry.Telemetry.init`` with metrics priming and flush."""
     global _configured, _telemetry
-    if not settings.otel_exporter_otlp_endpoint:
-        yield
-        return
     if _configured:
         try:
             yield
@@ -59,7 +58,7 @@ def flow_run_telemetry() -> Iterator[None]:
     try:
         with Telemetry.init(service_name, manifest=manifest, log_level=log_level) as telemetry:
             _telemetry = telemetry
-            if telemetry.enabled:
+            if telemetry.enabled and settings.otel_exporter_otlp_endpoint:
                 configure_otel_metrics()
                 telemetry_metrics.enable_series_priming()
                 _configured = True

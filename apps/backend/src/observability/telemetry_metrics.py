@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -111,13 +112,14 @@ def mark_metrics_export_active(active: bool = True) -> None:
 
 
 def flush_otel_metrics(timeout_millis: int = 10000) -> None:
+    bounded_timeout = max(1, min(int(timeout_millis), 30000))
     try:
         from opentelemetry import metrics
 
         provider = metrics.get_meter_provider()
         force_flush = getattr(provider, "force_flush", None)
         if callable(force_flush):
-            force_flush(timeout_millis)
+            force_flush(bounded_timeout)
     # OpenTelemetry MeterProvider.force_flush raises bare Exception if any reader fails to collect.
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("OTEL metric flush failed", exc_info=True)
@@ -154,7 +156,9 @@ def is_metrics_export_active() -> bool:
 def configure_otel_metrics() -> None:
     """Bind app counters/gauges to the SDK-configured global OpenTelemetry meter provider."""
     global _meter
-    if not settings.otel_exporter_otlp_endpoint:
+    sdk_disabled = os.getenv("OTEL_SDK_DISABLED", "").strip().lower() == "true"
+    metrics_disabled = os.getenv("OTEL_METRICS_EXPORTER", "").strip().lower() == "none"
+    if not settings.otel_exporter_otlp_endpoint or sdk_disabled or metrics_disabled:
         _clear_metrics_state()
         return
     try:

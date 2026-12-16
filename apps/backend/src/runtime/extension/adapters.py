@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -18,41 +17,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
-
-_REAL_SDK_S3_CLIENT = S3.client
-_S3_PROBE_CACHE: dict[tuple[str, str, str, str, str], S3] = {}
-_S3_PROBE_CACHE_LOCK = threading.Lock()
-
-
-def _get_cached_s3(
-    *,
-    bucket: str,
-    endpoint_url: str,
-    access_key_id: str,
-    secret_access_key: str,
-    region: str,
-) -> S3:
-    cache_key = (bucket, endpoint_url, access_key_id, secret_access_key, region)
-    use_cache = S3.client is _REAL_SDK_S3_CLIENT
-    if use_cache:
-        with _S3_PROBE_CACHE_LOCK:
-            cached = _S3_PROBE_CACHE.get(cache_key)
-            if cached is not None:
-                return cached
-    instance = S3(
-        bucket=bucket,
-        endpoint_url=endpoint_url,
-        access_key_id=access_key_id,
-        secret_access_key=secret_access_key,
-        region=region,
-        connect_timeout=1.5,
-        read_timeout=1.5,
-        use_path_style=True,
-    )
-    if use_cache:
-        with _S3_PROBE_CACHE_LOCK:
-            _S3_PROBE_CACHE[cache_key] = instance
-    return instance
 
 
 def _ok(name: str, detail: str, start: float) -> ProbeResult:
@@ -121,6 +85,7 @@ class ObjectStorageCheck:
         self._secret_key = secret_key
         self._region = region
         self._bucket = bucket
+        self._s3: S3 | None = None
 
     async def probe(self) -> ProbeResult:
         start = time.perf_counter()
@@ -129,14 +94,18 @@ class ObjectStorageCheck:
             return _absent(self.name, "Missing S3 secret key", start)
         region = self._region.strip() if isinstance(self._region, str) and self._region.strip() else "us-east-1"
         try:
-            primary = _get_cached_s3(
-                bucket=self._bucket,
-                endpoint_url=self._endpoint or "",
-                access_key_id=self._access_key or "",
-                secret_access_key=self._secret_key,
-                region=region,
-            )
-            res = await asyncio.to_thread(primary.probe, write=False, name=self.name)
+            if self._s3 is None:
+                self._s3 = S3(
+                    bucket=self._bucket,
+                    endpoint_url=self._endpoint or "",
+                    access_key_id=self._access_key or "",
+                    secret_access_key=self._secret_key,
+                    region=region,
+                    connect_timeout=1.5,
+                    read_timeout=1.5,
+                    use_path_style=True,
+                )
+            res = await asyncio.to_thread(self._s3.probe, write=False, name=self.name)
         except Exception as exc:  # noqa: BLE001
             return _absent(self.name, redact(exc, extra_secrets=secrets), start)
 

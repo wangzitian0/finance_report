@@ -277,7 +277,22 @@ async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> Non
             )
     finally:
         observability_module.mark_fastapi_instrumentation_active(orig)
-    assert (ErrorIds.HEALTH_CHECK_FAILED, ErrorIds.UNHANDLED_EXCEPTION) == ("ERR_SYS_001", "ERR_SYS_002")
+    assert ErrorIds.UNHANDLED_EXCEPTION == "ERR_SYS_002"
+
+    _set_otel(
+        monkeypatch,
+        endpoint="http://platform-otel-collector:4318",
+        attrs="deployment.environment=production,auth.token=secret-tok",
+        env="production",
+    )
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    monkeypatch.setenv("SERVICE_VERSION", "v9.9.9")
+    disabled_status = observability_module.get_observability_status()
+    assert (
+        disabled_status["otel_exporter_configured"] is False
+        and disabled_status["service_version"] == "v9.9.9"
+        and disabled_status["resource_attributes"]["auth.token"] == "[REDACTED]"
+    )
 
     _set_env(
         monkeypatch,

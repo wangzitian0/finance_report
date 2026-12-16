@@ -114,20 +114,26 @@ def test_storage_service_reuses_client_when_endpoint_is_configured(monkeypatch: 
     from src.runtime.extension import storage as storage_mod
     from src.runtime.extension.storage import StorageService
 
-    storage_mod._S3_CLIENT_CACHE.clear()
+    assert not hasattr(storage_mod, "_S3_CLIENT_CACHE")
+    assert not hasattr(storage_mod, "_REAL_BOTO3_CLIENT")
+    storage_mod._cached_s3.cache_clear()
     monkeypatch.setattr(settings, "s3_endpoint", "http://minio.local:9000")
     monkeypatch.setattr(settings, "s3_bucket", "cache-test-bucket")
     monkeypatch.setattr(settings, "s3_access_key", "ak")
     monkeypatch.setattr(settings, "s3_secret_key", "sk")
     monkeypatch.setattr(settings, "s3_region", "us-east-1")
-    monkeypatch.setattr(settings, "s3_public_endpoint", None)
+    monkeypatch.setattr(settings, "s3_public_endpoint", "https://public.minio.local")
+    monkeypatch.setattr(settings, "s3_public_access_key", None)
+    monkeypatch.setattr(settings, "s3_public_secret_key", None)
 
     first = StorageService()
     second = StorageService()
     assert first.client is second.client and first._sdk_s3 is second._sdk_s3
+    assert first._public_sdk_s3 is second._public_sdk_s3
 
     monkeypatch.setattr(settings, "s3_endpoint", None)
+    monkeypatch.setattr(settings, "s3_public_endpoint", None)
     moto_first = StorageService()
     moto_second = StorageService()
     assert moto_first.client is not moto_second.client
-    storage_mod._S3_CLIENT_CACHE.clear()
+    storage_mod._cached_s3.cache_clear()

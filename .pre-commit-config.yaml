@@ -71,12 +71,12 @@ repos:
   - repo: local
     hooks:
       - id: env-manifests
-        name: Check environment manifests and .env.example
+        name: Check environment manifests
         # Imports config.py / infra2_sdk from the backend lockfile.
-        entry: uv run --project apps/backend python -m common.runtime.env_manifests --check
+        entry: uv run --project apps/backend python -m common.testing.preflight --gate env-manifests
         language: system
         pass_filenames: false
-        files: ^(apps/backend/src/config\.py|apps/frontend/required-env\.manifest\.json|common/runtime/env_manifests\.py|runtime-hooks\.manifest\.json|\.env\.example)$
+        files: ^(apps/backend/src/config\.py|apps/frontend/required-env\.manifest\.json|common/runtime/required-env\.generated\.json|runtime-hooks\.manifest\.json|\.env\.example)$
         stages: [pre-commit, pre-push]
         # Only run when relevant files change
 

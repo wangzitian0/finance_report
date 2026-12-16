@@ -239,6 +239,10 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
+        "test_runtime_surface_smoke.py",
+        reason="HTTP runtime surface smoke: health dependencies, CORS preflight, SSR routes, auth gate, and non-prod login round-trip.",
+    ),
+    _e2e(
         "test_production_readonly_smoke.py",
         (NEEDS_DEPLOYED_ENV,),
         "prod_safe read-only probe of a persistent deployed environment and uncaught page errors.",
