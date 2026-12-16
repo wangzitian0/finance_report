@@ -11,6 +11,13 @@ from typing import Any
 
 RATE_LIMIT_SENTINEL_NAME = "ai_provider_rate_limited.json"
 DEFAULT_ERROR_CODE = "provider_rate_limited"
+TIMEOUT_ERROR_CODE = "provider_timeout"
+
+
+def is_timeout_error_text(text: str) -> bool:
+    """Return True when an error snippet indicates an upstream provider timeout."""
+    lower = (text or "").lower()
+    return any(marker in lower for marker in ("readtimeout", "timeoutexception", "timed out", "provider_timeout"))
 
 
 def rate_limit_sentinel_path(artifacts_dir: str | Path | None = None) -> Path | None:

@@ -127,7 +127,10 @@ async def test_background_task_dirty_last4_and_commit_failure(db, test_user, mon
     if fail_commit:
         monkeypatch.setattr(AsyncSession, "commit", maybe_fail_commit)
 
-    async def mock_parse(*args, **kwargs):
+    async def mock_extract(*_args, **_kwargs):
+        return ([], None)
+
+    async def mock_materialize(*args, **kwargs):
         nonlocal armed
         session = kwargs["db"]
         summary = await session.get(StatementSummary, sid)
@@ -173,7 +176,10 @@ async def test_background_task_dirty_last4_and_commit_failure(db, test_user, mon
         armed = fail_commit
         return [res]
 
-    monkeypatch.setattr("src.extraction.extension.service.ExtractionService.parse_documents", mock_parse)
+    monkeypatch.setattr("src.extraction.extension.service.ExtractionService.extract_document_slices", mock_extract)
+    monkeypatch.setattr(
+        "src.extraction.extension.service.ExtractionService.materialize_extracted_slices", mock_materialize
+    )
     job = ParseJob(
         statement_id=sid,
         run_id=await run_for(db, sid),

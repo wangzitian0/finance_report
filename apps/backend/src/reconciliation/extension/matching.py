@@ -348,9 +348,11 @@ async def execute_matching(
     currency: str,
     limit: int | None = None,
     repository: ReconciliationRepository | None = None,
-    release_session_for_llm: bool = False,
+    release_session_for_llm: bool = True,
 ) -> list[ReconciliationMatch]:
     """Execute reconciliation matching for pending transactions."""
+    caller_in_tx = db.in_transaction()
+    caller_has_uncommitted_state = bool(db.new or db.dirty or db.deleted)
     base_config = load_reconciliation_config()
     config = replace(
         base_config,
@@ -412,8 +414,17 @@ async def execute_matching(
             history_scores=history_scores,
         )
         if prompts:
-            if release_session_for_llm and repository is None and not db.new and not db.dirty and not db.deleted:
-                await db.rollback()
+            if (
+                release_session_for_llm
+                and repository is None
+                and not caller_in_tx
+                and not caller_has_uncommitted_state
+                and not db.new
+                and not db.dirty
+                and not db.deleted
+            ):
+                # Close the session so any injected FastAPI Ctx returns its DBAPI connection to the pool during LLM I/O.
+                await db.close()
                 semantic_scores = await _resolve_semantic_scores(prompts)
                 await _acquire_matching_run_lock(db, user_id=user_id)
                 transactions = await repo.list_pending_transactions(user_id, limit)

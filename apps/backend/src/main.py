@@ -52,6 +52,7 @@ from src.platform import (
     RateLimitConfig,
     RateLimiter,
     SubscriberRegistry,
+    extract_pg_sqlstate,
     get_client_ip,
 )
 from src.pricing import (
@@ -450,19 +451,7 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
 
 
 _TRANSIENT_DB_SQLSTATES = frozenset({"55P03", "57014"})
-
-
-def _extract_pg_sqlstate(exc: BaseException) -> str | None:
-    """Walk SQLAlchemy/asyncpg exception chains and return the Postgres SQLSTATE code if present."""
-    seen: set[int] = set()
-    cur: BaseException | None = exc
-    while cur is not None and id(cur) not in seen:
-        seen.add(id(cur))
-        sqlstate = getattr(cur, "sqlstate", None)
-        if isinstance(sqlstate, str):
-            return sqlstate
-        cur = getattr(cur, "orig", None) or cur.__cause__ or cur.__context__
-    return None
+_extract_pg_sqlstate = extract_pg_sqlstate
 
 
 @app.exception_handler(Exception)

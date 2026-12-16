@@ -161,3 +161,31 @@ class GatewayTimeoutError(DomainError):
 
     default_status_code = 504
     default_error_id = "gateway_timeout"
+
+
+def extract_pg_sqlstate(exc: BaseException) -> str | None:
+    """Walk SQLAlchemy/asyncpg exception chains and return the Postgres SQLSTATE code if present."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        sqlstate = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if isinstance(sqlstate, str):
+            return sqlstate
+        cur = getattr(cur, "orig", None) or cur.__cause__ or cur.__context__
+    return None
+
+
+def is_unique_violation(exc: BaseException) -> bool:
+    """Return True only when an exception wraps PostgreSQL SQLSTATE 23505 (UniqueViolationError)."""
+    sqlstate = extract_pg_sqlstate(exc)
+    if sqlstate is not None:
+        return sqlstate == "23505"
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if type(cur).__name__ == "UniqueViolationError":
+            return True
+        cur = getattr(cur, "orig", None) or cur.__cause__ or cur.__context__
+    return False

@@ -450,7 +450,10 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
     )
     await db.commit()
 
-    async def fake_parse_document(*args, **kwargs):
+    async def fake_extract_slices(*_args, **_kwargs):
+        return ([], None)
+
+    async def fake_materialize(*args, **kwargs):
         session = kwargs["db"]
         summary, parsed = await session.get(StatementSummary, sid), _parsed_stmt(uid, fhash)
         for f in (
@@ -484,7 +487,10 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
         return [res]
 
     monkeypatch.setattr(
-        "src.extraction.extension.statement_parsing.ExtractionService.parse_documents", fake_parse_document
+        "src.extraction.extension.statement_parsing.ExtractionService.extract_document_slices", fake_extract_slices
+    )
+    monkeypatch.setattr(
+        "src.extraction.extension.statement_parsing.ExtractionService.materialize_extracted_slices", fake_materialize
     )
     await parse_statement_background(
         job=ParseJob(

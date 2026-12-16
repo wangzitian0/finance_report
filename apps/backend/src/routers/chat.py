@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Mapping
+from contextlib import suppress
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
-from infra2_sdk.service import sse_response
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.advisor import (
@@ -29,7 +30,6 @@ from src.observability import get_logger, record_core_loop_degraded
 from src.platform import (
     DomainError,
     ResourceNotFoundError,
-    ServiceUnavailableError,
 )
 from src.schemas.chat import (
     ChatHistoryResponse,
@@ -45,6 +45,12 @@ from src.schemas.streaming import ChatStreamEnvelope
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = get_logger(__name__)
 SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS = 5.0
+SSE_HEARTBEAT_INTERVAL_SECONDS = 15.0
+
+
+def _sse_frame(event: str, payload: Mapping[str, Any]) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(dict(payload), ensure_ascii=False)}\n\n".encode()
+
 
 _SUGGESTIONS = {
     "en": [
@@ -105,27 +111,6 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
             session_maker=maker,
         )
     stream_iter = aiter(stream.stream)
-    try:
-        first_chunk = await anext(stream_iter, None)
-    except Exception:
-        if hasattr(stream_iter, "aclose"):
-            await stream_iter.aclose()
-        raise
-
-    if first_chunk is None or not str(first_chunk).strip():
-        if hasattr(stream_iter, "aclose"):
-            await stream_iter.aclose()
-        raise ServiceUnavailableError("AI service temporarily unavailable.")
-
-    async def primed_stream() -> AsyncIterator[str]:
-        try:
-            yield str(first_chunk)
-            async for chunk in stream_iter:
-                yield str(chunk)
-        finally:
-            if hasattr(stream_iter, "aclose"):
-                await stream_iter.aclose()
-
     raw_metadata = getattr(stream, "metadata", None)
     advisor_metadata = (
         raw_metadata
@@ -144,14 +129,42 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
         meta_payload["model_name"] = stream.model_name
     if advisor_metadata is not None and (advisor_metadata.citations or advisor_metadata.actions):
         meta_payload["advisor_metadata"] = advisor_metadata.model_dump(mode="json")
-    response: StreamingResponse = await sse_response(
-        primed_stream(),
-        meta=meta_payload,
-        on_error=lambda _exc: (503, "Service Unavailable", "AI service temporarily unavailable."),
-    )
-    for key, value in envelope.to_headers().items():
-        response.headers[key] = value
-    return response
+
+    async def event_stream() -> AsyncIterator[bytes]:
+        first_task: asyncio.Task[Any] | None = None
+        try:
+            # Flush SSE headers and keepalive before awaiting slow thinking="high" first token.
+            yield b": ping\n\n"
+            yield _sse_frame("meta", meta_payload)
+            first_task = asyncio.create_task(anext(stream_iter, None))
+            while not first_task.done():
+                done_set, _ = await asyncio.wait({first_task}, timeout=SSE_HEARTBEAT_INTERVAL_SECONDS)
+                if not done_set:
+                    yield b": ping\n\n"
+            first_chunk = first_task.result()
+            if first_chunk is None or not str(first_chunk).strip():
+                yield _sse_frame("error", {"error": "AI service temporarily unavailable."})
+                return
+            yield _sse_frame("delta", {"text": str(first_chunk)})
+            async for chunk in stream_iter:
+                yield _sse_frame("delta", {"text": str(chunk)})
+            yield _sse_frame("done", {})
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - map stream failures to structured SSE error frame
+            yield _sse_frame("error", {"error": "AI service temporarily unavailable."})
+        finally:
+            if first_task is not None and not first_task.done():
+                first_task.cancel()
+                with suppress(BaseException):
+                    await first_task
+            aclose = getattr(stream_iter, "aclose", None)
+            if callable(aclose):
+                with suppress(Exception):
+                    await aclose()
+
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **envelope.to_headers()}
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=headers)
 
 
 @router.get("/history", response_model=ChatHistoryResponse)

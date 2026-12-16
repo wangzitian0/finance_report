@@ -305,3 +305,77 @@ def test_portfolio_xirr_solver_helpers_use_no_float():
         _float_call_nodes(performance_module._xirr_newton),
         _float_call_nodes(performance_module._xirr_bisection),
     ) == (True, True, [], [])
+
+
+async def test_xirr_rejects_same_sign_zero_horizon_and_decimal_overflow_cleanly(
+    db: AsyncSession, test_user, investment_account, monkeypatch
+) -> None:
+    """Single-sign cash flows, zero-day horizons, and decimal.Overflow map to XIRRCalculationError."""
+    import decimal
+
+    today = date.today()
+    # 1. Zero-day horizon (BUY today + snapshot today -> all day_offsets == 0).
+    await _flush(
+        db,
+        _buy(test_user.id, today, "SAMEDAY", Decimal("100.00")),
+        _pos(test_user.id, investment_account.id, "SAMEDAY", today, qty=Decimal("1"), cost=Decimal("100.00")),
+        _atom(test_user.id, today, "SAMEDAY", Decimal("110.00"), "same_day_snap", qty=Decimal("1")),
+    )
+    with pytest.raises(XIRRCalculationError, match="non-zero"):
+        await calculate_xirr(db, test_user.id, as_of_date=today, base_currency="SGD")
+
+    # 2. Single-sign cash flows (SELL only, no negative outflow).
+    from tests.factories import AccountFactory, UserFactory
+
+    user2 = await UserFactory.create_async(db)
+    await db.commit()
+    from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType
+
+    db.add_all(
+        [
+            InvestmentTransaction(
+                user_id=user2.id,
+                transaction_date=today - timedelta(days=30),
+                transaction_type=InvestmentTransactionType.SELL,
+                asset_identifier="SELLONLY",
+                quantity=Decimal("1"),
+                unit_price=Decimal("100"),
+                gross_amount=Decimal("100"),
+                cost_basis=Decimal("80"),
+                realized_pnl=Decimal("20"),
+                currency="SGD",
+            ),
+            InvestmentTransaction(
+                user_id=user2.id,
+                transaction_date=today - timedelta(days=15),
+                transaction_type=InvestmentTransactionType.SELL,
+                asset_identifier="SELLONLY",
+                quantity=Decimal("1"),
+                unit_price=Decimal("100"),
+                gross_amount=Decimal("100"),
+                cost_basis=Decimal("80"),
+                realized_pnl=Decimal("20"),
+                currency="SGD",
+            ),
+        ]
+    )
+    await db.commit()
+    with pytest.raises(XIRRCalculationError, match="outflow"):
+        await calculate_xirr(db, user2.id, as_of_date=today, base_currency="SGD")
+
+    # 3. decimal.Overflow inside _decimal_power converts cleanly to XIRRCalculationError.
+    def _overflow(*_args, **_kwargs):
+        raise decimal.Overflow("exp overflow")
+
+    user3 = await UserFactory.create_async(db)
+    acc3 = AccountFactory.build(user_id=user3.id, type=AccountType.ASSET, currency="SGD")
+    await _flush(db, acc3)
+    await _flush(
+        db,
+        _buy(user3.id, today - timedelta(days=30), "OVF", Decimal("100.00")),
+        _pos(user3.id, acc3.id, "OVF", today - timedelta(days=30), qty=Decimal("1"), cost=Decimal("100.00")),
+        _atom(user3.id, today, "OVF", Decimal("120.00"), "ovf_snap", qty=Decimal("1")),
+    )
+    monkeypatch.setattr(performance_module, "_decimal_power", _overflow)
+    with pytest.raises(XIRRCalculationError):
+        await calculate_xirr(db, user3.id, as_of_date=today, base_currency="SGD")

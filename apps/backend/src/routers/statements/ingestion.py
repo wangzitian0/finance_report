@@ -15,7 +15,8 @@ from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 
 import src.routers.statements as _pkg
-from src.deps import Ctx, Pagination, ReadCtx
+from src.database import get_session_maker
+from src.deps import Ctx, CurrentUserId, Pagination, ReadCtx
 from src.extraction import (
     DEFAULT_STALE_AFTER_DAYS,
     ParseJob,
@@ -33,6 +34,7 @@ from src.platform import (
     ResourceNotFoundError,
     ServiceUnavailableError,
     ValidationFailedError,
+    is_unique_violation,
 )
 from src.runtime import StorageError
 from src.schemas import AccountCoverageListResponse, BankStatementListResponse, BankStatementResponse
@@ -46,10 +48,9 @@ async def upload_statement(
     institution: Annotated[str | None, Form()] = None,
     account_id: Annotated[UUID | None, Form()] = None,
     *,
-    ctx: Ctx,
+    user_id: CurrentUserId,
 ) -> BankStatementResponse:
     """Upload a financial statement and enqueue parsing."""
-    db, user_id = ctx.db, ctx.user_id
     filename = Path(file.filename or "unknown").name or "unknown"
     extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "pdf"
     if extension not in _pkg._ALLOWED_EXTENSIONS:
@@ -62,13 +63,17 @@ async def upload_statement(
     content = await _pkg._read_bounded_upload(file, max_bytes=_pkg.MAX_UPLOAD_BYTES)
     file_hash = hashlib.sha256(content).hexdigest()
 
-    if account_id is not None:
-        await _pkg.account_service.ensure_owned_account(db, user_id, account_id)
+    maker = get_session_maker()
+    # Close Session 1 before S3 upload so no pooled DBAPI connection stays checked out across storage I/O.
+    async with maker() as db:
+        if account_id is not None:
+            await _pkg.account_service.ensure_owned_account(db, user_id, account_id)
 
-    if await _pkg.has_duplicate_statement_hash(db, user_id, file_hash):
-        raise ConflictError("Duplicate statement upload")
+        if await _pkg.has_duplicate_statement_hash(db, user_id, file_hash):
+            raise ConflictError("Duplicate statement upload")
 
-    await db.rollback()
+        await db.rollback()
+
     statement_id = uuid4()
     request_id = _pkg.ensure_request_id()
     file_hash_prefix = file_hash[:12]
@@ -120,31 +125,39 @@ async def upload_statement(
         file_hash_prefix=file_hash_prefix,
     )
 
-    try:
-        statement = await _pkg.create_uploading_statement(
-            db,
-            statement_id=statement_id,
-            user_id=user_id,
-            account_id=account_id,
-            file_hash=file_hash,
-            institution=institution,
-        )
-        await _pkg.register_statement_source(
-            db, statement=statement, storage_key=storage_key, original_filename=filename
-        )
-        run = await _pkg.create_run(
-            db,
-            statement_id=statement_id,
-            user_id=user_id,
-            kind=RunKind.EXTRACT,
-            actor_kind=RunActorKind.USER,
-            trigger=RunTrigger.UPLOAD,
-            hints=RunHints(),
-        )
-        run_id = run.id
-        await db.commit()
-    except Exception as exc:
-        await db.rollback()
+    persist_exc: Exception | None = None
+    async with maker() as db:
+        try:
+            statement = await _pkg.create_uploading_statement(
+                db,
+                statement_id=statement_id,
+                user_id=user_id,
+                account_id=account_id,
+                file_hash=file_hash,
+                institution=institution,
+            )
+            await _pkg.register_statement_source(
+                db, statement=statement, storage_key=storage_key, original_filename=filename
+            )
+            run = await _pkg.create_run(
+                db,
+                statement_id=statement_id,
+                user_id=user_id,
+                kind=RunKind.EXTRACT,
+                actor_kind=RunActorKind.USER,
+                trigger=RunTrigger.UPLOAD,
+                hints=RunHints(),
+            )
+            run_id = run.id
+            await db.commit()
+        except Exception as exc:  # noqa: BLE001 - mapped and re-raised after closing session and deleting S3 key
+            await db.rollback()
+            persist_exc = exc
+        else:
+            response = await _pkg._compose_statement_response_by_id(db, statement_id, user_id)
+            await db.commit()
+
+    if persist_exc is not None:
         try:
             await _pkg.run_in_threadpool(storage.delete_object, storage_key)
         except StorageError as store_exc:
@@ -153,14 +166,12 @@ async def upload_statement(
                 error=str(store_exc),
                 error_id=_pkg.ErrorIds.STORAGE_DELETE_FAILED,
             )
-        if isinstance(exc, IntegrityError):
-            raise ConflictError("Duplicate statement upload") from exc
-        if isinstance(exc, DomainError):
-            raise
-        raise InternalServiceError("Failed to persist statement metadata") from exc
+        if isinstance(persist_exc, IntegrityError) and is_unique_violation(persist_exc):
+            raise ConflictError("Duplicate statement upload") from persist_exc
+        if isinstance(persist_exc, DomainError):
+            raise persist_exc
+        raise InternalServiceError("Failed to persist statement metadata") from persist_exc
 
-    response = await _pkg._compose_statement_response_by_id(db, statement_id, user_id)
-    await db.commit()
     await _pkg._enqueue_parse_job(
         db,
         job=ParseJob(
@@ -244,19 +255,23 @@ async def get_statement(statement_id: UUID, ctx: ReadCtx) -> BankStatementRespon
         }
     },
 )
-async def get_statement_document(statement_id: UUID, ctx: ReadCtx) -> Response:
+async def get_statement_document(statement_id: UUID, user_id: CurrentUserId) -> Response:
     """Stream the original uploaded document for a statement, same-origin."""
-    db, user_id = ctx.db, ctx.user_id
-    statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
-    uploaded_document = await _pkg._resolve_uploaded_document(db, statement, user_id)
-    if uploaded_document is None:
-        raise ResourceNotFoundError("No uploaded document is associated with this statement")
+    maker = get_session_maker()
+    async with maker() as db:
+        statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
+        uploaded_document = await _pkg._resolve_uploaded_document(db, statement, user_id)
+        if uploaded_document is None:
+            raise ResourceNotFoundError("No uploaded document is associated with this statement")
+        file_path = uploaded_document.file_path
+        original_filename = uploaded_document.original_filename
+        await db.rollback()
     try:
-        content = await asyncio.to_thread(_pkg.StorageService().get_object, uploaded_document.file_path)
+        content = await asyncio.to_thread(_pkg.StorageService().get_object, file_path)
     except StorageError as exc:
         _pkg.logger.warning("Could not fetch statement document", error=str(exc), statement_id=str(statement_id))
         raise BadGatewayError("Statement document is temporarily unavailable") from exc
-    media_type = mimetypes.guess_type(uploaded_document.original_filename)[0] or "application/pdf"
+    media_type = mimetypes.guess_type(original_filename)[0] or "application/pdf"
     return Response(
         content=content,
         media_type=media_type,

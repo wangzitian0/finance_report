@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -12,7 +13,6 @@ import pytest
 from src.advisor import ChatResponseMetadata, ChatStream
 from src.llm import ModelFailureKind
 from src.llm.extension.agent import CallSite, model_call_failed
-from src.platform import ServiceUnavailableError
 from src.routers import chat as chat_router
 from src.schemas.chat import ChatRequest
 
@@ -45,13 +45,15 @@ def _parse_sse(raw: str) -> list[tuple[str, dict[str, object]]]:
         if not frame.strip():
             continue
         ev = "message"
-        data = "{}"
+        data_lines: list[str] = []
         for line in frame.splitlines():
             if line.startswith("event:"):
                 ev = line[6:].strip()
             elif line.startswith("data:"):
-                data = line[5:].strip()
-        events.append((ev, json.loads(data)))
+                data_lines.append(line[5:].strip())
+        if not data_lines:
+            continue
+        events.append((ev, json.loads("\n".join(data_lines))))
     return events
 
 
@@ -129,8 +131,59 @@ async def test_chat_message_midstream_failure_emits_error_event_and_prefirst_fai
             metadata=ChatResponseMetadata(),
         )
     )
-    with pytest.raises(ServiceUnavailableError, match="AI service temporarily unavailable"):
-        await chat_router.chat_message(ChatRequest(message="Hi"), user_id=uuid4())
+    empty_resp = await chat_router.chat_message(ChatRequest(message="Hi"), user_id=uuid4())
+    assert empty_resp.status_code == 200
+    empty_events = _parse_sse(await _collect_body(empty_resp))
+    assert ("error", {"error": "AI service temporarily unavailable."}) in empty_events
+
+
+async def test_chat_message_flushes_headers_and_heartbeat_before_slow_first_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SSE headers and initial `: ping` must flush immediately without blocking on thinking='high'."""
+    _patch_setup_db(monkeypatch)
+    monkeypatch.setattr(chat_router, "SSE_HEARTBEAT_INTERVAL_SECONDS", 0.01)
+    sid = uuid4()
+    release_first_token = asyncio.Event()
+
+    async def _slow_first_token():
+        await release_first_token.wait()
+        yield "Done"
+
+    service_instance = MagicMock()
+    service_instance.chat_stream = AsyncMock(
+        return_value=ChatStream(
+            session_id=sid,
+            stream=_slow_first_token(),
+            model_name="glm-5.3-high",
+            cached=False,
+            metadata=ChatResponseMetadata(),
+        )
+    )
+    monkeypatch.setattr(chat_router, "AIAdvisorService", lambda: service_instance)
+
+    response = await asyncio.wait_for(
+        chat_router.chat_message(ChatRequest(message="Think carefully"), user_id=uuid4()),
+        timeout=0.5,
+    )
+    assert response.status_code == 200
+    assert response.headers["x-session-id"] == str(sid)
+
+    iterator = response.body_iterator.__aiter__()
+    first_frame = await asyncio.wait_for(anext(iterator), timeout=0.5)
+    second_frame = await asyncio.wait_for(anext(iterator), timeout=0.5)
+    keepalive_frame = await asyncio.wait_for(anext(iterator), timeout=0.5)
+    assert first_frame == b": ping\n\n"
+    assert b"event: meta" in second_frame
+    assert keepalive_frame == b": ping\n\n"
+
+    release_first_token.set()
+    tail_chunks: list[bytes] = []
+    async for chunk in iterator:
+        tail_chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode("utf-8"))
+    events = _parse_sse((second_frame + b"".join(tail_chunks)).decode("utf-8"))
+    assert ("delta", {"text": "Done"}) in events
+    assert events[-1] == ("done", {})
 
 
 async def test_suggestions_degrades_to_static_suggestions_on_domain_error(monkeypatch: pytest.MonkeyPatch) -> None:

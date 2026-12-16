@@ -4,8 +4,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.composition import post_guided_opening_balances
-from src.deps import Ctx, ReadCtx
+from src.composition import post_guided_opening_balances, prefetch_guided_opening_balance_fx
+from src.database import get_session_maker
+from src.deps import Ctx, CurrentUserId, ReadCtx
 from src.extraction import extraction_account_deletion_blocker
 from src.ledger import (
     AccountType,
@@ -31,7 +32,7 @@ logger = get_logger(__name__)
 @router.post("/opening-balances", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
 async def post_opening_balances(
     payload: OpeningBalanceRequest,
-    ctx: Ctx,
+    user_id: CurrentUserId,
 ) -> JournalEntryResponse:
     """Guided opening-balance flow (#949): establish year-start account balances.
 
@@ -39,18 +40,29 @@ async def post_opening_balances(
     opening balance and offsets the net into the system Opening Balance Equity
     account, so a cross-year balance sheet is complete from the start.
     """
-    db, user_id = ctx.db, ctx.user_id
-    entry = await post_guided_opening_balances(
-        db,
+    maker = get_session_maker()
+    base_currency, prefetched_fx = await prefetch_guided_opening_balance_fx(
+        maker,
         user_id,
         entry_date=payload.entry_date,
         balances=payload.balances,
         currency=payload.currency,
-        memo=payload.memo,
     )
-    await db.flush()
-    await db.refresh(entry, ["lines"])
-    return JournalEntryResponse.model_validate(entry)
+
+    async with maker() as db, db.begin():
+        entry = await post_guided_opening_balances(
+            db,
+            user_id,
+            entry_date=payload.entry_date,
+            balances=payload.balances,
+            currency=payload.currency,
+            memo=payload.memo,
+            fx_rates=prefetched_fx,
+            base_currency=base_currency,
+        )
+        await db.flush()
+        await db.refresh(entry, ["lines"])
+        return JournalEntryResponse.model_validate(entry)
 
 
 @router.get("/opening-balance-readiness", response_model=OpeningBalanceReadinessResponse)

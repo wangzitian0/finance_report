@@ -598,3 +598,96 @@ async def test_execute_classify_run_skips_auto_approve_when_disabled(db, test_us
     ended = await get_run(db, classify_run_id)
     assert ended.state is RunState.SUCCEEDED
     assert ended.result_summary == {"outcome": "skipped_disabled"}
+
+
+async def test_non_split_parse_documents_runs_without_db_session(db, db_engine, test_user) -> None:
+    """Non-split parse_documents fallback runs with db=None and no checked-out DB connection."""
+    from datetime import date
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from src.composition import compose_statement_posting_dependencies
+    from src.extraction import (
+        BankStatementStatus,
+        ExtractionMethod,
+        ParseJob,
+        StatementEvidenceType,
+        StatementIngestionStatus,
+        StatementIngestionUseCase,
+    )
+    from src.extraction.extension.result_contract import build_statement_extraction_result
+    from src.extraction.orm.statement_summary import StatementSummary
+    from tests.conftest import active_guarded_app_transactions
+
+    statement = await make_run_statement(db, test_user, status=BankStatementStatus.PARSING)
+    run = await create_test_run(db, statement)
+    await db.commit()
+    await db.close()
+
+    observed: dict[str, object] = {}
+
+    class NonSplitService:
+        async def parse_documents(self, source, institution=None, *, user_id, db=None, **_kw):
+            observed["db"] = db
+            observed["open_tx"] = active_guarded_app_transactions()
+            observed["checkedout"] = db_engine.sync_engine.pool.checkedout()
+            summary = StatementSummary(
+                user_id=user_id,
+                file_hash=source.content_hash,
+                institution=institution or "DBS",
+                account_last4="1234",
+                currency="SGD",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 1, 31),
+                opening_balance=Decimal("100.00"),
+                closing_balance=Decimal("100.00"),
+                confidence_score=95,
+                balance_validated=True,
+                status=BankStatementStatus.PARSED,
+            )
+            return [
+                build_statement_extraction_result(
+                    source=source,
+                    file_type="pdf",
+                    statement=summary,
+                    transactions=[],
+                    provider_payload={"transactions": []},
+                    model="non-split-model",
+                    provider="non-split-provider",
+                    method=ExtractionMethod.LIVE_LLM,
+                    is_brokerage=False,
+                    evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+                    positions=[],
+                )
+            ]
+
+    async def no_router(**_kwargs) -> None:
+        return None
+
+    maker = create_session_maker_from_db(db)
+    use_case = StatementIngestionUseCase(
+        session_maker=maker,
+        content_loader=lambda _k: asyncio.sleep(0, result=b"%PDF-1.7"),
+        extraction_service_factory=NonSplitService,
+        posting_dependencies=compose_statement_posting_dependencies(),
+        brokerage_router=no_router,
+        trace_emitter_factory=lambda _db: SimpleNamespace(emit_many=lambda *_a, **_kw: asyncio.sleep(0)),
+        clock=lambda: 0.0,
+        sleep=lambda _d: asyncio.sleep(0),
+    )
+    outcome = await use_case.execute(
+        ParseJob(
+            statement_id=statement.id,
+            run_id=run.id,
+            filename="statement.pdf",
+            institution="DBS",
+            user_id=test_user.id,
+            account_id=None,
+            file_hash=statement.file_hash,
+            storage_key="statements/non-split.pdf",
+            request_id="req-nonsplit",
+        ),
+        content=b"%PDF-1.7",
+    )
+    assert outcome.status is StatementIngestionStatus.COMPLETED
+    assert observed == {"db": None, "open_tx": 0, "checkedout": 0}

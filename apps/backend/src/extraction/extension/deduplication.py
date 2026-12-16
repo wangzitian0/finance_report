@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, text_digest
@@ -27,6 +28,7 @@ from src.extraction.orm.reviewed_statement_envelope import StatementExtractionRe
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import has_posted_entries_for_source_ids_query, list_opening_positions
 from src.observability import get_logger
+from src.platform import is_unique_violation
 
 logger = get_logger(__name__)
 
@@ -131,23 +133,17 @@ class DeduplicationService:
         source_doc = {"doc_id": str(source_doc_id), "doc_type": source_doc_type.value}
 
         if existing:
-            await bind_transaction_identity(
-                db, transaction=existing, identity_hash=dedup_hash, legacy_hash=legacy_hash, custody_scope=custody_scope
-            )
-            source_docs = _source_document_list(existing.source_documents)
-            if source_doc not in source_docs:
-                source_docs.append(source_doc)
-                existing.source_documents = source_docs
-                await db.flush()
-            await self._upsert_transaction_source_link(
+            return await self._merge_existing_atomic_transaction(
                 db,
-                user_id=row.user_id,
-                atomic_txn_id=existing.id,
+                existing=existing,
+                row=row,
+                dedup_hash=dedup_hash,
+                legacy_hash=legacy_hash,
+                custody_scope=custody_scope,
+                source_doc=source_doc,
                 source_doc_id=source_doc_id,
                 source_doc_type=source_doc_type,
-                ordinal=source_docs.index(source_doc) if source_doc in source_docs else 0,
             )
-            return existing
 
         new_txn = AtomicTransaction(
             user_id=row.user_id,
@@ -162,11 +158,46 @@ class DeduplicationService:
             dedup_hash=dedup_hash,
             source_documents=[source_doc],
         )
-        db.add(new_txn)
-        await db.flush()
-        await bind_transaction_identity(
-            db, transaction=new_txn, identity_hash=dedup_hash, legacy_hash=legacy_hash, custody_scope=custody_scope
-        )
+        try:
+            async with db.begin_nested():
+                db.add(new_txn)
+                await db.flush()
+                await bind_transaction_identity(
+                    db,
+                    transaction=new_txn,
+                    identity_hash=dedup_hash,
+                    legacy_hash=legacy_hash,
+                    custody_scope=custody_scope,
+                )
+        except IntegrityError as exc:
+            if not is_unique_violation(exc):
+                raise
+            dedup_hash, existing = await resolve_transaction_identity(
+                db, user_id=row.user_id, legacy_hash=legacy_hash, currency=row.currency, custody_scope=custody_scope
+            )
+            if existing is None:
+                existing = (
+                    await db.execute(
+                        select(AtomicTransaction).where(
+                            AtomicTransaction.user_id == row.user_id,
+                            AtomicTransaction.dedup_hash == dedup_hash,
+                        )
+                    )
+                ).scalar_one_or_none()
+            if existing is None:
+                raise
+            return await self._merge_existing_atomic_transaction(
+                db,
+                existing=existing,
+                row=row,
+                dedup_hash=dedup_hash,
+                legacy_hash=legacy_hash,
+                custody_scope=custody_scope,
+                source_doc=source_doc,
+                source_doc_id=source_doc_id,
+                source_doc_type=source_doc_type,
+            )
+
         await self._upsert_transaction_source_link(
             db,
             user_id=row.user_id,
@@ -176,6 +207,37 @@ class DeduplicationService:
             ordinal=0,
         )
         return new_txn
+
+    async def _merge_existing_atomic_transaction(
+        self,
+        db: AsyncSession,
+        *,
+        existing: AtomicTransaction,
+        row: ExtractedTransactionRow,
+        dedup_hash: str,
+        legacy_hash: str,
+        custody_scope: str,
+        source_doc: dict[str, str],
+        source_doc_id: UUID,
+        source_doc_type: DocumentType,
+    ) -> AtomicTransaction:
+        await bind_transaction_identity(
+            db, transaction=existing, identity_hash=dedup_hash, legacy_hash=legacy_hash, custody_scope=custody_scope
+        )
+        source_docs = _source_document_list(existing.source_documents)
+        if source_doc not in source_docs:
+            source_docs.append(source_doc)
+            existing.source_documents = source_docs
+            await db.flush()
+        await self._upsert_transaction_source_link(
+            db,
+            user_id=row.user_id,
+            atomic_txn_id=existing.id,
+            source_doc_id=source_doc_id,
+            source_doc_type=source_doc_type,
+            ordinal=source_docs.index(source_doc) if source_doc in source_docs else 0,
+        )
+        return existing
 
     async def _upsert_transaction_source_link(
         self,
@@ -192,19 +254,32 @@ class DeduplicationService:
             return
 
         existing = await db.get(AtomicTransactionSourceDocument, (atomic_txn_id, source_doc_id))
-        if existing is None:
-            db.add(
-                AtomicTransactionSourceDocument(
-                    atomic_txn_id=atomic_txn_id,
-                    uploaded_document_id=source_doc_id,
-                    doc_type=source_doc_type.value,
-                    ordinal=ordinal,
-                )
-            )
-        else:
+        if existing is not None:
             existing.doc_type = source_doc_type.value
             existing.ordinal = ordinal
-        await db.flush()
+            await db.flush()
+            return
+
+        try:
+            async with db.begin_nested():
+                db.add(
+                    AtomicTransactionSourceDocument(
+                        atomic_txn_id=atomic_txn_id,
+                        uploaded_document_id=source_doc_id,
+                        doc_type=source_doc_type.value,
+                        ordinal=ordinal,
+                    )
+                )
+                await db.flush()
+        except IntegrityError as exc:
+            if not is_unique_violation(exc):
+                raise
+            winner = await db.get(AtomicTransactionSourceDocument, (atomic_txn_id, source_doc_id))
+            if winner is None:
+                raise
+            winner.doc_type = source_doc_type.value
+            winner.ordinal = ordinal
+            await db.flush()
 
 
 async def dual_write_layer2(
@@ -453,6 +528,39 @@ async def _upsert_layer2_transactions(
     return layer2_count
 
 
+def _apply_conform_statement_summary_update(
+    existing: StatementSummary,
+    *,
+    statement: StatementSummary,
+    sub_key: str,
+    effective_metadata: dict[str, Any] | None,
+    uploaded_doc: UploadedDocument,
+) -> StatementSummary:
+    existing.sub_account_key = sub_key
+    existing.account_id = statement.account_id if statement.account_id is not None else existing.account_id
+    existing.institution = statement.institution
+    existing.account_last4 = statement.account_last4
+    existing.currency = statement.currency
+    existing.period_start = statement.period_start
+    existing.period_end = statement.period_end
+    existing.opening_balance = statement.opening_balance
+    existing.closing_balance = statement.closing_balance
+    existing.currency_balances = statement.currency_balances
+    existing.extraction_metadata = effective_metadata
+    existing.confidence_score = statement.confidence_score
+    existing.balance_validated = statement.balance_validated
+    existing.validation_error = statement.validation_error
+    existing.status = statement.status
+    # parse_document builds a fresh StatementSummary and sets stage1_status there, but this
+    # reused envelope is the row that gets persisted. Mirror the freshly-computed
+    # pending-review marker onto it, without clobbering a state that was already reviewed
+    # (approved/rejected) on a re-parse.
+    if existing.stage1_status is None:
+        existing.stage1_status = statement.stage1_status
+    existing.uploaded_document_id = uploaded_doc.id
+    return existing
+
+
 async def _persist_conform_statement_summary(
     db: AsyncSession,
     *,
@@ -473,36 +581,47 @@ async def _persist_conform_statement_summary(
         )
     ).scalar_one_or_none()
     if existing is not None and existing is not statement:
-        existing.sub_account_key = sub_key
-        existing.account_id = statement.account_id if statement.account_id is not None else existing.account_id
-        existing.institution = statement.institution
-        existing.account_last4 = statement.account_last4
-        existing.currency = statement.currency
-        existing.period_start = statement.period_start
-        existing.period_end = statement.period_end
-        existing.opening_balance = statement.opening_balance
-        existing.closing_balance = statement.closing_balance
-        existing.currency_balances = statement.currency_balances
-        existing.extraction_metadata = effective_metadata
-        existing.confidence_score = statement.confidence_score
-        existing.balance_validated = statement.balance_validated
-        existing.validation_error = statement.validation_error
-        existing.status = statement.status
-        # parse_document builds a fresh StatementSummary and sets stage1_status there, but this
-        # reused envelope is the row that gets persisted. Mirror the freshly-computed
-        # pending-review marker onto it, without clobbering a state that was already reviewed
-        # (approved/rejected) on a re-parse.
-        if existing.stage1_status is None:
-            existing.stage1_status = statement.stage1_status
-        existing.uploaded_document_id = uploaded_doc.id
-        db.add(existing)
+        resolved = _apply_conform_statement_summary_update(
+            existing,
+            statement=statement,
+            sub_key=sub_key,
+            effective_metadata=effective_metadata,
+            uploaded_doc=uploaded_doc,
+        )
+        db.add(resolved)
     else:
+        statement.sub_account_key = sub_key
         statement.uploaded_document_id = uploaded_doc.id
-        db.add(statement)
+        try:
+            async with db.begin_nested():
+                db.add(statement)
+                await db.flush()
+            resolved = statement
+        except IntegrityError as exc:
+            if not is_unique_violation(exc):
+                raise
+            winner = (
+                await db.execute(
+                    select(StatementSummary)
+                    .where(StatementSummary.user_id == user_id)
+                    .where(StatementSummary.file_hash == file_hash)
+                    .where(StatementSummary.sub_account_key == sub_key)
+                )
+            ).scalar_one_or_none()
+            if winner is None:
+                raise
+            resolved = _apply_conform_statement_summary_update(
+                winner,
+                statement=statement,
+                sub_key=sub_key,
+                effective_metadata=effective_metadata,
+                uploaded_doc=uploaded_doc,
+            )
+            db.add(resolved)
 
     # Reaching here means the parse succeeded and its facts are persisted, so the ODS document
     # advances out of 'uploaded'. Without this the status never progresses and every document
     # appears perpetually un-processed.
     uploaded_doc.status = DocumentStatus.COMPLETED
     db.add(uploaded_doc)
-    return existing if existing is not None and existing is not statement else statement
+    return resolved

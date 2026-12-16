@@ -56,6 +56,31 @@ def compose_financial_trace_emitter(db: AsyncSession) -> TraceEmitter:
     return TraceEmitter(SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry(policies)))
 
 
+async def prefetch_guided_opening_balance_fx(
+    session_maker: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    *,
+    entry_date: date,
+    balances: dict[UUID, Decimal],
+    currency: str | None,
+) -> tuple[str, dict[str, Decimal]]:
+    """Resolve user base currency and prefetch opening-balance FX rates outside any write transaction."""
+    async with session_maker() as read_db:
+        base_currency = await get_effective_base_currency(read_db, user_id=user_id)
+        currencies = await account_service.opening_balance_currencies(read_db, user_id, list(balances), currency)
+        await read_db.rollback()
+
+    prefetched: dict[str, Decimal] = {}
+    for currency_code in sorted(currencies - {base_currency}):
+        async with session_maker() as fx_db:
+            prefetched[currency_code] = await get_exchange_rate(
+                fx_db, currency_code, base_currency, entry_date, lazy_load=True
+            )
+            if fx_db.in_transaction():
+                await fx_db.commit()
+    return base_currency, prefetched
+
+
 async def post_guided_opening_balances(
     db: AsyncSession,
     user_id: UUID,
@@ -64,22 +89,30 @@ async def post_guided_opening_balances(
     balances: dict[UUID, Decimal],
     currency: str | None,
     memo: str,
+    fx_rates: Mapping[str, Decimal] | None = None,
+    base_currency: str | None = None,
 ) -> JournalEntryLike | None:
-    base_currency = await get_effective_base_currency(db, user_id=user_id)
-    currencies = await account_service.opening_balance_currencies(db, user_id, list(balances), currency)
-    fx_rates = {
-        c: await get_exchange_rate(db, c, base_currency, entry_date, lazy_load=True)
-        for c in sorted(currencies - {base_currency})
-    }
+    resolved_base = base_currency or await get_effective_base_currency(db, user_id=user_id)
+    if fx_rates is None:
+        caller_in_tx = db.in_transaction()
+        currencies = await account_service.opening_balance_currencies(db, user_id, list(balances), currency)
+        foreign = sorted(currencies - {resolved_base})
+        if foreign and not caller_in_tx:
+            await db.rollback()
+        resolved_fx_rates = {
+            c: await get_exchange_rate(db, c, resolved_base, entry_date, lazy_load=True) for c in foreign
+        }
+    else:
+        resolved_fx_rates = dict(fx_rates)
     return await initialize_opening_positions(
         db,
         user_id,
         entry_date=entry_date,
         balances=balances,
         currency=currency,
-        fx_rates=fx_rates,
+        fx_rates=resolved_fx_rates,
         trace_emitter=compose_financial_trace_emitter(db),
-        base_currency=base_currency,
+        base_currency=resolved_base,
         memo=memo,
     )
 

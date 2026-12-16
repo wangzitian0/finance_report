@@ -81,11 +81,16 @@ def _patch_parse_document(
 ):
     if side_effect is not None:
         monkeypatch.setattr(
-            statement_parsing_mod.ExtractionService, "parse_documents", AsyncMock(side_effect=side_effect)
+            statement_parsing_mod.ExtractionService, "extract_document_slices", AsyncMock(side_effect=side_effect)
         )
         return
 
-    async def fake_parse(self, source: DocumentSource, institution, *, user_id, db=None, **_kw):
+    async def fake_extract(self, source: DocumentSource, *_args, **_kw):
+        return ([], None)
+
+    async def fake_materialize(
+        self, source: DocumentSource, _slices, *, split_meta_agreed=None, user_id, db=None, **_kw
+    ):
         stmt = build_statement(
             test_user_id,
             source.content_hash,
@@ -95,7 +100,8 @@ def _patch_parse_document(
             modifier(stmt, source)
         return [await persist_mock_result(db, source=source, statement=stmt, transactions=transactions or [])]
 
-    monkeypatch.setattr(statement_parsing_mod.ExtractionService, "parse_documents", fake_parse)
+    monkeypatch.setattr(statement_parsing_mod.ExtractionService, "extract_document_slices", fake_extract)
+    monkeypatch.setattr(statement_parsing_mod.ExtractionService, "materialize_extracted_slices", fake_materialize)
 
 
 async def test_upload_statement_duplicate(client: AsyncClient, monkeypatch, storage_stub, test_user):
@@ -731,19 +737,21 @@ async def test_list_and_transactions_flow(client: AsyncClient, monkeypatch, stor
 async def test_upload_statement_releases_db_transaction_during_s3_and_handles_concurrent_duplicate(
     client: AsyncClient, db, db_engine, monkeypatch, test_user
 ):
-    """Verify S3 upload runs outside any DB transaction and concurrent duplicates return 409 with S3 cleanup."""
+    """Verify S3 upload runs with no checked-out DB connection and concurrent duplicates return 409 with S3 cleanup."""
     from fastapi.concurrency import run_in_threadpool as orig_run_in_threadpool
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from src.database import get_db
-    from src.main import app
+    from src.database import get_session_maker
+    from src.routers.statements import ingestion as ingestion_router
 
     _patch_parse_document(monkeypatch, test_user.id)
     account = await create_statement_account(db, test_user.id, "S3 Release Check")
     await db.commit()
+    await db.close()
 
     sessions: list[AsyncSession] = []
     in_tx_during_s3: list[bool] = []
+    checked_out_during_s3: list[int] = []
     uploaded_keys: list[str] = []
     deleted_keys: list[str] = []
     concurrent_dup_hash: str | None = None
@@ -761,6 +769,7 @@ async def test_upload_statement_releases_db_transaction_during_s3_and_handles_co
         if getattr(fn, "__name__", None) == "upload_bytes":
             assert sessions, "Expected request DB session to be opened before upload_bytes"
             in_tx_during_s3.append(sessions[-1].in_transaction())
+            checked_out_during_s3.append(db_engine.sync_engine.pool.checkedout())
             result = await orig_run_in_threadpool(fn, *args, **kwargs)
             if concurrent_dup_hash is not None:
                 maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
@@ -772,38 +781,47 @@ async def test_upload_statement_releases_db_transaction_during_s3_and_handles_co
 
     monkeypatch.setattr("src.routers.statements.run_in_threadpool", spy_run_in_threadpool)
 
-    async def override_get_db():
-        async for session in get_db():
+    real_maker = get_session_maker()
+
+    class _TrackingSessionCtx:
+        def __init__(self) -> None:
+            self._cm = real_maker()
+
+        async def __aenter__(self) -> AsyncSession:
+            session = await self._cm.__aenter__()
             sessions.append(session)
-            yield session
+            return session
 
-    app.dependency_overrides[get_db] = override_get_db
-    try:
-        ok_resp = await _post_upload(
-            client,
-            "s3-release.pdf",
-            b"release-tx-content",
-            account_id=account.id,
-        )
-        assert ok_resp.status_code == status.HTTP_202_ACCEPTED
-        await statement_pipeline.wait_for_parse_tasks()
-        assert in_tx_during_s3 == [False]
-        assert len(uploaded_keys) == 1 and deleted_keys == []
+        async def __aexit__(self, exc_type, exc, tb) -> bool | None:
+            return await self._cm.__aexit__(exc_type, exc, tb)
 
-        dup_bytes = b"concurrent-dup-content"
-        concurrent_dup_hash = hashlib.sha256(dup_bytes).hexdigest()
-        dup_resp = await _post_upload(
-            client,
-            "concurrent-dup.pdf",
-            dup_bytes,
-            account_id=account.id,
-        )
-        assert dup_resp.status_code == status.HTTP_409_CONFLICT
-        assert "duplicate statement upload" in dup_resp.json()["detail"].lower()
-        assert in_tx_during_s3 == [False, False]
-        assert len(uploaded_keys) == 2 and deleted_keys == [uploaded_keys[1]]
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+    monkeypatch.setattr(ingestion_router, "get_session_maker", lambda: _TrackingSessionCtx)
+
+    ok_resp = await _post_upload(
+        client,
+        "s3-release.pdf",
+        b"release-tx-content",
+        account_id=account.id,
+    )
+    assert ok_resp.status_code == status.HTTP_202_ACCEPTED
+    await statement_pipeline.wait_for_parse_tasks()
+    assert in_tx_during_s3 == [False]
+    assert checked_out_during_s3 == [0]
+    assert len(uploaded_keys) == 1 and deleted_keys == []
+
+    dup_bytes = b"concurrent-dup-content"
+    concurrent_dup_hash = hashlib.sha256(dup_bytes).hexdigest()
+    dup_resp = await _post_upload(
+        client,
+        "concurrent-dup.pdf",
+        dup_bytes,
+        account_id=account.id,
+    )
+    assert dup_resp.status_code == status.HTTP_409_CONFLICT
+    assert "duplicate statement upload" in dup_resp.json()["detail"].lower()
+    assert in_tx_during_s3 == [False, False]
+    assert checked_out_during_s3 == [0, 0]
+    assert len(uploaded_keys) == 2 and deleted_keys == [uploaded_keys[1]]
 
 
 async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliation(
@@ -985,3 +1003,28 @@ async def test_review_conflicts_returns_candidates_and_404(client: AsyncClient, 
         data["duplicates"][0]["description"],
         missing.status_code,
     ) == (200, 2, 2, "Coffee", 404)
+
+
+async def test_get_statement_document_releases_db_connection_before_s3_get_object(
+    client: AsyncClient, db, db_engine, monkeypatch, test_user
+) -> None:
+    """GET /statements/{id}/document closes its DB session before calling S3 get_object."""
+    statement = await add_statement(db, test_user.id, "doc-release-hash", confidence=90)
+    await seed_uploaded_document(db, statement, file_path="statements/doc.pdf", original_filename="doc.pdf")
+    await db.commit()
+    await db.close()
+
+    checked_out_during_s3: list[int] = []
+
+    class SpyStorage(DummyStorage):
+        def get_object(self, key: str) -> bytes:
+            checked_out_during_s3.append(db_engine.sync_engine.pool.checkedout())
+            assert key == "statements/doc.pdf"
+            return b"%PDF-1.7-ok"
+
+    monkeypatch.setattr("src.routers.statements.StorageService", SpyStorage)
+
+    resp = await client.get(f"/statements/{statement.id}/document")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.content == b"%PDF-1.7-ok"
+    assert checked_out_during_s3 == [0]

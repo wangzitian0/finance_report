@@ -1489,6 +1489,42 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
 
 
 @pytest.mark.asyncio
+async def test_ai_provider_connectivity_records_timeout_sentinel_on_read_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """httpx.ReadTimeout during ai_provider_connectivity writes a provider_timeout sentinel."""
+    import httpx
+
+    from common.testing import provider_gate
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    artifacts_dir = tmp_path / "hooks"
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    monkeypatch.setattr(probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state))
+    monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(side_effect=httpx.ReadTimeout("timed out waiting for first byte"))
+
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        with pytest.raises(httpx.ReadTimeout):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    gate = provider_gate.read_provider_rate_limit()
+    assert gate is not None
+    assert gate["error_code"] == provider_gate.TIMEOUT_ERROR_CODE
+    assert gate["status_code"] == 504
+    assert "ReadTimeout" in gate["detail"]
+
+
+@pytest.mark.asyncio
 async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_without_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

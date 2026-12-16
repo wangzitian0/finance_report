@@ -109,6 +109,7 @@ async def get_exchange_rate(
     if base == quote:
         return Decimal("1")
 
+    caller_in_tx = db.in_transaction()
     subject = PriceableSubject.currency_pair(base, quote)
     repo = SqlObservationRepository(db)
     candidates = await repo.candidates(subject, rate_date)
@@ -128,6 +129,8 @@ async def get_exchange_rate(
         from src.pricing.extension.market_data.service import resolve_missing_fx_rate, resolve_stored_fx_rate
 
         if lazy_load:
+            if not caller_in_tx:
+                await db.rollback()
             rate = await resolve_missing_fx_rate(db, base, quote, rate_date)
             if rate is not None and not candidates:
                 return rate if isinstance(rate, Decimal) else Decimal(str(rate))
@@ -173,6 +176,7 @@ async def get_exchange_rate_series(
     if base == quote:
         return dict.fromkeys(ordered, Decimal("1"))
 
+    caller_in_tx = db.in_transaction()
     subject = PriceableSubject.currency_pair(base, quote)
     repo = SqlObservationRepository(db)
     candidates = await repo.candidates(subject, ordered[-1])
@@ -195,6 +199,8 @@ async def get_exchange_rate_series(
     uncovered = [d for d in ordered if _needs_lazy_resolution(d)]
     uncovered_set = set(uncovered)
     rates: dict[date, Decimal] = {}
+    if uncovered and lazy_load and not caller_in_tx:
+        await db.rollback()
     for rate_date in uncovered:
         try:
             rates[rate_date] = await get_exchange_rate(
