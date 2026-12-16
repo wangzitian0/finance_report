@@ -212,7 +212,6 @@ CHECKS: tuple[Check, ...] = (
         name="frontend-static",
         globs=(
             "apps/frontend/src/*",
-            "apps/frontend/playwright/*",
             "apps/frontend/package.json",
             "apps/frontend/package-lock.json",
             "apps/frontend/tsconfig.json",

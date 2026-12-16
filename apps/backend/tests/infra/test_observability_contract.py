@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
+import pytest
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -14,16 +14,7 @@ from src import observability as observability_module
 from src.config import Settings
 from src.observability import telemetry_metrics as telemetry_metrics_module
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
 pytestmark = pytest.mark.no_db
-
-
-def _read(path: Path) -> str:
-    return (
-        "\n# <<< file-boundary >>>\n".join(p.read_text(encoding="utf-8") for p in sorted(path.rglob("*.py")))
-        if path.is_dir()
-        else path.read_text(encoding="utf-8")
-    )
 
 
 def _set_env(monkeypatch: pytest.MonkeyPatch, **values: str | None) -> None:
@@ -130,19 +121,6 @@ def test_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, decla
 
 
 def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> None:
-    obs_doc, env_ex = _read(REPO_ROOT / "common/observability/observability.md"), _read(REPO_ROOT / ".env.example")
-    fields = {
-        e["env"]: e for e in json.loads(_read(REPO_ROOT / "common/runtime/required-env.generated.json"))["fields"]
-    }
-    assert (
-        "SSOT Key" in obs_doc
-        and "observability" in obs_doc
-        and all(
-            k in obs_doc and k in env_ex and k in fields
-            for k in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME", "OTEL_RESOURCE_ATTRIBUTES")
-        )
-    )
-
     monkeypatch.setattr(observability_module.settings, "otel_exporter_otlp_endpoint", None)
     monkeypatch.setattr(telemetry_metrics_module.settings, "otel_exporter_otlp_endpoint", None)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)

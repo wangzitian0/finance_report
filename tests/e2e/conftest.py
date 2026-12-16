@@ -30,7 +30,6 @@ from tests.e2e._journey_helpers import (  # noqa: E402
 from tests.e2e.auth_cookie import build_auth_cookie  # noqa: E402
 from tests.e2e.deployment_pin import expected_version_from_env  # noqa: E402
 from tests.e2e.critical_skip_gate import (
-    CRITICAL_MARKER,
     critical_skip_failure_message,
     should_convert_skip_to_failure,
 )  # noqa: E402
@@ -139,7 +138,6 @@ def pytest_runtest_makereport(item, call):
     if should_convert_skip_to_failure(
         strict_gates_enabled=_strict_e2e_gates_enabled(),
         skipped=report.skipped,
-        has_critical_marker=item.get_closest_marker(CRITICAL_MARKER) is not None,
         when=report.when,
     ):
         report.outcome, report.longrepr = (

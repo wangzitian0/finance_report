@@ -12,7 +12,7 @@ See `docs/agents/orchestration.md` (work order), `common/testing/tdd.md` (two-la
 ## Step 0 — route to the right axis
 
 - **End-to-end business user cases (`UC-01`..`UC-50`)**: specify `UC:` and `Driving Domain:` in your issue/PR, and update `common/meta/flows/user_cases_ssot.json` (`uc_id`, `level`, `required_proof_mode`, `driving_domain`, `supporting_domains`, refs). Regenerate `docs/reference/user-cases.md` with `python -m common.meta.extension.generate_user_cases_doc`.
-- **Foundation work (`security` or `platform`)**: specify `Domain: security` or `Domain: platform` directly without inventing fake `UC-xx` entries, and update `common/testing/invariant_core.py` or `common/platform/readme.md` as appropriate.
+- **Foundation work (`security` or `platform`)**: specify `Domain: security` or `Domain: platform` directly without inventing fake `UC-xx` entries, and update `common/platform/readme.md` or the owning security spec as appropriate.
 - **Package contracts and specs**: update `common/<pkg>/readme.md` (and `common/<pkg>/contract/` or `common/<pkg>/conformance/` when used). Never duplicate test tables into markdown docs.
 
 ## Steps 1–4

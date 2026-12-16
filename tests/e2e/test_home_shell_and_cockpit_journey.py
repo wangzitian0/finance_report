@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from playwright.async_api import Page, expect
 
@@ -20,13 +23,73 @@ async def test_everyday_user_shell(authenticated_page: Page) -> None:
 
 
 @pytest.mark.e2e
-async def test_home_cockpit_and_dimension_navigation(authenticated_page: Page) -> None:
-    page = authenticated_page
-    await page.goto(get_url("/"), wait_until="domcontentloaded")
+async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: Page) -> None:
+    page = authenticated_page_unique
+    created_ids: dict[str, str] = {}
+    for name, acc_type in (
+        ("Cockpit Cash", "ASSET"),
+        ("Cockpit Card", "LIABILITY"),
+        ("Cockpit Capital", "EQUITY"),
+    ):
+        acc_resp = await page.request.post(
+            get_url("/api/accounts"),
+            data={"name": name, "type": acc_type, "currency": "SGD"},
+        )
+        assert acc_resp.status == 201, await acc_resp.text()
+        created_ids[acc_type] = (await acc_resp.json())["id"]
+
+    entry_resp = await page.request.post(
+        get_url("/api/journal-entries"),
+        data={
+            "entry_date": date.today().isoformat(),
+            "memo": "Cockpit Double-Entry Proof",
+            "rationale": "Seed non-zero assets, liabilities, and equity for UC-40 cockpit proof.",
+            "lines": [
+                {"account_id": created_ids["ASSET"], "direction": "DEBIT", "amount": "5000.00", "currency": "SGD"},
+                {
+                    "account_id": created_ids["LIABILITY"],
+                    "direction": "CREDIT",
+                    "amount": "1200.00",
+                    "currency": "SGD",
+                },
+                {
+                    "account_id": created_ids["EQUITY"],
+                    "direction": "CREDIT",
+                    "amount": "3800.00",
+                    "currency": "SGD",
+                },
+            ],
+        },
+    )
+    assert entry_resp.status == 201, await entry_resp.text()
+    entry_id = (await entry_resp.json())["id"]
+    post_resp = await page.request.post(get_url(f"/api/journal-entries/{entry_id}/postings"))
+    assert post_resp.status == 200, await post_resp.text()
+
+    await page.goto(get_url("/?currency=SGD"), wait_until="domcontentloaded")
     await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
     await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
     async with page.expect_response(
         lambda r: "/api/reports/balance-sheet" in r.url and r.request.method == "GET"
     ) as report_resp:
         await page.get_by_role("button", name="Period 1M", exact=True).click()
-    assert (await report_resp.value).status == 200
+    bs_resp = await report_resp.value
+    assert bs_resp.status == 200
+    bs = await bs_resp.json()
+    assets = Decimal(str(bs["total_assets"]))
+    liabilities = Decimal(str(bs["total_liabilities"]))
+    equity = Decimal(str(bs["total_equity"]))
+    assert bs["is_balanced"] is True
+    assert Decimal(str(bs["equation_delta"])) == Decimal("0.00")
+    assert assets == Decimal("5000.00")
+    assert liabilities == Decimal("1200.00")
+    assert equity == Decimal("3800.00")
+    assert assets == liabilities + equity
+
+    balance_card = page.get_by_test_id("cockpit-card-balance-sheet")
+    await expect(balance_card).to_contain_text("5,000", timeout=15000)
+    await expect(balance_card).to_contain_text("1,200", timeout=15000)
+    await expect(balance_card).to_contain_text("3,800", timeout=15000)
+    await expect(page.get_by_role("button", name="View source transactions for Cockpit Cash")).to_be_visible(
+        timeout=15000
+    )

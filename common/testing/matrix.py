@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,7 +20,6 @@ class PathRule:
 PATH_RULES: tuple[PathRule, ...] = (
     PathRule("apps/backend/tests/integration/", "backend_integration", True),
     PathRule("apps/backend/tests/", "backend_ci", True),
-    PathRule("apps/frontend/playwright/", "frontend_playwright_ci", True),
     PathRule("apps/frontend/src/", "frontend_vitest", True),
     PathRule("tests/tooling/", "tooling_ci", True),
     PathRule("tests/e2e/", "deployment_e2e", True),
@@ -59,7 +57,6 @@ CI_DEFINITION_PATHS: frozenset[str] = frozenset(
         ".github/workflows/ci.yml",
         "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
-        "common/testing/invariant_core.py",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
     }
@@ -108,15 +105,6 @@ NEEDS_MARKET_DATA = "market_data"
 NEEDS_DEPLOYED_ENV = "deployed_env"
 NEEDS_STATE_SENSITIVE = "state_sensitive"
 
-CORE_JOURNEY_ONLY_FILES: frozenset[str] = frozenset(
-    {
-        "tests/e2e/test_transfer_processing_journey.py",
-        "tests/e2e/test_opening_balance_browser_journey.py",
-        "tests/e2e/test_twelve_month_journey.py",
-        "tests/e2e/test_sparse_then_fill_journey.py",
-        "tests/e2e/test_confidence_metrics_journey.py",
-    }
-)
 SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
     {
         "tests/e2e/test_production_readonly_smoke.py",
@@ -140,7 +128,6 @@ class E2ERow:
             self.audited
             and NEEDS_LLM_PROVIDER not in self.needs
             and NEEDS_MARKET_DATA not in self.needs
-            and self.file not in CORE_JOURNEY_ONLY_FILES
             and self.file not in SMOKE_DUPLICATE_E2E_FILES
         )
 
@@ -192,10 +179,9 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_transfer_processing_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-27/UC-28 (#2384): post-deploy core_journey lane (#2370).",
+        "Core-journey proof UC-27/UC-28 (#2384): deterministic core_e2e.",
     ),
     _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
-    _e2e("test_personal_financial_report_package.py", (NEEDS_LLM_PROVIDER,)),
     _e2e("test_statement_full_journey.py", (NEEDS_LLM_PROVIDER,)),
     _e2e(
         "test_gxs_browser_journey.py",
@@ -205,22 +191,22 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_opening_balance_browser_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-04 (#2383): post-deploy core_journey lane (#2370).",
+        "Core-journey proof UC-04 (#2383): deterministic core_e2e.",
     ),
     _e2e(
         "test_twelve_month_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-42 (#2370): post-deploy core_journey lane.",
+        "Core-journey proof UC-06/UC-42 (#2370): deterministic core_e2e.",
     ),
     _e2e(
         "test_sparse_then_fill_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-43/UC-45 (#2976): sparse-then-fill statement chain rollforward.",
+        "Core-journey proof UC-06/UC-43/UC-45 (#2976): deterministic core_e2e.",
     ),
     _e2e(
         "test_confidence_metrics_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-20 (#2370): post-deploy core_journey lane.",
+        "Core-journey proof UC-20 (#2370): deterministic core_e2e.",
     ),
     _e2e(
         "test_stage1_routing_journey.py",
@@ -318,8 +304,8 @@ E2E_ROWS: tuple[E2ERow, ...] = (
 
 CORE_E2E_STAGE = "core_e2e"
 CORE_E2E_MARKER = "(smoke or e2e) and not llm"
-CORE_E2E_PARALLELISM = 2
-"""pytest-xdist worker count of the core E2E stage; capped at 2 so concurrent bursts fit db_pool_size=15 (#3241, #3347)."""
+CORE_E2E_PARALLELISM = 3
+"""pytest-xdist worker count of the core E2E stage (#3241, #3347, #3443)."""
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
@@ -340,11 +326,6 @@ def core_e2e_selection() -> tuple[str, ...]:
 
 
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
-CORE_JOURNEY_MAP_PATH = REPO_ROOT / "common/testing/data/core-journey-checkpoints.json"
-CORE_JOURNEY_LAST = (
-    "tests/e2e/test_twelve_month_journey.py",
-    "tests/e2e/test_sparse_then_fill_journey.py",
-)
 _CONNECTIVITY_FILE = "tests/e2e/test_ai_provider_connectivity.py"
 
 
@@ -378,26 +359,11 @@ def audit_replay_files() -> list[str]:
     return [path for path in gate_files() if path not in canary]
 
 
-def core_journey_tests() -> list[str]:
-    """Return the non-LLM core-journey corpus, excluding audit-replay files."""
-    data = json.loads(CORE_JOURNEY_MAP_PATH.read_text(encoding="utf-8"))
-    replay = set(audit_replay_files())
-    return sorted(
-        (
-            f"{proof['file']}::{proof['test'].split('::', 1)[1]}"
-            for proof in data["proofs"]
-            if proof["file"] not in replay
-        ),
-        key=lambda node: (node.split("::", 1)[0] in CORE_JOURNEY_LAST, node),
-    )
-
-
 def corpus_files(corpus: str) -> list[str]:
     selectors = {
         "all": gate_files,
         "canary": canary_files,
         "audit_replay": audit_replay_files,
-        "core_journey": core_journey_tests,
     }
     if corpus not in selectors:
         raise SystemExit(
