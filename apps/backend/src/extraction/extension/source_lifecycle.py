@@ -14,7 +14,7 @@ from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentS
 from src.extraction.base.types import RetireStatementCommand
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
-from src.platform import ResourceNotFoundError
+from src.platform import ResourceNotFoundError, is_unique_violation
 
 if TYPE_CHECKING:
     from src.extraction.extension.statement_posting import StatementPostingDependencies
@@ -60,7 +60,9 @@ async def resolve_source_identity(
             db.add(candidate)
             await db.flush()
         return candidate, True
-    except IntegrityError:
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
         winner = (
             await db.execute(
                 select(UploadedDocument).where(

@@ -70,7 +70,7 @@ async def parse_statement_flow(
         )
 
 
-@flow(name="classify-statement", retries=0)
+@flow(name="classify-statement", retries=2, retry_delay_seconds=30)
 async def classify_statement_flow(*, run_id: str) -> int:
     """Durable transaction classification flow with post-classify PostgreSQL ANALYZE."""
     with flow_run_telemetry():
@@ -94,7 +94,7 @@ async def classify_statement_flow(*, run_id: str) -> int:
         return posted
 
 
-@flow(name="market-data-sync", retries=0)
+@flow(name="market-data-sync", retries=2, retry_delay_seconds=30)
 async def market_data_sync_flow() -> dict[str, int]:
     """Scheduled daily FX and equity market-data sync."""
     with flow_run_telemetry():
@@ -106,7 +106,7 @@ async def market_data_sync_flow() -> dict[str, int]:
         return {"completed": 1}
 
 
-@flow(name="storage-sweep", retries=0)
+@flow(name="storage-sweep", retries=2, retry_delay_seconds=30)
 async def storage_sweep_flow() -> dict[str, int]:
     """Scheduled daily orphaned S3 object sweep (skips preview environments)."""
     with flow_run_telemetry():
@@ -114,7 +114,7 @@ async def storage_sweep_flow() -> dict[str, int]:
         return {"deleted": deleted}
 
 
-@flow(name="parsing-supervisor-reap", retries=0)
+@flow(name="parsing-supervisor-reap", retries=2, retry_delay_seconds=30)
 async def parsing_supervisor_reap_flow() -> dict[str, int]:
     """Periodic stale parsing run reaper."""
     with flow_run_telemetry():
@@ -122,7 +122,7 @@ async def parsing_supervisor_reap_flow() -> dict[str, int]:
         return {"reaped": reaped}
 
 
-@flow(name="staging-db-hygiene", retries=0)
+@flow(name="staging-db-hygiene", retries=2, retry_delay_seconds=30)
 async def staging_db_hygiene_flow(*, older_than_days: int = 14) -> dict[str, int]:
     """Scheduled staging test-account and append-only rotation purge."""
     with flow_run_telemetry():

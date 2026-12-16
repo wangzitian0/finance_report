@@ -521,7 +521,8 @@ async def build_manual_valuation_lines(
                 currency=source_currency,
                 target_currency=target_currency,
                 rate_date=as_of_date,
-                lazy_load=True,
+                lazy_load=False,
+                derive_stored=True,
             )
         return _manual_valuation_line(component, amount)
 
@@ -644,7 +645,7 @@ async def build_manual_valuation_lines_series(
             if source_currency != target_currency:
                 dates_by_currency.setdefault(source_currency, []).append(as_of_date)
     rates_by_currency = {
-        cur: await get_exchange_rate_series(db, cur, target_currency, rate_dates, lazy_load=True)
+        cur: await get_exchange_rate_series(db, cur, target_currency, rate_dates, lazy_load=False, derive_stored=True)
         for cur, rate_dates in dates_by_currency.items()
     }
 
@@ -657,7 +658,7 @@ async def build_manual_valuation_lines_series(
             source_currency = component.currency.upper()
             if source_currency != target_currency:
                 rate = rates_by_currency[source_currency].get(as_of_date) or await get_exchange_rate(
-                    db, source_currency, target_currency, as_of_date, lazy_load=True
+                    db, source_currency, target_currency, as_of_date, lazy_load=False, derive_stored=True
                 )
                 source_code = normalize_currency_code(source_currency)
                 if source_code != target_code:

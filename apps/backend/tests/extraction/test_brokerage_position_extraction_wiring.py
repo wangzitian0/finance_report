@@ -207,7 +207,10 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
     )
     await db.commit()
 
-    async def fake_parse_document(*args, **kwargs):
+    async def fake_extract_slices(*_args, **_kwargs):
+        return ([], None)
+
+    async def fake_materialize(*args, **kwargs):
         source, session = args[1], kwargs["db"]
         summary = await session.get(StatementSummary, statement_id)
         summary.institution, summary.currency, summary.status, summary.confidence_score, summary.balance_validated = (
@@ -248,7 +251,10 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
         return [res]
 
     monkeypatch.setattr(
-        "src.extraction.extension.statement_parsing.ExtractionService.parse_documents", fake_parse_document
+        "src.extraction.extension.statement_parsing.ExtractionService.extract_document_slices", fake_extract_slices
+    )
+    monkeypatch.setattr(
+        "src.extraction.extension.statement_parsing.ExtractionService.materialize_extracted_slices", fake_materialize
     )
     await parse_statement_background(
         job=ParseJob(

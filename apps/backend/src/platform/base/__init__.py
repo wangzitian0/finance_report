@@ -28,6 +28,8 @@ from src.platform.base.errors import (
     TooManyRequestsError,
     UnauthorizedError,
     ValidationFailedError,
+    extract_pg_sqlstate,
+    is_unique_violation,
 )
 from src.platform.base.event import DomainEvent
 from src.platform.base.href import validate_internal_action_href
@@ -75,6 +77,8 @@ __all__ = [
     "ValidationFailedError",
     "default_list",
     "default_obj",
+    "extract_pg_sqlstate",
+    "is_unique_violation",
     "require_base_currency",
     "validate_internal_action_href",
 ]

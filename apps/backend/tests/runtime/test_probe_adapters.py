@@ -328,13 +328,16 @@ async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
 
 
 async def test_workflow_engine_check_requires_online_worker() -> None:
+    from types import SimpleNamespace
+
     ok_health = sdk_health.ProbeResult(name="workflow_engine", ok=True, detail="HTTP 200", duration_ms=1.0)
 
-    def _mock_client(status_code: int, payload: object):
-        resp = MagicMock(status_code=status_code)
-        resp.json.return_value = payload
+    def _mock_prefect_client(*, workers=None, exc: Exception | None = None):
         client = MagicMock()
-        client.post = AsyncMock(return_value=resp)
+        if exc is not None:
+            client.read_workers_for_work_pool = AsyncMock(side_effect=exc)
+        else:
+            client.read_workers_for_work_pool = AsyncMock(return_value=workers or [])
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=None)
         return client
@@ -342,8 +345,8 @@ async def test_workflow_engine_check_requires_online_worker() -> None:
     with (
         patch("src.runtime.extension.adapters._probe_http_get", AsyncMock(return_value=ok_health)),
         patch(
-            "src.runtime.extension.adapters.create_async_http_client",
-            return_value=_mock_client(200, []),
+            "prefect.client.orchestration.PrefectClient",
+            return_value=_mock_prefect_client(workers=[]),
         ),
     ):
         no_worker = await WorkflowEngineCheck(api_url="http://prefect:4200/api", require_active_worker=True).probe()
@@ -352,9 +355,21 @@ async def test_workflow_engine_check_requires_online_worker() -> None:
     with (
         patch("src.runtime.extension.adapters._probe_http_get", AsyncMock(return_value=ok_health)),
         patch(
-            "src.runtime.extension.adapters.create_async_http_client",
-            return_value=_mock_client(200, [{"id": "w1", "status": "ONLINE"}]),
+            "prefect.client.orchestration.PrefectClient",
+            return_value=_mock_prefect_client(workers=[SimpleNamespace(id="w1", status="ONLINE")]),
         ),
     ):
         has_worker = await WorkflowEngineCheck(api_url="http://prefect:4200/api", require_active_worker=True).probe()
     assert has_worker.ok is True and "workers=1" in has_worker.detail
+
+    req = httpx.Request("POST", "http://prefect:4200/api/work_pools/finance-report/workers/filter")
+    csrf_403 = httpx.HTTPStatusError("Forbidden", request=req, response=httpx.Response(403, request=req))
+    with (
+        patch("src.runtime.extension.adapters._probe_http_get", AsyncMock(return_value=ok_health)),
+        patch(
+            "prefect.client.orchestration.PrefectClient",
+            return_value=_mock_prefect_client(exc=csrf_403),
+        ),
+    ):
+        err_probe = await WorkflowEngineCheck(api_url="http://prefect:4200/api", require_active_worker=True).probe()
+    assert err_probe.ok is False and "Prefect workers HTTP 403" in err_probe.detail

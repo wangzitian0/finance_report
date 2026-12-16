@@ -232,6 +232,7 @@ async def resolve_missing_fx_rate(
     if base == quote:
         return Decimal("1")
 
+    caller_in_tx = db.in_transaction()
     direct_or_inverse = await _load_stored_direct_or_inverse(db, base, quote, requested_date)
     if direct_or_inverse is not None:
         if direct_or_inverse.source.startswith("derived:inverse:"):
@@ -251,6 +252,16 @@ async def resolve_missing_fx_rate(
     if not settings.market_data_lazy_fetch_enabled:
         return None
 
+    if caller_in_tx:
+        logger.warning(
+            "fx.lazy_fetch_skipped_in_transaction",
+            base_currency=base,
+            quote_currency=quote,
+            rate_date=requested_date.isoformat(),
+        )
+        return None
+
+    await db.rollback()
     provider_observation = await _providers._fetch_yahoo_or_derived_fx_rate(base, quote, requested_date)
     if provider_observation is not None:
         return await _persist_fx_rate(db, provider_observation)

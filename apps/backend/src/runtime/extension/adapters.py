@@ -244,25 +244,33 @@ class WorkflowEngineCheck:
         if not health_res.ok or not self._require_active_worker:
             return health_res
         start = time.perf_counter()
-        url = f"{base}/work_pools/{self._work_pool}/workers/filter"
         try:
-            async with create_async_http_client(
-                timeout=2.5,
-                connect_timeout=2.5,
-                propagate_trace=False,
+            import httpx
+            from prefect.client.orchestration import PrefectClient
+            from prefect.settings import PREFECT_API_AUTH_STRING, PREFECT_API_KEY
+
+            async with PrefectClient(
+                base,
+                auth_string=PREFECT_API_AUTH_STRING.value(),
+                api_key=PREFECT_API_KEY.value(),
+                httpx_settings={"timeout": httpx.Timeout(2.5)},
             ) as client:
-                resp = await client.post(url, json={"workers": None, "offset": None, "limit": 20})
-            code = int(resp.status_code)
-            if not (200 <= code < 300):
-                return _absent(self.name, f"Prefect workers HTTP {code}", start)
-            payload = resp.json()
-            workers = payload if isinstance(payload, list) else []
-            online = [w for w in workers if isinstance(w, dict) and str(w.get("status") or "").upper() == "ONLINE"]
-            if not online:
-                return _absent(self.name, f"No ONLINE Prefect worker in pool {self._work_pool}", start)
-            return _ok(self.name, f"HTTP 200, workers={len(online)}", start)
+                workers = await client.read_workers_for_work_pool(self._work_pool, limit=20)
         except Exception as exc:  # noqa: BLE001
+            resp = getattr(exc, "response", None)
+            if resp is not None and getattr(resp, "status_code", None) is not None:
+                return _absent(self.name, f"Prefect workers HTTP {int(resp.status_code)}", start)
             return _absent(self.name, redact(exc), start)
+
+        online = []
+        for w in workers or ():
+            raw_status = w.get("status") if isinstance(w, dict) else getattr(w, "status", "")
+            resolved_status = getattr(raw_status, "value", raw_status)
+            if str(resolved_status or "").upper() == "ONLINE":
+                online.append(w)
+        if not online:
+            return _absent(self.name, f"No ONLINE Prefect worker in pool {self._work_pool}", start)
+        return _ok(self.name, f"HTTP 200, workers={len(online)}", start)
 
 
 class TelemetryCheck:

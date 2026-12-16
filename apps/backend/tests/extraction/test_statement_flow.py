@@ -168,3 +168,18 @@ def test_register_prefect_deployment_registers_all_pool_flows(monkeypatch: pytes
     monkeypatch.setenv("ENVIRONMENT", "staging")
     assert reg.main() == 0
     assert "staging-db-hygiene" in [name for name, _, _ in registered]
+
+
+def test_prefect_flow_retry_policy_protects_parse_from_double_retry() -> None:
+    """parse_statement_flow keeps retries=0 (#2994); idempotent non-parse flows allow bounded retries=2."""
+    import src.statement_flow as sf
+
+    assert sf.parse_statement_flow.retries == 0
+    for flow_obj in (
+        sf.classify_statement_flow,
+        sf.market_data_sync_flow,
+        sf.storage_sweep_flow,
+        sf.parsing_supervisor_reap_flow,
+        sf.staging_db_hygiene_flow,
+    ):
+        assert flow_obj.retries == 2

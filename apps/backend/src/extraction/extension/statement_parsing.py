@@ -5,6 +5,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -20,11 +21,17 @@ from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
 from src.extraction.base.validation import AccountExtractionSlice
-from src.extraction.base.result import SCHEMA_VERSION, StatementExtractionResult
+from src.extraction.base.result import (
+    SCHEMA_VERSION,
+    StatementEvidenceType,
+    StatementExtractionResult,
+    StatementSourceType,
+)
 from src.extraction.base.run_vocabulary import ERROR_MESSAGE_MAX_LENGTH, RunActorKind, RunKind, RunTrigger
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType, Stage1Status
 from src.extraction.base.types import (
     DocumentSource,
+    ExtractedTransactionRow,
     ParseJob,
     RetryableStatementIngestionError,
     RunHints,
@@ -33,6 +40,7 @@ from src.extraction.base.types import (
     StatementIngestionStatus,
     extraction_artifact_dependency_digest,
 )
+from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.prompts.statement import (
     PARSING_PROMPT_TEMPLATE_VERSION,
     PROMPT_FILE_TYPES,
@@ -49,7 +57,11 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_caliber_observation_result,
     persist_statement_extraction_result,
 )
-from src.extraction.extension.service import ExtractionError, ExtractionService
+from src.extraction.extension.service import (
+    HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
+    ExtractionError,
+    ExtractionService,
+)
 from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_classification_run import AUTO_APPROVE_CANDIDATE, execute_classify_run
 from src.extraction.extension.statement_posting import (
@@ -638,6 +650,91 @@ async def _claim_statement_ingestion_phase(
     return None, hints
 
 
+async def _materialize_non_split_results(
+    session: AsyncSession,
+    *,
+    statement: StatementSummary,
+    source_doc: DocumentSource,
+    job: ParseJob,
+    results: list[StatementExtractionResult],
+) -> None:
+    """Persist results returned by a sessionless non-split ``parse_documents(..., db=None)`` call."""
+    display_filename = job.filename or (source_doc.path.name if source_doc.path else "unknown")
+    for idx, res in enumerate(results):
+        target = (
+            statement
+            if idx == 0
+            else StatementSummary(
+                user_id=job.user_id,
+                account_id=None,
+                file_hash=job.file_hash,
+                sub_account_key=f"slice-{idx}",
+            )
+        )
+        target.institution = res.institution
+        target.account_last4 = res.account_last4
+        target.period_start = res.period_start
+        target.period_end = res.period_end
+        target.balance_validated = res.balance_validated
+        target.confidence_score = int((res.confidence * Decimal("100")).quantize(Decimal("1")))
+        target.validation_error = "; ".join(res.review_reasons) if res.review_reasons else None
+        if res.balances:
+            primary_bal = res.balances[0]
+            target.currency = res.statement_currency or primary_bal.currency
+            target.opening_balance = primary_bal.opening
+            target.closing_balance = primary_bal.closing
+            if len(res.balances) > 1:
+                target.currency_balances = [
+                    {"currency": b.currency, "opening": str(b.opening), "closing": str(b.closing)} for b in res.balances
+                ]
+        elif res.statement_currency:
+            target.currency = res.statement_currency
+
+        is_brokerage = res.source_type is StatementSourceType.BROKERAGE
+        is_position_snapshot = is_brokerage and res.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
+        if (
+            not is_position_snapshot
+            and res.balance_validated
+            and not res.review_reasons
+            and not res.missing_required_facts
+            and target.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+            and target.account_id is not None
+        ):
+            target.status = BankStatementStatus.APPROVED
+        else:
+            target.status = BankStatementStatus.PARSED
+            target.stage1_status = Stage1Status.PENDING_REVIEW
+
+        extracted_rows = [
+            ExtractedTransactionRow(
+                user_id=job.user_id,
+                txn_date=fact.transaction_date,
+                description=fact.description,
+                amount=fact.amount,
+                direction=fact.direction,
+                reference=None,
+                currency=fact.currency or target.currency or "SGD",
+                currency_unresolved=fact.currency is None,
+                balance_after=fact.balance_after,
+                occurrence_index=row_idx,
+                dedup_hash=fact.fact_id,
+            )
+            for row_idx, fact in enumerate(res.transactions)
+        ]
+        await dual_write_layer2(
+            db=session,
+            user_id=job.user_id,
+            statement=target,
+            transactions=extracted_rows,
+            file_path=source_doc.path,
+            original_filename=display_filename,
+            document_type=DocumentType.BROKERAGE_STATEMENT if is_brokerage else DocumentType.BANK_STATEMENT,
+            extraction_metadata={"is_brokerage": is_brokerage, "result_id": str(res.result_id)},
+            envelope_only=False,
+            new_result_payload=res.to_payload(),
+        )
+
+
 async def _persist_statement_ingestion_phase(
     session_maker: async_sessionmaker[AsyncSession],
     *,
@@ -649,6 +746,7 @@ async def _persist_statement_ingestion_phase(
     service_instance: Any,
     slices: list[AccountExtractionSlice] | None,
     split_meta_agreed: bool | None,
+    precomputed_results: list[StatementExtractionResult] | None = None,
     brokerage_router: BrokerageRouter,
     trace_emitter_factory: TraceEmitterFactory,
     clock: Clock,
@@ -683,26 +781,16 @@ async def _persist_statement_ingestion_phase(
                     )
                 )
             else:
-                checkpoint("extraction_started")
-                extraction_results = list(
-                    await service_instance.parse_documents(
-                        source_doc,
-                        institution=job.institution,
-                        user_id=job.user_id,
-                        file_type=file_type,
-                        account_id=job.account_id,
-                        db=session,
-                        hints=hints,
-                    )
+                if precomputed_results is None:
+                    raise ExtractionError("Non-split extraction produced no results")
+                extraction_results = list(precomputed_results)
+                await _materialize_non_split_results(
+                    session,
+                    statement=statement,
+                    source_doc=source_doc,
+                    job=job,
+                    results=extraction_results,
                 )
-                logger.info(
-                    "statement.parse.extraction_completed",
-                    audit_event="statement.parse.extraction_completed",
-                    request_id=request_id,
-                    statement_id=str(statement_id),
-                    file_type=file_type,
-                )
-                checkpoint("extraction_completed")
             extraction_result = extraction_results[0]
         except StaleRun:
             await session.rollback()
@@ -1120,6 +1208,7 @@ async def _execute_statement_ingestion(
         service_instance = extraction_service_factory()
         slices: list[AccountExtractionSlice] | None = None
         split_meta_agreed: bool | None = None
+        precomputed_results: list[StatementExtractionResult] | None = None
 
         async def _flush_diagnostics(diag: dict[str, Any]) -> None:
             try:
@@ -1135,9 +1224,9 @@ async def _execute_statement_ingestion(
 
         try:
             async with parsing_heartbeat(job.run_id, session_maker):
-                if _uses_split_extraction(service_instance):
-                    checkpoint("extraction_started")
-                    try:
+                checkpoint("extraction_started")
+                try:
+                    if _uses_split_extraction(service_instance):
                         extract_kwargs: dict[str, Any] = {
                             "institution": job.institution,
                             "user_id": job.user_id,
@@ -1150,88 +1239,99 @@ async def _execute_statement_ingestion(
                             source_doc,
                             **extract_kwargs,
                         )
-                    except ParseWallClockTimeoutError as exc:
-                        raise RetryableStatementIngestionError(f"Statement parsing wall-clock timeout: {exc}") from exc
-                    except ExtractionError as exc:
-                        async with session_maker() as err_session:
-                            err_stmt = await err_session.get(StatementSummary, statement_id)
-                            if err_stmt is not None:
-                                await handle_parse_failure(
-                                    err_stmt,
-                                    err_session,
-                                    job=job,
-                                    message=str(exc),
-                                    phase=current_phase,
-                                    progress=None,
-                                    error_type=type(exc).__name__,
-                                    diagnostics=_service_diagnostics(service_instance),
-                                )
-                        return StatementIngestionOutcome(
-                            statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED
+                    else:
+                        # Non-split fallback: never pass or hold an active DB session across LLM parse_documents.
+                        precomputed_results = list(
+                            await service_instance.parse_documents(
+                                source_doc,
+                                institution=job.institution,
+                                user_id=job.user_id,
+                                file_type=file_type,
+                                account_id=job.account_id,
+                                db=None,
+                                hints=hints,
+                            )
                         )
-                    except StaleRun:
-                        raise
-                    except LLMError as exc:
-                        logger.exception(
-                            "Background parsing provider failure",
-                            statement_id=str(statement_id),
-                            request_id=request_id,
-                            phase=current_phase,
-                            error_type=type(exc).__name__,
-                        )
-                        raise RetryableStatementIngestionError(f"Statement extraction provider failure: {exc}") from exc
-                    except (ValueError, TypeError, KeyError, AttributeError) as exc:
-                        logger.exception(
-                            "Deterministic extraction error; failing fast without retry",
-                            statement_id=str(statement_id),
-                            request_id=request_id,
-                            phase=current_phase,
-                            error_type=type(exc).__name__,
-                        )
-                        async with session_maker() as err_session:
-                            err_stmt = await err_session.get(StatementSummary, statement_id)
-                            if err_stmt is not None:
-                                await handle_parse_failure(
-                                    err_stmt,
-                                    err_session,
-                                    job=job,
-                                    message=f"Internal extraction error ({type(exc).__name__}): {exc}",
-                                    phase=current_phase,
-                                    progress=None,
-                                    error_type=type(exc).__name__,
-                                    diagnostics=_service_diagnostics(service_instance),
-                                )
-                        return StatementIngestionOutcome(
-                            statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED
-                        )
-                    except (
-                        SQLAlchemyError,
-                        OSError,
-                        TimeoutError,
-                        ConnectionError,
-                        DomainError,
-                        ValidationError,
-                        RuntimeError,
-                    ) as exc:
-                        logger.exception(
-                            "Background parsing failed unexpectedly",
-                            statement_id=str(statement_id),
-                            request_id=request_id,
-                            phase=current_phase,
-                            error_type=type(exc).__name__,
-                        )
-                        raise RetryableStatementIngestionError(
-                            f"Statement extraction application failure: {exc}"
-                        ) from exc
-
-                    logger.info(
-                        "statement.parse.extraction_completed",
-                        audit_event="statement.parse.extraction_completed",
-                        request_id=request_id,
-                        statement_id=str(statement_id),
-                        file_type=file_type,
+                except ParseWallClockTimeoutError as exc:
+                    raise RetryableStatementIngestionError(f"Statement parsing wall-clock timeout: {exc}") from exc
+                except ExtractionError as exc:
+                    async with session_maker() as err_session:
+                        err_stmt = await err_session.get(StatementSummary, statement_id)
+                        if err_stmt is not None:
+                            await handle_parse_failure(
+                                err_stmt,
+                                err_session,
+                                job=job,
+                                message=str(exc),
+                                phase=current_phase,
+                                progress=None,
+                                error_type=type(exc).__name__,
+                                diagnostics=_service_diagnostics(service_instance),
+                            )
+                    return StatementIngestionOutcome(
+                        statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED
                     )
-                    checkpoint("extraction_completed")
+                except StaleRun:
+                    raise
+                except LLMError as exc:
+                    logger.exception(
+                        "Background parsing provider failure",
+                        statement_id=str(statement_id),
+                        request_id=request_id,
+                        phase=current_phase,
+                        error_type=type(exc).__name__,
+                    )
+                    raise RetryableStatementIngestionError(f"Statement extraction provider failure: {exc}") from exc
+                except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                    logger.exception(
+                        "Deterministic extraction error; failing fast without retry",
+                        statement_id=str(statement_id),
+                        request_id=request_id,
+                        phase=current_phase,
+                        error_type=type(exc).__name__,
+                    )
+                    async with session_maker() as err_session:
+                        err_stmt = await err_session.get(StatementSummary, statement_id)
+                        if err_stmt is not None:
+                            await handle_parse_failure(
+                                err_stmt,
+                                err_session,
+                                job=job,
+                                message=f"Internal extraction error ({type(exc).__name__}): {exc}",
+                                phase=current_phase,
+                                progress=None,
+                                error_type=type(exc).__name__,
+                                diagnostics=_service_diagnostics(service_instance),
+                            )
+                    return StatementIngestionOutcome(
+                        statement_id=statement_id, status=StatementIngestionStatus.SOURCE_REJECTED
+                    )
+                except (
+                    SQLAlchemyError,
+                    OSError,
+                    TimeoutError,
+                    ConnectionError,
+                    DomainError,
+                    ValidationError,
+                    RuntimeError,
+                ) as exc:
+                    logger.exception(
+                        "Background parsing failed unexpectedly",
+                        statement_id=str(statement_id),
+                        request_id=request_id,
+                        phase=current_phase,
+                        error_type=type(exc).__name__,
+                    )
+                    raise RetryableStatementIngestionError(f"Statement extraction application failure: {exc}") from exc
+
+                logger.info(
+                    "statement.parse.extraction_completed",
+                    audit_event="statement.parse.extraction_completed",
+                    request_id=request_id,
+                    statement_id=str(statement_id),
+                    file_type=file_type,
+                )
+                checkpoint("extraction_completed")
 
                 return await _persist_statement_ingestion_phase(
                     session_maker,
@@ -1243,6 +1343,7 @@ async def _execute_statement_ingestion(
                     service_instance=service_instance,
                     slices=slices,
                     split_meta_agreed=split_meta_agreed,
+                    precomputed_results=precomputed_results,
                     brokerage_router=brokerage_router,
                     trace_emitter_factory=trace_emitter_factory,
                     clock=clock,

@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from src.audit import to_money
+from src.audit import normalize_currency_code, to_money
 from src.composition import refresh_market_data_for_brokerage_import
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
@@ -15,8 +15,10 @@ from src.extraction import (
     prepare_statement_brokerage_import,
     record_brokerage_import_failure,
 )
+from src.identity import get_effective_base_currency
 from src.observability import get_logger
 from src.platform import PreconditionFailedError, ResourceNotFoundError
+from src.pricing import get_exchange_rate
 from src.portfolio import (
     AssetNotFoundError,
     BrokeragePositionImportService,
@@ -237,74 +239,107 @@ async def get_holding_dividends(
     return [_dividend_response(d) for d in dividends]
 
 
+async def _prefetch_trade_or_dividend_fx(
+    maker,
+    *,
+    user_id: UUID,
+    currency: str,
+    rate_date: date,
+) -> tuple[str, Decimal | None]:
+    """Resolve user base currency and prefetch FX rate outside any write transaction."""
+    async with maker() as read_db:
+        base_currency = await get_effective_base_currency(read_db, user_id=user_id)
+        await read_db.rollback()
+    normalized_ccy = normalize_currency_code(currency)
+    fx_rate: Decimal | None = None
+    if normalized_ccy != base_currency:
+        async with maker() as fx_db:
+            fx_rate = await get_exchange_rate(fx_db, normalized_ccy, base_currency, rate_date, lazy_load=True)
+            if fx_db.in_transaction():
+                await fx_db.commit()
+    return base_currency, fx_rate
+
+
 @router.post("/{ticker}/dividends", response_model=DividendEventResponse, status_code=status.HTTP_201_CREATED)
 async def create_holding_dividend(
     ticker: str,
     request: DividendCreateRequest,
-    ctx: Ctx,
+    user_id: CurrentUserId,
 ) -> DividendEventResponse:
     """Record dividend income for an existing current-user holding."""
-    db, user_id = ctx.db, ctx.user_id
-    dividend = await _investment_accounting_service.record_holding_dividend(
-        db,
-        user_id=user_id,
-        ticker=ticker,
-        payment_date=request.payment_date,
-        amount=request.amount,
-        currency=request.currency,
-        dividend_type=request.dividend_type,
-        withholding_tax=request.withholding_tax,
-        cash_account_id=request.cash_account_id,
-        dividend_income_account_id=request.dividend_income_account_id,
-        withholding_tax_account_id=request.withholding_tax_account_id,
-        base_currency=await ctx.get_base_currency(),
+    maker = get_session_maker()
+    base_currency, fx_rate = await _prefetch_trade_or_dividend_fx(
+        maker, user_id=user_id, currency=request.currency, rate_date=request.payment_date
     )
+    async with maker() as db, db.begin():
+        dividend = await _investment_accounting_service.record_holding_dividend(
+            db,
+            user_id=user_id,
+            ticker=ticker,
+            payment_date=request.payment_date,
+            amount=request.amount,
+            currency=request.currency,
+            dividend_type=request.dividend_type,
+            withholding_tax=request.withholding_tax,
+            cash_account_id=request.cash_account_id,
+            dividend_income_account_id=request.dividend_income_account_id,
+            withholding_tax_account_id=request.withholding_tax_account_id,
+            base_currency=base_currency,
+            fx_rate=fx_rate,
+        )
 
-    entry_id = getattr(dividend, "journal_entry_id", None)
-    await db.flush()
-    await db.refresh(dividend)
-    return _dividend_response(dividend, journal_entry_id=entry_id)
+        entry_id = getattr(dividend, "journal_entry_id", None)
+        await db.flush()
+        await db.refresh(dividend)
+        return _dividend_response(dividend, journal_entry_id=entry_id)
 
 
 @router.post("/trades", response_model=TradeRecordResponse, status_code=status.HTTP_201_CREATED)
-async def record_portfolio_trade(request: TradeCreateRequest, ctx: Ctx) -> TradeRecordResponse:
+async def record_portfolio_trade(request: TradeCreateRequest, user_id: CurrentUserId) -> TradeRecordResponse:
     """Record a buy or sell trade with lot tracking and balanced ledger posting."""
-    db, user_id = ctx.db, ctx.user_id
-    result = await _investment_accounting_service.record_trade(
-        db,
-        user_id=user_id,
-        side=request.side,
-        transaction_date=request.transaction_date,
-        asset_identifier=request.asset_identifier,
-        quantity=request.quantity,
-        unit_price=request.unit_price,
-        currency=request.currency,
-        fees=request.fees,
-        cost_basis_method=request.cost_basis_method.value,
-        cash_account_id=request.cash_account_id,
-        investment_account_id=request.investment_account_id,
-        realized_pnl_account_id=request.realized_pnl_account_id,
-        base_currency=await ctx.get_base_currency(),
+    maker = get_session_maker()
+    base_currency, fx_rate = await _prefetch_trade_or_dividend_fx(
+        maker, user_id=user_id, currency=request.currency, rate_date=request.transaction_date
     )
-    await db.flush()
-    await db.refresh(result.transaction)
-    await db.refresh(result.position)
-    return TradeRecordResponse(
-        transaction_id=result.transaction.id,
-        position_id=result.position.id,
-        journal_entry_id=result.journal_entry.id,
-        side=request.side,
-        asset_identifier=result.transaction.asset_identifier,
-        quantity=result.transaction.quantity,
-        unit_price=result.transaction.unit_price,
-        gross_amount=to_money(result.transaction.gross_amount),
-        fees=to_money(result.transaction.fees),
-        cost_basis=to_money(result.transaction.cost_basis),
-        realized_pnl=to_money(result.transaction.realized_pnl),
-        currency=result.transaction.currency,
-        position_quantity=result.position.quantity,
-        position_cost_basis=(to_money(result.position.cost_basis) if result.position.cost_basis is not None else None),
-    )
+    async with maker() as db, db.begin():
+        result = await _investment_accounting_service.record_trade(
+            db,
+            user_id=user_id,
+            side=request.side,
+            transaction_date=request.transaction_date,
+            asset_identifier=request.asset_identifier,
+            quantity=request.quantity,
+            unit_price=request.unit_price,
+            currency=request.currency,
+            fees=request.fees,
+            cost_basis_method=request.cost_basis_method.value,
+            cash_account_id=request.cash_account_id,
+            investment_account_id=request.investment_account_id,
+            realized_pnl_account_id=request.realized_pnl_account_id,
+            base_currency=base_currency,
+            fx_rate=fx_rate,
+        )
+        await db.flush()
+        await db.refresh(result.transaction)
+        await db.refresh(result.position)
+        return TradeRecordResponse(
+            transaction_id=result.transaction.id,
+            position_id=result.position.id,
+            journal_entry_id=result.journal_entry.id,
+            side=request.side,
+            asset_identifier=result.transaction.asset_identifier,
+            quantity=result.transaction.quantity,
+            unit_price=result.transaction.unit_price,
+            gross_amount=to_money(result.transaction.gross_amount),
+            fees=to_money(result.transaction.fees),
+            cost_basis=to_money(result.transaction.cost_basis),
+            realized_pnl=to_money(result.transaction.realized_pnl),
+            currency=result.transaction.currency,
+            position_quantity=result.position.quantity,
+            position_cost_basis=(
+                to_money(result.position.cost_basis) if result.position.cost_basis is not None else None
+            ),
+        )
 
 
 @router.get("/{ticker}/realized", response_model=list[RealizedLotResponse])

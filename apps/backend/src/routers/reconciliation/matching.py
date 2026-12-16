@@ -58,6 +58,8 @@ async def run_reconciliation(
     )
     try:
         currency = await ctx.get_base_currency()
+        # End the read-only pre-flight transaction so execute_matching can release the pooled DB connection across LLM I/O.
+        await db.rollback()
         matches = await _pkg.execute_matching(
             db,
             limit=payload.limit,

@@ -121,9 +121,14 @@ async def calculate_xirr(
     if len(dates) < 2:
         raise InsufficientDataError("Need at least one transaction and current portfolio value for XIRR calculation")
 
+    if not (any(a < Decimal("0") for a in amounts) and any(a > Decimal("0") for a in amounts)):
+        raise XIRRCalculationError("XIRR requires at least one cash outflow and one cash inflow")
+
     # Convert dates to day offsets from first date
     first_date = min(dates)
     day_offsets = [(d - first_date).days for d in dates]
+    if max(day_offsets) <= 0:
+        raise XIRRCalculationError("XIRR requires cash flows spanning a non-zero time horizon")
 
     # Solve for XIRR using Newton's method with bisection fallback
     # XIRR formula: Sum of (cash_flow_i / (1 + xirr)^(days_i / 365)) = 0
@@ -131,7 +136,7 @@ async def calculate_xirr(
         xirr = _xirr_newton(amounts, day_offsets, guess=Decimal("0.1"), max_iter=100, tolerance=Decimal("1e-6"))
         xirr_ratio = Ratio(xirr)
         return xirr_ratio.to_percent()
-    except (ValueError, RuntimeError) as e:
+    except (ValueError, RuntimeError, ArithmeticError) as e:
         logger.error("XIRR calculation failed", error_type=type(e).__name__, cash_flow_count=len(dates))
         raise XIRRCalculationError(f"XIRR calculation failed to converge: {e}") from e
 
@@ -153,32 +158,59 @@ def _xirr_newton(amounts: list[Decimal], days: list[int], guess: Decimal, max_it
     Returns:
         Decimal: XIRR as decimal (e.g., 0.15 for 15%)
     Raises:
-        ValueError: If calculation fails to converge
+        ValueError: If calculation fails to converge or inputs are degenerate
     """
+    if not amounts or len(amounts) != len(days):
+        raise ValueError("Cash flows and day offsets must be non-empty and equal length")
+    if not (any(a < Decimal("0") for a in amounts) and any(a > Decimal("0") for a in amounts)):
+        raise ValueError("XIRR requires both positive and negative cash flows")
+    if max(days) <= min(days):
+        raise ValueError("XIRR requires a non-zero time horizon")
+
     rate = guess
+    min_rate = Decimal("-0.999999")
+    max_rate = Decimal("1e12")
 
     for _ in range(max_iter):
         base = Decimal("1") + rate
         if base <= Decimal("0"):
             break
 
-        npv = sum(
-            (cf / _decimal_power(base, Decimal(day) / Decimal("365")) for cf, day in zip(amounts, days)),
-            Decimal("0"),
-        )
-        d_npv = sum(
-            (
-                -(Decimal(day) / Decimal("365"))
-                * cf
-                / _decimal_power(base, (Decimal(day) / Decimal("365")) + Decimal("1"))
-                for cf, day in zip(amounts, days)
-            ),
-            Decimal("0"),
-        )
+        try:
+            npv = sum(
+                (cf / _decimal_power(base, Decimal(day) / Decimal("365")) for cf, day in zip(amounts, days)),
+                Decimal("0"),
+            )
+            d_npv = sum(
+                (
+                    -(Decimal(day) / Decimal("365"))
+                    * cf
+                    / _decimal_power(base, (Decimal(day) / Decimal("365")) + Decimal("1"))
+                    for cf, day in zip(amounts, days)
+                ),
+                Decimal("0"),
+            )
+        except (ArithmeticError, ValueError):
+            break
+
         if abs(d_npv) < Decimal("1e-10"):
             break
 
-        new_rate = rate - npv / d_npv
+        raw_delta = -npv / d_npv
+        max_step = max(Decimal("10"), abs(rate) * Decimal("2"))
+        if raw_delta > max_step:
+            delta = max_step
+        elif raw_delta < -max_step:
+            delta = -max_step
+        else:
+            delta = raw_delta
+
+        new_rate = rate + delta
+        if new_rate <= Decimal("-1"):
+            new_rate = max(min_rate, (rate + Decimal("-0.99")) / Decimal("2"))
+        elif new_rate > max_rate:
+            new_rate = max_rate
+
         if abs(new_rate - rate) < tolerance:
             return new_rate
 

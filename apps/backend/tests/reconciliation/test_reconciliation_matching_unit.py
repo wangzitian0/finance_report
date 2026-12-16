@@ -1389,3 +1389,43 @@ async def test_concurrent_execute_matching_runs_never_double_bind_journal_entry(
     claimed_by = [m for m in active if entry_id in (m.journal_entry_ids or [])]
     assert len(claimed_by) == 1
     assert claimed_by[0].atomic_txn_id in {txns[0].id, txns[1].id}
+
+
+async def test_execute_matching_defaults_to_releasing_connection_for_llm(
+    db: AsyncSession, db_engine, monkeypatch
+) -> None:
+    """execute_matching defaults release_session_for_llm=True and returns pooled DB connection during LLM I/O."""
+    import inspect
+
+    from src.reconciliation.extension import matching as matching_mod
+
+    assert inspect.signature(execute_matching).parameters["release_session_for_llm"].default is True
+
+    uid = (await UserFactory.create_async(db)).id
+    exp = await AccountFactory.create_async(db, user_id=uid, name="Default Release Exp", type=AccountType.EXPENSE)
+    await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Alpha ZZZ",
+        txn_amount="100.00",
+        txn_date=date(2024, 1, 10),
+        pair_specs=[("100.00", "QQQ")],
+        credit_account=exp,
+    )
+    await db.close()
+
+    checked_out_during_llm: list[int] = []
+    in_tx_during_llm: list[bool] = []
+
+    async def fake_ai_semantic(_prompt: str) -> int:
+        checked_out_during_llm.append(db_engine.sync_engine.pool.checkedout())
+        in_tx_during_llm.append(db.in_transaction())
+        return 92
+
+    monkeypatch.setattr(matching_mod, "ai_semantic_score", fake_ai_semantic)
+    monkeypatch.setattr(matching_mod, "load_reconciliation_config", lambda: _cfg(enable_ai_reconciliation=True))
+
+    matches = await execute_matching(db, user_id=uid, currency="SGD")
+    assert len(matches) == 1
+    assert checked_out_during_llm == [0]
+    assert in_tx_during_llm == [False]

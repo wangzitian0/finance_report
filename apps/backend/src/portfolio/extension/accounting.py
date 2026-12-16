@@ -83,6 +83,7 @@ class InvestmentAccountingService:
         investment_account_id: UUID | None = None,
         realized_pnl_account_id: UUID | None = None,
         base_currency: str | None = None,
+        fx_rate: Decimal | None = None,
     ) -> InvestmentAccountingResult:
         """Resolve default trade accounts and FX rate, then post a BUY or SELL lot entry."""
         ticker = asset_identifier.strip().upper()
@@ -90,11 +91,9 @@ class InvestmentAccountingService:
             raise InvestmentAccountingValidationError("asset_identifier is required")
         ccy = normalize_currency_code(currency)
         resolved_base = require_base_currency(base_currency)
-        fx_rate = (
-            await get_exchange_rate(db, ccy, resolved_base, transaction_date, lazy_load=True)
-            if ccy != resolved_base
-            else None
-        )
+        resolved_fx_rate = fx_rate
+        if resolved_fx_rate is None and ccy != resolved_base:
+            resolved_fx_rate = await get_exchange_rate(db, ccy, resolved_base, transaction_date, lazy_load=True)
         resolved_cash_id = (
             cash_account_id
             or (
@@ -156,7 +155,7 @@ class InvestmentAccountingService:
             unit_price=unit_price,
             currency=ccy,
             fees=fees,
-            fx_rate=fx_rate,
+            fx_rate=resolved_fx_rate,
             cost_basis_method=cost_basis_method,
             base_currency=resolved_base,
         )
@@ -515,8 +514,15 @@ class InvestmentAccountingService:
         dividend_income_account_id: UUID | None = None,
         withholding_tax_account_id: UUID | None = None,
         base_currency: str | None = None,
+        fx_rate: Decimal | None = None,
     ) -> DividendIncome:
         """Resolve holding and default accounts, then post a dividend journal entry (#2673)."""
+        ccy = normalize_currency_code(currency)
+        resolved_base = require_base_currency(base_currency)
+        resolved_fx_rate = fx_rate
+        if resolved_fx_rate is None and ccy != resolved_base:
+            resolved_fx_rate = await get_exchange_rate(db, ccy, resolved_base, payment_date, lazy_load=True)
+
         position = await db.scalar(
             select(ManagedPosition)
             .where(
@@ -529,7 +535,6 @@ class InvestmentAccountingService:
         if position is None:
             raise PortfolioNotFoundError("Holding not found")
 
-        ccy = currency.upper()
         resolved_cash_id = (
             cash_account_id
             or (
@@ -570,13 +575,6 @@ class InvestmentAccountingService:
                 )
             ).id
 
-        resolved_base = require_base_currency(base_currency)
-        fx_rate = (
-            await get_exchange_rate(db, ccy, resolved_base, payment_date, lazy_load=True)
-            if ccy != resolved_base
-            else None
-        )
-
         result = await self.post_dividend(
             db,
             user_id=user_id,
@@ -586,7 +584,7 @@ class InvestmentAccountingService:
                 gross_amount=Money(amount, Currency.of(ccy)),
                 withholding_tax=Money(withholding_tax, Currency.of(ccy)),
                 dividend_type=dividend_type,
-                fx_rate=fx_rate,
+                fx_rate=resolved_fx_rate,
                 base_currency=resolved_base,
             ),
             accounts=TradeAccounts(
