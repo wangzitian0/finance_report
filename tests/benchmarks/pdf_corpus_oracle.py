@@ -1541,10 +1541,11 @@ def _result_is_rate_limited(result: Mapping[str, Any]) -> bool:
     return is_rate_limit_text(blob)
 
 
-def _fixture_pdf_size(spec: CorpusStatementSpec, root_dir: Path = REPO_ROOT) -> int:
+def _fixture_pdf_size(spec: CorpusStatementSpec, root_dir: Path | None = None) -> int:
     """Return local PDF byte size when present so parallel scheduling can run longest jobs first."""
+    base_dir = REPO_ROOT if root_dir is None else root_dir
     try:
-        local_path = root_dir / spec.local_path
+        local_path = base_dir / spec.local_path
         return local_path.stat().st_size if local_path.is_file() else 0
     except OSError:
         return 0
@@ -1586,6 +1587,12 @@ def _execute_fixtures(
             if on_progress is not None:
                 on_progress(list(results))
         return results
+    if app_url:
+        for spec in selected:
+            try:
+                ensure_corpus_pdf(spec)
+            except Exception:
+                pass
     # Submit longest PDFs first to eliminate tail stragglers while returning manifest order.
     indexed = sorted(
         enumerate(selected),

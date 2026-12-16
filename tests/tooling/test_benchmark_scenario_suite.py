@@ -1628,3 +1628,69 @@ def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -
         assert client.delete("/api/statements/1").status_code == 204
         with pytest.raises(httpx.RemoteProtocolError):
             client.post("/api/statements")
+
+
+def test_execute_fixtures_prefetches_and_runs_longest_pdfs_first(monkeypatch, tmp_path) -> None:
+    """_execute_fixtures prefetches missing PDFs before LPT ranking and preserves manifest return order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+
+    import tests.benchmarks.pdf_corpus_oracle as oracle_mod
+
+    small_rel = "small.pdf"
+    large_rel = "large.pdf"
+    (tmp_path / small_rel).write_bytes(b"s" * 100)
+
+    def _spec(fid: str, rel: str) -> oracle_mod.CorpusStatementSpec:
+        return oracle_mod.CorpusStatementSpec(
+            fixture_id=fid,
+            dimension="dim",
+            source_platform="test",
+            local_path=rel,
+            sha256="0" * 64,
+            institution="TestBank",
+            account_key=f"test:{fid}",
+            doc_type="bank_statement",
+            currency="SGD",
+            period_start="2025-01-01",
+            period_end="2025-01-31",
+            opening_balance=Decimal("0.00"),
+            closing_balance=Decimal("0.00"),
+            expected_txn_count=0,
+            expected_inflows=Decimal("0.00"),
+            expected_outflows=Decimal("0.00"),
+            net_movement=Decimal("0.00"),
+        )
+
+    small_spec = _spec("small", small_rel)
+    large_spec = _spec("large", large_rel)
+
+    def fake_ensure(spec: oracle_mod.CorpusStatementSpec, root_dir=None) -> Any:
+        target = tmp_path / spec.local_path
+        if not target.exists():
+            target.write_bytes(b"L" * 5000)
+        return target
+
+    submitted_order: list[str] = []
+
+    class _SpyPool(ThreadPoolExecutor):
+        def submit(self, fn, *args, **kwargs):
+            submitted_order.append(args[0].fixture_id)
+            return super().submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(oracle_mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(oracle_mod, "ensure_corpus_pdf", fake_ensure)
+    monkeypatch.setattr(oracle_mod, "ThreadPoolExecutor", _SpyPool)
+    monkeypatch.setattr(
+        oracle_mod,
+        "_run_live_fixture",
+        lambda _app_url, spec: {"fixture_id": spec.fixture_id, "status": "PASS"},
+    )
+
+    results = oracle_mod._execute_fixtures(
+        [small_spec, large_spec],
+        app_url="https://example.invalid",
+        max_workers=2,
+    )
+    assert submitted_order == ["large", "small"]
+    assert [r["fixture_id"] for r in results] == ["small", "large"]
