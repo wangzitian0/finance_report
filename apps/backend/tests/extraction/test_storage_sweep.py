@@ -124,7 +124,7 @@ def test_list_storage_keys_pagination_and_error():
         _list_storage_keys(mock_storage)
 
 
-@pytest.mark.parametrize("preview_env", ["preview", "branch-main", "pr-42"])
+@pytest.mark.parametrize("preview_env", ["preview", "branch-main", "commit-42abcd1"])
 async def test_storage_sweep_skipped_in_preview_environment(preview_env: str):
     with (
         patch("src.runtime.extension.storage_sweep.settings") as mock_settings,

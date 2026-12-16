@@ -153,26 +153,26 @@ async def login(
         )
         raise UnauthorizedError("Invalid email or password")
 
-    bind_authenticated_user_context(user.id)
-    logger.info(
-        "Successful login",
-        user_id=str(user.id),
-        client_ip=_get_client_ip(request),
-    )
+    with bind_authenticated_user_context(user.id):
+        logger.info(
+            "Successful login",
+            user_id=str(user.id),
+            client_ip=_get_client_ip(request),
+        )
 
-    # Reset rate limit on successful login
-    await auth_rate_limiter.reset_async(_get_client_ip(request))
+        # Reset rate limit on successful login
+        await auth_rate_limiter.reset_async(_get_client_ip(request))
 
-    access_token = create_access_token(data={"sub": str(user.id)})
-    _set_auth_cookie(response, access_token)
+        access_token = create_access_token(data={"sub": str(user.id)})
+        _set_auth_cookie(response, access_token)
 
-    return AuthResponse(
-        id=user.id,
-        email=user.email,
-        name=user.name,
-        created_at=user.created_at,
-        access_token=access_token,
-    )
+        return AuthResponse(
+            id=user.id,
+            email=user.email,
+            name=user.name,
+            created_at=user.created_at,
+            access_token=access_token,
+        )
 
 
 @router.get("/me", response_model=AuthResponse)

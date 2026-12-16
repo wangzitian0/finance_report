@@ -33,7 +33,6 @@ from src.extraction import (
 from src.llm import load_model_client
 from src.observability import (
     ErrorIds,
-    clear_log_context_vars,
     configure_database_pool_metrics,
     configure_otel_metrics,
     current_request_id,
@@ -386,31 +385,28 @@ api_rate_limiter = RateLimiter(
 
 @app.middleware("http")
 async def global_rate_limit_middleware(request: Request, call_next: Any) -> Response:
-    try:
-        path = request.url.path
-        if path in _RATE_LIMIT_EXEMPT_PATHS or path.startswith(("/docs", "/redoc")):
-            return await call_next(request)
-        client_ip = get_client_ip(request, trust_proxy=settings.trust_proxy)
-        allowed, retry_after = await api_rate_limiter.is_allowed_async(client_ip)
-        if not allowed:
-            record_rate_limit_rejected(scope="global_api")
-            log_security_warning(
-                logger,
-                "rate_limit.rejected",
-                reason="global_api_rate_limit",
-                client_ip=client_ip,
-                path=path,
-                retry_after=retry_after,
-            )
-            return _error_json(
-                429,
-                ErrorCode.TOO_MANY_REQUESTS.value,
-                "Rate limit exceeded. Please try again later.",
-                headers={"Retry-After": str(retry_after)},
-            )
+    path = request.url.path
+    if path in _RATE_LIMIT_EXEMPT_PATHS or path.startswith(("/docs", "/redoc")):
         return await call_next(request)
-    finally:
-        clear_log_context_vars()
+    client_ip = get_client_ip(request, trust_proxy=settings.trust_proxy)
+    allowed, retry_after = await api_rate_limiter.is_allowed_async(client_ip)
+    if not allowed:
+        record_rate_limit_rejected(scope="global_api")
+        log_security_warning(
+            logger,
+            "rate_limit.rejected",
+            reason="global_api_rate_limit",
+            client_ip=client_ip,
+            path=path,
+            retry_after=retry_after,
+        )
+        return _error_json(
+            429,
+            ErrorCode.TOO_MANY_REQUESTS.value,
+            "Rate limit exceeded. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return await call_next(request)
 
 
 @app.exception_handler(BaseAppException)

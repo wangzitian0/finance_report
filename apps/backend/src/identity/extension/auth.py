@@ -13,6 +13,7 @@ SQL adapter (dependency inversion).
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -41,7 +42,7 @@ async def get_current_user_id(
     request: Request = cast(Request, None),
     token: str | None = Depends(oauth2_scheme),
     db: Annotated[AsyncSession | None, Depends(_detached_auth_db)] = None,
-) -> UUID:
+) -> AsyncIterator[UUID]:
     """Resolve the current user ID from JWT token."""
     resolved_token = token or (request.cookies.get(AUTH_COOKIE_NAME) if request else None)
     if not resolved_token:
@@ -81,5 +82,5 @@ async def get_current_user_id(
         log_security_warning(logger, "auth.failure", reason="user_not_found", user_id=user_uuid)
         raise UnauthorizedError("User not found", headers={"WWW-Authenticate": "Bearer"})
 
-    bind_authenticated_user_context(user_uuid)
-    return user_uuid
+    with bind_authenticated_user_context(user_uuid):
+        yield user_uuid

@@ -10,7 +10,7 @@ from infra2_sdk.telemetry import Telemetry, bind_log_context, current_request_id
 from opentelemetry.exporter.otlp.proto.common._internal import _encode_value
 
 from src import observability
-from src.observability import bind_log_context_vars, clear_log_context_vars, detect_pii, get_logger
+from src.observability import detect_pii, get_logger
 from tests._support.log_capture import capture_structured_logs
 
 
@@ -85,10 +85,6 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
     saved_handlers, saved_level = list(root.handlers), root.level
     monkeypatch.setattr("sys.stdout", stream)
     monkeypatch.setattr(observability.settings, "debug", False)
-    captured: list[logging.LogRecord] = []
-
-    class _Cap(logging.Handler):
-        emit = lambda self, r: captured.append(r)
 
     try:
         logging.getLogger().handlers.clear()
@@ -103,37 +99,37 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
             observability.settings.otel_service_name,
         )
 
-        root.addHandler(_Cap())
-        root.setLevel(logging.INFO)
-        bind_log_context_vars(user_id="user-42", authorization="Bearer secret-token")
-        get_logger("test.ctx").info("Contact S1234567A")
-        assert (captured[-1].user_id, captured[-1].authorization, captured[-1].getMessage()) == (
-            "user-42",
-            "[REDACTED]",
-            "Contact [NRIC]",
-        )
-        with capture_structured_logs() as logs:
-            get_logger("test.ctx").info("Contact S1234567A", token="raw-secret")
-        assert (logs[-1]["event"], logs[-1]["token"], logs[-1]["user_id"]) == (
-            "Contact [NRIC]",
-            "[REDACTED]",
-            "user-42",
-        )
         # Single SDK ContextVar: audit.py delegates to infra2_sdk.telemetry rather than infra2_sdk._core or owning a duplicate ContextVar.
         from pathlib import Path
+        from infra2_sdk._core import merged_log_context
         from src.observability import audit as audit_mod
 
         assert not hasattr(audit_mod, "_LOG_CONTEXT_VAR")
         assert "infra2_sdk._core" not in Path(audit_mod.__file__).read_text(encoding="utf-8")
-        with bind_log_context(request_id="req-sdk-1", statement_id="stmt-sdk-1"):
-            ctx_vars = audit_mod.get_log_context_vars()
-            assert (ctx_vars["user_id"], ctx_vars["statement_id"], ctx_vars["request_id"]) == (
+        with bind_log_context(user_id="user-42", authorization="Bearer secret-token"):
+            get_logger("test.ctx").info("Contact S1234567A")
+            pl_ctx = json.loads(stream.getvalue().strip().splitlines()[-1])
+            assert (pl_ctx["user_id"], pl_ctx["authorization"], pl_ctx["message"]) == (
                 "user-42",
-                "stmt-sdk-1",
-                "req-sdk-1",
+                "[REDACTED]",
+                "Contact [NRIC]",
             )
+            with capture_structured_logs() as logs:
+                get_logger("test.ctx").info("Contact S1234567A", token="raw-secret")
+            assert (logs[-1]["event"], logs[-1]["token"], logs[-1]["user_id"]) == (
+                "Contact [NRIC]",
+                "[REDACTED]",
+                "user-42",
+            )
+            with bind_log_context(request_id="req-sdk-1", statement_id="stmt-sdk-1"):
+                ctx_vars = merged_log_context()
+                assert (ctx_vars["user_id"], ctx_vars["statement_id"], current_request_id()) == (
+                    "user-42",
+                    "stmt-sdk-1",
+                    "req-sdk-1",
+                )
+        assert "user_id" not in merged_log_context()
     finally:
-        clear_log_context_vars()
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
 

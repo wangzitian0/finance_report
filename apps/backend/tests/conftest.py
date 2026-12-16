@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from src.config import settings
-from src.observability import clear_log_context_vars, get_logger
+from src.observability import get_logger
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[3])
 sys.path.insert(0, _REPO_ROOT) if _REPO_ROOT not in sys.path else None
@@ -220,13 +220,6 @@ os.environ["S3_ENDPOINT"] = (
     normalize_url(os.environ.get("S3_ENDPOINT", "http://127.0.0.1:9000")) or "http://127.0.0.1:9000"
 )
 os.environ["ENVIRONMENT"] = "testing"
-
-
-@pytest.fixture(autouse=True)
-def reset_log_context():
-    clear_log_context_vars()
-    yield
-    clear_log_context_vars()
 
 
 async def ensure_database(db_url: str):

@@ -62,12 +62,7 @@
       ],
       "writes": false,
       "accepts_scale": false,
-      "timeout_seconds": 120,
-      "cells": [
-        "preview.operation",
-        "staging.operation",
-        "prod.operation"
-      ]
+      "timeout_seconds": 120
     },
     {
       "id": "health",

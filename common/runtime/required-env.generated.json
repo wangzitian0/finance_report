@@ -8,7 +8,6 @@
       "field": "database_url",
       "group": "Database",
       "has_default": true,
-      "preview_exclude": false,
       "required": true,
       "required_in": [],
       "sensitive": true
@@ -20,7 +19,6 @@
       "field": "db_pool_size",
       "group": "Database",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -32,7 +30,6 @@
       "field": "db_pool_max_overflow",
       "group": "Database",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -44,7 +41,6 @@
       "field": "s3_endpoint",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -59,7 +55,6 @@
       "field": "s3_access_key",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": true,
       "required_in": [],
       "sensitive": true
@@ -71,7 +66,6 @@
       "field": "s3_secret_key",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": true,
       "required_in": [],
       "sensitive": true
@@ -83,7 +77,6 @@
       "field": "s3_bucket",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -98,7 +91,6 @@
       "field": "s3_public_endpoint",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -113,7 +105,6 @@
       "field": "s3_public_access_key",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": true
@@ -125,7 +116,6 @@
       "field": "s3_public_secret_key",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": true
@@ -137,7 +127,6 @@
       "field": "s3_public_bucket",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -149,7 +138,6 @@
       "field": "secret_key",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": true,
       "required_in": [],
       "sensitive": true
@@ -161,7 +149,6 @@
       "field": "jwt_algorithm",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -173,7 +160,6 @@
       "field": "access_token_expire_minutes",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -185,7 +171,6 @@
       "field": "trust_proxy",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -197,7 +182,6 @@
       "field": "ai_provider",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -212,7 +196,6 @@
       "field": "ai_api_key",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": true
@@ -224,7 +207,6 @@
       "field": "environment",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -239,7 +221,6 @@
       "field": "debug",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -254,7 +235,6 @@
       "field": "base_currency",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -266,7 +246,6 @@
       "field": "market_data_lazy_fetch_enabled",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -278,7 +257,6 @@
       "field": "market_data_fx_bridge_currency",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -290,7 +268,6 @@
       "field": "market_data_yahoo_timeout_seconds",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -302,7 +279,6 @@
       "field": "redis_url",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": true
@@ -314,7 +290,6 @@
       "field": "next_public_app_url",
       "group": "App Settings",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -329,7 +304,6 @@
       "field": "cors_origins_str",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -344,7 +318,6 @@
       "field": "cors_origin_regex",
       "group": "Security",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -356,7 +329,6 @@
       "field": "ai_base_url",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -368,7 +340,6 @@
       "field": "large_model",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -380,7 +351,6 @@
       "field": "small_model",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -392,7 +362,6 @@
       "field": "multimodal_model",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -404,7 +373,6 @@
       "field": "prefect_api_url",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -419,7 +387,6 @@
       "field": "ai_json_seed",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -431,7 +398,6 @@
       "field": "ai_extract_max_attempts",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -443,7 +409,6 @@
       "field": "s3_region",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -455,7 +420,6 @@
       "field": "s3_presign_expiry_seconds",
       "group": "S3 Storage",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -470,7 +434,6 @@
       "field": "otel_exporter_otlp_endpoint",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -485,7 +448,6 @@
       "field": "otel_service_name",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -500,7 +462,6 @@
       "field": "otel_resource_attributes",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -515,7 +476,6 @@
       "field": "openpanel_client_id",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -527,7 +487,6 @@
       "field": "openpanel_api_url",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -542,7 +501,6 @@
       "field": "openpanel_environment",
       "group": "Observability",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -554,7 +512,6 @@
       "field": "enable_ai_reconciliation",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -566,7 +523,6 @@
       "field": "reconciliation_auto_accept_threshold",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -578,7 +534,6 @@
       "field": "reconciliation_review_threshold",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -590,7 +545,6 @@
       "field": "enable_ai_classification",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -602,7 +556,6 @@
       "field": "auto_accept_ai_suggestions",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -614,7 +567,6 @@
       "field": "statement_disposition_mode",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -626,7 +578,6 @@
       "field": "storage_sweep_grace_period_hours",
       "group": "Feature Flags",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -638,7 +589,6 @@
       "field": "git_commit_sha",
       "group": "Deployment metadata",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -653,7 +603,6 @@
       "field": "configuration_sha256",
       "group": "Deployment metadata",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -668,7 +617,6 @@
       "field": "prefect_worker_query_seconds",
       "group": "AI Provider",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -680,7 +628,6 @@
       "field": "api_rate_limit_requests",
       "group": "Rate Limiting",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [
         "staging",
@@ -695,7 +642,6 @@
       "field": "api_rate_limit_window",
       "group": "Rate Limiting",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -707,7 +653,6 @@
       "field": "register_rate_limit_requests",
       "group": "Rate Limiting",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false
@@ -719,7 +664,6 @@
       "field": "register_rate_limit_window",
       "group": "Rate Limiting",
       "has_default": true,
-      "preview_exclude": false,
       "required": false,
       "required_in": [],
       "sensitive": false

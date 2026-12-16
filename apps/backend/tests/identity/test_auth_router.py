@@ -3,7 +3,6 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from src.observability import clear_log_context_vars, get_log_context_vars
 from fastapi import Request, Response
 from httpx import AsyncClient
 from sqlalchemy.exc import IntegrityError
@@ -301,14 +300,22 @@ async def test_auth_valid_user(client: AsyncClient, test_user):
 
 
 async def test_get_current_user_id_valid_binds_context_and_rejects_missing(db, test_user):
-    clear_log_context_vars()
+    from infra2_sdk._core import merged_log_context
+
     token = create_access_token(data={"sub": str(test_user.id)})
-    assert await get_current_user_id(token=token, db=db) == test_user.id
-    assert get_log_context_vars()["user_id"] == str(test_user.id)
+    gen = get_current_user_id(token=token, db=db)
+    try:
+        assert await anext(gen) == test_user.id
+        assert merged_log_context()["user_id"] == str(test_user.id)
+    finally:
+        await gen.aclose()
+    assert "user_id" not in merged_log_context()
 
     missing_token = create_access_token(data={"sub": str(uuid4())})
+    missing_gen = get_current_user_id(token=missing_token, db=db)
     with pytest.raises(UnauthorizedError, match="User not found"):
-        await get_current_user_id(token=missing_token, db=db)
+        await anext(missing_gen)
+    await missing_gen.aclose()
 
 
 @pytest.mark.no_db
@@ -332,7 +339,7 @@ async def test_check_rate_limit_enforces_429_and_logs_route_path(monkeypatch) ->
     for env in ("development", "dev", "local", "local_dev", "test", "testing", "local_test", "ci", "github_ci"):
         monkeypatch.setattr("src.config.settings.environment", env, raising=False)
         assert auth_module._uses_secure_auth_cookie() is False
-    for env in ("staging", "preview", "pr-123", "production", "prod", "unknown"):
+    for env in ("staging", "preview", "branch-main", "production", "prod", "unknown"):
         monkeypatch.setattr("src.config.settings.environment", env, raising=False)
         assert auth_module._uses_secure_auth_cookie() is True
 
@@ -382,9 +389,11 @@ async def test_get_db_shares_session_with_get_current_user_id(db: AsyncSession, 
 
     gen = database_mod.get_db(request)
     await anext(gen)
+    user_gen = get_current_user_id(request=request, token=token, db=None)
     try:
-        resolved = await get_current_user_id(request=request, token=token, db=None)
+        resolved = await anext(user_gen)
     finally:
+        await user_gen.aclose()
         await gen.aclose()
 
     assert resolved == test_user.id
@@ -393,10 +402,12 @@ async def test_get_db_shares_session_with_get_current_user_id(db: AsyncSession, 
 
     ro_gen = database_mod.get_db_readonly(request)
     await anext(ro_gen)
+    missing = create_access_token(data={"sub": str(uuid4())})
+    missing_gen = get_current_user_id(request=request, token=missing, db=None)
     try:
-        missing = create_access_token(data={"sub": str(uuid4())})
         with pytest.raises(UnauthorizedError, match="User not found"):
-            await get_current_user_id(request=request, token=missing, db=None)
+            await anext(missing_gen)
     finally:
+        await missing_gen.aclose()
         await ro_gen.aclose()
     assert checkouts == 2

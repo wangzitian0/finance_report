@@ -31,30 +31,15 @@ set -a
 set +a
 
 if [ -f /app/required-env.generated.json ]; then
-  python3 - <<'EOF'
-import os
-from pathlib import Path
-from infra2_sdk.config import EnvironmentManifest, EnvironmentTier, assert_env
-from src.runtime import resolve_tier_or_production
-
-_BACKEND_HTTP_OR_OPTIONAL_WORKER_ENVS = frozenset({
-    "API_RATE_LIMIT_REQUESTS",
-    "CORS_ORIGINS",
-    "DEBUG",
-    "NEXT_PUBLIC_APP_URL",
-    "OPENPANEL_API_URL",
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OTEL_RESOURCE_ATTRIBUTES",
-})
-manifest = EnvironmentManifest.from_file(Path("/app/required-env.generated.json"))
-worker_manifest = manifest.model_copy(
-    update={"fields": tuple(f for f in manifest.fields if f.env not in _BACKEND_HTTP_OR_OPTIONAL_WORKER_ENVS)}
-)
-tier = resolve_tier_or_production(os.environ.get("ENVIRONMENT", ""))
-if tier not in {EnvironmentTier.STAGING, EnvironmentTier.PRODUCTION}:
-    tier = EnvironmentTier.PRODUCTION
-assert_env(worker_manifest, environ=os.environ, tier=tier)
-EOF
+  python3 -m infra2_sdk.config assert /app/required-env.generated.json \
+    --deployed \
+    --exclude-env API_RATE_LIMIT_REQUESTS \
+    --exclude-env CORS_ORIGINS \
+    --exclude-env DEBUG \
+    --exclude-env NEXT_PUBLIC_APP_URL \
+    --exclude-env OPENPANEL_API_URL \
+    --exclude-env OTEL_EXPORTER_OTLP_ENDPOINT \
+    --exclude-env OTEL_RESOURCE_ATTRIBUTES
 fi
 
 # Idempotent: upserts the deployment by (flow name, deployment name) rather
