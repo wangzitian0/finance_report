@@ -35,6 +35,7 @@ from src.extraction.base.reviewed_statement_envelope import (
 from src.extraction.base.run_vocabulary import RunKind
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
+from src.extraction.extension.source_document_links import atomic_txn_matches_document
 from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.reviewed_statement_envelope import (
@@ -491,7 +492,7 @@ async def _resolve_statement_transaction_currencies(
         .where(
             AtomicTransaction.user_id == user_id,
             AtomicTransaction.currency_unresolved.is_(True),
-            AtomicTransaction.source_documents.contains([{"doc_id": str(uploaded_doc_id)}]),
+            atomic_txn_matches_document(uploaded_doc_id),
             or_(
                 AtomicTransaction.dedup_hash.in_(fact_ids),
                 AtomicTransaction.id.in_(alias_txn_ids),

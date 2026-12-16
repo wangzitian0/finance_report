@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType
-from src.extraction.base.types import extract_source_document_ids
+from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids
 from src.extraction.extension.statement_validation import pending_stage1_review_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
@@ -52,12 +52,12 @@ class StatementEventSource:
 async def resolve_custody_account_id(db: AsyncSession, atomic_txn: AtomicTransaction) -> UUID | None:
     """Resolve the custody account for a Layer-2 atomic transaction via the conform.
 
-    Walks ``atomic_txn.source_documents -> UploadedDocument -> StatementSummary`` and
-    returns the confirmed custody ``account_id`` of the **first** source document (in
-    source-document order) that has one. Returns ``None`` when no source statement has
-    a confirmed custody account.
+    Walks ``atomic_transaction_source_documents -> UploadedDocument -> StatementSummary``
+    (with N-1 JSONB fallback) and returns the confirmed custody ``account_id`` of the
+    **first** source document (in source-document order) that has one. Returns ``None``
+    when no source statement has a confirmed custody account.
     """
-    doc_ids = extract_source_document_ids(atomic_txn.source_documents, doc_type=DocumentType.BANK_STATEMENT.value)
+    doc_ids = await list_atomic_txn_source_document_ids(db, atomic_txn, doc_type=DocumentType.BANK_STATEMENT.value)
     if not doc_ids:
         return None
 

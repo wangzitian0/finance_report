@@ -10,7 +10,7 @@
 
 ### Package declaration protocol
 
-Domain packages verify invariants through focused backend/frontend tests, while `common/meta/flows/user_cases_ssot.json` binds the 47 end-to-end business user cases (`UC-01..UC-47`).
+Domain packages verify invariants through focused backend/frontend tests, while `tests/e2e/` and `tests/benchmarks/` cover end-to-end business journeys.
 
 ### Test Stratification (L1-L4)
 
@@ -25,7 +25,7 @@ Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_p
 
 ### Fast interception
 
-Boundary and purity gates run at lint/tooling speed (`check_app_boundary`, `check_base_purity`, `check_tier_imports`, `gate_cli.py`) before runtime CI shards execute.
+Static contract and toolchain gates run at lint/tooling speed (`python -m common.testing.preflight --tier=static`, `gate_cli.py`) before runtime CI shards execute.
 
 ### Responsibility table
 

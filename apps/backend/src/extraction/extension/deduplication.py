@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, text_digest
 from src.extraction.base.source_vocabulary import DocumentStatus, DocumentType, TransactionDirection
 from src.extraction.base.types import ExtractedTransactionRow, extract_source_document_ids
+from src.extraction.extension.source_document_links import atomic_txn_matches_document
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity
 from src.extraction.extension.transaction_identity import (
     TransactionIdentityReviewRequired,
@@ -426,7 +427,7 @@ async def _check_reparse_identity_conflicts(
                 )
     prior_ids = select(AtomicTransaction.id).where(
         AtomicTransaction.user_id == user_id,
-        AtomicTransaction.source_documents.contains([{"doc_id": str(prior.uploaded_document_id)}]),
+        atomic_txn_matches_document(prior.uploaded_document_id),
     )
     posted = await has_posted_entries_for_source_ids_query(
         db,

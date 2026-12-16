@@ -3,14 +3,14 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, exists, func, or_, select, union_all
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import CTE, Select
 
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.orm.layer1 import UploadedDocument
-from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
+from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 
@@ -83,16 +83,40 @@ def effective_statement_transaction_filter(
         ),
         else_=func.concat("source:", active_statements.c.file_hash),
     )
-    source_count = case(
+    # Primary relational lineage via atomic_transaction_source_documents, with N-1
+    # JSONB fallback only for unbackfilled rows lacking any relational link (#3454).
+    rel_counts = (
+        select(
+            AtomicTransactionSourceDocument.atomic_txn_id.label("txn_id"),
+            func.count(AtomicTransactionSourceDocument.uploaded_document_id).label("source_count"),
+        )
+        .group_by(AtomicTransactionSourceDocument.atomic_txn_id)
+        .subquery()
+    )
+    rel_source_docs = (
+        select(
+            AtomicTransaction.id.label("txn_id"),
+            AtomicTransaction.currency.label("currency"),
+            AtomicTransaction.dedup_hash.label("dedup_hash"),
+            rel_counts.c.source_count.label("source_count"),
+            cast(AtomicTransactionSourceDocument.uploaded_document_id, String).label("doc_id_str"),
+        )
+        .select_from(AtomicTransaction)
+        .join(
+            AtomicTransactionSourceDocument,
+            AtomicTransactionSourceDocument.atomic_txn_id == AtomicTransaction.id,
+        )
+        .join(rel_counts, rel_counts.c.txn_id == AtomicTransaction.id)
+        .where(AtomicTransaction.user_id == user_id)
+    )
+    has_rel_links = exists(select(1).where(AtomicTransactionSourceDocument.atomic_txn_id == AtomicTransaction.id))
+    legacy_source_count = case(
         (
             func.jsonb_typeof(AtomicTransaction.source_documents) == "array",
             func.jsonb_array_length(AtomicTransaction.source_documents),
         ),
         else_=0,
     )
-    # Extract doc_id strings from the JSONB source_documents array so PostgreSQL
-    # can Hash Join against statement uploaded_document_id in O(transactions) time
-    # instead of evaluating an O(transactions * statements) Nested Loop over @> (#2630).
     txn_doc = (
         func.jsonb_array_elements(
             case(
@@ -104,20 +128,18 @@ def effective_statement_transaction_filter(
         .render_derived(name="txn_doc")
     )
     txn_doc_id = txn_doc.c.value.op("->>")("doc_id")
-    txn_source_docs = (
-        select(
-            AtomicTransaction.id.label("txn_id"),
-            AtomicTransaction.currency.label("currency"),
-            AtomicTransaction.dedup_hash.label("dedup_hash"),
-            source_count.label("source_count"),
-            txn_doc_id.label("doc_id_str"),
-        )
-        .where(
-            AtomicTransaction.user_id == user_id,
-            txn_doc_id.is_not(None),
-        )
-        .cte()
+    legacy_source_docs = select(
+        AtomicTransaction.id.label("txn_id"),
+        AtomicTransaction.currency.label("currency"),
+        AtomicTransaction.dedup_hash.label("dedup_hash"),
+        legacy_source_count.label("source_count"),
+        txn_doc_id.label("doc_id_str"),
+    ).where(
+        AtomicTransaction.user_id == user_id,
+        ~has_rel_links,
+        txn_doc_id.is_not(None),
     )
+    txn_source_docs = union_all(rel_source_docs, legacy_source_docs).cte()
     known_source_ids = (
         select(txn_source_docs.c.txn_id)
         .select_from(StatementSummary)

@@ -25,6 +25,7 @@ from src.extraction import (
     custody_account_type_for_statement,
     emit_disposition_trace_records,
     find_statement_by_uploaded_doc_ids,
+    list_atomic_txn_source_document_ids,
     lock_effective_atomic_transaction,
     lock_effective_transaction_statements,
 )
@@ -78,11 +79,7 @@ async def _ensure_statement_custody_account(
     txn: AtomicTransactionView,
     user_id: UUID,
 ) -> None:
-    doc_ids = [
-        UUID(str(entry["doc_id"]))
-        for entry in (txn.source_documents or [])
-        if isinstance(entry, dict) and entry.get("doc_id")
-    ]
+    doc_ids = await list_atomic_txn_source_document_ids(db, txn)
     statement = await find_statement_by_uploaded_doc_ids(db, user_id, doc_ids)
     if statement is None or statement.account_id is not None:
         return

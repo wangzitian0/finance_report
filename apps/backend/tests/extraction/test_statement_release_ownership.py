@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.extraction import BankStatementStatus, TransactionDirection
+from src.extraction import BankStatementStatus, TransactionDirection, ensure_txn_source_document_links
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.types import RetireStatementCommand
 from src.extraction.extension.source_lifecycle import retire_statement
@@ -69,6 +69,7 @@ async def _reversal_ids(db: AsyncSession, entry_id: UUID) -> list[UUID]:
 async def _share_row(db: AsyncSession, txn: AtomicTransaction, other_document: UploadedDocument) -> None:
     txn.source_documents = [*txn.source_documents, {"doc_id": str(other_document.id), "doc_type": "bank_statement"}]
     await db.flush()
+    await ensure_txn_source_document_links(db, user_id=txn.user_id, transactions=[txn])
 
 
 async def _seed_shared_pair(db: AsyncSession, user_id: UUID, *, duplicate_status: BankStatementStatus) -> SharedRow:

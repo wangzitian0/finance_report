@@ -1,6 +1,6 @@
 # Backend Tests
 
-Backend tests are organized by SSOT domain and verify package invariants and end-to-end user cases (`common/meta/flows/user_cases_ssot.json`).
+Backend tests are organized by SSOT domain and verify package invariants and end-to-end journeys.
 
 ## Test Tiers
 
@@ -23,5 +23,4 @@ uv run pytest -n0 --no-cov -o addopts= <file>::<test> -x
 | TDD & verification workflow | [tdd.md](../../../common/testing/tdd.md) |
 | Test execution stages | [matrix.py](../../../common/testing/matrix.py) |
 | Coverage semantics | [coverage.md](../../../common/testing/coverage.md) |
-| Business user cases SSOT | [user_cases_ssot.json](../../../common/meta/flows/user_cases_ssot.json) |
 | Traceability exceptions | [traceability-exceptions.md](../../../docs/project/traceability-exceptions.md) |

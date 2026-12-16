@@ -25,7 +25,6 @@ from src.extraction.base.types import (
     StatementIngestionConfigurationError,
     StatementPostingOutcome,
     StatementPostingStatus,
-    extract_source_document_ids,
 )
 from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
 from src.extraction.extension.custody_binding import (
@@ -38,6 +37,7 @@ from src.extraction.extension.custody_binding import (
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
 from src.extraction.extension.reviewed_statement_envelope import get_current_statement_extraction_result
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
+from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
@@ -537,7 +537,8 @@ async def _rows_kept_by_other_statements(
     *,
     was_approved: bool,
 ) -> set[UUID]:
-    document_ids = {doc_id for txn in transactions for doc_id in extract_source_document_ids(txn.source_documents)}
+    doc_ids_by_txn = await list_atomic_txn_source_document_ids_batch(db, transactions)
+    document_ids = {doc_id for ids in doc_ids_by_txn.values() for doc_id in ids}
     if not document_ids:
         return set()
     other_statement_ids = (

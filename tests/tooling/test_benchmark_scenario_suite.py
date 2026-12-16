@@ -1,4 +1,4 @@
-"""Core smoke contract tests for financial scenario benchmarks (referenced by user_cases_ssot)."""
+"""Core smoke contract tests for financial scenario benchmarks."""
 
 from __future__ import annotations
 

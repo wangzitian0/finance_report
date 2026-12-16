@@ -32,7 +32,11 @@ IMAGE_BUILD_EXACT = frozenset(
         "apps/frontend/tsconfig.json",
     }
 )
-IMAGE_BUILD_PREFIXES = ("apps/backend/scripts/",)
+IMAGE_BUILD_PREFIXES = (
+    "apps/backend/scripts/",
+    "apps/backend/src/",
+    "apps/frontend/src/",
+)
 
 
 @dataclass(frozen=True)

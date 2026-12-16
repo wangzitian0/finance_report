@@ -4,7 +4,8 @@ Finance Report publishes generated references for mutable implementation facts. 
 | Reference | Source | Use |
 |---|---|---|
 | [Swagger UI](https://report.zitian.party/api/docs) | Runtime OpenAPI | Field-level request/response details | | [ReDoc](https://report.zitian.party/api/redoc) | Runtime OpenAPI | Long-form runtime API browsing | | [Generated API Reference](api.md) | `python -m common.platform.generate_api_reference` | Static endpoint inventory for GitHub Pages | | [Generated DB Schema Reference](db-schema.md) | MkDocs hook + `python -m common.meta.extension.generate_db_schema_reference` | Build-time table, column, enum, index, constraint, and FK inventory |
-| [47 User Cases Reference](user-cases.md) | `common/meta/flows/user_cases_ssot.json` | Authoritative specification of 47 core business user cases | The production base URL is:
+
+The production base URL is:
 ```text https://report.zitian.party/api ```
 ## Contract Ownership
 Endpoint paths, methods, parameters, request bodies, response schemas, and enum values are owned by FastAPI OpenAPI and backend schema code. Static Markdown must not hand-copy those mutable facts. Use these owners instead: | Contract | Owner |

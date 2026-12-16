@@ -18,9 +18,8 @@ Closes #<!-- issue number -->
 
 ## SSOT Changes
 
-<!-- List every package readme.md or user_cases_ssot.json concept changed or created in this PR. Write "None" if purely code changes with existing coverage. -->
+<!-- List every package readme.md concept changed or created in this PR. Write "None" if purely code changes with existing coverage. -->
 
-- [ ] `common/meta/flows/user_cases_ssot.json` — added/updated user case(s): _list them_
 - [ ] `common/<pkg>/readme.md` — _describe change_
 - [ ] None — existing package docs already cover this change
 

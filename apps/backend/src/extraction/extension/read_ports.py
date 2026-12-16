@@ -23,6 +23,10 @@ from src.extraction.base.read_models import (
     StatementSummaryView,
 )
 from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus, TransactionDirection
+from src.extraction.extension.source_document_links import (
+    list_atomic_txn_source_document_ids_batch,
+    load_relational_txn_source_links,
+)
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
@@ -705,14 +709,8 @@ async def lock_effective_transactions_statements_many(
     transactions: Sequence[AtomicTransactionView],
 ) -> None:
     """Lock parent ``StatementSummary`` rows of ``transactions`` in sorted UUID order (#3055)."""
-    doc_ids: set[UUID] = set()
-    for txn in transactions:
-        for entry in txn.source_documents or []:
-            if isinstance(entry, dict) and entry.get("doc_id"):
-                try:
-                    doc_ids.add(UUID(str(entry["doc_id"])))
-                except (TypeError, ValueError):
-                    continue
+    doc_ids_by_txn = await list_atomic_txn_source_document_ids_batch(db, transactions)
+    doc_ids: set[UUID] = {doc_id for ids in doc_ids_by_txn.values() for doc_id in ids}
     if not doc_ids:
         return
     await db.execute(
@@ -748,18 +746,20 @@ async def lock_effective_transaction_statements(
     txn_id: UUID,
 ) -> None:
     """Lock parent ``StatementSummary`` rows of an effective transaction to preserve lock order."""
-    source_docs = await db.scalar(
-        select(AtomicTransaction.source_documents)
-        .where(AtomicTransaction.id == txn_id)
-        .where(effective_statement_transaction_filter(user_id))
-    )
-    doc_ids: list[UUID] = []
-    for entry in source_docs or []:
-        if isinstance(entry, dict) and entry.get("doc_id"):
-            try:
-                doc_ids.append(UUID(str(entry["doc_id"])))
-            except (TypeError, ValueError):
-                continue
+    txn = (
+        await db.execute(
+            select(AtomicTransaction)
+            .where(AtomicTransaction.id == txn_id)
+            .where(effective_statement_transaction_filter(user_id))
+        )
+    ).scalar_one_or_none()
+    if txn is None:
+        return
+    relational = await load_relational_txn_source_links(db, [txn.id])
+    if txn.id in relational:
+        doc_ids = list(dict.fromkeys(doc_id for doc_id, _dt in relational[txn.id]))
+    else:
+        doc_ids = (await list_atomic_txn_source_document_ids_batch(db, [txn])).get(txn.id, [])
     if not doc_ids:
         return
     await db.execute(

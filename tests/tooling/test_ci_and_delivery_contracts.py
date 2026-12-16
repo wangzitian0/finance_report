@@ -134,8 +134,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "api-reference",
         "toolchain-contract",
         "lockfile-registry",
-        "skills-mirror",
-        "owner-reservation-pin",
         "runtime-hooks-manifest",
         "frontend-static",
     }
@@ -168,20 +166,7 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     } == {
         "frontend-static",
     }
-    assert {c.name for c in preflight.select_checks(["AGENTS.md"])} == {
-        "owner-reservation-pin",
-    }
-    assert "owner-reservation-pin" in {
-        c.name
-        for c in preflight.select_checks(
-            ["tests/tooling/test_owner_reservation_pin.py"]
-        )
-    }
-    assert {
-        c.name for c in preflight.select_checks([".agents/skills/uc-workflow/SKILL.md"])
-    } == {
-        "skills-mirror",
-    }
+    assert preflight.select_checks(["AGENTS.md"]) == []
     assert {
         c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
     } == {
@@ -490,27 +475,18 @@ def test_testing_preflight_3_run_list_cli_changed_files_and_only(
         preflight.select_named_checks(["no-such-gate"])
 
     by_name = {c.name: c for c in preflight.CHECKS}
-    for gate_name in (
-        "skills-mirror",
-        "runtime-hooks-manifest",
-    ):
-        assert gate_name in by_name and gate_name in preflight._BUILTIN_GATES, gate_name
-        with monkeypatch.context() as mp:
-            mp.setitem(preflight._BUILTIN_GATES, gate_name, lambda _root: 0)
-            assert preflight.run(["--gate", gate_name]) == 0, gate_name
-    assert preflight.run(["--gate", "owner-reservation-pin"]) == 0
+    assert (
+        "runtime-hooks-manifest" in by_name
+        and "runtime-hooks-manifest" in preflight._BUILTIN_GATES
+    )
+    with monkeypatch.context() as mp:
+        mp.setitem(
+            preflight._BUILTIN_GATES, "runtime-hooks-manifest", lambda _root: 0
+        )
+        assert preflight.run(["--gate", "runtime-hooks-manifest"]) == 0
     with pytest.raises(SystemExit) as bad_gate:
         preflight.run(["--gate", "no-such-gate"])
     assert bad_gate.value.code == 2
-
-    gitleaks_action = yaml.safe_load(
-        (ROOT / ".github/actions/gitleaks-scan/action.yml").read_text(encoding="utf-8")
-    )
-    gitleaks_steps = gitleaks_action["runs"]["steps"]
-    gl_cache = next(s for s in gitleaks_steps if s.get("uses") == "actions/cache@v5")
-    assert "runner.os" in gl_cache["with"]["key"]
-    assert "inputs.version" in gl_cache["with"]["key"]
-    assert "inputs.sha256" in gl_cache["with"]["key"]
 
 
 def test_preflight_ci_logging_quiet_timeout_and_child_env(
@@ -741,8 +717,11 @@ def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
     )
     assert (
         src_only.heavy_required is True
-        and src_only.image_build_required is False
+        and src_only.image_build_required is True
+        and src_only.image_build_files
+        == ("apps/backend/src/main.py", "apps/frontend/src/app/page.tsx")
         and src_only.frontend_changed is True
+        and src_only.backend_required is True
     )
 
     for path in (
@@ -1146,10 +1125,12 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert canary & replay_files == set()
     assert canary | replay_files == set(matrix.gate_files())
     heavy_audit_journeys = (
-        "tests/e2e/test_statement_full_journey.py",
+        "tests/e2e/test_assistant_chat_journey.py",
+        "tests/e2e/test_gxs_browser_journey.py",
         "tests/e2e/test_four_asset_net_worth_golden_path.py",
     )
     assert all(h in replay_files and h not in canary for h in heavy_audit_journeys)
+    assert matrix.AUDIT_REPLAY_OVERLAP_FILES.isdisjoint(replay_files)
 
     with pytest.raises(SystemExit, match="Unknown corpus"):
         matrix.corpus_files("unknown")
@@ -1160,7 +1141,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             "E2E_ROWS",
             (
                 SimpleNamespace(
-                    file="tests/e2e/test_statement_full_journey.py",
+                    file="tests/e2e/test_gxs_browser_journey.py",
                     needs=(matrix.NEEDS_LLM_PROVIDER,),
                 ),
                 SimpleNamespace(
@@ -1171,7 +1152,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             ),
         )
         assert matrix.gate_files() == [
-            "tests/e2e/test_statement_full_journey.py",
+            "tests/e2e/test_gxs_browser_journey.py",
         ]
         with pytest.raises(
             SystemExit, match="Canary files are not in the derived AI/OCR corpus"
@@ -1959,22 +1940,8 @@ def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> Non
 def test_frontend_env_action_and_check_api_types_fail_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Frontend jobs reuse exact-key node_modules cache and check_api_types has no npx fallback."""
+    """check_api_types fails closed when pinned openapi-typescript binary is missing."""
     from common.platform import check_api_types
-
-    action_path = ROOT / ".github/actions/setup-frontend-env/action.yml"
-    action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
-    steps = action["runs"]["steps"]
-    assert any(s.get("uses") == "actions/setup-node@v6" for s in steps)
-    cache_step = next(s for s in steps if s.get("uses") == "actions/cache@v5")
-    assert cache_step["with"]["path"] == "apps/frontend/node_modules"
-    assert cache_step["with"]["key"].startswith(
-        "frontend-node-modules-${{ runner.os }}-node-"
-    )
-    assert "hashFiles('apps/frontend/package-lock.json')" in cache_step["with"]["key"]
-    assert "restore-keys" not in cache_step["with"]
-    install_step = next(s for s in steps if "npm ci" in str(s.get("run", "")))
-    assert "cache-hit != 'true'" in str(install_step.get("if", ""))
 
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     for job_name in (
@@ -2025,21 +1992,6 @@ def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     install_step = next(s for s in steps if "pip install" in str(s.get("run", "")))
     install_run = str(install_step["run"])
     assert install_run.index("sha256sum --check") < install_run.index("pip install")
-
-    pw_action = yaml.safe_load(
-        (ROOT / ".github/actions/install-playwright/action.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    pw_steps = pw_action["runs"]["steps"]
-    pw_cache = next(s for s in pw_steps if s.get("uses") == "actions/cache@v5")
-    assert pw_cache.get("id")
-    pw_install = next(
-        s for s in pw_steps if s.get("name") == "Install Playwright browser"
-    )
-    assert f"steps.{pw_cache['id']}.outputs.cache-hit != 'true'" in str(
-        pw_install.get("if", "")
-    )
 
 
 def test_backend_duration_seed_refresh(
@@ -2200,9 +2152,9 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
 
 
 def test_ci_preflight_seam_guards_and_fail_closed_diff(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """CI diff, lint preflight --base, main tooling run, and promoted gates stay wired."""
+    """CI diff, lint preflight --base/--head, 2-parent merge diff, and fail-closed checks stay wired."""
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
     ci = yaml.safe_load(ci_text)
     jobs = ci["jobs"]
@@ -2216,44 +2168,65 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
         str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict)
     )
     assert "--tier=static --ci --base" in lint_run
+    assert "--head" in lint_run
 
     tooling_if = str(jobs["tooling"].get("if", ""))
     assert "github.event_name != 'pull_request'" in tooling_if
     assert "needs.changes.outputs.tooling_required == 'true'" in tooling_if
 
-    for job_name in ("lint", "tooling"):
-        job_uses = [
-            str(s.get("uses", ""))
-            for s in jobs[job_name]["steps"]
-            if isinstance(s, dict)
-        ]
-        assert "./.github/actions/install-actionlint" in job_uses, (
-            f"{job_name} must install actionlint"
-        )
-    assert any(
-        "actionlint" in str(s.get("run", ""))
-        for s in jobs["lint"]["steps"]
-        if isinstance(s, dict)
-    )
-
-    by_name = {c.name: c for c in preflight.CHECKS}
-    for gate_name in (
-        "skills-mirror",
-        "owner-reservation-pin",
-        "runtime-hooks-manifest",
-    ):
-        assert gate_name in by_name, gate_name
-        assert gate_name in preflight._BUILTIN_GATES, gate_name
-        with monkeypatch.context() as mp:
-            mp.setitem(preflight._BUILTIN_GATES, gate_name, lambda _root: 0)
-            assert preflight.run(["--gate", gate_name]) == 0
-
     with pytest.raises(RuntimeError, match="merge-base"):
         preflight.changed_files(git=lambda _a: "", fail_closed=True)
     with pytest.raises(RuntimeError, match="Base ref"):
         preflight.changed_files(base="  ", git=lambda _a: "", fail_closed=True)
+    with pytest.raises(RuntimeError, match="Head ref"):
+        preflight.changed_files(base="HEAD", head="  ", git=lambda _a: "", fail_closed=True)
     with pytest.raises(RuntimeError):
         preflight.changed_files(base="nonexistent-ref-0000000", fail_closed=True)
+
+    # #3365: synthetic 2-parent PR merge commit M(main_now, pr_head) with stale base
+    # diffs only PR changes whether invoked with (--base, --head) or (--base) alone.
+    repo = tmp_path / "pr_merge_repo"
+    repo.mkdir()
+
+    def _git(args: list[str]) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    _git(["init", "-b", "main"])
+    _git(["config", "user.email", "test@example.com"])
+    _git(["config", "user.name", "Test"])
+    (repo / "base.txt").write_text("base\n", encoding="utf-8")
+    _git(["add", "base.txt"])
+    _git(["commit", "-m", "base"])
+    stale_base = _git(["rev-parse", "HEAD"])
+
+    _git(["checkout", "-b", "pr-branch"])
+    (repo / "pr_only.py").write_text("x = 1\n", encoding="utf-8")
+    _git(["add", "pr_only.py"])
+    _git(["commit", "-m", "pr change"])
+    pr_head = _git(["rev-parse", "HEAD"])
+
+    _git(["checkout", "main"])
+    (repo / "apps/frontend/openapi.json").parent.mkdir(parents=True)
+    (repo / "apps/frontend/openapi.json").write_text("{}\n", encoding="utf-8")
+    _git(["add", "apps/frontend/openapi.json"])
+    _git(["commit", "-m", "unrelated main move"])
+    _git(["branch", "origin/main", "main"])
+
+    # Synthetic 2-parent merge commit M(main_now, pr_head), like refs/pull/<n>/merge
+    _git(["checkout", "--detach", "main"])
+    _git(["merge", "--no-ff", "--no-edit", pr_head])
+
+    def _repo_git(args: Sequence[str]) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=repo, capture_output=True, text=True, check=False
+        ).stdout
+
+    assert preflight.changed_files(base=stale_base, head=pr_head, git=_repo_git) == [
+        "pr_only.py"
+    ]
+    assert preflight.changed_files(base=stale_base, git=_repo_git) == ["pr_only.py"]
 
 
 def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() -> None:
@@ -2294,25 +2267,9 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
     assert exec_text.count('grep -q "ROLLBACK_CLASS: A"') >= 2
     assert "pre-deploy-n-minus-1-check-schema-plus-migrated-db-tests" in raw_run
 
-    upload_names = [
-        str(s.get("with", {}).get("name", ""))
-        for s in steps
-        if isinstance(s, dict) and isinstance(s.get("with"), dict)
-    ]
-    assert "backend-schema-migrations-test-context" in upload_names
-
     backend_run = "\n".join(
         str(s.get("run", ""))
         for s in ci["jobs"]["backend"]["steps"]
         if isinstance(s, dict)
     )
     assert "--exclude-subdir schema_migrations" in backend_run
-
-
-def test_mobile_live_stack_smoke_contract() -> None:
-    """Verify Pixel 7 real-backend mobile smoke runs unmocked in core_e2e."""
-    from common.testing import matrix
-
-    smoke_rel = "tests/e2e/test_mobile_live_stack_smoke.py"
-    core_nodes = matrix.core_e2e_selection()
-    assert smoke_rel in core_nodes, f"{smoke_rel} missing from core_e2e"

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.normalization_engine import compute_transaction_identity_hash
 from src.extraction.extension._base import ExtractionError
+from src.extraction.extension.source_document_links import load_relational_txn_source_links
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.statement_summary import StatementSummary
@@ -83,19 +84,25 @@ async def resolve_transaction_identity(
             )
         ).all()
     )
+    relational_links = await load_relational_txn_source_links(db, [candidate.id for candidate in candidates])
     compatible: list[AtomicTransaction] = []
     for candidate in candidates:
         if candidate.currency != currency:
             continue
-        sources = candidate.source_documents if isinstance(candidate.source_documents, list) else []
+        if candidate.id in relational_links:
+            candidate_doc_ids = [doc_id for doc_id, _dt in relational_links[candidate.id]]
+        else:
+            sources = candidate.source_documents if isinstance(candidate.source_documents, list) else []
+            candidate_doc_ids = []
+            for source in sources:
+                try:
+                    candidate_doc_ids.append(UUID(source["doc_id"]))
+                except (ValueError, KeyError, TypeError):
+                    raise TransactionIdentityReviewRequired(
+                        "Transaction identity requires review: incomplete legacy lineage"
+                    ) from None
         scopes: set[str] = set()
-        for source in sources:
-            try:
-                document_id = UUID(source["doc_id"])
-            except (ValueError, KeyError, TypeError):
-                raise TransactionIdentityReviewRequired(
-                    "Transaction identity requires review: incomplete legacy lineage"
-                ) from None
+        for document_id in candidate_doc_ids:
             scopes.add(await source_custody_scope(db, user_id=user_id, document_id=document_id))
             summary = await db.scalar(
                 select(StatementSummary).where(
