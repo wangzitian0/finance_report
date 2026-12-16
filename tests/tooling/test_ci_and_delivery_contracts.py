@@ -341,7 +341,7 @@ def test_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
     )
     precommit = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     assert (
-        "uv run --project apps/backend python -m common.runtime.env_manifests --check"
+        "uv run --project apps/backend python -m common.testing.preflight --gate env-manifests"
         in precommit
     )
     assert "check_env_keys.py" not in precommit

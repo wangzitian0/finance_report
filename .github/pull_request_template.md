@@ -42,7 +42,7 @@ Closes #<!-- issue number -->
 - [ ] `sa.Enum` instances all have explicit `name="..._enum"` parameter
 - [ ] `NEXT_PUBLIC_` variables added to `apps/frontend/Dockerfile` `ARG`/`ENV` (if applicable)
 - [ ] Separate infra2 PR linked for production Vault/Compose changes (if applicable)
-- [ ] `uv run --project apps/backend python -m common.runtime.env_manifests --check` passes (if env vars changed)
+- [ ] `make env-check` (`uv run --project apps/backend python -m common.testing.preflight --gate env-manifests`) passes (if env vars changed)
 - [ ] `uv run --project apps/backend python -m common.testing.preflight --tier=static` passes
 - [ ] No real financial data — amounts, balances, account numbers, holder names, local paths, or real statement filenames are redacted or generated/anonymized.
 

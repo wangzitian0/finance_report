@@ -59,7 +59,8 @@ check:
 	@echo "✅ All checks passed"
 
 env-check:
-	uv run --project apps/backend python -m common.runtime.env_manifests --check
+	uv run --project apps/backend python -m common.testing.preflight --gate env-manifests
+	uv run --project apps/backend python -m common.testing.preflight --gate runtime-hooks-manifest
 
 clean:
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

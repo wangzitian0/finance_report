@@ -28,4 +28,4 @@ Owns dependency declarations (`DEPENDENCY_MANIFEST` & `ADVISORY_DEPENDENCIES` ba
 `apps/backend/src/boot.py` runs one engine across three modes:
 1. **Static (`dry-run`)**: Config/manifest integrity in CI/build.
 2. **Startup (`critical`)**: DB connectivity, schema check, and protected-runtime secret validation on app boot (`sys.exit(1)` on failure).
-3. **Health (`full`)**: Full dependency probes (`Redis`, `S3`, `LLM`) via `/health` and external `common/runtime/shell/smoke_test.sh`. Triage: [runtime-incident-response.md](./runtime-incident-response.md).
+3. **Health (`full`)**: Full dependency probes (`Redis`, `S3`, `LLM`) via `/health`, `infra2_sdk.delivery surface`, and `tests/e2e/test_runtime_surface_smoke.py`. Triage: [runtime-incident-response.md](./runtime-incident-response.md).

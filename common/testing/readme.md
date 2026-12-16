@@ -15,7 +15,7 @@ Domain packages verify invariants through focused backend/frontend tests, while 
 ### Test Stratification (L1-L4)
 
 - **L1 (Dependency and wiring contracts)**: OpenAPI parity, env manifests, toolchain contracts, router boundaries, and import-layer rules (`tests/tooling/`).
-- **L2 (Honest smoke)**: Environment-branched runtime smoke probes (`common/runtime/shell/smoke_test.sh`, `tests/e2e/test_production_readonly_smoke.py`).
+- **L2 (Honest smoke)**: Environment-branched runtime smoke probes (`tests/e2e/test_runtime_surface_smoke.py`, `tests/e2e/test_production_readonly_smoke.py`, `infra2_sdk.delivery surface`).
 - **L3 (Invariant core)**: Financial and security invariant tests across backend and frontend suites.
 - **L4 (End-to-end flows)**: Deterministic `core_e2e` browser flows (`preview.post`, `staging.post`) and live-LLM `scheduled_audit` suites.
 

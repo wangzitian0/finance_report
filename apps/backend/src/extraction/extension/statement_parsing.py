@@ -79,7 +79,7 @@ from src.observability import (
     safe_error_message,
 )
 from src.platform import DomainError
-from src.runtime.extension.storage import StorageError
+from src.runtime import StorageError
 
 logger = get_logger(__name__)
 _ORIGINAL_PARSE_DOCUMENTS = ExtractionService.parse_documents

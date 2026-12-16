@@ -19,7 +19,7 @@
       "argv": [
         "sh",
         "-c",
-        "python -m common.runtime.env_manifests --check && python -m common.runtime.check_toolchain_contract"
+        "python -m common.testing.preflight --gate env-manifests && python -m common.testing.preflight --gate runtime-hooks-manifest && python -m common.runtime.check_toolchain_contract"
       ],
       "needs": [
         "code"
@@ -50,26 +50,11 @@
       ]
     },
     {
-      "id": "smoke",
-      "argv": [
-        "sh",
-        "-c",
-        "bash common/runtime/shell/smoke_test.sh \"$APP_URL\""
-      ],
-      "needs": [
-        "code",
-        "running_service"
-      ],
-      "writes": false,
-      "accepts_scale": false,
-      "timeout_seconds": 120
-    },
-    {
       "id": "health",
       "argv": [
         "sh",
         "-c",
-        "url=\"${APP_URL:?APP_URL is not set}\"; ref=\"${APP_VERSION_REF:-}\"; case \"$ref\" in \"\"|local) set -- ;; v*) set -- --expected-version \"$ref\" ;; *) sha=\"$(git rev-parse --verify --end-of-options \"${ref}^{commit}\" 2>/dev/null || true)\"; if [ -z \"$sha\" ] && printf '%s' \"$ref\" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then sha=\"$ref\"; fi; if [ -z \"$sha\" ]; then echo \"cannot resolve APP_VERSION_REF=$ref\" >&2; exit 1; fi; set -- --expected-sha \"$sha\" --sha-field git_sha ;; esac; exec python -m infra2_sdk.delivery surface --url \"${url%/}/api/health\" \"$@\" --timeout-seconds 20 --interval-seconds 2"
+        "url=\"${APP_URL:?APP_URL is not set}\"; ref=\"${APP_VERSION_REF:-}\"; case \"$ref\" in \"\"|local) set -- ;; v*) set -- --expected-version \"$ref\" ;; *) sha=\"${APP_COMMIT_SHA:-$(git rev-parse --verify --end-of-options \"${ref}^{commit}\" 2>/dev/null || true)}\"; if [ -z \"$sha\" ] && printf '%s' \"$ref\" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then sha=\"$ref\"; fi; if [ -z \"$sha\" ]; then echo \"cannot resolve APP_VERSION_REF=$ref\" >&2; exit 1; fi; set -- --expected-sha \"$sha\" --sha-field git_sha ;; esac; exec python -m infra2_sdk.delivery surface --url \"${url%/}/api/health\" \"$@\" --expect-status GET:/=200 --expect-status GET:/login=200 --expect-status GET:/api/statements=401,429 --timeout-seconds 20 --interval-seconds 2"
       ],
       "needs": [
         "running_service"
@@ -95,6 +80,7 @@
         "python",
         "-m",
         "pytest",
+        "tests/e2e/test_runtime_surface_smoke.py",
         "tests/e2e/test_production_readonly_smoke.py",
         "-v",
         "--tb=short",

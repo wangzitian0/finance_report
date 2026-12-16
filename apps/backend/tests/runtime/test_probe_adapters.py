@@ -294,7 +294,8 @@ async def test_http_adapters_return_the_sdk_probe_result_unchanged(make_check, n
 async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
     import src.runtime.extension.adapters as adapters_mod
 
-    adapters_mod._S3_PROBE_CACHE.clear()
+    assert not hasattr(adapters_mod, "_S3_PROBE_CACHE")
+    assert not hasattr(adapters_mod, "_REAL_SDK_S3_CLIENT")
     assert not hasattr(adapters_mod, "_REDIS_PROBE_CACHE")
 
     ok_res = sdk_health.ProbeResult(name="object_storage", ok=True, detail="bucket accessible", duration_ms=0.5)
@@ -307,8 +308,10 @@ async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
             bucket="statements",
         )
         assert (await chk.probe()) is ok_res
+        first_s3 = chk._s3
+        assert first_s3 is not None
         assert (await chk.probe()) is ok_res
-    assert len(adapters_mod._S3_PROBE_CACHE) == 1
+        assert chk._s3 is first_s3
 
     redis_ok = sdk_health.ProbeResult(name="cache", ok=True, detail="ok", duration_ms=0.3)
     with patch("infra2_sdk.storage.Redis.probe", return_value=redis_ok) as redis_probe:

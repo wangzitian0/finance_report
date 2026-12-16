@@ -56,6 +56,33 @@ def _py_check(
     )
 
 
+BACKEND_MANIFEST = "common/runtime/required-env.generated.json"
+FRONTEND_MANIFEST = "apps/frontend/required-env.manifest.json"
+BACKEND_MANIFEST_SOURCE = "apps/backend/src/config.py::Settings"
+HOOK_ONLY_ENV_KEYS = frozenset(
+    {
+        "APP_URL",
+        "TEST_USER_EMAIL",
+        "TEST_USER_PASSWORD",
+        "PROD_SMOKE_EMAIL",
+        "PROD_SMOKE_PASSWORD",
+    }
+)
+_DEPRECATED_ENV_NAMES: dict[str, str] = {
+    "ENV": "ENVIRONMENT",
+    "INFRA_ENVIRONMENT": "ENVIRONMENT",
+    "APP_ENV": "ENVIRONMENT",
+    "IMAGE_TAG": "SERVICE_VERSION",
+    "SERVICE_NAME": "OTEL_SERVICE_NAME",
+    "AI_PROVIDER": "LLM_PROVIDER",
+    "AI_BASE_URL": "LLM_BASE_URL",
+    "AI_API_KEY": "LLM_API_KEY",
+    "ZAI_API_KEY": "LLM_API_KEY",
+    "LARGE_MODEL": "LLM_LARGE_MODEL",
+    "SMALL_MODEL": "LLM_SMALL_MODEL",
+    "MULTIMODAL_MODEL": "LLM_MULTIMODAL_MODEL",
+}
+
 OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/routers/*.py",
     "apps/backend/src/schemas/*.py",
@@ -103,16 +130,16 @@ CHECKS: tuple[Check, ...] = (
         (
             "apps/backend/src/config.py",
             "apps/frontend/required-env.manifest.json",
-            "common/runtime/env_manifests.py",
             "common/runtime/required-env.generated.json",
             "runtime-hooks.manifest.json",
             ".env.example",
             ".env",
             ".env.*",
         ),
-        "common.runtime.env_manifests",
-        "--check",
-        why="config.py, env files, or a manifest changed: the infra2 SDK manifest check and the .env.example block must pass",
+        "common.testing.preflight",
+        "--gate",
+        "env-manifests",
+        why="config.py, env files, or a manifest changed: SDK manifest contract and deprecated-name checks must pass",
     ),
     Check(
         name="openapi-spec",
@@ -198,7 +225,6 @@ CHECKS: tuple[Check, ...] = (
         "runtime-hooks-manifest",
         (
             "runtime-hooks.manifest.json",
-            "common/runtime/env_manifests.py",
             "common/runtime/required-env.generated.json",
             "apps/backend/src/config.py",
             "apps/frontend/required-env.manifest.json",
@@ -660,10 +686,139 @@ def _gate_owner_reservation_pin(repo_root: Path) -> int:
     return 0
 
 
-def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
-    from common.runtime.env_manifests import runtime_hooks_gate_errors
+def check_env_manifest_contracts(
+    repo_root: Path,
+    *,
+    frontend_manifest: Path | None = None,
+) -> list[str]:
+    """Validate backend/frontend env manifests via ``infra2_sdk.config`` and deprecated-key rules."""
+    from infra2_sdk.config import EnvironmentManifest
 
-    errors = runtime_hooks_gate_errors(repo_root / "runtime-hooks.manifest.json")
+    backend_path = repo_root / BACKEND_MANIFEST
+    frontend_path = frontend_manifest or (repo_root / FRONTEND_MANIFEST)
+    errors: list[str] = []
+
+    backend_env = {**os.environ, "PYTHONPATH": str(repo_root / "apps" / "backend")}
+    for cmd, env in (
+        (
+            [
+                sys.executable,
+                "-m",
+                "infra2_sdk.config",
+                "check",
+                "src.config:Settings",
+                "--source",
+                BACKEND_MANIFEST_SOURCE,
+                "--json",
+                str(backend_path),
+            ],
+            backend_env,
+        ),
+        (
+            [
+                sys.executable,
+                "-m",
+                "infra2_sdk.config",
+                "check-manifest",
+                str(frontend_path),
+                "--against",
+                str(backend_path),
+            ],
+            os.environ,
+        ),
+    ):
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()
+            errors.append(detail or f"{' '.join(cmd)} exited {proc.returncode}")
+
+    for label, manifest_path in (
+        (BACKEND_MANIFEST, backend_path),
+        (str(frontend_path), frontend_path),
+    ):
+        if not manifest_path.exists():
+            continue
+        try:
+            manifest = EnvironmentManifest.from_file(manifest_path)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{label}: {exc}")
+            continue
+        for fld in manifest.fields:
+            if replacement := _DEPRECATED_ENV_NAMES.get(fld.env):
+                errors.append(f"{label}: {fld.env} is deprecated: use {replacement}")
+    return errors
+
+
+def _gate_env_manifests(repo_root: Path) -> int:
+    errors = check_env_manifest_contracts(repo_root)
+    if errors:
+        print("ERROR: " + "\n".join(errors), file=sys.stderr)
+        return 1
+    print("[ENV-MANIFESTS] PASSED.")
+    return 0
+
+
+def runtime_hooks_gate_errors(
+    hooks_manifest_path: Path | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> list[str]:
+    """Return the app-specific problems of ``runtime-hooks.manifest.json``."""
+    from infra2_sdk.config import EnvironmentManifest
+    from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
+
+    root = repo_root or REPO_ROOT
+    path = hooks_manifest_path or (root / "runtime-hooks.manifest.json")
+    try:
+        hooks = RuntimeHooksManifest.from_file(path)
+    except (OSError, ValueError) as error:
+        return [f"runtime-hooks.manifest.json: {error}"]
+
+    errors: list[str] = []
+    if hooks.service != "finance_report/app":
+        errors.append(
+            f"runtime-hooks.manifest.json: expected service 'finance_report/app', got {hooks.service!r}"
+        )
+    required_cells = tuple(
+        name
+        for name, policy in CELL_POLICIES.items()
+        if policy.owner == "app" and "running_service" in policy.capabilities
+    )
+    for cell_id in required_cells:
+        if not any(cell_id in c.resolve_cells() for c in hooks.checks):
+            errors.append(
+                f"runtime-hooks.manifest.json: no check runs in cell {cell_id!r}"
+            )
+
+    known = set(HOOK_ONLY_ENV_KEYS)
+    for rel in (BACKEND_MANIFEST, FRONTEND_MANIFEST):
+        manifest = EnvironmentManifest.from_file(root / rel)
+        known.update(f.env for f in manifest.fields)
+    declared = [
+        ("manifest", hooks.required_env, hooks.optional_env),
+        *((check.id, check.required_env, check.optional_env) for check in hooks.checks),
+    ]
+    for owner, required, optional in declared:
+        errors.extend(
+            f"runtime-hooks.manifest.json: {owner!r} declares unknown env key {key!r}"
+            for key in (*required, *optional)
+            if key not in known
+        )
+    return errors
+
+
+def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
+    errors = runtime_hooks_gate_errors(
+        repo_root / "runtime-hooks.manifest.json",
+        repo_root=repo_root,
+    )
     if errors:
         print("ERROR: " + "\n".join(errors), file=sys.stderr)
         return 1
@@ -676,7 +831,7 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
             "--cwd",
             str(repo_root),
             "--env-manifest",
-            "common/runtime/required-env.generated.json",
+            BACKEND_MANIFEST,
             "--hooks-manifest",
             "runtime-hooks.manifest.json",
         ],
@@ -697,6 +852,7 @@ def _gate_runtime_hooks_manifest(repo_root: Path) -> int:
 
 
 _BUILTIN_GATES: dict[str, Callable[[Path], int]] = {
+    "env-manifests": _gate_env_manifests,
     "skills-mirror": _gate_skills_mirror,
     "owner-reservation-pin": _gate_owner_reservation_pin,
     "runtime-hooks-manifest": _gate_runtime_hooks_manifest,

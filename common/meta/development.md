@@ -24,4 +24,4 @@ Local verification is the focused single-process test of the change (`pytest -n0
 
 ## Environment Variables
 
-`apps/backend/src/config.py`, `common/runtime/required-env.generated.json`, and `.env.example` are kept in sync by `python -m common.runtime.env_manifests --check`. Related: [environments.md](../runtime/environments.md) · [ci-cd.md](../testing/ci-cd.md) · [deployment.md](../runtime/deployment.md).
+`apps/backend/src/config.py`, `common/runtime/required-env.generated.json`, and `apps/frontend/required-env.manifest.json` are kept in sync by `make env-check` (`python -m common.testing.preflight --gate env-manifests` / `infra2_sdk.config`). Related: [environments.md](../runtime/environments.md) · [ci-cd.md](../testing/ci-cd.md) · [deployment.md](../runtime/deployment.md).

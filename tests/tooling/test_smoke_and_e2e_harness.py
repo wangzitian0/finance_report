@@ -36,7 +36,12 @@ from tests.e2e import pdf_fixture_paths  # noqa: E402
 from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
 from tests.e2e.deployment_pin import assert_pinned_deployment, expected_version_from_env  # noqa: E402
 
-SMOKE_SCRIPT = ROOT / "common/runtime/shell/smoke_test.sh"
+from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
+    SURFACE_SSR_ROUTES,
+    verify_health_dependencies_and_cors,
+    verify_routes_and_auth_contract,
+)
+
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
 
 
@@ -168,30 +173,6 @@ def _head_sha(*, short: bool = False) -> str:
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
-def _run_smoke(
-    base_url: str, *args: str, env_overrides: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    clean_env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"APP_VERSION_REF", "ENVIRONMENT", "MIN_CHECKS"}
-    }
-    env = {
-        **clean_env,
-        "SMOKE_READY_ATTEMPTS": "2",
-        "SMOKE_READY_SLEEP_SECONDS": "0",
-        **(env_overrides or {}),
-    }
-    return subprocess.run(
-        ["bash", str(SMOKE_SCRIPT), base_url, *args],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-
 def _healthy_payload(sha: str) -> dict[str, Any]:
     return {
         "status": "healthy",
@@ -205,167 +186,84 @@ def _healthy_payload(sha: str) -> dict[str, Any]:
     }
 
 
-def test_smoke_script_modes_dependencies_sha_and_failure_gates() -> None:
-    import concurrent.futures
-
+async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates() -> (
+    None
+):
     sha = _head_sha()
-    short7 = _head_sha(short=True)
 
     no_md = _healthy_payload(sha)
     del no_md["checks"]["market_data"]
     bad_dep = _healthy_payload(sha)
     bad_dep["checks"]["llm"] = {"ok": False, "detail": "failed"}
+    missing_db = _healthy_payload(sha)
+    del missing_db["checks"]["database"]
     degraded_200 = _healthy_payload(sha)
     degraded_200["status"] = "degraded"
     degraded_200["checks"]["database"] = {"ok": False, "detail": "failed"}
 
     with _SmokeStubServer(_healthy_payload(sha)) as srv:
-        specs = {
-            "prod": (
-                srv.add_case("prod", _healthy_payload(sha)),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "stg": (
-                srv.add_case("stg", _healthy_payload(sha)),
-                (),
-                {"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
-            ),
-            "no_md": (
-                srv.add_case("no_md", no_md),
-                (),
-                {"ENVIRONMENT": "staging", "APP_VERSION_REF": sha},
-            ),
-            "bad_dep": (
-                srv.add_case("bad_dep", bad_dep),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "degraded_200": (
-                srv.add_case("degraded_200", degraded_200),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "mismatch": (
-                srv.add_case("mismatch", _healthy_payload("0000000")),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "invalid_mode": (
-                "http://127.0.0.1:9",
-                ("invalid-mode",),
-                {"ENVIRONMENT": "development"},
-            ),
-            "local_dev": (
-                srv.add_case("local_dev", _healthy_payload(sha)) + "/",
-                (),
-                {"ENVIRONMENT": "local_dev"},
-            ),
-            "mixed_case": (
-                srv.add_case("mixed_case", _healthy_payload(sha)) + "/",
-                ("PREVIEW",),
-                {"ENVIRONMENT": "Preview", "APP_VERSION_REF": sha},
-            ),
-            "dev_mode": (
-                srv.add_case("dev_mode", _healthy_payload(sha)),
-                ("dev",),
-                {"ENVIRONMENT": "development"},
-            ),
-            "unknown_env": ("http://127.0.0.1:9", (), {"ENVIRONMENT": "mystery-env"}),
-            "short_ok": (
-                srv.add_case("short_ok", _healthy_payload(short7)),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
-            ),
-            "short_bad": (
-                srv.add_case("short_bad", _healthy_payload(sha[:6])),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": "HEAD"},
-            ),
-            "unprotected": (
-                srv.add_case(
-                    "unprotected", _healthy_payload(sha), statements_status=200
-                ),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "no_cors": (
-                srv.add_case(
-                    "no_cors", _healthy_payload(sha), include_cors_header=False
-                ),
-                ("prod",),
-                {"ENVIRONMENT": "production", "APP_VERSION_REF": sha},
-            ),
-            "low_checks": (
-                srv.add_case("low_checks", _healthy_payload(sha)),
-                ("prod",),
-                {
-                    "ENVIRONMENT": "production",
-                    "APP_VERSION_REF": sha,
-                    "MIN_CHECKS": "99",
-                },
-            ),
-            "bad_min": (
-                "http://127.0.0.1:9",
-                ("prod",),
-                {
-                    "ENVIRONMENT": "production",
-                    "APP_VERSION_REF": sha,
-                    "MIN_CHECKS": "abc",
-                },
-            ),
-        }
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            futs = {
-                name: pool.submit(_run_smoke, url, *args, env_overrides=env)
-                for name, (url, args, env) in specs.items()
+        prod_url = srv.add_case("prod", _healthy_payload(sha))
+        stg_url = srv.add_case("stg", _healthy_payload(sha))
+        no_md_url = srv.add_case("no_md", no_md)
+        bad_dep_url = srv.add_case("bad_dep", bad_dep)
+        missing_db_url = srv.add_case("missing_db", missing_db)
+        degraded_url = srv.add_case("degraded_200", degraded_200)
+        unprotected_url = srv.add_case(
+            "unprotected", _healthy_payload(sha), statements_status=200
+        )
+        no_cors_url = srv.add_case(
+            "no_cors", _healthy_payload(sha), include_cors_header=False
+        )
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await verify_health_dependencies_and_cors(
+                client, prod_url, environment="production"
+            )
+            await verify_routes_and_auth_contract(
+                client, prod_url, environment="production"
+            )
+            assert not any(
+                method == "POST" for method, _ in srv.cases["prod"]["requests"]
+            )
+            visited_gets = {
+                path
+                for method, path in srv.cases["prod"]["requests"]
+                if method == "GET"
             }
-            out = {name: fut.result() for name, fut in futs.items()}
+            assert set(SURFACE_SSR_ROUTES) <= visited_gets
 
-        prod_reqs = srv.cases["prod"]["requests"]
-        stg_reqs = srv.cases["stg"]["requests"]
-        local_reqs = srv.cases["local_dev"]["requests"]
+            await verify_health_dependencies_and_cors(
+                client, stg_url, environment="staging"
+            )
+            await verify_routes_and_auth_contract(
+                client, stg_url, environment="staging"
+            )
+            assert ("POST", "/api/auth/login") in srv.cases["stg"]["requests"]
 
-    assert out["prod"].returncode == 0, out["prod"].stdout + out["prod"].stderr
-    assert not any(method == "POST" for method, _ in prod_reqs)
-    assert any(path == "/api/health" for _, path in prod_reqs)
-    assert out["stg"].returncode == 0, out["stg"].stdout + out["stg"].stderr
-    assert ("POST", "/api/auth/login") in stg_reqs
-    assert out["no_md"].returncode == 1 and "market_data" in out["no_md"].stdout
-    assert out["bad_dep"].returncode == 1 and "llm" in out["bad_dep"].stdout
-    assert out["degraded_200"].returncode == 1
-    assert "Timed out waiting for healthy API Health" in out["degraded_200"].stdout
-    assert (
-        out["mismatch"].returncode == 1 and "git_sha mismatch" in out["mismatch"].stdout
-    )
-    assert (
-        out["invalid_mode"].returncode == 2
-        and "Invalid MODE" in out["invalid_mode"].stdout
-    )
-    assert (
-        out["local_dev"].returncode == 0 and ("POST", "/api/auth/login") in local_reqs
-    )
-    assert out["mixed_case"].returncode == 0
-    assert out["dev_mode"].returncode == 0
-    assert (
-        out["unknown_env"].returncode == 2
-        and "Unknown ENVIRONMENT" in out["unknown_env"].stdout
-    )
-    assert out["short_ok"].returncode == 0
-    assert (
-        out["short_bad"].returncode == 1
-        and "git_sha mismatch" in out["short_bad"].stdout
-    )
-    assert out["unprotected"].returncode == 1
-    assert out["no_cors"].returncode == 1
-    assert out["low_checks"].returncode == 1
-    assert out["bad_min"].returncode == 2
-
-
-@pytest.mark.parametrize("env_name", ["preview", "pr-3224", "staging", "production"])
-def test_smoke_script_requires_app_version_ref_in_deployed_envs(env_name: str) -> None:
-    res = _run_smoke("http://127.0.0.1:9", env_overrides={"ENVIRONMENT": env_name})
-    assert res.returncode == 2 and "APP_VERSION_REF" in res.stdout
+            with pytest.raises(AssertionError, match="market_data"):
+                await verify_health_dependencies_and_cors(
+                    client, no_md_url, environment="staging"
+                )
+            with pytest.raises(AssertionError, match="llm"):
+                await verify_health_dependencies_and_cors(
+                    client, bad_dep_url, environment="production"
+                )
+            with pytest.raises(AssertionError, match="database"):
+                await verify_health_dependencies_and_cors(
+                    client, missing_db_url, environment="production"
+                )
+            with pytest.raises(AssertionError, match="degraded"):
+                await verify_health_dependencies_and_cors(
+                    client, degraded_url, environment="production"
+                )
+            with pytest.raises(AssertionError, match="Access-Control-Allow-Origin"):
+                await verify_health_dependencies_and_cors(
+                    client, no_cors_url, environment="production"
+                )
+            with pytest.raises(AssertionError, match="/api/statements"):
+                await verify_routes_and_auth_contract(
+                    client, unprotected_url, environment="production"
+                )
 
 
 def test_reap_orphaned_test_databases_and_lease_lifecycle(
