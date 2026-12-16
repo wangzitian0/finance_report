@@ -42,9 +42,43 @@ from tests.e2e.e2e_rate_limit import (
 _BENIGN_BROWSER_NOISE = ("cloudflareinsights.com", "static.cloudflareinsights.com")
 
 
+def discover_readonly_main_routes() -> tuple[str, ...]:
+    """Discover every static authenticated page route under ``apps/frontend/src/app/(main)``."""
+    app_main_dir = ROOT / "apps" / "frontend" / "src" / "app" / "(main)"
+    routes: list[str] = []
+    for page_file in sorted(app_main_dir.rglob("page.tsx")):
+        rel_parts = page_file.relative_to(app_main_dir).parts[:-1]
+        if any("[" in part for part in rel_parts):
+            continue
+        visible_parts = [
+            part
+            for part in rel_parts
+            if not (part.startswith("(") and part.endswith(")"))
+        ]
+        routes.append("/" if not visible_parts else "/" + "/".join(visible_parts))
+    return tuple(sorted(set(routes)))
+
+
+def resolve_test_env(
+    test_env: str | None = None,
+    environment: str | None = None,
+) -> str:
+    """Resolve effective E2E tier from TEST_ENV or infra2 ENVIRONMENT."""
+    explicit = (
+        test_env if test_env is not None else os.getenv("TEST_ENV") or ""
+    ).strip()
+    env_name = (
+        environment if environment is not None else os.getenv("ENVIRONMENT") or ""
+    ).strip()
+    raw = (explicit or env_name or "staging").lower()
+    return "production" if raw == "prod" else raw
+
+
 class TestConfig:
-    APP_URL = os.getenv("APP_URL") or os.getenv("FRONTEND_URL") or "http://localhost:3000"
-    TEST_ENV = os.getenv("TEST_ENV", "staging").lower()
+    APP_URL = (
+        os.getenv("APP_URL") or os.getenv("FRONTEND_URL") or "http://localhost:3000"
+    )
+    TEST_ENV = resolve_test_env()
     EXPECTED_VERSION = expected_version_from_env()
     HEADLESS = os.getenv("HEADLESS", "true").lower() == "true"
     TIMEOUT_MS = int(os.getenv("TIMEOUT_MS", "30000"))
@@ -93,7 +127,9 @@ def fail_or_skip_ai_ocr_gate(message: str, *, statement: dict | None = None) -> 
     failure_message = format_ai_ocr_gate_failure(message, statement=statement)
     if _strict_e2e_gates_enabled():
         pytest.fail(failure_message)
-    pytest.skip(f"{failure_message} STRICT_E2E_GATES is not enabled for this environment.")
+    pytest.skip(
+        f"{failure_message} STRICT_E2E_GATES is not enabled for this environment."
+    )
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -121,7 +157,9 @@ def pytest_runtest_makereport(item, call):
     scrub_report_longrepr(report)
     if getattr(report, "failed", False) or getattr(report, "outcome", "") == "failed":
         setattr(item, "_e2e_test_failed", True)
-        if not getattr(item, "_e2e_diagnostics_captured", False) and getattr(item, "_e2e_pages", None):
+        if not getattr(item, "_e2e_diagnostics_captured", False) and getattr(
+            item, "_e2e_pages", None
+        ):
             try:
                 loop = asyncio.get_event_loop()
                 if not loop.is_running() and not loop.is_closed():
@@ -159,7 +197,9 @@ async def browser() -> AsyncGenerator[Browser, None]:
     from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=TestConfig.HEADLESS, slow_mo=TestConfig.SLOW_MO)
+        browser = await p.chromium.launch(
+            headless=TestConfig.HEADLESS, slow_mo=TestConfig.SLOW_MO
+        )
         yield browser
         await browser.close()
 
@@ -195,11 +235,22 @@ async def _instrumented_context(
     ) = rate_limit_hits, diagnostic_errors, []
 
     def _on_console(msg) -> None:
-        if (msg.type() if callable(getattr(msg, "type", None)) else getattr(msg, "type", None)) == "error":
-            text = str(msg.text() if callable(getattr(msg, "text", None)) else getattr(msg, "text", ""))
+        if (
+            msg.type()
+            if callable(getattr(msg, "type", None))
+            else getattr(msg, "type", None)
+        ) == "error":
+            text = str(
+                msg.text()
+                if callable(getattr(msg, "text", None))
+                else getattr(msg, "text", "")
+            )
             if not any(n in text for n in _BENIGN_BROWSER_NOISE):
                 diagnostic_errors.append(f"console.error: {text}")
-                if "content security policy" in text.lower() or "content-security-policy" in text.lower():
+                if (
+                    "content security policy" in text.lower()
+                    or "content-security-policy" in text.lower()
+                ):
                     csp_violations.append(text)
 
     def _on_weberror(err) -> None:
@@ -210,7 +261,9 @@ async def _instrumented_context(
 
     context.on("console", _on_console)
     context.on("weberror", _on_weberror)
-    context.on("response", lambda resp: record_rate_limit_response(resp, rate_limit_hits))
+    context.on(
+        "response", lambda resp: record_rate_limit_response(resp, rate_limit_hits)
+    )
     context.on("page", lambda p: request.node._e2e_pages.append(p))
     yield context
     allow_errors = request.node.get_closest_marker("allow_browser_errors") is not None
@@ -222,24 +275,40 @@ async def _instrumented_context(
         await capture_page_failure_diagnostics(request.node)
     await context.close()
     if not allow_errors:
-        assert not csp_violations, "CSP violation(s):\n  " + "\n  ".join(csp_violations[:5])
-        assert not page_errors, "Uncaught JS error(s):\n  " + "\n  ".join(page_errors[:5])
+        assert not csp_violations, "CSP violation(s):\n  " + "\n  ".join(
+            csp_violations[:5]
+        )
+        assert not page_errors, "Uncaught JS error(s):\n  " + "\n  ".join(
+            page_errors[:5]
+        )
 
 
 @pytest.fixture
-async def context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGenerator[BrowserContext, None]:
-    async with _instrumented_context(browser, request, viewport={"width": 1280, "height": 720}) as ctx:
+async def context(
+    browser: Browser, request: pytest.FixtureRequest
+) -> AsyncGenerator[BrowserContext, None]:
+    async with _instrumented_context(
+        browser, request, viewport={"width": 1280, "height": 720}
+    ) as ctx:
         yield ctx
 
 
 @pytest.fixture
-async def mobile_context(browser: Browser, request: pytest.FixtureRequest) -> AsyncGenerator[BrowserContext, None]:
-    async with _instrumented_context(browser, request, **PIXEL_7_MOBILE_CONTEXT_OPTIONS) as ctx:
+async def mobile_context(
+    browser: Browser, request: pytest.FixtureRequest
+) -> AsyncGenerator[BrowserContext, None]:
+    async with _instrumented_context(
+        browser, request, **PIXEL_7_MOBILE_CONTEXT_OPTIONS
+    ) as ctx:
         yield ctx
 
 
-async def _teardown_page(request: pytest.FixtureRequest, page: Page, state: AuthState | None = None) -> None:
-    if sys.exc_info()[0] is not None or getattr(request.node, "_e2e_test_failed", False):
+async def _teardown_page(
+    request: pytest.FixtureRequest, page: Page, state: AuthState | None = None
+) -> None:
+    if sys.exc_info()[0] is not None or getattr(
+        request.node, "_e2e_test_failed", False
+    ):
         await capture_page_failure_diagnostics(request.node, page)
     await page.close()
     if state is not None:
@@ -247,7 +316,9 @@ async def _teardown_page(request: pytest.FixtureRequest, page: Page, state: Auth
 
 
 @pytest.fixture
-async def page(context: BrowserContext, request: pytest.FixtureRequest) -> AsyncGenerator[Page, None]:
+async def page(
+    context: BrowserContext, request: pytest.FixtureRequest
+) -> AsyncGenerator[Page, None]:
     page = await context.new_page()
     page.set_default_timeout(TestConfig.TIMEOUT_MS)
     try:
@@ -300,7 +371,9 @@ async def auth_headers_unique(
     request: pytest.FixtureRequest,
 ) -> AsyncGenerator[dict[str, str], None]:
     """Register an isolated ephemeral E2E user via HTTP without launching Chromium."""
-    is_product_defaults = request.node.get_closest_marker("product_defaults") is not None
+    is_product_defaults = (
+        request.node.get_closest_marker("product_defaults") is not None
+    )
     is_llm = request.node.get_closest_marker("llm") is not None
     state = await register_e2e_user(
         TestConfig.APP_URL,
@@ -318,7 +391,9 @@ async def auth_headers_unique(
 async def authenticated_page_unique(
     context: BrowserContext, request: pytest.FixtureRequest
 ) -> AsyncGenerator[Page, None]:
-    is_product_defaults = request.node.get_closest_marker("product_defaults") is not None
+    is_product_defaults = (
+        request.node.get_closest_marker("product_defaults") is not None
+    )
     is_llm = request.node.get_closest_marker("llm") is not None
     state = await register_e2e_user(
         TestConfig.APP_URL,

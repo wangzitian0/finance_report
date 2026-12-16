@@ -95,6 +95,8 @@
     {
       "id": "prod_readonly_smoke",
       "argv": [
+        "env",
+        "STRICT_E2E_GATES=1",
         "python",
         "-m",
         "pytest",
@@ -112,7 +114,7 @@
       "accepts_scale": false,
       "timeout_seconds": 120,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
-      "optional_env": [
+      "required_env": [
         "PROD_SMOKE_EMAIL",
         "PROD_SMOKE_PASSWORD"
       ],
