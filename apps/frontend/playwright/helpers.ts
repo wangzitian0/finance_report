@@ -31,7 +31,7 @@ export async function installApiMocks(
   page: Page,
   userId: string,
   routeMap: RecordPayload | ((path: string) => unknown),
-  fallback: unknown = {},
+  fallback?: unknown,
 ) {
   await page.addInitScript(
     ([id, email]) => {
@@ -40,20 +40,42 @@ export async function installApiMocks(
     },
     [userId, `${userId}@example.com`],
   );
+  const authMeDefault = {
+    id: userId,
+    email: `${userId}@example.com`,
+    name: null,
+    created_at: "2026-01-01T00:00:00Z",
+  };
   await page.route("**/api/**", async (route) => {
     const pathname = new URL(route.request().url()).pathname;
-    let body = fallback;
+    let matched = false;
+    let body: unknown = fallback;
     if (typeof routeMap === "function") {
       body = routeMap(pathname);
+      matched = body !== undefined;
     } else if (pathname in routeMap) {
       body = routeMap[pathname];
+      matched = true;
     } else {
       for (const [pattern, value] of Object.entries(routeMap)) {
         if (pattern.endsWith("*") && pathname.startsWith(pattern.slice(0, -1))) {
           body = value;
+          matched = true;
           break;
         }
       }
+      if (!matched && pathname === "/api/auth/me") {
+        body = authMeDefault;
+        matched = true;
+      }
+    }
+    if (!matched && fallback === undefined) {
+      await route.fulfill({
+        status: 501,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: `Unmocked API route: ${pathname}` }),
+      });
+      return;
     }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });

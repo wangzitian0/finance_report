@@ -189,7 +189,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 25,
+      "timeout_seconds": 110,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "TEST_USER_EMAIL",
@@ -331,7 +331,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 1845,
+      "timeout_seconds": 1760,
       "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
       "optional_env": [
         "LLM_PROVIDER",

@@ -6,10 +6,7 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
-      - 'common/testing/quality_board.py'
       - 'common/testing/invariant_core.py'
-      - 'common/meta/flows/user_cases_ssot.json'
-      - 'common/meta/base/user_case_proof.py'
       - 'tests/fixtures/benchmarks/ratchet_policy.json'
       - 'runtime-hooks.manifest.json'
       - '.github/workflows/docs.yml'
@@ -51,14 +48,6 @@ jobs:
 
       - name: Build documentation
         run: mkdocs build --clean
-
-      - name: Generate live quality dashboard
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python -m common.testing.quality_board \
-            --output-dir site/board \
-            --finance-repo "${{ github.repository }}"
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

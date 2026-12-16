@@ -16,6 +16,24 @@ import {
 const SF = "visual-smoke-statement-june-2026.pdf",
   VT = "Visual smoke transaction";
 const routes = {
+  "/api/workflow/status": {
+    primary_state: "ready",
+    next_action: {
+      type: "upload",
+      count: 0,
+      href: "/upload",
+      label: "Upload statements",
+      summary: "Ready",
+    },
+    report_readiness: {
+      state: "ready",
+      blocking_count: 0,
+      href: "/reports/package",
+    },
+    event_counts: { unread: 0, action_required: 0, blocked: 0 },
+    active_session: null,
+  },
+  "/api/workflow/events": { items: [], total: 0, sessions: [] },
   "/api/accounts": {
     items: [
       {
@@ -30,7 +48,12 @@ const routes = {
     ],
     total: 1,
   },
+  "/api/accounts/opening-balance-readiness": {
+    needs_opening_balance: false,
+    earliest_activity_date: null,
+  },
   "/api/reconciliation/transfers/summary": transfersSummary(),
+  "/api/reconciliation/transfers/pending": { items: [], total: 0 },
   "/api/statements": {
     items: [
       stmtFixture("stmt-visual", {
@@ -44,6 +67,13 @@ const routes = {
   "/api/statements/pending-review": {
     items: [{ id: "stmt-visual" }],
     total: 1,
+  },
+  "/api/statements/coverage": { items: [], as_of: null },
+  "/api/statements/stmt-visual/runs": { items: [], total: 0 },
+  "/api/statements/stmt-visual/conflicts": {
+    duplicates: [],
+    transfer_pairs: [],
+    other_statement_matches: [],
   },
   "/api/statements/stmt-visual*": stmtFixture("stmt-visual", {
     account_id: "cash-visual",
@@ -62,6 +92,7 @@ const routes = {
     ],
   }),
   "/api/reconciliation/review-queue": reviewQueue(),
+  "/api/pricing/manual-valuations": { items: [], total: 0 },
 };
 
 async function checkPage(

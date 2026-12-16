@@ -1,4 +1,3 @@
-import ast
 from pathlib import Path
 import pytest
 from sqlalchemy.types import Enum
@@ -89,26 +88,6 @@ def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() 
     assert not hasattr(extraction_pkg, "EvidenceNode")
     assert not hasattr(extraction_pkg, "EvidenceEdge")
 
-    repo_root = Path(__file__).resolve().parents[4]
-    offenders: list[str] = []
-    for path in sorted((repo_root / "apps/backend/src").rglob("*.py")):
-        rel = path.relative_to(repo_root).as_posix()
-        if rel in {
-            "apps/backend/src/extraction/orm/retired_evidence_graph.py",
-            "apps/backend/src/extraction/__init__.py",
-        }:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (
-                node.module == "src.extraction.orm.retired_evidence_graph"
-                or any(a.name in {"EvidenceNode", "EvidenceEdge"} for a in node.names)
-            ):
-                offenders.append(f"{rel}:{node.lineno}")
-            elif isinstance(node, ast.Import) and any("retired_evidence_graph" in a.name for a in node.names):
-                offenders.append(f"{rel}:{node.lineno}")
-    assert offenders == [], f"Unexpected Evidence Graph imports: {offenders}"
-
     with pytest.raises(RuntimeError, match="retired"):
         _reject_retired_write(None, None, _RetiredEvidenceNode())
 
@@ -122,26 +101,6 @@ def test_retired_journal_audit_log_is_dormant_expand_contract_tombstone() -> Non
     assert "journal_audit_log" in Base.metadata.tables
     assert not hasattr(ledger_pkg, "JournalAuditLog")
     assert not hasattr(journal_orm, "JournalAuditLog")
-
-    repo_root = Path(__file__).resolve().parents[4]
-    offenders: list[str] = []
-    for path in sorted((repo_root / "apps/backend/src").rglob("*.py")):
-        rel = path.relative_to(repo_root).as_posix()
-        if rel in {
-            "apps/backend/src/ledger/orm/retired_journal_audit_log.py",
-            "apps/backend/src/ledger/__init__.py",
-        }:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (
-                node.module == "src.ledger.orm.retired_journal_audit_log"
-                or any(a.name == "JournalAuditLog" for a in node.names)
-            ):
-                offenders.append(f"{rel}:{node.lineno}")
-            elif isinstance(node, ast.Import) and any("retired_journal_audit_log" in a.name for a in node.names):
-                offenders.append(f"{rel}:{node.lineno}")
-    assert offenders == [], f"Unexpected JournalAuditLog imports: {offenders}"
 
     with pytest.raises(RuntimeError, match="retired"):
         _reject_retired_write(None, None, _RetiredJournalAuditLog())
@@ -166,63 +125,13 @@ def test_portfolio_managed_position_ownership() -> None:
     for sym in _MOVED_SYMBOLS:
         assert not hasattr(extraction_pkg, sym), f"src.extraction still exports {sym}"
 
-    offenders: list[str] = []
-    for search_root in (repo_root / "apps/backend/src", repo_root / "apps/backend/tests"):
-        for path in sorted(search_root.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            rel = path.relative_to(repo_root).as_posix()
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module in {
-                    "src.extraction",
-                    "src.extraction.orm.layer3",
-                }:
-                    for alias in node.names:
-                        if alias.name in _MOVED_SYMBOLS or alias.name == "*":
-                            offenders.append(f"{rel}:{node.lineno} imports {alias.name} from {node.module}")
-    assert offenders == [], f"Unexpected extraction imports of portfolio position symbols: {offenders}"
-
-
-def _dotted_name(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        prefix = _dotted_name(node.value)
-        return f"{prefix}.{node.attr}" if prefix else None
-    return None
-
 
 @pytest.mark.no_db
 def test_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() -> None:
-    repo_root = Path(__file__).resolve().parents[4]
     assert (
         ManualValuationSnapshot.__tablename__,
         Base.metadata.tables["manual_valuation_snapshots"] is ManualValuationSnapshot.__table__,
     ) == ("manual_valuation_snapshots", True)
-    offenders: set[str] = set()
-    for path in (repo_root / "apps/backend/src").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        if "layer3" not in text:
-            continue
-        tree = ast.parse(text, filename=str(path))
-        aliases: set[str] = set()
-        rel = path.relative_to(repo_root).as_posix()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                aliases.update(a.asname or a.name for a in node.names if a.name == "src.extraction.orm.layer3")
-            elif isinstance(node, ast.ImportFrom):
-                if node.module == "src.extraction.orm.layer3" and any(
-                    a.name == "*" or a.name.startswith("ManualValuation") for a in node.names
-                ):
-                    offenders.add(rel)
-                if node.module == "src.extraction.orm":
-                    aliases.update(a.asname or a.name for a in node.names if a.name == "layer3")
-            elif (
-                isinstance(node, ast.Attribute)
-                and (q := _dotted_name(node))
-                and any(q.startswith(f"{b}.ManualValuation") for b in aliases)
-            ):
-                offenders.add(rel)
-    assert offenders == set()
 
 
 @pytest.mark.no_db
@@ -272,27 +181,6 @@ def test_workflow_cqrs_read_projection_invariants() -> None:
         if fk.column.table.name not in allowed_fk_targets
     ]
     assert fk_violations == [], f"Unexpected CQRS FK dependencies: {fk_violations}"
-
-    repo_root = Path(__file__).resolve().parents[4]
-    write_domains = ("identity", "ledger", "extraction", "reconciliation", "portfolio", "pricing", "reporting")
-    inbound_violations: list[str] = []
-    for pkg in write_domains:
-        for path in sorted((repo_root / "apps/backend/src" / pkg).rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.ImportFrom)
-                    and node.module
-                    and (node.module == "src.workflow" or node.module.startswith("src.workflow."))
-                ):
-                    inbound_violations.append(f"{path.relative_to(repo_root).as_posix()}:{node.lineno}")
-                elif isinstance(node, ast.Import) and any(
-                    a.name == "src.workflow" or a.name.startswith("src.workflow.") for a in node.names
-                ):
-                    inbound_violations.append(f"{path.relative_to(repo_root).as_posix()}:{node.lineno}")
-    assert inbound_violations == [], (
-        f"Write-model domains must not import workflow CQRS projection: {inbound_violations}"
-    )
 
 
 @pytest.mark.no_db

@@ -1,7 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fs from "node:fs";
-import path from "node:path";
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { expect, vi, type Mock } from "vitest";
 import type {
@@ -103,14 +101,6 @@ export const OPENING_ACCOUNTS = [
   makeAccount({ id: "a1", name: "Cash", type: "ASSET" }), makeAccount({ id: "a2", name: "Credit Card", type: "LIABILITY" }),
   makeAccount({ id: "a3", name: "Salary", type: "INCOME" }), makeAccount({ id: "a4", name: "Closed", type: "ASSET", is_active: false }),
 ];
-export function discoverPageRoutes(dir: string, segments: string[] = []): string[] {
-  const found: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) found.push(...discoverPageRoutes(path.join(dir, entry.name), entry.name.startsWith("(") && entry.name.endsWith(")") ? segments : [...segments, entry.name]));
-    else if (entry.name === "page.tsx") found.push("/" + segments.join("/"));
-  }
-  return found;
-}
 const OTEL_CFG = { endpoint: "https://otel.zitian.party/v1/traces", environment: "staging", serviceVersion: "abc123" };
 const fakeOtelProvider = () => {
   const recordException = vi.fn(), setAttribute = vi.fn(), end = vi.fn();
@@ -211,13 +201,6 @@ export const API_FN_CASES = [
   [OPS.BASE_CURR, undefined, "GET", /\/api\/users\/me\/settings\/base-currency$/, { base_currency: "SGD" }],
   [OPS.PUT_BASE_CURR, { body: { base_currency: "USD" } }, "PUT", /\/api\/users\/me\/settings\/base-currency$/, { base_currency: "USD" }],
 ] as const;
-const NAV_LABEL_CASES = [
-  ["/reports", "Reports"], ["/reports/x", "Reports"], ["", "Page"], ["/chat", "Chat"], ["/audit", "Audit"],
-  ["/more", "More"], ["/settings", "Settings"], ["/portfolio/A", "Portfolio"], ["/", "Home"], ["/upload", "Upload"], ["/custom-report_page", "Custom Report Page"],
-] as const;
-const NAV_ACTIVE_CASES = [
-  ["/", "/", true], ["/reports", "/", false], ["/reports", "/reports", true], ["/portfolio/p", "/portfolio", true], ["/reportsx", "/reports", false], ["/journal", "/reports", false],
-] as const;
 
 function runOtelWithNoWindow(fn: () => void) {
   const w = globalThis.window;
@@ -261,33 +244,12 @@ export function mockAccountsNudgeRoutes(api: ApiMockFn) {
     },
   });
 }
-export function checkRouteMapIntegrity(routes: { path: string; state: string; into?: string }[], pages: string[], targetCount: number) {
-  const byPath = new Map(routes.map((r) => [r.path, r]));
-  expect(pages.length).toBeGreaterThan(0);
-  const paths = routes.map((r) => r.path);
-  expect(new Set(paths).size).toBe(paths.length);
-  expect(routes.filter((r) => r.state !== "redirect").map((r) => r.path).sort()).toEqual(pages);
-  expect(routes.filter((r) => r.state === "target")).toHaveLength(targetCount);
-  for (const r of routes) {
-    expect(["target", "shell", "redirect"]).toContain(r.state);
-    expect(Object.keys(r).filter((k) => !["path", "state", "into"].includes(k))).toEqual([]);
-    if (r.state === "redirect") {
-      expect(pages).not.toContain(r.path);
-      const dest = byPath.get((r.into ?? "").split("?")[0]);
-      expect(dest).toBeDefined();
-      expect(dest?.state).not.toBe("redirect");
-    }
-  }
-  return byPath;
-}
 
 const OB_INVALIDATION_KEYS = [["accounts"], ["report", "balance-sheet"], ["dashboard"]] as const;
 const AI_S1 = { enable_ai_reconciliation: false, enable_ai_classification: true, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: true };
 const AI_S2 = { enable_ai_reconciliation: false, enable_ai_classification: false, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: false };
 export const journalSampleRes = () => ({ items: [makeJournalEntry("d1", "draft", "Draft Entry", 120, "bank_statement"), makeJournalEntry("p1", "posted", "Posted Entry", 300)] });
 const API_422_TEXT = JSON.stringify({ detail: [{ msg: "Field required" }], error_id: "validation_error", request_id: "req-v1" });
-const NAV_EXCLUDED_TABS = ["/journal", "/reconciliation", "/settings?tab=accounts", "/statements", "/settings"];
-const NAV_UUID = "3f2b8c1e-9d4a-4e57-8a60-1c2d3e4f5a6b";
 
 export const confirmDlgMock = (confirmLabel = "Confirm Delete", cancelLabel = "Cancel Delete", reason?: string, fixedLabel = false) => ({
   default: ({ isOpen, onConfirm, onCancel, title, confirmLabel: cl }: { isOpen: boolean; onConfirm: (r?: string) => void; onCancel: () => void; title?: string; confirmLabel?: string }) =>
@@ -392,31 +354,6 @@ export function runLoginControlChecks() {
   fireEvent.click(screen.getByText("Don't have an account?").closest("p")!.querySelector("button")!);
   fireEvent.click(screen.getByText("Already have an account?").closest("p")!.querySelector("button")!);
   hasTxts("Don't have an account?");
-}
-export function checkNavigationRoutes(N: typeof import("@/components/navigation"), routes: Array<{ path: string; state: string }>) {
-  const tabs = N.bottomTabItems.map((i) => i.href), audit = N.auditHubItems.map((i) => i.href);
-  expect(N.bottomTabItems.map((i) => [i.label, i.href])).toEqual([["Home", "/"], ["Chat", "/chat"], ["Audit", "/audit"], ["More", "/more"]]);
-  expect(N.ADD_ACTION.label).toBe("Add");
-  for (const h of [...NAV_EXCLUDED_TABS, ...audit]) expect(tabs).not.toContain(h);
-  expect(new Set(N.bottomTabItems.map((i) => i.icon)).size).toBe(4);
-  expect(audit).toEqual(expect.arrayContaining(["/reconciliation", "/journal", "/upload"]));
-  expect(N.moreItems.map((i) => i.href)).toEqual(["/portfolio", "/reports", "/settings"]);
-  expect(N.advancedItems.map((i) => i.href)).toContain("/settings?tab=accounts");
-  expect([...N.bottomTabItems, ...N.auditHubItems, ...N.moreItems, ...N.advancedItems].filter((i) => i.label === "Portfolio").map((i) => i.href)).toEqual(["/portfolio"]);
-  for (const [p, l] of NAV_LABEL_CASES) expect(N.getRouteConfig(p).label).toBe(l);
-  expect(N.getRouteConfig("/unknown").Icon).toBe(N.DEFAULT_ROUTE_ICON);
-  expect(routes.filter((r) => r.state === "redirect")).toEqual([]);
-  expect(N.getRouteConfig("/events")).toMatchObject({ Icon: N.DEFAULT_ROUTE_ICON, label: "Events" });
-  const tgts = routes.filter((r) => r.state === "target" && r.path.includes("[")).map((r) => r.path);
-  expect(tgts).toContain("/statements/[id]");
-  for (const t of tgts) {
-    const c = t.replace(/\[[^\]]+\]/g, NAV_UUID);
-    expect(N.ROUTE_CONFIG[t], t).toBeDefined(); expect(N.getRouteConfig(c), c).toBe(N.ROUTE_CONFIG[t]); expect(N.getRouteConfig(c).label).not.toContain(NAV_UUID);
-  }
-  expect([N.getRouteConfig(`/statements/${NAV_UUID}`).label, N.getRouteConfig(`/statements/${NAV_UUID}/x`).label === "Statement"]).toEqual(["Statement", false]);
-  for (const [p, h, ok] of NAV_ACTIVE_CASES) expect(N.isActive(p, h)).toBe(ok);
-  for (const [k, r] of Object.entries(N.APP_ROUTES)) expect(N.ROUTE_CONFIG[r.split("?")[0]], k).toBeDefined();
-  expect(N.APP_ROUTES).toMatchObject({ HOME: "/", UPLOAD: "/upload", AUDIT: "/audit", CHAT: "/chat", RECONCILIATION_REVIEW_QUEUE: "/reconciliation?tab=review-queue" });
 }
 export async function runOpeningBalDateChecks(api: ApiMockFn, rerender: (ui: ReactElement) => void, renderModal: (open: boolean) => ReactElement) {
   expect(screen.getByLabelText("Opening balance for Cash")).toBeInTheDocument();

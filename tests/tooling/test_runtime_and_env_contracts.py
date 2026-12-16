@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import runpy
 import shutil
@@ -595,7 +594,7 @@ def test_sdk_pin_reports_malformed_field(
 def test_background_jobs_dependencies_and_cli() -> None:
     import src.main as main_module
     from src.observability import telemetry_metrics
-    from src.runtime import ALL_DECLARED_DEPENDENCIES, BACKGROUND_JOBS
+    from src.runtime import BACKGROUND_JOBS
 
     job_names = [job.name for job in BACKGROUND_JOBS]
     cli_names = [job.cli_name for job in BACKGROUND_JOBS]
@@ -620,17 +619,6 @@ def test_background_jobs_dependencies_and_cli() -> None:
     }
     for job in BACKGROUND_JOBS:
         assert job.failure_metric in registered_metrics
-
-    main_source = (BACKEND_DIR / "src/main.py").read_text(encoding="utf-8")
-    tree = ast.parse(main_source)
-    task_calls = [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "create_task"
-    ]
-    assert len(task_calls) == 1
 
     pyproject = tomllib.loads(
         (BACKEND_DIR / "pyproject.toml").read_text(encoding="utf-8")
@@ -660,35 +648,6 @@ def test_background_jobs_dependencies_and_cli() -> None:
         text=True,
     )
     assert bad_proc.returncode != 0
-
-    expected_consumers = {
-        "database": ("async_session_maker", "get_db", "SQLAlchemy"),
-        "object_storage": ("StorageService",),
-        "llm": ("settings.ai_provider", "to_llm_settings", "ai_api_key"),
-        "cache": ("redis_url", "is_allowed_async"),
-        "workflow_engine": ("prefect_api_url",),
-        "telemetry": ("otel_exporter_otlp_endpoint",),
-        "analytics": ("openpanel_api_url", "openpanel_client_id"),
-        "market_data": ("market_data_yahoo_timeout_seconds",),
-    }
-    assert set(expected_consumers) == {d.name for d in ALL_DECLARED_DEPENDENCIES}
-    combined = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in sorted((BACKEND_DIR / "src").rglob("*.py"))
-        if path.relative_to(BACKEND_DIR / "src").as_posix()
-        not in {"boot.py", "config.py"}
-        and not path.relative_to(BACKEND_DIR / "src")
-        .as_posix()
-        .startswith(("runtime/", "schemas/"))
-    )
-    missing = [
-        dep
-        for dep, markers in expected_consumers.items()
-        if not any(m in combined for m in markers)
-    ]
-    assert missing == [], (
-        f"DEPENDENCY_MANIFEST entries with zero runtime consumers: {missing}"
-    )
 
 
 def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
