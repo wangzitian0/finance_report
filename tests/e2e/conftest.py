@@ -42,6 +42,23 @@ from tests.e2e.e2e_rate_limit import (
 _BENIGN_BROWSER_NOISE = ("cloudflareinsights.com", "static.cloudflareinsights.com")
 
 
+def discover_readonly_main_routes() -> tuple[str, ...]:
+    """Discover every static authenticated page route under ``apps/frontend/src/app/(main)``."""
+    app_main_dir = ROOT / "apps" / "frontend" / "src" / "app" / "(main)"
+    routes: list[str] = []
+    for page_file in sorted(app_main_dir.rglob("page.tsx")):
+        rel_parts = page_file.relative_to(app_main_dir).parts[:-1]
+        if any("[" in part for part in rel_parts):
+            continue
+        visible_parts = [
+            part
+            for part in rel_parts
+            if not (part.startswith("(") and part.endswith(")"))
+        ]
+        routes.append("/" if not visible_parts else "/" + "/".join(visible_parts))
+    return tuple(sorted(set(routes)))
+
+
 def resolve_test_env(
     test_env: str | None = None,
     environment: str | None = None,

@@ -9,24 +9,11 @@ import pytest
 from playwright.async_api import Page, expect
 
 from tests.e2e._journey_helpers import e2e_tls_verify
-from tests.e2e.conftest import ROOT, TestConfig, is_strict_or_ci
-
-
-def _discover_readonly_main_routes() -> tuple[str, ...]:
-    """Discover every static authenticated page route under ``apps/frontend/src/app/(main)``."""
-    app_main_dir = ROOT / "apps" / "frontend" / "src" / "app" / "(main)"
-    routes: list[str] = []
-    for page_file in sorted(app_main_dir.rglob("page.tsx")):
-        rel_parts = page_file.relative_to(app_main_dir).parts[:-1]
-        if any("[" in part for part in rel_parts):
-            continue
-        visible_parts = [
-            part
-            for part in rel_parts
-            if not (part.startswith("(") and part.endswith(")"))
-        ]
-        routes.append("/" if not visible_parts else "/" + "/".join(visible_parts))
-    return tuple(sorted(set(routes)))
+from tests.e2e.conftest import (
+    TestConfig,
+    discover_readonly_main_routes,
+    is_strict_or_ci,
+)
 
 
 @pytest.mark.e2e
@@ -105,7 +92,7 @@ async def test_production_authenticated_readonly_when_configured(
     await expect(
         page.get_by_role("region", name="Three-statement cockpit")
     ).to_be_visible(timeout=15000)
-    secondary_routes = [r for r in _discover_readonly_main_routes() if r != "/"]
+    secondary_routes = [r for r in discover_readonly_main_routes() if r != "/"]
     assert len(secondary_routes) >= 6, secondary_routes
     for route in secondary_routes:
         resp = await page.goto(f"{app_url}{route}", wait_until="domcontentloaded")

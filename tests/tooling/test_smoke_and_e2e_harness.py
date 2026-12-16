@@ -1806,8 +1806,7 @@ def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> No
     prod_readonly_smoke fails closed without optional_env bypass."""
     from infra2_sdk.delivery import RuntimeHooksManifest
 
-    from tests.e2e.conftest import resolve_test_env
-    from tests.e2e.test_production_readonly_smoke import _discover_readonly_main_routes
+    from tests.e2e.conftest import discover_readonly_main_routes, resolve_test_env
 
     assert resolve_test_env(test_env="", environment="prod") == "production"
     assert resolve_test_env(test_env="", environment="") == "staging"
@@ -1822,7 +1821,7 @@ def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> No
         mp.delenv("ENVIRONMENT", raising=False)
         assert resolve_test_env() == "staging"
 
-    routes = _discover_readonly_main_routes()
+    routes = discover_readonly_main_routes()
     assert len(routes) >= 8
     assert "/" in routes and "/reports" in routes and "/reconciliation" in routes
     assert "/statements" not in routes
