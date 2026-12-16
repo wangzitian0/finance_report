@@ -1502,9 +1502,9 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     ):
         req = SimpleNamespace(
             node=SimpleNamespace(
-                get_closest_marker=lambda name, m=markers: object()
-                if name in m
-                else None
+                get_closest_marker=lambda name, m=markers: (
+                    object() if name in m else None
+                )
             )
         )
         gen = e2e_conftest.authenticated_page_unique.__wrapped__(MagicMock(), req)
@@ -1799,3 +1799,37 @@ async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_withou
     assert any(method == "GET" and url.endswith("/document") for method, url in calls)
     assert any(method == "POST" and url.endswith("/runs") for method, url in calls)
     assert runs_polls == 3
+
+
+def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> None:
+    """#3439: resolve_test_env maps ENVIRONMENT=prod|production to production and
+    prod_readonly_smoke fails closed without optional_env bypass."""
+    from infra2_sdk.delivery import RuntimeHooksManifest
+
+    from tests.e2e.conftest import resolve_test_env
+    from tests.e2e.test_production_readonly_smoke import _discover_readonly_main_routes
+
+    assert resolve_test_env(test_env="", environment="prod") == "production"
+    assert resolve_test_env(test_env="", environment="") == "staging"
+    assert resolve_test_env(test_env="custom", environment="prod") == "custom"
+    # Verify fallback to ENVIRONMENT when TEST_ENV is unset.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv("TEST_ENV", raising=False)
+        mp.setenv("ENVIRONMENT", "prod")
+        assert resolve_test_env() == "production"
+        mp.setenv("ENVIRONMENT", "production")
+        assert resolve_test_env() == "production"
+        mp.delenv("ENVIRONMENT", raising=False)
+        assert resolve_test_env() == "staging"
+
+    routes = _discover_readonly_main_routes()
+    assert len(routes) >= 8
+    assert "/" in routes and "/reports" in routes and "/reconciliation" in routes
+    assert "/statements" not in routes
+
+    hooks = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")
+    smoke = next(row for row in hooks.checks if row.id == "prod_readonly_smoke")
+    assert smoke.writes is False
+    assert "STRICT_E2E_GATES=1" in smoke.argv
+    assert list(smoke.required_env) == ["PROD_SMOKE_EMAIL", "PROD_SMOKE_PASSWORD"]
+    assert list(smoke.optional_env) == []

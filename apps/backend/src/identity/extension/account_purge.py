@@ -49,6 +49,8 @@ PERSISTENT_TEST_EMAILS: frozenset[str] = frozenset(
         "qa_real_statements@test.example.com",
         "qa-staging-verify@test.example.com",
         "ux-cockpit-demo@zitian.party",
+        "staging-smoke@zitian.party",
+        "prod-smoke@zitian.party",
         "test@g.cn",
     }
 )
