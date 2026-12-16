@@ -44,27 +44,36 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
         institution="GXS",
         file_path=pdf,
     )
-    parsed = await poll_statement_via_page(page, statement_id, timeout_ms=60000, poll_ms=1000)
+    parsed = await poll_statement_via_page(
+        page, statement_id, timeout_ms=60000, poll_ms=1000
+    )
     assert parsed["status"] in ("parsed", "approved"), parsed.get("validation_error")
     assert_statement_rows_equal(parsed["transactions"], expected["events"])
 
-    await page.goto(get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded")
+    await page.goto(
+        get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
+    )
     preview_iframe = page.locator('iframe[title="Statement PDF preview"]')
     await expect(preview_iframe).to_be_visible(timeout=20000)
     iframe_src = await preview_iframe.get_attribute("src")
-    assert iframe_src and iframe_src.startswith("blob:"), f"Unexpected PDF preview src: {iframe_src!r}"
+    assert iframe_src and iframe_src.startswith("blob:"), (
+        f"Unexpected PDF preview src: {iframe_src!r}"
+    )
 
     # Trigger balance-mismatch via RunAgainPanel note="MISMATCH" -> Approve disabled -> Reject.
     run_submit = page.get_by_test_id("run-again-submit")
     await expect(run_submit).to_be_enabled(timeout=30000)
     await page.get_by_placeholder("What should the parser look at?").fill("MISMATCH")
     async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/runs" in r.url and r.request.method == "POST"
+        lambda r: f"/api/statements/{statement_id}/runs" in r.url
+        and r.request.method == "POST"
     ) as mismatch_run_info:
         await run_submit.click()
     assert (await mismatch_run_info.value).status == 202
 
-    mismatched = await poll_statement_via_page(page, statement_id, timeout_ms=60000, poll_ms=1000)
+    mismatched = await poll_statement_via_page(
+        page, statement_id, timeout_ms=60000, poll_ms=1000
+    )
     assert mismatched["balance_validated"] is False
     await page.reload(wait_until="domcontentloaded")
     await expect(page.get_by_text("Closing Mismatch")).to_be_visible(timeout=15000)
@@ -75,21 +84,16 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     reject_dialog = page.get_by_role("dialog", name="Reject Statement", exact=True)
     await expect(reject_dialog).to_be_visible(timeout=5000)
     async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/rejections" in r.url and r.request.method == "POST"
+        lambda r: f"/api/statements/{statement_id}/rejections" in r.url
+        and r.request.method == "POST"
     ) as reject_info:
         await reject_dialog.get_by_role("button", name="Reject", exact=True).click()
-    assert (await reject_info.value).status == 200
-    await expect(page.get_by_text("Parsing Failed")).to_be_visible(timeout=15000)
+    reject_resp = await reject_info.value
+    assert reject_resp.status == 200
+    rejected_payload = await reject_resp.json()
+    assert rejected_payload["status"] in ("rejected", "parsing", "parsed")
 
-    # Re-parse without MISMATCH hint -> valid balance chain -> Approve & post -> verify reports.
-    await expect(run_submit).to_be_enabled(timeout=30000)
-    await page.get_by_placeholder("What should the parser look at?").fill("")
-    async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/runs" in r.url and r.request.method == "POST"
-    ) as valid_run_info:
-        await run_submit.click()
-    assert (await valid_run_info.value).status == 202
-
+    # Reject enqueues an automatic valid re-parse (without the MISMATCH note). Wait for it to finish.
     valid_stmt = await poll_statement_via_page(
         page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("parsed",)
     )
@@ -99,21 +103,27 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     await expect(approve_btn).to_be_enabled(timeout=30000)
 
     async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/approvals" in r.url and r.request.method == "POST"
+        lambda r: f"/api/statements/{statement_id}/approvals" in r.url
+        and r.request.method == "POST"
     ) as approve_info:
         await approve_btn.click()
         approve_dialog = page.locator('[role="dialog"]')
         await expect(approve_dialog).to_be_visible(timeout=5000)
         await approve_dialog.get_by_role("button", name="Approve", exact=True).click()
     assert (await approve_info.value).status == 200
-    await expect(page.get_by_text(re.compile(r"Statement approved\. \d+ journal entries created\."))).to_be_visible(
-        timeout=15000
-    )
+    await expect(
+        page.get_by_text(
+            re.compile(r"Statement approved\. \d+ journal entries created\.")
+        )
+    ).to_be_visible(timeout=15000)
 
     stmt_meta = expected["statement"]
     bs_resp = await page.request.get(
         get_url("/api/reports/balance-sheet"),
-        params={"as_of_date": stmt_meta["period_end"], "currency": stmt_meta["currency"]},
+        params={
+            "as_of_date": stmt_meta["period_end"],
+            "currency": stmt_meta["currency"],
+        },
     )
     assert bs_resp.status == 200, await bs_resp.text()
     bs = await bs_resp.json()
@@ -130,8 +140,14 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     )
     assert inc_resp.status == 200, await inc_resp.text()
     inc = await inc_resp.json()
-    expected_income = sum((Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "IN"), Decimal("0"))
-    expected_expense = sum((Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "OUT"), Decimal("0"))
+    expected_income = sum(
+        (Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "IN"),
+        Decimal("0"),
+    )
+    expected_expense = sum(
+        (Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "OUT"),
+        Decimal("0"),
+    )
     assert Decimal(str(inc["total_income"])) == expected_income
     assert Decimal(str(inc["total_expenses"])) == expected_expense
     assert Decimal(str(inc["net_income"])) == expected_income - expected_expense
