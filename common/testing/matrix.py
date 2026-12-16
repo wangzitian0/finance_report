@@ -149,6 +149,23 @@ def _e2e(
 
 
 E2E_ROWS: tuple[E2ERow, ...] = (
+    # LPT order for core_e2e (-n 3): schedule the multi-statement Prefect-worker
+    # journeys immediately so they do not start after 70-90s of fast UI smoke tests.
+    _e2e(
+        "test_twelve_month_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey proof UC-06/UC-42 (#2370): deterministic core_e2e.",
+    ),
+    _e2e(
+        "test_sparse_then_fill_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey proof UC-06/UC-43/UC-45 (#2976): deterministic core_e2e.",
+    ),
+    _e2e(
+        "test_transfer_processing_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey proof UC-27/UC-28 (#2384): deterministic core_e2e.",
+    ),
     _e2e(
         "test_home_shell_and_cockpit_journey.py",
         reason="everyday-user shell and Three-Statement Cockpit proof; authenticated browser + live backend.",
@@ -176,11 +193,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         (NEEDS_LLM_PROVIDER,),
         "Real AI/OCR provider (llm marker); staging canary corpus.",
     ),
-    _e2e(
-        "test_transfer_processing_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-27/UC-28 (#2384): deterministic core_e2e.",
-    ),
     _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
     _e2e("test_statement_full_journey.py", (NEEDS_LLM_PROVIDER,)),
     _e2e(
@@ -192,16 +204,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "test_opening_balance_browser_journey.py",
         (NEEDS_DEPLOYED_ENV,),
         "Core-journey proof UC-04 (#2383): deterministic core_e2e.",
-    ),
-    _e2e(
-        "test_twelve_month_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-42 (#2370): deterministic core_e2e.",
-    ),
-    _e2e(
-        "test_sparse_then_fill_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-43/UC-45 (#2976): deterministic core_e2e.",
     ),
     _e2e(
         "test_confidence_metrics_journey.py",
