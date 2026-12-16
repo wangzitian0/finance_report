@@ -28,7 +28,26 @@ test.describe("FE telemetry + analytics emission (#1169)", () => {
         body: "{}",
       });
     });
-    await installApiMocks(page, "t", {});
+    await installApiMocks(page, "t", {
+      "/api/workflow/status": {
+        primary_state: "ready",
+        next_action: {
+          type: "upload",
+          count: 0,
+          href: "/upload",
+          label: "Upload statements",
+          summary: "Ready",
+        },
+        report_readiness: {
+          state: "ready",
+          blocking_count: 0,
+          href: "/reports/package",
+        },
+        event_counts: { unread: 0, action_required: 0, blocked: 0 },
+        active_session: null,
+      },
+      "/api/statements": { items: [], total: 0 },
+    });
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect
       .poll(() =>

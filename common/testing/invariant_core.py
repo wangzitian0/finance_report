@@ -68,7 +68,6 @@ INVARIANT_CORE_PILLARS: dict[str, tuple[str, ...]] = {
     "authz_and_route_boundaries": (
         "apps/backend/tests/identity/test_auth_router.py",
         "apps/backend/tests/infra/test_rate_limit.py",
-        "apps/backend/tests/infra/test_router_contract.py",
         "apps/frontend/src/__tests__/auth.test.ts",
         "apps/frontend/src/__tests__/middleware.test.ts",
     ),

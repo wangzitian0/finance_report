@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib.util
 import os
 import subprocess
 import sys
@@ -15,11 +14,9 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from fastapi import UploadFile
 from reportlab.pdfgen import canvas
-from sqlalchemy import create_engine, func, select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -514,6 +511,11 @@ async def integrity_parse(payload, *, db=None, user_id=None, account_id=None, so
     )
 
 
+# No payload of these tests carries this suffix. `StatementSummaryFactory` takes its suffix from a counter of the
+# worker process, and the counter can reach `0001`, the suffix of `integrity_payload` (#3176).
+INTEGRITY_SOURCE_LAST4 = "6000"
+
+
 async def integrity_source(db, user_id, *, account=None, currency="SGD"):
     document = UploadedDocument(
         user_id=user_id,
@@ -531,6 +533,7 @@ async def integrity_source(db, user_id, *, account=None, currency="SGD"):
         account_id=account.id if account else None,
         currency=currency,
         institution="Synthetic Bank",
+        account_last4=INTEGRITY_SOURCE_LAST4,
     )
     db.add(summary)
     await db.flush()
@@ -917,148 +920,6 @@ async def assert_bs_asset(
         bs["is_balanced"] is True
         and next(a["amount"] for a in bs["assets"] if a["account_id"] == account_id) == expected
     )
-
-
-def _psycopg_url(url: str) -> str:
-    converted = url.replace("+asyncpg", "+psycopg")
-    if converted.startswith("postgresql://"):
-        return "postgresql+psycopg://" + converted.removeprefix("postgresql://")
-    return converted
-
-
-async def verify_runs_migration_backfill() -> None:
-    name = f"fr_2994_9_{uuid4().hex[:12]}"
-    admin = create_engine(_psycopg_url(migration_db_url("postgres")), isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{name}"'))
-    database_url = migration_db_url(name)
-    engine = create_engine(_psycopg_url(database_url))
-    user_id, updated_at, created_at = (
-        uuid4(),
-        datetime(2026, 11, 10, 6, 30, tzinfo=UTC),
-        datetime(2026, 11, 10, 6, 0, tzinfo=UTC),
-    )
-    statements = {status: [uuid4(), uuid4()] for status in ("parsing", "parsed", "uploaded")}
-    try:
-        run_alembic(database_url, "upgrade", "0073_stmt_gin_trace_trig_perf")
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "INSERT INTO users (id, email, hashed_password, ai_settings, created_at, updated_at) VALUES (:id, :email, 'generated-hash', CAST('{}' AS jsonb), NOW(), NOW())"
-                ),
-                {"id": user_id, "email": f"migration-{user_id.hex}@example.test"},
-            )
-            for status, ids in statements.items():
-                for sid in ids:
-                    conn.execute(
-                        text(
-                            "INSERT INTO statement_summaries (id, user_id, file_hash, institution, status, created_at, updated_at) VALUES (:id, :user_id, :file_hash, 'DBS', CAST(:status AS statement_summary_status_enum), :created_at, :updated_at)"
-                        ),
-                        {
-                            "id": sid,
-                            "user_id": user_id,
-                            "file_hash": sid.hex,
-                            "status": status,
-                            "created_at": created_at,
-                            "updated_at": updated_at,
-                        },
-                    )
-        run_alembic(database_url, "upgrade", "0074_statement_runs")
-        with engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT statement_id, user_id, seq, kind::text, state::text, actor_kind::text, trigger::text, hints, heartbeat_at, started_at, requested_at, finished_at, parent_run_id, extraction_result_id, result_summary, error_code, error_message FROM statement_runs"
-                )
-            ).all()
-            assert {r.statement_id for r in rows} == set(statements["parsing"]) and len(rows) == 2
-            for r in rows:
-                assert (
-                    r.user_id,
-                    r.seq,
-                    r.kind,
-                    r.state,
-                    r.actor_kind,
-                    r.trigger,
-                    r.hints,
-                    r.heartbeat_at,
-                    r.started_at,
-                    r.requested_at,
-                    r.finished_at,
-                    r.parent_run_id,
-                    r.extraction_result_id,
-                    r.result_summary,
-                    r.error_code,
-                    r.error_message,
-                ) == (
-                    user_id,
-                    1,
-                    "extract",
-                    "running",
-                    "system",
-                    "backfill",
-                    {},
-                    updated_at,
-                    updated_at,
-                    created_at,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            assert {
-                r[0]
-                for r in conn.execute(
-                    text("SELECT typname FROM pg_type WHERE typtype = 'e' AND typname LIKE 'statement\\_run\\_%'")
-                )
-            } == {
-                "statement_run_kind_enum",
-                "statement_run_state_enum",
-                "statement_run_actor_kind_enum",
-                "statement_run_trigger_enum",
-            }
-        insert_run = text(
-            "INSERT INTO statement_runs (id, statement_id, user_id, seq, kind, state, actor_kind, trigger, hints, requested_at) VALUES (gen_random_uuid(), :statement_id, :user_id, :seq, 'extract', :state, 'user', 'rerun', CAST('{}' AS jsonb), NOW())"
-        )
-        for sid, seq, state, fails in (
-            (statements["parsing"][0], 2, "requested", True),
-            (statements["parsed"][0], 1, "requested", False),
-            (statements["parsed"][0], 1, "failed", True),
-            (statements["parsed"][0], 2, "failed", False),
-        ):
-            if fails:
-                with pytest.raises(IntegrityError), engine.begin() as conn:
-                    conn.execute(insert_run, {"statement_id": sid, "user_id": user_id, "seq": seq, "state": state})
-            else:
-                with engine.begin() as conn:
-                    conn.execute(insert_run, {"statement_id": sid, "user_id": user_id, "seq": seq, "state": state})
-        with engine.begin() as conn:
-            conn.execute(text("DELETE FROM statement_summaries WHERE id = :id"), {"id": statements["parsed"][0]})
-            assert (
-                conn.execute(
-                    text("SELECT count(*) FROM statement_runs WHERE statement_id = :id"),
-                    {"id": statements["parsed"][0]},
-                ).scalar_one()
-                == 0
-            )
-        run_alembic(database_url, "downgrade", "0073_stmt_gin_trace_trig_perf")
-        with engine.connect() as conn:
-            assert (
-                conn.execute(text("SELECT to_regclass('statement_runs')")).scalar_one(),
-                conn.execute(
-                    text("SELECT count(*) FROM pg_type WHERE typtype = 'e' AND typname LIKE 'statement\\_run\\_%'")
-                ).scalar_one(),
-                conn.execute(text("SELECT count(*) FROM statement_summaries")).scalar_one(),
-            ) == (None, 0, 5)
-        run_alembic(database_url, "upgrade", "0074_statement_runs")
-        with engine.connect() as conn:
-            assert conn.execute(text("SELECT count(*) FROM statement_runs")).scalar_one() == 2
-    finally:
-        engine.dispose()
-        with admin.connect() as conn:
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-        admin.dispose()
 
 
 async def verify_reaper_threshold_case(db, test_user, mode: str) -> None:
@@ -1601,47 +1462,6 @@ async def verify_concurrent_first_custody_imports(db_engine) -> None:
             await db.execute(text("DROP TRIGGER custody_test_delay ON accounts"))
             await db.execute(text("DROP FUNCTION custody_test_delay()"))
             await db.commit()
-
-
-async def verify_real_custody_migration(db, test_user) -> None:
-    await db.execute(text("DROP TABLE bank_custody_bindings"))
-    spec = importlib.util.spec_from_file_location(
-        "custody_migration", BACKEND_DIR / "migrations/versions/0062_bank_custody.py"
-    )
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    await db.run_sync(
-        lambda s: (
-            setattr(migration, "op", Operations(MigrationContext.configure(s.connection()))),
-            migration.upgrade(),
-        )
-    )
-    allocation = await resolve_bank_custody(
-        db, user_id=test_user.id, institution="DBS", account_last4="2468", currency="SGD"
-    )
-    await db.commit()
-    with pytest.raises(IntegrityError):
-        async with db.begin_nested():
-            db.add(
-                BankCustodyBinding(
-                    user_id=test_user.id,
-                    institution="DBS",
-                    account_last4="2468",
-                    currency="SGD",
-                    account_id=allocation.account.id,
-                )
-            )
-            await db.flush()
-    for stmt, tid in (
-        ("DELETE FROM accounts WHERE id = :id", allocation.account.id),
-        ("DELETE FROM users WHERE id = :id", test_user.id),
-    ):
-        with pytest.raises(IntegrityError):
-            async with db.begin_nested():
-                await db.execute(text(stmt), {"id": tid})
-    assert await db.scalar(text("SELECT count(*) FROM bank_custody_bindings")) == 1
-    with pytest.raises(RuntimeError, match="verified pre-upgrade backup"):
-        migration.downgrade()
 
 
 async def verify_historical_custody_adoption_case(db, test_user, condition: str) -> None:

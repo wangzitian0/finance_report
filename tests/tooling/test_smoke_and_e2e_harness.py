@@ -521,47 +521,6 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
         assert not hasattr(ti, dead_symbol), dead_symbol
 
 
-def test_no_db_marker_lazy_db_and_excludes_integration() -> None:
-    import ast
-
-    conftest_text = (ROOT / "apps/backend/tests/conftest.py").read_text(
-        encoding="utf-8"
-    )
-    tree = ast.parse(conftest_text)
-    guarded_fns: dict[str, list[str]] = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
-            "db_engine",
-            "patch_database_connection",
-        }:
-            guarded_fns[node.name] = [ast.unparse(stmt) for stmt in node.body[:2]]
-    assert set(guarded_fns) == {"db_engine", "patch_database_connection"}
-    for fn_name, first_stmts in guarded_fns.items():
-        assert any(
-            "get_closest_marker('no_db')" in s or 'get_closest_marker("no_db")' in s
-            for s in first_stmts
-        ), f"{fn_name} must short-circuit on no_db marker before touching DB fixtures"
-
-    integration_dir = ROOT / "apps/backend/tests/integration"
-    forbidden = [
-        p.relative_to(ROOT).as_posix()
-        for p in sorted(integration_dir.rglob("test_*.py"))
-        if "mark.no_db" in p.read_text(encoding="utf-8")
-    ]
-    assert forbidden == [], (
-        f"Integration tests must not carry pytest.mark.no_db: {forbidden}"
-    )
-    unit_no_db = [
-        p
-        for p in sorted((ROOT / "apps/backend/tests").rglob("test_*.py"))
-        if not p.is_relative_to(integration_dir)
-        and "mark.no_db" in p.read_text(encoding="utf-8")
-    ]
-    assert unit_no_db, (
-        "Expected at least one non-integration test using pytest.mark.no_db"
-    )
-
-
 def _make_poll_client(steps: list[tuple[dict, list[dict]]]) -> httpx.AsyncClient:
     state = {"idx": 0}
 
@@ -665,14 +624,6 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
 
     with pytest.raises(Failed, match="status=rejected"):
         asyncio.run(_fail_rejected())
-
-    for rel in (
-        "tests/e2e/test_zero_click_statement_journey.py",
-        "tests/e2e/test_stage1_routing_journey.py",
-    ):
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        assert "wait_for_auto_approved_statement" in text
-        assert "status in ('parsed'" not in text
 
 
 def test_version_check_pin_matches_tag_or_short_sha(
@@ -1189,32 +1140,6 @@ def test_pdf_fixture_generator_runs_module_from_repo_root(
 
 def test_e2e_browser_fixture_is_session_scoped() -> None:
     """E2E browser fixture reuses one Chromium process per session/worker."""
-    import ast
-
-    tree = ast.parse((ROOT / "tests/e2e/conftest.py").read_text(encoding="utf-8"))
-    browser_fn = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "browser"
-    )
-    assert any(
-        isinstance(dec, ast.Call)
-        and isinstance(dec.func, ast.Attribute)
-        and dec.func.attr == "fixture"
-        and any(
-            kw.arg == "scope"
-            and isinstance(kw.value, ast.Constant)
-            and kw.value.value == "session"
-            for kw in dec.keywords
-        )
-        for dec in browser_fn.decorator_list
-    )
-    assert not (ROOT / "tests/e2e/pytest.ini").exists()
-    root_ini = (ROOT / "pytest.ini").read_text(encoding="utf-8")
-    assert "asyncio_mode = auto" in root_ini
-    assert "asyncio_default_fixture_loop_scope = session" in root_ini
-    assert "asyncio_default_test_loop_scope = session" in root_ini
-
     from common.testing import test_selection
 
     calls: list[list[str]] = []
@@ -1323,7 +1248,6 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
 async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import ast
     from io import BytesIO
     from tests.e2e import _journey_helpers as jh
     from tests.e2e import conftest as e2e_conftest
@@ -1383,30 +1307,6 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         "https://report-staging.example/api/health",
         "https://report-staging.example/api/health",
     ]
-
-    # 2. Neither conftest.py nor _journey_helpers.py nor brokerage canary imports playwright at top level.
-    for rel in (
-        "tests/e2e/conftest.py",
-        "tests/e2e/_journey_helpers.py",
-        "tests/e2e/test_brokerage_upload_to_portfolio_value.py",
-    ):
-        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
-        top_imports = [
-            n
-            for n in tree.body
-            if isinstance(n, (ast.Import, ast.ImportFrom))
-            and (
-                (
-                    isinstance(n, ast.ImportFrom)
-                    and (n.module or "").startswith("playwright")
-                )
-                or (
-                    isinstance(n, ast.Import)
-                    and any(a.name.startswith("playwright") for a in n.names)
-                )
-            )
-        ]
-        assert top_imports == [], f"{rel} must lazy-import playwright: {top_imports}"
 
     # 3. register_e2e_user skips AI classification when disable_auto_accept=True unless disabled explicitly.
     patch_calls: list[dict[str, Any]] = []

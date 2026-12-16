@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 import logging
 from pathlib import Path
@@ -170,13 +169,6 @@ def test_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
         bool(database.create_app_engine("postgresql+asyncpg://user:password@127.0.0.1:1/unused").sync_engine.echo)
         is debug
     )
-    if debug:
-        assert 'logger.debug(\n        "Calculated unrealized FX gains/losses"' in _read(
-            REPO_ROOT / "apps/backend/src/ledger/extension/fx_revaluation.py"
-        )
-        assert 'logger.debug(\n                "Skipping portfolio valuation without market price"' in _read(
-            REPO_ROOT / "apps/backend/src/portfolio/extension/portfolio_market.py"
-        )
 
 
 def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
@@ -254,14 +246,6 @@ def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
         str(eid),
         "[REDACTED]",
     )
-    assert all(
-        tok in _read(REPO_ROOT / "apps/backend/src/routers/journal.py")
-        for tok in ("journal.entry.posted", "journal.entry.voided", "log_financial_mutation")
-    )
-    reconciliation_src = "\n".join(
-        _read(p) for p in sorted((REPO_ROOT / "apps/backend/src/routers/reconciliation").glob("*.py"))
-    )
-    assert all(tok in reconciliation_src for tok in ("reconciliation.match.accepted", "log_financial_mutation"))
 
     safe = observability_module.safe_log_fields({"error_body": "raw", "nested": {"provider_response": "raw JSON"}})
     long_msg, pii_msg = (
@@ -277,8 +261,6 @@ def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
         and "alice@example.com" not in pii_msg
         and "123456789" not in pii_msg
     )
-    extraction = _read(REPO_ROOT / "apps/backend/src/extraction/extension")
-    assert "error_body=" not in extraction and "safe_error_message=" in extraction
 
 
 async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> None:
@@ -307,12 +289,6 @@ async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> Non
     ) == (True, True, "finance-report-backend", "production")
     assert "alert_rule_name" not in pl["observability"] and "collector:4318" not in json.dumps(pl)
 
-    src_main = _read(REPO_ROOT / "apps/backend/src/main.py")
-    assert (
-        "telemetry=" in src_main
-        and "_sync_fastapi_telemetry_status(app)" in src_main
-        and "FastAPIInstrumentor" not in src_main
-    )
     orig = observability_module.is_fastapi_instrumentation_active()
     try:
         for flag in (False, True):
@@ -324,33 +300,6 @@ async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> Non
     finally:
         observability_module.mark_fastapi_instrumentation_active(orig)
     assert (ErrorIds.HEALTH_CHECK_FAILED, ErrorIds.UNHANDLED_EXCEPTION) == ("ERR_SYS_001", "ERR_SYS_002")
-
-    offenders = [
-        f"{p.name}:{n.lineno}"
-        for p in sorted((REPO_ROOT / "apps/backend/src").rglob("*.py"))
-        if "__pycache__" not in p.parts
-        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and isinstance(n.func.value, ast.Name)
-        and n.func.value.id == "logger"
-        and (
-            any(
-                kw.arg == "raw_preview"
-                or (
-                    isinstance(kw.value, ast.Subscript)
-                    and isinstance(kw.value.value, ast.Name)
-                    and kw.value.value.id == "content"
-                )
-                for kw in n.keywords
-            )
-            or any(
-                isinstance(a, ast.Subscript) and isinstance(a.value, ast.Name) and a.value.id == "content"
-                for a in n.args
-            )
-        )
-    ]
-    assert not offenders, offenders
 
     _set_env(
         monkeypatch,

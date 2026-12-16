@@ -832,11 +832,11 @@ jobs:
             python -m common.testing.invariant_core \
               --junit-dir telemetry-inputs/junit \
               --output invariant-core-summary.json \
-              "${EXPECT_ARGS[@]}" || true
+              "${EXPECT_ARGS[@]}" --fail-on-error
           else
             python -m common.testing.invariant_core \
               --junit-dir telemetry-inputs/junit \
-              --output invariant-core-summary.json || true
+              --output invariant-core-summary.json
           fi
 
       - name: Check job status

@@ -104,10 +104,3 @@ export function declaredInvalidations(flow: string): readonly QueryKey[] {
   }
   return rule.invalidates;
 }
-export function declaredMutationCountByFile(): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const rule of MUTATION_INVALIDATION_MATRIX) {
-    counts.set(rule.file, (counts.get(rule.file) ?? 0) + 1);
-  }
-  return counts;
-}

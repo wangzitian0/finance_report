@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
-
-FLOWS_SSOT_PATH = Path(__file__).resolve().parents[2] / "common/meta/flows/user_cases_ssot.json"
 
 
 @dataclass
@@ -20,65 +16,104 @@ class CaseResult:
     error_message: str | None = None
 
 
-def _read_registry(path: Path) -> list[dict[str, Any]]:
-    try:
-        domains = json.loads(path.read_text(encoding="utf-8"))["domains"]
-        if not isinstance(domains, list):
-            raise TypeError("domains must be a list")
-        return domains
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
+UC_TO_DOMAIN: dict[str, str] = {
+    "UC-01": "identity",
+    "UC-02": "identity",
+    "UC-03": "ledger",
+    "UC-04": "ledger",
+    "UC-22": "ledger",
+    "UC-24": "ledger",
+    "UC-25": "ledger",
+    "UC-26": "ledger",
+    "UC-28": "ledger",
+    "UC-05": "extraction",
+    "UC-06": "extraction",
+    "UC-07": "extraction",
+    "UC-08": "extraction",
+    "UC-09": "extraction",
+    "UC-10": "extraction",
+    "UC-12": "extraction",
+    "UC-13": "extraction",
+    "UC-14": "extraction",
+    "UC-15": "extraction",
+    "UC-16": "extraction",
+    "UC-18": "extraction",
+    "UC-19": "extraction",
+    "UC-20": "extraction",
+    "UC-21": "reconciliation",
+    "UC-23": "reconciliation",
+    "UC-27": "reconciliation",
+    "UC-29": "reconciliation",
+    "UC-30": "reconciliation",
+    "UC-31": "reconciliation",
+    "UC-49": "reconciliation",
+    "UC-32": "portfolio",
+    "UC-33": "portfolio",
+    "UC-34": "portfolio",
+    "UC-38": "portfolio",
+    "UC-39": "portfolio",
+    "UC-35": "pricing",
+    "UC-36": "pricing",
+    "UC-37": "pricing",
+    "UC-40": "reporting",
+    "UC-41": "reporting",
+    "UC-42": "reporting",
+    "UC-43": "reporting",
+    "UC-44": "reporting",
+    "UC-45": "reporting",
+    "UC-46": "reporting",
+    "UC-47": "reporting",
+    "UC-48": "reporting",
+    "UC-17": "advisor",
+    "UC-50": "advisor",
+    "UC-11": "workflow",
+}
 
+UC_TO_CASES: dict[str, list[str]] = {
+    "UC-05": ["1"],
+    "UC-06": ["1"],
+    "UC-07": ["2"],
+    "UC-12": ["5"],
+    "UC-13": ["1"],
+    "UC-14": ["2"],
+    "UC-16": ["2"],
+    "UC-17": ["1"],
+    "UC-21": ["2"],
+    "UC-22": ["2"],
+    "UC-23": ["2"],
+    "UC-24": ["5"],
+    "UC-25": ["5"],
+    "UC-27": ["3"],
+    "UC-29": ["3"],
+    "UC-30": ["4"],
+    "UC-31": ["3"],
+    "UC-32": ["5"],
+    "UC-34": ["5"],
+    "UC-35": ["5"],
+    "UC-36": ["5"],
+    "UC-42": ["1", "4", "6"],
+    "UC-43": ["1", "6"],
+    "UC-44": ["1"],
+    "UC-45": ["1"],
+    "UC-47": ["5"],
+    "UC-48": ["1", "5"],
+    "UC-49": ["2"],
+    "UC-50": ["1"],
+}
 
-def load_uc_to_domain(path: Path = FLOWS_SSOT_PATH) -> dict[str, str]:
-    try:
-        out: dict[str, str] = {}
-        for d in _read_registry(path):
-            domain_id = str(d["id"])
-            for uc in d.get("user_cases", ()):
-                uc_id = str(uc["uc_id"])
-                out[uc_id] = str(uc.get("driving_domain") or domain_id)
-        return out
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
-
-
-def load_uc_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
-    try:
-        out: dict[str, list[str]] = {}
-        for d in _read_registry(path):
-            for uc in d.get("user_cases", ()):
-                uc_id = str(uc["uc_id"])
-                cases = uc["benchmark_cases"]
-                if not isinstance(cases, list) or not all(isinstance(c, str) and c for c in cases):
-                    raise ValueError(f"Invalid benchmark_cases for item {uc_id}")
-                if not cases:
-                    continue
-                out[uc_id] = list(cases)
-        return out
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
-
-
-def load_domain_to_cases(path: Path = FLOWS_SSOT_PATH) -> dict[str, list[str]]:
-    try:
-        out: dict[str, list[str]] = {}
-        for d in _read_registry(path):
-            domain_id = str(d["id"])
-            collected: set[str] = set()
-            for uc in d.get("user_cases", ()):
-                for c in uc.get("benchmark_cases", ()):
-                    if isinstance(c, str) and c:
-                        collected.add(c)
-            out[domain_id] = sorted(collected, key=lambda c: (int(c), "") if c.isdigit() else (10**9, c))
-        return out
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"Cannot read the Domain/User-Case SSOT registry {path}: {type(exc).__name__}: {exc}") from exc
-
-
-UC_TO_DOMAIN: dict[str, str] = load_uc_to_domain()
-UC_TO_CASES: dict[str, list[str]] = load_uc_to_cases()
-DOMAIN_TO_CASES: dict[str, list[str]] = load_domain_to_cases()
+DOMAIN_TO_CASES: dict[str, list[str]] = {
+    "identity": [],
+    "ledger": ["2", "5"],
+    "extraction": ["1", "2", "5"],
+    "reconciliation": ["2", "3", "4"],
+    "portfolio": ["5"],
+    "pricing": ["5"],
+    "reporting": ["1", "4", "5", "6"],
+    "advisor": ["1"],
+    "workflow": [],
+    "security": [],
+    "platform": [],
+}
 
 
 def get_case_to_ucs() -> dict[str, set[str]]:

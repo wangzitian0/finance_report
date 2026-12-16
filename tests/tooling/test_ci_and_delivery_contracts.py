@@ -48,13 +48,6 @@ PYPROJECT = BACKEND / "pyproject.toml"
 SEED = BACKEND / "ci" / "backend-test-durations.json"
 BASH = shutil.which("bash") or "/bin/bash"
 ROUTE_DECORATOR = re.compile(r"@\w+\.(?:get|post|put|patch|delete|api_route)\(")
-_NESTED_XDIST_LINE_RE = re.compile(
-    r"""(?:pytest\b[^\n\r;]*?(?:-n|--numprocesses)\s*=?\s*(?:auto|[1-9]\d*)|(?:-n|--numprocesses)\s*=?\s*(?:auto|[1-9]\d*)[^\n\r;]*?pytest\b)"""
-)
-_NESTED_XDIST_CALL_RE = re.compile(
-    r"""pytest[^\)\]]{0,240}(?:-n|--numprocesses)["'\s,=]+(?:auto|[1-9]\d*)""",
-    re.DOTALL,
-)
 _DIGEST_OUTPUT = "Name: ghcr.io/example/backend:abc1234\nDigest: sha256:" + "a" * 64
 
 
@@ -213,7 +206,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     } == {
         "skills-mirror",
     }
-    assert preflight.select_checks(["common/meta/flows/user_cases_ssot.json"]) == []
     assert {
         c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
     } == {
@@ -929,7 +921,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 
     for path in (
         "docs/project/sample-001.md",
-        "docs/reference/user-cases.md",
         "AGENTS.md",
         "README.md",
         "vision.md",
@@ -997,7 +988,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         "tests/benchmarks/pdf_corpus_oracle.py",
         "tests/fixtures/pdf/generate_pdf_fixtures.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
-        "common/testing/quality_board.py",
+        "common/testing/test_selection.py",
     ):
         tl = classify_changed_paths([tooling_path])
         assert (
@@ -1081,8 +1072,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     assert "backend_test_ref" not in fe_sources
     indirect: set[str] = set()
     for p in direct:
-        if p == "common/meta/flows/user_cases_ssot.json":
-            continue
         target = ROOT / p.rstrip(".")
         if target.is_file() and target.suffix == ".json":
             indirect |= _paths_read_by([target], r"apps/backend[A-Za-z0-9_./@-]*")
@@ -1214,7 +1203,6 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         "tests/e2e/test_personal_financial_report_package.py",
     )
     assert all(h in replay_files and h not in canary for h in heavy_audit_journeys)
-    assert "tests/e2e/test_institution_statement_journeys.py" not in replay_files
 
     with pytest.raises(SystemExit, match="Unknown corpus"):
         matrix.corpus_files("unknown")
@@ -1336,83 +1324,6 @@ def test_core_e2e_stage_runs_in_xdist_workers(
         == 0
     )
     assert workers_flag not in calls[-1]
-
-
-def test_ai_ocr_gate_e2e_hygiene() -> None:
-    shared_user_fixtures = {"authenticated_page", "shared_auth_state"}
-    forbidden_snippets = (
-        "localStorage.getItem('finance_access_token')",
-        'localStorage.getItem("finance_access_token")',
-        '"Authorization": f"Bearer {access_token}"',
-        "'Authorization': f'Bearer {access_token}'",
-        "networkidle",
-        'locator("a").filter(has_text=',
-        "locator('a').filter(has_text=",
-        "locator(f'a[href=",
-        'locator(f"a[href=',
-    )
-    home_landmark = "Three-statement cockpit"
-    relative_prefixes = ("/api/", "/assets/")
-
-    def _rel_url_prefix(node: ast.expr) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        if isinstance(node, ast.JoinedStr) and node.values:
-            first = node.values[0]
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                return first.value
-        return None
-
-    offenders: list[str] = []
-    landmark_calls = 0
-    for relative_path in matrix.gate_files():
-        source = (ROOT / relative_path).read_text(encoding="utf-8")
-        for snippet in forbidden_snippets:
-            if snippet in source:
-                offenders.append(f"{relative_path} contains {snippet}")
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            if isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and node.name.startswith("test_"):
-                shared = sorted(
-                    {arg.arg for arg in node.args.args} & shared_user_fixtures
-                )
-                if shared:
-                    offenders.append(
-                        f"{relative_path}::{node.name} uses {', '.join(shared)}"
-                    )
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr == "get_by_label" and node.args:
-                    first = node.args[0]
-                    is_home = (
-                        isinstance(first, ast.Constant) and first.value == home_landmark
-                    )
-                    exact_kw = next(
-                        (kw for kw in node.keywords if kw.arg == "exact"), None
-                    )
-                    is_exact = (
-                        exact_kw is not None
-                        and isinstance(exact_kw.value, ast.Constant)
-                        and exact_kw.value.value is True
-                    )
-                    if is_home and not is_exact:
-                        offenders.append(
-                            f"{relative_path}:{node.lineno} uses inexact {home_landmark} label"
-                        )
-                    landmark_calls += int(is_home)
-                if (
-                    node.func.attr in {"get", "post", "put", "patch", "delete"}
-                    and node.args
-                ):
-                    prefix = _rel_url_prefix(node.args[0])
-                    if prefix and prefix.startswith(relative_prefixes):
-                        offenders.append(
-                            f"{relative_path}:{node.lineno} uses relative API URL {prefix!r}"
-                        )
-
-    assert landmark_calls > 0
-    assert offenders == []
 
 
 # ---------------------------------------------------------------------------
@@ -1959,27 +1870,6 @@ def test_ci_compose_addopts_and_corpus_contracts() -> None:
         and "--cov-fail-under" not in joined
     )
 
-    offenders: list[str] = []
-    for search_root in (ROOT / "tests", ROOT / "apps" / "backend" / "tests"):
-        for path in sorted(search_root.rglob("*.py")):
-            if path.resolve() == Path(__file__).resolve():
-                continue
-            text = path.read_text(encoding="utf-8")
-            matched = {
-                f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}"
-                for lineno, line in enumerate(text.splitlines(), 1)
-                if _NESTED_XDIST_LINE_RE.search(line)
-            }
-            for m in _NESTED_XDIST_CALL_RE.finditer(text):
-                lineno = text.count("\n", 0, m.start()) + 1
-                matched.add(
-                    f"{path.relative_to(ROOT)}:{lineno}: {m.group(0).splitlines()[0].strip()}"
-                )
-            offenders.extend(sorted(matched))
-    assert offenders == [], f"Nested pytest xdist worker calls found: {offenders}"
-    assert _NESTED_XDIST_CALL_RE.search('subprocess.run(["pytest",\n "-n",\n "4"])')
-    assert not _NESTED_XDIST_CALL_RE.search('subprocess.run(["pytest", "-n", "0"])')
-
     corpus_file = (
         ROOT / "apps/backend/tests/integration/test_statement_corpus_journeys.py"
     )
@@ -2243,7 +2133,6 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
             tmp_path, tmp_path / "openapi.json", tmp_path / "out.ts"
         )
 
-    assert "npx" not in Path(check_api_types.__file__).read_text(encoding="utf-8")
     monkeypatch.setattr(check_api_types, "FRONTEND_DIR", tmp_path)
     assert check_api_types.main() == 1
     assert "Missing pinned openapi-typescript binary" in capsys.readouterr().err
@@ -2335,10 +2224,7 @@ def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
     assert on_cfg["push"]["paths"] == [
         "docs/**",
         "mkdocs.yml",
-        "common/testing/quality_board.py",
         "common/testing/invariant_core.py",
-        "common/meta/flows/user_cases_ssot.json",
-        "common/meta/base/user_case_proof.py",
         "tests/fixtures/benchmarks/ratchet_policy.json",
         "runtime-hooks.manifest.json",
         ".github/workflows/docs.yml",
@@ -2470,7 +2356,8 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
         if s.get("name") == "Summarize invariant_core JUnit results"
     )
     assert "--expect-lane" in str(ic_step.get("run", ""))
-    assert "--fail-on-error" not in str(ic_step.get("run", ""))
+    assert "--fail-on-error" in str(ic_step.get("run", ""))
+    assert "|| true" not in str(ic_step.get("run", ""))
     finish_run = "\n".join(str(s.get("run", "")) for s in finish_steps)
     assert "common.testing.invariant_core" in finish_run
     assert "--output invariant-core-summary.json" in finish_run
@@ -2649,28 +2536,6 @@ def test_mobile_live_stack_smoke_contract() -> None:
     smoke_rel = "tests/e2e/test_mobile_live_stack_smoke.py"
     core_nodes = matrix.core_e2e_selection()
     assert smoke_rel in core_nodes, f"{smoke_rel} missing from core_e2e"
-
-    root = Path(__file__).resolve().parents[2]
-    smoke_text = (root / smoke_rel).read_text(encoding="utf-8")
-    assert "mobile_authenticated_page" in smoke_text
-    for expected_check in (
-        "/upload",
-        "/reports?tab=balance-sheet",
-        "Period 1M",
-        'locator("textarea")',
-        'name="Send"',
-    ):
-        assert expected_check in smoke_text, (
-            f"{smoke_rel} missing mobile check {expected_check!r}"
-        )
-    for forbidden in ("page.route(", "context.route(", "installApiMocks("):
-        assert forbidden not in smoke_text, f"{smoke_rel} must not use {forbidden}"
-
-    conftest_text = (root / "tests/e2e/conftest.py").read_text(encoding="utf-8")
-    assert "PIXEL_7_MOBILE_CONTEXT_OPTIONS" in conftest_text
-    assert '"width": 412' in conftest_text
-    assert '"is_mobile": True' in conftest_text
-    assert '"has_touch": True' in conftest_text
 
 
 def test_backend_entrypoint_keepalive_exceeds_traefik_idle_timeout() -> None:

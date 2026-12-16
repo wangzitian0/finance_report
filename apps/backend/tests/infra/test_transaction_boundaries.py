@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import ast
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -13,80 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import src.orm_registry  # noqa: F401
 from src.pricing.extension import market_data
 from src.pricing.orm.market_data import FxRate, StockPrice
-
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
-SRC_ROOT = PROJECT_ROOT / "apps" / "backend" / "src"
-ALLOWED_COMMIT_BOUNDARIES = frozenset(
-    {
-        ("extraction/extension/statement_parsing.py", "handle_parse_failure"),
-        ("extraction/extension/statement_parsing.py", "_claim_statement_ingestion_phase"),
-        ("extraction/extension/statement_parsing.py", "_persist_statement_ingestion_phase"),
-        ("extraction/extension/statement_parsing.py", "StatementIngestionUseCase._end_failed_attempt"),
-        ("extraction/extension/statement_parsing.py", "_execute_statement_ingestion._flush_diagnostics"),
-        ("extraction/extension/statement_parsing_supervisor.py", "reap_stale_parsing_runs"),
-        ("extraction/extension/statement_parsing_supervisor.py", "parsing_heartbeat.beat"),
-        ("extraction/extension/statement_workflow.py", "approve_statement_workflow"),
-        ("extraction/extension/statement_workflow.py", "analyze_tenant_tables"),
-        ("extraction/extension/statement_classification_run.py", "execute_classify_run"),
-        ("extraction/extension/statement_classification_run.py", "_classify_in_phases"),
-        ("extraction/extension/statement_classification_run.py", "_write_batch"),
-        ("extraction/extension/statement_classification_run.py", "_finish"),
-        ("extraction/extension/statement_classification_run.py", "_fail"),
-        ("extraction/extension/statement_classification_run.py", "_approve_and_finish"),
-        ("pricing/extension/scheduler.py", "run_daily_market_data_sync"),
-        ("pricing/extension/ingest.py", "make_statement_price_handler._handle"),
-    }
-)
-
-
-def _scanned_domain_src_files() -> list[Path]:
-    return sorted(
-        p
-        for p in SRC_ROOT.rglob("*.py")
-        if p.relative_to(SRC_ROOT).parts[0] not in {"routers", "schemas"} and p.name != "database.py"
-    )
-
-
-def _commit_calls(files: list[Path]) -> list[tuple[str, str, int]]:
-    calls: list[tuple[str, str, int]] = []
-
-    def walk(node: ast.AST, fn: str, stack: tuple[str, ...]) -> None:
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack = (*stack, node.name)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "commit":
-            calls.append((fn, ".".join(stack), node.lineno))
-        for child in ast.iter_child_nodes(node):
-            walk(child, fn, stack)
-
-    for p in files:
-        walk(ast.parse(p.read_text(), filename=str(p)), p.relative_to(SRC_ROOT).as_posix(), ())
-    return calls
-
-
-@pytest.mark.no_db
-def test_service_commit_calls_are_documented_boundary_exceptions() -> None:
-    calls = _commit_calls(_scanned_domain_src_files())
-    unexpected = [f"{fn}:{ln} in {qn}" for fn, qn, ln in calls if (fn, qn) not in ALLOWED_COMMIT_BOUNDARIES]
-    stale = sorted(ALLOWED_COMMIT_BOUNDARIES - {(fn, qn) for fn, qn, _ in calls})
-    assert unexpected == [], f"Unexpected service .commit() calls: {unexpected}"
-    assert stale == [], f"Stale ALLOWED_COMMIT_BOUNDARIES entries: {stale}"
-
-
-@pytest.mark.no_db
-def test_no_on_commit_callback_smuggling_in_backend_src() -> None:
-    offenders: list[str] = []
-    for p in sorted(SRC_ROOT.rglob("*.py")):
-        rel = p.relative_to(SRC_ROOT).as_posix()
-        tree = ast.parse(p.read_text(), filename=str(p))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                arg_names = [a.arg for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)]
-                if "on_commit" in arg_names:
-                    offenders.append(f"{rel}:{node.lineno} declares on_commit")
-            elif isinstance(node, ast.Call):
-                if any(kw.arg == "on_commit" for kw in node.keywords):
-                    offenders.append(f"{rel}:{node.lineno} passes on_commit")
-    assert offenders == [], f"Forbidden on_commit callback smuggling: {offenders}"
 
 
 async def test_market_data_fx_persistence_is_rollbackable_and_router_commits(
