@@ -48,6 +48,7 @@ class ChangeClassification:
     backend_required: bool
     tooling_required: bool
     openapi_inputs_changed: bool
+    e2e_smoke_required: bool
 
 
 def normalize_path(path: str) -> str:
@@ -81,6 +82,7 @@ def classify_changed_paths(paths: Iterable[str]) -> ChangeClassification:
             backend_required=True,
             tooling_required=True,
             openapi_inputs_changed=True,
+            e2e_smoke_required=True,
         )
 
     per_file = [classify_ci_path(path) for path in files]
@@ -107,6 +109,10 @@ def classify_changed_paths(paths: Iterable[str]) -> ChangeClassification:
         backend_required=any(lanes.backend_required for lanes in per_file),
         tooling_required=any(lanes.tooling_required for lanes in per_file),
         openapi_inputs_changed=any(is_openapi_input(path) for path in files),
+        e2e_smoke_required=any(
+            lanes.backend_required or lanes.frontend_changed or lanes.e2e_smoke_required
+            for lanes in per_file
+        ),
     )
 
 
@@ -125,6 +131,7 @@ def write_github_outputs(
             "openapi_inputs_changed",
             str(classification.openapi_inputs_changed).lower(),
         ),
+        ("e2e_smoke_required", str(classification.e2e_smoke_required).lower()),
     ]
     with output_path.open("a", encoding="utf-8") as fh:
         fh.writelines(f"{k}={v}\n" for k, v in pairs)
@@ -144,6 +151,7 @@ def write_github_summary(
             f"- Backend required: `{str(classification.backend_required).lower()}`\n"
             f"- Tooling required: `{str(classification.tooling_required).lower()}`\n"
             f"- OpenAPI inputs changed: `{str(classification.openapi_inputs_changed).lower()}`\n"
+            f"- E2E smoke required: `{str(classification.e2e_smoke_required).lower()}`\n"
             f"- Changed files: `{len(classification.files)}`\n"
         )
         if classification.heavy_files:
@@ -176,6 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"backend_required={str(classification.backend_required).lower()}",
         f"tooling_required={str(classification.tooling_required).lower()}",
         f"openapi_inputs_changed={str(classification.openapi_inputs_changed).lower()}",
+        f"e2e_smoke_required={str(classification.e2e_smoke_required).lower()}",
         f"changed_files={len(classification.files)}",
     ):
         print(line)

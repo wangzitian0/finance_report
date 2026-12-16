@@ -183,24 +183,26 @@ async def build_investment_performance_report_schedule(
             notes.append(f"{metric_name} unavailable: {exc}")
             return None
 
-    xirr = await _metric_or_note(
-        "XIRR",
-        lambda: performance.calculate_xirr(
+    xirr_error: Exception | None = None
+    try:
+        xirr = await performance.calculate_xirr(
             db=db, user_id=user_id, as_of_date=as_of_date, base_currency=schedule_currency
-        ),
-    )
+        )
+        mwr = xirr
+    except (InsufficientDataError, PerformanceError) as exc:
+        xirr = None
+        mwr = None
+        xirr_error = exc
+        notes.append(f"XIRR unavailable: {exc}")
+
     twr = await _metric_or_note(
         "TWR",
         lambda: performance.calculate_time_weighted_return(
             db=db, user_id=user_id, period_start=period_start, period_end=period_end, base_currency=schedule_currency
         ),
     )
-    mwr = await _metric_or_note(
-        "MWR",
-        lambda: performance.calculate_money_weighted_return(
-            db=db, user_id=user_id, as_of_date=as_of_date, base_currency=schedule_currency
-        ),
-    )
+    if xirr_error is not None:
+        notes.append(f"MWR unavailable: {xirr_error}")
     dividend_yield = await _metric_or_note(
         "Dividend yield",
         lambda: performance.calculate_dividend_yield(

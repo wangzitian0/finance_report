@@ -635,6 +635,8 @@ export interface components {
     };
     ChatSessionStatus: "active" | "deleted";
     ChatSuggestionsResponse: {
+      degraded: boolean;
+      degraded_reason?: string | null;
       structured_suggestions?: _S["AdvisorSuggestion"][];
       suggestions: string[];
     };

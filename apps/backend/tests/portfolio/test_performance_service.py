@@ -379,3 +379,34 @@ async def test_xirr_rejects_same_sign_zero_horizon_and_decimal_overflow_cleanly(
     monkeypatch.setattr(performance_module, "_decimal_power", _overflow)
     with pytest.raises(XIRRCalculationError):
         await calculate_xirr(db, user3.id, as_of_date=today, base_currency="SGD")
+
+
+async def test_xirr_prechecks_single_sign_and_subday_horizon_without_error_logs(
+    db: AsyncSession, test_user, investment_account
+):
+    from src.portfolio.extension.performance_report import build_investment_performance_report_schedule
+    from tests._support.log_capture import capture_structured_logs
+
+    today = date.today()
+    # Same-day BUY + valuation (<1 day horizon): pre-check raises XIRRCalculationError with 0 ERROR logs.
+    await _flush(
+        db,
+        _buy(test_user.id, today, "SUBDAY", Decimal("1000.00"), Decimal("10")),
+        _pos(test_user.id, investment_account.id, "SUBDAY", today, qty=Decimal("10"), cost=Decimal("1000.00")),
+        _atom(test_user.id, today, "SUBDAY", Decimal("1050.00"), "subday_snapshot", qty=Decimal("10")),
+    )
+    with capture_structured_logs() as logs:
+        with pytest.raises(XIRRCalculationError, match="non-zero"):
+            await calculate_xirr(db, test_user.id, as_of_date=today, base_currency="SGD")
+        schedule = await build_investment_performance_report_schedule(
+            db,
+            test_user.id,
+            period_start=today - timedelta(days=30),
+            period_end=today,
+            as_of_date=today,
+            currency="SGD",
+        )
+    assert not any(entry.get("level") == "error" for entry in logs), logs
+    assert schedule.xirr is None and schedule.money_weighted_return is None
+    assert any(n.startswith("XIRR unavailable:") for n in schedule.notes)
+    assert any(n.startswith("MWR unavailable:") for n in schedule.notes)

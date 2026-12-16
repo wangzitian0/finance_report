@@ -40,6 +40,7 @@ class CiPathLanes:
     vitest_required: bool
     tooling_required: bool
     frontend_changed: bool
+    e2e_smoke_required: bool
 
 
 CI_LIGHTWEIGHT_EXACT: frozenset[str] = frozenset(
@@ -73,12 +74,13 @@ CI_FRONTEND_PREFIXES: tuple[str, ...] = ("apps/frontend/",)
 CI_SHARED_FAIL_CLOSED_EXACT: frozenset[str] = frozenset({"runtime-hooks.manifest.json"})
 CI_SHARED_FAIL_CLOSED_PREFIXES: tuple[str, ...] = ("common/",)
 
-_FAIL_CLOSED_ALL = CiPathLanes(True, True, True, True, True)
-_FAIL_CLOSED_SHARED = CiPathLanes(True, True, True, True, False)
-_LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, False, False)
-_BACKEND_ONLY = CiPathLanes(True, True, False, True, False)
-_FRONTEND_ONLY = CiPathLanes(True, False, True, True, True)
-_TOOLING_ONLY = CiPathLanes(True, False, False, True, False)
+_FAIL_CLOSED_ALL = CiPathLanes(True, True, True, True, True, True)
+_FAIL_CLOSED_SHARED = CiPathLanes(True, True, True, True, False, True)
+_LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, False, False, False)
+_BACKEND_ONLY = CiPathLanes(True, True, False, True, False, True)
+_FRONTEND_ONLY = CiPathLanes(True, False, True, True, True, True)
+_E2E_ONLY = CiPathLanes(True, False, False, True, False, True)
+_TOOLING_ONLY = CiPathLanes(True, False, False, True, False, False)
 
 
 def classify_ci_path(path: str) -> CiPathLanes:
@@ -91,6 +93,8 @@ def classify_ci_path(path: str) -> CiPathLanes:
         return _BACKEND_ONLY
     if path.startswith(CI_FRONTEND_PREFIXES):
         return _FRONTEND_ONLY
+    if path.startswith("tests/e2e/"):
+        return _E2E_ONLY
     if path.startswith(CI_TOOLING_ONLY_PREFIXES):
         return _TOOLING_ONLY
     if path in CI_SHARED_FAIL_CLOSED_EXACT or path.startswith(
@@ -104,6 +108,7 @@ NEEDS_LLM_PROVIDER = "llm_provider"
 NEEDS_MARKET_DATA = "market_data"
 NEEDS_DEPLOYED_ENV = "deployed_env"
 NEEDS_STATE_SENSITIVE = "state_sensitive"
+NEEDS_LOCAL_LLM_STUB = "local_llm_stub"
 
 SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
     {
@@ -128,6 +133,7 @@ class E2ERow:
             self.audited
             and NEEDS_LLM_PROVIDER not in self.needs
             and NEEDS_MARKET_DATA not in self.needs
+            and NEEDS_LOCAL_LLM_STUB not in self.needs
             and self.file not in SMOKE_DUPLICATE_E2E_FILES
         )
 
@@ -306,6 +312,35 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/app/(main)/page.tsx",
         ),
     ),
+    _e2e(
+        "test_ci_pdf_sse_stub_journey.py",
+        (NEEDS_LOCAL_LLM_STUB,),
+        "PR CI local SSE LLM stub proof: PDF -> PyMuPDF -> PdfPreviewPane -> Stage-1 reject/approve.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/upload/",
+            "apps/frontend/src/app/(main)/statements/",
+            "apps/frontend/src/components/statements/",
+        ),
+    ),
+    _e2e(
+        "test_portfolio_ui_journey.py",
+        (NEEDS_STATE_SENSITIVE,),
+        "Compact core_e2e proof: /portfolio?panel=trade -> ?panel=prices -> HoldingsTable & InvestmentPerformanceSchedule.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/portfolio/",
+            "apps/frontend/src/components/portfolio/",
+            "apps/frontend/src/components/pricing/PriceUpdateForm.tsx",
+        ),
+    ),
+    _e2e(
+        "test_reports_package_ui_journey.py",
+        (NEEDS_STATE_SENSITIVE,),
+        "Compact core_e2e proof: /reports?tab=package snapshot freeze + Tax ZIP download + manifest.json SHA-256.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/reports/",
+            "apps/frontend/src/components/reports/",
+        ),
+    ),
 )
 
 CORE_E2E_STAGE = "core_e2e"
@@ -313,10 +348,20 @@ CORE_E2E_MARKER = "(smoke or e2e) and not llm"
 CORE_E2E_PARALLELISM = 3
 """pytest-xdist worker count of the core E2E stage (#3241, #3347, #3443)."""
 
+CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"
+CI_BROWSER_SMOKE_EXCLUDES: frozenset[str] = frozenset(
+    {
+        "tests/e2e/test_twelve_month_journey.py",
+        "tests/e2e/test_sparse_then_fill_journey.py",
+        "tests/e2e/test_production_readonly_smoke.py",
+    }
+)
+
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
 STAGE_PARALLELISM: dict[str, int] = {
     CORE_E2E_STAGE: CORE_E2E_PARALLELISM,
+    CI_BROWSER_SMOKE_STAGE: CORE_E2E_PARALLELISM,
     STAGING_AI_OCR_STAGE: 2,
 }
 
@@ -329,6 +374,16 @@ def stage_parallelism(stage: str) -> int:
 def core_e2e_selection() -> tuple[str, ...]:
     """Derive the shared Preview and Staging non-LLM E2E set from E2E_ROWS."""
     return tuple(row.file for row in E2E_ROWS if row.core_e2e)
+
+
+def ci_browser_smoke_selection() -> tuple[str, ...]:
+    """Derive fast deterministic non-12-month PR browser smoke specs + local SSE PDF stub proof."""
+    return tuple(
+        row.file
+        for row in E2E_ROWS
+        if (row.core_e2e or NEEDS_LOCAL_LLM_STUB in row.needs)
+        and row.file not in CI_BROWSER_SMOKE_EXCLUDES
+    )
 
 
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
@@ -385,6 +440,7 @@ def staging_ai_ocr_selection(corpus: str = "all") -> tuple[str, ...]:
 
 SELECTIONS = {
     CORE_E2E_STAGE: core_e2e_selection,
+    CI_BROWSER_SMOKE_STAGE: ci_browser_smoke_selection,
     STAGING_AI_OCR_STAGE: staging_ai_ocr_selection,
 }
 
@@ -393,6 +449,8 @@ def stage_selection(stage: str, *, corpus: str = "all") -> tuple[tuple[str, ...]
     """Return (nodes, marker) for ``--run``."""
     if stage == CORE_E2E_STAGE:
         nodes, marker = core_e2e_selection(), CORE_E2E_MARKER
+    elif stage == CI_BROWSER_SMOKE_STAGE:
+        nodes, marker = ci_browser_smoke_selection(), CORE_E2E_MARKER
     elif stage == STAGING_AI_OCR_STAGE:
         nodes, marker = staging_ai_ocr_selection(corpus), STAGING_AI_OCR_GATE_MARKER
     else:

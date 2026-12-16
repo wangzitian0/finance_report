@@ -108,6 +108,7 @@ export default function ChatPanel({
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  const [suggestionsDegraded, setSuggestionsDegraded] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [advisorSuggestions, setAdvisorSuggestions] = useState<
@@ -142,6 +143,13 @@ export default function ChatPanel({
         query: { language, include_structured: true },
       });
       setSuggestionsError(null);
+      setSuggestionsDegraded(
+        data.degraded
+          ? data.degraded_reason
+            ? `Live advisor context is temporarily degraded (${data.degraded_reason}). Showing fallback suggestions.`
+            : "Live advisor context is temporarily degraded. Showing fallback suggestions."
+          : null,
+      );
       setSuggestions(data.suggestions || []);
       setAdvisorSuggestions(
         normalizeAdvisorSuggestions(data.structured_suggestions),
@@ -149,6 +157,7 @@ export default function ChatPanel({
     } catch {
       setSuggestions([]);
       setAdvisorSuggestions([]);
+      setSuggestionsDegraded(null);
       setSuggestionsError("Advisor suggestions are temporarily unavailable.");
     }
   }, [language]);
@@ -509,6 +518,23 @@ export default function ChatPanel({
           compact
           className="mt-4"
         />
+      )}
+
+      {suggestionsDegraded && !suggestionsError && (
+        <div
+          role="status"
+          data-testid="chat-suggestions-degraded-banner"
+          className="mt-4 flex items-center justify-between gap-3 rounded-md border border-[var(--warning)]/40 bg-[var(--warning-muted)] px-3 py-2 text-xs text-[var(--foreground)]"
+        >
+          <span>{suggestionsDegraded}</span>
+          <button
+            type="button"
+            onClick={() => void fetchSuggestions()}
+            className="btn-secondary shrink-0 px-2 py-1 text-xs"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {suggestionsError && (

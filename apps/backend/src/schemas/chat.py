@@ -60,6 +60,8 @@ class ChatHistoryResponse(BaseModel):
 class ChatSuggestionsResponse(BaseModel):
     suggestions: list[str]
     structured_suggestions: list[AdvisorSuggestion] = default_list()
+    degraded: bool = False
+    degraded_reason: str | None = None
 
 
 __all__ = [

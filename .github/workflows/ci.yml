@@ -42,6 +42,7 @@ jobs:
       tooling_required: ${{ steps.classify.outputs.tooling_required }}
       frontend_changed: ${{ steps.classify.outputs.frontend_changed }}
       openapi_inputs_changed: ${{ steps.classify.outputs.openapi_inputs_changed }}
+      e2e_smoke_required: ${{ steps.classify.outputs.e2e_smoke_required }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -472,12 +473,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
-    # : right-moved off PRs that touch no
-    # apps/frontend/** path, mirroring frontend-telemetry-e2e's
-    # frontend_changed gate (#1689) -- this job's proof (typecheck + prod
-    # build) is not coverage-scoped, so narrowing it costs nothing unified-
-    # coverage depends on.
-    if: github.event_name == 'workflow_dispatch' || (needs.changes.outputs.pr_required == 'true' && needs.changes.outputs.frontend_changed == 'true')
+    # : right-moved off PRs that touch neither frontend nor E2E smoke inputs.
+    if: github.event_name == 'workflow_dispatch' || (needs.changes.outputs.pr_required == 'true' && (needs.changes.outputs.frontend_changed == 'true' || needs.changes.outputs.e2e_smoke_required == 'true'))
 
     steps:
       - uses: actions/checkout@v7
@@ -688,13 +685,177 @@ jobs:
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
+  browser-e2e-smoke:
+    name: Browser E2E Smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [changes, frontend-build]
+    if: needs.changes.outputs.pr_required == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.e2e_smoke_required == 'true')
+
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finance_report_test
+        ports:
+          - 5432:5432
+        options: >-
+          --mount type=tmpfs,destination=/var/lib/postgresql/data
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start MinIO
+        uses: ./.github/actions/setup-minio
+        with:
+          container-name: finance-report-minio-e2e
+
+      - name: Set up backend environment
+        uses: ./.github/actions/setup-backend-env
+        with:
+          uv-version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install E2E Playwright dependencies
+        run: cd apps/backend && uv sync --frozen --group e2e
+
+      - name: Install Playwright browser
+        uses: ./.github/actions/install-playwright
+        with:
+          command: apps/backend/.venv/bin/playwright
+          working-directory: .
+          browser: chromium
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download Next.js build output
+        uses: actions/download-artifact@v7
+        with:
+          name: frontend-next-build
+          path: ${{ runner.temp }}
+
+      - name: Extract Next.js standalone build
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/frontend-next-build.tar.gz" -C apps/frontend
+
+      - name: Wait for MinIO
+        uses: ./.github/actions/setup-minio
+        with:
+          step: wait
+
+      - name: Start stack and run browser E2E smoke
+        env:
+          ENVIRONMENT: ci
+          TEST_ENV: ci
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
+          SECRET_KEY: ci-browser-e2e-smoke-secret-key-32bytes
+          S3_ACCESS_KEY: minio
+          S3_SECRET_KEY: minio_local_secret
+          S3_ENDPOINT: http://127.0.0.1:9000
+          S3_BUCKET: statements
+          GIT_COMMIT_SHA: ${{ github.sha }}
+          APP_VERSION_REF: ${{ github.sha }}
+          APP_URL: http://127.0.0.1:3000
+          REGISTER_RATE_LIMIT_REQUESTS: "10000"
+          API_RATE_LIMIT_REQUESTS: "10000"
+          MARKET_DATA_LAZY_FETCH_ENABLED: "false"
+          STRICT_E2E_GATES: "1"
+          LLM_PROVIDER: zai
+          LLM_API_KEY: stub-key
+          LLM_BASE_URL: http://127.0.0.1:18080/v1
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+
+          (cd apps/backend && .venv/bin/alembic upgrade head)
+
+          STUB_PID=""
+          BACKEND_PID=""
+          FRONTEND_PID=""
+          PROXY_PID=""
+          cleanup() {
+            rc=$?
+            for pid in "$PROXY_PID" "$FRONTEND_PID" "$BACKEND_PID" "$STUB_PID"; do
+              if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+              fi
+            done
+            if [ "$rc" -ne 0 ]; then
+              for logfile in stub-llm.log backend.log frontend.log proxy.log; do
+                echo "=== $logfile ==="
+                tail -n 100 "$RUNNER_TEMP/$logfile" 2>/dev/null || true
+              done
+            fi
+          }
+          trap cleanup EXIT
+
+          apps/backend/.venv/bin/python -m tests.e2e._stub_llm --host 127.0.0.1 --port 18080 > "$RUNNER_TEMP/stub-llm.log" 2>&1 &
+          STUB_PID=$!
+
+          (cd apps/backend && .venv/bin/uvicorn src.main:app --host 127.0.0.1 --port 8000) > "$RUNNER_TEMP/backend.log" 2>&1 &
+          BACKEND_PID=$!
+
+          if [ -f apps/frontend/.next/standalone/apps/frontend/server.js ]; then
+            STANDALONE_DIR="apps/frontend/.next/standalone/apps/frontend"
+          else
+            STANDALONE_DIR="apps/frontend/.next/standalone"
+          fi
+          mkdir -p "$STANDALONE_DIR/.next"
+          cp -R apps/frontend/.next/static "$STANDALONE_DIR/.next/"
+          if [ -d apps/frontend/public ]; then
+            cp -R apps/frontend/public "$STANDALONE_DIR/"
+          fi
+          (cd "$STANDALONE_DIR" && PORT=3001 HOSTNAME=127.0.0.1 NODE_ENV=production GIT_COMMIT_SHA="${{ github.sha }}" node server.js) > "$RUNNER_TEMP/frontend.log" 2>&1 &
+          FRONTEND_PID=$!
+
+          apps/backend/.venv/bin/python -m tests.e2e._local_proxy --host 127.0.0.1 --port 3000 --backend-port 8000 --frontend-port 3001 > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          PROXY_PID=$!
+
+          for _ in {1..60}; do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null \
+              && curl -fsS http://127.0.0.1:3000/api/health >/dev/null \
+              && curl -fsS http://127.0.0.1:3000/frontend-version.json >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/health
+          curl -fsS http://127.0.0.1:3000/frontend-version.json
+
+          apps/backend/.venv/bin/python -m common.testing.test_selection \
+            --stage ci_browser_smoke \
+            --run \
+            --junit-path test-results/browser-e2e-smoke.junit.xml
+
+      - name: Upload browser E2E smoke artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-e2e-smoke-artifacts
+          path: |
+            test-results/browser-e2e-smoke.junit.xml
+            test-results/e2e-failures/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
   finish:
     permissions:
       actions: read
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, tooling, container-images, lint]
+    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, tooling, browser-e2e-smoke, container-images, lint]
     if: ${{ always() && github.ref_type != 'tag' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -734,6 +895,7 @@ jobs:
           echo "Frontend Build: ${{ needs.frontend-build.result }}"
           echo "Frontend Vitest: ${{ needs.frontend-vitest.result }}"
           echo "Tooling: ${{ needs.tooling.result }}"
+          echo "Browser E2E Smoke: ${{ needs.browser-e2e-smoke.result }}"
           echo "Staging Images: ${{ needs.container-images.result }}"
           echo "Lint: ${{ needs.lint.result }}"
           if [[ "${{ needs.changes.result }}" != "success" ]]; then
@@ -792,6 +954,17 @@ jobs:
             if [[ "${{ needs.frontend-vitest.result }}" != "success" && "${{ needs.frontend-vitest.result }}" != "skipped" ]]; then
               echo "::error::Frontend Vitest tests failed"
               exit 1
+            fi
+            if [[ "${{ github.event_name }}" != "pull_request" || "${{ needs.changes.outputs.e2e_smoke_required }}" == "true" ]]; then
+              if [[ "${{ needs.browser-e2e-smoke.result }}" != "success" ]]; then
+                echo "::error::Browser E2E smoke failed"
+                exit 1
+              fi
+            else
+              if [[ "${{ needs.browser-e2e-smoke.result }}" != "success" && "${{ needs.browser-e2e-smoke.result }}" != "skipped" ]]; then
+                echo "::error::Browser E2E smoke failed"
+                exit 1
+              fi
             fi
           else
             echo "Heavy backend/frontend/coverage jobs skipped for lightweight changes."

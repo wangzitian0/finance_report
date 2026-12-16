@@ -471,7 +471,7 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
     setSelectedFrameworkId(snapshot.framework_id);
   }
 
-  async function downloadPackageSnapshot(snapshot: PersonalReportPackageSnapshotSummary, format: "json" | "csv") {
+  async function downloadPackageSnapshot(snapshot: PersonalReportPackageSnapshotSummary, format: "json" | "csv" | "zip") {
     setDownloadingSnapshot(`${snapshot.id}:${format}`);
     setSnapshotError(null);
     try {

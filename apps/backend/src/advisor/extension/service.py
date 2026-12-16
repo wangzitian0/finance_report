@@ -52,7 +52,12 @@ from src.llm.extension.agent import CallSite, iterate_text, model_call_failed
 from src.observability import get_logger, record_core_loop_degraded
 from src.platform import require_base_currency
 from src.platform.base.errors import DomainError
-from src.portfolio import PortfolioNotFoundError, PortfolioService, active_stock_symbols
+from src.portfolio import (
+    PortfolioNotFoundError,
+    PortfolioService,
+    active_stock_symbols,
+    load_portfolio_positions,
+)
 from src.pricing import MarketDataScopeStatus, get_market_data_status
 from src.reconciliation import get_reconciliation_stats
 from src.reporting import (
@@ -388,7 +393,12 @@ class AIAdvisorService:
     ) -> list[dict[str, Any]]:
         resolved_base = require_base_currency(base_currency)
         context = await self._load_advisor_facts(
-            db, user_id, await self._get_reconciliation_summary(db, user_id), base_currency=resolved_base
+            db,
+            user_id,
+            await self._get_reconciliation_summary(db, user_id),
+            base_currency=resolved_base,
+            compute_readiness_if_missing=False,
+            lightweight_portfolio=True,
         )
         suggestions = [s.model_dump() for s in self._build_advisor_suggestions(context)]
         return cast(list[dict[str, Any]], self._redact_context({"suggestions": suggestions})["suggestions"])
@@ -400,13 +410,19 @@ class AIAdvisorService:
         financial_summary: dict[str, str],
         *,
         base_currency: str | None = None,
+        compute_readiness_if_missing: bool = True,
+        lightweight_portfolio: bool = False,
     ) -> dict[str, Any]:
-        readiness = await self._load_report_readiness(db, user_id, base_currency=base_currency)
+        readiness = await self._load_report_readiness(
+            db, user_id, base_currency=base_currency, compute_if_missing=compute_readiness_if_missing
+        )
         workflow = await self._load_workflow_status(
             db, user_id, synced_package_readiness=readiness, base_currency=base_currency
         )
         market_data = await self._load_market_data_status(db, user_id)
-        portfolio = await self._load_portfolio_summary(db, user_id, base_currency=base_currency)
+        portfolio = await self._load_portfolio_summary(
+            db, user_id, base_currency=base_currency, lightweight=lightweight_portfolio
+        )
         return self._assemble_advisor_facts(
             financial_summary, readiness=readiness, workflow=workflow, market_data=market_data, portfolio=portfolio
         )
@@ -434,10 +450,31 @@ class AIAdvisorService:
         }
 
     async def _load_report_readiness(
-        self, db: AsyncSession, user_id: UUID, *, base_currency: str | None = None
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        *,
+        base_currency: str | None = None,
+        compute_if_missing: bool = True,
     ) -> dict[str, Any]:
         try:
-            if current_package_readiness is _DEFAULT_CURRENT_PACKAGE_READINESS:
+            if not compute_if_missing:
+                readiness = await stored_package_readiness(db, user_id=user_id, base_currency=base_currency)
+                if readiness is None:
+                    readiness = {
+                        "state": "draft",
+                        "status": "draft",
+                        "label": "Draft",
+                        "action_href": "/reports?tab=package",
+                        "blocking_count": 0,
+                        "blockers": [],
+                        "input_coverage": {
+                            "manifest_decision_count": 0,
+                            "authoritative_input_count": 0,
+                            "unproven_input_count": 0,
+                        },
+                    }
+            elif current_package_readiness is _DEFAULT_CURRENT_PACKAGE_READINESS:
                 readiness = await read_or_compute_package_readiness(db, user_id=user_id, base_currency=base_currency)
             else:
                 readiness = await stored_package_readiness(db, user_id=user_id, base_currency=base_currency)
@@ -517,9 +554,22 @@ class AIAdvisorService:
         return {"statuses": rows, "stale_count": len(stale), "stale_scopes": [str(r.get("scope")) for r in stale]}
 
     async def _load_portfolio_summary(
-        self, db: AsyncSession, user_id: UUID, *, base_currency: str | None = None
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        *,
+        base_currency: str | None = None,
+        lightweight: bool = False,
     ) -> dict[str, Any]:
         try:
+            if lightweight and not await load_portfolio_positions(db, user_id):
+                return {
+                    "available": False,
+                    "holdings_count": 0,
+                    "active_positions_count": 0,
+                    "total_market_value": "0.00",
+                    "currency": require_base_currency(base_currency),
+                }
             payload = self._jsonable(
                 await PortfolioService().get_portfolio_summary(db, user_id, base_currency=base_currency)
             )
