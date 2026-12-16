@@ -57,17 +57,29 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Gate entirely on the client id: when unset, no <Analytics> (and no extra
-  // client boundary / analytics bundle) is rendered at all — a complete no-op.
-  const openpanelClientId = process.env.OPENPANEL_CLIENT_ID?.trim();
+  // Read container runtime config via bracket indexing so Next.js/SWC never
+  // inlines `undefined` at image build time (#3428).
+  const env = process.env;
+  const openpanelClientId = env["OPENPANEL_CLIENT_ID"]?.trim();
+  const appUrl = env["NEXT_PUBLIC_APP_URL"]?.trim();
+  const openpanelEnvironment =
+    env["OPENPANEL_ENVIRONMENT"]?.trim() ||
+    env["NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT"]?.trim() ||
+    env["ENVIRONMENT"]?.trim();
+  const telemetryEnvironment =
+    env["NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT"]?.trim() ||
+    env["ENVIRONMENT"]?.trim();
+  const gitSha =
+    env["NEXT_PUBLIC_GIT_SHA"]?.trim() || env["GIT_COMMIT_SHA"]?.trim();
+  const serviceVersion = env["SERVICE_VERSION"]?.trim() || gitSha;
 
   if (
     !analyticsMisconfigWarned &&
-    analyticsClientIdMissingInDeployedEnv(openpanelClientId, process.env.NEXT_PUBLIC_APP_URL)
+    analyticsClientIdMissingInDeployedEnv(openpanelClientId, appUrl, telemetryEnvironment)
   ) {
     analyticsMisconfigWarned = true;
     console.error(
-      `[observability] OPENPANEL_CLIENT_ID is empty for ${process.env.NEXT_PUBLIC_APP_URL}; ` +
+      `[observability] OPENPANEL_CLIENT_ID is empty for ${appUrl}; ` +
         "page-view analytics is disabled. infra2 must issue the OpenPanel client id for this environment.",
     );
   }
@@ -78,9 +90,9 @@ export default function RootLayout({
         {openpanelClientId ? (
           <Analytics
             clientId={openpanelClientId}
-            apiUrl={process.env.OPENPANEL_API_URL}
-            scriptUrl={process.env.OPENPANEL_SCRIPT_URL}
-            environment={process.env.OPENPANEL_ENVIRONMENT}
+            apiUrl={env["OPENPANEL_API_URL"]?.trim()}
+            scriptUrl={env["OPENPANEL_SCRIPT_URL"]?.trim()}
+            environment={openpanelEnvironment}
           />
         ) : null}
         {/* Browser OTel → OTLP collector. Config is read HERE (server, at request time)
@@ -90,9 +102,10 @@ export default function RootLayout({
             time and never pick up the per-env runtime value). No-op until the
             endpoint is set; mounts once, never blocks render. */}
         <FrontendTelemetry
-          endpoint={process.env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT}
-          environment={process.env.NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT || process.env.ENVIRONMENT}
-          serviceVersion={process.env.NEXT_PUBLIC_GIT_SHA || process.env.GIT_COMMIT_SHA}
+          endpoint={env["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"]?.trim()}
+          environment={telemetryEnvironment}
+          serviceVersion={serviceVersion}
+          gitSha={gitSha}
         />
         <Providers>
           <AuthGuard>

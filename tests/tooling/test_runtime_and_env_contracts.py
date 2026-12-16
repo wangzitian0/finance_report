@@ -109,6 +109,7 @@ def test_runtime_guard_proofs_11_env_manifest_check_passes_and_catches_drift(
         "OPENPANEL_CLIENT_ID",
         "OPENPANEL_ENVIRONMENT",
         "OPENPANEL_SCRIPT_URL",
+        "SERVICE_VERSION",
     }
     frontend["fields"][0]["env"] = "ENV"
     bad = tmp_path / "required-env.manifest.json"

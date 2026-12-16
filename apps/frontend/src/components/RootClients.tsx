@@ -5,14 +5,6 @@ import { OpenPanelComponent } from "@openpanel/nextjs";
 import { useRouter, usePathname } from "next/navigation";
 import { isAuthenticated } from "@/lib/auth";
 
-/**
- * Default OpenPanel API endpoint (standard official cloud endpoint).
- *
- * Each environment can override this at runtime; this constant is only the
- * neutral fallback used when no explicit `apiUrl` is supplied.
- */
-export const DEFAULT_OPENPANEL_API_URL = "https://api.openpanel.dev";
-
 export interface AnalyticsProps {
   /**
    * OpenPanel client id. When empty/undefined the whole component is a
@@ -32,10 +24,9 @@ export interface AnalyticsProps {
    */
   scriptUrl?: string;
   /**
-   * Logical environment name (e.g. "staging", "production", "pr-47").
-   * Tagged onto every tracked event via `globalProperties.environment` so PV
-   * data can be split per environment even though staging/prod share the same
-   * promoted Docker image.
+   * Logical environment name (e.g. "staging", "production", "branch-main").
+   * Tagged onto every tracked event via `deployment_environment` so PV and
+   * product events align with backend telemetry across promoted images.
    */
   environment?: string;
 }
@@ -82,16 +73,40 @@ class AnalyticsErrorBoundary extends Component<
  * 3. Relies on the SDK's async script load + sendBeacon — render is never
  *    blocked and no tracking call is awaited on a critical path.
  */
+function buildGlobalProperties(environment?: string): Record<string, string> {
+  return environment
+    ? {
+        deployment_environment: environment,
+        service: "finance-report-frontend",
+        source: "frontend",
+      }
+    : {
+        service: "finance-report-frontend",
+        source: "frontend",
+      };
+}
+
 export function Analytics({ clientId, apiUrl, scriptUrl, environment }: AnalyticsProps) {
   // Normalize once: treat whitespace-only values as unset.
   const id = clientId?.trim();
-  const resolvedApiUrl = apiUrl?.trim() || DEFAULT_OPENPANEL_API_URL;
+  const resolvedApiUrl = apiUrl?.trim();
   const resolvedScriptUrl = scriptUrl?.trim() || undefined;
   const resolvedEnvironment = environment?.trim() || undefined;
 
-  // Config-gate (defense-in-depth; the layout already gates on this): complete
-  // no-op when no client id is configured.
-  if (!id) {
+  useEffect(() => {
+    if (!id || !resolvedApiUrl || typeof window === "undefined") {
+      return;
+    }
+    try {
+      const op = (window as unknown as { op?: (...args: unknown[]) => void }).op;
+      op?.("setGlobalProperties", buildGlobalProperties(resolvedEnvironment));
+    } catch {
+      // Analytics must never affect page rendering.
+    }
+  }, [id, resolvedApiUrl, resolvedEnvironment]);
+
+  // Config-gate (defense-in-depth): fail closed when clientId or apiUrl is unset.
+  if (!id || !resolvedApiUrl) {
     return null;
   }
 
@@ -102,7 +117,7 @@ export function Analytics({ clientId, apiUrl, scriptUrl, environment }: Analytic
         apiUrl={resolvedApiUrl}
         scriptUrl={resolvedScriptUrl}
         trackScreenViews
-        globalProperties={resolvedEnvironment ? { environment: resolvedEnvironment } : {}}
+        globalProperties={buildGlobalProperties(resolvedEnvironment)}
       />
     </AnalyticsErrorBoundary>
   );

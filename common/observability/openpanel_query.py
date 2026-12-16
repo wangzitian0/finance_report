@@ -100,7 +100,7 @@ def build_openpanel_payload(
 ) -> dict[str, object]:
     payload: dict[str, object] = {"limit": limit}
     if env:
-        payload["filters"] = [{"name": "environment", "operator": "is", "value": [env]}]
+        payload["filters"] = [{"name": "deployment_environment", "operator": "is", "value": [env]}]
     if command == "events":
         payload["event"] = event or "*"
     elif command == "funnel":

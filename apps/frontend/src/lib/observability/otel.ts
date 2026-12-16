@@ -37,10 +37,21 @@ const SERVICE_NAME = "finance-report-frontend";
 export interface OtelConfig {
   /** OTLP/HTTP traces endpoint (e.g. https://otel.zitian.party/v1/traces). */
   endpoint: string;
-  /** Logical environment name (staging / production / pr-N). */
+  /** Logical environment name (staging / production / branch-main). */
   environment: string;
-  /** Deployed git SHA, used as `service.version`. */
+  /** Service release version or deployed commit SHA for `service.version`. */
   serviceVersion: string;
+  /** Deployed git commit SHA attached as `git.commit.sha` when set. */
+  gitSha?: string;
+}
+
+/** Normalize an OTLP base URL or trace endpoint to end with `/v1/traces`. */
+export function normalizeOtelTracesEndpoint(rawEndpoint: string): string {
+  const trimmed = rawEndpoint.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return "";
+  }
+  return trimmed.endsWith("/v1/traces") ? trimmed : `${trimmed}/v1/traces`;
 }
 
 /**
@@ -56,12 +67,12 @@ export interface OtelConfig {
 export function resolveOtelConfig(
   env: Record<string, string | undefined> = process.env,
 ): OtelConfig | null {
-  const endpoint = env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
-  if (!endpoint) {
+  const rawEndpoint = env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+  if (!rawEndpoint) {
     return null;
   }
   return {
-    endpoint,
+    endpoint: normalizeOtelTracesEndpoint(rawEndpoint),
     environment: env.NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT?.trim() || "unknown",
     serviceVersion: env.NEXT_PUBLIC_GIT_SHA?.trim() || "unknown",
   };
@@ -176,19 +187,33 @@ export function resetOtelForTests(): void {
  *
  * Accepts an explicit `env` for testability; defaults to `process.env`.
  */
-export function initOtel(
-  env: Record<string, string | undefined> = process.env,
-): boolean {
+export function initOtelConfig(options: {
+  endpoint?: string;
+  environment?: string;
+  serviceVersion?: string;
+  gitSha?: string;
+}): boolean {
   if (initialized) {
     return false;
   }
   if (typeof window === "undefined") {
     return false;
   }
-  const config = resolveOtelConfig(env);
-  if (!config) {
+  const normalizedEndpoint = options.endpoint
+    ? normalizeOtelTracesEndpoint(options.endpoint)
+    : "";
+  if (!normalizedEndpoint) {
     return false;
   }
+  const resolvedGitSha = options.gitSha?.trim();
+  const config: OtelConfig = {
+    endpoint: normalizedEndpoint,
+    environment: options.environment?.trim() || "unknown",
+    serviceVersion: options.serviceVersion?.trim() || "unknown",
+    ...(resolvedGitSha && resolvedGitSha !== "unknown"
+      ? { gitSha: resolvedGitSha }
+      : {}),
+  };
 
   initialized = true;
   try {
@@ -200,17 +225,32 @@ export function initOtel(
   }
 }
 
+export function initOtel(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const config = resolveOtelConfig(env);
+  if (!config) {
+    return false;
+  }
+  return initOtelConfig(config);
+}
+
 /**
  * The thin SDK-wiring core, factored out so `initOtel`'s guards stay readable.
  * Imports are eager (not dynamic) so the bundler tree-shakes them into the
  * client chunk only where `initOtel` is referenced (a client component).
  */
 function startTracing(config: OtelConfig): void {
-  const exporter = new OTLPTraceExporter({ url: config.endpoint });
+  const exporter = new OTLPTraceExporter({
+    url: normalizeOtelTracesEndpoint(config.endpoint),
+  });
   const resource = resourceFromAttributes({
     [ATTR_SERVICE_NAME]: SERVICE_NAME,
     [ATTR_SERVICE_VERSION]: config.serviceVersion,
     "deployment.environment.name": config.environment,
+    ...(config.gitSha && config.gitSha !== "unknown"
+      ? { "git.commit.sha": config.gitSha }
+      : {}),
   });
 
   const provider = new WebTracerProvider({

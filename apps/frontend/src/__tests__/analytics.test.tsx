@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Analytics, DEFAULT_OPENPANEL_API_URL } from "@/components/RootClients";
+import { Analytics } from "@/components/RootClients";
 import {
   ANALYTICS_EVENTS,
   sanitizeAnalyticsProps,
@@ -22,39 +22,59 @@ describe("Analytics", () => {
     expect(container).toBeEmptyDOMElement();
     expect(openPanelProps.current).toBeNull();
   });
-  it("renders nothing when clientId is an empty / whitespace string", () => {
+  it("renders nothing when clientId or apiUrl is empty / whitespace (fail-closed)", () => {
     openPanelProps.current = null;
-    const { container, rerender } = render(<Analytics clientId="" />);
+    const { container, rerender } = render(
+      <Analytics clientId="" apiUrl="https://op.example.com/api" />,
+    );
     expect(container).toBeEmptyDOMElement();
-    rerender(<Analytics clientId="   " />);
+    rerender(<Analytics clientId="   " apiUrl="https://op.example.com/api" />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<Analytics clientId="real-client-id" />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<Analytics clientId="real-client-id" apiUrl="   " />);
     expect(container).toBeEmptyDOMElement();
     expect(openPanelProps.current).toBeNull();
   });
-  it("renders OpenPanelComponent with env-tagged global properties when configured", () => {
-    render(
-      <Analytics
-        clientId="real-client-id"
-        apiUrl="https://op.example.com/api"
-        environment="staging"
-      />,
-    );
+  it("renders OpenPanelComponent with deployment_environment, service, source and calls setGlobalProperties", () => {
+    const op = vi.fn();
+    (window as { op?: unknown }).op = op;
+    try {
+      render(
+        <Analytics
+          clientId="real-client-id"
+          apiUrl="https://op.example.com/api"
+          scriptUrl="https://op.example.com/op1.js"
+          environment="staging"
+        />,
+      );
+      const expectedProps = {
+        deployment_environment: "staging",
+        service: "finance-report-frontend",
+        source: "frontend",
+      };
+      expect(openPanelProps.current).toMatchObject({
+        clientId: "real-client-id",
+        apiUrl: "https://op.example.com/api",
+        scriptUrl: "https://op.example.com/op1.js",
+        trackScreenViews: true,
+        globalProperties: expectedProps,
+      });
+      expect(op).toHaveBeenCalledWith("setGlobalProperties", expectedProps);
+    } finally {
+      delete (window as { op?: unknown }).op;
+    }
+  });
+  it("omits deployment_environment when env not provided while keeping service and source", () => {
+    render(<Analytics clientId="real-client-id" apiUrl="https://op.example.com/api" />);
     expect(openPanelProps.current).toMatchObject({
       clientId: "real-client-id",
       apiUrl: "https://op.example.com/api",
-      trackScreenViews: true,
-      globalProperties: { environment: "staging" },
+      globalProperties: {
+        service: "finance-report-frontend",
+        source: "frontend",
+      },
     });
-  });
-  it("defaults apiUrl and sends empty global properties when env not provided", () => {
-    render(<Analytics clientId="real-client-id" />);
-    expect(openPanelProps.current).toMatchObject({
-      clientId: "real-client-id",
-      apiUrl: DEFAULT_OPENPANEL_API_URL,
-      globalProperties: {},
-    });
-  });
-  it("DEFAULT_OPENPANEL_API_URL points to the neutral official cloud endpoint", () => {
-    expect(DEFAULT_OPENPANEL_API_URL).toBe("https://api.openpanel.dev");
   });
   it("error boundary swallows a render error from OpenPanelComponent (no rethrow)", async () => {
     const { OpenPanelComponent } = await import("@openpanel/nextjs");
@@ -64,7 +84,9 @@ describe("Analytics", () => {
       throw new Error("boom");
     });
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { container } = render(<Analytics clientId="real-client-id" />);
+    const { container } = render(
+      <Analytics clientId="real-client-id" apiUrl="https://op.example.com/api" />,
+    );
     expect(container).toBeEmptyDOMElement();
     errorSpy.mockRestore();
     if (original) {
@@ -139,6 +161,14 @@ describe("analytics track wrapper", () => {
       contact: "person@example.com",
       iban: "DE89370400440532013000",
       ref: "987654321098",
+      passwd: "p",
+      api_key: "k",
+      access_key: "ak",
+      credential: "c",
+      authorization: "Bearer t",
+      cookie: "sid=1",
+      database_url: "postgres://u:p@h/d",
+      redis_url: "redis://h:6379",
       reason: "balance_mismatch",
       retry: false,
       skipped: undefined,
