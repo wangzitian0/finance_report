@@ -161,12 +161,19 @@ def _e2e(
 
 
 E2E_ROWS: tuple[E2ERow, ...] = (
-    # LPT order for core_e2e (-n 3): schedule the multi-statement Prefect-worker
-    # journeys immediately so they do not start after 70-90s of fast UI smoke tests.
+    # LPT + pytest-xdist startup-pair order for core_e2e (-n 4):
+    # xdist LoadScheduling deals 2 items per worker at startup; interleave one
+    # heavy multi-statement journey with one fast single-test spec in each
+    # initial pair so twelve_month and sparse_then_fill never share a worker.
     _e2e(
         "test_twelve_month_journey.py",
         (NEEDS_DEPLOYED_ENV,),
         "Core-journey proof UC-06/UC-42 (#2370): deterministic core_e2e.",
+    ),
+    _e2e(
+        "test_confidence_metrics_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey proof UC-20 (#2370): deterministic core_e2e.",
     ),
     _e2e(
         "test_sparse_then_fill_journey.py",
@@ -174,22 +181,23 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "Core-journey proof UC-06/UC-43/UC-45 (#2976): deterministic core_e2e.",
     ),
     _e2e(
+        "test_auth_flows.py",
+        (NEEDS_STATE_SENSITIVE,),
+        "Registration/auth state-sensitive workflow; staging responsibility.",
+        frontend_paths=(
+            "apps/frontend/src/app/login/",
+            "apps/frontend/src/app/frontend-version.json/",
+        ),
+    ),
+    _e2e(
         "test_transfer_processing_journey.py",
         (NEEDS_DEPLOYED_ENV,),
         "Core-journey proof UC-27/UC-28 (#2384): deterministic core_e2e.",
     ),
     _e2e(
-        "test_home_shell_and_cockpit_journey.py",
-        reason="everyday-user shell and Three-Statement Cockpit proof; authenticated browser + live backend.",
-        frontend_paths=(
-            "apps/frontend/src/app/(main)/layout.tsx",
-            "apps/frontend/src/app/(main)/page.tsx",
-            "apps/frontend/src/components/AppShell.tsx",
-            "apps/frontend/src/components/AppNav.tsx",
-            "apps/frontend/src/components/navigation.ts",
-            "apps/frontend/src/components/shell/",
-            "apps/frontend/src/components/workflow/",
-        ),
+        "test_opening_balance_browser_journey.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "Core-journey proof UC-04 (#2383): deterministic core_e2e.",
     ),
     _e2e(
         "test_vision_upload_to_dashboard_hard_gate.py",
@@ -201,51 +209,9 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
-        "test_brokerage_upload_to_portfolio_value.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real AI/OCR provider (llm marker); staging canary corpus.",
-    ),
-    _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
-    _e2e("test_statement_full_journey.py", (NEEDS_LLM_PROVIDER,)),
-    _e2e(
-        "test_gxs_browser_journey.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real provider fresh-user browser upload/review/saved-package proof; audit replay only.",
-    ),
-    _e2e(
-        "test_opening_balance_browser_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-04 (#2383): deterministic core_e2e.",
-    ),
-    _e2e(
-        "test_confidence_metrics_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-20 (#2370): deterministic core_e2e.",
-    ),
-    _e2e(
-        "test_stage1_routing_journey.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real provider Stage 1 routing proof UC-14/UC-19 (#2392); audit replay and core-journey lane.",
-    ),
-    _e2e(
-        "test_zero_click_statement_journey.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real provider zero-click proof (#2405): upload posts rows and statements tie.",
-    ),
-    _e2e(
-        "test_assistant_chat_journey.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Core-journey proof UC-50 (#2461): live assistant answers with report amounts.",
-    ),
-    _e2e(
-        "test_ai_provider_connectivity.py",
-        (NEEDS_LLM_PROVIDER,),
-        "Real provider connectivity probe (llm marker); staging provider gate.",
-    ),
-    _e2e(
-        "test_market_data_price_paths.py",
-        (NEEDS_MARKET_DATA,),
-        "Calls the real market-data provider; staging responsibility.",
+        "test_portfolio_ui_journey.py",
+        (NEEDS_STATE_SENSITIVE,),
+        "Compact core_e2e proof: /portfolio?panel=trade -> ?panel=prices -> HoldingsTable & InvestmentPerformanceSchedule.",
         frontend_paths=(
             "apps/frontend/src/app/(main)/portfolio/",
             "apps/frontend/src/components/portfolio/",
@@ -253,28 +219,12 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
-        "test_runtime_surface_smoke.py",
-        reason="HTTP runtime surface smoke: health dependencies, CORS preflight, SSR routes, auth gate, and non-prod login round-trip.",
-    ),
-    _e2e(
-        "test_production_readonly_smoke.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "prod_safe read-only probe of a persistent deployed environment and uncaught page errors.",
-        frontend_paths=(
-            "apps/frontend/src/app/login/",
-            "apps/frontend/src/app/(main)/page.tsx",
-            "apps/frontend/src/components/FrontendTelemetry.tsx",
-            "apps/frontend/src/components/RootClients.tsx",
-            "apps/frontend/src/app/layout.tsx",
-        ),
-    ),
-    _e2e(
-        "test_auth_flows.py",
+        "test_reports_package_ui_journey.py",
         (NEEDS_STATE_SENSITIVE,),
-        "Registration/auth state-sensitive workflow; staging responsibility.",
+        "Compact core_e2e proof: /reports?tab=package snapshot freeze + Tax ZIP download + manifest.json SHA-256.",
         frontend_paths=(
-            "apps/frontend/src/app/login/",
-            "apps/frontend/src/app/frontend-version.json/",
+            "apps/frontend/src/app/(main)/reports/",
+            "apps/frontend/src/components/reports/",
         ),
     ),
     _e2e(
@@ -308,6 +258,19 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
+        "test_home_shell_and_cockpit_journey.py",
+        reason="everyday-user shell and Three-Statement Cockpit proof; authenticated browser + live backend.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/layout.tsx",
+            "apps/frontend/src/app/(main)/page.tsx",
+            "apps/frontend/src/components/AppShell.tsx",
+            "apps/frontend/src/components/AppNav.tsx",
+            "apps/frontend/src/components/navigation.ts",
+            "apps/frontend/src/components/shell/",
+            "apps/frontend/src/components/workflow/",
+        ),
+    ),
+    _e2e(
         "test_mobile_live_stack_smoke.py",
         (NEEDS_STATE_SENSITIVE,),
         "Pixel 7 mobile-viewport real-backend PWA shell and core route smoke (#3354).",
@@ -316,6 +279,64 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/components/shell/AddSheet.tsx",
             "apps/frontend/src/components/navigation.ts",
             "apps/frontend/src/app/(main)/page.tsx",
+        ),
+    ),
+    _e2e(
+        "test_runtime_surface_smoke.py",
+        reason="HTTP runtime surface smoke: health dependencies, CORS preflight, SSR routes, auth gate, and non-prod login round-trip.",
+    ),
+    _e2e(
+        "test_brokerage_upload_to_portfolio_value.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real AI/OCR provider (llm marker); staging canary corpus.",
+    ),
+    _e2e("test_four_asset_net_worth_golden_path.py", (NEEDS_LLM_PROVIDER,)),
+    _e2e("test_statement_full_journey.py", (NEEDS_LLM_PROVIDER,)),
+    _e2e(
+        "test_gxs_browser_journey.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real provider fresh-user browser upload/review/saved-package proof; audit replay only.",
+    ),
+    _e2e(
+        "test_stage1_routing_journey.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real provider Stage 1 routing proof UC-14/UC-19 (#2392); audit replay and core-journey lane.",
+    ),
+    _e2e(
+        "test_zero_click_statement_journey.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real provider zero-click proof (#2405): upload posts rows and statements tie.",
+    ),
+    _e2e(
+        "test_assistant_chat_journey.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Core-journey proof UC-50 (#2461): live assistant answers with report amounts.",
+    ),
+    _e2e(
+        "test_ai_provider_connectivity.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real provider connectivity probe (llm marker); staging provider gate.",
+    ),
+    _e2e(
+        "test_market_data_price_paths.py",
+        (NEEDS_MARKET_DATA,),
+        "Calls the real market-data provider; staging responsibility.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/portfolio/",
+            "apps/frontend/src/components/portfolio/",
+            "apps/frontend/src/components/pricing/PriceUpdateForm.tsx",
+        ),
+    ),
+    _e2e(
+        "test_production_readonly_smoke.py",
+        (NEEDS_DEPLOYED_ENV,),
+        "prod_safe read-only probe of a persistent deployed environment and uncaught page errors.",
+        frontend_paths=(
+            "apps/frontend/src/app/login/",
+            "apps/frontend/src/app/(main)/page.tsx",
+            "apps/frontend/src/components/FrontendTelemetry.tsx",
+            "apps/frontend/src/components/RootClients.tsx",
+            "apps/frontend/src/app/layout.tsx",
         ),
     ),
     _e2e(
@@ -328,30 +349,11 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/components/statements/",
         ),
     ),
-    _e2e(
-        "test_portfolio_ui_journey.py",
-        (NEEDS_STATE_SENSITIVE,),
-        "Compact core_e2e proof: /portfolio?panel=trade -> ?panel=prices -> HoldingsTable & InvestmentPerformanceSchedule.",
-        frontend_paths=(
-            "apps/frontend/src/app/(main)/portfolio/",
-            "apps/frontend/src/components/portfolio/",
-            "apps/frontend/src/components/pricing/PriceUpdateForm.tsx",
-        ),
-    ),
-    _e2e(
-        "test_reports_package_ui_journey.py",
-        (NEEDS_STATE_SENSITIVE,),
-        "Compact core_e2e proof: /reports?tab=package snapshot freeze + Tax ZIP download + manifest.json SHA-256.",
-        frontend_paths=(
-            "apps/frontend/src/app/(main)/reports/",
-            "apps/frontend/src/components/reports/",
-        ),
-    ),
 )
 
 CORE_E2E_STAGE = "core_e2e"
 CORE_E2E_MARKER = "(smoke or e2e) and not llm"
-CORE_E2E_PARALLELISM = 3
+CORE_E2E_PARALLELISM = 4
 """pytest-xdist worker count of the core E2E stage (#3241, #3347, #3443)."""
 
 CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"

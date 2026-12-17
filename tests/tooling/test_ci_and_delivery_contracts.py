@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import ast
 import json
 import re
 import runpy
@@ -480,9 +481,7 @@ def test_testing_preflight_3_run_list_cli_changed_files_and_only(
         and "runtime-hooks-manifest" in preflight._BUILTIN_GATES
     )
     with monkeypatch.context() as mp:
-        mp.setitem(
-            preflight._BUILTIN_GATES, "runtime-hooks-manifest", lambda _root: 0
-        )
+        mp.setitem(preflight._BUILTIN_GATES, "runtime-hooks-manifest", lambda _root: 0)
         assert preflight.run(["--gate", "runtime-hooks-manifest"]) == 0
     with pytest.raises(SystemExit) as bad_gate:
         preflight.run(["--gate", "no-such-gate"])
@@ -1256,10 +1255,25 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     argv = calls[-1]
     assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
     assert "--maxschedchunk=1" in argv
-    assert matrix.CORE_E2E_PARALLELISM == 3
+    assert matrix.CORE_E2E_PARALLELISM == 4
     assert "--maxschedchunk=1" in argv
     nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
     assert nodes == matrix.core_e2e_selection()
+
+    collected_items: list[str] = []
+    for rel_path in nodes:
+        tree = ast.parse((ROOT / rel_path).read_text(encoding="utf-8"))
+        collected_items.extend(
+            rel_path
+            for stmt in tree.body
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name.startswith("test_")
+        )
+    twelve_idx = collected_items.index("tests/e2e/test_twelve_month_journey.py")
+    sparse_idx = collected_items.index("tests/e2e/test_sparse_then_fill_journey.py")
+    assert twelve_idx // 2 != sparse_idx // 2
+    assert twelve_idx < matrix.CORE_E2E_PARALLELISM * 2
+    assert sparse_idx < matrix.CORE_E2E_PARALLELISM * 2
 
     ci_smoke_nodes = set(matrix.ci_browser_smoke_selection())
     assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in ci_smoke_nodes
@@ -1904,7 +1918,9 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         capture_output=True,
         text=True,
     )
-    assert fail_res.returncode == 1, "needs.container-images.result=failure should fail finish"
+    assert fail_res.returncode == 1, (
+        "needs.container-images.result=failure should fail finish"
+    )
 
 
 def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
@@ -2205,7 +2221,9 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     with pytest.raises(RuntimeError, match="Base ref"):
         preflight.changed_files(base="  ", git=lambda _a: "", fail_closed=True)
     with pytest.raises(RuntimeError, match="Head ref"):
-        preflight.changed_files(base="HEAD", head="  ", git=lambda _a: "", fail_closed=True)
+        preflight.changed_files(
+            base="HEAD", head="  ", git=lambda _a: "", fail_closed=True
+        )
     with pytest.raises(RuntimeError):
         preflight.changed_files(base="nonexistent-ref-0000000", fail_closed=True)
 
