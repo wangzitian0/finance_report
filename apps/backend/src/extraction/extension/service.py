@@ -1117,7 +1117,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         findings = document_findings(readings, institution_given=bool(institution))
                         if (
                             self.last_caliber_verdict is not None
-                            and not self.last_caliber_verdict.agreed
+                            and self.last_caliber_verdict.should_retry_full_extraction
                             and not any(f.code is FindingCode.BALANCE_MISMATCH for f in findings)
                         ):
                             findings.append(

@@ -664,3 +664,92 @@ def test_reconcile_caliber_observations_normalizes_positive_credit_card_balances
     )
     bad_verdict = reconcile_caliber_observations([header, bad_rows, checkpoints], total_pages=4, is_credit_card=True)
     assert bad_verdict.agreed is False
+
+
+@pytest.mark.no_db
+def test_reconcile_caliber_balanceless_continuous_chain_omits_fallback_discrepancy_pages() -> None:
+    """Unprinted opening/closing without meta or chain breaks omit targeted pages and skip full retry."""
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "CMB", "currency": "CNY", "opening_balance": None, "closing_balance": None},
+        page_numbers=(1, 2, 3, 6),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "CNY",
+            "transactions": [
+                {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"},
+            ],
+        },
+        page_numbers=(1, 2, 3, 4, 5, 6),
+        row_page_numbers=(1, 2),
+    )
+    verdict = reconcile_caliber_observations([header, rows], total_pages=6)
+    assert verdict.agreed is False
+    assert verdict.header_closing_match is None
+    assert verdict.discrepancy_pages == ()
+    assert verdict.should_retry_full_extraction is False
+
+    # Multi-account balanceless continuous chains behave the same way.
+    multi_header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "Silk Road Banking"},
+        page_numbers=(1, 2, 3, 5),
+    )
+    multi_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "accounts": [
+                {
+                    "account_last4": "9838",
+                    "currency": "HKD",
+                    "transactions": [
+                        {"date": "2025-09-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"}
+                    ],
+                },
+                {
+                    "account_last4": "2002",
+                    "currency": "USD",
+                    "transactions": [
+                        {"date": "2025-09-20", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"}
+                    ],
+                },
+            ]
+        },
+        page_numbers=(1, 2, 3, 4, 5),
+    )
+    multi_verdict = reconcile_caliber_observations([multi_header, multi_rows], total_pages=5)
+    assert multi_verdict.agreed is False
+    assert multi_verdict.header_closing_match is None
+    assert multi_verdict.discrepancy_pages == ()
+    assert multi_verdict.should_retry_full_extraction is False
+
+    # Genuine mismatch or chain break triggers should_retry_full_extraction and non-empty discrepancy_pages.
+    mismatch_header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "CMB", "currency": "CNY", "opening_balance": "100.00", "closing_balance": "500.00"},
+        page_numbers=(1, 6),
+    )
+    mismatch_verdict = reconcile_caliber_observations([mismatch_header, rows], total_pages=6)
+    assert mismatch_verdict.header_closing_match is False
+    assert mismatch_verdict.should_retry_full_extraction is True
+    assert mismatch_verdict.discrepancy_pages != ()
+
+    broken_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "CNY",
+            "transactions": [
+                {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "999.00"},
+            ],
+        },
+        page_numbers=(1, 2),
+        row_page_numbers=(1, 2),
+    )
+    broken_verdict = reconcile_caliber_observations([header, broken_rows], total_pages=6)
+    assert broken_verdict.chain_break_index == 1
+    assert broken_verdict.should_retry_full_extraction is True
+    assert broken_verdict.discrepancy_pages == (2,)

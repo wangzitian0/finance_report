@@ -962,3 +962,200 @@ async def test_multibatch_extraction_caps_in_flight_calls_to_two():
     assert total_calls == 5
     assert max_active <= 2
     assert len(merged["transactions"]) == 2
+
+
+def test_split_paged_extractions_propagates_nested_paged_meta_and_folds_hyphenated_continuations():
+    """Nested _is_paged_meta parts must never spawn 0-row ghost slices; continuation sub-accounts fold cleanly."""
+    from src.extraction.base.paged_extraction import split_paged_extractions_by_account
+
+    parts = [
+        {
+            "_is_paged_meta": True,
+            "institution": "Silk Road Banking",
+            "period_start": "2025-09-01",
+            "period_end": "2025-09-30",
+            "accounts": [
+                {"account_last4": "2838", "currency": "HKD", "closing_balance": "18364.12"},
+                {"account_last4": "2002", "currency": "USD", "closing_balance": "1327176.63"},
+            ],
+        },
+        {
+            "accounts": [
+                {
+                    "account_last4": "9838",
+                    "currency": "HKD",
+                    "transactions": [
+                        {
+                            "date": "2025-09-01",
+                            "amount": "153.01",
+                            "direction": "OUT",
+                            "currency": "HKD",
+                            "balance_after": "42426.99",
+                        }
+                    ],
+                },
+                {
+                    "account_last4": "9002",
+                    "currency": "USD",
+                    "transactions": [
+                        {
+                            "date": "2025-09-20",
+                            "amount": "181.04",
+                            "direction": "OUT",
+                            "currency": "USD",
+                            "balance_after": "149818.96",
+                        }
+                    ],
+                },
+            ]
+        },
+        {
+            "account_last4": "2002",
+            "currency": "USD",
+            "transactions": [
+                {
+                    "date": "2025-09-20",
+                    "amount": "303.04",
+                    "direction": "IN",
+                    "currency": "USD",
+                    "balance_after": "150122.00",
+                },
+                {
+                    "date": "2025-09-30",
+                    "amount": "129.85",
+                    "direction": "OUT",
+                    "currency": "USD",
+                    "balance_after": "170150.85",
+                },
+            ],
+        },
+    ]
+    accounts = split_paged_extractions_by_account(parts)
+    assert len(accounts) == 2
+    assert accounts[0]["currency"] == "HKD"
+    assert len(accounts[0]["transactions"]) == 1
+    assert accounts[0]["institution"] == "Silk Road Banking"
+    assert accounts[0]["period_start"] == "2025-09-01"
+    assert accounts[1]["currency"] == "USD"
+    assert accounts[1]["account_last4"] == "2002"
+    assert len(accounts[1]["transactions"]) == 3
+    assert accounts[1]["institution"] == "Silk Road Banking"
+    assert accounts[1]["period_start"] == "2025-09-01"
+    assert all(a.get("closing_balance") != "1327176.63" for a in accounts)
+
+    # Single-account _is_paged_meta with misread suffix merges without MultipleAccountsError.
+    single = split_paged_extractions_by_account(
+        [
+            {
+                "_is_paged_meta": True,
+                "institution": "Silk Road Banking",
+                "account_last4": "2838",
+                "currency": "HKD",
+                "opening_balance": "100.00",
+                "closing_balance": "90.00",
+            },
+            {
+                "account_last4": "9838",
+                "currency": "HKD",
+                "transactions": [{"date": "2025-09-01", "amount": "10.00", "direction": "OUT", "currency": "HKD"}],
+            },
+        ]
+    )
+    assert len(single) == 1
+    assert single[0]["account_last4"] == "9838"
+    assert single[0]["opening_balance"] == "100.00"
+    assert single[0]["closing_balance"] == "90.00"
+
+
+async def test_balanceless_multipage_pdf_stops_after_attempt_1_without_targeted_fallback():
+    """Multipage PDF with continuous balance_after and unprinted header balances must stop after Attempt 1."""
+    import fitz
+
+    doc = fitz.open()
+    for page_no in range(1, 7):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"CMB Page {page_no}")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    service.multimodal_model = "glm-5.3-flash"
+    model_calls: list[str] = []
+
+    async def fake_extract(*, messages, model, seed_override=None, user_id=None, escalate=None):
+        prompt_text = str(messages[-1]["content"][0]["text"])
+        model_calls.append(prompt_text[:80])
+        if "DOCUMENT METADATA" in prompt_text or "HEADER & BALANCES CHECK ONLY" in prompt_text:
+            return {
+                "institution": "CMB",
+                "account_last4": "7788",
+                "currency": "CNY",
+                "period_start": "2025-02-01",
+                "period_end": "2025-02-28",
+                "opening_balance": None,
+                "closing_balance": None,
+                "transactions": [],
+            }
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            if "pages 1, 2, 3" in prompt_text:
+                return {
+                    "page_checkpoints": [
+                        {"page": 1, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                        {"page": 2, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                        {"page": 3, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    ]
+                }
+            return {
+                "page_checkpoints": [
+                    {"page": 4, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    {"page": 5, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    {"page": 6, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                ]
+            }
+        if "PARTIAL DOCUMENT (1/2):" in prompt_text:
+            return {
+                "institution": "CMB",
+                "account_last4": "7788",
+                "currency": "CNY",
+                "opening_balance": None,
+                "closing_balance": None,
+                "transactions": [
+                    {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                    {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"},
+                    {"page": 3, "date": "2025-02-03", "amount": "25.00", "direction": "IN", "balance_after": "175.00"},
+                ],
+            }
+        return {
+            "institution": "CMB",
+            "account_last4": "7788",
+            "currency": "CNY",
+            "opening_balance": None,
+            "closing_balance": None,
+            "transactions": [
+                {"page": 4, "date": "2025-02-04", "amount": "25.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 5, "date": "2025-02-05", "amount": "10.00", "direction": "OUT", "balance_after": "190.00"},
+                {"page": 6, "date": "2025-02-06", "amount": "10.00", "direction": "IN", "balance_after": "200.00"},
+            ],
+        }
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_json_with_model", side_effect=fake_extract),
+        patch.object(
+            service, "_render_pdf_targeted_pages", side_effect=AssertionError("targeted fallback must not run")
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=pdf_bytes, filename="cmb_statement_fixture.pdf"),
+            institution="CMB",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+
+    assert len(slices) == 1
+    assert len(slices[0].payload["transactions"]) == 6
+    assert service.last_caliber_verdict is not None
+    assert service.last_caliber_verdict.agreed is False
+    assert service.last_caliber_verdict.discrepancy_pages == ()
+    assert len(model_calls) == 5
