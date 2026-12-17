@@ -66,7 +66,6 @@ class CapturingLogExporter:
 
 
 def _fresh_process(monkeypatch) -> None:
-    import infra2_sdk._telemetry_runtime as sdk_runtime
     from opentelemetry import _logs as otel_logs, trace as otel_trace
 
     for getter in (otel_metrics.get_meter_provider, otel_trace.get_tracer_provider, otel_logs.get_logger_provider):
@@ -79,7 +78,6 @@ def _fresh_process(monkeypatch) -> None:
     for target, attr, value in (
         (worker_telemetry, "_configured", False),
         (worker_telemetry, "_telemetry", None),
-        (sdk_runtime, "_flusher", None),
         (otel_metrics._internal, "_METER_PROVIDER", None),
         (otel_metrics._internal._METER_PROVIDER_SET_ONCE, "_done", False),
         (otel_trace, "_TRACER_PROVIDER", None),
