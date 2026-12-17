@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -426,4 +427,31 @@ async def test_resolve_cash_flow_custody_ids_distinguishes_empty_liability_and_b
     await db.flush()
     assert await resolve_cash_flow_custody_ids(db, user_id=pos_user.id, as_of=date(2026, 3, 31)) == frozenset(
         {cash_acct.id}
+    )
+
+
+@pytest.mark.no_db
+def test_custody_account_type_for_statement_honors_explicit_credit_card_flag():
+    from src.extraction.extension.custody_binding import custody_account_type_for_statement
+    from src.ledger import AccountType
+
+    assert (
+        custody_account_type_for_statement(
+            institution="Liberty National Bank",
+            filename="bsb_002_liberty_national.pdf",
+            opening_balance=Decimal("1847.32"),
+            closing_balance=Decimal("-5838.27"),
+            is_credit_card=True,
+        )
+        is AccountType.LIABILITY
+    )
+    assert (
+        custody_account_type_for_statement(
+            institution="Liberty National Bank",
+            filename="bsb_002_liberty_national.pdf",
+            opening_balance=Decimal("1847.32"),
+            closing_balance=Decimal("-5838.27"),
+            is_credit_card=False,
+        )
+        is AccountType.ASSET
     )
