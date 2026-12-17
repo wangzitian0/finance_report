@@ -7,6 +7,8 @@ from contextlib import contextmanager
 import logging
 from typing import Any
 
+from infra2_sdk.telemetry import bind_log_context
+
 _STD_RECORD_ATTRS = frozenset(logging.makeLogRecord({}).__dict__) | {
     "message",
     "asctime",
@@ -17,6 +19,12 @@ _STD_RECORD_ATTRS = frozenset(logging.makeLogRecord({}).__dict__) | {
 }
 
 
+def current_log_context() -> dict[str, Any]:
+    """Return a copy of the active SDK log context (``bind_log_context()`` with no fields yields it)."""
+    with bind_log_context() as ctx:
+        return dict(ctx)
+
+
 @contextmanager
 def capture_structured_logs() -> Iterator[list[dict[str, Any]]]:
     """Capture stdlib LogRecord emissions in structured dict format matching runtime logs."""
@@ -24,15 +32,13 @@ def capture_structured_logs() -> Iterator[list[dict[str, Any]]]:
 
     class _CaptureHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            from infra2_sdk._core import merged_log_context
-
             from src.observability.audit import safe_log_fields
 
             entry: dict[str, Any] = {
                 "event": record.getMessage(),
                 "log_level": record.levelname.lower(),
             }
-            if active_ctx := merged_log_context():
+            if active_ctx := current_log_context():
                 entry.update(safe_log_fields(active_ctx))
             for key, value in record.__dict__.items():
                 if key in _STD_RECORD_ATTRS or key.startswith("_"):

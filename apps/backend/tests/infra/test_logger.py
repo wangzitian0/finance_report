@@ -11,7 +11,7 @@ from opentelemetry.exporter.otlp.proto.common._internal import _encode_value
 
 from src import observability
 from src.observability import detect_pii, get_logger
-from tests._support.log_capture import capture_structured_logs
+from tests._support.log_capture import capture_structured_logs, current_log_context
 
 
 def test_sdk_init_worker_json_formatter_and_log_context(monkeypatch, capsys) -> None:
@@ -99,13 +99,13 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
             observability.settings.otel_service_name,
         )
 
-        # Single SDK ContextVar: audit.py delegates to infra2_sdk.telemetry rather than infra2_sdk._core or owning a duplicate ContextVar.
+        # Single SDK ContextVar: audit.py delegates to infra2_sdk.telemetry; it imports no private SDK module and owns no duplicate ContextVar.
+        import re
         from pathlib import Path
-        from infra2_sdk._core import merged_log_context
         from src.observability import audit as audit_mod
 
         assert not hasattr(audit_mod, "_LOG_CONTEXT_VAR")
-        assert "infra2_sdk._core" not in Path(audit_mod.__file__).read_text(encoding="utf-8")
+        assert not re.search(r"infra2_sdk(\.|\s+import\s+)_", Path(audit_mod.__file__).read_text(encoding="utf-8"))
         with bind_log_context(user_id="user-42", authorization="Bearer secret-token"):
             get_logger("test.ctx").info("Contact S1234567A")
             pl_ctx = json.loads(stream.getvalue().strip().splitlines()[-1])
@@ -121,14 +121,13 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
                 "[REDACTED]",
                 "user-42",
             )
-            with bind_log_context(request_id="req-sdk-1", statement_id="stmt-sdk-1"):
-                ctx_vars = merged_log_context()
+            with bind_log_context(request_id="req-sdk-1", statement_id="stmt-sdk-1") as ctx_vars:
                 assert (ctx_vars["user_id"], ctx_vars["statement_id"], current_request_id()) == (
                     "user-42",
                     "stmt-sdk-1",
                     "req-sdk-1",
                 )
-        assert "user_id" not in merged_log_context()
+        assert "user_id" not in current_log_context()
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)

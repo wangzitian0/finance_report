@@ -11,6 +11,7 @@ from src.identity import create_access_token, get_current_user_id, hash_password
 from src.identity.extension.sql import User
 from src.platform import UnauthorizedError, ValidationFailedError, get_client_ip
 from src.routers import auth as auth_router
+from tests._support.log_capture import current_log_context
 from tests.factories import UserFactory
 
 
@@ -300,16 +301,14 @@ async def test_auth_valid_user(client: AsyncClient, test_user):
 
 
 async def test_get_current_user_id_valid_binds_context_and_rejects_missing(db, test_user):
-    from infra2_sdk._core import merged_log_context
-
     token = create_access_token(data={"sub": str(test_user.id)})
     gen = get_current_user_id(token=token, db=db)
     try:
         assert await anext(gen) == test_user.id
-        assert merged_log_context()["user_id"] == str(test_user.id)
+        assert current_log_context()["user_id"] == str(test_user.id)
     finally:
         await gen.aclose()
-    assert "user_id" not in merged_log_context()
+    assert "user_id" not in current_log_context()
 
     missing_token = create_access_token(data={"sub": str(uuid4())})
     missing_gen = get_current_user_id(token=missing_token, db=db)
