@@ -781,6 +781,7 @@ def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
         "backend_required",
         "tooling_required",
         "openapi_inputs_changed",
+        "e2e_smoke_required",
     }
     assert out_map["heavy_required"] == "true" and out_map["frontend_changed"] == "true"
     assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
@@ -870,7 +871,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
             res.tooling_required,
             res.frontend_changed,
             res.openapi_inputs_changed,
-        ) == (False, False, False, False, False, False), path
+            res.e2e_smoke_required,
+        ) == (False, False, False, False, False, False, False), path
 
     be = classify_changed_paths(
         ["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"]
@@ -882,7 +884,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         be.tooling_required,
         be.frontend_changed,
         be.openapi_inputs_changed,
-    ) == (True, True, False, True, False, False)
+        be.e2e_smoke_required,
+    ) == (True, True, False, True, False, False, True)
 
     for backend_openapi_path in (
         "apps/backend/src/main.py",
@@ -916,10 +919,20 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         fe.tooling_required,
         fe.frontend_changed,
         fe.openapi_inputs_changed,
-    ) == (True, False, True, True, True, False)
+        fe.e2e_smoke_required,
+    ) == (True, False, True, True, True, False, True)
+
+    e2e_tl = classify_changed_paths(["tests/e2e/test_auth_flows.py"])
+    assert (
+        e2e_tl.heavy_required,
+        e2e_tl.backend_required,
+        e2e_tl.vitest_required,
+        e2e_tl.tooling_required,
+        e2e_tl.frontend_changed,
+        e2e_tl.e2e_smoke_required,
+    ) == (True, False, False, True, False, True)
 
     for tooling_path in (
-        "tests/e2e/test_auth_flows.py",
         "tests/benchmarks/pdf_corpus_oracle.py",
         "tests/fixtures/pdf/generate_pdf_fixtures.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
@@ -932,7 +945,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
             tl.vitest_required,
             tl.tooling_required,
             tl.frontend_changed,
-        ) == (True, False, False, True, False), tooling_path
+            tl.e2e_smoke_required,
+        ) == (True, False, False, True, False, False), tooling_path
 
     for shared_path in ("common/audit/money/x.py", "runtime-hooks.manifest.json"):
         sh = classify_changed_paths([shared_path])
@@ -968,7 +982,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         empty.tooling_required,
         empty.frontend_changed,
         empty.openapi_inputs_changed,
-    ) == (True, True, True, True, True)
+        empty.e2e_smoke_required,
+    ) == (True, True, True, True, True, True)
 
     assert "frontend-telemetry-e2e" not in jobs
     assert "frontend-playwright" not in jobs
@@ -1240,10 +1255,17 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     )
     argv = calls[-1]
     assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
+    assert "--maxschedchunk=1" in argv
     assert matrix.CORE_E2E_PARALLELISM == 3
     assert "--maxschedchunk=1" in argv
     nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
     assert nodes == matrix.core_e2e_selection()
+
+    ci_smoke_nodes = set(matrix.ci_browser_smoke_selection())
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in ci_smoke_nodes
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" not in set(nodes)
+    assert "tests/e2e/test_twelve_month_journey.py" not in ci_smoke_nodes
+    assert "tests/e2e/test_sparse_then_fill_journey.py" not in ci_smoke_nodes
 
     assert (
         test_selection.main(
@@ -1847,6 +1869,7 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "needs.changes.outputs.pr_required": "false",
         "needs.changes.outputs.pr_reason": "lightweight-docs-only",
         "needs.changes.outputs.backend_required": "false",
+        "needs.changes.outputs.e2e_smoke_required": "false",
         "github.event_name": "push",
         "needs.lint.result": "success",
         "needs.tooling.result": "skipped",
@@ -1855,8 +1878,11 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "needs.backend-integration.result": "skipped",
         "needs.frontend-build.result": "skipped",
         "needs.frontend-vitest.result": "skipped",
+        "needs.browser-e2e-smoke.result": "skipped",
         "needs.container-images.result": "success",
     }
+    assert "browser-e2e-smoke" in workflow["jobs"]["finish"]["needs"]
+    assert "browser-e2e-smoke" in workflow["jobs"]
 
     # Lightweight PR where main-only/frontend jobs are skipped passes.
     pr_values = {

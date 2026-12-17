@@ -377,3 +377,5 @@ async def test_seam4_chat_suggestions_degrades_to_200_on_timeout(
     payload = resp.json()
     assert payload["suggestions"]
     assert payload["structured_suggestions"] == []
+    assert payload["degraded"] is True
+    assert payload["degraded_reason"] == "TimeoutError"

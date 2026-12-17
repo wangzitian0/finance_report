@@ -121,6 +121,8 @@ async def calculate_xirr(
     if len(dates) < 2:
         raise InsufficientDataError("Need at least one transaction and current portfolio value for XIRR calculation")
 
+    # Pre-check cash flow signs and horizon so single-sign or <1-day inputs
+    # fail cleanly before the Newton/bisection solver with zero logger.error noise.
     if not (any(a < Decimal("0") for a in amounts) and any(a > Decimal("0") for a in amounts)):
         raise XIRRCalculationError("XIRR requires at least one cash outflow and one cash inflow")
 

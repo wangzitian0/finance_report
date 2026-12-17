@@ -79,7 +79,11 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
     await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
     await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
     period_1m = page.get_by_role("button", name="Period 1M", exact=True)
-    await period_1m.click()
+    async with page.expect_response(
+        lambda r: "/api/reports/income-statement" in r.url and r.request.method == "GET"
+    ) as period_inc_resp:
+        await period_1m.click()
+    assert (await period_inc_resp.value).status == 200
     await expect(period_1m).to_have_attribute("aria-pressed", "true", timeout=10000)
     await expect(page).to_have_url(re.compile(r"[?&]period=1M(?:&|$)"), timeout=10000)
     bs = await bs_resp.json()

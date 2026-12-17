@@ -10,9 +10,19 @@ from playwright.async_api import Page, expect
 
 from tests.e2e._journey_helpers import e2e_tls_verify
 from tests.e2e.conftest import (
+    _BENIGN_BROWSER_NOISE,
     TestConfig,
     discover_readonly_main_routes,
     is_strict_or_ci,
+)
+
+READONLY_TAB_SUBVIEWS: tuple[str, ...] = (
+    "/reports?tab=balance-sheet",
+    "/reports?tab=income-statement",
+    "/reports?tab=cash-flow",
+    "/reports?tab=package",
+    "/reconciliation?tab=unmatched",
+    "/settings?tab=accounts",
 )
 
 
@@ -78,8 +88,7 @@ async def test_production_authenticated_readonly_when_configured(
                 "PROD_SMOKE_EMAIL and PROD_SMOKE_PASSWORD must be configured for production smoke"
             )
         pytest.skip("PROD_SMOKE_EMAIL/PROD_SMOKE_PASSWORD not configured")
-    page_errors: list[str] = []
-    page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+
     app_url = TestConfig.APP_URL.rstrip("/")
     await page.goto(f"{app_url}/login", wait_until="networkidle")
     await page.locator("input[type='email']").fill(email)
@@ -92,13 +101,41 @@ async def test_production_authenticated_readonly_when_configured(
     await expect(
         page.get_by_role("region", name="Three-statement cockpit")
     ).to_be_visible(timeout=15000)
-    secondary_routes = [r for r in discover_readonly_main_routes() if r != "/"]
-    assert len(secondary_routes) >= 6, secondary_routes
-    for route in secondary_routes:
-        resp = await page.goto(f"{app_url}{route}", wait_until="domcontentloaded")
+
+    # Attach error listeners only after login succeeds so pre-login 401 probes never false-fail.
+    http_errors: list[str] = []
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+
+    def _on_response(resp) -> None:
+        if resp.url.startswith(app_url) and "/cdn-cgi/" not in resp.url and resp.status >= 400:
+            http_errors.append(f"{resp.request.method} {resp.url} -> HTTP {resp.status}")
+
+    def _on_console(msg) -> None:
+        msg_type = msg.type() if callable(getattr(msg, "type", None)) else getattr(msg, "type", None)
+        if msg_type == "error":
+            text = str(msg.text() if callable(getattr(msg, "text", None)) else getattr(msg, "text", ""))
+            if not any(noise in text for noise in _BENIGN_BROWSER_NOISE):
+                console_errors.append(text)
+
+    def _on_pageerror(exc) -> None:
+        text = str(exc)
+        if not any(noise in text for noise in _BENIGN_BROWSER_NOISE):
+            page_errors.append(text)
+
+    page.on("response", _on_response)
+    page.on("console", _on_console)
+    page.on("pageerror", _on_pageerror)
+
+    static_routes = discover_readonly_main_routes()
+    assert len(static_routes) >= 10, static_routes
+    routes_to_visit = [*static_routes, *READONLY_TAB_SUBVIEWS]
+    for route in routes_to_visit:
+        resp = await page.goto(f"{app_url}{route}", wait_until="networkidle")
         assert resp is not None, f"navigation to {route} returned no response"
         assert resp.status < 400, f"route {route} returned HTTP {resp.status}"
         await expect(page).not_to_have_url(re.compile(r"/login"))
-    assert not page_errors, (
-        f"uncaught page error(s) during authenticated walk: {page_errors}"
-    )
+
+    assert not http_errors, f"same-origin >=400 response(s) during authenticated walk: {http_errors}"
+    assert not console_errors, f"console.error(s) during authenticated walk: {console_errors}"
+    assert not page_errors, f"uncaught page error(s) during authenticated walk: {page_errors}"

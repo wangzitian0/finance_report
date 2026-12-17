@@ -101,4 +101,44 @@ describe("ChatPage", () => {
       fetchMock.mock.calls.some(([input]) => String(input).includes("/api/chat/message") || (String(input).endsWith("/api/chat"))),
     ).toBe(false);
   });
+
+  it("renders degraded banner with retry button when suggestions degrade to fallback", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/chat/suggestions")) {
+        calls += 1;
+        return jsonResponse(
+          200,
+          calls === 1
+            ? {
+                suggestions: ["What is my current net worth?"],
+                structured_suggestions: [],
+                degraded: true,
+                degraded_reason: "TimeoutError",
+              }
+            : X.CHAT_SUGGESTIONS,
+        );
+      }
+      if (url.includes("/api/chat/history")) {
+        return jsonResponse(200, { sessions: [] });
+      }
+      return jsonResponse(404, { detail: "Unexpected route" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ChatPage />);
+
+    const banner = await screen.findByTestId("chat-suggestions-degraded-banner");
+    expect(banner).toHaveTextContent(/degraded/i);
+    expect(banner).toHaveTextContent(/TimeoutError/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("chat-suggestions-degraded-banner")).toBeNull(),
+    );
+    expect(
+      screen.getByText("Report package is blocked by one review-required item."),
+    ).toBeInTheDocument();
+  });
 });

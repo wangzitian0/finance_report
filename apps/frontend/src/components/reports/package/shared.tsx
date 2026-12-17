@@ -85,7 +85,7 @@ export function formatSnapshotTimestamp(value?: string | null): string {
     : parsed.toLocaleString("en-US", { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-export function snapshotDownloadLabel(snapshot: PersonalReportPackageSnapshotSummary, format: "JSON" | "CSV"): string {
+export function snapshotDownloadLabel(snapshot: PersonalReportPackageSnapshotSummary, format: "JSON" | "CSV" | "ZIP"): string {
   const framework = FRAMEWORK_LABELS[snapshot.framework_id] ?? snapshot.framework_id;
   return `Download ${format} snapshot ${snapshot.id} for ${framework} ${snapshot.start_date} to ${snapshot.end_date}`;
 }
@@ -699,14 +699,14 @@ export function PackageSnapshotsCard({
   selectedSnapshotId: string | null;
   onGenerate: () => void;
   onOpen: (snapshot: PersonalReportPackageSnapshotSummary) => void;
-  onDownload: (snapshot: PersonalReportPackageSnapshotSummary, format: "json" | "csv") => void;
+  onDownload: (snapshot: PersonalReportPackageSnapshotSummary, format: "json" | "csv" | "zip") => void;
 }) {
   return (
     <section className="card p-5 mb-6 print:hidden">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <h2 className="font-semibold">Saved Package Artifacts</h2>
-          <p className="mt-1 text-sm text-muted">Generate an immutable package snapshot before downloading JSON or CSV.</p>
+          <p className="mt-1 text-sm text-muted">Generate an immutable package snapshot before downloading JSON, CSV, or Tax ZIP.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={onGenerate} disabled={!canGenerate} className="btn-primary inline-flex items-center gap-2 text-sm">
@@ -767,6 +767,15 @@ export function PackageSnapshotsCard({
                           aria-label={snapshotDownloadLabel(s, "CSV")}
                         >
                           <Download className="h-4 w-4" aria-hidden="true" />CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDownload(s, "zip")}
+                          disabled={downloading === `${s.id}:zip`}
+                          className="btn-secondary inline-flex items-center gap-2 text-xs"
+                          aria-label={snapshotDownloadLabel(s, "ZIP")}
+                        >
+                          <Download className="h-4 w-4" aria-hidden="true" />Tax ZIP
                         </button>
                       </div>
                     </td>

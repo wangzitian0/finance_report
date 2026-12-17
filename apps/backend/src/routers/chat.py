@@ -237,6 +237,8 @@ async def suggestions(
     """Return a suggested question list for the chat UI."""
     resolved = language or (detect_language(message) if message else "en")
     structured: list[Any] = []
+    degraded = False
+    degraded_reason: str | None = None
     if include_structured and ctx.db is not None and ctx.user_id is not None:
         try:
             base_currency = await ctx.get_base_currency()
@@ -245,6 +247,8 @@ async def suggestions(
                 timeout=SUGGESTIONS_CONTEXT_TIMEOUT_SECONDS,
             )
         except TimeoutError as exc:
+            degraded = True
+            degraded_reason = "TimeoutError"
             record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
             logger.warning(
                 "Timed out loading structured chat suggestions; serving static fallback",
@@ -252,6 +256,8 @@ async def suggestions(
                 error=str(exc),
             )
         except (DomainError, SQLAlchemyError) as exc:
+            degraded = True
+            degraded_reason = type(exc).__name__
             record_core_loop_degraded(stage="chat_suggestions", reason=type(exc).__name__)
             logger.warning(
                 "Failed to load structured chat suggestions; serving static fallback",
@@ -259,5 +265,8 @@ async def suggestions(
                 error_type=type(exc).__name__,
             )
     return ChatSuggestionsResponse(
-        suggestions=_SUGGESTIONS["zh" if resolved == "zh" else "en"], structured_suggestions=structured
+        suggestions=_SUGGESTIONS["zh" if resolved == "zh" else "en"],
+        structured_suggestions=structured,
+        degraded=degraded,
+        degraded_reason=degraded_reason,
     )
