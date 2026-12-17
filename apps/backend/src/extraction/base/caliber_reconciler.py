@@ -11,6 +11,7 @@ from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE
 from src.extraction.base.run_vocabulary import ExtractionCaliber
 from src.extraction.base.validation import (
     _safe_parse_decimal,
+    analyze_statement_balance_payload,
     balance_gap_suspect_rows,
     balance_is_evaluable,
     bank_currency_balances,
@@ -164,12 +165,57 @@ def _signed_delta(row: dict[str, Any]) -> Decimal | None:
     return norm_amt if direction == "IN" else -norm_amt
 
 
-def _check_header_vs_rows_meta(header: dict[str, Any], rows_payload: dict[str, Any]) -> tuple[bool, list[str]]:
+def normalize_caliber_observation_pair(
+    header_payload: dict[str, Any],
+    rows_payload: dict[str, Any],
+    *,
+    is_credit_card: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    """Build a non-mutating combined view and normalize credit-card positive balance-owed signs."""
+    combined: dict[str, Any] = {
+        **rows_payload,
+        "transactions": [dict(row) for row in _dict_rows(rows_payload, "transactions")],
+    }
+    raw_balances = combined.get("balances")
+    if isinstance(raw_balances, list):
+        combined["balances"] = [dict(b) if isinstance(b, dict) else b for b in raw_balances]
+    for key in ("opening_balance", "closing_balance", "currency", "balances"):
+        val = header_payload.get(key)
+        if val not in (None, "", []):
+            if key == "balances" and isinstance(val, list):
+                combined[key] = [dict(b) if isinstance(b, dict) else b for b in val]
+            else:
+                combined[key] = val
+
+    raw_open = _safe_parse_decimal(combined.get("opening_balance"))
+    raw_close = _safe_parse_decimal(combined.get("closing_balance"))
+    normalized = analyze_statement_balance_payload(combined, is_credit_card=is_credit_card).payload
+    norm_open = _safe_parse_decimal(normalized.get("opening_balance"))
+    norm_close = _safe_parse_decimal(normalized.get("closing_balance"))
+    inverted_positive_owed = bool(
+        (raw_open is not None and norm_open is not None and raw_open > Decimal("0") and norm_open < Decimal("0"))
+        or (raw_close is not None and norm_close is not None and raw_close > Decimal("0") and norm_close < Decimal("0"))
+    )
+    return normalized, inverted_positive_owed
+
+
+def _check_header_vs_rows_meta(
+    header: dict[str, Any],
+    rows_payload: dict[str, Any],
+    *,
+    allow_sign_inversion: bool = False,
+) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     for field_name, label in (("opening_balance", "opening balance"), ("closing_balance", "closing balance")):
         h_val = _safe_parse_decimal(header.get(field_name))
         r_val = _safe_parse_decimal(rows_payload.get(field_name))
         if h_val is not None and r_val is not None and abs(h_val - r_val) > STATEMENT_BALANCE_TOLERANCE:
+            if (
+                allow_sign_inversion
+                and (h_val > Decimal("0")) != (r_val > Decimal("0"))
+                and abs(abs(h_val) - abs(r_val)) <= STATEMENT_BALANCE_TOLERANCE
+            ):
+                continue
             reasons.append(f"Header caliber {label} ({h_val}) disagrees with line-item caliber ({r_val})")
     h_ccy = str(header.get("currency") or "").strip().upper()
     r_ccy = str(rows_payload.get("currency") or "").strip().upper()
@@ -184,6 +230,8 @@ def _check_checkpoints(
     rows: Sequence[dict[str, Any]],
     row_pages: Sequence[int],
     opening_balance: Decimal | None,
+    inverted_positive_owed: bool = False,
+    statement_closing_balance: Decimal | None = None,
 ) -> tuple[list[DiscrepancyTarget], list[int]]:
     breaks: list[DiscrepancyTarget] = []
     target_pages: list[int] = []
@@ -206,14 +254,43 @@ def _check_checkpoints(
     for page_num in range(1, max_cp_page + 1):
         cp = cp_map.get(page_num)
         page_rows = by_page.get(page_num, [])
-        if cp is not None and prev_carried is not None and cp.opening_balance is not None:
-            continuity_delta = cp.opening_balance - prev_carried
+        cp_open = cp.opening_balance if cp is not None else None
+        cp_carried = cp.carried_forward_balance if cp is not None else None
+        if inverted_positive_owed:
+            if cp_open is not None and cp_open > Decimal("0"):
+                cp_open = -cp_open
+            if cp_carried is not None and cp_carried > Decimal("0"):
+                cp_carried = -cp_carried
+
+        # A cover/summary page with 0 transactions often prints the whole statement New Balance;
+        # avoid treating it as an intermediate carry-forward balance when later pages hold rows.
+        has_later_rows = any(p > page_num and by_page.get(p) for p in by_page)
+        if (
+            cp is not None
+            and len(page_rows) == 0
+            and has_later_rows
+            and statement_closing_balance is not None
+            and cp_carried is not None
+            and abs(cp_carried - statement_closing_balance) <= STATEMENT_BALANCE_TOLERANCE
+        ):
+            if cp.row_count is not None and has_page_attribution and len(page_rows) != cp.row_count:
+                breaks.append(
+                    DiscrepancyTarget(
+                        page_numbers=(page_num,),
+                        reason=f"Page {page_num} extracted {len(page_rows)} rows vs checkpoint {cp.row_count}",
+                    )
+                )
+                target_pages.append(page_num)
+            continue
+
+        if cp is not None and prev_carried is not None and cp_open is not None:
+            continuity_delta = cp_open - prev_carried
             if abs(continuity_delta) > STATEMENT_BALANCE_TOLERANCE:
                 pages = tuple(sorted({prev_page or page_num, page_num}))
                 breaks.append(
                     DiscrepancyTarget(
                         page_numbers=pages,
-                        reason=f"Page {page_num} opening balance ({cp.opening_balance}) differs from page {prev_page} carried forward ({prev_carried})",
+                        reason=f"Page {page_num} opening balance ({cp_open}) differs from page {prev_page} carried forward ({prev_carried})",
                         expected_delta=continuity_delta,
                     )
                 )
@@ -228,21 +305,21 @@ def _check_checkpoints(
                 running += delta
 
         if cp is not None:
-            if running is not None and cp.carried_forward_balance is not None:
-                diff = cp.carried_forward_balance - running
+            if running is not None and cp_carried is not None:
+                diff = cp_carried - running
                 if abs(diff) > STATEMENT_BALANCE_TOLERANCE:
                     breaks.append(
                         DiscrepancyTarget(
                             page_numbers=(page_num,),
-                            reason=f"Page {page_num} cumulative net ({running}) disagrees with carried-forward balance ({cp.carried_forward_balance})",
+                            reason=f"Page {page_num} cumulative net ({running}) disagrees with carried-forward balance ({cp_carried})",
                             expected_delta=diff,
                         )
                     )
                     target_pages.append(page_num)
                     # Re-anchor cumulative math to printed page checkpoint so downstream pages stay isolated.
-                    running = cp.carried_forward_balance
-            elif cp.carried_forward_balance is not None:
-                running = cp.carried_forward_balance
+                    running = cp_carried
+            elif cp_carried is not None:
+                running = cp_carried
 
             if cp.row_count is not None and has_page_attribution and len(page_rows) != cp.row_count:
                 breaks.append(
@@ -253,7 +330,7 @@ def _check_checkpoints(
                 )
                 target_pages.append(page_num)
 
-            prev_carried = cp.carried_forward_balance
+            prev_carried = cp_carried
             prev_page = page_num
 
     return breaks, target_pages
@@ -347,6 +424,7 @@ def _check_multi_account_observations(
     rows_accounts: Sequence[dict[str, Any]],
     *,
     is_brokerage: bool,
+    is_credit_card: bool = False,
     total_pages: int,
     fallback_pages: Sequence[int],
 ) -> tuple[bool | None, bool | None, int | None, list[str], list[int], list[int]]:
@@ -370,21 +448,20 @@ def _check_multi_account_observations(
         h_acct = header_by_key.get(key)
         if h_acct is None and len(header_accounts) == len(rows_accounts) and header_accounts:
             h_acct = header_accounts[idx]
+        label = key[0] or key[1] or f"#{idx + 1}"
+        norm_sub, sub_inverted = normalize_caliber_observation_pair(h_acct or {}, acct, is_credit_card=is_credit_card)
         if h_acct is not None and rows_accounts:
-            sub_meta_ok, sub_meta_reasons = _check_header_vs_rows_meta(h_acct, acct)
+            sub_meta_ok, sub_meta_reasons = _check_header_vs_rows_meta(
+                h_acct, acct, allow_sign_inversion=(is_credit_card or sub_inverted)
+            )
             meta_agreed = sub_meta_ok if meta_agreed is None else (meta_agreed and sub_meta_ok)
             reasons.extend(sub_meta_reasons)
 
-        label = key[0] or key[1] or f"#{idx + 1}"
-        sub_per_ccy = bank_currency_balances(h_acct or {}) or bank_currency_balances(acct)
-        sub_open = _safe_parse_decimal((h_acct or {}).get("opening_balance"))
-        if sub_open is None:
-            sub_open = _safe_parse_decimal(acct.get("opening_balance"))
-        sub_close = _safe_parse_decimal((h_acct or {}).get("closing_balance"))
-        if sub_close is None:
-            sub_close = _safe_parse_decimal(acct.get("closing_balance"))
-        sub_ccy = str((h_acct or {}).get("currency") or acct.get("currency") or "").strip().upper() or None
-        sub_txns = _dict_rows(acct, "transactions")
+        sub_per_ccy = bank_currency_balances(norm_sub)
+        sub_open = _safe_parse_decimal(norm_sub.get("opening_balance"))
+        sub_close = _safe_parse_decimal(norm_sub.get("closing_balance"))
+        sub_ccy = str(norm_sub.get("currency") or "").strip().upper() or None
+        sub_txns = _dict_rows(norm_sub, "transactions")
         sub_positions = _dict_rows(acct, "positions") or _dict_rows(h_acct or {}, "positions")
         sub_row_pages = _resolve_row_pages(sub_txns, (), fallback_pages=fallback_pages, total_pages=total_pages)
 
@@ -457,6 +534,7 @@ def reconcile_caliber_observations(
     *,
     total_pages: int = 1,
     is_brokerage: bool = False,
+    is_credit_card: bool = False,
     max_targeted_pages: int = 5,
 ) -> CaliberReconciliationVerdict:
     """Deterministically reconcile independent extraction calibers and pinpoint discrepant pages."""
@@ -499,6 +577,7 @@ def reconcile_caliber_observations(
             header_accounts,
             rows_accounts,
             is_brokerage=is_brokerage,
+            is_credit_card=is_credit_card,
             total_pages=total_pages,
             fallback_pages=fallback_pages,
         )
@@ -522,7 +601,10 @@ def reconcile_caliber_observations(
             review_reasons=deduped_reasons,
         )
 
-    transactions = _dict_rows(rows_payload, "transactions")
+    norm_view, inverted_positive_owed = normalize_caliber_observation_pair(
+        header_payload, rows_payload, is_credit_card=is_credit_card
+    )
+    transactions = _dict_rows(norm_view, "transactions")
     positions = _dict_rows(rows_payload, "positions") or _dict_rows(header_payload, "positions")
     row_pages = _resolve_row_pages(
         transactions,
@@ -537,17 +619,15 @@ def reconcile_caliber_observations(
 
     meta_agreed = None
     if header_obs is not None and rows_obs is not None:
-        meta_agreed, meta_reasons = _check_header_vs_rows_meta(header_payload, rows_payload)
+        meta_agreed, meta_reasons = _check_header_vs_rows_meta(
+            header_payload, rows_payload, allow_sign_inversion=(is_credit_card or inverted_positive_owed)
+        )
         review_reasons.extend(meta_reasons)
 
-    per_currency = bank_currency_balances(header_payload) or bank_currency_balances(rows_payload)
-    opening_val = _safe_parse_decimal(header_payload.get("opening_balance"))
-    if opening_val is None:
-        opening_val = _safe_parse_decimal(rows_payload.get("opening_balance"))
-    closing_val = _safe_parse_decimal(header_payload.get("closing_balance"))
-    if closing_val is None:
-        closing_val = _safe_parse_decimal(rows_payload.get("closing_balance"))
-    currency = str(header_payload.get("currency") or rows_payload.get("currency") or "").strip().upper() or None
+    per_currency = bank_currency_balances(norm_view)
+    opening_val = _safe_parse_decimal(norm_view.get("opening_balance"))
+    closing_val = _safe_parse_decimal(norm_view.get("closing_balance"))
+    currency = str(norm_view.get("currency") or "").strip().upper() or None
 
     evaluable = balance_is_evaluable(opening_val, closing_val, per_currency)
     header_closing_match = None
@@ -610,6 +690,8 @@ def reconcile_caliber_observations(
             rows=transactions,
             row_pages=row_pages,
             opening_balance=opening_val,
+            inverted_positive_owed=inverted_positive_owed,
+            statement_closing_balance=closing_val,
         )
         checkpoint_breaks.extend(cp_breaks)
         localized_pages.extend(cp_pages)

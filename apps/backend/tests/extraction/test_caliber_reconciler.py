@@ -571,3 +571,96 @@ def test_reconcile_caliber_evaluates_multi_account_and_brokerage_position_arithm
     good_verdict = reconcile_caliber_observations([good_pos], total_pages=1, is_brokerage=True)
     assert good_verdict.agreed is True
     assert good_verdict.header_closing_match is True
+
+
+@pytest.mark.no_db
+def test_reconcile_caliber_observations_normalizes_positive_credit_card_balances() -> None:
+    """Positive balance-owed credit-card calibers (like Liberty National Bank) agree without false mismatch."""
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={
+            "institution": "Liberty National Bank",
+            "currency": "USD",
+            "opening_balance": "1847.32",
+            "closing_balance": "9532.91",
+        },
+        page_numbers=(1, 4),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "USD",
+            "opening_balance": "1847.32",
+            "closing_balance": "9532.91",
+            "transactions": [
+                {
+                    "page": 3,
+                    "date": "2025-09-12",
+                    "description": "REWARDS REDEMPTION",
+                    "amount": "13.84",
+                    "direction": "IN",
+                },
+                {
+                    "page": 3,
+                    "date": "2025-09-01",
+                    "description": "PURCHASES TOTAL",
+                    "amount": "7699.43",
+                    "direction": "OUT",
+                },
+            ],
+        },
+        page_numbers=(1, 2, 3, 4),
+        row_page_numbers=(3, 3),
+    )
+    checkpoints = CaliberObservation(
+        caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+        payload={
+            "page_checkpoints": [
+                {"page": 1, "opening_balance": "1847.32", "carried_forward_balance": "9532.91", "row_count": 0},
+                {"page": 2, "opening_balance": None, "carried_forward_balance": None, "row_count": 0},
+                {"page": 3, "opening_balance": None, "carried_forward_balance": None, "row_count": 2},
+                {"page": 4, "opening_balance": None, "carried_forward_balance": None, "row_count": 0},
+            ]
+        },
+        page_numbers=(1, 2, 3, 4),
+    )
+
+    verdict = reconcile_caliber_observations([header, rows, checkpoints], total_pages=4, is_credit_card=True)
+    assert verdict.agreed is True
+    assert verdict.header_closing_match is True
+    assert verdict.header_vs_rows_meta_match is not False
+    assert verdict.checkpoint_breaks == ()
+    assert verdict.review_reasons == ()
+
+    # Mixed sign between header (+9532.91 owed) and normalized rows (-9532.91) still agrees on magnitude.
+    mixed_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "USD",
+            "opening_balance": "-1847.32",
+            "closing_balance": "-9532.91",
+            "transactions": rows.payload["transactions"],
+        },
+        page_numbers=(1, 2, 3, 4),
+        row_page_numbers=(3, 3),
+    )
+    mixed_verdict = reconcile_caliber_observations(
+        [header, mixed_rows, checkpoints], total_pages=4, is_credit_card=True
+    )
+    assert mixed_verdict.agreed is True
+    assert mixed_verdict.header_closing_match is True
+
+    # Genuine magnitude discrepancy still disagrees.
+    bad_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "USD",
+            "opening_balance": "1847.32",
+            "closing_balance": "-5838.27",
+            "transactions": rows.payload["transactions"],
+        },
+        page_numbers=(1, 2, 3, 4),
+        row_page_numbers=(3, 3),
+    )
+    bad_verdict = reconcile_caliber_observations([header, bad_rows, checkpoints], total_pages=4, is_credit_card=True)
+    assert bad_verdict.agreed is False

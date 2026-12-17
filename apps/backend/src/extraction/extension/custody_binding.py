@@ -58,8 +58,11 @@ def is_credit_card_statement(
     filename: str | None = None,
     opening_balance: Decimal | None = None,
     closing_balance: Decimal | None = None,
+    is_credit_card: bool = False,
 ) -> bool:
-    """Return True when statement metadata or negative debt balance signature identifies a credit card."""
+    """Return True when billing markers, metadata, or negative debt balance signature identifies a credit card."""
+    if is_credit_card:
+        return True
     text_sample = f"{institution or ''} {filename or ''}".lower()
     if any(marker in text_sample for marker in _CREDIT_CARD_MARKERS):
         return True
@@ -77,6 +80,7 @@ def custody_account_type_for_statement(
     filename: str | None = None,
     opening_balance: Decimal | None = None,
     closing_balance: Decimal | None = None,
+    is_credit_card: bool = False,
 ) -> AccountType:
     """Classify credit card statements as LIABILITY custody and depository statements as ASSET."""
     if is_credit_card_statement(
@@ -84,6 +88,7 @@ def custody_account_type_for_statement(
         filename=filename,
         opening_balance=opening_balance,
         closing_balance=closing_balance,
+        is_credit_card=is_credit_card,
     ):
         return AccountType.LIABILITY
     return AccountType.ASSET

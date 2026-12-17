@@ -21,6 +21,7 @@ from src.audit.money.currency import normalize_currency_code
 from src.extraction.base.caliber_reconciler import (
     CaliberObservation,
     CaliberReconciliationVerdict,
+    normalize_caliber_observation_pair,
     reconcile_caliber_observations,
     splice_targeted_page_rows,
 )
@@ -497,11 +498,17 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
 
             opening_balance_dec = self._safe_decimal(extracted.get("opening_balance"))
             closing_balance_dec = self._safe_decimal(extracted.get("closing_balance"))
+            is_credit_card_doc = not is_brokerage_payload and self._looks_like_credit_card_pdf(
+                source.content,
+                filename=display_filename,
+                institution=final_institution,
+            )
             custody_account_type = custody_account_type_for_statement(
                 institution=final_institution,
                 filename=display_filename,
                 opening_balance=opening_balance_dec,
                 closing_balance=closing_balance_dec,
+                is_credit_card=is_credit_card_doc,
             )
             sanitized_account_last4 = sanitize_account_last4(extracted.get("account_last4"))
             statement = StatementSummary(
@@ -1415,9 +1422,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
         prompt = get_parsing_prompt(institution, document_kind=document_kind)
         guidance = feedback + parsing_hints_block(hints)
-        if document_kind == "bank" and self._looks_like_credit_card_pdf(
+        is_credit_card = document_kind == "bank" and self._looks_like_credit_card_pdf(
             file_content, filename=filename, institution=institution
-        ):
+        )
+        if is_credit_card:
             guidance += _CREDIT_CARD_DIRECTION_GUIDANCE
         model = self.multimodal_model
         if not model:
@@ -1440,6 +1448,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 seed_override=seed_override,
                 user_id=user_id,
                 allow_multiple_accounts=allow_multiple_accounts,
+                is_credit_card=is_credit_card,
                 split_single_batch=split_single_batch,
                 file_type=file_type,
                 raw_pdf_bytes=file_content,
@@ -1471,6 +1480,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         checkpoint_obs: CaliberObservation | None,
         total_pages: int,
         allow_multiple_accounts: bool,
+        is_credit_card: bool = False,
         file_type: str,
         raw_pdf_bytes: bytes | None,
         prompt: str,
@@ -1558,6 +1568,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             candidate_observations,
             total_pages=total_pages,
             is_brokerage=allow_multiple_accounts,
+            is_credit_card=is_credit_card,
         )
         if candidate_verdict.agreed or (
             candidate_verdict.chain_break_index is None and verdict.chain_break_index is not None
@@ -1565,19 +1576,25 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             observations[:] = candidate_observations
             return spliced_payload, candidate_verdict
 
+        orig_norm, _ = normalize_caliber_observation_pair(
+            header_obs.payload, rows_obs.payload, is_credit_card=is_credit_card
+        )
+        cand_norm, _ = normalize_caliber_observation_pair(
+            header_obs.payload, spliced_payload, is_credit_card=is_credit_card
+        )
         orig_eval = evaluate_statement_balance(
-            opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
-            closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
-            currency=header_obs.payload.get("currency"),
-            currency_balances=bank_currency_balances(header_obs.payload) or bank_currency_balances(rows_obs.payload),
-            transactions=rows_obs.payload.get("transactions") or [],
+            opening=self._safe_decimal(orig_norm.get("opening_balance")),
+            closing=self._safe_decimal(orig_norm.get("closing_balance")),
+            currency=orig_norm.get("currency"),
+            currency_balances=bank_currency_balances(orig_norm),
+            transactions=orig_norm.get("transactions") or [],
         )
         cand_eval = evaluate_statement_balance(
-            opening=self._safe_decimal(header_obs.payload.get("opening_balance")),
-            closing=self._safe_decimal(header_obs.payload.get("closing_balance")),
-            currency=header_obs.payload.get("currency"),
-            currency_balances=bank_currency_balances(header_obs.payload) or bank_currency_balances(spliced_payload),
-            transactions=spliced_payload.get("transactions") or [],
+            opening=self._safe_decimal(cand_norm.get("opening_balance")),
+            closing=self._safe_decimal(cand_norm.get("closing_balance")),
+            currency=cand_norm.get("currency"),
+            currency_balances=bank_currency_balances(cand_norm),
+            transactions=cand_norm.get("transactions") or [],
         )
         orig_gap = self._safe_decimal(orig_eval.get("raw_difference") or orig_eval.get("difference"))
         cand_gap = self._safe_decimal(cand_eval.get("raw_difference") or cand_eval.get("difference"))
@@ -1597,6 +1614,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         user_id: UUID | None,
         hints_block: str = "",
         allow_multiple_accounts: bool = False,
+        is_credit_card: bool = False,
         split_single_batch: bool = False,
         file_type: str = "pdf",
         raw_pdf_bytes: bytes | None = None,
@@ -1711,6 +1729,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     observations,
                     total_pages=pages,
                     is_brokerage=allow_multiple_accounts,
+                    is_credit_card=is_credit_card,
                 )
                 final_rows_payload, verdict = await self._maybe_run_targeted_verification(
                     verdict=verdict,
@@ -1720,6 +1739,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     checkpoint_obs=cp_obs,
                     total_pages=pages,
                     allow_multiple_accounts=allow_multiple_accounts,
+                    is_credit_card=is_credit_card,
                     file_type=file_type,
                     raw_pdf_bytes=raw_pdf_bytes,
                     prompt=prompt,
@@ -1917,6 +1937,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 observations,
                 total_pages=total_pages,
                 is_brokerage=allow_multiple_accounts,
+                is_credit_card=is_credit_card,
             )
             self.last_caliber_observations = observations
             self.last_caliber_verdict = verdict
@@ -1934,6 +1955,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             observations,
             total_pages=total_pages,
             is_brokerage=allow_multiple_accounts,
+            is_credit_card=is_credit_card,
         )
         final_rows_payload, verdict = await self._maybe_run_targeted_verification(
             verdict=verdict,
@@ -1943,6 +1965,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             checkpoint_obs=cp_obs,
             total_pages=total_pages,
             allow_multiple_accounts=allow_multiple_accounts,
+            is_credit_card=is_credit_card,
             file_type=file_type,
             raw_pdf_bytes=raw_pdf_bytes,
             prompt=prompt,
