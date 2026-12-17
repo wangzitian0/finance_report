@@ -22,7 +22,7 @@ unit-testable in isolation:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from src.extraction.base.normalization_engine import sanitize_account_last4
@@ -232,12 +232,15 @@ def _expand_nested_account_parts(parts: list[dict[str, Any]]) -> list[dict[str, 
     for part in parts:
         if not isinstance(part, dict):
             continue
+        is_paged_meta = bool(part.get("_is_paged_meta"))
         nested = part.get("accounts")
         if isinstance(nested, list) and any(isinstance(item, dict) for item in nested):
             for item in nested:
                 if not isinstance(item, dict):
                     continue
                 account_part = dict(item)
+                if is_paged_meta:
+                    account_part["_is_paged_meta"] = True
                 for shared_key in ("institution", "period_start", "period_end"):
                     if _is_empty(account_part.get(shared_key)) and not _is_empty(part.get(shared_key)):
                         account_part[shared_key] = part[shared_key]
@@ -306,6 +309,63 @@ def merge_paged_extractions(
     return merged
 
 
+_IN_DIRECTIONS = frozenset({"IN", "CREDIT", "CR", "DEPOSIT", "INFLOW"})
+_OUT_DIRECTIONS = frozenset({"OUT", "DEBIT", "DR", "WITHDRAWAL", "WITHDRAW", "OUTFLOW", "PAYMENT"})
+_CHAIN_TOLERANCE = Decimal("0.01")
+
+
+def _parse_finite_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        dec = Decimal(text)
+    except (ValueError, TypeError, InvalidOperation):
+        return None
+    return dec if dec.is_finite() else None
+
+
+def _has_complete_balances(account_parts: list[dict[str, Any]]) -> bool:
+    has_open = any(not _is_empty(p.get("opening_balance")) for p in account_parts)
+    has_close = any(not _is_empty(p.get("closing_balance")) for p in account_parts)
+    if has_open and has_close:
+        return True
+    for p in account_parts:
+        for bucket in p.get("balances") or ():
+            if (
+                isinstance(bucket, dict)
+                and not _is_empty(bucket.get("opening"))
+                and not _is_empty(bucket.get("closing"))
+            ):
+                return True
+    return False
+
+
+def _group_transactions(account_parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [txn for p in account_parts for txn in (p.get("transactions") or ()) if isinstance(txn, dict)]
+
+
+def _boundary_balance_chains(prev_txns: Sequence[dict[str, Any]], next_txns: Sequence[dict[str, Any]]) -> bool:
+    """Return True when next_txns[0].balance_after continues prev_txns[-1].balance_after within 0.01."""
+    if not prev_txns or not next_txns:
+        return False
+    prev_bal = _parse_finite_decimal(prev_txns[-1].get("balance_after"))
+    next_bal = _parse_finite_decimal(next_txns[0].get("balance_after"))
+    raw_amt = _parse_finite_decimal(next_txns[0].get("amount"))
+    if prev_bal is None or next_bal is None or raw_amt is None:
+        return False
+    direction = str(next_txns[0].get("direction") or "").strip().upper()
+    if direction in _IN_DIRECTIONS:
+        signed_amt = abs(raw_amt)
+    elif direction in _OUT_DIRECTIONS:
+        signed_amt = -abs(raw_amt)
+    else:
+        signed_amt = -abs(raw_amt) if raw_amt < Decimal("0") else abs(raw_amt)
+    return abs(next_bal - (prev_bal + signed_amt)) <= _CHAIN_TOLERANCE
+
+
 def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group multi-account batch parts into one merged payload per distinct account (#2983)."""
     dict_parts = _expand_nested_account_parts(parts)
@@ -313,19 +373,21 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
         raise ValueError("split_paged_extractions_by_account needs at least one dict payload")
 
     grouped: dict[str, list[dict[str, Any]]] = {}
+    meta_parts: list[dict[str, Any]] = []
+    non_meta_parts: list[dict[str, Any]] = []
     unassigned: list[dict[str, Any]] = []
     shared_institution: object = None
     last_suffix: str | None = None
-    cleaned_parts: list[dict[str, Any]] = []
     for raw_part in dict_parts:
         is_paged_meta = bool(raw_part.get("_is_paged_meta"))
         part = {k: v for k, v in raw_part.items() if k != "_is_paged_meta"} if is_paged_meta else raw_part
-        cleaned_parts.append(part)
         if shared_institution is None and not _is_empty(part.get("institution")):
             shared_institution = part.get("institution")
         if is_paged_meta:
+            meta_parts.append(part)
             unassigned.append(part)
             continue
+        non_meta_parts.append(part)
         suffix = sanitize_account_last4(str(part["account_last4"])) if part.get("account_last4") else None
         if suffix:
             grouped.setdefault(suffix, []).append(part)
@@ -335,16 +397,7 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
         else:
             unassigned.append(part)
 
-    # Fold continuation parts carrying only a supplementary card suffix (no own opening/closing)
-    # back into the sole account that declares balances so a single card statement never fragments.
-    def _has_declared_balances(account_parts: list[dict[str, Any]]) -> bool:
-        return any(
-            not _is_empty(p.get("opening_balance"))
-            or not _is_empty(p.get("closing_balance"))
-            or bool(p.get("balances"))
-            for p in account_parts
-        )
-
+    # Fold continuation pages of the same account whose suffix was partially misread (e.g. -9002 vs -2002).
     def _part_currencies(account_parts: list[dict[str, Any]]) -> set[str]:
         currencies: set[str] = set()
         for part in account_parts:
@@ -357,6 +410,50 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
                     if txn_ccy:
                         currencies.add(txn_ccy)
         return currencies
+
+    if len(grouped) > 1:
+        ordered_groups: list[tuple[str, list[dict[str, Any]]]] = list(grouped.items())
+        i = 0
+        while i < len(ordered_groups):
+            j = i + 1
+            while j < len(ordered_groups):
+                s_prev, parts_prev = ordered_groups[i]
+                s_curr, parts_curr = ordered_groups[j]
+                ccys_prev = _part_currencies(parts_prev)
+                ccys_curr = _part_currencies(parts_curr)
+                ccy_conflict = bool(len(ccys_prev) == 1 and len(ccys_curr) == 1 and ccys_prev != ccys_curr)
+                both_complete = _has_complete_balances(parts_prev) and _has_complete_balances(parts_curr)
+                if not ccy_conflict and not both_complete:
+                    prev_txns = _group_transactions(parts_prev)
+                    curr_txns = _group_transactions(parts_curr)
+                    suffix_continuation = (
+                        len(s_prev) == 4
+                        and len(s_curr) == 4
+                        and s_prev[-3:] == s_curr[-3:]
+                        and len(ccys_prev) == 1
+                        and ccys_prev == ccys_curr
+                    )
+                    if _boundary_balance_chains(prev_txns, curr_txns) or suffix_continuation:
+                        winning_key = s_curr if len(curr_txns) > len(prev_txns) else s_prev
+                        merged_pair = [
+                            {k: v for k, v in p.items() if k != "account_last4"} for p in (*parts_prev, *parts_curr)
+                        ]
+                        ordered_groups[i] = (winning_key, merged_pair)
+                        ordered_groups.pop(j)
+                        continue
+                j += 1
+            i += 1
+        grouped = dict(ordered_groups)
+
+    # Fold continuation parts carrying only a supplementary card suffix (no own opening/closing)
+    # back into the sole account that declares balances so a single card statement never fragments.
+    def _has_declared_balances(account_parts: list[dict[str, Any]]) -> bool:
+        return any(
+            not _is_empty(p.get("opening_balance"))
+            or not _is_empty(p.get("closing_balance"))
+            or bool(p.get("balances"))
+            for p in account_parts
+        )
 
     if len(grouped) > 1:
         with_balances = [suffix for suffix, ap in grouped.items() if _has_declared_balances(ap)]
@@ -374,12 +471,6 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
                 )
             }
             if folded_suffixes:
-                cleaned_parts = [
-                    {k: v for k, v in p.items() if k != "account_last4"}
-                    if (p.get("account_last4") and sanitize_account_last4(str(p["account_last4"])) in folded_suffixes)
-                    else p
-                    for p in cleaned_parts
-                ]
                 for suffix in list(grouped):
                     if suffix in folded_suffixes:
                         for extra_part in grouped.pop(suffix):
@@ -388,20 +479,29 @@ def split_paged_extractions_by_account(parts: list[dict[str, Any]]) -> list[dict
                             )
 
     if len(grouped) <= 1:
-        merged_single = merge_paged_extractions(cleaned_parts)
+        if len(meta_parts) <= 1:
+            single_meta = [{k: v for k, v in p.items() if k != "account_last4"} for p in meta_parts]
+        else:
+            single_meta = [
+                {k: v for k, v in p.items() if k in ("institution", "period_start", "period_end") and not _is_empty(v)}
+                for p in meta_parts
+            ]
+        merged_single = merge_paged_extractions(
+            [p for p in [*single_meta, *non_meta_parts] if p], allow_multiple_accounts=True
+        )
         if grouped:
             merged_single["account_last4"] = next(iter(grouped))
         return [merged_single]
 
+    shared_unassigned = [
+        {k: v for k, v in p.items() if k in ("institution", "period_start", "period_end") and not _is_empty(v)}
+        for p in unassigned
+    ]
+    shared_unassigned = [p for p in shared_unassigned if p]
     merged_accounts: list[dict[str, Any]] = []
-    for index, (suffix, account_parts) in enumerate(grouped.items()):
-        parts_to_merge = list(account_parts)
-        if index == 0 and unassigned:
-            parts_to_merge = [
-                {k: v for k, v in p.items() if k in ("institution", "period_start", "period_end") and not _is_empty(v)}
-                for p in unassigned
-            ] + parts_to_merge
-        merged = merge_paged_extractions([p for p in parts_to_merge if p])
+    for suffix, account_parts in grouped.items():
+        parts_to_merge = shared_unassigned + list(account_parts)
+        merged = merge_paged_extractions([p for p in parts_to_merge if p], allow_multiple_accounts=True)
         if _is_empty(merged.get("institution")) and shared_institution is not None:
             merged["institution"] = shared_institution
         merged["account_last4"] = suffix

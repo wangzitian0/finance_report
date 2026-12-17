@@ -67,6 +67,15 @@ class CaliberReconciliationVerdict:
     discrepancy_pages: tuple[int, ...]
     review_reasons: tuple[str, ...]
 
+    @property
+    def should_retry_full_extraction(self) -> bool:
+        """True only when mathematical evidence contradicts extracted data, never on missing printed totals."""
+        return bool(
+            self.header_closing_match is False
+            or self.header_vs_rows_meta_match is False
+            or self.chain_break_index is not None
+        )
+
     def to_metadata_dict(self) -> dict[str, Any]:
         """Serialize verdict into JSON-safe storage metadata."""
         return {
@@ -584,7 +593,7 @@ def reconcile_caliber_observations(
         checkpoint_breaks: list[DiscrepancyTarget] = []
         agreed = bool((header_closing_match is True) and (meta_agreed is not False) and chain_break_index is None)
         candidate_pages = localized_pages or heuristic_pages
-        if not agreed and not candidate_pages and total_pages >= 1:
+        if ((header_closing_match is False) or (meta_agreed is False)) and not candidate_pages and total_pages >= 1:
             candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
         deduped_pages = tuple(
             sorted({p for p in candidate_pages if 1 <= p <= max(1, total_pages)})[:max_targeted_pages]
@@ -706,7 +715,12 @@ def reconcile_caliber_observations(
     )
 
     candidate_pages = localized_pages or heuristic_pages
-    if not agreed and not candidate_pages and total_pages >= 1 and not (is_brokerage and positions):
+    if (
+        ((header_closing_match is False) or (meta_agreed is False))
+        and not candidate_pages
+        and total_pages >= 1
+        and not (is_brokerage and positions)
+    ):
         candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
 
     deduped_pages = tuple(sorted({p for p in candidate_pages if 1 <= p <= max(1, total_pages)})[:max_targeted_pages])
