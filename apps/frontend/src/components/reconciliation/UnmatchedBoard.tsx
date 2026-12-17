@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import AccountFormModal from "@/components/accounts/AccountFormModal";
@@ -112,22 +112,32 @@ export default function UnmatchedBoard() {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [flagged, setFlagged] = useState<Set<string>>(() => loadFlaggedFromStorage());
+  const createdAccountsRef = useRef<Map<string, Account>>(new Map());
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoaded(false);
     try {
       const [transactions, accountResponse] = await Promise.all([
         apiOperation("list_unmatched_reconciliation_unmatched_get", { query: { statement_id: statementId ?? undefined } }),
         apiOperation("list_accounts_accounts_get", { query: { is_active: true, limit: 500 } }),
       ]);
+      if (seq !== refreshSeqRef.current) return;
+      const serverIds = new Set(accountResponse.items.map((item) => item.id));
+      for (const id of serverIds) {
+        createdAccountsRef.current.delete(id);
+      }
+      const pendingCreated = Array.from(createdAccountsRef.current.values());
       setItems(transactions.items);
-      setAccounts(accountResponse.items);
+      setAccounts([...accountResponse.items, ...pendingCreated]);
       setError(null);
       setLoaded(true);
       setSelected((current) =>
         current && transactions.items.some((item) => item.id === current.id) ? current : (transactions.items[0] ?? null),
       );
     } catch (requestError) {
+      if (seq !== refreshSeqRef.current) return;
       setLoaded(true);
       setError(requestError instanceof Error ? requestError.message : "Failed to load unmatched transactions.");
     }
@@ -173,11 +183,12 @@ export default function UnmatchedBoard() {
 
   const removeFromList = (transactionId: string) => {
     setItems((previous) => previous.filter((item) => item.id !== transactionId));
-    if (selected?.id === transactionId) setSelected(null);
+    setSelected((current) => (current?.id === transactionId ? null : current));
   };
 
   const submitReviewedDisposition = async () => {
     if (!selected || !activeDraft || !isReviewedDispositionComplete(activeDraft.intent, activeDraft.counterAccountId, activeDraft.category, activeDraft.rationale)) return;
+    const postedId = selected.id;
     setPosting(true);
     try {
       const payload: ReviewedDispositionPayload = {
@@ -188,12 +199,12 @@ export default function UnmatchedBoard() {
       };
       const entry = await apiOperation(
         "submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post",
-        { path: { txn_id: selected.id }, body: payload },
+        { path: { txn_id: postedId }, body: payload },
       );
-      setPostedEntry(entry);
       setError(null);
-      removeFromList(selected.id);
       await refresh();
+      removeFromList(postedId);
+      setPostedEntry(entry);
       void invalidateLedgerDerivedQueries(queryClient);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Failed to save transaction review.");
@@ -387,7 +398,10 @@ export default function UnmatchedBoard() {
         isOpen={accountCreationType !== null}
         initialType={accountCreationType ?? undefined}
         onClose={() => setAccountCreationType(null)}
-        onSuccess={(account) => setAccounts((current) => [...current.filter((item) => item.id !== account.id), account])}
+        onSuccess={(account) => {
+          createdAccountsRef.current.set(account.id, account);
+          setAccounts((current) => [...current.filter((item) => item.id !== account.id), account]);
+        }}
       />
     </div>
   );
