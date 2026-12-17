@@ -65,4 +65,46 @@ describe("UnmatchedBoard", () => {
     }
     invSpy.mockRestore();
   });
+
+  it("preserves inline-created counter account and awaits refresh before retiring posted row", async () => {
+    const secondOut = { ...U.item, id: "u2", description: "Utility bill" };
+    const staleAccounts = F.deferred<{ items: (typeof U.exp)[]; total: number }>();
+    const staleUnmatched = F.deferred<{ items: (typeof U.item)[]; total: number }>();
+    let unmatchedCalls = 0;
+    let accountCalls = 0;
+
+    api.mockImplementation((async (op: string) => {
+      if (op === OP.UNM_LIST) {
+        unmatchedCalls += 1;
+        if (unmatchedCalls === 1) return { items: [U.item, secondOut], total: 2 };
+        return staleUnmatched.promise;
+      }
+      if (op === OP.ACCTS) {
+        accountCalls += 1;
+        if (accountCalls === 1) return { items: [U.exp], total: 1 };
+        return staleAccounts.promise;
+      }
+      if (op === OP.UNM_POST) return U.je;
+      if (op === OP.ACCT_POST) return U.secAcc;
+      throw new Error(`Unexpected op ${op}`);
+    }) as never);
+
+    ren(<P />);
+    await unmFill("expense", U.exp.id);
+    clk(U.postBtn);
+    await wFor(() => eq(unmatchedCalls, 2));
+
+    F.gt(screen.queryAllByText("Card payment").length, 0);
+
+    clk(U.createAcc, unmDlg("+ Create counter account", U.secAcc.name));
+    await wFor(() => noDlg());
+    inDoc(within(lbl(U.ca)).getByRole("option", { name: new RegExp(U.secAcc.name) }));
+
+    staleUnmatched.resolve({ items: [secondOut], total: 1 });
+    staleAccounts.resolve({ items: [U.exp], total: 1 });
+
+    await wFor(() => F.len(screen.queryAllByText("Card payment"), 0));
+    await F.fChg(U.tt, "expense");
+    inDoc(within(lbl(U.ca)).getByRole("option", { name: new RegExp(U.secAcc.name) }));
+  });
 });
