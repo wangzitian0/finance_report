@@ -13,6 +13,6 @@ Production/staging use `vault-agent` sidecar (`VAULT_ROLE_ID` / `VAULT_SECRET_ID
 
 ## Staging & Production Release Trains
 
-- **Staging**: Manual dispatch only (`workflow_dispatch` in `infra2`) consuming `:vX.Y.Z` images promoted from `main` CI `:<sha7>` via `ci.yml` (`promote-release-images`).
+- **Staging**: Manual dispatch only (`workflow_dispatch` in `infra2`) consuming `:vX.Y.Z` images promoted from `main` CI `:<sha7>` by `release-tag.yml`.
 - **Production**: Manual `workflow_dispatch` (`reconcile-iac-inputs.yml`, `promote_prod=true`) after staging passes, requiring owner approval and presence, verifying image digests and pre/post `/api/health.git_sha` and `CONFIGURATION_SHA256`.
 - **Migrations**: Run `python -m common.meta.extension.migration_risk` against `common/meta/data/migration-risk.yaml`. Incident triage: [runtime-incident-response.md](./runtime-incident-response.md).

@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -28,7 +27,6 @@ jobs:
     name: Classify Changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    if: github.ref_type != 'tag'
     outputs:
       pr_required: ${{ steps.gates.outputs.pr_required }}
       pr_reason: ${{ steps.gates.outputs.pr_reason }}
@@ -76,19 +74,13 @@ jobs:
         env:
           HEAVY_REQUIRED: ${{ steps.classify.outputs.heavy_required }}
           REASON: ${{ steps.classify.outputs.reason }}
-          GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
 
-          ref = os.environ.get("GITHUB_REF", "")
-          if ref.startswith("refs/tags/v"):
-              print("pr_required=false")
-              print("pr_reason=tag-push-promotion-only")
-          else:
-              print(f"pr_required={os.environ['HEAVY_REQUIRED']}")
-              print(f"pr_reason={os.environ['REASON']}")
+          print(f"pr_required={os.environ['HEAVY_REQUIRED']}")
+          print(f"pr_reason={os.environ['REASON']}")
           PY
 
   lint:
@@ -96,7 +88,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [changes]
-    if: github.ref_type != 'tag'
     permissions:
       contents: read
       # Needed by the PR Review Thread Merge Gate step: `gh api graphql` reads
@@ -665,7 +656,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
-    if: github.ref_type != 'tag' && (github.event_name != 'pull_request' || needs.changes.outputs.tooling_required == 'true')
+    if: github.event_name != 'pull_request' || needs.changes.outputs.tooling_required == 'true'
     steps:
       - uses: actions/checkout@v7
 
@@ -853,7 +844,7 @@ jobs:
       issues: write
       pull-requests: write
     needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, tooling, browser-e2e-smoke, container-images, lint]
-    if: ${{ always() && github.ref_type != 'tag' }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -967,54 +958,3 @@ jobs:
             echo "Heavy backend/frontend/coverage jobs skipped for lightweight changes."
           fi
           echo "✅ All checks passed!"
-
-  promote-release-images:
-    name: Promote Release Tag Images
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Verify release tag is on main
-        run: |
-          set -euo pipefail
-          git fetch origin main --depth=100
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install infra2-sdk
-        uses: ./.github/actions/install-infra2-sdk
-      - name: Log in to Container registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-      - name: Retag :<sha> images as release tag
-        run: |
-          set -euo pipefail
-          full_sha=$(git rev-parse HEAD)
-          short_sha="${full_sha:0:7}"
-          tag_name="${GITHUB_REF_NAME}"
-          python -m common.runtime.release_images \
-            --registry "${{ env.REGISTRY }}" \
-            --image-prefix "${{ env.IMAGE_PREFIX }}" \
-            --version-ref "$short_sha"
-          for component in backend frontend; do
-            src_img="${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${component}:${short_sha}"
-            dst_img="${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${component}:${tag_name}"
-            docker buildx imagetools create --prefer-index=false --tag "$dst_img" "$src_img"
-          done
-          python -m common.runtime.release_images \
-            --registry "${{ env.REGISTRY }}" \
-            --image-prefix "${{ env.IMAGE_PREFIX }}" \
-            --version-ref "$tag_name"

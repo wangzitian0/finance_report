@@ -54,11 +54,3 @@ def call_name(func: ast.expr) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return None
-
-
-def required_arg(value: str, name: str) -> str:
-    """Return ``value`` stripped; raise ``ValueError`` when it is blank."""
-    value = value.strip()
-    if not value:
-        raise ValueError(f"{name} is required")
-    return value
