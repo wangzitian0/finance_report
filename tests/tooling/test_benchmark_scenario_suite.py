@@ -414,7 +414,9 @@ def test_scenario_dispatch_runs_cases_on_workers_with_a_runner_each(
         return _run
 
     for number in (1, 2, 3, 4):
-        monkeypatch.setattr(scen_mod, f"execute_case_{number}", _executor(f"case_{number}"))
+        monkeypatch.setattr(
+            scen_mod, f"execute_case_{number}", _executor(f"case_{number}")
+        )
     caller_runner = scen_mod.ScenarioBenchmarkRunner(
         base_url="http://localhost:8000", timeout=33.0, verify=False, enable_ai=False
     )
@@ -433,7 +435,8 @@ def test_scenario_dispatch_runs_cases_on_workers_with_a_runner_each(
     used = list(runners_by_case.values())
     assert len({id(r) for r in used}) == 4 and caller_runner not in used
     assert all(
-        (r.base_url, r.timeout, r.verify, r.enable_ai) == ("http://localhost:8000", 33.0, False, False)
+        (r.base_url, r.timeout, r.verify, r.enable_ai)
+        == ("http://localhost:8000", 33.0, False, False)
         for r in used
     )
     assert caller_runner.last_auth_context == {"case": "case_4"}
@@ -1001,7 +1004,13 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     dispatched: list[tuple[str, str | None]] = []
 
     def _fake_dispatch(
-        _runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None
+        _runner,
+        case_arg,
+        *,
+        domain_arg=None,
+        uc_arg=None,
+        on_progress=None,
+        max_workers=1,
     ):
         dispatched.append((case_arg, uc_arg))
         res = [SimpleNamespace(case_id="case_1")]

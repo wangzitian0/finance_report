@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import copy
 import importlib.metadata
 import io
 import json
@@ -15,6 +16,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -159,6 +161,19 @@ class ScenarioBenchmarkRunner:
             "user_data": user_data,
         }
         return client, user_email, user_data
+
+    def fresh_copy(self) -> ScenarioBenchmarkRunner:
+        """The same target and settings with none of this runner's per-user state.
+
+        A case that runs on its own worker (#3473) takes one: `last_auth_context` and the account
+        caches belong to the users that one case registered.
+        """
+        clone = copy.copy(self)
+        clone.last_auth_context = None
+        clone._counter_accounts_cache = {}
+        if hasattr(clone, "_client_account_cache"):
+            del clone._client_account_cache
+        return clone
 
     def pin_explicit_review_path(self, client: httpx.Client) -> None:
         resp = _check_resp(
@@ -980,7 +995,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--verify-ui", action="store_true", default=False)
     parser.add_argument("--allow-skip", action="store_true", default=False)
     parser.add_argument("--disable-ai", action="store_true", default=False)
+    parser.add_argument(
+        "--max-workers",
+        type=_positive_int,
+        default=1,
+        help="Run this many cases at the same time, each with its own runner and users (default 1).",
+    )
     return parser.parse_args(argv)
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
 
 
 def _normalize_case_id(token: str) -> str:
@@ -997,7 +1025,9 @@ def _dispatch_cases(
     domain_arg: str | None = None,
     uc_arg: str | None = None,
     on_progress: Callable[[list[CaseResult]], None] | None = None,
+    max_workers: int = 1,
 ) -> list[CaseResult]:
+    """Run the selected cases. With `max_workers` above 1 the cases run on that many workers (#3473)."""
     executors = {
         "1": execute_case_1,
         "2": execute_case_2,
@@ -1036,16 +1066,16 @@ def _dispatch_cases(
             raise ValueError(f"Unknown {label} id(s) {unknown_ids}")
 
     run_all = "all" in requested
+    selected = [cid for cid in sorted(executors) if run_all or cid in requested]
     results: list[CaseResult] = []
     with _scenario_heartbeat():
-        for cid in sorted(executors):
-            if run_all or cid in requested:
-                print(f"[scenario-bench] START {cid}", flush=True)
-                res = executors[cid](runner)
-                print(
-                    f"[scenario-bench] {res.status} {res.case_id} ({res.duration_seconds:.2f}s)",
-                    flush=True,
-                )
+        if max_workers > 1 and len(selected) > 1:
+            results = _run_cases_on_workers(
+                runner, executors, selected, max_workers, on_progress
+            )
+        else:
+            for cid in selected:
+                res = _run_one_case(executors[cid], cid, runner)
                 results.append(res)
                 if on_progress is not None:
                     on_progress(list(results))
@@ -1060,6 +1090,50 @@ def _dispatch_cases(
             if on_progress is not None:
                 on_progress(list(results))
     return results
+
+
+def _run_one_case(
+    executor: Callable[[ScenarioBenchmarkRunner], CaseResult],
+    case_id: str,
+    runner: ScenarioBenchmarkRunner,
+) -> CaseResult:
+    print(f"[scenario-bench] START {case_id}", flush=True)
+    res = executor(runner)
+    print(
+        f"[scenario-bench] {res.status} {res.case_id} ({res.duration_seconds:.2f}s)",
+        flush=True,
+    )
+    return res
+
+
+def _run_cases_on_workers(
+    runner: ScenarioBenchmarkRunner,
+    executors: Mapping[str, Callable[[ScenarioBenchmarkRunner], CaseResult]],
+    selected: Sequence[str],
+    max_workers: int,
+    on_progress: Callable[[list[CaseResult]], None] | None,
+) -> list[CaseResult]:
+    """Run `selected` on `max_workers` workers, one fresh runner per case (#3473).
+
+    The wall time of the suite is then bounded by its slowest case and its share of the work, not
+    by the sum of all cases. Results and progress reports keep case order. The runner of the
+    caller ends with the auth context of the last selected case, as a sequential run leaves it.
+    """
+    runners = {cid: runner.fresh_copy() for cid in selected}
+    finished: dict[str, CaseResult] = {}
+    with ThreadPoolExecutor(
+        max_workers=max_workers, thread_name_prefix="scenario-case"
+    ) as pool:
+        futures = {
+            pool.submit(_run_one_case, executors[cid], cid, runners[cid]): cid
+            for cid in selected
+        }
+        for future in as_completed(futures):
+            finished[futures[future]] = future.result()
+            if on_progress is not None:
+                on_progress([finished[cid] for cid in selected if cid in finished])
+    runner.last_auth_context = runners[selected[-1]].last_auth_context
+    return [finished[cid] for cid in selected]
 
 
 @contextmanager
@@ -1340,6 +1414,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             on_progress=_flush_partial
             if (args.json_report or args.output_summary)
             else None,
+            max_workers=args.max_workers,
         )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)

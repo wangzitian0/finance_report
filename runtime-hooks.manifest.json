@@ -300,7 +300,7 @@
       "argv": [
         "sh",
         "-c",
-        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && python -m tests.benchmarks.run_financial_scenario_benchmark --app-url \"$APP_URL\" --case 1,2,3,4,5,6 --json-report \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/financial_scenario_benchmark.json\" --output-summary \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/financial_scenario_benchmark_summary.json\""
+        "mkdir -p \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}\" && python -m tests.benchmarks.run_financial_scenario_benchmark --app-url \"$APP_URL\" --case 1,2,3,4,5,6 --max-workers 2 --json-report \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/financial_scenario_benchmark.json\" --output-summary \"${HOOK_ARTIFACTS_DIR:-.artifacts/hooks}/financial_scenario_benchmark_summary.json\""
       ],
       "needs": [
         "code",
