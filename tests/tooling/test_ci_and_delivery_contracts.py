@@ -1291,7 +1291,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
 
 
 # ---------------------------------------------------------------------------
-# Migration risk, release image verification, backend sharding, CI & xdist
+# Migration risk, backend sharding, CI & xdist
 # ---------------------------------------------------------------------------
 
 
