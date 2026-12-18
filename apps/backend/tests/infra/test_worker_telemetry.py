@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import types
 from collections import defaultdict
+from unittest import mock
 from uuid import uuid4
 
 import pytest
@@ -90,7 +92,14 @@ def _fresh_process(monkeypatch) -> None:
 
 
 @pytest.fixture
-def worker_env(monkeypatch):
+def _restore_environ():
+    """`worker_telemetry._apply_worker_env` writes OTEL_* into `os.environ`; undo it after the test."""
+    with mock.patch.dict(os.environ):
+        yield
+
+
+@pytest.fixture
+def worker_env(monkeypatch, _restore_environ):
     import opentelemetry.exporter.otlp.proto.http._log_exporter as log_mod
     import opentelemetry.exporter.otlp.proto.http.metric_exporter as metric_mod
     import opentelemetry.exporter.otlp.proto.http.trace_exporter as trace_mod
