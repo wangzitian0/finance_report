@@ -387,6 +387,146 @@ def test_scenario_benchmark_dispatch_emits_incremental_progress(
     assert len(res) == 2 and seen_case_counts == [1, 2]
 
 
+def test_scenario_dispatch_runs_cases_on_workers_with_a_runner_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With `max_workers=2` two cases run at the same time (#3473).
+
+    Each executor waits at a two-party barrier: a sequential loop would time the barrier out. Each
+    case gets its own runner, results come back in case order, and the runner of the caller keeps
+    the auth context of the last case, as a sequential run leaves it.
+    """
+    import threading
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    meeting = threading.Barrier(2, timeout=10)
+    runners_by_case: dict[str, object] = {}
+
+    def _executor(case_id: str):
+        def _run(runner) -> CaseResult:
+            runners_by_case[case_id] = runner
+            meeting.wait()
+            runner.last_auth_context = {"case": case_id}
+            return CaseResult(case_id, case_id.upper(), "PASS", 1.0, {})
+
+        return _run
+
+    for number in (1, 2, 3, 4):
+        monkeypatch.setattr(
+            scen_mod, f"execute_case_{number}", _executor(f"case_{number}")
+        )
+    caller_runner = scen_mod.ScenarioBenchmarkRunner(
+        base_url="http://localhost:8000", timeout=33.0, verify=False, enable_ai=False
+    )
+    partial_sizes: list[list[str]] = []
+
+    results = scen_mod._dispatch_cases(
+        caller_runner,
+        "1,2,3,4",
+        on_progress=lambda partial: partial_sizes.append([r.case_id for r in partial]),
+        max_workers=2,
+    )
+
+    assert [r.case_id for r in results] == ["case_1", "case_2", "case_3", "case_4"]
+    assert partial_sizes[-1] == ["case_1", "case_2", "case_3", "case_4"]
+    assert all(ids == sorted(ids) for ids in partial_sizes)
+    used = list(runners_by_case.values())
+    assert len({id(r) for r in used}) == 4 and caller_runner not in used
+    assert all(
+        (r.base_url, r.timeout, r.verify, r.enable_ai)
+        == ("http://localhost:8000", 33.0, False, False)
+        for r in used
+    )
+    assert caller_runner.last_auth_context == {"case": "case_4"}
+
+
+def test_scenario_dispatch_on_workers_keeps_the_last_registered_auth_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A last case that fails before it registers a user leaves the earlier context in place.
+
+    A sequential run leaves it so (`create_ephemeral_client` sets the context only after the
+    registration); the UI case that follows the cases reuses it.
+    """
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    def _registers(runner) -> CaseResult:
+        runner.last_auth_context = {"case": "case_1"}
+        return CaseResult("case_1", "C1", "PASS", 1.0, {})
+
+    def _fails_before_registering(runner) -> CaseResult:
+        return CaseResult("case_2", "C2", "FAIL", 1.0, {})
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _registers)
+    monkeypatch.setattr(scen_mod, "execute_case_2", _fails_before_registering)
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    scen_mod._dispatch_cases(runner, "1,2", max_workers=2)
+    assert runner.last_auth_context == {"case": "case_1"}
+
+
+def test_scenario_dispatch_on_workers_starts_no_queued_case_after_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error that escapes a case cancels the cases still queued, as the sequential loop stops.
+
+    Cases 1 and 3 hold both workers while case 2 raises; case 4 is still queued and must not run.
+    """
+    import threading
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    started: list[str] = []
+    hold = threading.Event()
+
+    def _holds(case_id: str):
+        def _run(runner) -> CaseResult:
+            started.append(case_id)
+            hold.wait(2)
+            return CaseResult(case_id, case_id.upper(), "PASS", 1.0, {})
+
+        return _run
+
+    def _raises(runner) -> CaseResult:
+        started.append("case_2")
+        raise RuntimeError("escaped the case")
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _holds("case_1"))
+    monkeypatch.setattr(scen_mod, "execute_case_2", _raises)
+    monkeypatch.setattr(scen_mod, "execute_case_3", _holds("case_3"))
+    monkeypatch.setattr(scen_mod, "execute_case_4", _holds("case_4"))
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    with pytest.raises(RuntimeError, match="escaped the case"):
+        scen_mod._dispatch_cases(runner, "1,2,3,4", max_workers=2)
+    assert "case_4" not in started
+
+
+def test_scenario_dispatch_runs_in_sequence_on_the_given_runner_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    seen: list[object] = []
+
+    def _run(runner) -> CaseResult:
+        seen.append(runner)
+        return CaseResult("case_1", "C1", "PASS", 1.0, {})
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _run)
+    monkeypatch.setattr(scen_mod, "execute_case_2", _run)
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    scen_mod._dispatch_cases(runner, "1,2")
+    assert seen == [runner, runner]
+    assert scen_mod._parse_args([]).max_workers == 1
+    assert scen_mod._parse_args(["--max-workers", "2"]).max_workers == 2
+    with pytest.raises(SystemExit):
+        scen_mod._parse_args(["--max-workers", "0"])
+
+
 def test_brokerage_pdf_fixtures_contain_holdings_table() -> None:
     import fitz
 
@@ -926,7 +1066,13 @@ def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
     dispatched: list[tuple[str, str | None]] = []
 
     def _fake_dispatch(
-        _runner, case_arg, *, domain_arg=None, uc_arg=None, on_progress=None
+        _runner,
+        case_arg,
+        *,
+        domain_arg=None,
+        uc_arg=None,
+        on_progress=None,
+        max_workers=1,
     ):
         dispatched.append((case_arg, uc_arg))
         res = [SimpleNamespace(case_id="case_1")]
