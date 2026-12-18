@@ -25,7 +25,10 @@ from urllib.parse import urlparse
 import httpx
 import pytest
 from common.testing import money_amount
-from tests.benchmarks.run_financial_scenario_benchmark import ScenarioBenchmarkRunner
+from tests.benchmarks.run_financial_scenario_benchmark import (
+    AI_OFF_SETTINGS,
+    ScenarioBenchmarkRunner,
+)
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Page
@@ -242,7 +245,8 @@ async def register_e2e_user(
             if disable_auto_accept:
                 settings_patch["auto_accept_ai_suggestions"] = False
             if skip_ai:
-                settings_patch["enable_ai_classification"] = False
+                # No real model call for this user: every AI flag off (finance_report#3454).
+                settings_patch.update(AI_OFF_SETTINGS)
             if settings_patch:
                 settings = await client.patch(
                     api_url("/users/me/settings", base_url),

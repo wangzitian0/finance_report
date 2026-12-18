@@ -1107,6 +1107,50 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
             await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
 
 
+def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
+    """A new AI flag must also be off for deterministic E2E users (finance_report#3454)."""
+    from dataclasses import fields
+
+    from src.extraction.base.ai_settings import AiSettingsDefaults
+    from tests.benchmarks.run_financial_scenario_benchmark import AI_OFF_SETTINGS
+
+    assert set(AI_OFF_SETTINGS) == {f.name for f in fields(AiSettingsDefaults)}
+    assert set(AI_OFF_SETTINGS.values()) == {False}
+
+
+def test_scenario_runner_pin_sends_every_ai_flag_off_and_checks_the_response() -> None:
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        AI_OFF_SETTINGS,
+        ScenarioBenchmarkRunner,
+    )
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    def _client(response: dict[str, Any]) -> Any:
+        class _Client:
+            def patch(self, url: str, **kw: Any) -> Any:
+                sent.append((url, kw["json"]))
+                return MagicMock(status_code=200, json=lambda: response)
+
+        return _Client()
+
+    runner = ScenarioBenchmarkRunner("http://api.test", enable_ai=False)
+    effective = {
+        "enable_ai_reconciliation": False,
+        "enable_ai_classification": False,
+        "auto_accept_ai_suggestions": False,
+        "auto_accept_ai_suggestions_active": False,
+    }
+    runner.pin_explicit_review_path(_client(effective))
+    assert sent == [("/api/users/me/settings", AI_OFF_SETTINGS)]
+
+    # The server keeps AI reconciliation on: the pin must fail, not pass quietly.
+    with pytest.raises(RuntimeError, match="Explicit review path not in effect"):
+        runner.pin_explicit_review_path(
+            _client({**effective, "enable_ai_reconciliation": True})
+        )
+
+
 def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -> None:
     """Every generated E2E and benchmark email must match DEFAULT_TEST_EMAIL_PATTERN or PERSISTENT_TEST_EMAILS."""
     import re
@@ -1218,7 +1262,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         "https://report-staging.example/api/health",
     ]
 
-    # 3. register_e2e_user skips AI classification when disable_auto_accept=True unless disabled explicitly.
+    # 3. register_e2e_user turns every AI flag off when disable_auto_accept=True unless AI is kept explicitly.
     patch_calls: list[dict[str, Any]] = []
 
     class _FakeClient:
@@ -1256,7 +1300,11 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         "https://app.example", "e2e-default", disable_auto_accept=False
     )
     assert patch_calls == [
-        {"auto_accept_ai_suggestions": False, "enable_ai_classification": False},
+        {
+            "auto_accept_ai_suggestions": False,
+            "enable_ai_classification": False,
+            "enable_ai_reconciliation": False,
+        },
         {"auto_accept_ai_suggestions": False},
     ]
 
