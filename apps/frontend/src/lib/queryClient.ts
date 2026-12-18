@@ -1,4 +1,4 @@
-import { MutationCache, QueryClient, type QueryKey } from "@tanstack/react-query";
+import { MutationCache, type Query, QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { SHARED_STALE_MS } from "@/lib/sharedQueries";
 
@@ -50,8 +50,13 @@ function isPortfolioQueryKey(queryKey: QueryKey): boolean {
  * brokerage import changes them. They are not ledger-derived prefixes: each read has its own first
  * key element.
  */
-export function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
-  return client.invalidateQueries({ predicate: (query) => isPortfolioQueryKey(query.queryKey) });
+export async function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
+  const portfolioReads = { predicate: (query: Query) => isPortfolioQueryKey(query.queryKey) };
+  // A read that is still loading for the first time holds no data. `invalidateQueries` would
+  // return that same read instead of restarting it, and the page would keep a value that was
+  // read before the change (#3467). Cancel it first, so that the refetch reads after the change.
+  await client.cancelQueries(portfolioReads);
+  await client.invalidateQueries(portfolioReads);
 }
 
 export function invalidateLedgerDerivedQueries(client: QueryClient): Promise<unknown> {
