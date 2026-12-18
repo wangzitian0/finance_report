@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { MutationObserver } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { MutationObserver, QueryObserver } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
 import {
   LEDGER_DERIVED_QUERY_KEYS,
   createAppQueryClient,
+  invalidatePortfolioQueries,
 } from "@/lib/queryClient";
 const PROBE = "__probe__";
 describe("app query client (#2583 S4)", () => {
@@ -60,5 +61,33 @@ describe("app query client (#2583 S4)", () => {
         "journal-entries",
       ]),
     );
+  });
+  it("restarts a portfolio read that is still loading when the portfolio is invalidated (#3467)", async () => {
+    // A first read holds no data, so `invalidateQueries` alone returns that same read: the page
+    // would keep a value that was read before the change.
+    const client = createAppQueryClient();
+    const key = ["portfolio-holdings", false, ""];
+    const answers = ["read before the change", "read after the change"];
+    const release: Array<() => void> = [];
+    let reads = 0;
+    const observer = new QueryObserver<string>(client, {
+      queryKey: key,
+      queryFn: () => {
+        const answer = answers[reads++];
+        return new Promise<string>((resolve) => release.push(() => resolve(answer)));
+      },
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    expect(reads).toBe(1);
+    expect(client.getQueryData(key)).toBeUndefined();
+
+    const invalidated = invalidatePortfolioQueries(client);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    release[0]?.();
+    release[1]?.();
+    await invalidated;
+
+    expect(client.getQueryData(key)).toBe("read after the change");
+    unsubscribe();
   });
 });
