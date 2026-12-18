@@ -185,7 +185,10 @@ def config() -> TestConfig:
 
 @pytest.fixture(scope="session")
 async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
-    state = await register_e2e_user(TestConfig.APP_URL, "e2e-session")
+    # Shared by deterministic page tests only (no `llm` test uses it): AI flags off (finance_report#3454).
+    state = await register_e2e_user(
+        TestConfig.APP_URL, "e2e-session", disable_auto_accept=True
+    )
     yield state
     release_ephemeral_e2e_user(state)
 

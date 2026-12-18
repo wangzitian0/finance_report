@@ -27,9 +27,6 @@ async def test_statement_upload_to_dashboard_vision_hard_gate(
     assert FIXTURE_PATH.exists(), f"Deterministic CSV hard-gate fixture missing: {FIXTURE_PATH}"
     with FIXTURE_PATH.open(newline="", encoding="utf-8") as fh:
         expected_count = sum(1 for _ in csv.DictReader(fh))
-    assert (
-        await page.request.patch(get_url("/api/users/me/settings"), data={"enable_ai_classification": False})
-    ).status == 200
 
     statement_id = await upload_statement_via_ui(
         page,

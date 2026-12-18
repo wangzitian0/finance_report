@@ -93,6 +93,16 @@ def _qs(*pairs: tuple[str, Any]) -> str:
     return f"?{'&'.join(parts)}" if parts else ""
 
 
+#: Settings patch of a test user that must make no real model call. One definition for every
+#: deterministic E2E user (finance_report#3454); a test that needs the model opts in explicitly.
+#: ``tests/tooling/test_smoke_and_e2e_harness.py`` pins its keys to ``AiSettingsDefaults``.
+AI_OFF_SETTINGS: dict[str, bool] = {
+    "enable_ai_reconciliation": False,
+    "enable_ai_classification": False,
+    "auto_accept_ai_suggestions": False,
+}
+
+
 class ScenarioBenchmarkRunner:
     """Benchmark scenario runner connecting to the target API."""
 
@@ -152,18 +162,13 @@ class ScenarioBenchmarkRunner:
 
     def pin_explicit_review_path(self, client: httpx.Client) -> None:
         resp = _check_resp(
-            client.patch(
-                "/api/users/me/settings",
-                json={
-                    "enable_ai_classification": False,
-                    "auto_accept_ai_suggestions": False,
-                },
-            ),
+            client.patch("/api/users/me/settings", json=dict(AI_OFF_SETTINGS)),
             "Pinning explicit review path failed",
         )
         settings = resp.json()
         if (
-            settings.get("enable_ai_classification") is not False
+            settings.get("enable_ai_reconciliation") is not False
+            or settings.get("enable_ai_classification") is not False
             or settings.get("auto_accept_ai_suggestions_active") is not False
         ):
             raise RuntimeError(f"Explicit review path not in effect: {settings}")
