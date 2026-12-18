@@ -2,12 +2,15 @@
 # backend and frontend images at the tag in the same run (finance_report#3470;
 # wangzitian0/infra2-sdk#423, T3a). The shared workflow reads the verdict, retags the images
 # (`imagetools create --prefer-index=false`), then creates the tag through the API.
-# A tag that a workflow creates with its own token starts no `ci.yml` run, so
-# `promote-release-images` does not run for it: the shared workflow does the retag.
-# This file is manual only; the schedule is added after the first real tag was checked (T3b).
+# A tag that a workflow creates with its own token starts no workflow that runs on a tag push, so
+# the shared workflow does the retag. `ci.yml` has no tag trigger and no retag job (T3b).
+# It runs every 15 minutes, and on dispatch; a run that finds no untagged commit with a passing
+# Preview record ends green and writes nothing.
 name: Release tag
 
 on:
+  schedule:
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       bump:
@@ -33,5 +36,6 @@ jobs:
       app: finance_report
       images: '["ghcr.io/wangzitian0/finance_report-backend","ghcr.io/wangzitian0/finance_report-frontend"]'
       source_tag_prefix: ""
-      bump: ${{ inputs.bump }}
-      dry_run: ${{ inputs.dry_run }}
+      # A scheduled run has no inputs: it raises the patch part and writes.
+      bump: ${{ inputs.bump || 'patch' }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}

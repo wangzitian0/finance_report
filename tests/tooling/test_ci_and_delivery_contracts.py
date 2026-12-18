@@ -31,7 +31,6 @@ from common.meta.base.gate_util import (  # noqa: E402
     read_text_cached,
 )
 from common.meta.extension import migration_risk  # noqa: E402
-from common.runtime import release_images  # noqa: E402
 from common.testing import change_classifier as classifier  # noqa: E402
 from common.testing import matrix, preflight, test_selection  # noqa: E402
 from common.testing.backend_shard import (  # noqa: E402
@@ -47,7 +46,6 @@ CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = BACKEND / "pyproject.toml"
 SEED = BACKEND / "ci" / "backend-test-durations.json"
 BASH = shutil.which("bash") or "/bin/bash"
-_DIGEST_OUTPUT = "Name: ghcr.io/example/backend:abc1234\nDigest: sha256:" + "a" * 64
 
 
 def _lint_steps() -> list[dict]:
@@ -1449,85 +1447,6 @@ def test_migration_risk_contract_classification_and_ci(
         == 1
     )
     assert "Status: fail" in capsys.readouterr().err
-
-
-def test_runtime_release_images_retries_and_validation() -> None:
-    """"""
-    calls: list[str] = []
-    digests = release_images.verify_release_images(
-        registry="ghcr.io",
-        image_prefix="example",
-        version_ref="abc1234",
-        inspect_image=lambda img: (calls.append(img) or (0, _DIGEST_OUTPUT)),
-        sleep=lambda _s: (_ for _ in ()).throw(
-            AssertionError("sleep should not run on first-attempt hit")
-        ),
-    )
-    assert (
-        digests
-        == {
-            "backend_digest": "sha256:" + "a" * 64,
-            "frontend_digest": "sha256:" + "a" * 64,
-        }
-        and len(calls) == 2
-    )
-
-    attempts: dict[str, int] = {}
-    sleeps: list[float] = []
-
-    def _retry_inspect(image: str) -> tuple[int, str]:
-        attempts[image] = attempts.get(image, 0) + 1
-        return (1, "") if attempts[image] < 3 else (0, _DIGEST_OUTPUT)
-
-    release_images.verify_release_images(
-        registry="ghcr.io",
-        image_prefix="example",
-        version_ref="abc1234",
-        inspect_image=_retry_inspect,
-        sleep=sleeps.append,
-    )
-    assert all(n == 3 for n in attempts.values()) and len(sleeps) == 4
-
-    with pytest.raises(RuntimeError, match="not found after 4 attempts"):
-        release_images.verify_release_images(
-            registry="ghcr.io",
-            image_prefix="example",
-            version_ref="abc1234",
-            inspect_image=lambda _i: (1, ""),
-            sleep=lambda _s: None,
-        )
-    with pytest.raises(ValueError, match="max_attempts must be >= 1"):
-        release_images.verify_release_images(
-            registry="ghcr.io",
-            image_prefix="example",
-            version_ref="abc1234",
-            inspect_image=lambda _i: (0, _DIGEST_OUTPUT),
-            max_attempts=0,
-            sleep=lambda _s: None,
-        )
-    with pytest.raises(ValueError, match="retry_delay_seconds must be >= 0"):
-        release_images.verify_release_images(
-            registry="ghcr.io",
-            image_prefix="example",
-            version_ref="abc1234",
-            inspect_image=lambda _i: (1, ""),
-            retry_delay_seconds=-1.0,
-            sleep=lambda _s: None,
-        )
-    assert (
-        release_images.main(
-            [
-                "--registry",
-                "ghcr.io",
-                "--image-prefix",
-                "example",
-                "--version-ref",
-                "abc1234",
-                "--dry-run",
-            ]
-        )
-        == 0
-    )
 
 
 def test_testing_ci_structure_13_backend_shard_and_workflow(
