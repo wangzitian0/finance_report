@@ -77,6 +77,7 @@ from src.extraction.base.validation import (
     validate_balance_per_currency,
 )
 from src.extraction.extension._base import (
+    PARSE_DEADLINE_CV,
     ExtractionError,
     _tolerant_parse_date,
     logger,
@@ -1074,11 +1075,21 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         feedback = ""
         is_credit_card = self._looks_like_credit_card_pdf(file_content, filename=filename, institution=institution)
         retry_started = time.monotonic()
+        parse_deadline = PARSE_DEADLINE_CV.get()
         budget_token = _ESCALATED_PAGE_BUDGET_CV.set([MAX_ESCALATED_PAGES_PER_STATEMENT])
         try:
             for attempt in range(max_attempts):
                 if attempt > 0 and best is not None and (time.monotonic() - retry_started) >= 110.0:
                     break
+                # The supervisor cancels the whole parse at its deadline and the parse then starts again at the first
+                # pass. A later pass only improves a pass that is kept, so it gets the time that is left, not more.
+                pass_ends_at: float | None = None
+                pass_time_left: float | None = None
+                if attempt > 0 and best is not None and parse_deadline is not None:
+                    pass_ends_at = parse_deadline - _PARSE_DEADLINE_MARGIN_SECONDS
+                    pass_time_left = pass_ends_at - time.monotonic()
+                    if pass_time_left <= 0:
+                        break
                 seed_override = base_seed + attempt if base_seed is not None and attempt > 0 else None
                 self.last_caliber_observations = []
                 self.last_caliber_verdict = None
@@ -1091,30 +1102,36 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 with bind_log_context(extract_attempt=attempt + 1):
                     try:
                         if extract_overridden:
-                            raw_extracted = await self.extract_financial_data(
-                                file_content=file_content,
-                                institution=institution,
-                                file_type=file_type,
-                                file_url=file_url,
-                                seed_override=seed_override,
-                                filename=filename,
-                                user_id=user_id,
-                                hints=hints,
-                                feedback=feedback,
+                            raw_extracted = await asyncio.wait_for(
+                                self.extract_financial_data(
+                                    file_content=file_content,
+                                    institution=institution,
+                                    file_type=file_type,
+                                    file_url=file_url,
+                                    seed_override=seed_override,
+                                    filename=filename,
+                                    user_id=user_id,
+                                    hints=hints,
+                                    feedback=feedback,
+                                ),
+                                pass_time_left,
                             )
                             split_meta_agreed: bool | None = None
                         else:
-                            raw_extracted, split_meta_agreed = await self._extract_financial_data_with_meta(
-                                file_content=file_content,
-                                institution=institution,
-                                file_type=file_type,
-                                file_url=file_url,
-                                seed_override=seed_override,
-                                filename=filename,
-                                user_id=user_id,
-                                split_single_batch=True,
-                                hints=hints,
-                                feedback=feedback,
+                            raw_extracted, split_meta_agreed = await asyncio.wait_for(
+                                self._extract_financial_data_with_meta(
+                                    file_content=file_content,
+                                    institution=institution,
+                                    file_type=file_type,
+                                    file_url=file_url,
+                                    seed_override=seed_override,
+                                    filename=filename,
+                                    user_id=user_id,
+                                    split_single_batch=True,
+                                    hints=hints,
+                                    feedback=feedback,
+                                ),
+                                pass_time_left,
                             )
                         slices = split_multi_account_extraction(raw_extracted, is_credit_card=is_credit_card)
                         readings = [s.payload for s in slices]
@@ -1132,6 +1149,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                                 )
                             )
                         score = score_pass(readings, findings)
+                    except TimeoutError as exc:
+                        # Only the time left for a later pass ends it here; any other timeout is a bug and ends the loop.
+                        if pass_ends_at is None or time.monotonic() < pass_ends_at:
+                            raise
+                        logger.warning(
+                            "Later extraction pass ran out of parse time",
+                            attempt=attempt + 1,
+                            max_attempts=max_attempts,
+                            seconds_allowed=round(pass_time_left or 0.0, 1),
+                        )
+                        last_error = last_pass_error = exc
+                        await self._emit_diagnostics()
+                        continue
                     except _PASS_FAILURES as exc:
                         if best is None and isinstance(exc, DuplicateCurrencyError):
                             if attempt + 1 < max_attempts:
