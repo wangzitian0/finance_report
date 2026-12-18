@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy import select, update
 
 from src.database import create_session_maker_from_db
 from src.extraction import BankStatementStatus, RunActorKind, RunHints, RunKind, RunTrigger, claim_run, create_run
+from src.extraction.extension._base import PARSE_DEADLINE_CV
 from src.extraction.extension.statement_parsing_supervisor import reap_stale_parsing_runs
 from src.extraction.extension.statement_runs import DEFAULT_STALE_AFTER
 from src.extraction.orm.statement_run import StatementRun
@@ -96,6 +98,21 @@ async def test_parsing_heartbeat_enforces_max_wall_clock_seconds(db, test_user):
         classify_run_failure_code(error_type=type(exc_info.value).__name__, message=str(exc_info.value))
         is RunFailureCode.PARSE_WALL_CLOCK_TIMEOUT
     )
+
+
+async def test_parsing_heartbeat_publishes_the_deadline_of_the_parse_and_clears_it(db, test_user):
+    """#3477: the extraction loop reads the instant the supervisor cancels the parse; it is not set outside the block."""
+    from src.extraction.extension.statement_parsing_supervisor import parsing_heartbeat
+
+    statement = await _running_statement(db, test_user, file_hash="deadline-hash", heartbeat_age=timedelta(seconds=0))
+    run = (await db.execute(select(StatementRun).where(StatementRun.statement_id == statement.id))).scalar_one()
+    before = time.monotonic()
+    async with parsing_heartbeat(
+        run.id, create_session_maker_from_db(db), interval_seconds=0.01, max_wall_clock_seconds=120
+    ):
+        inside = PARSE_DEADLINE_CV.get()
+    assert inside is not None and before + 120 <= inside <= time.monotonic() + 120
+    assert PARSE_DEADLINE_CV.get() is None
 
 
 async def _heartbeat_row(db, user, *, status=BankStatementStatus.PARSING, claim=True, heartbeat_age=None):

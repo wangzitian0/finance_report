@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.database import async_session_maker
 from src.extraction.base.run_vocabulary import ACTIVE_RUN_STATES, RunKind, RunState
 from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.extension._base import ExtractionError
+from src.extraction.extension._base import PARSE_DEADLINE_CV, ExtractionError
 from src.extraction.extension.statement_runs import (
     CLAIM_TIMEOUT,
     DEFAULT_STALE_AFTER,
@@ -64,6 +64,8 @@ async def parsing_heartbeat(
     run_lost = False
     timed_out = False
     started = time.monotonic()
+    # The extraction loop reads the deadline to keep an optional later pass inside the time that is left (#3477).
+    deadline_token = PARSE_DEADLINE_CV.set(started + wall_clock_limit if wall_clock_limit > 0 else None)
 
     async def beat() -> None:
         nonlocal run_lost, timed_out
@@ -118,6 +120,7 @@ async def parsing_heartbeat(
         worker.uncancel()
         raise StaleRun(run_id, RunState.RUNNING) from None
     finally:
+        PARSE_DEADLINE_CV.reset(deadline_token)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task

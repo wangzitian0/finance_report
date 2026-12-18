@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -11,6 +13,8 @@ from src.config import settings
 from src.extraction import DocumentSource
 from src.extraction.base.paged_extraction import merge_paged_extractions
 from src.extraction.base.validation import balance_is_evaluable
+from src.extraction.extension import service as extraction_service
+from src.extraction.extension._base import PARSE_DEADLINE_CV
 from src.extraction.extension.service import ExtractionError, ExtractionService
 
 pytestmark = pytest.mark.no_db
@@ -76,6 +80,58 @@ async def test_extraction_log_says_ended_on_failure_only_when_the_last_pass_fail
     assert mock.await_count == 3 and result["transactions"][0]["amount"] == "96.00"
     records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
     assert len(records) == 1 and records[0].ended_on_failure is False and records[0].failed_pass is None
+
+
+async def _run_with_parse_time_left(seconds: float, *, margin: float = 0.0):
+    """Run the loop on a first pass with a balance gap and a later pass that never returns, `seconds` before the parse is killed."""
+    first, calls = _bank("12.50"), []
+
+    async def passes(**_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return first
+        await asyncio.sleep(3600)
+
+    service = ExtractionService()
+    token = PARSE_DEADLINE_CV.set(time.monotonic() + seconds)
+    started = time.monotonic()
+    try:
+        with (
+            patch.object(settings, "ai_extract_max_attempts", 3),
+            patch.object(extraction_service, "_PARSE_DEADLINE_MARGIN_SECONDS", margin),
+            patch.object(service, "extract_financial_data", passes),
+        ):
+            slices, _ = await asyncio.wait_for(
+                service._extract_with_balance_retry(
+                    file_content=b"x", institution=None, file_type="pdf", file_url=None, filename="s.pdf"
+                ),
+                timeout=10,
+            )
+    finally:
+        PARSE_DEADLINE_CV.reset(token)
+    return slices[0].payload is first, len(calls), time.monotonic() - started
+
+
+async def test_extraction_later_pass_that_outlives_the_parse_deadline_is_dropped_and_the_first_pass_stands(caplog):
+    """#3477: the supervisor kills the whole parse at its deadline; a later pass that is still running then loses the kept pass."""
+    caplog.set_level("INFO")
+    kept, calls, elapsed = await _run_with_parse_time_left(0.3)
+    assert (kept, calls) == (True, 2) and elapsed < 3
+    records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
+    assert len(records) == 1 and records[0].ended_on_failure is True and records[0].failed_pass == "TimeoutError"
+
+
+async def test_extraction_later_pass_is_not_started_when_the_parse_has_no_time_left():
+    """The margin before the deadline is kept for what follows the loop: no later pass starts inside it."""
+    kept, calls, elapsed = await _run_with_parse_time_left(5, margin=10)
+    assert (kept, calls) == (True, 1) and elapsed < 3
+
+
+async def test_extraction_without_a_parse_deadline_does_not_bound_a_later_pass():
+    """Outside a supervised parse (no deadline) the loop behaves as before: a later pass runs to its own end."""
+    first = _bank("12.50")
+    result, mock = await _run([first, _bank("0")])
+    assert result["transactions"][0]["amount"] == "100.00" and mock.await_count == 2
 
 
 @pytest.mark.parametrize(
