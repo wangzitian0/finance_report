@@ -68,6 +68,8 @@ def run_pytest(
         "asyncio_default_test_loop_scope=session",
         "-m",
         marker,
+        "-p",
+        "common.testing.test_timing",
     ]
     if workers > 1 and len(nodes) > 1:
         flags.extend(("--numprocesses", str(workers), "--maxschedchunk=1"))

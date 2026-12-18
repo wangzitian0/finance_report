@@ -1050,6 +1050,29 @@ def test_e2e_browser_fixture_is_session_scoped() -> None:
     assert "asyncio_default_test_loop_scope=session" in calls[-1]
 
 
+def test_run_pytest_prints_the_seconds_of_every_finished_test(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A gate that times out shows which tests used the time (#3479): one line per finished test, not a total only."""
+    from common.testing import test_selection, test_timing
+
+    calls: list[list[str]] = []
+    test_selection.run_pytest(
+        ["tests/e2e/test_auth_flows.py"],
+        "e2e",
+        runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
+    )
+    assert calls[-1][calls[-1].index("-p") + 1] == "common.testing.test_timing"
+    report = SimpleNamespace(
+        nodeid="tests/e2e/test_a.py::test_x", when="call", duration=12.34, outcome="passed"
+    )
+    test_timing.pytest_runtest_logreport(report)
+    test_timing.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/e2e/test_a.py::test_x", when="setup", duration=1.0, outcome="passed"))
+    out = capsys.readouterr().out
+    assert "[test-time] tests/e2e/test_a.py::test_x call 12.3s passed" in out
+    assert "[test-time] tests/e2e/test_a.py::test_x setup 1.0s passed" in out
+
+
 @pytest.mark.asyncio
 async def test_ai_provider_connectivity_uses_direct_http_without_browser(
     monkeypatch: pytest.MonkeyPatch,
