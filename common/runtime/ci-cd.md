@@ -5,6 +5,7 @@
 ## Deploy Implementation
 
 - **Manual staging & promote-not-rebuild**: `main` CI pushes immutable `:<sha7>` images; `ci.yml` (`promote-release-images`) copies them to `:vX.Y.Z` on tag push. `infra2` dispatches `deploy_v2` manually (`workflow_dispatch`) and invokes `runtime-hooks.manifest.json` (`preview.post`, `staging.post`, `prod.post`, `scheduled_audit`).
+- **Release tag from the green Preview verdict**: `.github/workflows/release-tag.yml` calls the shared `app-release-tag.yml` of `infra2-sdk` (#3470; `infra2-sdk#423`). It picks the newest commit of `main` that has no release tag and whose own newest Preview record passed (`delivery-ledger` branch of `infra2`; a record of a later commit never covers an earlier one), copies the `:<sha7>` images to `:vX.Y.Z` (`imagetools create --prefer-index=false`, digest read again), then creates the tag through the API. A tag that a workflow creates with its own token starts no `ci.yml` run, so `promote-release-images` does not run for it. The workflow is manual for now (`workflow_dispatch`, `dry_run` default); the schedule follows after the first real tag was checked.
 - **Concurrency & parallel staging**: Manual staging dispatches serialize on `staging-deploy`; bypassing the serial bottleneck via `parallel staging` uses separate staging stacks.
 - **Fail-closed release coordinates**: `infra2-sdk` release coordinates pin exact `version_ref` tags; `common.runtime.release_images` checks backend/frontend digests; `boot.py` and `CONFIGURATION_SHA256` prevent stale config deploys.
 - **AI/OCR Canary vs Audit Replay**:
