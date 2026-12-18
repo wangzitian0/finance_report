@@ -1117,7 +1117,8 @@ def _run_cases_on_workers(
 
     The wall time of the suite is then bounded by its slowest case and its share of the work, not
     by the sum of all cases. Results and progress reports keep case order. The runner of the
-    caller ends with the auth context of the last selected case, as a sequential run leaves it.
+    caller ends with the auth context of the last case that registered a user, as a sequential
+    run leaves it.
     """
     runners = {cid: runner.fresh_copy() for cid in selected}
     finished: dict[str, CaseResult] = {}
@@ -1128,11 +1129,21 @@ def _run_cases_on_workers(
             pool.submit(_run_one_case, executors[cid], cid, runners[cid]): cid
             for cid in selected
         }
-        for future in as_completed(futures):
-            finished[futures[future]] = future.result()
-            if on_progress is not None:
-                on_progress([finished[cid] for cid in selected if cid in finished])
-    runner.last_auth_context = runners[selected[-1]].last_auth_context
+        try:
+            for future in as_completed(futures):
+                finished[futures[future]] = future.result()
+                if on_progress is not None:
+                    on_progress([finished[cid] for cid in selected if cid in finished])
+        except BaseException:
+            # An error that escaped a case stops the suite, as in the sequential loop: the
+            # cases that have not started do not start; the running ones are left to finish.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    # A case that failed before it registered a user left no context; keep the latest one.
+    for cid in reversed(selected):
+        if runners[cid].last_auth_context is not None:
+            runner.last_auth_context = runners[cid].last_auth_context
+            break
     return [finished[cid] for cid in selected]
 
 
