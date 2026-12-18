@@ -117,6 +117,10 @@ settings = src.config.settings
 # error is a bug and ends the loop.
 _PASS_FAILURES = (ExtractionError, ValueError, ArithmeticError, LookupError, AttributeError, TypeError)
 
+# Time kept before the parse deadline for what follows the extraction loop. A later pass neither starts nor runs
+# into it.
+_PARSE_DEADLINE_MARGIN_SECONDS = 15.0
+
 # The failure kinds of a model call, grouped by the `ExtractionError` kind that the caller and the run report.
 _EXTRACTION_RATE_LIMITED = frozenset({ModelFailureKind.RATE_LIMIT, ModelFailureKind.USAGE_LIMIT})
 _EXTRACTION_PROVIDER_FAULTS = frozenset(

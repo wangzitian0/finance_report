@@ -1,10 +1,16 @@
 """Shared extraction constants, date parsing, and ExtractionError."""
 
+from contextvars import ContextVar
 from datetime import date, datetime
 
 from src.observability import get_logger
 
 logger = get_logger(__name__)
+
+# The `time.monotonic()` instant at which the supervisor of the running parse cancels it (`parsing_heartbeat`);
+# None outside a supervised parse. The extraction loop reads it to keep an optional later pass inside the time that
+# is left (#3477). The supervisor owns the limit, so no other module repeats its number.
+PARSE_DEADLINE_CV: ContextVar[float | None] = ContextVar("statement_parse_deadline", default=None)
 
 
 # Date formats seen across real bank/brokerage statements, beyond strict ISO.
