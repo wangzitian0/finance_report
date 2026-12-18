@@ -442,6 +442,68 @@ def test_scenario_dispatch_runs_cases_on_workers_with_a_runner_each(
     assert caller_runner.last_auth_context == {"case": "case_4"}
 
 
+def test_scenario_dispatch_on_workers_keeps_the_last_registered_auth_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A last case that fails before it registers a user leaves the earlier context in place.
+
+    A sequential run leaves it so (`create_ephemeral_client` sets the context only after the
+    registration); the UI case that follows the cases reuses it.
+    """
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    def _registers(runner) -> CaseResult:
+        runner.last_auth_context = {"case": "case_1"}
+        return CaseResult("case_1", "C1", "PASS", 1.0, {})
+
+    def _fails_before_registering(runner) -> CaseResult:
+        return CaseResult("case_2", "C2", "FAIL", 1.0, {})
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _registers)
+    monkeypatch.setattr(scen_mod, "execute_case_2", _fails_before_registering)
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    scen_mod._dispatch_cases(runner, "1,2", max_workers=2)
+    assert runner.last_auth_context == {"case": "case_1"}
+
+
+def test_scenario_dispatch_on_workers_starts_no_queued_case_after_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error that escapes a case cancels the cases still queued, as the sequential loop stops.
+
+    Cases 1 and 3 hold both workers while case 2 raises; case 4 is still queued and must not run.
+    """
+    import threading
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    started: list[str] = []
+    hold = threading.Event()
+
+    def _holds(case_id: str):
+        def _run(runner) -> CaseResult:
+            started.append(case_id)
+            hold.wait(2)
+            return CaseResult(case_id, case_id.upper(), "PASS", 1.0, {})
+
+        return _run
+
+    def _raises(runner) -> CaseResult:
+        started.append("case_2")
+        raise RuntimeError("escaped the case")
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _holds("case_1"))
+    monkeypatch.setattr(scen_mod, "execute_case_2", _raises)
+    monkeypatch.setattr(scen_mod, "execute_case_3", _holds("case_3"))
+    monkeypatch.setattr(scen_mod, "execute_case_4", _holds("case_4"))
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    with pytest.raises(RuntimeError, match="escaped the case"):
+        scen_mod._dispatch_cases(runner, "1,2,3,4", max_workers=2)
+    assert "case_4" not in started
+
+
 def test_scenario_dispatch_runs_in_sequence_on_the_given_runner_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
