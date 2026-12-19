@@ -1063,14 +1063,36 @@ def test_run_pytest_prints_the_seconds_of_every_finished_test(
         runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
     )
     assert calls[-1][calls[-1].index("-p") + 1] == "common.testing.test_timing"
-    report = SimpleNamespace(
-        nodeid="tests/e2e/test_a.py::test_x", when="call", duration=12.34, outcome="passed"
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="call", duration=12.34, outcome="passed")
     )
-    test_timing.pytest_runtest_logreport(report)
-    test_timing.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/e2e/test_a.py::test_x", when="setup", duration=1.0, outcome="passed"))
-    out = capsys.readouterr().out
-    assert "[test-time] tests/e2e/test_a.py::test_x call 12.3s passed" in out
-    assert "[test-time] tests/e2e/test_a.py::test_x setup 1.0s passed" in out
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="setup", duration=1.0, outcome="passed")
+    )
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="teardown", duration=7.0, outcome="passed")
+    )
+    out = capsys.readouterr().out.splitlines()
+    # One short line per test: the call seconds. A setup or teardown that took 5 s or more has its own line; a fast one has none.
+    assert out == [
+        "[test-time] a_journey::x_tie_out call 12.3s passed",
+        "[test-time] a_journey::x_tie_out teardown 7.0s passed",
+    ]
+    # The gate keeps the last 2000 characters of a timed-out log: the 21 core tests must fit in them.
+    assert 21 * len(out[0]) < 1500
+
+
+def test_the_running_tests_are_named_while_they_run() -> None:
+    """A timed-out gate names the tests that were still running, and for how long (#3479)."""
+    from common.testing import test_timing
+
+    tracker = test_timing.RunningTests()
+    tracker.start("tests/e2e/test_twelve_month_journey.py::test_twelve_consecutive_months", now=100.0)
+    tracker.start("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements", now=110.0)
+    tracker.finish("tests/e2e/test_twelve_month_journey.py::test_twelve_consecutive_months")
+    assert tracker.summary(now=400.0) == "[test-running] sparse_then_fill_journey::sparse_statements 290s"
+    tracker.finish("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements")
+    assert tracker.summary(now=410.0) == "[test-running] none"
 
 
 @pytest.mark.asyncio
