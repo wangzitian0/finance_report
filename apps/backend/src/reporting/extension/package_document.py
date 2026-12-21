@@ -27,6 +27,7 @@ from src.audit import (
     current_authoritative_trace_decisions,
     shared_current_authority,
 )
+from src.database import shared_session_reads
 from src.extraction import (
     StatementEvidenceType,
     StatementSourceType,
@@ -886,7 +887,7 @@ class PackageAssembler:
         base_currency: str | None = None,
         include_restricted: bool,
     ) -> _PackageEvaluation:
-        async with shared_current_authority(db, TraceScope.tenant(user_id)):
+        async with shared_current_authority(db, TraceScope.tenant(user_id)), shared_session_reads(db):
             resolved_base_currency = require_base_currency(base_currency or currency)
             policy = await derive_user_framework_policy_result(
                 db,
@@ -1273,7 +1274,7 @@ class PackageAssembler:
         currency: str,
         base_currency: str | None = None,
     ) -> list[PersonalReportPackageTraceManifestEntry]:
-        async with shared_current_authority(db, TraceScope.tenant(user_id)):
+        async with shared_current_authority(db, TraceScope.tenant(user_id)), shared_session_reads(db):
             manifest, _ = await self._input_manifest(
                 db,
                 user_id=user_id,
@@ -1558,7 +1559,7 @@ async def current_package_readiness(
     report_end = as_of_date or date.today()
     report_start = report_end - timedelta(days=365)
     resolved_base = require_base_currency(base_currency)
-    async with shared_current_authority(db, TraceScope.tenant(user_id)):
+    async with shared_current_authority(db, TraceScope.tenant(user_id)), shared_session_reads(db):
         coverage_start = (await report_coverage(db, user_id=user_id, as_of=report_end)).start
         if coverage_start is not None and report_start < coverage_start <= report_end:
             report_start = coverage_start

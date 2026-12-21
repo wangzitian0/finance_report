@@ -1,7 +1,8 @@
 """Database configuration and session management."""
 
-from collections.abc import AsyncGenerator
-from typing import cast
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any, cast
 
 from fastapi import Request
 from sqlalchemy.ext.asyncio import (
@@ -10,7 +11,8 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import event
+from sqlalchemy.orm import DeclarativeBase, ORMExecuteState
 
 from src.config import settings
 
@@ -127,6 +129,75 @@ def create_session_maker_from_db(db: AsyncSession) -> async_sessionmaker[AsyncSe
 def get_session_maker() -> async_sessionmaker[AsyncSession]:
     """Return the active async session maker for short-lived explicit transactions."""
     return _test_session_maker or async_session_maker
+
+
+_SHARED_READS_KEY = "database.shared_session_reads"
+
+
+def _read_key(state: ORMExecuteState) -> tuple[Any, ...] | None:
+    """The identity of a plain SELECT (statement shape, bound values, parameters), else ``None``."""
+    if (
+        not state.is_select
+        or state.is_column_load
+        or state.is_relationship_load
+        or state.execution_options.get("populate_existing")
+        or state.execution_options.get("yield_per")
+    ):
+        return None
+    cache_key = state.statement._generate_cache_key()
+    if cache_key is None:
+        return None
+    return (
+        cache_key.key,
+        repr([bind.effective_value for bind in cache_key.bindparams]),
+        repr(state.parameters),
+    )
+
+
+@asynccontextmanager
+async def shared_session_reads(db: AsyncSession) -> AsyncIterator[None]:
+    """Run one statement per distinct SELECT for a block of reads on one session.
+
+    A read model that composes several reports runs the same SELECT many times with the same
+    values (managed positions 8 times, accounts 3 times in one readiness call; #3479). In the
+    block an identical SELECT on the session returns the result of its first run. Any write
+    statement or flush of a pending change on the session drops every stored result, so a read
+    after a write queries again. Use it only around reads that do not need to see a commit of
+    another session made inside the block. A nested block reuses the outer one.
+    """
+    session = db.sync_session
+    if _SHARED_READS_KEY in session.info:
+        yield
+        return
+    reads: dict[tuple[Any, ...], Any] = {}
+    session.info[_SHARED_READS_KEY] = reads
+
+    def _serve(state: ORMExecuteState) -> Any:
+        pending = state.session
+        if not state.is_select or pending.new or pending.dirty or pending.deleted:
+            # A write, or a pending change that the autoflush of this statement is about to flush.
+            reads.clear()
+            return None
+        key = _read_key(state)
+        if key is None:
+            return None
+        if (frozen := reads.get(key)) is not None:
+            return frozen()
+        frozen = state.invoke_statement().freeze()
+        reads[key] = frozen
+        return frozen()
+
+    def _drop_on_flush(_session: Any, _flush_context: Any) -> None:
+        reads.clear()
+
+    event.listen(session, "do_orm_execute", _serve)
+    event.listen(session, "after_flush", _drop_on_flush)
+    try:
+        yield
+    finally:
+        event.remove(session, "after_flush", _drop_on_flush)
+        event.remove(session, "do_orm_execute", _serve)
+        session.info.pop(_SHARED_READS_KEY, None)
 
 
 AUTH_REUSABLE_DB_STATE_KEY = "_auth_reusable_db"

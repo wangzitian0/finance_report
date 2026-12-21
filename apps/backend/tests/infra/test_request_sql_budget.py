@@ -70,7 +70,7 @@ async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSessi
         ("/reports/balance-sheet", 25),
     ):
         await _get_readonly_budget(client, db_engine, path, budget)
-    cold_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
+    cold_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 64)
     # Repeat read-only poll without WorkflowSyncState write must hit the stamp-verified readiness cache (#3347).
     cached_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 12)
     assert cached_status["report_readiness"] == cold_status["report_readiness"]
@@ -87,7 +87,7 @@ async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSessi
         transactions=_statement_rows(2, date(2026, 2, 1)),
     )
     await db.commit()
-    refreshed_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
+    refreshed_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 64)
     assert refreshed_status["event_counts"]["action_required"] > cached_status["event_counts"]["action_required"]
 
     await ensure_workflow_events_synced(db, user_id=test_user.id, base_currency="SGD")
