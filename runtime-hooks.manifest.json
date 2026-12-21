@@ -150,32 +150,7 @@
         "TEST_USER_PASSWORD"
       ],
       "cells": [
-        "preview.post"
-      ]
-    },
-    {
-      "id": "staging_core_e2e",
-      "argv": [
-        "python",
-        "-m",
-        "common.testing.test_selection",
-        "--stage",
-        "core_e2e",
-        "--run"
-      ],
-      "needs": [
-        "code",
-        "running_service"
-      ],
-      "writes": true,
-      "accepts_scale": false,
-      "timeout_seconds": 420,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
-      "optional_env": [
-        "TEST_USER_EMAIL",
-        "TEST_USER_PASSWORD"
-      ],
-      "cells": [
+        "preview.post",
         "staging.post"
       ]
     },
