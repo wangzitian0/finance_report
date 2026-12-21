@@ -218,7 +218,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
-    removed = {"health", "core_e2e", "deterministic_worker_smoke"}
+    removed = {"health", "staging_core_e2e", "deterministic_worker_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     errors = preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
@@ -263,7 +263,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert [c.id for c in checks_for("staging.post")] == [
         "health",
         "deterministic_worker_smoke",
-        "core_e2e",
+        "staging_core_e2e",
     ]
     assert (
         sum(c.timeout_seconds for c in checks_for("staging.post"))
@@ -284,11 +284,15 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert "infra2_sdk.delivery surface" in health_cmd
     assert "--expected-version" in health_cmd
     assert by_id["core_e2e"].timeout_seconds == 330
+    # Staging has its own row: Preview's cell budget holds no more than 330 s of it (#3479).
+    assert by_id["staging_core_e2e"].timeout_seconds == 420
+    assert by_id["staging_core_e2e"].argv == by_id["core_e2e"].argv
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",
         "deterministic_worker_smoke",
         "core_e2e",
+        "staging_core_e2e",
         "market_data_e2e",
         "prod_readonly_smoke",
     ):
@@ -693,7 +697,7 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 9
+    assert len(bootstraps) == 10
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"
