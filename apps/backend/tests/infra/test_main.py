@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -313,3 +317,121 @@ async def test_global_exception_handler_maps_transient_pg_lock_and_timeout_to_50
         assert body["request_id"] == "req-lock-1"
     assert mock_logger.warning.call_count == 2
     mock_logger.exception.assert_not_called()
+
+
+async def test_health_checks_keep_their_bound_while_the_request_loop_is_busy(monkeypatch) -> None:
+    """A check of many round trips answers in time while requests hold the event loop between them."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.service import ProbeResult, init_service
+    from src import main as main_module
+    from src.boot import Bootloader
+
+    def answers(name: str, round_trips: int):
+        async def check() -> ProbeResult:
+            for _ in range(round_trips):
+                await asyncio.sleep(0.001)
+            return ProbeResult(name=name, ok=True, detail="OK")
+
+        return check
+
+    monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
+    monkeypatch.setattr(main_module, "get_test_session_maker", lambda: None)
+    for method, name in (
+        ("_check_database", "database"),
+        ("_check_s3", "object_storage"),
+        ("_check_cache", "cache"),
+        ("_check_telemetry", "telemetry"),
+    ):
+        monkeypatch.setattr(Bootloader, method, answers(name, 1))
+    # The Staging workflow check: TCP, health, CSRF and worker query, each with several turns of its loop.
+    monkeypatch.setattr(Bootloader, "_check_workflow_engine", answers("workflow_engine", 20))
+    test_app = FastAPI()
+    init_service(
+        test_app,
+        "finance-report-backend",
+        checks=main_module._build_health_checks(),
+        check_timeout_seconds=1.0,
+        cache_seconds=0.0,
+    )
+    stop = asyncio.Event()
+
+    async def requests() -> None:
+        while not stop.is_set():
+            time.sleep(0.1)  # the synchronous work of one request between two of its awaits
+            await asyncio.sleep(0)
+
+    load = asyncio.create_task(requests())
+    try:
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
+            payload = (await client.get("/health")).json()
+    finally:
+        stop.set()
+        await load
+
+    assert {name: check["detail"] for name, check in payload["checks"].items()} == dict.fromkeys(
+        ("cache", "database", "object_storage", "telemetry", "workflow_engine"), "ok"
+    )
+
+
+async def test_health_database_check_does_not_wait_for_the_default_executor(monkeypatch) -> None:
+    """Password hashing, S3 reads and PDF rendering share that executor. A full one is not a database fault."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.service import ProbeResult, init_service
+    from src import main as main_module
+    from src.boot import Bootloader
+
+    async def ok() -> ProbeResult:
+        return ProbeResult(name="database", ok=True, detail="OK")
+
+    monkeypatch.setattr(main_module, "get_test_session_maker", lambda: None)
+    monkeypatch.setattr(Bootloader, "_check_database", ok)
+    test_app = FastAPI()
+    init_service(
+        test_app,
+        "finance-report-backend",
+        checks={"database": main_module._check_database_probe},
+        check_timeout_seconds=1.0,
+        cache_seconds=0.0,
+    )
+    loop = asyncio.get_running_loop()
+    release = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(loop, "_default_executor", executor)
+        busy = loop.run_in_executor(None, release.wait)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
+                payload = (await client.get("/health")).json()
+        finally:
+            release.set()
+            await busy
+
+    assert payload["checks"]["database"]["detail"] == "ok"
+
+
+async def test_health_check_cancels_a_call_that_does_not_answer(monkeypatch) -> None:
+    from src import main as main_module
+    from src.boot import Bootloader
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Bootloader, "_check_cache", never)
+    monkeypatch.setattr(main_module, "HEALTH_CHECK_TIMEOUT_SECONDS", 0.05)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.to_thread(main_module._boot_probe("_check_cache"))
+
+
+async def test_lifespan_loads_the_workflow_client_before_the_first_request(monkeypatch) -> None:
+    from src import main as main_module
+
+    loader = MagicMock()
+    monkeypatch.setattr(main_module, "importlib", loader)
+    monkeypatch.setattr(main_module.Bootloader, "validate", AsyncMock(return_value=True))
+    monkeypatch.setattr(main_module, "load_model_client", AsyncMock())
+    monkeypatch.setattr(main_module, "BACKGROUND_JOBS", ())
+
+    async with main_module.lifespan(main_module.app):
+        loader.import_module.assert_called_once_with("prefect.client.orchestration")
