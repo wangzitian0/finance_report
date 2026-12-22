@@ -59,6 +59,8 @@ CI_DEFINITION_PATHS: frozenset[str] = frozenset(
         "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
         "common/testing/ci_lanes.py",
+        "common/testing/image_release.py",
+        "common/testing/image_stack.sh",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
     }
@@ -381,7 +383,7 @@ def stage_parallelism(stage: str) -> int:
 
 
 def core_e2e_selection() -> tuple[str, ...]:
-    """Derive the shared Preview and Staging non-LLM E2E set from E2E_ROWS."""
+    """Derive the non-LLM E2E set of Staging and of the CI image journeys from E2E_ROWS."""
     return tuple(row.file for row in E2E_ROWS if row.core_e2e)
 
 

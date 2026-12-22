@@ -5,21 +5,33 @@
 ## CI Job Structure
 
 `.github/workflows/ci.yml` runs `changes` then fans out to `lint` and the test lanes:
-- `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-build`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `container-images` (`push` only on main push or `workflow_dispatch`; PR CI dry-runs staging image builds before merge when `image_build_required=true`).
+- `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `browser-e2e-smoke` (the images built, started and tested; see Verified Images). `publish-images` follows `finish`.
 - `changes` computes the lane plan (`common/testing/ci_lanes.py`) from the path flags in `common/testing/matrix.py`; every job `if` and `finish` read that plan.
 - On PRs, the changed paths select the lanes:
   - `docs/**`, `AGENTS.md`, `README.md`, `vision.md`, `.github/workflows/docs.yml`, and `.github/copilot-instructions.md`: `lint` and `tooling`.
-  - `apps/backend/**` and the files its tests read (`tests/fixtures/**`, `tests/e2e/fixtures/**`, `common/testing/__init__.py`, `common/testing/db_isolation.py`): `schema-migrations`, `backend`, `backend-integration`, `tooling`, and browser smoke with its `frontend-build`.
-  - `apps/frontend/**`: `frontend-build`, `frontend-vitest`, `tooling`, and browser smoke.
-  - Other `tests/e2e/**` and what browser smoke reads (`tests/benchmarks/**`, `common/testing/{provider_gate,sse_chat,test_selection,test_timing}.py`): `tooling` and browser smoke with its `frontend-build`.
+  - `apps/backend/**` and the files its tests read (`tests/fixtures/**`, `tests/e2e/fixtures/**`, `common/testing/__init__.py`, `common/testing/db_isolation.py`): `schema-migrations`, `backend`, `backend-integration`, `tooling`, and browser smoke.
+  - `apps/frontend/**`: `frontend-vitest`, `tooling`, and browser smoke.
+  - Other `tests/e2e/**` and what browser smoke reads (`tests/benchmarks/**`, `common/testing/{provider_gate,sse_chat,test_selection,test_timing}.py`): `tooling` and browser smoke.
   - Other `tests/tooling/**` and `common/testing/**`: `tooling`.
   - Shared `common/<other>/**` and `runtime-hooks.manifest.json`: the backend lanes, `frontend-vitest`, `tooling`, and browser smoke.
   - CI definition files (`matrix.CI_DEFINITION_PATHS`) and unknown paths fail closed: every test lane.
-- On `main` pushes and manual runs, every test lane runs if any path outside the documentation set changed; a documentation-only push runs `lint`, `tooling`, and `container-images`.
+- `main` pushes and manual runs publish images, so every lane runs whatever changed, a documentation-only one too: the images hold the code of earlier commits, and one of those may be red.
 - In `lint`, `setup-frontend-env` runs when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'`, or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan`.
 - `lint` audits frontend production dependencies only on a PR that changes them. `.github/workflows/dependency-audit.yml` audits daily; it is not a required check and gates nothing.
-- `container-images` inspects GHCR first on `main`/dispatch (`docker buildx imagetools inspect`) so already-published `:<sha>` tags stay immutable (write-once), and otherwise builds + pushes the commit image.
 - `finish`, the only required check, requires success of every planned job and fails on any failure or cancellation.
+
+### Verified Images
+
+The chain of a commit's `:<sha7>` images (#3479):
+
+1. `browser-e2e-smoke` builds both images from `docker-compose.yml` (`docker buildx bake`) and starts them with `docker-compose.e2e.yml` on top (`common/testing/image_stack.sh`). The model is the stub `tests/e2e/_stub_llm.py`; no real model is called.
+2. The `ci_browser_smoke` journeys run against that stack, on pull requests and on `main`. A stack that does not start, or a selection with no test, fails the job. `image_release.py verify` records the image IDs.
+3. `publish-images` runs after `finish`. It pushes the recorded images only on a `main` push or a manual run whose every planned lane passed, so a red commit has no image tag. An existing `:<sha7>` tag is never overwritten.
+4. Each run writes one report (job summary and the `image-report` artifact): what was verified and which images were published.
+
+`browser-e2e-smoke` runs the change's code and dependencies on the runner, so it holds `packages: read` only. `image-cache` writes `:buildcache` in a job of its own and does not count in the verdict of the commit.
+
+The Preview cell (`preview.post`) checks only that the deploy answers; it runs no journeys.
 
 ### Env x Stage Contract
 
@@ -48,7 +60,7 @@ Local verification is one command: the focused single-process test of the change
 
 - Coverage inclusion/omission lists live in `apps/backend/pyproject.toml` and `apps/frontend/vitest.config.ts`; neither enforces blocking percentage floors.
 - On PRs, `backend`, `backend-integration`, `tooling`, and `frontend-vitest` run without coverage for fast `Pipeline time contract` turnaround; on `main` pushes and manual runs, `backend` and `backend-integration` emit `cov-data-*` artifacts (`tooling` runs `--no-cov`), and `frontend-vitest` uploads Vitest coverage without blocking merges or releases.
-- PR CI dry-runs staging image builds before merge; Main push CI, plus on-demand `workflow_dispatch` push immutable `:<sha>` images.
+- PR CI builds and tests both images before merge; a `main` push or `workflow_dispatch` publishes the tested images as immutable `:<sha7>` tags.
 - CI observability artifacts (JUnit XML, run context, and non-PR coverage) upload on both success and failure (`if: always()`).
 
 ## PR Review Thread Merge Gate

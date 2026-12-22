@@ -229,7 +229,8 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         c for c in payload["checks"] if c["id"] not in {"health", "prod_readonly_smoke"}
     ]
     assert preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
-        "runtime-hooks.manifest.json: no check runs in cell 'prod.post'"
+        "runtime-hooks.manifest.json: no check runs in cell 'preview.post'",
+        "runtime-hooks.manifest.json: no check runs in cell 'prod.post'",
     ]
 
     payload = _hooks_payload()
@@ -259,7 +260,9 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         <= CELL_POLICIES["local.pre"].budget_seconds
     )
     assert [c.id for c in checks_for("ci.pre")] == ["local_backend_contracts"]
-    assert [c.id for c in checks_for("preview.post")] == ["health", "core_e2e"]
+    # CI runs the journeys against the built images before it publishes them, so
+    # Preview checks only that the deploy answers (#3479).
+    assert [c.id for c in checks_for("preview.post")] == ["health"]
     assert [c.id for c in checks_for("staging.post")] == [
         "health",
         "deterministic_worker_smoke",
@@ -283,16 +286,14 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     health_cmd = " ".join(by_id["health"].argv)
     assert "infra2_sdk.delivery surface" in health_cmd
     assert "--expected-version" in health_cmd
-    assert by_id["core_e2e"].timeout_seconds == 330
-    # Staging has its own row: Preview's cell budget holds no more than 330 s of it (#3479).
+    assert "core_e2e" not in by_id
     # Staging's cell holds health 30 s + worker smoke 120 s + 450 s = 600 s, its whole budget.
     assert by_id["staging_core_e2e"].timeout_seconds == 450
-    assert by_id["staging_core_e2e"].argv == by_id["core_e2e"].argv
+    assert "--stage core_e2e --run" in " ".join(by_id["staging_core_e2e"].argv)
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",
         "deterministic_worker_smoke",
-        "core_e2e",
         "staging_core_e2e",
         "market_data_e2e",
         "prod_readonly_smoke",
@@ -698,7 +699,7 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 10
+    assert len(bootstraps) == 9
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"

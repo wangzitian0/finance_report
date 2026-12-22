@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from common.testing.ci_lanes import plan_lanes
+from common.testing.ci_lanes import plan_lanes, publishes
 from common.testing.matrix import (
     CI_DEFINITION_PATHS as CI_DEFINITION_PATHS,
     classify_ci_path,
@@ -133,6 +133,7 @@ def write_github_outputs(
     lanes = plan_lanes(classification, event_name=event_name, ref=ref)
     pairs = [
         ("lanes", json.dumps(lanes)),
+        ("publish_images", str(publishes(event_name=event_name, ref=ref)).lower()),
         ("heavy_required", str(classification.heavy_required).lower()),
         ("image_build_required", str(classification.image_build_required).lower()),
         ("reason", classification.reason),

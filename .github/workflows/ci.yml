@@ -42,6 +42,8 @@ jobs:
       e2e_smoke_required: ${{ steps.classify.outputs.e2e_smoke_required }}
       # JSON list of the jobs this run needs; every job `if` and `finish` read it.
       lanes: ${{ steps.classify.outputs.lanes }}
+      # True on a main push or a manual run: publish the verified :<sha7> images.
+      publish_images: ${{ steps.classify.outputs.publish_images }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -454,51 +456,6 @@ jobs:
           - Coverage effect: contributes backend statement coverage on non-PR (`main`) runs; `--no-cov` on PRs
           EOF
 
-  frontend-build:
-    name: Frontend Build & Typecheck
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    needs: [changes]
-    # : right-moved off PRs that touch neither frontend nor E2E smoke inputs.
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'frontend-build')
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up frontend environment
-        uses: ./.github/actions/setup-frontend-env
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Cache Next.js
-        uses: actions/cache@v5
-        with:
-          path: apps/frontend/.next/cache
-          key: nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-${{ hashFiles('apps/frontend/**/*.ts', 'apps/frontend/**/*.tsx') }}
-          restore-keys: |
-            nextjs-${{ runner.os }}-${{ hashFiles('apps/frontend/package-lock.json') }}-
-            nextjs-${{ runner.os }}-
-
-      # ESLint and tsc --noEmit already run in `lint` (preflight frontend-static).
-      - name: Build Frontend
-        env:
-          SKIP_NEXT_TYPECHECK: '1'
-        run: npm run build
-        working-directory: apps/frontend
-
-      - name: Archive Next.js build output
-        run: tar --exclude='.next/cache' -czf "$RUNNER_TEMP/frontend-next-build.tar.gz" .next
-        working-directory: apps/frontend
-
-      - name: Upload Next.js build output
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-next-build
-          path: ${{ runner.temp }}/frontend-next-build.tar.gz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
-
   frontend-vitest:
     name: Frontend Vitest
     runs-on: ubuntu-24.04
@@ -545,104 +502,6 @@ jobs:
           path: apps/frontend/test-results/
           overwrite: true
           retention-days: 14
-
-  container-images:
-    name: Build Staging Images
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    needs: [changes]
-    # Main push (and manual dispatch) ALWAYS build + push the immutable
-    # per-commit :<sha> image: the Dockerfiles COPY app source into the image, so
-    # every commit's image content differs, and promote-not-rebuild (deploy_v2
-    # release) requires a :<sha> artifact for any releasable commit. PR runs a
-    # no-push dry-run gated per changed component via image_build_required.
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'container-images')
-    strategy:
-      fail-fast: false
-      matrix:
-        component: ${{ fromJson((github.event_name != 'pull_request' || (needs.changes.outputs.backend_required == 'true' && needs.changes.outputs.frontend_changed == 'true')) && '["backend", "frontend"]' || (needs.changes.outputs.backend_required == 'true' && '["backend"]' || (needs.changes.outputs.frontend_changed == 'true' && '["frontend"]' || '["backend", "frontend"]'))) }}
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Get Commit SHA
-        id: get_sha
-        run: |
-          full_sha=$(git rev-parse HEAD)
-          short_sha="${full_sha:0:7}"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-          echo "Building staging images for commit: $short_sha"
-
-      - name: Log in to Container registry
-        # (#879, #3408): publish :<sha> and :buildcache on main/dispatch;
-        # also log in on non-fork PRs so PR builds can pull private :buildcache.
-        if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Check write-once SHA image in GHCR
-        id: write_once
-        env:
-          COMPONENT: ${{ matrix.component }}
-          SHORT_SHA: ${{ steps.get_sha.outputs.short_sha }}
-          IS_PUBLISH_EVENT: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
-        run: |
-          set -euo pipefail
-          if [ "$IS_PUBLISH_EVENT" != "true" ]; then
-            echo "already_published=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          image_ref="${REGISTRY}/${IMAGE_PREFIX}-${COMPONENT}:${SHORT_SHA}"
-          if docker buildx imagetools inspect "$image_ref" >/dev/null 2>&1; then
-            digest="$(docker buildx imagetools inspect "$image_ref" --format '{{.Manifest.Digest}}' || true)"
-            echo "::notice::Write-once image already exists for ${image_ref} (${digest:-present}); skipping rebuild."
-            echo "already_published=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "already_published=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build Backend SHA image
-        if: matrix.component == 'backend' && steps.write_once.outputs.already_published != 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: ./apps/backend
-          push: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
-          # Plain single-manifest image: provenance/sbom attestations turn the push
-          # into an OCI index that legacy (non-containerd) docker hosts choke on when
-          # pulling. Keep images plainly pullable everywhere.
-          provenance: false
-          sbom: false
-          cache-from: ${{ (github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request') && format('type=registry,ref={0}/{1}-{2}:buildcache', env.REGISTRY, env.IMAGE_PREFIX, matrix.component) || '' }}
-          cache-to: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && format('type=registry,ref={0}/{1}-{2}:buildcache,mode=max', env.REGISTRY, env.IMAGE_PREFIX, matrix.component) || '' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:${{ steps.get_sha.outputs.short_sha }}
-          build-args: |
-            GIT_COMMIT_SHA=${{ github.sha }}
-
-      - name: Build Frontend SHA image
-        if: matrix.component == 'frontend' && steps.write_once.outputs.already_published != 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: ./apps/frontend
-          push: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
-          provenance: false
-          sbom: false
-          cache-from: ${{ (github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request') && format('type=registry,ref={0}/{1}-{2}:buildcache', env.REGISTRY, env.IMAGE_PREFIX, matrix.component) || '' }}
-          cache-to: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && format('type=registry,ref={0}/{1}-{2}:buildcache,mode=max', env.REGISTRY, env.IMAGE_PREFIX, matrix.component) || '' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ steps.get_sha.outputs.short_sha }}
-          # (#898): the published :<sha> image must be environment-independent.
-          # Do NOT bake NEXT_PUBLIC_API_URL or NEXT_PUBLIC_APP_URL here — the front end uses
-          # the same-origin relative /api path, so one image promotes unchanged across
-          # staging and prod.
-          build-args: |
-            GIT_COMMIT_SHA=${{ github.sha }}
 
   tooling:
     name: Tooling Tests
@@ -724,35 +583,47 @@ jobs:
           echo "**Test board incomplete** ($OUTCOMES). A missing baseline or delta here does not mean no change." >> "$GITHUB_STEP_SUMMARY"
 
   browser-e2e-smoke:
-    name: Browser E2E Smoke
+    name: Browser E2E on Built Images
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    needs: [changes, frontend-build]
+    timeout-minutes: 20
+    needs: [changes]
     if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'browser-e2e-smoke')
-
-    services:
-      postgres:
-        image: postgres:16.16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: finance_report_test
-        ports:
-          - 5432:5432
-        options: >-
-          --mount type=tmpfs,destination=/var/lib/postgresql/data
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
+    # The change's code and its dependencies run on this runner: read access only.
+    # publish-images pushes the images, image-cache writes :buildcache.
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - uses: actions/checkout@v7
-
-      - name: Start MinIO
-        uses: ./.github/actions/setup-minio
         with:
-          container-name: finance-report-minio-e2e
+          persist-credentials: false
+
+      # docker-compose.yml names the images with these (:<sha7>).
+      - name: Name the images of this commit
+        run: |
+          {
+            echo "SERVICE_VERSION=${GITHUB_SHA:0:7}"
+            echo "GIT_COMMIT_SHA=${GITHUB_SHA}"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to Container registry
+        # (#879, #3408): non-fork PR builds read the private :buildcache.
+        if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # In the background, so the builds and the image pulls overlap the Python setup.
+      - name: Start image builds and dependencies
+        env:
+          CACHE_READ: ${{ github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request' }}
+        run: bash common/testing/image_stack.sh start
 
       - name: Set up backend environment
         uses: ./.github/actions/setup-backend-env
@@ -770,110 +641,88 @@ jobs:
           working-directory: .
           browser: chromium
 
-      - name: Set up Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
+      - name: Start the stack from the built images
+        run: bash common/testing/image_stack.sh up
 
-      - name: Download Next.js build output
-        uses: actions/download-artifact@v7
-        with:
-          name: frontend-next-build
-          path: ${{ runner.temp }}
+      # The journeys run code of the change: they get no registry token.
+      - name: Drop registry credentials
+        run: docker logout "$REGISTRY"
 
-      - name: Extract Next.js standalone build
-        run: |
-          set -euo pipefail
-          tar -xzf "$RUNNER_TEMP/frontend-next-build.tar.gz" -C apps/frontend
-
-      - name: Wait for MinIO
-        uses: ./.github/actions/setup-minio
-        with:
-          step: wait
-
-      - name: Start stack and run browser E2E smoke
+      - name: Run the journeys against the images
         env:
           ENVIRONMENT: ci
           TEST_ENV: ci
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
-          SECRET_KEY: ci-browser-e2e-smoke-secret-key-32bytes
-          S3_ACCESS_KEY: minio
-          S3_SECRET_KEY: minio_local_secret
-          S3_ENDPOINT: http://127.0.0.1:9000
-          S3_BUCKET: statements
-          GIT_COMMIT_SHA: ${{ github.sha }}
-          APP_VERSION_REF: ${{ github.sha }}
           APP_URL: http://127.0.0.1:3000
-          REGISTER_RATE_LIMIT_REQUESTS: "10000"
-          API_RATE_LIMIT_REQUESTS: "10000"
-          MARKET_DATA_LAZY_FETCH_ENABLED: "false"
+          APP_VERSION_REF: ${{ github.sha }}
           STRICT_E2E_GATES: "1"
-          LLM_PROVIDER: zai
-          LLM_API_KEY: stub-key
-          LLM_BASE_URL: http://127.0.0.1:18080/v1
         run: |
-          set -euo pipefail
-          mkdir -p test-results
-
-          (cd apps/backend && .venv/bin/alembic upgrade head)
-
-          STUB_PID=""
-          BACKEND_PID=""
-          FRONTEND_PID=""
-          PROXY_PID=""
-          cleanup() {
-            rc=$?
-            for pid in "$PROXY_PID" "$FRONTEND_PID" "$BACKEND_PID" "$STUB_PID"; do
-              if [ -n "$pid" ]; then
-                kill "$pid" 2>/dev/null || true
-              fi
-            done
-            if [ "$rc" -ne 0 ]; then
-              for logfile in stub-llm.log backend.log frontend.log proxy.log; do
-                echo "=== $logfile ==="
-                tail -n 100 "$RUNNER_TEMP/$logfile" 2>/dev/null || true
-              done
-            fi
-          }
-          trap cleanup EXIT
-
-          apps/backend/.venv/bin/python -m tests.e2e._stub_llm --host 127.0.0.1 --port 18080 > "$RUNNER_TEMP/stub-llm.log" 2>&1 &
-          STUB_PID=$!
-
-          (cd apps/backend && .venv/bin/uvicorn src.main:app --host 127.0.0.1 --port 8000) > "$RUNNER_TEMP/backend.log" 2>&1 &
-          BACKEND_PID=$!
-
-          if [ -f apps/frontend/.next/standalone/apps/frontend/server.js ]; then
-            STANDALONE_DIR="apps/frontend/.next/standalone/apps/frontend"
-          else
-            STANDALONE_DIR="apps/frontend/.next/standalone"
-          fi
-          mkdir -p "$STANDALONE_DIR/.next"
-          cp -R apps/frontend/.next/static "$STANDALONE_DIR/.next/"
-          if [ -d apps/frontend/public ]; then
-            cp -R apps/frontend/public "$STANDALONE_DIR/"
-          fi
-          (cd "$STANDALONE_DIR" && PORT=3001 HOSTNAME=127.0.0.1 NODE_ENV=production GIT_COMMIT_SHA="${{ github.sha }}" node server.js) > "$RUNNER_TEMP/frontend.log" 2>&1 &
-          FRONTEND_PID=$!
-
-          apps/backend/.venv/bin/python -m tests.e2e._local_proxy --host 127.0.0.1 --port 3000 --backend-port 8000 --frontend-port 3001 > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          PROXY_PID=$!
-
-          for _ in {1..60}; do
-            if curl -fsS http://127.0.0.1:18080/health >/dev/null \
-              && curl -fsS http://127.0.0.1:3000/api/health >/dev/null \
-              && curl -fsS http://127.0.0.1:3000/frontend-version.json >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:3000/api/health
-          curl -fsS http://127.0.0.1:3000/frontend-version.json
-
           apps/backend/.venv/bin/python -m common.testing.test_selection \
             --stage ci_browser_smoke \
             --run \
             --junit-path test-results/browser-e2e-smoke.junit.xml
+
+      - name: Record what was verified
+        run: |
+          python3 -I common/testing/image_release.py verify \
+            --junit test-results/browser-e2e-smoke.junit.xml \
+            --sha "$GITHUB_SHA" \
+            --image "$REGISTRY/$IMAGE_PREFIX-backend:$SERVICE_VERSION" \
+            --image "$REGISTRY/$IMAGE_PREFIX-frontend:$SERVICE_VERSION" \
+            --out image-report/verification.json
+
+      - name: Save the verified images
+        if: needs.changes.outputs.publish_images == 'true'
+        run: |
+          set -euo pipefail
+          docker save \
+            "$REGISTRY/$IMAGE_PREFIX-backend:$SERVICE_VERSION" \
+            "$REGISTRY/$IMAGE_PREFIX-frontend:$SERVICE_VERSION" \
+            | zstd -T0 -q -o "$RUNNER_TEMP/images.tar.zst"
+
+      - name: Upload the verified images
+        if: needs.changes.outputs.publish_images == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/images.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+      - name: Upload the verification record
+        if: needs.changes.outputs.publish_images == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-verification
+          path: image-report/verification.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      - name: Stack logs
+        if: ${{ failure() }}
+        run: bash common/testing/image_stack.sh logs
+
+      # A run that publishes reports from publish-images, after the images are pushed.
+      - name: Report what was verified
+        if: ${{ always() && needs.changes.outputs.publish_images != 'true' }}
+        run: |
+          python3 -I common/testing/image_release.py report \
+            --sha "$GITHUB_SHA" \
+            --verification image-report/verification.json \
+            --publication image-report/publication.json \
+            --unpublished-reason "only a main push or a manual run publishes" \
+            --out image-report/report.md
+
+      - name: Upload the image report
+        if: ${{ always() && needs.changes.outputs.publish_images != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-report
+          path: image-report/
+          overwrite: true
+          retention-days: 14
 
       - name: Upload browser E2E smoke artifacts
         if: ${{ always() }}
@@ -893,7 +742,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-build, frontend-vitest, tooling, browser-e2e-smoke, container-images, lint]
+    needs: [changes, schema-migrations, backend, backend-integration, frontend-vitest, tooling, browser-e2e-smoke, lint]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -916,7 +765,7 @@ jobs:
           | backend (sharded) | contributes on non-PR runs (`--no-cov` on PR) | yes |
           | backend-integration | contributes on non-PR runs (`--no-cov` on PR) | yes (marker 'integration') |
           | tooling | not included in backend coverage summary (`--no-cov`) | yes (contracts & tools) |
-          | frontend-build | not included in coverage | yes (production build; typecheck runs in lint via `next typegen && tsc`) |
+          | browser-e2e-smoke | not included in coverage | yes (journeys against the built images) |
           | frontend-vitest | reports frontend Vitest coverage metrics | yes |
           EOF
 
@@ -926,3 +775,112 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
         # A script, not `-m`: importing the package would load backend code.
         run: python3 -I common/testing/ci_lanes.py
+
+  # Writes :buildcache for later builds, apart from the journeys, so the job that
+  # runs code on the runner holds no registry write token. It runs nothing of the
+  # change outside `docker build`, and it is no check of the commit.
+  image-cache:
+    name: Write Image Build Cache
+    needs: [changes]
+    if: needs.changes.outputs.publish_images == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Name the images of this commit
+        run: |
+          {
+            echo "SERVICE_VERSION=${GITHUB_SHA:0:7}"
+            echo "GIT_COMMIT_SHA=${GITHUB_SHA}"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # A step that runs out of time fails the job, which continue-on-error covers.
+      # A job that runs out of time is cancelled, which may leave the run not green.
+      - name: Write the build cache
+        timeout-minutes: 15
+        run: bash common/testing/image_stack.sh cache
+
+  # The only job that pushes a :<sha7> image, and only when every planned lane passed:
+  # a commit whose CI is red has no image tag. It writes the report of a publishing run.
+  publish-images:
+    name: Publish Images
+    needs: [changes, finish]
+    if: ${{ !cancelled() && needs.changes.outputs.publish_images == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Absent when the journeys did not pass; the report then says "Not verified".
+      - name: Download the verification record
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: image-verification
+          path: image-report
+
+      - name: Download the verified images
+        if: needs.finish.result == 'success'
+        uses: actions/download-artifact@v7
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}
+
+      - name: Log in to Container registry
+        if: needs.finish.result == 'success'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the verified images
+        if: needs.finish.result == 'success'
+        run: |
+          set -euo pipefail
+          zstd -dc "$RUNNER_TEMP/images.tar.zst" | docker load
+          python3 -I common/testing/image_release.py publish \
+            --verification image-report/verification.json \
+            --out image-report/publication.json
+
+      - name: Report what was verified and published
+        if: ${{ always() }}
+        run: |
+          python3 -I common/testing/image_release.py report \
+            --sha "$GITHUB_SHA" \
+            --verification image-report/verification.json \
+            --publication image-report/publication.json \
+            --unpublished-reason "CI did not pass, or the push failed" \
+            --out image-report/report.md
+
+      - name: Upload the image report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-report
+          path: image-report/
+          overwrite: true
+          retention-days: 14
