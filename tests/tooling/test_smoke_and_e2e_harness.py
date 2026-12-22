@@ -1087,9 +1087,9 @@ def test_the_running_tests_are_named_while_they_run() -> None:
     from common.testing import test_timing
 
     tracker = test_timing.RunningTests()
-    tracker.start("tests/e2e/test_twelve_month_journey.py::test_twelve_consecutive_months", now=100.0)
+    tracker.start("tests/e2e/test_confidence_metrics_journey.py::test_confidence", now=100.0)
     tracker.start("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements", now=110.0)
-    tracker.finish("tests/e2e/test_twelve_month_journey.py::test_twelve_consecutive_months")
+    tracker.finish("tests/e2e/test_confidence_metrics_journey.py::test_confidence")
     assert tracker.summary(now=400.0) == "[test-running] sparse_then_fill_journey::sparse_statements 290s"
     tracker.finish("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements")
     assert tracker.summary(now=410.0) == "[test-running] none"
