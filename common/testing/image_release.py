@@ -35,8 +35,11 @@ def _image_id(run: Runner, ref: str) -> str:
 
 
 def _registry_digest(run: Runner, ref: str) -> str:
-    return _output(
-        run,
+    """The digest the registry holds for ``ref``, or ``""`` when it has no such tag.
+
+    Any other failure stops the run: a tag that could not be read is not absent.
+    """
+    result = run(
         [
             "docker",
             "buildx",
@@ -46,7 +49,15 @@ def _registry_digest(run: Runner, ref: str) -> str:
             "--format",
             "{{.Manifest.Digest}}",
         ],
+        capture_output=True,
+        text=True,
     )
+    if result.returncode == 0:
+        return result.stdout.strip()
+    error = result.stderr.strip()
+    if "not found" in error.lower() or "manifest unknown" in error.lower():
+        return ""
+    raise ReleaseError(f"could not read {ref} in the registry: {error}")
 
 
 def _read(path: Path) -> dict | None:
@@ -142,7 +153,7 @@ def render_report(
             note = (
                 ""
                 if image["state"] == "published"
-                else " (tag already present, not overwritten)"
+                else " (tag already present, not overwritten; this run did not push it)"
             )
             lines.append(f"- `{image['ref']}` `{image['digest']}`{note}")
     return "\n".join(lines) + "\n"

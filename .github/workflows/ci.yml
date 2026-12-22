@@ -588,10 +588,11 @@ jobs:
     timeout-minutes: 20
     needs: [changes]
     if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'browser-e2e-smoke')
+    # The change's code and its dependencies run on this runner: read access only.
+    # publish-images pushes the images, image-cache writes :buildcache.
     permissions:
       contents: read
-      # Writes :buildcache on main and dispatch. Images are pushed by publish-images.
-      packages: write
+      packages: read
 
     steps:
       - uses: actions/checkout@v7
@@ -622,7 +623,6 @@ jobs:
       - name: Start image builds and dependencies
         env:
           CACHE_READ: ${{ github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request' }}
-          CACHE_WRITE: ${{ needs.changes.outputs.publish_images }}
         run: bash common/testing/image_stack.sh start
 
       - name: Set up backend environment
@@ -775,6 +775,44 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
         # A script, not `-m`: importing the package would load backend code.
         run: python3 -I common/testing/ci_lanes.py
+
+  # Writes :buildcache for later builds, apart from the journeys, so the job that
+  # runs code on the runner holds no registry write token. It runs nothing of the
+  # change outside `docker build`, and it is no check of the commit.
+  image-cache:
+    name: Write Image Build Cache
+    needs: [changes]
+    if: needs.changes.outputs.publish_images == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Name the images of this commit
+        run: |
+          {
+            echo "SERVICE_VERSION=${GITHUB_SHA:0:7}"
+            echo "GIT_COMMIT_SHA=${GITHUB_SHA}"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Write the build cache
+        run: bash common/testing/image_stack.sh cache
 
   # The only job that pushes a :<sha7> image, and only when every planned lane passed:
   # a commit whose CI is red has no image tag. It writes the report of a publishing run.

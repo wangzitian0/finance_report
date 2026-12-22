@@ -39,11 +39,12 @@ def plan_lanes(
     """Return the lanes this run needs.
 
     A pull request runs the lanes its paths select. Any other event runs every
-    test lane once a heavy path changed. A run that publishes images runs the
-    image journeys whatever changed: an unverified image is never published.
+    test lane once a heavy path changed. A run that publishes images runs every
+    lane whatever changed: the images hold the code of the commits before it too,
+    and one of those may be red.
     """
     full = event_name != "pull_request"
-    heavy = change.heavy_required
+    heavy = change.heavy_required or publishes(event_name=event_name, ref=ref)
     backend = heavy and (full or change.backend_required)
     smoke = heavy and (full or change.e2e_smoke_required)
     needed = {
@@ -53,11 +54,7 @@ def plan_lanes(
         "frontend-vitest": heavy and (full or change.vitest_required),
         "tooling": full or change.tooling_required,
         # Builds both images, starts them and runs the journeys against them.
-        "browser-e2e-smoke": (
-            smoke
-            or publishes(event_name=event_name, ref=ref)
-            or (heavy and change.image_build_required)
-        ),
+        "browser-e2e-smoke": smoke or (heavy and change.image_build_required),
     }
     return tuple(lane for lane in LANES if needed[lane])
 

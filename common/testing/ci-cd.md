@@ -15,7 +15,7 @@
   - Other `tests/tooling/**` and `common/testing/**`: `tooling`.
   - Shared `common/<other>/**` and `runtime-hooks.manifest.json`: the backend lanes, `frontend-vitest`, `tooling`, and browser smoke.
   - CI definition files (`matrix.CI_DEFINITION_PATHS`) and unknown paths fail closed: every test lane.
-- On `main` pushes and manual runs, every test lane runs if any path outside the documentation set changed; a documentation-only push runs `lint`, `tooling`, and `browser-e2e-smoke`, because every published image is a verified one.
+- `main` pushes and manual runs publish images, so every lane runs whatever changed, a documentation-only one too: the images hold the code of earlier commits, and one of those may be red.
 - In `lint`, `setup-frontend-env` runs when `frontend_changed == 'true'`, `openapi_inputs_changed == 'true'`, or on non-PR events; static governance runs through `common.testing.preflight --tier=static --ci` (PR diff-scoped; `--all` on `main`), alongside `gitleaks-scan`.
 - `lint` audits frontend production dependencies only on a PR that changes them. `.github/workflows/dependency-audit.yml` audits daily; it is not a required check and gates nothing.
 - `finish`, the only required check, requires success of every planned job and fails on any failure or cancellation.
@@ -28,6 +28,8 @@ The chain of a commit's `:<sha7>` images (#3479):
 2. The `ci_browser_smoke` journeys run against that stack, on pull requests and on `main`. A stack that does not start, or a selection with no test, fails the job. `image_release.py verify` records the image IDs.
 3. `publish-images` runs after `finish`. It pushes the recorded images only on a `main` push or a manual run whose every planned lane passed, so a red commit has no image tag. An existing `:<sha7>` tag is never overwritten.
 4. Each run writes one report (job summary and the `image-report` artifact): what was verified and which images were published.
+
+`browser-e2e-smoke` runs the change's code and dependencies on the runner, so it holds `packages: read` only. `image-cache` writes `:buildcache` in a job of its own and does not count in the verdict of the commit.
 
 The Preview cell (`preview.post`) checks only that the deploy answers; it runs no journeys.
 

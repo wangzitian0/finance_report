@@ -122,19 +122,32 @@ def test_a_stack_that_was_never_started_fails(tmp_path: Path) -> None:
     assert "up -d --no-build" not in log
 
 
-@pytest.mark.parametrize(
-    ("read", "write"), [("false", "false"), ("true", "false"), ("true", "true")]
-)
-def test_the_registry_build_cache_is_read_and_written_as_asked(
-    tmp_path: Path, read: str, write: str
+@pytest.mark.parametrize("read", ["false", "true"])
+def test_the_journey_build_reads_the_registry_cache_and_never_writes_it(
+    tmp_path: Path, read: str
 ) -> None:
-    result, log = _stack(tmp_path, "start", "up", CACHE_READ=read, CACHE_WRITE=write)
+    result, log = _stack(tmp_path, "start", "up", CACHE_READ=read, CACHE_WRITE="true")
     assert result.returncode == 0, result.stdout + result.stderr
     bake = next(line for line in log.splitlines() if "buildx bake" in line)
     for component in ("backend", "frontend"):
         ref = f"type=registry,ref=ghcr.io/o/finance_report-{component}:buildcache"
         assert (f"{component}.cache-from={ref}" in bake) is (read == "true")
-        assert (f"{component}.cache-to={ref},mode=max" in bake) is (write == "true")
+        assert f"{component}.cache-to" not in bake
+
+
+def test_the_cache_command_writes_the_registry_cache_and_keeps_no_image(
+    tmp_path: Path,
+) -> None:
+    result, log = _stack(tmp_path, "cache")
+    assert result.returncode == 0, result.stdout + result.stderr
+    (bake,) = [line for line in log.splitlines() if "buildx bake" in line]
+    assert "--load" not in bake and "*.output=type=cacheonly" in bake
+    for component in ("backend", "frontend"):
+        ref = f"type=registry,ref=ghcr.io/o/finance_report-{component}:buildcache"
+        assert f"{component}.cache-from={ref}" in bake
+        assert f"{component}.cache-to={ref},mode=max" in bake
+    failed, _ = _stack(tmp_path, "cache", FAKE_BAKE_RC="1")
+    assert failed.returncode != 0
 
 
 # --- the compose override ---------------------------------------------------
@@ -334,6 +347,21 @@ def test_publishing_never_overwrites_a_commit_tag(tmp_path: Path) -> None:
     assert code == 0 and registry.pushed == [FRONTEND]
     first = json.loads(out.read_text(encoding="utf-8"))["images"][0]
     assert (first["state"], first["digest"]) == ("already-present", "sha256:old")
+
+
+def test_a_registry_that_does_not_answer_is_not_an_absent_tag(
+    tmp_path: Path,
+) -> None:
+    class _Down(_Registry):
+        def __call__(self, argv, **kwargs):
+            if argv[:4] == ["docker", "buildx", "imagetools", "inspect"]:
+                return subprocess.CompletedProcess(argv, 1, "", "503 Unavailable")
+            return super().__call__(argv, **kwargs)
+
+    registry = _Down(published={BACKEND: "sha256:old"})
+    _, verification = _verify(tmp_path, registry, "pass")
+    code, _ = _publish(tmp_path, registry, verification)
+    assert code != 0 and registry.pushed == []
 
 
 def test_an_image_other_than_the_verified_one_is_not_published(tmp_path: Path) -> None:

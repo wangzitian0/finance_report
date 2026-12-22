@@ -4,9 +4,10 @@
 #   start  build the images and start Postgres and MinIO, both in the background
 #   up     wait for them, start the images just built and the stub model, check health
 #   logs   print the build, dependency and container logs
+#   cache  build the images only to write the :buildcache images of the registry
 #
 # Needs REGISTRY, IMAGE_PREFIX, SERVICE_VERSION and GIT_COMMIT_SHA, which compose reads.
-# CACHE_READ / CACHE_WRITE=true use the :buildcache images of the registry.
+# CACHE_READ=true makes `start` read the :buildcache images. Only `cache` writes them.
 set -euo pipefail
 
 state="${RUNNER_TEMP:?}/image-stack"
@@ -20,7 +21,7 @@ background() { # name, command...
   } >"$state/$name.log" 2>&1 &
 }
 
-build_images() {
+build_images() { # extra bake arguments
   local cache=() component ref
   for component in backend frontend; do
     ref="type=registry,ref=$REGISTRY/$IMAGE_PREFIX-$component:buildcache"
@@ -29,7 +30,7 @@ build_images() {
   done
   # Plain single-manifest images: legacy docker hosts cannot pull an OCI index
   # with attestations.
-  docker buildx bake -f docker-compose.yml --load --provenance=false --sbom=false \
+  docker buildx bake -f docker-compose.yml "$@" --provenance=false --sbom=false \
     ${cache[@]+"${cache[@]}"} backend frontend
 }
 
@@ -75,7 +76,8 @@ case "${1:-}" in
   start)
     rm -rf "$state"
     mkdir -p "$state"
-    background build build_images
+    CACHE_WRITE=false
+    background build build_images --load
     background dependencies start_dependencies
     ;;
   up)
@@ -91,8 +93,11 @@ case "${1:-}" in
   logs)
     logs
     ;;
+  cache)
+    CACHE_READ=true CACHE_WRITE=true build_images --set '*.output=type=cacheonly'
+    ;;
   *)
-    echo "usage: $0 start|up|logs" >&2
+    echo "usage: $0 start|up|logs|cache" >&2
     exit 2
     ;;
 esac

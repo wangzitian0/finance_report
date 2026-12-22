@@ -1804,7 +1804,24 @@ def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
         s for s in job["steps"] if "image_stack.sh start" in str(s.get("run", ""))
     )["env"]
     assert env["CACHE_READ"] == f"${{{{ {login_if} }}}}"
-    assert env["CACHE_WRITE"] == "${{ needs.changes.outputs.publish_images }}"
+    # The cache is written by its own job: this one runs the change's code on the
+    # runner, so it holds no registry write token.
+    assert "CACHE_WRITE" not in env
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    cache = workflow["jobs"]["image-cache"]
+    assert cache["if"] == "needs.changes.outputs.publish_images == 'true'"
+    assert cache["permissions"] == {"contents": "read", "packages": "write"}
+    assert any(
+        "image_stack.sh cache" in str(s.get("run", "")) for s in cache["steps"]
+    )
+    # Its failure must not turn the run of a verified commit red.
+    assert cache["continue-on-error"] is True
+    writers = {
+        name
+        for name, each in workflow["jobs"].items()
+        if (each.get("permissions") or {}).get("packages") == "write"
+    }
+    assert writers == {"publish-images", "image-cache"}
 
     for path in (
         *classifier.IMAGE_BUILD_EXACT,
