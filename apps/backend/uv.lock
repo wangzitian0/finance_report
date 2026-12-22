@@ -724,7 +724,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.1.0" },
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.17.3/infra2_sdk-4.17.3-py3-none-any.whl" },
+    { name = "infra2-sdk", extras = ["fastapi", "http", "llm", "postgres", "redis", "s3", "telemetry"], url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.18.1/infra2_sdk-4.18.1-py3-none-any.whl" },
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.45b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.45b0" },
     { name = "prefect", specifier = ">=3.7.0" },
@@ -1035,8 +1035,8 @@ wheels = [
 
 [[package]]
 name = "infra2-sdk"
-version = "4.17.3"
-source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.17.3/infra2_sdk-4.17.3-py3-none-any.whl" }
+version = "4.18.1"
+source = { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.18.1/infra2_sdk-4.18.1-py3-none-any.whl" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
@@ -1044,7 +1044,7 @@ dependencies = [
     { name = "pyyaml" },
 ]
 wheels = [
-    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.17.3/infra2_sdk-4.17.3-py3-none-any.whl", hash = "sha256:9807eb66bcab96f6400e237cda81bee1d5c18c6ce0209b340b8f4fa99f447a1d" },
+    { url = "https://github.com/wangzitian0/infra2-sdk/releases/download/v4.18.1/infra2_sdk-4.18.1-py3-none-any.whl", hash = "sha256:2b044cb5e74baf404a57ca402857d679a06c4b6f79f05cddffdae0f6254733aa" },
 ]
 
 [package.optional-dependencies]
