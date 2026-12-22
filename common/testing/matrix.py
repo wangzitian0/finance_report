@@ -364,12 +364,7 @@ CORE_E2E_PARALLELISM = 4
 """pytest-xdist worker count of the core E2E stage (#3241, #3347, #3443)."""
 
 CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"
-CI_BROWSER_SMOKE_EXCLUDES: frozenset[str] = frozenset(
-    {
-        "tests/e2e/test_sparse_then_fill_journey.py",
-        "tests/e2e/test_production_readonly_smoke.py",
-    }
-)
+CI_BROWSER_SMOKE_EXCLUDES: frozenset[str] = frozenset({"tests/e2e/test_production_readonly_smoke.py"})
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 

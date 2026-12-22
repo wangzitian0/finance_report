@@ -1254,7 +1254,8 @@ def test_core_e2e_stage_runs_in_xdist_workers(
     ci_smoke_nodes = set(matrix.ci_browser_smoke_selection())
     assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in ci_smoke_nodes
     assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" not in set(nodes)
-    assert "tests/e2e/test_sparse_then_fill_journey.py" not in ci_smoke_nodes
+    # The multi-month money journey must run before merge, not first in Preview.
+    assert "tests/e2e/test_sparse_then_fill_journey.py" in ci_smoke_nodes
 
     assert (
         test_selection.main(
