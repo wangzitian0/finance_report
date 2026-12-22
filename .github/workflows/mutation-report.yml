@@ -1,29 +1,30 @@
 name: Mutation Report
 
-# Injects small bugs into scratch copies of the business domains and reports which
-# ones the unit/API tests catch and, apart from that, which ones the integration
-# tests catch (common/testing/mutation_report.py). Manual only: it is not a
-# required check, it has no threshold, and it gates nothing.
+# TEMPORARY content on a review branch: the full-population check of the pruned
+# test suite (common/testing/prune_audit_tmp.py). Restored before review.
 on:
   workflow_dispatch:
     inputs:
-      seed:
-        description: "Sample seed; the same commit and seed give the same mutants"
+      mode:
+        description: "all covered sites, or verify the listed sites"
         required: false
-        default: "20261222"
-      per_domain:
-        description: "Mutants per business domain"
-        required: false
-        default: "10"
+        default: "all"
 
 permissions:
   contents: read
 
+env:
+  DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
+  S3_ACCESS_KEY: minio
+  S3_SECRET_KEY: minio_local_secret
+  S3_ENDPOINT: http://127.0.0.1:9000
+  S3_BUCKET: statements
+
 jobs:
-  mutation:
-    name: Mutation Sample
+  prepare:
+    name: Audit plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.16-alpine
@@ -41,42 +42,65 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v7
-
-      # The integration tests need what the backend-integration job of ci.yml
-      # gives them: PostgreSQL above, and a live S3 service here.
-      - name: Start MinIO
-        uses: ./.github/actions/setup-minio
         with:
-          container-name: finance-report-minio-mutation
-
-      - name: Set up backend environment
-        uses: ./.github/actions/setup-backend-env
-
-      - name: Wait for MinIO
-        uses: ./.github/actions/setup-minio
-        with:
-          step: wait
-
-      - name: Run the mutation sample
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-backend-env
+      - name: Coverage of the full suite and the sites to judge
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
-          S3_ACCESS_KEY: minio
-          S3_SECRET_KEY: minio_local_secret
-          S3_ENDPOINT: http://127.0.0.1:9000
-          S3_BUCKET: statements
-          SEED: ${{ inputs.seed }}
-          PER_DOMAIN: ${{ inputs.per_domain }}
+          MODE: ${{ inputs.mode }}
         run: |
-          apps/backend/.venv/bin/python -m common.testing.mutation_report \
-            --seed "$SEED" --per-domain "$PER_DOMAIN" \
-            --json "$RUNNER_TEMP/mutation/mutation_report.json" \
-            --markdown "$RUNNER_TEMP/mutation/mutation_report.md"
-          cat "$RUNNER_TEMP/mutation/mutation_report.md" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the report
-        uses: actions/upload-artifact@v7
+          apps/backend/.venv/bin/python -m common.testing.prune_audit_tmp prepare \
+            --work "$RUNNER_TEMP/audit" --mode "$MODE"
+      - uses: actions/upload-artifact@v7
         with:
-          name: mutation-report
-          path: ${{ runner.temp }}/mutation
-          if-no-files-found: error
+          name: audit-plan
+          path: ${{ runner.temp }}/audit/out/plan.json.gz
+          overwrite: true
+
+  judge:
+    name: Audit shard ${{ matrix.shard }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finance_report_test
+        ports:
+          - 5432:5432
+        options: >-
+          --mount type=tmpfs,destination=/var/lib/postgresql/data
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-backend-env
+      - uses: actions/download-artifact@v7
+        with:
+          name: audit-plan
+          path: ${{ runner.temp }}/plan
+      - name: Judge this shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.prune_audit_tmp judge \
+            --work "$RUNNER_TEMP/audit" --plan "$RUNNER_TEMP/plan/plan.json.gz" \
+            --shard "$SHARD" --of 16
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: audit-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/audit/out
+          if-no-files-found: ignore
           overwrite: true
