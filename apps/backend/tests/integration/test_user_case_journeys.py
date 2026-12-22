@@ -1,12 +1,16 @@
-"""User-case journeys through the public API (UC-16, UC-22, UC-44, and the empty cash-flow proof).
+"""User-case journeys through the public API (UC-07, 16, 22, 23, 29, 35, 44, and the empty cash-flow proof).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
-which the product reads without a model. The books are checked again after each test (``conftest.py``).
+which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
+checked again after each test (``conftest.py``).
 """
 
+import json
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from src.extraction import wait_for_parse_tasks
@@ -342,3 +346,277 @@ async def test_cash_flow_stops_claiming_proven_empty_once_an_asset_line_has_no_s
 
     after = await _get(client, cash_flow_url)
     assert (after["proof_state"], after["proof_reasons"]) == ("unproven", ["cash_identity_missing"])
+
+
+@pytest.mark.uc("UC-07")
+async def test_unfamiliar_column_names_are_mapped_and_the_amounts_and_dates_reach_the_books(
+    client: AsyncClient, fake_llm
+) -> None:
+    """No built-in profile knows these headers, so the model names the columns and the product reads the values.
+
+    The model stand-in returns column names only: every amount and date asserted here comes out of the file.
+    """
+    switched = await client.patch(
+        "/users/me/settings", json={"enable_ai_classification": False, "auto_accept_ai_suggestions": False}
+    )
+    assert switched.status_code == 200, switched.text
+    mapping = {
+        "date": "Booked On",
+        "description": "Narrative",
+        "amount": None,
+        "debit": "Paid Out",
+        "credit": "Paid In",
+        "currency": "Ccy",
+    }
+    asked = fake_llm(lambda _prompt: json.dumps(mapping))
+    bank = await _account(client, "Neighbourhood Savings", "ASSET")
+    export = (
+        b"Booked On,Narrative,Paid Out,Paid In,Ccy\n"
+        b'02/05/2026,PAYROLL ACME,,"3,200.00",SGD\n'
+        b"13/05/2026,TOWN COUNCIL,81.35,,SGD\n"
+        b"28/05/2026,KOPITIAM,6.40,,SGD\n"
+    )
+
+    statement = await _upload(client, "union.csv", export, "Neighbourhood Credit Union", account_id=bank)
+
+    assert len(asked) == 1
+    assert "Booked On | Narrative | Paid Out | Paid In | Ccy" in str(asked[0])
+    review = await _get(client, f"/statements/{statement}/review")
+    assert len(review["transactions"]) == 3
+    assert [
+        (row["txn_date"], row["description"], row["direction"], Decimal(row["amount"]))
+        for row in review["transactions"]
+    ] == [
+        ("2026-05-02", "PAYROLL ACME", "IN", Decimal("3200.00")),
+        ("2026-05-13", "TOWN COUNCIL", "OUT", Decimal("81.35")),
+        ("2026-05-28", "KOPITIAM", "OUT", Decimal("6.40")),
+    ]
+    envelope = await client.post(
+        f"/statements/{statement}/review-envelopes",
+        json={
+            "source_result_digest": review["source_result_digest"],
+            "account_id": bank,
+            "currency": "SGD",
+            "period_start": "2026-05-01",
+            "period_end": "2026-05-31",
+            "opening_balance": "100.00",
+            "closing_balance": "3212.25",
+            "rationale": "Balances of the May passbook",
+        },
+    )
+    assert envelope.status_code == 200, envelope.text
+    approved = await _approve(client, statement, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    assert (await _balances(client))["Neighbourhood Savings"] == Decimal("3212.25")
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("3200.00", "87.75", "3112.25")
+
+
+async def _statuses(client: AsyncClient) -> dict[str, str]:
+    journal = (await _get(client, "/journal-entries"))["items"]
+    return {entry["memo"]: entry["status"] for entry in journal}
+
+
+@pytest.mark.uc("UC-23")
+async def test_one_batch_decision_clears_the_review_queue_without_booking_anything_twice(
+    client: AsyncClient,
+) -> None:
+    bank = await _account(client, "DBS Savings", "ASSET")
+    income = await _account(client, "Consulting Income", "INCOME")
+    rent = await _account(client, "Office Rent", "EXPENSE")
+    power = await _account(client, "Utilities", "EXPENSE")
+    # Booked by hand some days before the bank shows them, in other words.
+    for day, debit, credit, amount in [
+        ("2026-05-02", bank, income, "2400.00"),
+        ("2026-05-05", rent, bank, "900.00"),
+        ("2026-05-09", power, bank, "130.00"),
+    ]:
+        await _post_entry(client, day, debit, credit, amount)
+    rows = [
+        ("2026-05-04", "CONSULTING PAYMENT INV41", "", "2400.00"),
+        ("2026-05-08", "GIRO LANDLORD PTE", "900.00", ""),
+        ("2026-05-12", "SP SERVICES", "130.00", ""),
+    ]
+    statement = await _upload(
+        client,
+        "may.csv",
+        _bank_csv("2026-05-01", "2026-05-31", "0.00", "1370.00", rows),
+        "DBS",
+        account_id=bank,
+    )
+    run = await client.post("/reconciliation/runs", json={"statement_id": statement})
+    assert run.status_code == 200, run.text
+    pending = (await _get(client, "/reconciliation/pending"))["items"]
+    assert len(pending) == 3
+    ids = {match["transaction"]["description"]: match["id"] for match in pending}
+    before = await _balances(client)
+
+    accepted = await client.post(
+        "/reconciliation/matches",
+        json={"action": "accept", "match_ids": [ids["CONSULTING PAYMENT INV41"], ids["GIRO LANDLORD PTE"]]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert (accepted.json()["approved_count"], accepted.json()["journal_entries_reconciled"]) == (2, 2)
+    left = (await _get(client, "/reconciliation/pending"))["items"]
+    assert [match["id"] for match in left] == [ids["SP SERVICES"]]
+    statuses = await _statuses(client)
+    assert len(statuses) == 3
+    assert statuses == {
+        "Entry of 2026-05-02": "reconciled",
+        "Entry of 2026-05-05": "reconciled",
+        "Entry of 2026-05-09": "posted",
+    }
+
+    rejected = await client.post(
+        "/reconciliation/matches", json={"action": "reject", "match_ids": [ids["SP SERVICES"]]}
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["rejected_count"] == 1
+    assert (await _get(client, "/reconciliation/pending"))["total"] == 0
+    still_open = (await _get(client, f"/reconciliation/unmatched?statement_id={statement}"))["items"]
+    assert [row["description"] for row in still_open] == ["SP SERVICES"]
+    assert (await _get(client, "/journal-entries"))["total"] == 3
+    assert await _balances(client) == before
+    assert before["DBS Savings"] == Decimal("1370.00")
+
+
+async def _review_row(client: AsyncClient, row_id: str, intent: str, counter: str, category: str | None = None):
+    body = {"intent": intent, "counter_account_id": counter, "rationale": "Statement review"}
+    if category:
+        body["category"] = category
+    response = await client.post(f"/reconciliation/unmatched/{row_id}/reviewed-dispositions", json=body)
+    assert response.status_code == 200, response.text
+
+
+async def _open_rows(client: AsyncClient, statement_id: str, count: int) -> dict[str, str]:
+    rows = (await _get(client, f"/reconciliation/unmatched?statement_id={statement_id}"))["items"]
+    assert len(rows) == count
+    return {row["description"]: row["id"] for row in rows}
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta -170.00; unclassified cash -170.00, discrepancy 0.00)",
+    reason="a reviewed card repayment carries no category, so the cash flow report cannot class it as financing",
+)
+async def test_card_refund_lowers_the_expense_and_the_bank_payment_clears_the_card_once(
+    client: AsyncClient,
+) -> None:
+    bank = await _account(client, "DBS Savings", "ASSET")
+    card = await _account(client, "Visa Card", "LIABILITY")
+    food = await _account(client, "Groceries", "EXPENSE")
+    bank_statement = await _upload(
+        client,
+        "bank.csv",
+        _bank_csv("2026-05-01", "2026-05-31", "1000.00", "830.00", [("2026-05-22", "VISA PAYMENT", "170.00", "")]),
+        "DBS",
+        account_id=bank,
+    )
+    rows = await _open_rows(client, bank_statement, 1)
+    await _review_row(client, rows["VISA PAYMENT"], "card_repayment", card)
+    approved = await _approve(client, bank_statement)
+    assert approved.status_code == 200, approved.text
+
+    card_rows = [
+        ("2026-05-04", "SUPERMARKET", "200.00", ""),
+        ("2026-05-09", "SUPERMARKET REFUND", "", "30.00"),
+        ("2026-05-22", "VISA PAYMENT", "", "170.00"),
+    ]
+    card_statement = await _upload(
+        client,
+        "card.csv",
+        _bank_csv("2026-05-01", "2026-05-31", "0.00", "0.00", card_rows),
+        "DBS",
+        account_id=card,
+    )
+    rows = await _open_rows(client, card_statement, 3)
+    await _review_row(client, rows["SUPERMARKET"], "expense", food, "Groceries")
+    await _review_row(client, rows["SUPERMARKET REFUND"], "expense_refund", food, "Groceries")
+    assert (await _balances(client))["Visa Card"] == Decimal("0.00")
+
+    # The card's own line for the payment is matched to the entry the bank statement made, not booked again.
+    run = await client.post("/reconciliation/runs", json={"statement_id": card_statement})
+    assert run.status_code == 200, run.text
+    assert (run.json()["auto_accepted"], run.json()["unmatched"]) == (1, 0)
+    approved = await _approve(client, card_statement)
+    assert approved.status_code == 200, approved.text
+
+    # The opening balance, the payment, the purchase and the refund.
+    assert (await _get(client, "/journal-entries"))["total"] == 4
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Visa Card"], balances["Groceries"]) == (
+        Decimal("830.00"),
+        Decimal("0.00"),
+        Decimal("170.00"),
+    )
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "170.00", "-170.00")
+
+
+@pytest.fixture
+def price_providers(monkeypatch: pytest.MonkeyPatch):
+    """Stand in for the two price providers at the HTTP transport; any other outbound request fails the test.
+
+    Returns the closing prices to answer with, by symbol, each dated yesterday in SGD.
+    """
+    closes: dict[str, str] = {}
+    yesterday = datetime.combine(date.today() - timedelta(days=1), time(12, 0), tzinfo=UTC)
+
+    async def answer(_transport: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        if request.url.host == "query1.finance.yahoo.com":
+            close = float(closes[request.url.path.rsplit("/", 1)[-1]])
+            quote = {"meta": {"currency": "SGD"}, "timestamp": [int(yesterday.timestamp())]}
+            quote["indicators"] = {"quote": [{"close": [close]}]}
+            return httpx.Response(200, json={"chart": {"result": [quote]}})
+        if request.url.host == "stooq.com":
+            return httpx.Response(200, text="Date,Open,High,Low,Close,Volume\n")
+        raise AssertionError(f"unexpected outbound request to {request.url.host}")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    return closes
+
+
+@pytest.mark.uc("UC-35")
+async def test_price_refresh_turns_a_purchase_at_cost_into_an_unrealized_gain(
+    client: AsyncClient, price_providers
+) -> None:
+    today = date.today()
+    bank = await _account(client, "DBS Savings", "ASSET")
+    salary = await _account(client, "Salary", "INCOME")
+    await _post_entry(client, (today - timedelta(days=30)).isoformat(), bank, salary, "5000.00")
+    trade = await client.post(
+        "/portfolio/trades",
+        json={
+            "side": "BUY",
+            "transaction_date": (today - timedelta(days=20)).isoformat(),
+            "asset_identifier": "ACME",
+            "quantity": "10",
+            "unit_price": "100.00",
+            "currency": "SGD",
+            "cash_account_id": bank,
+        },
+    )
+    assert trade.status_code == 201, trade.text
+
+    async def holding() -> tuple[Decimal, Decimal, Decimal]:
+        items = (await _get(client, "/portfolio/holdings"))["items"]
+        assert len(items) == 1
+        return tuple(Decimal(items[0][key]) for key in ("cost_basis", "market_value", "unrealized_pnl"))
+
+    assert await holding() == _money("1000.00", "1000.00", "0.00")
+
+    price_providers["ACME"] = "120.00"
+    synced = await client.post(
+        "/pricing/stocks/syncs",
+        json={
+            "symbols": ["ACME"],
+            "start_date": (today - timedelta(days=7)).isoformat(),
+            "end_date": today.isoformat(),
+        },
+    )
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["inserted"] == 1
+
+    assert await holding() == _money("1000.00", "1200.00", "200.00")
+    sheet = await _get(client, f"/reports/balance-sheet?as_of_date={today.isoformat()}")
+    # 4000.00 of cash left, the shares at their cost of 1000.00, and the 200.00 the new price adds.
+    assert Decimal(sheet["total_assets"]) == Decimal("5200.00")
+    assert sheet["is_balanced"] is True
