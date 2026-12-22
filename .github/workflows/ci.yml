@@ -666,6 +666,40 @@ jobs:
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
+      # The test board reports facts about the test suite. It has no threshold:
+      # only a crash of a tool fails these steps.
+      - name: Fetch the test board of main
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.board_baseline \
+            --repo "$GITHUB_REPOSITORY" --current-run "$GITHUB_RUN_ID" \
+            --out-dir "$RUNNER_TEMP/test-board-main"
+
+      - name: Report the test board
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/test-board"
+          for tool in uc_report false_green; do
+            previous=()
+            if [ -f "$RUNNER_TEMP/test-board-main/$tool.json" ]; then
+              previous=(--previous "$RUNNER_TEMP/test-board-main/$tool.json")
+            fi
+            apps/backend/.venv/bin/python -m "common.testing.$tool" \
+              --json "$out/$tool.json" --markdown "$out/$tool.md" "${previous[@]}"
+            cat "$out/$tool.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the test board
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-board
+          path: ${{ runner.temp }}/test-board
+          if-no-files-found: error
+          overwrite: true
+
   browser-e2e-smoke:
     name: Browser E2E Smoke
     runs-on: ubuntu-24.04

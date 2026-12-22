@@ -364,7 +364,6 @@ CORE_E2E_PARALLELISM = 4
 """pytest-xdist worker count of the core E2E stage (#3241, #3347, #3443)."""
 
 CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"
-CI_BROWSER_SMOKE_EXCLUDES: frozenset[str] = frozenset({"tests/e2e/test_production_readonly_smoke.py"})
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
@@ -386,13 +385,8 @@ def core_e2e_selection() -> tuple[str, ...]:
 
 
 def ci_browser_smoke_selection() -> tuple[str, ...]:
-    """Derive fast deterministic non-12-month PR browser smoke specs + local SSE PDF stub proof."""
-    return tuple(
-        row.file
-        for row in E2E_ROWS
-        if (row.core_e2e or NEEDS_LOCAL_LLM_STUB in row.needs)
-        and row.file not in CI_BROWSER_SMOKE_EXCLUDES
-    )
+    """Derive the PR browser smoke specs: the core E2E set plus the local LLM stub proofs."""
+    return tuple(row.file for row in E2E_ROWS if row.core_e2e or NEEDS_LOCAL_LLM_STUB in row.needs)
 
 
 CANARY_FILES = ["tests/e2e/test_brokerage_upload_to_portfolio_value.py"]
