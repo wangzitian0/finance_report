@@ -1,0 +1,24 @@
+name: Dependency Audit
+
+# Reports advisories published against dependencies that did not change. It is
+# not a required check and gates nothing: a red run is the alert. A PR that
+# changes dependencies is still audited, and blocked, by the CI `lint` job.
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend Production Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up frontend environment
+        uses: ./.github/actions/setup-frontend-env
+      - name: Audit frontend production dependencies
+        run: cd apps/frontend && npm run audit:prod

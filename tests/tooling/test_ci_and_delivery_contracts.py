@@ -32,7 +32,7 @@ from common.meta.base.gate_util import (  # noqa: E402
 )
 from common.meta.extension import migration_risk  # noqa: E402
 from common.testing import change_classifier as classifier  # noqa: E402
-from common.testing import matrix, preflight, test_selection  # noqa: E402
+from common.testing import ci_lanes, matrix, preflight, test_selection  # noqa: E402
 from common.testing.backend_shard import (  # noqa: E402
     discover_test_files,
     file_durations,
@@ -770,6 +770,7 @@ def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
         for line in out_path.read_text(encoding="utf-8").splitlines()
     )
     assert set(out_map) == {
+        "lanes",
         "heavy_required",
         "image_build_required",
         "reason",
@@ -841,12 +842,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     """"""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
-    expected_backend_if = (
-        "needs.changes.outputs.pr_required == 'true' "
-        "&& (github.event_name != 'pull_request' || needs.changes.outputs.backend_required == 'true')"
-    )
-    for job_name in ("schema-migrations", "backend", "backend-integration"):
-        assert jobs[job_name]["if"] == expected_backend_if
 
     assert not hasattr(classifier, "VITEST_SKIP_PREFIXES")
     assert not hasattr(classifier, "BACKEND_TESTS_SKIP_PREFIXES")
@@ -869,7 +864,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
             res.frontend_changed,
             res.openapi_inputs_changed,
             res.e2e_smoke_required,
-        ) == (False, False, False, False, False, False, False), path
+        ) == (False, False, False, True, False, False, False), path
 
     be = classify_changed_paths(
         ["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"]
@@ -931,7 +926,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 
     for tooling_path in (
         "tests/benchmarks/pdf_corpus_oracle.py",
-        "tests/fixtures/pdf/generate_pdf_fixtures.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
         "common/testing/test_selection.py",
     ):
@@ -1040,11 +1034,10 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
         p
         for p in read_paths
         if not p.startswith("apps/")
-        and matrix.classify_ci_path(p).heavy_required
         and not classify_changed_paths([p]).tooling_required
     )
     assert uncovered == [], (
-        f"Tooling lane misses non-app/non-lightweight paths read by tests/tooling/: {uncovered}"
+        f"Tooling lane misses non-app paths read by tests/tooling/: {uncovered}"
     )
 
     # Concrete app files governed by tests/tooling/ must be covered either by
@@ -1070,20 +1063,10 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     )
 
     assert "tooling" in jobs and jobs["tooling"]["needs"] == ["changes"]
-    assert "needs.changes.outputs.tooling_required == 'true'" in str(
-        jobs["tooling"].get("if", "")
-    )
     assert "tests/tooling/" in "\n".join(
         str(s.get("run", "")) for s in jobs["tooling"]["steps"] if isinstance(s, dict)
     )
     assert "tooling" in jobs["finish"]["needs"]
-    finish_cmds = "\n".join(
-        str(s.get("run", "")) for s in jobs["finish"]["steps"] if isinstance(s, dict)
-    )
-    assert (
-        '"${{ needs.tooling.result }}" != "success" && "${{ needs.tooling.result }}" != "skipped"'
-        in finish_cmds
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1775,66 +1758,26 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     assert any(c.name == "backend-format" for c in preflight.CHECKS)
 
 
-def _render_finish_check_script(script: str, values: dict[str, str]) -> str:
-    rendered = script
-    for expr, val in values.items():
-        rendered = rendered.replace("${{ " + expr + " }}", val)
-    return rendered
-
-
 def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
     """Lightweight main pushes must fail closed when container-images fail."""
-    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    check_step = next(
-        s
-        for s in workflow["jobs"]["finish"]["steps"]
-        if isinstance(s, dict) and s.get("name") == "Check job status"
+    planned = ci_lanes.plan_lanes(
+        classify_changed_paths(["docs/x.md"]),
+        event_name="push",
+        ref="refs/heads/main",
     )
-    script = str(check_step["run"])
-
-    base_values = {
-        "needs.changes.result": "success",
-        "needs.changes.outputs.pr_required": "false",
-        "needs.changes.outputs.pr_reason": "lightweight-docs-only",
-        "needs.changes.outputs.backend_required": "false",
-        "needs.changes.outputs.e2e_smoke_required": "false",
-        "github.event_name": "push",
-        "needs.lint.result": "success",
-        "needs.tooling.result": "skipped",
-        "needs.schema-migrations.result": "skipped",
-        "needs.backend.result": "skipped",
-        "needs.backend-integration.result": "skipped",
-        "needs.frontend-build.result": "skipped",
-        "needs.frontend-vitest.result": "skipped",
-        "needs.browser-e2e-smoke.result": "skipped",
-        "needs.container-images.result": "success",
+    assert "container-images" in planned
+    needs = {
+        job: {"result": "success" if job in planned else "skipped"}
+        for job in ci_lanes.LANES
     }
-    assert "browser-e2e-smoke" in workflow["jobs"]["finish"]["needs"]
-    assert "browser-e2e-smoke" in workflow["jobs"]
-
-    # Lightweight PR where main-only/frontend jobs are skipped passes.
-    pr_values = {
-        **base_values,
-        "github.event_name": "pull_request",
-        "needs.container-images.result": "skipped",
+    needs["lint"] = {"result": "success"}
+    needs["changes"] = {
+        "result": "success",
+        "outputs": {"lanes": json.dumps(planned)},
     }
-    pr_res = subprocess.run(
-        [BASH, "-e", "-c", _render_finish_check_script(script, pr_values)],
-        capture_output=True,
-        text=True,
-    )
-    assert pr_res.returncode == 0, pr_res.stdout + pr_res.stderr
-
-    # Lightweight main push where container-images fails must fail finish.
-    fail_values = {**base_values, "needs.container-images.result": "failure"}
-    fail_res = subprocess.run(
-        [BASH, "-e", "-c", _render_finish_check_script(script, fail_values)],
-        capture_output=True,
-        text=True,
-    )
-    assert fail_res.returncode == 1, (
-        "needs.container-images.result=failure should fail finish"
-    )
+    assert ci_lanes.verdict(needs) == []
+    needs["container-images"] = {"result": "failure"}
+    assert ci_lanes.verdict(needs) != []
 
 
 def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
@@ -1920,9 +1863,11 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
                 "|| github.event_name != 'pull_request'"
             )
 
-    vitest_if = str(workflow["jobs"]["frontend-vitest"].get("if") or "")
-    assert "github.event_name != 'pull_request'" in vitest_if
-    assert "needs.changes.outputs.vitest_required == 'true'" in vitest_if
+    assert "frontend-vitest" in ci_lanes.plan_lanes(
+        classify_changed_paths(["docs/x.md", "apps/frontend/src/lib/api.ts"]),
+        event_name="pull_request",
+        ref="refs/pull/1/merge",
+    )
 
     with pytest.raises(FileNotFoundError, match="npm --prefix apps/frontend ci"):
         check_api_types._openapi_typescript_cmd(
@@ -2125,10 +2070,6 @@ def test_ci_preflight_seam_guards_and_fail_closed_diff(
     )
     assert "--tier=static --ci --base" in lint_run
     assert "--head" in lint_run
-
-    tooling_if = str(jobs["tooling"].get("if", ""))
-    assert "github.event_name != 'pull_request'" in tooling_if
-    assert "needs.changes.outputs.tooling_required == 'true'" in tooling_if
 
     with pytest.raises(RuntimeError, match="merge-base"):
         preflight.changed_files(git=lambda _a: "", fail_closed=True)

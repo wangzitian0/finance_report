@@ -28,7 +28,7 @@ Full rules: **[docs/agents/red-lines.md](docs/agents/red-lines.md)**
 
 - **Work order:** **MECE → Domain / Invariant → Test → Code → Doc** (update owning `common/<pkg>/readme.md` for bounded-context invariants and prove end-to-end journeys in `tests/e2e/` and `tests/benchmarks/`; failing tests first; minimal code). Skill: `uc-workflow`. Details: [docs/agents/orchestration.md](docs/agents/orchestration.md), [common/testing/tdd.md](common/testing/tdd.md).
 - **SSOT first:** Define bounded-context concepts in `common/<pkg>/readme.md` (and cross-cutting metadata in `common/*/data/` or `common/runtime/`); `docs/ssot/` is retired (#1823). Layering registry: [common/meta/readme.md](common/meta/readme.md).
-- **Pre-push gate parity:** `git push` runs `python -m common.testing.preflight --tier=static` automatically via `pre-commit` (install hooks with `make install`; run focused tests locally and `--tier=static`, leaving full suites to CI).
+- **Pre-push gate parity:** no git hook runs the static preflight. Before `git push`, run focused tests and `make check` (`python -m common.testing.preflight --tier=static`, diffed against `origin/main`); CI runs those gates on every PR, so leave full suites to CI.
 
 ## Branch, PR, and Merge Rules
 

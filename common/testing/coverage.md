@@ -18,6 +18,6 @@
 
 ## Invariants
 
-- Coverage claims in docs must match generated `ci-post-telemetry` artifacts.
+- Coverage claims in docs must match the coverage reports of a `main` CI run.
 - Coverage jobs report metrics non-blockingly and do not enforce percentage floors.
 - Any source omission in `apps/backend/pyproject.toml` requires a documented tracking issue rather than a silent exclusion.

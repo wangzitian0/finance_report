@@ -25,4 +25,4 @@ See `docs/agents/orchestration.md` (work order), `common/testing/tdd.md` (two-la
 ## Verification
 
 - Focused TDD uses single-process, coverage-free pytest per Root rule.
-- `git push` runs `common/testing/preflight.py --tier=static` via `pre-commit` (cached per worktree tree/HEAD).
+- No git hook runs the static preflight: run `make check` before `git push`.

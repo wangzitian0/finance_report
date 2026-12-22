@@ -58,6 +58,7 @@ CI_DEFINITION_PATHS: frozenset[str] = frozenset(
         ".github/workflows/ci.yml",
         "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
+        "common/testing/ci_lanes.py",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
     }
@@ -70,13 +71,21 @@ CI_TOOLING_ONLY_PREFIXES: tuple[str, ...] = (
     "common/testing/",
 )
 CI_BACKEND_PREFIXES: tuple[str, ...] = ("apps/backend/",)
+# Read by the backend tests although they live outside apps/backend/.
+CI_BACKEND_TEST_INPUT_PREFIXES: tuple[str, ...] = (
+    "tests/fixtures/",
+    "tests/e2e/fixtures/",
+    "common/testing/__init__.py",
+    "common/testing/db_isolation.py",
+)
 CI_FRONTEND_PREFIXES: tuple[str, ...] = ("apps/frontend/",)
 CI_SHARED_FAIL_CLOSED_EXACT: frozenset[str] = frozenset({"runtime-hooks.manifest.json"})
 CI_SHARED_FAIL_CLOSED_PREFIXES: tuple[str, ...] = ("common/",)
 
 _FAIL_CLOSED_ALL = CiPathLanes(True, True, True, True, True, True)
 _FAIL_CLOSED_SHARED = CiPathLanes(True, True, True, True, False, True)
-_LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, False, False, False)
+# No heavy lane, but the tooling contracts still read these (AGENTS.md pin).
+_LIGHTWEIGHT_ONLY = CiPathLanes(False, False, False, True, False, False)
 _BACKEND_ONLY = CiPathLanes(True, True, False, True, False, True)
 _FRONTEND_ONLY = CiPathLanes(True, False, True, True, True, True)
 _E2E_ONLY = CiPathLanes(True, False, False, True, False, True)
@@ -89,7 +98,7 @@ def classify_ci_path(path: str) -> CiPathLanes:
         return _FAIL_CLOSED_ALL
     if path in CI_LIGHTWEIGHT_EXACT or path.startswith(CI_LIGHTWEIGHT_PREFIXES):
         return _LIGHTWEIGHT_ONLY
-    if path.startswith(CI_BACKEND_PREFIXES):
+    if path.startswith((*CI_BACKEND_PREFIXES, *CI_BACKEND_TEST_INPUT_PREFIXES)):
         return _BACKEND_ONLY
     if path.startswith(CI_FRONTEND_PREFIXES):
         return _FRONTEND_ONLY

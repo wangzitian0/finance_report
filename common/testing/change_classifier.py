@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
+import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from common.testing.ci_lanes import plan_lanes
 from common.testing.matrix import (
     CI_DEFINITION_PATHS as CI_DEFINITION_PATHS,
     classify_ci_path,
@@ -121,9 +124,15 @@ def classify_changed_paths(paths: Iterable[str]) -> ChangeClassification:
 
 
 def write_github_outputs(
-    classification: ChangeClassification, output_path: Path
+    classification: ChangeClassification,
+    output_path: Path,
+    *,
+    event_name: str = "",
+    ref: str = "",
 ) -> None:
+    lanes = plan_lanes(classification, event_name=event_name, ref=ref)
     pairs = [
+        ("lanes", json.dumps(lanes)),
         ("heavy_required", str(classification.heavy_required).lower()),
         ("image_build_required", str(classification.image_build_required).lower()),
         ("reason", classification.reason),
@@ -142,11 +151,17 @@ def write_github_outputs(
 
 
 def write_github_summary(
-    classification: ChangeClassification, summary_path: Path
+    classification: ChangeClassification,
+    summary_path: Path,
+    *,
+    event_name: str = "",
+    ref: str = "",
 ) -> None:
+    lanes = plan_lanes(classification, event_name=event_name, ref=ref)
     with summary_path.open("a", encoding="utf-8") as fh:
         fh.write(
             "## Change Classification\n\n"
+            f"- Planned lanes: `{', '.join(lanes) or 'none'}`\n"
             f"- Heavy CI required: `{str(classification.heavy_required).lower()}`\n"
             f"- Reason: `{classification.reason}`\n"
             f"- Image build required: `{str(classification.image_build_required).lower()}`\n"
@@ -169,15 +184,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--changed-files", type=Path, required=True)
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--github-summary", type=Path)
+    parser.add_argument("--event-name", default=os.environ.get("GITHUB_EVENT_NAME", ""))
+    parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
     args = parser.parse_args(argv)
 
     classification = classify_changed_paths(
         args.changed_files.read_text(encoding="utf-8").splitlines()
     )
+    event = {"event_name": args.event_name, "ref": args.ref}
     if args.github_output:
-        write_github_outputs(classification, args.github_output)
+        write_github_outputs(classification, args.github_output, **event)
     if args.github_summary:
-        write_github_summary(classification, args.github_summary)
+        write_github_summary(classification, args.github_summary, **event)
 
     for line in (
         f"heavy_required={str(classification.heavy_required).lower()}",
