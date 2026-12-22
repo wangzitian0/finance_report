@@ -60,7 +60,7 @@ def _needs(planned: tuple[str, ...], **results: str) -> dict:
 
 
 BACKEND = ("schema-migrations", "backend", "backend-integration")
-SMOKE = ("frontend-build", "tooling", "browser-e2e-smoke")
+SMOKE = ("tooling", "browser-e2e-smoke")
 BACKEND_PR = (*BACKEND, *SMOKE)
 
 
@@ -69,23 +69,19 @@ def test_the_plan_for_each_kind_of_change_and_event() -> None:
     every = ci_lanes.LANES
     expected = {
         # path: (pull request, main push, manual dispatch)
+        # A published :<sha7> image is a verified one, so every main push and manual
+        # run builds and verifies the images, a documentation-only one too.
         "docs/index.md": (
             ("tooling",),
-            ("tooling", "container-images"),
-            ("frontend-build", "tooling", "container-images"),
+            ("tooling", "browser-e2e-smoke"),
+            ("tooling", "browser-e2e-smoke"),
         ),
         "tests/tooling/test_x.py": (("tooling",), every, every),
         "tests/e2e/test_x.py": (SMOKE, every, every),
         "apps/backend/tests/test_x.py": (BACKEND_PR, every, every),
-        "apps/backend/src/main.py": ((*BACKEND_PR, "container-images"), every, every),
+        "apps/backend/src/main.py": (BACKEND_PR, every, every),
         "apps/frontend/src/app/page.tsx": (
-            (
-                "frontend-build",
-                "frontend-vitest",
-                "tooling",
-                "browser-e2e-smoke",
-                "container-images",
-            ),
+            ("frontend-vitest", "tooling", "browser-e2e-smoke"),
             every,
             every,
         ),
@@ -111,13 +107,15 @@ def test_a_planned_job_has_its_prerequisite_jobs_planned() -> None:
 
 
 def test_every_job_is_gated_by_the_plan_and_judged_by_finish() -> None:
-    assert set(JOBS) - {"changes", "lint", "finish"} == set(ci_lanes.LANES)
+    # ``publish-images`` runs after the verdict, so ``finish`` cannot wait for it.
+    outside = {"changes", "lint", "finish", "publish-images"}
+    assert set(JOBS) - outside == set(ci_lanes.LANES)
     for job in ci_lanes.LANES:
         assert JOBS[job]["if"] == (
             f"contains(fromJSON(needs.changes.outputs.lanes || '[]'), '{job}')"
         ), job
     assert "if" not in JOBS["lint"]
-    assert set(JOBS["finish"]["needs"]) == set(JOBS) - {"finish"}
+    assert set(JOBS["finish"]["needs"]) == set(JOBS) - {"finish", "publish-images"}
     assert JOBS["finish"]["if"] == "${{ always() }}"
     assert JOBS["changes"]["outputs"]["lanes"] == "${{ steps.classify.outputs.lanes }}"
     step = next(
@@ -139,7 +137,7 @@ def test_finish_requires_success_of_planned_jobs_and_no_failure_elsewhere() -> N
         ("tooling", "skipped"),
         ("lint", "skipped"),
         ("frontend_vitest", "failure"),
-        ("container_images", "cancelled"),
+        ("browser_e2e_smoke", "cancelled"),
     ):
         errors = ci_lanes.verdict(_needs(planned, **{job: result}))
         assert len(errors) == 1 and job.replace("_", "-") in errors[0], (job, result)
@@ -197,7 +195,7 @@ def test_a_tooling_only_merge_to_main_can_go_green() -> None:
     """Run 50440863143 (3f9392a) failed only at ``finish``: smoke was required, never built."""
     paths = ["common/testing/lockfile_registry.py", "tests/tooling/test_x.py"]
     planned = _plan(paths, MAIN)
-    assert {"frontend-build", "browser-e2e-smoke"} <= set(planned)
+    assert "browser-e2e-smoke" in planned
     assert ci_lanes.verdict(_needs(planned)) == []
     assert _plan(paths, PR) == ("tooling",)
 
@@ -206,7 +204,7 @@ def test_documentation_changes_still_run_the_tooling_contracts() -> None:
     """``AGENTS.md`` carries the production reservation pin; its own PR must run it."""
     for path in ("AGENTS.md", "README.md", "docs/hooks.py"):
         assert _plan([path], PR) == ("tooling",), path
-        assert _plan([path], MAIN) == ("tooling", "container-images"), path
+        assert _plan([path], MAIN) == ("tooling", "browser-e2e-smoke"), path
 
 
 def _inputs_outside_the_app(roots: list[Path]) -> set[str]:

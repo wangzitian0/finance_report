@@ -20,12 +20,17 @@ LANES: tuple[str, ...] = (
     "schema-migrations",
     "backend",
     "backend-integration",
-    "frontend-build",
     "frontend-vitest",
     "tooling",
     "browser-e2e-smoke",
-    "container-images",
 )
+
+
+def publishes(*, event_name: str, ref: str) -> bool:
+    """A ``main`` push or a manual run publishes the :<sha7> images it verified."""
+    return (event_name == "push" and ref == "refs/heads/main") or (
+        event_name == "workflow_dispatch"
+    )
 
 
 def plan_lanes(
@@ -34,7 +39,8 @@ def plan_lanes(
     """Return the lanes this run needs.
 
     A pull request runs the lanes its paths select. Any other event runs every
-    test lane once a heavy path changed.
+    test lane once a heavy path changed. A run that publishes images runs the
+    image journeys whatever changed: an unverified image is never published.
     """
     full = event_name != "pull_request"
     heavy = change.heavy_required
@@ -44,19 +50,12 @@ def plan_lanes(
         "schema-migrations": backend,
         "backend": backend,
         "backend-integration": backend,
-        # The smoke lane downloads this build, so it is planned whenever smoke is.
-        "frontend-build": (
-            smoke
-            or (heavy and change.frontend_changed)
-            or event_name == "workflow_dispatch"
-        ),
         "frontend-vitest": heavy and (full or change.vitest_required),
         "tooling": full or change.tooling_required,
-        "browser-e2e-smoke": smoke,
-        # Every main commit needs its immutable :<sha> images; a PR only dry-runs.
-        "container-images": (
-            (event_name == "push" and ref == "refs/heads/main")
-            or event_name == "workflow_dispatch"
+        # Builds both images, starts them and runs the journeys against them.
+        "browser-e2e-smoke": (
+            smoke
+            or publishes(event_name=event_name, ref=ref)
             or (heavy and change.image_build_required)
         ),
     }

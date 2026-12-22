@@ -780,6 +780,7 @@ def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
         "tooling_required",
         "openapi_inputs_changed",
         "e2e_smoke_required",
+        "publish_images",
     }
     assert out_map["heavy_required"] == "true" and out_map["frontend_changed"] == "true"
     assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
@@ -1093,8 +1094,9 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
 
     core_selection = set(matrix.core_e2e_selection())
+    # Preview checks the deploy only: CI ran the journeys against the images (#3479).
     preview_cmd = hook_text(manifest, "preview.post")
-    assert "common.testing.test_selection --stage core_e2e --run" in preview_cmd
+    assert "common.testing.test_selection" not in preview_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {
@@ -1761,13 +1763,13 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
 
 
 def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
-    """Lightweight main pushes must fail closed when container-images fail."""
+    """Lightweight main pushes must fail closed when the image verification fails."""
     planned = ci_lanes.plan_lanes(
         classify_changed_paths(["docs/x.md"]),
         event_name="push",
         ref="refs/heads/main",
     )
-    assert "container-images" in planned
+    assert "browser-e2e-smoke" in planned
     needs = {
         job: {"result": "success" if job in planned else "skipped"}
         for job in ci_lanes.LANES
@@ -1778,25 +1780,19 @@ def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
         "outputs": {"lanes": json.dumps(planned)},
     }
     assert ci_lanes.verdict(needs) == []
-    needs["container-images"] = {"result": "failure"}
+    needs["browser-e2e-smoke"] = {"result": "failure"}
     assert ci_lanes.verdict(needs) != []
 
 
-def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> None:
-    """#3404/#3408: write-once :<sha>, GHCR :buildcache, non-fork PR cache read, and per-component PR gating."""
+def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
+    """#3404/#3408: GHCR :buildcache, written on main and dispatch, read by non-fork PRs."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     assert "backend-coverage-gate" not in workflow["jobs"]
     assert "backend-coverage-gate" not in workflow["jobs"]["finish"]["needs"]
-    ci_job = workflow["jobs"]["container-images"]
-    matrix_expr = str(ci_job["strategy"]["matrix"]["component"])
-    assert "needs.changes.outputs.backend_required == 'true'" in matrix_expr
-    assert "needs.changes.outputs.frontend_changed == 'true'" in matrix_expr
+    job = workflow["jobs"]["browser-e2e-smoke"]
 
-    steps = ci_job["steps"]
     login_step = next(
-        s
-        for s in steps
-        if isinstance(s, dict) and s.get("name") == "Log in to Container registry"
+        s for s in job["steps"] if s.get("name") == "Log in to Container registry"
     )
     login_if = str(login_step["if"])
     assert (
@@ -1804,28 +1800,11 @@ def test_container_images_has_write_once_sha_guard_and_no_coverage_gate() -> Non
     )
     assert "github.event_name != 'pull_request'" in login_if
 
-    guard = next(
-        s for s in steps if isinstance(s, dict) and s.get("id") == "write_once"
-    )
-    assert "docker buildx imagetools inspect" in guard["run"]
-    assert "already_published=true" in guard["run"]
-    for step_name in ("Build Backend SHA image", "Build Frontend SHA image"):
-        build_step = next(
-            s for s in steps if isinstance(s, dict) and s.get("name") == step_name
-        )
-        assert "steps.write_once.outputs.already_published != 'true'" in str(
-            build_step["if"]
-        )
-        cache_from = str(build_step["with"]["cache-from"])
-        cache_to = str(build_step["with"]["cache-to"])
-        assert "type=registry" in cache_from and ":buildcache" in cache_from
-        assert (
-            "type=registry" in cache_to
-            and ":buildcache,mode=max" in cache_to
-            and "refs/heads/main" in cache_to
-            and "workflow_dispatch" in cache_to
-        )
-        assert "type=gha" not in cache_from and "type=gha" not in cache_to
+    env = next(
+        s for s in job["steps"] if "image_stack.sh start" in str(s.get("run", ""))
+    )["env"]
+    assert env["CACHE_READ"] == f"${{{{ {login_if} }}}}"
+    assert env["CACHE_WRITE"] == "${{ needs.changes.outputs.publish_images }}"
 
     for path in (
         *classifier.IMAGE_BUILD_EXACT,
@@ -1847,7 +1826,6 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     for job_name in (
         "lint",
-        "frontend-build",
         "frontend-vitest",
     ):
         job_steps = workflow["jobs"][job_name]["steps"]
