@@ -168,6 +168,12 @@ def _ledger_net_income(
     return to_money(total)
 
 
+def _unbalanced_sheet(user_id: UUID, sheet: dict) -> list[str]:
+    if sheet["is_balanced"]:
+        return []
+    return [f"articulation: user {user_id}: balance sheet is not balanced (delta {sheet['equation_delta']})"]
+
+
 async def _statement_violations(
     user_id: UUID, entries: Sequence[JournalEntry], accounts: dict[UUID, Account], base: str
 ) -> list[str]:
@@ -202,6 +208,8 @@ async def _statement_violations(
                 reported = Decimal(responses[name].json()["net_income"])
                 if reported != ledger:
                     refused.append(f"articulation: user {user_id}: {name} net income {reported} != ledger {ledger}")
+        if responses["balance sheet"].status_code == 200:
+            refused += _unbalanced_sheet(user_id, responses["balance sheet"].json())
         return refused
 
     sheet, income, cash = (response.json() for response in responses.values())

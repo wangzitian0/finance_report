@@ -427,11 +427,16 @@ def test_the_board_counts_journeys_that_break_or_skip_the_books_check(tmp_path: 
 
     def test_checked():
         pass
+
+    @pytest.mark.parametrize("posts", [pytest.param(False, marks=pytest.mark.no_ledger_journey(reason="r")), True])
+    def test_one_case_outside(posts):
+        pass
     """
     path = "apps/backend/tests/integration/test_flow.py"
     counters = _report(false_green, _board_repo(tmp_path / "repo", {path: source}))["counters"]
     assert counters["journeys_with_a_broken_invariant"]["locations"] == [f"{path}::test_broken"]
-    assert counters["integration_tests_without_the_books_check"]["locations"] == [f"{path}::test_outside"]
+    outside = counters["integration_tests_without_the_books_check"]["locations"]
+    assert outside == [f"{path}:15", f"{path}::test_outside"]
 
 
 def test_counts_patches_of_product_code_only_in_journey_tests() -> None:

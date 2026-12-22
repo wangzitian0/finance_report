@@ -1,4 +1,4 @@
-"""User-case journeys through the public API (UC-07, 16, 22, 23, 29, 35, 44, and the empty cash-flow proof).
+"""User-case journeys through the public API (UC-07, 16, 22, 29, 35, 44, and the empty cash-flow proof).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
 which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
@@ -409,6 +409,9 @@ async def test_unfamiliar_column_names_are_mapped_and_the_amounts_and_dates_reac
     assert approved.status_code == 200, approved.text
     assert (await _balances(client))["Neighbourhood Savings"] == Decimal("3212.25")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("3200.00", "87.75", "3112.25")
+    # The books check does not tell which accounts the cash flow treats as cash: 100.00 + 3200.00 - 81.35 - 6.40.
+    cash = await _get(client, "/reports/cash-flow?start_date=2026-05-01&end_date=2026-05-31")
+    assert Decimal(cash["summary"]["ending_cash"]) == Decimal("3212.25")
 
 
 async def _statuses(client: AsyncClient) -> dict[str, str]:
@@ -416,7 +419,6 @@ async def _statuses(client: AsyncClient) -> dict[str, str]:
     return {entry["memo"]: entry["status"] for entry in journal}
 
 
-@pytest.mark.uc("UC-23")
 async def test_one_batch_decision_clears_the_review_queue_without_booking_anything_twice(
     client: AsyncClient,
 ) -> None:

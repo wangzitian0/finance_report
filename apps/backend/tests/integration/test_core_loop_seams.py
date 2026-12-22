@@ -304,7 +304,9 @@ async def test_seam3_review_endpoint_reports_unverifiable_text_layer_on_read_err
 
 @pytest.mark.known_invariant_gap(
     "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
-    reason="The journey books a USD line with no market rate, and the cash flow statement refuses the period",
+    "articulation: balance sheet is not balanced (delta -135.00)",
+    reason="The journey books a USD line with no market rate: the cash flow refuses the period, and the balance sheet "
+    "answers with the USD account as 0.00, unbalanced, with a warning",
 )
 async def test_seam4_income_statement_forwards_fx_warnings_on_missing_unrealized_fx_rate(
     client: AsyncClient, db: AsyncSession, test_user

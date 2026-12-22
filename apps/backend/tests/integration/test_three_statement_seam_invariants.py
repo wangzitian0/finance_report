@@ -83,7 +83,9 @@ pytestmark = pytest.mark.integration
 @pytest.mark.known_invariant_gap(
     "processing_not_cleared: 100.00 SGD is still in transit",
     "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
-    reason="The journey ends with one transfer leg that no other leg pairs; the journey books a USD line with no market rate, and the cash flow statement refuses the period",
+    "articulation: balance sheet is not balanced (delta 1350.00)",
+    reason="The journey ends with one transfer leg that no other leg pairs. It books a USD line with no market rate: "
+    "the cash flow refuses the period, and the balance sheet answers with the USD account as 0.00, unbalanced, with a warning",
 )
 async def test_s1_review_required_unclassified_card_and_sequential_transfer_clearing(
     db: AsyncSession, test_user

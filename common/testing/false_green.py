@@ -53,6 +53,8 @@ test roots (``apps/backend/tests``, ``tests/e2e``, ``tests/tooling``).
 
 ``integration_tests_without_the_books_check``
     Tests marked ``no_ledger_journey``.
+
+Both list a ``pytest.param`` that carries the marker as its ``path:line``.
 """
 
 from __future__ import annotations
@@ -349,6 +351,22 @@ def all_without_size(tree: ast.Module) -> Iterator[ast.AST]:
                     yield node
 
 
+# --- journeys exempt from the books check -----------------------------------
+
+_EXEMPTIONS = {
+    "journeys_with_a_broken_invariant": "known_invariant_gap",
+    "integration_tests_without_the_books_check": "no_ledger_journey",
+}
+
+
+def exempt_params(tree: ast.Module, mark: str) -> Iterator[ast.AST]:
+    """``pytest.param(..., marks=...)`` calls that carry ``mark`` for one case of a test."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("param"):
+            if any(k.arg == "marks" and f"mark.{mark}" in ast.unparse(k.value) for k in node.keywords):
+                yield node
+
+
 # --- report -----------------------------------------------------------------
 
 
@@ -360,6 +378,7 @@ def scan_source(path: str, source: str) -> dict[str, list[str]]:
         "assertions_under_if_without_else": assertions_under_open_if(tree),
         "status_in_set_assertions": status_in_set(tree),
         "all_without_size_assertion": all_without_size(tree),
+        **{name: exempt_params(tree, mark) for name, mark in _EXEMPTIONS.items()},
     }
     return {name: [f"{path}:{line}" for line in sorted(n.lineno for n in nodes)] for name, nodes in finders.items()}
 
@@ -381,11 +400,8 @@ def build_report(root: Path, nodes: Sequence[TestNode], problems: Sequence[str] 
     found["e2e_tests_no_stage_runs"] = sorted(
         node.node_id for node in nodes if node.path.startswith(f"{test_inventory.E2E_TESTS}/") and not node.stages
     )
-    for name, mark in (
-        ("journeys_with_a_broken_invariant", "known_invariant_gap"),
-        ("integration_tests_without_the_books_check", "no_ledger_journey"),
-    ):
-        found[name] = sorted(node.node_id for node in nodes if mark in node.markers)
+    for name, mark in _EXEMPTIONS.items():
+        found[name] = sorted([*found[name], *(node.node_id for node in nodes if mark in node.markers)])
     return {
         "schema_version": SCHEMA_VERSION,
         "problems": sorted(set(problems)),
