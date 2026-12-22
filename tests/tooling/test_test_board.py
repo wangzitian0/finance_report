@@ -758,8 +758,21 @@ def test_the_probe_stops_a_run_that_imports_src_from_elsewhere(tmp_path: Path, m
         mutation_probe.pytest_configure(None)
 
 
-def _measure(tmp_path: Path, test_body: str, files: dict[str, str] | None = None) -> tuple[int, Path]:
-    """Run the whole tool on a two-function ledger with ``test_body`` as its suite."""
+_JOURNEY = """\
+import pytest
+from src.ledger.rule import fee
+
+pytestmark = pytest.mark.integration
+
+def test_journey():
+    fee(1)
+"""
+
+
+def _measure(
+    tmp_path: Path, test_body: str, files: dict[str, str] | None = None, args: tuple[str, ...] = ()
+) -> tuple[int, Path]:
+    """Run the whole tool on a two-function ledger with ``test_body`` as its suite and one blind journey."""
     root = tmp_path / "repo"
     recorded = {"measured_on": "2026-01-01", "note": "", "sampled": 1, "suite_tests": 1}
     recorded |= {"total": {"caught": 1, "scored": 1}, "domains": {}}
@@ -781,13 +794,14 @@ def _measure(tmp_path: Path, test_body: str, files: dict[str, str] | None = None
                     return amount + 2
                 """,
             "apps/backend/tests/test_rule.py": test_body,
+            "apps/backend/tests/integration/test_journey.py": _JOURNEY,
             **(files or {}),
         },
     )
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     out = tmp_path / "report.json"
     argv = ["--root", str(root), "--domains", "ledger", "--workers", "1", "--work-dir", str(tmp_path / "work")]
-    code = mutation_report.main([*argv, "--json", str(out), "--markdown", str(tmp_path / "report.md")])
+    code = mutation_report.main([*argv, "--json", str(out), "--markdown", str(tmp_path / "report.md"), *args])
     return code, out
 
 
@@ -834,11 +848,30 @@ def test_a_test_that_needs_the_state_of_another_catches_nothing(tmp_path: Path) 
             fee(1)
             assert SEEN
         """,
+        {
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import fee
+
+                pytestmark = pytest.mark.integration
+                SEEN = []
+
+                def test_a_first():
+                    SEEN.append(True)
+
+                def test_b_needs_the_state_of_a():
+                    fee(1)
+                    assert SEEN
+                """,
+        },
     )
     assert code == 0
     report = json.loads(out.read_text())
     assert report["total"] == {"caught": 2, "survived": 0, "unscored": 2, "scored": 2}
     assert all("without the mutant" in item["reason"] for item in report["not_caught"])
+    journeys = {(m["line"], m["kind"]): m["journeys"] for m in report["mutants"]}
+    assert [journeys[5, k]["outcome"] for k in ("arithmetic", "off by one")] == ["unscored", "unscored"]
+    assert all("without the mutant" in journeys[5, k]["reason"] for k in ("arithmetic", "off by one"))
 
 
 def test_an_error_in_setup_or_teardown_is_not_a_catch(tmp_path: Path) -> None:
@@ -892,6 +925,15 @@ def test_a_module_that_imports_only_in_the_application_order_is_measured(tmp_pat
                 from src.ledger.first import BASE
                 """,
             "apps/backend/src/ledger/rule.py": "",
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.first import over_limit
+
+                pytestmark = pytest.mark.integration
+
+                def test_journey():
+                    over_limit(50)
+                """,
         },
     )
     assert code == 0
@@ -913,3 +955,236 @@ def test_a_suite_that_is_red_without_a_mutant_stops_the_measurement(tmp_path: Pa
     )
     assert code == 1 and not out.exists()
     assert "tests fail without any mutant" in capsys.readouterr().err
+
+
+def test_journey_catches_are_counted_beside_the_unit_catches(tmp_path: Path) -> None:
+    earlier = tmp_path / "earlier.json"
+    earlier.write_text(json.dumps({"schema_version": 1, "seed": 7, "total": {"caught": 1, "scored": 3}}))
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.rule import both, fee, over_limit, spare, tax
+
+        def test_limit():
+            assert over_limit(10) is False
+            assert over_limit(11) is True
+            assert both(False) is True
+
+        def test_the_rest_only_runs():
+            fee(1)
+            tax(2)
+            spare(9)
+        """,
+        {
+            "apps/backend/src/ledger/rule.py": """\
+                def over_limit(amount):
+                    return amount > 10
+
+                def fee(amount):
+                    return amount + 2
+
+                def tax(amount):
+                    return amount * 3
+
+                def both(flag):
+                    return not flag
+
+                def spare(amount):
+                    return amount - 5
+                """,
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import both, fee, over_limit, tax
+
+                pytestmark = pytest.mark.integration
+
+                def test_journey():
+                    over_limit(50)
+                    assert fee(1) == 3
+                    assert tax(2) == 6
+                    assert both(False) is True
+                """,
+        },
+        ("--previous", str(earlier)),
+    )
+    assert code == 0
+    report = json.loads(out.read_text())
+    # Nine sites: `>` `10` | `+` `2` | `*` `3` | `not` | `-` `5`. The unit tests see the limit and `not`;
+    # the journey sees fee, tax and `not`, runs the limit without seeing it, and never runs `spare`.
+    assert report["total"] == {"caught": 3, "survived": 6, "unscored": 0, "scored": 9}
+    row = {
+        "caught": 5,
+        "survived": 4,
+        "unscored": 0,
+        "scored": 9,
+        "either_caught": 7,
+        "only_journeys": 4,
+        "only_unit": 2,
+    }
+    assert report["journeys"]["total"] == row
+    assert report["journeys"]["domains"] == {"ledger": row}
+    spare = [m for m in report["mutants"] if m["line"] == 14]
+    assert [(m["journeys"]["outcome"], m["journeys"]["covering"]) for m in spare] == [("survived", 0)] * 2
+    markdown = (tmp_path / "report.md").read_text()
+    assert "| total | 5 | 9 | 0 | 7 | 4 | 2 |" in markdown
+    assert "| ledger | 5 | 9 | 0 | 7 | 4 | 2 |" in markdown
+    assert "Earlier run (seed 7): 1 of 3 (33%)." in markdown
+
+
+_STUB_CONFTEST = """\
+import pytest
+
+class _Session:
+    async def commit(self):
+        return None
+
+@pytest.fixture
+def db_engine():
+    return None
+
+@pytest.fixture
+def patch_database_connection():
+    return None
+
+@pytest.fixture
+def db():
+    return _Session()
+"""
+
+
+def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tmp_path: Path) -> None:
+    conftest = (ROOT / "apps/backend/tests/integration/conftest.py").read_text()
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.rule import books, seed, sweep
+
+        def test_runs():
+            books(1), seed(1), sweep(1)
+        """,
+        {
+            "apps/backend/pytest.ini": "[pytest]\nasyncio_mode = auto\n",
+            "apps/backend/src/ledger/rule.py": """\
+                def books(amount):
+                    return amount + 1
+
+                def seed(amount):
+                    return amount + 2
+
+                def sweep(amount):
+                    return amount + 3
+                """,
+            "apps/backend/tests/__init__.py": "",
+            "apps/backend/tests/conftest.py": _STUB_CONFTEST,
+            "apps/backend/tests/_support/__init__.py": "",
+            "apps/backend/tests/_support/journey_invariants.py": """\
+                BOOK: list = []
+
+                async def count_posted_entries(engine):
+                    return len(BOOK)
+
+                async def journey_violations(engine):
+                    return [] if BOOK == [2] else [f"wrong_books: {BOOK}"]
+                """,
+            "apps/backend/tests/integration/__init__.py": "",
+            # The conftest of the real journeys, run as it is.
+            "apps/backend/tests/integration/conftest.py": conftest,
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import books, seed, sweep
+                from tests._support.journey_invariants import BOOK
+
+                pytestmark = pytest.mark.integration
+
+                @pytest.fixture(autouse=True)
+                def fresh_book():
+                    BOOK.clear()
+
+                @pytest.fixture
+                def seeded():
+                    assert seed(1) == 3
+
+                @pytest.fixture
+                def swept():
+                    yield
+                    assert sweep(1) == 4
+
+                async def test_books():
+                    BOOK.append(books(1))
+
+                async def test_seeded(seeded):
+                    BOOK.append(2)
+
+                async def test_swept(swept):
+                    BOOK.append(2)
+                """,
+        },
+    )
+    assert code == 0
+    report = json.loads(out.read_text())
+    outcomes = {(m["line"], m["kind"]): m["journeys"]["outcome"] for m in report["mutants"]}
+    assert outcomes == {
+        (2, "arithmetic"): "caught",  # only the books check, after the journey, sees it
+        (2, "off by one"): "caught",
+        (5, "arithmetic"): "unscored",  # setup fails; the books check then fails too, over an empty book
+        (5, "off by one"): "unscored",
+        (8, "arithmetic"): "unscored",  # a teardown error that is not the books check
+        (8, "off by one"): "unscored",
+    }
+    assert report["total"] == {"caught": 0, "survived": 6, "unscored": 0, "scored": 6}
+
+
+def test_an_unscored_suite_is_in_no_only_column() -> None:
+    def verdict(domain: str, unit: str, journeys: str) -> mutation_report.Verdict:
+        site = mutation_report.Site(domain, f"src/{domain}/a.py", "compare", 1, 0, 1, 1, "a > b", "(a >= b)")
+        return mutation_report.Verdict(site, unit, 1, journeys=mutation_report.Judgement(journeys, 1))
+
+    pairs = [
+        ("caught", "caught"),
+        ("caught", "survived"),
+        ("survived", "caught"),
+        ("unscored", "caught"),
+        ("caught", "unscored"),
+        ("survived", "survived"),
+    ]
+    verdicts = [verdict("ledger", *pair) for pair in pairs]
+    verdicts += [verdict("pricing", "survived", "caught"), verdict("pricing", "unscored", "unscored")]
+    facts = {"sites": 9, "covered_sites": 9, "sampled": 9}
+    report = mutation_report.build_report(
+        verdicts,
+        {"ledger": facts, "pricing": facts},
+        seed=1,
+        requested=9,
+        suite_tests=1,
+        flaky=[],
+        journey_tests=1,
+        journey_flaky=[],
+        seconds={"baseline": 1, "journey_baseline": 1, "total": 3},
+    )
+
+    def row(*values: int) -> dict[str, int]:
+        keys = ("caught", "survived", "unscored", "scored", "either_caught", "only_journeys", "only_unit")
+        return dict(zip(keys, values, strict=True))
+
+    assert report["journeys"]["domains"]["ledger"] == row(3, 2, 1, 5, 5, 1, 1)
+    assert report["journeys"]["domains"]["pricing"] == row(1, 0, 1, 1, 1, 1, 0)
+    assert report["journeys"]["total"] == row(4, 2, 2, 6, 6, 2, 1)
+    assert report["total"] == {"caught": 3, "survived": 3, "unscored": 2, "scored": 6}
+
+
+def test_the_mutation_workflow_provides_the_services_of_the_integration_job() -> None:
+    def job(workflow: str, name: str) -> dict:
+        return yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"][name]
+
+    def step_running(steps: list[dict], text: str) -> int:
+        return next(index for index, step in enumerate(steps) if text in step.get("run", ""))
+
+    ci, report = job("ci.yml", "backend-integration"), job("mutation-report.yml", "mutation")
+    assert report["services"] == ci["services"]
+    minio = [step for step in report["steps"] if step.get("uses") == "./.github/actions/setup-minio"]
+    assert [step.get("with", {}).get("step", "start") for step in minio] == ["start", "wait"]
+    run = step_running(report["steps"], "common.testing.mutation_report")
+    assert report["steps"].index(minio[-1]) < run
+    needed = dict(ci["steps"][step_running(ci["steps"], "pytest tests/integration")]["env"])
+    del needed["CI_EVENT_NAME"]
+    assert needed.items() <= report["steps"][run]["env"].items()

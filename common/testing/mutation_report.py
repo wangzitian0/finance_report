@@ -1,7 +1,7 @@
 """Mutation sample of the business domains: which injected bugs do the tests catch?
 
 A report, not a gate, and not part of pull-request CI. Usage (needs the backend
-test services, PostgreSQL first of all)::
+test services: PostgreSQL, and S3 for the integration tests)::
 
     apps/backend/.venv/bin/python -m common.testing.mutation_report \\
         --per-domain 10 --seed 20261222 --json F --markdown F
@@ -9,22 +9,32 @@ test services, PostgreSQL first of all)::
 Method:
 
 1. Copy the files of the checkout to scratch directories. Only copies are changed.
-2. Run the backend unit/API suite once in a copy, with per-test coverage. A test
-   that fails there and fails again alone stops the run.
+2. Run the backend unit/API suite once in a copy, with per-test coverage, and
+   then the integration tests (``tests/integration``, the *journeys*) the same
+   way. A test that fails there and fails again alone stops the run.
 3. A *site* is one small change inside a function of a module of a business
    domain (``layering.PACKAGE_LAYER`` class ``domain``; ``__init__.py`` is not
    read): a comparison, arithmetic or boolean operator swapped, ``not`` removed,
    a boolean flipped, an integer plus one. f-strings and logger calls are left
    alone. Only sites on a line some test runs are sampled.
 4. The sites of each domain are put in an order drawn from ``seed:domain``; the
-   first ``--per-domain`` covered ones are the sample.
-5. Each mutant runs the tests that cover its lines, up to the first failure.
+   first ``--per-domain`` covered by the unit/API suite are the sample. A line
+   that only journeys run is therefore never sampled.
+5. Each mutant is judged twice, by the unit/API tests and by the journeys. A
+   suite runs its tests that cover the mutant's lines, up to the first failure.
    After a failure the same list runs again without the mutant (the control).
    *caught*: a test failed in its own body and the control passed. *survived*:
    all passed. *unscored*: anything else (the suite did not start, a timeout, a
    setup or teardown error, or a control that does not pass, as with a test that
    needs state left by a test outside the list). The catch rate is caught /
-   (caught + survived); caught / sampled is its floor.
+   (caught + survived); caught / sampled is its floor. A journey also fails in
+   the books check that runs after it (see ``mutation_probe``). A mutant
+   on a line that no journey runs survives the journeys.
+
+``total``, ``domains``, ``not_caught`` and the delta against an earlier report
+are the unit/API verdicts. ``journeys`` counts the journeys' verdicts, what
+*either* suite catches, and what only one does: caught by it and survived by the
+other, so a mutant that one suite can not score is in neither only column.
 
 The same commit and seed give the same mutants. Verdicts are as stable as the
 tests are.
@@ -64,6 +74,7 @@ SUITE_ARGS = (
     "-m",
     "not e2e and not integration",
 )
+JOURNEY_ARGS = ("tests/integration", "-m", "integration")
 _PYTEST = (
     "-m",
     "pytest",
@@ -114,12 +125,25 @@ class Site:
 
 
 @dataclass
+class Judgement:
+    """What one suite says of one mutant."""
+
+    outcome: str  # caught | survived | unscored
+    covering: int
+    reason: str = ""
+    failed: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Verdict:
+    """A mutant: what the unit/API tests say of it, and apart from that the journeys."""
+
     site: Site
     outcome: str  # caught | survived | unscored
     covering: int
     reason: str = ""
     failed: list[str] = field(default_factory=list)
+    journeys: Judgement = field(kw_only=True)
 
 
 # --- sites ------------------------------------------------------------------
@@ -368,14 +392,14 @@ def read_coverage(data_file: Path, backend: Path) -> dict[str, dict[int, set[str
 
 
 def run_baseline(
-    copy_root: Path, namespace: str, workers: int, timeout: float
+    copy_root: Path, suite: Sequence[str], name: str, namespace: str, workers: int, timeout: float
 ) -> tuple[dict[str, dict[int, set[str]]], set[str], list[str]]:
-    """``(coverage, passing tests, tests that failed once but pass alone)``."""
-    data_file = copy_root / ".mutation-coverage"
+    """``(coverage of the passing tests, those tests, tests that failed once but pass alone)``."""
+    data_file = copy_root / f".mutation-coverage-{name}"
     run = run_pytest(
         copy_root,
         [
-            *SUITE_ARGS,
+            *suite,
             "-n",
             str(workers),
             "--cov=src",
@@ -388,7 +412,7 @@ def run_baseline(
         extra_env={"COVERAGE_FILE": str(data_file)},
     )
     if run.code not in (0, 1) or not run.passed:
-        raise MutationError(f"the suite did not run in the scratch copy (exit {run.code}):\n{run.output}")
+        raise MutationError(f"the {name} suite did not run in the scratch copy (exit {run.code}):\n{run.output}")
     broken = sorted({*run.failed, *run.errored})
     if broken:
         again = run_pytest(
@@ -402,8 +426,10 @@ def run_baseline(
             raise MutationError(f"tests fail without any mutant (exit {again.code}): {still}\n{again.output}")
     coverage = read_coverage(data_file, copy_root / BACKEND)
     if not coverage:
-        raise MutationError("the coverage run recorded no line of src")
-    return coverage, set(run.passed), broken
+        raise MutationError(f"the coverage run of the {name} suite recorded no line of src")
+    passing = set(run.passed)
+    coverage = {path: {line: tests & passing for line, tests in lines.items()} for path, lines in coverage.items()}
+    return coverage, passing, broken
 
 
 # --- measurement ------------------------------------------------------------
@@ -422,12 +448,13 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
         copy_checkout(root, target)
 
     print("baseline: running the unit/API suite with coverage", flush=True)
-    coverage, passing, flaky = run_baseline(copies[0], namespace, args.workers, args.suite_timeout)
-    coverage = {
-        path: {line: tests & passing for line, tests in lines.items() if tests & passing}
-        for path, lines in coverage.items()
-    }
+    coverage, passing, flaky = run_baseline(copies[0], SUITE_ARGS, "unit", namespace, args.workers, args.suite_timeout)
     baseline_seconds = time.monotonic() - started
+    print("baseline: running the integration tests with coverage", flush=True)
+    journey_coverage, journeys, journey_flaky = run_baseline(
+        copies[0], JOURNEY_ARGS, "integration", namespace, args.workers, args.suite_timeout
+    )
+    journey_seconds = time.monotonic() - started - baseline_seconds
 
     source: dict[str, bytes] = {}
     chosen: list[Site] = []
@@ -455,29 +482,37 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
     for index in range(args.workers):
         free.put(index)
 
-    def one(site: Site) -> Verdict:
-        index = free.get()
+    def judge(index: int, site: Site, tests: Sequence[str]) -> Judgement:
+        if not tests:
+            return Judgement("survived", 0)
         target = copies[index] / BACKEND / site.path
+
+        def run() -> Run:
+            return run_pytest(
+                copies[index],
+                [_argfile(copies[index], tests), "-x"],
+                namespace=f"{namespace}{index}",
+                timeout=args.mutant_timeout,
+            )
+
         try:
-            tests = covering_tests(site, coverage)
-
-            def run() -> Run:
-                return run_pytest(
-                    copies[index],
-                    [_argfile(copies[index], tests), "-x"],
-                    namespace=f"{namespace}{index}",
-                    timeout=args.mutant_timeout,
-                )
-
             target.write_bytes(apply(source[site.path], site))
             mutated = run()
             outcome, reason = classify(mutated)
             if outcome == "caught":
                 target.write_bytes(source[site.path])
                 outcome, reason = confirm(outcome, reason, run())
-            return Verdict(site, outcome, len(tests), reason, mutated.failed)
+            return Judgement(outcome, len(tests), reason, mutated.failed)
         finally:
             target.write_bytes(source[site.path])
+
+    def one(site: Site) -> Verdict:
+        index = free.get()
+        try:
+            unit = judge(index, site, covering_tests(site, coverage))
+            seen = judge(index, site, covering_tests(site, journey_coverage))
+            return Verdict(site, unit.outcome, unit.covering, unit.reason, unit.failed, journeys=seen)
+        finally:
             free.put(index)
 
     verdicts: list[Verdict] = []
@@ -485,7 +520,7 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
         for number, verdict in enumerate(pool.map(one, chosen), 1):
             verdicts.append(verdict)
             print(
-                f"{number}/{len(chosen)} {verdict.outcome:8} "
+                f"{number}/{len(chosen)} unit {verdict.outcome:8} journeys {verdict.journeys.outcome:8} "
                 f"{verdict.site.path}:{verdict.site.line} {verdict.site.kind}",
                 flush=True,
             )
@@ -497,8 +532,11 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
         requested=args.per_domain,
         suite_tests=len(passing),
         flaky=flaky,
+        journey_tests=len(journeys),
+        journey_flaky=journey_flaky,
         seconds={
             "baseline": round(baseline_seconds),
+            "journey_baseline": round(journey_seconds),
             "total": round(time.monotonic() - started),
         },
     )
@@ -512,18 +550,30 @@ def build_report(
     requested: int,
     suite_tests: int,
     flaky: Sequence[str],
+    journey_tests: int,
+    journey_flaky: Sequence[str],
     seconds: Mapping[str, int],
 ) -> dict[str, Any]:
     if not any(v.outcome in ("caught", "survived") for v in verdicts):
         raise MutationError("no mutant could be scored")
+    if not any(v.journeys.outcome in ("caught", "survived") for v in verdicts):
+        raise MutationError("no mutant could be scored by the integration tests")
 
-    def counts(items: Sequence[Verdict]) -> dict[str, int]:
+    def counts(items: Sequence[Verdict | Judgement]) -> dict[str, int]:
         tally = {name: sum(v.outcome == name for v in items) for name in ("caught", "survived", "unscored")}
         return {**tally, "scored": tally["caught"] + tally["survived"]}
 
-    domains = {
-        name: {**facts, **counts([v for v in verdicts if v.site.domain == name])} for name, facts in per_domain.items()
-    }
+    def against(items: Sequence[Verdict]) -> dict[str, int]:
+        pairs = [(v.outcome, v.journeys.outcome) for v in items]
+        return {
+            **counts([v.journeys for v in items]),
+            "either_caught": sum("caught" in pair for pair in pairs),
+            "only_journeys": pairs.count(("survived", "caught")),
+            "only_unit": pairs.count(("caught", "survived")),
+        }
+
+    of_domain = {name: [v for v in verdicts if v.site.domain == name] for name in per_domain}
+    domains = {name: {**facts, **counts(of_domain[name])} for name, facts in per_domain.items()}
     return {
         "schema_version": SCHEMA_VERSION,
         "seed": seed,
@@ -539,9 +589,24 @@ def build_report(
                 "outcome": v.outcome,
                 "covering": v.covering,
                 "reason": v.reason,
+                "journeys": v.journeys.outcome,
             }
             for v in verdicts
             if v.outcome != "caught"
+        ],
+        "journeys": {
+            "suite_tests": journey_tests,
+            "flaky_in_baseline": list(journey_flaky),
+            "total": against(verdicts),
+            "domains": {name: against(items) for name, items in of_domain.items()},
+        },
+        "mutants": [
+            {
+                **asdict(v.site),
+                "unit": asdict(Judgement(v.outcome, v.covering, v.reason, v.failed)),
+                "journeys": asdict(v.journeys),
+            }
+            for v in verdicts
         ],
     }
 
@@ -603,13 +668,38 @@ def render_markdown(
             + ", ".join(_cell(n) for n in report["flaky_in_baseline"])
             + "\n"
         )
-    out.append("## Not caught\n")
+    journeys = report["journeys"]
+    out.append(
+        "## Unit/API against journeys\n\n"
+        f"The journeys are the {journeys['suite_tests']} passing integration tests, with the books check after "
+        "each. *Only journeys*: they catch it and the unit/API tests let it survive; *only unit/API*: the "
+        "reverse. A mutant that one suite can not score is in neither.\n"
+    )
     out.append(
         board_io.table(
-            ["outcome", "place", "kind", "was", "mutant", "covering tests", "reason"],
+            ["domain", "journeys catch", "journeys scored", "journeys unscored"]
+            + ["either catches", "only journeys", "only unit/API"],
+            [
+                [name]
+                + [row[key] for key in ("caught", "scored", "unscored", "either_caught", "only_journeys", "only_unit")]
+                for name, row in [*journeys["domains"].items(), ("total", journeys["total"])]
+            ],
+        )
+    )
+    if journeys["flaky_in_baseline"]:
+        out.append(
+            "Failed once in the integration coverage run, passed alone: "
+            + ", ".join(_cell(n) for n in journeys["flaky_in_baseline"])
+            + "\n"
+        )
+    out.append("## Not caught by the unit/API tests\n")
+    out.append(
+        board_io.table(
+            ["outcome", "journeys", "place", "kind", "was", "mutant", "covering tests", "reason"],
             [
                 [
                     item["outcome"],
+                    item["journeys"],
                     f"{item['path']}:{item['line']}",
                     item["kind"],
                     _cell(item["old"]),

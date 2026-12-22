@@ -10,6 +10,12 @@ It imports ``src.main`` before the tests are collected. A mutant runs only a few
 test files, and some modules import only in the application's order (``import
 src.pricing`` alone meets a cycle with ``src.ledger``); without this such a run
 dies at collection and says nothing about the mutant.
+
+The books check of the integration journeys runs in a fixture teardown. Its
+conftest adds ``("books_check", "failed")`` to the test's ``user_properties``, and
+such a failure is logged as ``FAIL``: it is the verdict of the journey. Every
+other teardown failure stays ``ERROR``, and so does this one when the setup of the
+test failed.
 """
 
 from __future__ import annotations
@@ -19,6 +25,9 @@ import os
 from pathlib import Path
 
 import pytest
+
+_BOOKS_CHECK_FAILED = ("books_check", "failed")
+_SET_UP: set[str] = set()
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -42,8 +51,13 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     log = os.environ.get("MUTATION_PROBE_LOG")
     if not log:
         return
+    if report.when == "setup" and report.passed:
+        _SET_UP.add(report.nodeid)
     if report.failed:
-        outcome = "FAIL" if report.when == "call" else "ERROR"
+        judged = report.when == "call" or (
+            report.when == "teardown" and report.nodeid in _SET_UP and _BOOKS_CHECK_FAILED in report.user_properties
+        )
+        outcome = "FAIL" if judged else "ERROR"
     elif report.when == "call" and report.passed:
         outcome = "PASS"
     else:
