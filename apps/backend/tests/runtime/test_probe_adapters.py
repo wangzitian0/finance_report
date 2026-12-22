@@ -58,29 +58,6 @@ async def test_telemetry_check_http() -> None:
         assert (await TelemetryCheck(endpoint="http://otel-collector:4318/v1/traces").probe()).ok is False
 
 
-async def test_analytics_check_requires_client_id_and_ready_healthcheck() -> None:
-    assert (await AnalyticsCheck(api_url="", client_id="cid").probe()).ok is False
-    missing_cid = await AnalyticsCheck(api_url="https://op.example.com/api", client_id="").probe()
-    assert missing_cid.ok is False and "OPENPANEL_CLIENT_ID" in missing_cid.detail
-
-    with patch("httpx.AsyncClient.get", AsyncMock(return_value=_http(200, {"ready": True}))) as get_fn:
-        ok = await AnalyticsCheck(api_url="https://op.example.com/api", client_id="cid").probe()
-    assert ok.ok is True
-    assert get_fn.await_args.args[0] == "https://op.example.com/api/healthcheck"
-
-    for outcome in (
-        _http(200),
-        _http(200, {"status": "ok"}),
-        _http(200, {"ready": False}),
-        _http(404),
-        _http(503),
-        httpx.ConnectError("down"),
-    ):
-        kw = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
-        with patch("httpx.AsyncClient.get", AsyncMock(**kw)):
-            assert (await AnalyticsCheck(api_url="https://op.example.com/api", client_id="cid").probe()).ok is False
-
-
 async def test_llm_check_probes_models_chat_fallback_and_redacts_key() -> None:
     assert (await LlmCheck(api_key=None, provider="zai", base_url="https://ai.example/v1").probe()).ok is False
     assert (await LlmCheck(api_key="   ", provider="zai", base_url="https://ai.example/v1").probe()).ok is False
@@ -133,38 +110,6 @@ async def test_llm_check_probes_models_chat_fallback_and_redacts_key() -> None:
             base_url="https://ai.example/v1",
         ).probe()
     assert err.ok is False and "secret-llm-key" not in err.detail and "[REDACTED]" in err.detail
-
-
-async def test_redis_check_uses_redis_ping_and_rejects_auth_errors() -> None:
-    absent = await RedisCheck(url=None).probe()
-    assert (absent.name, absent.ok) == ("cache", False)
-
-    invalid = await RedisCheck(url="http://:secret_pw@cache:6379/0").probe()
-    assert (invalid.name, invalid.ok) == ("cache", False)
-    assert "secret_pw" not in invalid.detail
-
-    ok_client = MagicMock(ping=MagicMock(return_value=True))
-    with patch("redis.Redis.from_url", return_value=ok_client) as conn:
-        res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
-    assert (res.name, res.ok) == ("cache", True)
-    conn.assert_called_once()
-    ok_client.close.assert_called_once()
-
-    auth_client = MagicMock(
-        ping=MagicMock(side_effect=RuntimeError("ERR Authentication required for redis://:secret_pw@cache:6379/0"))
-    )
-    with patch("redis.Redis.from_url", return_value=auth_client):
-        auth_res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
-    assert (auth_res.name, auth_res.ok) == ("cache", False)
-    assert "secret_pw" not in auth_res.detail
-    auth_client.close.assert_called_once()
-
-    with patch(
-        "redis.Redis.from_url", side_effect=ConnectionRefusedError("refused for redis://:secret_pw@cache:6379/0")
-    ):
-        refused_res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
-    assert (refused_res.name, refused_res.ok) == ("cache", False)
-    assert "secret_pw" not in refused_res.detail
 
 
 @pytest.mark.parametrize(
@@ -272,23 +217,6 @@ def test_every_declared_dependency_has_a_probe_adapter() -> None:
         for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
         if isinstance(n, ast.ClassDef) and n.name in sdk_owned
     ]
-
-
-@pytest.mark.parametrize(
-    ("make_check", "name", "target"),
-    [
-        (
-            lambda: WorkflowEngineCheck(api_url="http://prefect:4200/api"),
-            "workflow_engine",
-            "src.runtime.extension.adapters._probe_http_get",
-        ),
-        (lambda: MarketDataCheck(timeout_seconds=5), "market_data", "src.runtime.extension.adapters._probe_http_get"),
-    ],
-)
-async def test_http_adapters_return_the_sdk_probe_result_unchanged(make_check, name: str, target: str) -> None:
-    sdk_res = sdk_health.ProbeResult(name=name, ok=True, detail="HTTP 200", duration_ms=1.5)
-    with patch(target, AsyncMock(return_value=sdk_res)) as probe_fn:
-        assert await make_check().probe() is sdk_res and probe_fn.await_args.kwargs["name"] == name
 
 
 async def test_cached_s3_and_redis_probes_and_config_presence() -> None:

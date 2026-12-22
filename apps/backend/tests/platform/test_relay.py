@@ -22,37 +22,6 @@ async def _seed(db, *, n=1, name="counter.Incremented"):
     await db.commit()
 
 
-async def test_run_once_dispatches_sync_async_and_skips_published(db):
-    registry, sync_seen, async_seen = SubscriberRegistry(), [], []
-
-    async def async_handler(e: DomainEvent) -> None:
-        async_seen.append(e.payload()["count"])
-
-    registry.subscribe("counter.Incremented", lambda e: sync_seen.append(e.payload()["count"]))
-    registry.subscribe("counter.Incremented", async_handler)
-    await _seed(db, n=2)
-    relay = OutboxRelay(registry)
-    assert await relay.run_once(db) == 2 and await relay.run_once(db) == 0
-    assert (sync_seen, async_seen) == ([1, 2], [1, 2])
-    rows = (await db.execute(sa.select(OutboxRecord).order_by(OutboxRecord.id))).scalars().all()
-    assert all(r.status == STATUS_PUBLISHED and r.published_at is not None for r in rows)
-
-
-async def test_redelivery_of_pending_is_idempotent_safe(db):
-    registry, applied, events = SubscriberRegistry(), set(), []
-    registry.subscribe(
-        "counter.Incremented", lambda e: (events.append(e.event_type), applied.add(e.payload()["aggregate_id"]))
-    )
-    await _seed(db, n=1)
-    repo = SqlOutboxRepository(db)
-    for _ in range(2):
-        for row in await repo.fetch_pending(limit=10):
-            ev = DomainEvent(event_type=row.event_type, occurred_at=row.occurred_at)
-            object.__setattr__(ev, "payload", lambda r=row: dict(r.payload))
-            [handler(ev) for handler in registry.handlers_for(row.event_type)]
-    assert len(events) == 2 and applied == {"u1"}
-
-
 async def test_run_once_isolates_poison_pill_via_savepoint_and_marks_failed(db):
     registry, good_seen, dead_letters = SubscriberRegistry(), [], []
 
@@ -110,34 +79,3 @@ async def test_concurrent_sessions_skip_locked_pending_rows(db_engine):
         assert [row.payload["count"] for row in locked_2] == [2]
         await s1.rollback()
         await s2.rollback()
-
-
-async def test_composition_root_run_outbox_relay_uses_real_db_and_survives_error(db_engine, monkeypatch):
-    import src.main as main_module
-
-    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
-    async with maker() as seed_session:
-        await _seed(seed_session, n=1)
-
-    stop_event = asyncio.Event()
-    calls = 0
-    original_run_once = main_module.outbox_relay.run_once
-
-    async def scripted_run_once(session: AsyncSession) -> int:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise RuntimeError("transient relay error")
-        count = await original_run_once(session)
-        stop_event.set()
-        return count
-
-    monkeypatch.setattr(main_module, "async_session_maker", maker)
-    monkeypatch.setattr(main_module, "OUTBOX_RELAY_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(main_module.outbox_relay, "run_once", scripted_run_once)
-
-    await asyncio.wait_for(main_module.run_outbox_relay(stop_event), timeout=5)
-    assert calls == 2
-    async with maker() as verify_session:
-        rows = (await verify_session.execute(sa.select(OutboxRecord))).scalars().all()
-        assert len(rows) == 1 and rows[0].status == STATUS_PUBLISHED

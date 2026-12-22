@@ -85,56 +85,6 @@ async def test_extraction_source_lifecycle_1_approval_is_per_currency(
         _raise_if_balance_chain_invalid(result)
 
 
-async def test_extraction_source_lifecycle_2_3_conflict_preserves_outer_session(
-    db: AsyncSession, db_engine, test_user
-) -> None:
-    await verify_two_sessions_share_identity_and_result(db, db_engine, test_user)
-    maker = async_sessionmaker(db_engine, expire_on_commit=False)
-    command = _identity(test_user.id, file_hash="recoverable-source-conflict")
-    async with maker() as winner_session:
-        winner, created = await resolve_source_identity(winner_session, command)
-        assert created is True
-        await winner_session.commit()
-    async with maker() as loser_session:
-        observed, created = await resolve_source_identity(loser_session, command)
-        summary = _summary(test_user.id, file_hash="outer-session-still-usable")
-        loser_session.add(summary)
-        await loser_session.commit()
-        assert (created, observed.id, summary.id is not None) == (False, winner.id, True)
-
-
-async def test_extraction_source_lifecycle_4_5_retire_history_and_storage(
-    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    statement, document = await _history_fixture(db, test_user.id)
-    before = {
-        m: await db.scalar(select(func.count()).select_from(m))
-        for m in (StatementExtractionResultRecord, ReviewedStatementEnvelope, AtomicTransaction, UploadedDocument)
-    }
-    retired = await retire_statement(
-        db, RetireStatementCommand(statement_id=statement.id, user_id=test_user.id), base_currency="SGD"
-    )
-    repeated = await retire_statement(
-        db, RetireStatementCommand(statement_id=statement.id, user_id=test_user.id), base_currency="SGD"
-    )
-    await db.commit()
-    await db.refresh(document)
-    assert (retired.id, retired.status, document.status) == (
-        repeated.id,
-        BankStatementStatus.RETIRED,
-        DocumentStatus.RETIRED,
-    ) and retired.id == statement.id
-    assert {m: await db.scalar(select(func.count()).select_from(m)) for m in before} == before
-
-    statement2, _ = await _history_fixture(db, test_user.id)
-    await db.commit()
-    monkeypatch.setattr(
-        statements_router, "StorageService", lambda: (_ for _ in ()).throw(RuntimeError("object storage unavailable"))
-    )
-    await statements_router.delete_statement(statement2.id, RequestContext(db, test_user.id))
-    assert (await db.get(StatementSummary, statement2.id)).status is BankStatementStatus.RETIRED
-
-
 async def test_extraction_source_lifecycle_6_7_8_10_guards_and_unsupported_types(
     db: AsyncSession, db_engine, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:

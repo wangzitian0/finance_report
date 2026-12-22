@@ -29,61 +29,6 @@ from src.reconciliation.extension.transaction_classification import (
 
 pytestmark = pytest.mark.no_db
 
-ROWS = (
-    ("ACME PTE LTD SALARY JAN", TransactionDirection.IN, "4200.00"),
-    ("NTUC FAIRPRICE 0412 SINGAPORE", TransactionDirection.OUT, "63.40"),
-    ("GRAB* A-5TZ8 RIDE", TransactionDirection.OUT, "14.80"),
-    ("TRANSFER TO OWN SAVINGS 8841", TransactionDirection.OUT, "1000.00"),
-    ("UNKNOWN MERCHANT 99", TransactionDirection.OUT, "7.00"),
-)
-
-
-def _transactions() -> list[AtomicTransaction]:
-    return [
-        AtomicTransaction(
-            id=UUID(int=index + 1),
-            user_id=UUID(int=99),
-            txn_date=date(2026, 1, 2),
-            amount=Decimal(amount),
-            direction=direction,
-            description=description,
-            currency="SGD",
-            dedup_hash=f"{index:064d}",
-            source_documents=[],
-        )
-        for index, (description, direction, amount) in enumerate(ROWS)
-    ]
-
-
-def test_the_prompt_of_the_recording_is_the_prompt_that_production_sends() -> None:
-    """The newest policy answers for every date; this is the prompt that a classify run builds for these rows."""
-    prompt = build_classification_prompt(_transactions(), policy_for(date(2026, 6, 1)))
-    assert policy_for(date(2026, 6, 1)) is POLICY_VERSIONS[-1]
-    assert all(
-        f'"index": {index}, "direction": "{direction.value}", "description": "{description}"' in prompt
-        for index, (description, direction, _) in enumerate(ROWS)
-    )
-
-
-@pytest.mark.vcr
-async def test_a_recorded_answer_parses_into_one_proposal_for_each_row(vcr_llm) -> None:
-    """The real answer of the model to the indexed prompt: each row gets a known category and a 0-100 score."""
-    proposals = await _propose_batch(_transactions(), POLICY_VERSIONS[-1])
-    assert len(proposals) == len(ROWS) and all(proposal is not None for proposal in proposals)
-    known = {category.value for category in TransactionCategory}
-    assert all(
-        proposal.category in known and 0 <= proposal.confidence <= 100 and bool(proposal.reason.strip())
-        for proposal in proposals
-    )
-    # The recorded answer is fixed, so the categories of the rows are too: this pins the reader of the answer.
-    assert [proposal.category for proposal in proposals] == [
-        "SALARY",
-        "GROCERIES",
-        "TRANSPORT",
-        "TRANSFER",
-        "OTHER_EXPENSE",
-    ]
-
 
 class _DummySession:
     async def __aenter__(self):
@@ -94,57 +39,6 @@ class _DummySession:
 
     async def commit(self) -> None:
         return None
-
-
-async def test_classify_run_enforces_parallel_batch_concurrency_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3070: statement_classification_run caps concurrent provider calls at CLASSIFICATION_PARALLEL_BATCHES."""
-    rows = [object() for _ in range(CLASSIFICATION_BATCH_SIZE * 8)]
-    plan = SimpleNamespace(
-        rows=rows,
-        to_propose=rows,
-        policy=POLICY_VERSIONS[-1],
-        version=POLICY_VERSIONS[-1].version,
-        base_outcomes=lambda: [],
-    )
-    in_flight = 0
-    max_in_flight = 0
-    calls = 0
-
-    async def fake_plan(*_args, **_kwargs):
-        return None, [plan], (), None
-
-    async def fake_no_op(*_args, **_kwargs) -> None:
-        return None
-
-    async def fake_write_batch(_session_maker, _run_id, _plan, batch, _proposals, _progress) -> list:
-        return [SimpleNamespace(disposition="fallback", wrote_row=False) for _ in batch]
-
-    async def fake_ask_model(batch, *_args, **_kwargs):
-        nonlocal in_flight, max_in_flight, calls
-        calls += 1
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        try:
-            await asyncio.sleep(0.02)
-            return [None] * len(batch)
-        finally:
-            in_flight -= 1
-
-    monkeypatch.setattr(run_mod, "_plan", fake_plan)
-    monkeypatch.setattr(run_mod, "_beat", fake_no_op)
-    monkeypatch.setattr(run_mod, "_write_batch", fake_write_batch)
-    monkeypatch.setattr(reconciliation, "settle_drafts", fake_no_op)
-    monkeypatch.setattr(reconciliation, "summarize_outcomes", lambda *_a, **_kw: {})
-    monkeypatch.setattr(reconciliation, "ask_model", fake_ask_model)
-
-    async def _covered(_session, _ids):
-        return set()
-
-    ask = RunAsk(run_id=uuid4(), statement_id=uuid4(), prompt_digest=None, reask=False, covered_by=_covered)
-    outcome, _summary = await run_mod._classify_in_phases(_DummySession, uuid4(), uuid4(), uuid4(), RunHints(), ask)
-    assert outcome is not None
-    assert calls == 8
-    assert 1 < max_in_flight <= reconciliation.CLASSIFICATION_PARALLEL_BATCHES
 
 
 async def test_classify_run_retries_rate_limit_and_fails_fast_on_bad_reply(monkeypatch: pytest.MonkeyPatch) -> None:

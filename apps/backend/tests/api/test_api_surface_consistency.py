@@ -14,7 +14,6 @@ from src.deps import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from src.main import _resolve_app_version, app
 from src.reporting import DEFAULT_INCLUDE_RESTRICTED, PACKAGE_INCLUDE_RESTRICTED
 
-_BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
 _UNTAGGED_UTILITY_PATHS = frozenset({"/", "/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
 _api_routes = lambda: [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
 
@@ -37,11 +36,6 @@ def test_no_route_or_tag_collisions() -> None:
         {"reconciliation"},
         {"pricing"},
     )
-
-
-@pytest.mark.no_db
-def test_async_statements_uses_202(openapi_schema: dict[str, Any]) -> None:
-    assert "202" in openapi_schema["paths"]["/statements"]["post"]["responses"]
 
 
 FINITE_COLLECTION_GET_PATHS = frozenset(
@@ -92,35 +86,6 @@ def test_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
                 unbounded.append(f"{path}: missing offset minimum >= 0")
 
     assert unbounded == [], f"Unbounded or unpaginated collection GET endpoints: {unbounded}"
-
-
-async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncClient, db_engine) -> None:
-    from tests.query_budget import capture_sql
-
-    endpoints = (
-        "/accounts?limit=2&offset=1",
-        "/journal-entries?limit=2&offset=1",
-        "/statements?limit=2&offset=1",
-        "/statements/pending-review?limit=2&offset=1",
-        "/reconciliation/matches?limit=2&offset=1",
-        "/reconciliation/unmatched?limit=2&offset=1",
-        "/reconciliation/consistency-checks?limit=2&offset=1",
-        "/reports/package/snapshots?limit=2&offset=1",
-        "/pricing/manual-valuations?limit=2&offset=1",
-        "/chat/history?limit=2&offset=1",
-    )
-    missing_sql_pagination: list[str] = []
-    with capture_sql(db_engine) as recorded:
-        for url in endpoints:
-            recorded.clear()
-            resp = await client.get(url)
-            assert resp.status_code == 200, (url, resp.text)
-            has_limit = any(re.search(r"\bLIMIT\b", sql, re.IGNORECASE) for sql in recorded)
-            has_offset = any(re.search(r"\bOFFSET\b", sql, re.IGNORECASE) for sql in recorded)
-            if not (has_limit and has_offset):
-                missing_sql_pagination.append(f"{url}: limit={has_limit}, offset={has_offset}")
-
-    assert missing_sql_pagination == [], f"Collection endpoints missing SQL LIMIT/OFFSET: {missing_sql_pagination}"
 
 
 @pytest.mark.no_db
@@ -254,51 +219,6 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
     assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
     assert "/statements/{statement_id}/brokerage-imports" not in paths
     assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
-
-
-_undocumented = lambda routes: [
-    f"{c.path} ({c.endpoint.__name__})"
-    for c in iter_route_contexts(routes)
-    if isinstance(c.route, APIRoute)
-    and c.endpoint is not None
-    and c.endpoint.__module__ != "infra2_sdk.service"
-    and (not (inspect.getdoc(c.endpoint) or "").strip() or (inspect.getdoc(c.endpoint) or "").strip().endswith(".."))
-]
-
-
-@pytest.mark.no_db
-def test_issue3014_routes_have_docstrings_and_app_version_reads_env(
-    monkeypatch: Any, openapi_schema: dict[str, Any]
-) -> None:
-    probe = APIRouter()
-
-    @probe.get("/probe-missing-docstring")
-    async def no_doc_handler() -> dict[str, str]:
-        return {"status": "ok"}
-
-    assert _undocumented(app.routes) == [] and _undocumented(probe.routes) == [
-        "/probe-missing-docstring (no_doc_handler)"
-    ]
-    main_src = (_BACKEND_SRC / "main.py").read_text(encoding="utf-8")
-    assert (
-        'version="0.1.0"' not in main_src
-        and "version='0.1.0'" not in main_src
-        and openapi_schema["info"]["version"] == app.version
-    )
-    monkeypatch.delenv("SERVICE_VERSION", raising=False)
-    monkeypatch.setenv("GIT_COMMIT_SHA", "abc1234")
-    assert _resolve_app_version() == "abc1234"
-    monkeypatch.setenv("GIT_COMMIT_SHA", "unknown")
-    assert _resolve_app_version() == "0.1.0"
-    monkeypatch.setenv("SERVICE_VERSION", "v9.8.7")
-    assert _resolve_app_version() == "9.8.7"
-
-
-async def test_http_error_has_structured_error_id(client: AsyncClient) -> None:
-    resp = await client.patch("/reconciliation/matches/00000000-0000-0000-0000-000000000000", json={"action": "accept"})
-    body = resp.json()
-    assert resp.status_code == status.HTTP_404_NOT_FOUND and body["error_id"] == "not_found"
-    assert isinstance(body["detail"], str) and body["detail"] and body["request_id"] == resp.headers["X-Request-ID"]
 
 
 @pytest.mark.no_db

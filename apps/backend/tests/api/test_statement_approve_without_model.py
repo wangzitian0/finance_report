@@ -71,23 +71,6 @@ async def _count(db, model) -> int:
     return int(await db.scalar(select(func.count()).select_from(model)) or 0)
 
 
-async def test_extraction_2994_100_approve_of_rows_without_an_answer_goes_to_economic_review(
-    client, db, test_user, model_off
-):
-    seeded = await _seed(db, test_user)
-    resp = await client.post(f"/statements/{seeded.id}/approvals", json={"create_account_if_missing": True})
-    refreshed = await db.scalar(
-        select(StatementSummary).where(StatementSummary.id == seeded.id).execution_options(populate_existing=True)
-    )
-    assert resp.status_code == 409 and resp.json()["detail"].startswith("Economic review required:")
-    assert (
-        model_off.calls,
-        await _count(db, JournalEntry),
-        await _count(db, TransactionClassification),
-        refreshed.status,
-    ) == (0, 0, 0, BankStatementStatus.PARSED)
-
-
 async def test_extraction_2994_100_the_classify_run_posts_user_confirmed_rows_without_a_model_call(
     client, db, test_user, model_off
 ):

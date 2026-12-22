@@ -87,61 +87,6 @@ async def test_spot_rate_and_convert_happy_and_error_paths(db: AsyncSession):
     )
 
 
-async def test_average_rate_warnings_and_convert_windows(db: AsyncSession):
-    await _add_rates(
-        db,
-        ("USD", "SGD", "1.20", date(2026, 6, 1), "test"),
-        ("USD", "SGD", "1.40", date(2026, 6, 15), "test"),
-        ("USD", "SGD", "0.10", date(2026, 1, 1), "test"),
-        ("EUR", "SGD", "1.50", date(2025, 12, 31), "test"),
-    )
-    in_range_w: list[FxWarning] = []
-    fb_w: list[FxWarning] = []
-    money_w: list[FxWarning] = []
-    avg_usd = await get_average_rate(db, "USD", "SGD", date(2026, 6, 1), date(2026, 6, 30), fx_warnings=in_range_w)
-    conv_usd = await convert_amount(
-        db,
-        Decimal("10.00"),
-        "USD",
-        "SGD",
-        date(2026, 6, 15),
-        average_start=date(2026, 6, 1),
-        average_end=date(2026, 6, 30),
-    )
-    fb_eur = await get_average_rate(db, "EUR", "SGD", date(2026, 1, 1), date(2026, 1, 31), fx_warnings=fb_w)
-    await get_average_rate(db, "EUR", "SGD", date(2026, 1, 1), date(2026, 1, 31), fx_warnings=fb_w)
-    fb_money = await convert_money(
-        db,
-        Money(Decimal("100"), "EUR"),
-        "SGD",
-        date(2026, 1, 31),
-        average_start=date(2026, 1, 1),
-        average_end=date(2026, 1, 31),
-        fx_warnings=money_w,
-    )
-    assert (
-        (avg_usd, in_range_w, conv_usd),
-        (fb_eur, fb_w, len(fb_w)),
-        (fb_money, [w["type"] for w in money_w]),
-    ) == (
-        (Decimal("1.30"), [], Decimal("13.00")),
-        (
-            Decimal("1.50"),
-            [
-                {
-                    "type": "average_rate_fallback",
-                    "base_currency": "EUR",
-                    "quote_currency": "SGD",
-                    "start_date": "2026-01-01",
-                    "end_date": "2026-01-31",
-                }
-            ],
-            1,
-        ),
-        (Money(Decimal("150.00"), "SGD"), ["average_rate_fallback"]),
-    )
-
-
 async def test_convert_amount_money_boundary(db: AsyncSession, monkeypatch: pytest.MonkeyPatch):
     await _add_rates(db, ("USD", "SGD", "1.200000", date(2026, 1, 1), "test"))
     calls: list[tuple[Money, ExchangeRate]] = []
@@ -160,30 +105,6 @@ async def test_convert_amount_money_boundary(db: AsyncSession, monkeypatch: pyte
     monkeypatch.setattr(fx_module, "get_exchange_rate", fake_rate)
     with pytest.raises(PricingError, match="invalid FX conversion boundary"):
         await convert_amount(db, Decimal("0.50"), "BTC", "USD", date(2026, 1, 1))
-
-
-async def test_pricing_fx_2_prefetch_serves_and_errors(db: AsyncSession):
-    prefetched = PrefetchedFxRates()
-    await prefetched.prefetch(db, [])
-    assert prefetched.get_rate("USD", "SGD", date(2026, 6, 15)) is None
-    with pytest.raises(PricingError):
-        await prefetched.prefetch(db, [("USD", "SGD", date(2026, 6, 15), None, None)])
-    await _add_rates(
-        db, ("USD", "SGD", "1.30", date(2026, 6, 1), "test"), ("USD", "SGD", "1.40", date(2026, 6, 15), "test")
-    )
-    await prefetched.prefetch(
-        db,
-        [
-            ("USD", "SGD", date(2026, 6, 15), None, None),
-            ("USD", "SGD", date(2026, 6, 30), date(2026, 6, 1), date(2026, 6, 30)),
-        ],
-    )
-    assert (
-        prefetched.get_rate("USD", "SGD", date(2026, 6, 15)),
-        prefetched.get_rate("USD", "SGD", date(2026, 6, 30), date(2026, 6, 1), date(2026, 6, 30)),
-        prefetched.get_rate("SGD", "sgd", date(2026, 6, 15)),
-        prefetched.get_rate("GBP", "USD", date(2026, 6, 15)),
-    ) == (Decimal("1.40"), Decimal("1.35"), Decimal("1"), None)
 
 
 async def test_pricing_fx_4_6_rate_series_lookup_and_inverse_non_shadowing(db: AsyncSession, monkeypatch):

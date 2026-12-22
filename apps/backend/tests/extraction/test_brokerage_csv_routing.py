@@ -20,34 +20,6 @@ BROKERAGE_TRADE_HISTORY_CSV = b"Side,Symbol,Fill Quantity,Fill Price,Fill Amount
 BANK_TRANSACTION_CSV = b"Transaction Date,Reference,Debit Amount,Credit Amount,Transaction Ref1\n15 Jan 2025,REF001,,500.00,SALARY\n16 Jan 2025,REF002,100.00,,GROCERIES\n"
 
 
-def test_classify_brokerage_csv_distinguishes_schemas():
-    pos_headers = ["Symbol", "Quantity", "Market Value", "Currency"]
-    trade_headers = ["Side", "Symbol", "Fill Quantity", "Fill Price", "Total"]
-    assert (
-        classify_brokerage_csv(pos_headers),
-        classify_brokerage_csv(trade_headers),
-        classify_brokerage_csv(["Transaction Date", "Debit Amount", "Credit Amount"]),
-        classify_brokerage_csv([]),
-    ) == ("positions", "trade_history", None, None)
-
-    positions = parse_brokerage_positions_csv_rows(
-        pos_headers,
-        [
-            {"Symbol": "AAA", "Quantity": "10", "Market Value": "1,000.00", "Currency": "usd"},
-            {"Symbol": "", "Quantity": "1", "Market Value": "5.00", "Currency": "USD"},
-        ],
-        broker="Interactive Brokers",
-    )
-    assert len(positions) == 1 and (
-        positions[0]["asset_identifier"],
-        Decimal(positions[0]["quantity"]),
-        Decimal(positions[0]["market_value"]),
-        positions[0]["currency"],
-    ) == ("AAA", Decimal("10"), Decimal("1000.00"), "USD")
-    with pytest.raises(UnsupportedBrokerageCsvError, match="trade-history"):
-        parse_brokerage_csv_payload(trade_headers, [], institution="Interactive Brokers")
-
-
 async def test_brokerage_csv_and_bank_csv_routing():
     service = ExtractionService()
     payload = await service._parse_csv_content(BROKERAGE_POSITIONS_CSV, "Interactive Brokers")

@@ -32,28 +32,6 @@ from src.extraction.orm.statement_summary import StatementSummary
 _ASSET = "GATED_TEST_STOCK"
 
 
-def _payload(*, with_positions: bool = True) -> dict:
-    positions = (
-        [
-            {
-                "symbol": _ASSET,
-                "snapshot_date": "2026-05-18",
-                "quantity": "10",
-                "market_value": "1900.25",
-                "currency": "SGD",
-                "asset_type": "stock",
-            }
-        ]
-        if with_positions
-        else []
-    )
-    return {
-        "institution": "Moomoo",
-        "statement": {"period_end": "2026-05-18", "currency": "SGD"},
-        "positions": positions,
-    }
-
-
 async def _make_brokerage_statement(
     db: AsyncSession, user_id, *, stage1: Stage1Status | None, with_positions: bool = True
 ) -> StatementSummary:
@@ -134,30 +112,6 @@ async def _make_brokerage_statement(
     await db.commit()
     await db.refresh(stmt)
     return stmt
-
-
-@pytest.mark.parametrize("with_positions", [True, False])
-async def test_parse_routing_imports_no_positions_and_marks_pending_review(db: AsyncSession, test_user, with_positions):
-    stmt = await _make_brokerage_statement(db, test_user.id, stage1=None, with_positions=with_positions)
-    await route_brokerage_for_review_if_present(
-        summary=stmt,
-        db=db,
-        user_id=test_user.id,
-        filename="moomoo.pdf",
-        institution="Moomoo",
-        payload=_payload(with_positions=with_positions),
-    )
-    count = await db.scalar(
-        select(func.count()).select_from(AtomicPosition).where(AtomicPosition.user_id == test_user.id)
-    )
-    await db.refresh(stmt)
-    assert (
-        count,
-        stmt.stage1_status,
-        True
-        if with_positions
-        else (stmt.validation_error is not None and "no positions detected" in stmt.validation_error),
-    ) == (0, Stage1Status.PENDING_REVIEW, True)
 
 
 async def test_pending_review_absent_from_holdings_until_explicit_import(

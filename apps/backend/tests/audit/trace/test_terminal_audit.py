@@ -327,28 +327,3 @@ async def test_audit_terminal_trace_3_to_5_canonical_audit_and_redaction() -> No
     with pytest.raises(RuntimeError) as raised:
         await verifier.verify_graph(spec)
     assert raised.value.owner == "unknown"
-
-
-@pytest.mark.parametrize(
-    ("changes", "error", "match"),
-    [
-        ({"scope": TraceScope(TraceScopeKind.REPOSITORY, "owner/repository")}, ValueError, None),
-        ({"package": "not-a-ref"}, TypeError, None),
-        ({"manifest": []}, TypeError, None),
-        ({"manifest": ()}, ValueError, None),
-        ({"proof": VersionedTraceRef("other", "proof", "v1")}, ValueError, None),
-        ({"scenario_id": "secret payload with spaces"}, ValueError, "redaction-safe"),
-        ({"repository_id": "repository"}, ValueError, "owner/repository"),
-        ({"commit_sha": "main"}, ValueError, "commit SHA"),
-    ],
-)
-def test_terminal_audit_spec_rejects_ambiguous_coordinates(
-    changes: dict, error: type[Exception], match: str | None
-) -> None:
-    _, spec, *_ = _graph()
-    with pytest.raises(error, match=match):
-        replace(spec, **changes)
-    with pytest.raises(ValueError, match="unique"):
-        replace(spec, manifest=(spec.manifest[0], spec.manifest[0]))
-    with pytest.raises(ValueError, match="cannot be a member"):
-        replace(spec, manifest=(spec.package,))

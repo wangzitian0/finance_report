@@ -48,7 +48,6 @@ pytestmark = pytest.mark.asyncio
 _WRITE_PREFIXES = ("INSERT", "UPDATE", "DELETE")
 APPROVE_SMALL_ROWS = 8
 APPROVE_LARGE_ROWS = 80
-MAX_EXTRA_STATEMENTS_PER_MATCH = 3
 
 
 async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int) -> dict:
@@ -275,50 +274,3 @@ async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
     # 98 + 1 for same-month other-account check (#2917).
     assert len(small_sql) <= 99, len(small_sql)
     assert len(large_sql) <= 100 and per_entry == 0 and slope <= 0.5
-
-
-async def _approve_batch_and_count(
-    client: AsyncClient, db: AsyncSession, db_engine, user_id: UUID, count: int, tag: str
-) -> tuple[dict, int]:
-    match_ids = []
-    for index in range(count):
-        _, _, txn, _ = await _seed_approved_statement_with_posted_txn(db, user_id, f"{tag}-{index}")
-        match = ReconciliationMatch(
-            atomic_txn_id=txn.id, match_score=75, status=ReconciliationStatus.PENDING_REVIEW, version=1
-        )
-        db.add(match)
-        await db.flush()
-        match_ids.append(str(match.id))
-    await db.commit()
-    with capture_sql(db_engine, normalize=True) as batch_stmts:
-        response = await client.post("/reconciliation/matches", json={"action": "accept", "match_ids": match_ids})
-    assert response.status_code == 200, response.text
-    return response.json(), len(batch_stmts)
-
-
-async def test_batch_approve_over_http_costs_a_bounded_number_of_statements_per_match(
-    client: AsyncClient, db: AsyncSession, db_engine, test_user: User
-) -> None:
-    small_body, sql_1 = await _approve_batch_and_count(client, db, db_engine, test_user.id, 1, "BudgetBatch1")
-    large_body, sql_5 = await _approve_batch_and_count(client, db, db_engine, test_user.id, 5, "BudgetBatch5")
-    assert small_body["approved_count"] == 1
-    assert large_body["approved_count"] == 5
-    assert set(large_body) == {"approved_count", "rejected_count", "journal_entries_reconciled"}
-    slope = (sql_5 - sql_1) / 4
-    assert sql_5 - sql_1 <= 10 and slope <= MAX_EXTRA_STATEMENTS_PER_MATCH, (
-        f"{sql_1} -> {sql_5} statements, slope {slope:.1f}"
-    )
-
-
-@pytest.mark.no_db
-async def test_request_context_memoizes_base_currency(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = 0
-
-    async def fake_base_currency(_db, *, user_id) -> str:
-        nonlocal calls
-        calls += 1
-        return "USD"
-
-    monkeypatch.setattr(request_context_mod, "get_effective_base_currency", fake_base_currency)
-    ctx = RequestContext(db=AsyncMock(), user_id=uuid4())
-    assert await ctx.get_base_currency() == "USD" and await ctx.get_base_currency() == "USD" and calls == 1

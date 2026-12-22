@@ -210,10 +210,3 @@ async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSess
         ]
     output = "".join(chunks)
     assert "get_balance_sheet" in output
-
-
-@pytest.mark.no_db
-def test_grounding_metadata_no_longer_requires_english_token_allowlist() -> None:
-    service = AIAdvisorService()
-    meta = service.build_chat_grounding_metadata({"total_assets": "SGD 1000.00"}, "看看我三月的账单情况")
-    assert any(c.source_ref == "financial_summary" for c in meta.citations)

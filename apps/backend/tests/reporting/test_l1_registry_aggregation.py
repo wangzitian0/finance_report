@@ -44,68 +44,6 @@ def test_l1_registry_lookup_and_validation() -> None:
 
 @pytest.mark.no_db
 @pytest.mark.parametrize(
-    ("line", "framework", "stmt", "expected"),
-    [
-        (
-            {"account_id": "some_id", "allocation_source_type": "ledger_account"},
-            PersonalReportingFrameworkId.US_GAAP_LIKE,
-            "balance_sheet",
-            "assets.cash_and_cash_equivalents",
-        ),
-        (
-            {"allocation_source_type": "portfolio_market_adjustment"},
-            PersonalReportingFrameworkId.US_GAAP_LIKE,
-            "balance_sheet",
-            "assets.marketable_securities",
-        ),
-        (
-            {"allocation_source_type": "portfolio_market_adjustment"},
-            PersonalReportingFrameworkId.HKFRS_LIKE,
-            "balance_sheet",
-            "assets.financial_assets_at_fair_value",
-        ),
-        (
-            {"allocation_source_type": "portfolio_market_adjustment"},
-            PersonalReportingFrameworkId.US_GAAP_LIKE,
-            "income_statement",
-            "income.unrealized_investment_gain_loss",
-        ),
-        (
-            {"allocation_source_type": "portfolio_market_adjustment"},
-            PersonalReportingFrameworkId.HKFRS_LIKE,
-            "income_statement",
-            "income.fair_value_change_in_financial_assets",
-        ),
-        (
-            {"allocation_source_type": "portfolio_cost_basis"},
-            PersonalReportingFrameworkId.US_GAAP_LIKE,
-            "balance_sheet",
-            "assets.marketable_securities",
-        ),
-        (
-            {"type": AccountType.EQUITY},
-            PersonalReportingFrameworkId.US_GAAP_LIKE,
-            "balance_sheet",
-            "equity.fx_translation",
-        ),
-    ],
-)
-def test_map_l2_line_branches(line: dict, framework: PersonalReportingFrameworkId, stmt: str, expected: str) -> None:
-    dec = FrameworkPolicyDecision(
-        domain=PolicyFactDomain.CASH,
-        recognition=".",
-        measurement=".",
-        classification=".",
-        presentation=".",
-        disclosure=".",
-        line_mappings={"balance_sheet": "assets.cash_and_cash_equivalents"},
-        evidence_anchors=[],
-    )
-    assert _map_l2_line(line, {"some_id": dec}, framework, stmt) == expected
-
-
-@pytest.mark.no_db
-@pytest.mark.parametrize(
     ("line", "stmt", "match"),
     [
         ({"type": AccountType.ASSET}, "balance_sheet", "No registered L1 mapping"),

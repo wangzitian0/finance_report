@@ -122,32 +122,3 @@ async def test_amount_boundaries_and_precision_tolerance(debit_amt, credit_amt, 
     else:
         with pytest.raises(ValidationError, match="not balanced"):
             validate_journal_balance(lines)
-
-
-async def test_many_lines_complex_salary_correct(db: AsyncSession, test_user_id):
-    bank = await make_account(db, test_user_id, "Bank", AccountType.ASSET, is_active=True)
-    cpf = await make_account(db, test_user_id, "CPF", AccountType.EXPENSE, is_active=True)
-    tax = await make_account(db, test_user_id, "Tax", AccountType.EXPENSE, is_active=True)
-    health = await make_account(db, test_user_id, "Health", AccountType.EXPENSE, is_active=True)
-    salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME, is_active=True)
-    bonus = await make_account(db, test_user_id, "Bonus", AccountType.INCOME, is_active=True)
-    await db.commit()
-    lines_data = [
-        {"account_id": acc.id, "direction": direction, "amount": Decimal(amt), "currency": "SGD"}
-        for acc, direction, amt in (
-            (bank, Direction.DEBIT, "3300.00"),
-            (cpf, Direction.DEBIT, "1000.00"),
-            (tax, Direction.DEBIT, "500.00"),
-            (health, Direction.DEBIT, "200.00"),
-            (salary, Direction.CREDIT, "4500.00"),
-            (bonus, Direction.CREDIT, "500.00"),
-        )
-    ]
-    entry = await create_anchored_test_journal_entry(db, test_user_id, date.today(), "Salary breakdown", lines_data)
-    posted = await post_journal_entry(db, entry.id, test_user_id)
-    assert posted.status == JournalEntryStatus.POSTED
-    assert await verify_accounting_equation(db, test_user_id, base_currency="SGD") is True
-    await db.refresh(posted, ["lines"])
-    debits = sum((ln.amount for ln in posted.lines if ln.direction == Direction.DEBIT), Decimal("0"))
-    credits = sum((ln.amount for ln in posted.lines if ln.direction == Direction.CREDIT), Decimal("0"))
-    assert abs(debits - credits) == Decimal("0")

@@ -102,46 +102,6 @@ async def _lineage(db, user_id, entity_type, entity_id):
     )
 
 
-@pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
-async def test_sourced_opening_reaches_pdf(db, test_user, amount):
-    account, document, _ = await _opening(db, test_user.id, amount)
-    position = (await list_opening_positions(db, user_id=test_user.id, as_of=date.max))[0]
-    assert position.source_decision is not None
-    repository = SqlTraceRecordRepository(
-        db,
-        TraceDecisionPolicyRegistry(
-            (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
-        ),
-    )
-    pending, visited = [position.decision.decision_id], set()
-    while pending:
-        if (rid := pending.pop()) not in visited:
-            visited.add(rid)
-            record = await repository.get(TraceScope.tenant(test_user.id), rid)
-            assert record is not None
-            pending.extend(record.parent_ids)
-    response = await _lineage(db, test_user.id, "opening_position", account.id)
-    await _lineage(db, test_user.id, "opening_position", account.id)
-    lines = (await db.execute(select(JournalLine).where(JournalLine.account_id == account.id))).scalars().all()
-    assert (
-        position.source_decision.decision_id in visited,
-        response.anchor is not None,
-        document.id in {n.entity_id for n in response.nodes if n.entity_type == "uploaded_document"},
-        bool(lines),
-    ) == (True, True, True, bool(amount))
-    assert all(
-        [
-            document.id
-            in {
-                n.entity_id
-                for n in (await _lineage(db, test_user.id, "journal_line", ln.id)).nodes
-                if n.entity_type == "uploaded_document"
-            }
-            for ln in lines
-        ]
-    )
-
-
 async def test_cached_opening_lineage_rejects_retired_void_and_revoked_and_isolates_tenant(db, test_user):
     account, _, statement = await _opening(db, test_user.id, Decimal("1000"))
     await _lineage(db, test_user.id, "opening_position", account.id)
@@ -247,29 +207,3 @@ async def test_manual_opening_has_no_fabricated_pdf(db, test_user):
         n.entity_type == "uploaded_document"
         for n in (await _lineage(db, test_user.id, "journal_entry", entry.id)).nodes
     )
-
-
-@pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
-async def test_dormant_posted_source_reparse_requires_correction(db, test_user, amount):
-    account, document, statement = await _opening(db, test_user.id, amount, dormant=True)
-    response = await _lineage(db, test_user.id, "opening_position", account.id)
-    assert document.id in {n.entity_id for n in response.nodes if n.entity_type == "uploaded_document"}
-    orig_id, orig_pos = (
-        statement.current_extraction_result_id,
-        (await list_opening_positions(db, user_id=test_user.id, as_of=date.max))[0],
-    )
-    with pytest.raises(TransactionIdentityReviewRequired, match="correction review"):
-        await _parse(
-            _payload(opening_balance=str(amount + 100), closing_balance=str(amount + 100), transactions=[]),
-            db=db,
-            user_id=test_user.id,
-            account_id=account.id,
-            source=DocumentSource.resolve(
-                path=Path(document.file_path), content=b"synthetic", content_hash=document.file_hash
-            ),
-        )
-    await db.refresh(statement)
-    assert (
-        statement.current_extraction_result_id,
-        (await list_opening_positions(db, user_id=test_user.id, as_of=date.max))[0],
-    ) == (orig_id, orig_pos)

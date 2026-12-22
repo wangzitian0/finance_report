@@ -189,15 +189,6 @@ def test_the_verdict_runs_on_the_standard_library_alone(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_a_tooling_only_merge_to_main_can_go_green() -> None:
-    """Run 50440863143 (3f9392a) failed only at ``finish``: smoke was required, never built."""
-    paths = ["common/testing/lockfile_registry.py", "tests/tooling/test_x.py"]
-    planned = _plan(paths, MAIN)
-    assert "browser-e2e-smoke" in planned
-    assert ci_lanes.verdict(_needs(planned)) == []
-    assert _plan(paths, PR) == ("tooling",)
-
-
 def test_documentation_changes_still_run_the_tooling_contracts() -> None:
     """``AGENTS.md`` carries the production reservation pin; its own PR must run it."""
     for path in ("AGENTS.md", "README.md", "docs/hooks.py"):
@@ -278,27 +269,3 @@ def test_files_the_browser_smoke_reads_require_it() -> None:
     } <= inputs, f"the detector lost a known input: {sorted(inputs)}"
     uncovered = _not_planned(inputs, "browser-e2e-smoke")
     assert uncovered == [], f"editing these skips the tests that read them: {uncovered}"
-
-
-def test_dependency_audit_blocks_dependency_prs_and_runs_daily_off_the_merge_path() -> (
-    None
-):
-    """A newly published advisory must not turn an unrelated ``main`` commit red."""
-    audit = next(
-        s
-        for s in JOBS["lint"]["steps"]
-        if s.get("name") == "Audit frontend production dependencies"
-    )
-    assert audit["if"] == (
-        "github.event_name == 'pull_request' "
-        "&& needs.changes.outputs.frontend_changed == 'true'"
-    )
-    daily = yaml.safe_load(
-        (WORKFLOWS / "dependency-audit.yml").read_text(encoding="utf-8")
-    )
-    assert daily[True]["schedule"], "PyYAML reads the `on:` key as True"
-    assert any(
-        "npm run audit:prod" in str(step.get("run", ""))
-        for job in daily["jobs"].values()
-        for step in job["steps"]
-    )

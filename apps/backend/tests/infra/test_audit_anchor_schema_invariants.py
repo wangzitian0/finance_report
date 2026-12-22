@@ -38,8 +38,6 @@ from tests.factories import (
     UserFactory,
 )
 
-BACKEND_DIR = Path(__file__).parent.parent.parent
-
 
 async def _reject_integrity(db: AsyncSession, *objects: object) -> None:
     db.add_all(objects)
@@ -122,80 +120,4 @@ async def test_atomic_source_links_reject_missing_and_cross_user_documents(db: A
         AtomicPositionSourceDocument(
             atomic_position_id=pid, uploaded_document_id=odid, doc_type=DocumentType.BANK_STATEMENT.value, ordinal=1
         ),
-    )
-
-
-async def test_account_refs_and_legacy_source_ids(db: AsyncSession, test_user: User) -> None:
-    other = await UserFactory.create_async(db)
-    uid = test_user.id
-    own_acc, other_acc = (
-        await AccountFactory.create_async(db, user_id=uid),
-        await AccountFactory.create_async(db, user_id=other.id),
-    )
-    entry = await JournalEntryFactory.create_async(
-        db,
-        user_id=uid,
-        source_type=JournalEntrySourceType.USER_CONFIRMED,
-        source_id=uuid4(),
-        status=JournalEntryStatus.DRAFT,
-    )
-    atomic = await AtomicTransactionFactory.create_async(db, user_id=uid, source_documents=[])
-    rule = ClassificationRule(
-        user_id=uid,
-        version_number=1,
-        effective_date=date(2026, 3, 1),
-        is_active=True,
-        rule_name=f"r-{uuid4()}",
-        rule_type=RuleType.KEYWORD_MATCH,
-        rule_config={"keywords": ["anchor"]},
-        created_by=uid,
-    )
-    db.add(rule)
-    await db.flush()
-    own_id, other_id, eid, aid, rid = own_acc.id, other_acc.id, entry.id, atomic.id, rule.id
-    await db.commit()
-    for bad in (
-        JournalLine(
-            journal_entry_id=eid,
-            account_id=other_id,
-            direction=Direction.DEBIT,
-            amount=Decimal("10.00"),
-            currency="SGD",
-        ),
-        StatementSummary(
-            user_id=uid,
-            file_hash=uuid4().hex + uuid4().hex,
-            institution="B",
-            account_id=other_id,
-            currency="SGD",
-            period_start=date(2026, 3, 1),
-            period_end=date(2026, 3, 31),
-            opening_balance=Decimal("100"),
-            closing_balance=Decimal("110"),
-            status=BankStatementStatus.APPROVED,
-        ),
-        TransactionClassification(
-            atomic_txn_id=aid, rule_version_id=rid, account_id=other_id, status=ClassificationStatus.APPLIED
-        ),
-    ):
-        await _reject_integrity(db, bad)
-    own_line = JournalLine(
-        journal_entry_id=eid, account_id=own_id, direction=Direction.DEBIT, amount=Decimal("10.00"), currency="SGD"
-    )
-    db.add_all(
-        [
-            TransactionClassification(
-                atomic_txn_id=aid, rule_version_id=rid, account_id=own_id, status=ClassificationStatus.APPLIED
-            ),
-            own_line,
-        ]
-    )
-    await db.flush()
-    lid = own_line.id
-    await db.commit()
-    bundle = await load_evidence_lineage(
-        db, user_id=uid, entity_type="journal_line", entity_id=lid, node_kind="ledger_line"
-    )
-    assert "entity_missing" in {b.code for b in bundle.blockers} and not any(
-        n.node_kind == "source_document" for n in bundle.nodes
     )

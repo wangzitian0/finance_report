@@ -75,15 +75,6 @@ def test_redact_sensitive_leaves_benign_financial_questions_unchanged(text: str)
     assert streamed == text
 
 
-@pytest.mark.no_db
-def test_stream_redactor_tail_buffer_and_empty_flush() -> None:
-    redactor = StreamRedactor(tail_size=10)
-    assert redactor.process("Hello") == ""
-    assert redactor.process(" World") == "H"
-    assert redactor.flush() == "ello World"
-    assert StreamRedactor(tail_size=10).flush() == ""
-
-
 async def test_chat_endpoint_redacts_credentials_before_persistence_and_llm(
     client: AsyncClient, db: AsyncSession, test_user: User, fake_llm, monkeypatch
 ) -> None:

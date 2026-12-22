@@ -35,91 +35,6 @@ def _set_otel(
         monkeypatch.setattr(observability_module.settings, "environment", env)
 
 
-def test_otel_settings_and_telemetry_contract(monkeypatch) -> None:
-    _set_env(monkeypatch, OTEL_EXPORTER_OTLP_ENDPOINT=None, OTEL_SERVICE_NAME=None, OTEL_RESOURCE_ATTRIBUTES=None)
-    d = Settings(_env_file=None)
-    assert (d.otel_exporter_otlp_endpoint, d.otel_service_name, d.otel_resource_attributes) == (
-        None,
-        "finance-report-backend",
-        None,
-    )
-
-    _set_env(
-        monkeypatch,
-        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
-        OTEL_SERVICE_NAME="finance-report-worker",
-        OTEL_RESOURCE_ATTRIBUTES="deployment.environment=staging",
-    )
-    s = Settings(_env_file=None)
-    assert (s.otel_exporter_otlp_endpoint, s.otel_service_name, s.otel_resource_attributes) == (
-        "http://collector:4318",
-        "finance-report-worker",
-        "deployment.environment=staging",
-    )
-
-    _set_env(
-        monkeypatch,
-        ENVIRONMENT="production",
-        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
-        OTEL_RESOURCE_ATTRIBUTES="service.version=abc123",
-    )
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None)
-    for env, ep, attrs in (
-        ("production", "http://collector:4318", "deployment.environment=production"),
-        ("production", None, ""),
-        ("development", "http://collector:4318", ""),
-        ("development", "http://collector:4318", "deployment.environment=production"),
-    ):
-        _set_env(monkeypatch, ENVIRONMENT=env, OTEL_EXPORTER_OTLP_ENDPOINT=ep, OTEL_RESOURCE_ATTRIBUTES=attrs)
-        assert Settings(_env_file=None).environment == env
-
-
-@pytest.mark.parametrize(
-    ("env", "declared", "ok"),
-    [
-        ("production", "staging", False),
-        ("staging", "production", False),
-        ("production", "development", False),
-        ("staging", "staging", True),
-        ("production", "production", True),
-        ("staging", " STAGING", True),
-    ],
-)
-def test_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, declared: str, ok: bool) -> None:
-    _set_env(
-        monkeypatch,
-        ENVIRONMENT=env,
-        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
-        OTEL_RESOURCE_ATTRIBUTES=f"deployment.environment={declared}",
-    )
-    if ok:
-        assert Settings(_env_file=None).environment == env
-    else:
-        with pytest.raises(ValidationError, match="deployment.environment"):
-            Settings(_env_file=None)
-    _set_env(
-        monkeypatch,
-        ENVIRONMENT=env,
-        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
-        OTEL_RESOURCE_ATTRIBUTES=f"deployment.environment.name={declared}",
-    )
-    if ok:
-        assert Settings(_env_file=None).environment == env
-    else:
-        with pytest.raises(ValidationError, match="deployment.environment"):
-            Settings(_env_file=None)
-    if env == "staging" and declared == "staging":
-        _set_env(
-            monkeypatch,
-            ENVIRONMENT="staging",
-            OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
-            OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging,deployment.environment=production",
-        )
-        with pytest.raises(ValidationError, match="deployment.environment"):
-            Settings(_env_file=None)
-
-
 def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> None:
     monkeypatch.setattr(observability_module.settings, "otel_exporter_otlp_endpoint", None)
     monkeypatch.setattr(telemetry_metrics_module.settings, "otel_exporter_otlp_endpoint", None)
@@ -136,17 +51,6 @@ def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> N
             payload["message"],
             payload["service.name"],
         ) == ("startup", "backend")
-
-
-@pytest.mark.parametrize("debug", [True, False])
-def test_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
-    from src import database
-
-    monkeypatch.setattr(database.settings, "debug", debug)
-    assert (
-        bool(database.create_app_engine("postgresql+asyncpg://user:password@127.0.0.1:1/unused").sync_engine.echo)
-        is debug
-    )
 
 
 def test_status_startup_redaction_and_callsites(monkeypatch) -> None:

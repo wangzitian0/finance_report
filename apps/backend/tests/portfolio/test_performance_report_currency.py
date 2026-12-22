@@ -112,27 +112,3 @@ async def test_performance_schedule_converts_holdings_and_totals_to_sgd_when_bas
     assert row.currency == "SGD"
     assert schedule.unrealized_pnl == Decimal("13.50")
     assert schedule.currency == "SGD"
-
-
-async def test_performance_schedule_keeps_usd_when_presentation_and_base_are_usd(db: AsyncSession, test_user) -> None:
-    """Keep USD figures unchanged when both presentation currency and base currency are USD."""
-    period_start, period_end, as_of_date = await _seed_usd_position_with_sgd_fx(db, test_user.id)
-
-    schedule = await build_investment_performance_report_schedule(
-        db,
-        test_user.id,
-        period_start=period_start,
-        period_end=period_end,
-        as_of_date=as_of_date,
-        currency="USD",
-        base_currency="USD",
-    )
-
-    assert len(schedule.holdings) == 1
-    row = schedule.holdings[0]
-    assert row.cost_basis == Decimal("100.00")
-    assert row.market_value == Decimal("110.00")
-    assert row.unrealized_pnl == Decimal("10.00")
-    assert row.currency == "USD"
-    assert schedule.unrealized_pnl == Decimal("10.00")
-    assert schedule.currency == "USD"

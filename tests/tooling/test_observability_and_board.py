@@ -192,8 +192,7 @@ def test_openpanel_analytics_ssot_events_are_emitted_in_apps() -> None:
         ROOT / "apps/frontend/src/lib/observability/analytics.ts"
     ).read_text(encoding="utf-8")
     backend_text = "\n".join(
-        p.read_text(encoding="utf-8")
-        for p in (ROOT / "apps/backend/src").rglob("*.py")
+        p.read_text(encoding="utf-8") for p in (ROOT / "apps/backend/src").rglob("*.py")
     )
     frontend_text = "\n".join(
         p.read_text(encoding="utf-8")
@@ -201,9 +200,7 @@ def test_openpanel_analytics_ssot_events_are_emitted_in_apps() -> None:
         if "__tests__" not in p.parts
     )
     for event_name in sorted(custom_events):
-        in_fe = f'"{event_name}"' in analytics_ts and (
-            event_name in frontend_text
-        )
+        in_fe = f'"{event_name}"' in analytics_ts and (event_name in frontend_text)
         in_be = f'"{event_name}"' in backend_text
         assert in_fe or in_be, (
             f"Declared OpenPanel event {event_name!r} is missing from apps/"

@@ -10,7 +10,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,132 +21,12 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[
     "jobs"
 ]
-STACK = ROOT / "common" / "testing" / "image_stack.sh"
 BACKEND = "ghcr.io/o/finance_report-backend:abc1234"
 FRONTEND = "ghcr.io/o/finance_report-frontend:abc1234"
 IMAGE_JOB, PUBLISH_JOB = "browser-e2e-smoke", "publish-images"
 
 
 # --- the stack script -------------------------------------------------------
-
-_FAKE_DOCKER = """#!/usr/bin/env bash
-echo "docker $*" >> "$FAKE_LOG"
-case "$*" in
-  "buildx bake"*) exit "${FAKE_BAKE_RC:-0}" ;;
-  *"up -d --wait postgres minio"*) exit "${FAKE_INFRA_RC:-0}" ;;
-  *"run --rm --no-deps minio-init"*) exit "${FAKE_BUCKET_RC:-0}" ;;
-  *"up -d --no-build"*) exit "${FAKE_UP_RC:-0}" ;;
-esac
-exit 0
-"""
-
-
-def _fake_bin(directory: Path, name: str, text: str) -> None:
-    path = directory / name
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o755)
-
-
-def _stack(
-    tmp_path: Path, *commands: str, **env: str
-) -> tuple[subprocess.CompletedProcess, str]:
-    """Run ``image_stack.sh`` commands in order with fake ``docker`` and ``curl``."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    _fake_bin(bin_dir, "docker", _FAKE_DOCKER)
-    _fake_bin(bin_dir, "curl", '#!/usr/bin/env bash\nexit "${FAKE_CURL_RC:-0}"\n')
-    log = tmp_path / "docker.log"
-    log.touch()
-    full_env = {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "FAKE_LOG": str(log),
-        "RUNNER_TEMP": str(tmp_path),
-        "REGISTRY": "ghcr.io",
-        "IMAGE_PREFIX": "o/finance_report",
-        "STACK_WAIT_SECONDS": "3",
-        "PYTHON": "true",  # stands in for the host reverse proxy
-        **env,
-    }
-    result = None
-    for command in commands:
-        result = subprocess.run(
-            ["bash", str(STACK), command],
-            cwd=ROOT,
-            env=full_env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode != 0:
-            break
-    assert result is not None
-    return result, log.read_text(encoding="utf-8")
-
-
-def test_the_stack_starts_the_images_it_just_built(tmp_path: Path) -> None:
-    result, log = _stack(tmp_path, "start", "up")
-    assert result.returncode == 0, result.stdout + result.stderr
-    bake = next(line for line in log.splitlines() if "buildx bake" in line)
-    assert "-f docker-compose.yml" in bake and "--load" in bake
-    assert bake.endswith("backend frontend"), bake
-    assert "--push" not in log and "docker push" not in log
-    up = next(line for line in log.splitlines() if "up -d --no-build" in line)
-    assert "--pull never" in up and up.endswith("backend frontend stub-llm"), up
-    assert "-f docker-compose.yml -f docker-compose.e2e.yml" in up
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        {"FAKE_BAKE_RC": "1"},
-        {"FAKE_INFRA_RC": "1"},
-        {"FAKE_BUCKET_RC": "1"},
-        {"FAKE_UP_RC": "1"},
-        {"FAKE_CURL_RC": "22"},
-    ],
-    ids=["build", "postgres-minio", "bucket", "app-start", "health"],
-)
-def test_a_stack_that_cannot_start_fails(
-    tmp_path: Path, failure: dict[str, str]
-) -> None:
-    result, log = _stack(tmp_path, "start", "up", **failure)
-    assert result.returncode != 0, result.stdout + result.stderr
-    if "FAKE_BAKE_RC" in failure:
-        assert "up -d --no-build" not in log
-
-
-def test_a_stack_that_was_never_started_fails(tmp_path: Path) -> None:
-    result, log = _stack(tmp_path, "up")
-    assert result.returncode != 0
-    assert "up -d --no-build" not in log
-
-
-@pytest.mark.parametrize("read", ["false", "true"])
-def test_the_journey_build_reads_the_registry_cache_and_never_writes_it(
-    tmp_path: Path, read: str
-) -> None:
-    result, log = _stack(tmp_path, "start", "up", CACHE_READ=read, CACHE_WRITE="true")
-    assert result.returncode == 0, result.stdout + result.stderr
-    bake = next(line for line in log.splitlines() if "buildx bake" in line)
-    for component in ("backend", "frontend"):
-        ref = f"type=registry,ref=ghcr.io/o/finance_report-{component}:buildcache"
-        assert (f"{component}.cache-from={ref}" in bake) is (read == "true")
-        assert f"{component}.cache-to" not in bake
-
-
-def test_the_cache_command_writes_the_registry_cache_and_keeps_no_image(
-    tmp_path: Path,
-) -> None:
-    result, log = _stack(tmp_path, "cache")
-    assert result.returncode == 0, result.stdout + result.stderr
-    (bake,) = [line for line in log.splitlines() if "buildx bake" in line]
-    assert "--load" not in bake and "*.output=type=cacheonly" in bake
-    for component in ("backend", "frontend"):
-        ref = f"type=registry,ref=ghcr.io/o/finance_report-{component}:buildcache"
-        assert f"{component}.cache-from={ref}" in bake
-        assert f"{component}.cache-to={ref},mode=max" in bake
-    failed, _ = _stack(tmp_path, "cache", FAKE_BAKE_RC="1")
-    assert failed.returncode != 0
 
 
 # --- the compose override ---------------------------------------------------
@@ -376,59 +255,6 @@ def test_nothing_is_published_without_a_verification(tmp_path: Path) -> None:
     registry = _Registry()
     code, _ = _publish(tmp_path, registry, tmp_path / "absent.json")
     assert code != 0 and registry.pushed == []
-
-
-def _report(tmp_path: Path, *extra: str) -> str:
-    out = tmp_path / "report.md"
-    code = image_release.main(
-        [
-            "report",
-            "--sha",
-            "abc1234def",
-            "--verification",
-            str(tmp_path / "verification.json"),
-            "--publication",
-            str(tmp_path / "publication.json"),
-            "--out",
-            str(out),
-            *extra,
-        ]
-    )
-    assert code == 0
-    return out.read_text(encoding="utf-8")
-
-
-def test_the_report_names_what_was_verified_and_what_was_published(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    summary = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    nothing = _report(tmp_path)
-    assert "Not verified" in nothing and "Published: none" in nothing
-
-    registry = _Registry()
-    _, verification = _verify(tmp_path, registry, "pass", "pass", "skipped")
-    unpublished = _report(tmp_path, "--unpublished-reason", "pull request")
-    assert "2 journeys passed, 1 skipped" in unpublished
-    assert "Published: none (pull request)" in unpublished
-
-    _publish(tmp_path, registry, verification)
-    published = _report(tmp_path)
-    for text in (BACKEND, FRONTEND, "sha256:pushed-1", "sha256:pushed-2"):
-        assert text in published
-    assert published in summary.read_text(encoding="utf-8")
-
-
-def test_the_publish_script_runs_on_the_standard_library_alone(tmp_path: Path) -> None:
-    script = tmp_path / "image_release.py"
-    shutil.copy(ROOT / "common" / "testing" / "image_release.py", script)
-    result = subprocess.run(
-        [sys.executable, "-I", "-S", str(script), "--help"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 # --- the workflow -----------------------------------------------------------

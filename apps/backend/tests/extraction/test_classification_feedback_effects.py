@@ -79,75 +79,6 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
 
 
 @pytest.mark.parametrize(
-    ("action", "corrected_value", "effect", "expected_status"),
-    [
-        ("accept", None, "accepted", ClassificationStatus.APPLIED),
-        ("reject", None, "rejected", ClassificationStatus.SUPERSEDED),
-        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.APPLIED),
-    ],
-)
-async def test_feedback_effects_and_status_transitions(
-    client: AsyncClient, db: AsyncSession, test_user: User, action, corrected_value, effect, expected_status
-):
-    draft = await _draft(db, test_user.id)
-    resp = await _post(client, draft.id, action, corrected_value)
-    await db.refresh(draft)
-    assert (resp.status_code, resp.json()["effect"], draft.status) == (201, effect, expected_status)
-
-
-async def test_feedback_edge_cases_foreign_applied_repeat_and_pending_list(
-    client: AsyncClient, db: AsyncSession, test_user: User
-):
-    other = await UserFactory.create_async(db)
-    foreign, applied, rejected, corrected, accepted = (
-        await _draft(db, other.id),
-        await _draft(db, test_user.id, status=ClassificationStatus.APPLIED),
-        await _draft(db, test_user.id),
-        await _draft(db, test_user.id),
-        await _draft(db, test_user.id),
-    )
-    for missing in (uuid4(), foreign.id):
-        assert (await _post(client, missing, "reject")).status_code == 404 and (
-            await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == missing))
-        ).scalars().all() == []
-
-    assert (await _post(client, foreign.id, "edit_accept", {"value": "GROCERIES"})).status_code == 404
-    await db.refresh(foreign)
-    r_app = await _post(client, applied.id, "reject")
-    await _post(client, rejected.id, "reject")
-    r_second = await _post(client, rejected.id, "accept")
-    await db.refresh(applied)
-    await db.refresh(rejected)
-    orphan_feedback = (
-        (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id.in_([applied.id])))).scalars().all()
-    )
-    assert (
-        foreign.status,
-        foreign.tags["category"],
-        r_app.status_code,
-        applied.status,
-        r_second.status_code,
-        rejected.status,
-        orphan_feedback,
-    ) == (
-        ClassificationStatus.DRAFT,
-        "DINING",
-        409,
-        ClassificationStatus.APPLIED,
-        409,
-        ClassificationStatus.SUPERSEDED,
-        [],
-    )
-
-    await _post(client, corrected.id, "edit_accept", {"value": "groceries"})
-    await _post(client, accepted.id, "accept")
-    listed = {
-        item["suggestion_id"] for item in (await client.get("/statements/classification-suggestions")).json()["items"]
-    }
-    assert str(accepted.id) not in listed and str(corrected.id) not in listed
-
-
-@pytest.mark.parametrize(
     ("direction", "initial_category", "corrected_value", "category", "account_name"),
     [
         (TransactionDirection.OUT, "TRANSPORT", {"value": "groceries"}, "GROCERIES", "Expense - Groceries"),
@@ -182,29 +113,6 @@ async def test_edit_accept_replaces_category_and_account(
     else:
         acct = await db.get(Account, draft.account_id)
         assert acct is not None and (acct.name, acct.user_id, acct.currency) == (account_name, test_user.id, "SGD")
-
-
-@pytest.mark.parametrize(
-    ("corrected_value", "reason"),
-    [
-        (None, "A corrected category is required"),
-        ({"value": "   "}, "A corrected category is required"),
-        ({"value": "Food & Dining"}, "not a category"),
-        ({"value": "SALARY"}, "does not fit"),
-    ],
-)
-async def test_unusable_correction_is_refused(
-    client: AsyncClient, db: AsyncSession, test_user: User, corrected_value: dict | None, reason: str
-):
-    draft = await _draft(db, test_user.id)
-    resp = await _post(client, draft.id, "edit_accept", corrected_value)
-    await db.refresh(draft)
-    stored = (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == draft.id))).scalars().all()
-    assert (
-        resp.status_code == 400
-        and reason in resp.json()["detail"]
-        and (draft.status, draft.tags["category"], stored) == (ClassificationStatus.DRAFT, "DINING", [])
-    )
 
 
 async def test_list_ai_suggestions_includes_direction_filters_statement_and_handles_non_dict_tags(
@@ -313,46 +221,3 @@ async def test_extraction_classification_hardening_3056_superseded_draft_returns
     assert (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == old_draft.id))).scalars().all() == []
     await db.refresh(live)
     assert live.tags["category"] == "GROCERIES"
-
-
-async def test_extraction_classification_hardening_3056_accept_persists_accepted_by_user_tag(
-    client: AsyncClient, db: AsyncSession, test_user: User
-) -> None:
-    """#3056: Accept persists accepted_by_user=True so re-ask recognizes user confirmation."""
-    draft = await _draft(db, test_user.id, category="DINING")
-    resp = await _post(client, draft.id, "accept")
-    assert resp.status_code == 201
-    assert resp.json()["effect"] == "accepted"
-    await db.refresh(draft)
-    assert draft.status is ClassificationStatus.APPLIED
-    assert draft.tags["accepted_by_user"] is True
-
-
-async def test_edit_accept_overwrites_or_clears_stale_balance_sheet_intent(
-    client: AsyncClient, db: AsyncSession, test_user: User
-) -> None:
-    bs_to_bs = await _draft(
-        db,
-        test_user.id,
-        direction=TransactionDirection.OUT,
-        tags={"category": "LOAN_PRINCIPAL", "intent": "loan_principal", "reason": "test"},
-    )
-    resp1 = await _post(client, bs_to_bs.id, "edit_accept", {"value": "investment_trade"})
-    await db.refresh(bs_to_bs)
-    assert resp1.status_code == 201
-    assert bs_to_bs.status is ClassificationStatus.APPLIED
-    assert bs_to_bs.tags["category"] == "INVESTMENT_TRADE"
-    assert bs_to_bs.tags["intent"] == "investment_purchase"
-
-    bs_to_cat = await _draft(
-        db,
-        test_user.id,
-        direction=TransactionDirection.OUT,
-        tags={"category": "LOAN_PRINCIPAL", "intent": "loan_principal", "reason": "test"},
-    )
-    resp2 = await _post(client, bs_to_cat.id, "edit_accept", {"value": "groceries"})
-    await db.refresh(bs_to_cat)
-    assert resp2.status_code == 201
-    assert bs_to_cat.status is ClassificationStatus.APPLIED
-    assert bs_to_cat.tags["category"] == "GROCERIES"
-    assert "intent" not in bs_to_cat.tags

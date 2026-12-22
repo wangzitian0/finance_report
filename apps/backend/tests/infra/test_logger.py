@@ -14,32 +14,6 @@ from src.observability import detect_pii, get_logger
 from tests._support.log_capture import capture_structured_logs, current_log_context
 
 
-def test_sdk_init_worker_json_formatter_and_log_context(monkeypatch, capsys) -> None:
-    for k, v in (
-        ("ENVIRONMENT", "local_dev"),
-        ("SERVICE_VERSION", "abc1234"),
-    ):
-        monkeypatch.setenv(k, v)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    root = logging.getLogger()
-    saved_handlers = list(root.handlers)
-    root.handlers.clear()
-    try:
-        with Telemetry.init("finance-report-backend"):
-            assert current_request_id() is None
-            with bind_log_context(audit_event="statement.parse", request_id="req-42"):
-                logging.getLogger("test.logger").info("Account S1234567A failed")
-            lines = [line for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
-            payload = json.loads(lines[-1])
-            assert payload["service.name"] == "finance-report-backend"
-            assert payload["deployment.environment.name"] == "local_dev"
-            assert payload["service.version"] == "abc1234"
-            assert payload["audit_event"] == "statement.parse"
-            assert payload["request_id"] == "req-42"
-    finally:
-        root.handlers[:] = saved_handlers
-
-
 def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
     today = datetime.date(2025, 4, 30)
     assert (

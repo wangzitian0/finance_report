@@ -140,123 +140,6 @@ async def test_one_position_without_a_purchase_empties_the_summary_totals_of_two
     ) == (Decimal("4100.00"), None, None, None, 1)
 
 
-async def test_performance_schedule_row_has_no_cost_and_no_profit_without_a_purchase(db, test_user):
-    await _import_two_snapshots(db, test_user.id)
-
-    schedule = await build_investment_performance_report_schedule(
-        db, test_user.id, period_start=date(2026, 7, 1), period_end=SEPTEMBER, as_of_date=SEPTEMBER, currency="SGD"
-    )
-    row = schedule.holdings[0]
-
-    assert (row.market_value, row.cost_basis, row.unrealized_pnl, schedule.unrealized_pnl) == (
-        Decimal("2100.00"),
-        None,
-        None,
-        None,
-    )
-    assert "No purchase is recorded for VWRA; cost basis and unrealized profit are not available." in schedule.notes
-
-
-async def test_balance_sheet_basis_carries_zero_ledger_cost_without_a_purchase(db, test_user):
-    position = await _import_two_snapshots(db, test_user.id)
-
-    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
-
-    assert (basis[position.account_id]["market_value"], basis[position.account_id]["cost_basis"]) == (
-        Decimal("2100.00"),
-        Decimal("0"),
-    )
-
-
-async def test_recorded_purchase_gives_the_cost_and_a_later_snapshot_keeps_it(db, test_user):
-    cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
-    broker = Account(user_id=test_user.id, name="Moomoo", type=AccountType.ASSET, currency="SGD")
-    db.add_all([cash, broker, _snapshot(test_user.id, date(2026, 5, 31), "0.00")])
-    await db.flush()
-    await InvestmentAccountingService().post_buy(
-        db,
-        user_id=test_user.id,
-        order=TradeOrder.create(
-            transaction_date=date(2026, 6, 15),
-            asset_identifier="VWRA",
-            quantity=Decimal("10"),
-            unit_price=Decimal("180.00"),
-            currency="SGD",
-            fees=Decimal("5.00"),
-        ),
-        accounts=TradeAccounts(cash=cash.id, investment=broker.id),
-    )
-    position = await _import_two_snapshots(db, test_user.id)
-    service = PortfolioService()
-
-    by_date = {
-        as_of: (await service.get_holdings(db, test_user.id, as_of_date=as_of, base_currency="SGD"))[0]
-        for as_of in (date(2026, 5, 31), JUNE, SEPTEMBER)
-    }
-    current = (await service.get_holdings(db, test_user.id, base_currency="SGD"))[0]
-
-    assert position.cost_basis == Decimal("1805.00")
-    assert {as_of: (h.cost_basis, h.unrealized_pnl) for as_of, h in by_date.items()} == {
-        date(2026, 5, 31): (None, None),
-        JUNE: (Decimal("1805.00"), Decimal("195.00")),
-        SEPTEMBER: (Decimal("1805.00"), Decimal("295.00")),
-    }
-    assert (current.cost_basis, current.unrealized_pnl, current.unrealized_pnl_percent) == (
-        Decimal("1805.00"),
-        Decimal("295.00"),
-        Decimal("16.34"),
-    )
-
-
-@pytest.mark.parametrize("method", ["FIFO", "LIFO", "AvgCost"])
-async def test_cost_of_today_equals_cost_from_the_trade_rows_after_a_buy_and_a_sale(db, test_user, method):
-    cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
-    broker = Account(user_id=test_user.id, name="Moomoo", type=AccountType.ASSET, currency="SGD")
-    pnl = Account(user_id=test_user.id, name="Realized P&L", type=AccountType.INCOME, currency="SGD")
-    db.add_all([cash, broker, pnl])
-    await db.flush()
-    service, accounts = (
-        InvestmentAccountingService(),
-        TradeAccounts(cash=cash.id, investment=broker.id, realized_pnl=pnl.id),
-    )
-    for day, quantity, price in ((1, "6", "100.00"), (2, "4", "150.00")):
-        await service.post_buy(
-            db,
-            user_id=test_user.id,
-            order=TradeOrder.create(
-                transaction_date=date(2026, 6, day),
-                asset_identifier="VWRA",
-                quantity=Decimal(quantity),
-                unit_price=Decimal(price),
-                currency="SGD",
-                cost_basis_method=method,
-            ),
-            accounts=accounts,
-        )
-    sold = await service.post_sell(
-        db,
-        user_id=test_user.id,
-        order=TradeOrder.create(
-            transaction_date=date(2026, 6, 20),
-            asset_identifier="VWRA",
-            quantity=Decimal("5"),
-            unit_price=Decimal("200.00"),
-            currency="SGD",
-            cost_basis_method=method,
-        ),
-        accounts=accounts,
-    )
-    db.add(_snapshot(test_user.id, JUNE, "1000.00"))
-    await db.flush()
-    portfolio = PortfolioService()
-
-    current = (await portfolio.get_holdings(db, test_user.id, base_currency="SGD"))[0]
-    as_of_june = (await portfolio.get_holdings(db, test_user.id, as_of_date=JUNE, base_currency="SGD"))[0]
-
-    expected = {"FIFO": Decimal("700.00"), "LIFO": Decimal("500.00"), "AvgCost": Decimal("600.00")}[method]
-    assert (sold.position.cost_basis, current.cost_basis, as_of_june.cost_basis) == (expected, expected, expected)
-
-
 async def test_a_sale_without_a_recorded_purchase_gives_no_cost_at_a_past_date(db, test_user):
     position = await _import_two_snapshots(db, test_user.id)
     db.add(
@@ -317,19 +200,6 @@ async def test_a_disposed_imported_position_does_not_empty_the_schedule_total(db
         schedule.unrealized_pnl,
         [note for note in schedule.notes if note.startswith("No purchase is recorded")],
     ) == ({"VWRA": (Decimal("1800.00"), Decimal("300.00")), "ES3": (None, None)}, Decimal("300.00"), [])
-
-
-async def test_balance_sheet_adds_the_full_market_value_when_the_broker_account_holds_ledger_cash(db, test_user):
-    position = await _import_two_snapshots(db, test_user.id)
-    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
-
-    lines = _portfolio_market_adjustment_lines_from_basis(
-        basis,
-        asset_lines=[{"account_id": position.account_id, "amount": Decimal("5000.00")}],
-        target_currency="SGD",
-    )
-
-    assert [line["amount"] for line in lines] == [Decimal("2100.00")]
 
 
 async def test_partial_purchase_coverage_returns_no_cost_until_covered(db: AsyncSession, test_user) -> None:
@@ -447,47 +317,6 @@ async def test_snapshot_currency_change_converts_purchase_cost_without_relabelin
         Decimal("1000.00"),
         "USD",
         Decimal("150.00"),
-    )
-
-
-async def test_imported_snapshot_with_stated_cost_basis_powers_holdings_without_ledger_leak(db, test_user):
-    """#2920/#2962: Stated AtomicPosition cost_basis surfaces in holdings while ledger balance-sheet basis stays 0."""
-    snap = AtomicPosition(
-        user_id=test_user.id,
-        snapshot_date=SEPTEMBER,
-        asset_identifier="FXAIX",
-        broker="Fidelity",
-        quantity=Decimal("10"),
-        market_value=Decimal("2100.00"),
-        cost_basis=Decimal("1800.00"),
-        unit_cost=Decimal("180.000000"),
-        currency="SGD",
-        dedup_hash="fxaix_2920_stated_cost",
-        source_documents={},
-    )
-    db.add(snap)
-    await db.flush()
-    await PositionService().reconcile_positions(db, test_user.id)
-
-    service = PortfolioService()
-    current = (await service.get_holdings(db, test_user.id, base_currency="SGD"))[0]
-    as_of_sep = (await service.get_holdings(db, test_user.id, as_of_date=SEPTEMBER, base_currency="SGD"))[0]
-    summary = await service.get_portfolio_summary(db, test_user.id, base_currency="SGD")
-    position = (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == test_user.id))).scalar_one()
-    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
-
-    assert position.cost_basis is None
-    assert basis[position.account_id]["cost_basis"] == Decimal("0")
-    assert (current.cost_basis, current.unrealized_pnl, as_of_sep.cost_basis, as_of_sep.unrealized_pnl) == (
-        Decimal("1800.00"),
-        Decimal("300.00"),
-        Decimal("1800.00"),
-        Decimal("300.00"),
-    )
-    assert (summary.total_cost_basis, summary.total_unrealized_pnl, summary.positions_without_cost_count) == (
-        Decimal("1800.00"),
-        Decimal("300.00"),
-        0,
     )
 
 

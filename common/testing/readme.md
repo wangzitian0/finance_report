@@ -6,7 +6,7 @@
 
 ### Execution matrix
 
-[`matrix.py`](./matrix.py) is the SSOT for path -> stage routing (`common/testing/matrix.py`), staging/preview/audit corpora (`common.testing.test_selection --stage ... --run`), and sharding (`python -m common.testing.backend_shard` over `apps/backend/ci/backend-test-durations.json`). `run_pytest` loads [`test_timing.py`](./test_timing.py), which prints one `[test-time] <file>::<test> <phase> <seconds>s <outcome>` line per test (the call; a setup or teardown only from 5 s) and a `[test-running]` line every 30 s that names the tests still running, so the 2000-character log tail of a timed-out gate check holds all core tests and the ones that did not finish. [`db_isolation.py`](./db_isolation.py) is the SSOT for isolated test DB naming, `fcntl.flock`-guarded namespace leases, dirty-table detection, and orphan test DB reaping (`python -m common.testing.db_isolation --all`).
+[`matrix.py`](./matrix.py) is the SSOT for path -> stage routing (`common/testing/matrix.py`), staging/preview/audit corpora (`common.testing.test_selection --stage ... --run`). `run_pytest` loads [`test_timing.py`](./test_timing.py), which prints one `[test-time] <file>::<test> <phase> <seconds>s <outcome>` line per test (the call; a setup or teardown only from 5 s) and a `[test-running]` line every 30 s that names the tests still running, so the 2000-character log tail of a timed-out gate check holds all core tests and the ones that did not finish. [`db_isolation.py`](./db_isolation.py) is the SSOT for isolated test DB naming, `fcntl.flock`-guarded namespace leases, dirty-table detection, and orphan test DB reaping (`python -m common.testing.db_isolation --all`).
 
 ### CI lane plan
 
@@ -46,7 +46,7 @@ Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_p
 
 ### Fast interception
 
-Static contract and toolchain gates run at lint/tooling speed (`python -m common.testing.preflight --tier=static`, `gate_cli.py`) before runtime CI shards execute.
+Static contract and toolchain gates run at lint/tooling speed (`python -m common.testing.preflight --tier=static`, `gate_cli.py`) before the runtime CI jobs execute.
 
 ### Responsibility table
 

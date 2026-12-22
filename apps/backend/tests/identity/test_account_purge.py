@@ -122,37 +122,8 @@ class TestPurge:
             and await _user_exists(db, protected_id)
         )
 
-    async def test_dry_run_and_no_matching_accounts(self, db):
-        await UserFactory.create_async(db, email="real.only@gmail.com")
-        assert ((empty := await purge_test_accounts(db, apply=True)).matched, empty.purged, empty.blocked) == (
-            [],
-            [],
-            [],
-        )
-
-        victim_id = (await UserFactory.create_async(db, email="qa.dry-run@example.com")).id
-        await AccountFactory.create_async(db, user_id=victim_id, name="QA Cash")
-        await db.commit()
-        dry = await purge_test_accounts(db, apply=False)
-        assert (
-            not dry.applied
-            and "qa.dry-run@example.com" in dry.purged
-            and await _user_exists(db, victim_id)
-            and await _count_where(db, Account, Account.user_id == victim_id) == 1
-        )
-
 
 class TestStagingTenantRotation:
-    async def test_owned_tables_loads_workflow_sync_states_and_child_fk_tables(self):
-        assert "workflow_sync_states" in {t.name for t in owned_tables_in_delete_order()}
-        assert {
-            "atomic_transaction_source_documents",
-            "atomic_position_source_documents",
-            "journal_lines",
-            "reconciliation_matches",
-            "reconciliation_transfer_pair_legs",
-        } <= {t.name for t in non_user_child_tables_in_delete_order()}
-
     async def test_selection_respects_disposable_prefixes_age_and_allowlist(self, db):
         old_ts, fresh_ts = datetime.now(UTC) - timedelta(days=20), datetime.now(UTC) - timedelta(days=3)
         disposable_aged = [

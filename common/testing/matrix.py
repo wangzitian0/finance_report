@@ -56,7 +56,6 @@ CI_LIGHTWEIGHT_PREFIXES: tuple[str, ...] = ("docs/",)
 CI_DEFINITION_PATHS: frozenset[str] = frozenset(
     {
         ".github/workflows/ci.yml",
-        "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
         "common/testing/ci_lanes.py",
         "common/testing/image_release.py",

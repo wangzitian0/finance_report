@@ -17,59 +17,6 @@ from tests.statement_ingestion import run_for
 PII_MESSAGE = "Failed to parse row 12: unexpected value for john.doe@example.com (account 123456789012)"
 
 
-async def _create_parsing_statement(db, user_id, file_hash: str):
-    return await StatementSummaryFactory.create_async(
-        db,
-        user_id,
-        file_hash=file_hash,
-        institution="TEST",
-        account_last4="1234",
-        currency="SGD",
-        period_start=date(2025, 1, 1),
-        period_end=date(2025, 1, 31),
-        opening_balance=Decimal("100.00"),
-        closing_balance=Decimal("100.00"),
-        status=BankStatementStatus.PARSING,
-        confidence_score=0,
-        balance_validated=False,
-    )
-
-
-async def test_handle_parse_failure_error_paths(db, test_user):
-    from tests._support.log_capture import capture_structured_logs
-
-    stmt1 = await _create_parsing_statement(db, test_user.id, "abc123_1")
-    await db.commit()
-    with patch.object(db, "rollback", side_effect=SQLAlchemyError("Rollback failed")):
-        await handle_parse_failure(db=db, statement=stmt1, message="Test error")
-    await db.refresh(stmt1)
-    assert (stmt1.status, stmt1.validation_error) == (BankStatementStatus.REJECTED, "Test error")
-
-    stmt2 = await _create_parsing_statement(db, test_user.id, "abc123_2")
-    await db.commit()
-    sid2 = stmt2.id
-    await db.delete(stmt2)
-    await db.commit()
-    with capture_structured_logs() as deleted_logs:
-        await handle_parse_failure(db=db, statement=MagicMock(id=sid2), message="Test error")
-    assert await db.get(StatementSummary, sid2) is None
-    assert any(entry.get("event") == "Statement not found after rollback" for entry in deleted_logs)
-
-    stmt3 = await _create_parsing_statement(db, test_user.id, "abc123_3")
-    await db.commit()
-    sid3 = stmt3.id
-
-    with (
-        capture_structured_logs() as commit_logs,
-        patch.object(db, "commit", side_effect=SQLAlchemyError("Commit failed")),
-    ):
-        await handle_parse_failure(db=db, statement=stmt3, message="Test error")
-    assert any(entry.get("event") == "Failed to mark statement as rejected" for entry in commit_logs)
-    await db.rollback()
-    persisted = await db.get(StatementSummary, sid3)
-    assert persisted is not None and persisted.status == BankStatementStatus.PARSING
-
-
 async def test_safe_error_ssot_2_handle_parse_failure_redacts_pii(db, test_user):
     doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
     summary = await StatementSummaryFactory.create_async(

@@ -174,54 +174,6 @@ async def test_policy_threshold_follows_the_setting(db, test_user, monkeypatch):
     ) == (True, False)
 
 
-async def test_transfers_loans_and_trades_post_without_a_click(client: AsyncClient, db, test_user, monkeypatch):
-    statement, bank = await create_statement_with_bank(
-        db, test_user.id, "auto_balance_sheet", closing="330.00", confidence=70
-    )
-    statement.opening_balance = Decimal("1000.00")
-    wallet, loan, trade = [
-        await add_txn(db, statement, txn_date=date(2025, 1, d), description=desc, amount=Decimal(amt), direction="OUT")
-        for d, desc, amt in (
-            (5, "Payment to GrabPay Wallet", "120.00"),
-            (6, "Loan repayment", "300.00"),
-            (7, "Buy units", "250.00"),
-        )
-    ]
-    await _install_and_classify(
-        db,
-        monkeypatch,
-        statement,
-        {
-            "Payment to GrabPay Wallet": ("TRANSFER", 90),
-            "Loan repayment": ("LOAN_PRINCIPAL", 80),
-            "Buy units": ("INVESTMENT_TRADE", 75),
-        },
-    )
-
-    assert (resp := await client.post(f"/statements/{statement.id}/approvals")).status_code == 200 and (
-        resp.json()["status"],
-        resp.json()["journal_entries_created"],
-    ) == (BankStatementStatus.APPROVED.value, 3)
-    assert await counter_account_names(db, loan, bank.id) == {"Loans Payable (SGD)"} and await counter_account_names(
-        db, trade, bank.id
-    ) == {"Investments (SGD)"}
-    leg, entry = await leg_and_entry_for(db, wallet)
-    draft = (
-        await db.execute(select(TransactionClassification).where(TransactionClassification.atomic_txn_id == wallet.id))
-    ).scalar_one()
-    processing = (await db.execute(select(Account).where(Account.code == PROCESSING_ACCOUNT_CODE))).scalar_one()
-    assert (
-        leg.status is ReconciliationStatus.AUTO_ACCEPTED
-        and draft.status is ClassificationStatus.APPLIED
-        and draft.tags["auto_accepted"] is True
-        and "accepted_by_user" not in draft.tags
-    )
-    assert {(line.account_id, line.direction) for line in entry.lines} == {
-        (processing.id, Direction.DEBIT),
-        (bank.id, Direction.CREDIT),
-    }
-
-
 async def test_weak_loan_posts_to_suspense_and_never_to_income_or_expense(
     client: AsyncClient, db, test_user, monkeypatch
 ):

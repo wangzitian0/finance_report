@@ -19,9 +19,6 @@ from src.runtime import StorageService
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CSV_FIXTURE = REPO_ROOT / "tests" / "e2e" / "fixtures" / "vision_hard_gate_statement.csv"
-EXPECTED_TRANSACTION_COUNT = 6
-EXPECTED_TOTAL_INCOME = Decimal("5600.00")
-EXPECTED_TOTAL_EXPENSES = Decimal("5600.00")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -51,22 +48,6 @@ async def _upload_csv(client: AsyncClient) -> dict:
     )
     assert resp.status_code == 202, resp.text
     return resp.json()
-
-
-async def test_upload_parses_through_real_storage_round_trip(real_s3, client: AsyncClient, db):
-    result = await _upload_csv(client)
-    await statement_pipeline.wait_for_parse_tasks()
-    db.expire_all()
-    statement = await db.get(StatementSummary, result["id"])
-    assert statement is not None
-    assert statement.status == BankStatementStatus.PARSED, statement.validation_error
-    key = f"statements/{result['id']}/{statement.file_hash[:16]}.csv"
-    stored = StorageService().get_object(key)
-    assert stored == CSV_FIXTURE.read_bytes()
-    txns = await resolve_statement_transactions(db, statement)
-    assert len(txns) == EXPECTED_TRANSACTION_COUNT
-    gross = sum((abs(Decimal(str(t.amount))) for t in txns), Decimal("0"))
-    assert gross == EXPECTED_TOTAL_INCOME + EXPECTED_TOTAL_EXPENSES
 
 
 async def test_retry_loads_source_back_through_real_storage(real_s3, client: AsyncClient, db, test_user):

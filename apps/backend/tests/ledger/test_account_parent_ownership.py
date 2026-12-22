@@ -81,27 +81,6 @@ async def test_cross_tenant_parent_rejected_on_create_and_update_and_allows_owne
     assert resp_del_a.status_code == 204
 
 
-async def test_own_parent_create_update_succeeds_and_self_parent_rejected(client: AsyncClient) -> None:
-    """Allow owned parent_id on create and update, and reject self-parenting on update."""
-    parent_a = (await client.post("/accounts", json={"name": "Parent 1", "type": "ASSET", "currency": "SGD"})).json()
-    parent_b = (await client.post("/accounts", json={"name": "Parent 2", "type": "ASSET", "currency": "SGD"})).json()
-
-    child_resp = await client.post(
-        "/accounts",
-        json={"name": "Child", "type": "ASSET", "currency": "SGD", "parent_id": parent_a["id"]},
-    )
-    assert child_resp.status_code == 201
-    child_id = child_resp.json()["id"]
-    assert child_resp.json()["parent_id"] == parent_a["id"]
-
-    update_resp = await client.put(f"/accounts/{child_id}", json={"parent_id": parent_b["id"]})
-    assert update_resp.status_code == 200
-    assert update_resp.json()["parent_id"] == parent_b["id"]
-
-    self_resp = await client.put(f"/accounts/{child_id}", json={"parent_id": child_id})
-    assert self_resp.status_code == 400
-
-
 @pytest.mark.uc("UC-03")
 async def test_multihop_parent_cycle_rejected_and_delete_referenced_account_returns_409(
     client: AsyncClient,

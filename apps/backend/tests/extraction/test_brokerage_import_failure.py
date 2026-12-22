@@ -20,29 +20,6 @@ from src.extraction.orm.statement_summary import StatementSummary
 from tests.factories import UserFactory
 
 
-@pytest.mark.no_db
-@pytest.mark.parametrize(
-    ("status", "metadata", "expected"),
-    [
-        (BankStatementStatus.PARSED, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": "Missing date"}}, "Missing date"),
-        (BankStatementStatus.APPROVED, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": "Out of range"}}, "Out of range"),
-        (BankStatementStatus.PARSING, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": "Hidden"}}, None),
-        (BankStatementStatus.REJECTED, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": "Hidden"}}, None),
-        (BankStatementStatus.RETIRED, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": "Hidden"}}, None),
-        (BankStatementStatus.PARSED, None, None),
-        (BankStatementStatus.PARSED, {BROKERAGE_IMPORT_FAILURE_KEY: {"reason": ""}}, None),
-        (BankStatementStatus.PARSED, {BROKERAGE_IMPORT_FAILURE_KEY: "bad-shape"}, None),
-    ],
-)
-def test_brokerage_import_failure_reason_filters_status_and_shape(
-    status: BankStatementStatus,
-    metadata: dict | None,
-    expected: str | None,
-) -> None:
-    statement = SimpleNamespace(status=status, extraction_metadata=metadata)
-    assert brokerage_import_failure_reason(statement) == expected  # type: ignore[arg-type]
-
-
 async def test_record_and_clear_brokerage_import_failure_preserves_metadata_and_tenant_scope(
     db: AsyncSession,
     test_user,

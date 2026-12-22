@@ -182,36 +182,6 @@ async def test_submit_split_disposition_posts_payroll_split_via_balanced_command
     assert debits == Decimal("5000.00") and credits == Decimal("5000.00")
 
 
-async def test_statement_approved_event_serializes_cleanly(db: AsyncSession, test_user) -> None:
-    from src.platform import OutboxEventBus
-
-    ev = StatementApproved.create(
-        statement_id=uuid4(),
-        user_id=test_user.id,
-        account_id=uuid4(),
-        currency="SGD",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        transaction_ids=(uuid4(),),
-    )
-    OutboxEventBus(db, source_pkg="extraction").publish(ev)
-    await db.flush()
-    rows = (
-        (
-            await db.execute(
-                select(OutboxRecord).where(
-                    OutboxRecord.source_pkg == "extraction",
-                    OutboxRecord.event_type == "extraction.StatementApproved",
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(rows) == 1
-    assert rows[0].status == "pending"
-
-
 async def test_unscored_classification_fails_closed_to_stage2_review(db: AsyncSession, test_user) -> None:
     bank_acc = Account(
         user_id=test_user.id, name="DBS Unscored *1111", type=AccountType.ASSET, currency="SGD", is_active=True

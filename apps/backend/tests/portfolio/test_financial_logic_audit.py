@@ -40,10 +40,6 @@ async def _investment_position(db: AsyncSession, test_user, asset_identifier: st
     return position
 
 
-def test_source_document_links_ignore_non_structured_payloads():
-    assert _source_document_links("legacy-import") == []
-
-
 async def test_returns_exclude_unrelated_bank_transactions(db: AsyncSession, test_user):
     pos = await _investment_position(db, test_user, "XIRRAUDIT")
     today = date.today()

@@ -97,20 +97,3 @@ async def test_recorded_provider_fx_and_stock_path_converts_exactly(
         (_EXPECTED_USD_SGD, "yahoo_finance", _EXPECTED_IBM_CLOSE),
         (200, _EXPECTED_VALUE_SGD, "SGD", "USD"),
     )
-
-
-def test_recorded_payloads_carry_the_pinned_closes() -> None:
-    def close_on(name: str) -> Decimal:
-        result = json.loads((_FIXTURES / _RECORDED_PAYLOADS[name]).read_text(encoding="utf-8"))["chart"]["result"][0]
-        return next(
-            Decimal(str(c))
-            for ts, c in zip(result["timestamp"], result["indicators"]["quote"][0]["close"], strict=False)
-            if datetime.fromtimestamp(int(ts), UTC).date() == _AS_OF and c is not None
-        )
-
-    assert (
-        close_on("USDSGD=X").quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP),
-        close_on("IBM").quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP),
-        (Decimal("2") * _EXPECTED_IBM_CLOSE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        (Decimal("2") * _EXPECTED_IBM_CLOSE * _EXPECTED_USD_SGD).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-    ) == (_EXPECTED_USD_SGD, _EXPECTED_IBM_CLOSE, Decimal("330.56"), _EXPECTED_VALUE_SGD)

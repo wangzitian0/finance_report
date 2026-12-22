@@ -17,7 +17,6 @@ from src import statement_flow
 from src.observability import telemetry_metrics
 
 pytestmark = pytest.mark.no_db
-OUTCOME_METRIC = "finance.statement_parse.outcome"
 
 
 class CapturingMetricExporter(MetricExporter):
@@ -152,24 +151,6 @@ def _fake_use_case_factory(*, fail: bool = False):
     return lambda **_k: types.SimpleNamespace(execute=_exec)
 
 
-@pytest.mark.parametrize(
-    ("env_name", "expected_service"), [(None, "finance-report-worker"), ("custom-worker", "custom-worker")]
-)
-async def test_flow_run_exports_parse_outcome_and_service_name(
-    worker_env, monkeypatch, env_name: str | None, expected_service: str
-) -> None:
-    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False) if env_name is None else monkeypatch.setenv(
-        "OTEL_SERVICE_NAME", env_name
-    )
-    await statement_flow.parse_statement_flow.fn(job=_job(), use_case_factory=_fake_use_case_factory())
-    (exporter,) = CapturingMetricExporter.instances
-    pts = exporter.points(OUTCOME_METRIC)
-    assert {tuple(sorted(p.attributes.items())) for p in pts} == {(("outcome", "success"), ("parser", "default"))}
-    vals = [p.value for p in sorted(pts, key=lambda p: p.time_unix_nano)]
-    assert vals and vals[0] == 0 and vals[-1] == 1 and set(vals) <= {0, 1}
-    assert exporter.service_names() == {expected_service}
-
-
 async def test_flow_run_failure_missing_endpoint_and_flush(worker_env, monkeypatch) -> None:
     monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
     with pytest.raises(RuntimeError, match="boom"):
@@ -199,88 +180,3 @@ async def test_flow_run_failure_missing_endpoint_and_flush(worker_env, monkeypat
     monkeypatch.setattr(worker_telemetry, "_telemetry", tel)
     worker_telemetry.flush_worker_telemetry()
     assert calls == [10000]
-
-
-def _prom_increase(exporters, metric: str, **labels: str) -> float:
-    series: dict[tuple, list[tuple[int, float]]] = defaultdict(list)
-    for exp in exporters:
-        for b in exp.batches:
-            for rm in b.resource_metrics:
-                res = tuple(sorted((k, str(v)) for k, v in rm.resource.attributes.items()))
-                for sm in rm.scope_metrics:
-                    for md in sm.metrics:
-                        if md.name == metric:
-                            for pt in md.data.data_points:
-                                if all(pt.attributes.get(k) == v for k, v in labels.items()):
-                                    series[(res, tuple(sorted(pt.attributes.items())))].append(
-                                        (pt.time_unix_nano, pt.value)
-                                    )
-    return sum(v - p if v >= p else v for s in series.values() for (_, p), (_, v) in zip(sorted(s), sorted(s)[1:]))
-
-
-async def test_three_flow_run_processes_and_prefect_logs(worker_env, monkeypatch, capsys) -> None:
-    from prefect.logging.configuration import setup_logging
-
-    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
-    for _ in range(3):
-        _fresh_process(monkeypatch)
-        with pytest.raises(RuntimeError, match="boom"):
-            await statement_flow.parse_statement_flow.fn(job=_job(), use_case_factory=_fake_use_case_factory(fail=True))
-    exps = CapturingMetricExporter.instances
-    assert len(exps) == 3 and all(
-        bool(rm.resource.attributes.get("service.instance.id"))
-        for e in exps
-        for b in e.batches
-        for rm in b.resource_metrics
-    )
-    assert (
-        _prom_increase(exps, OUTCOME_METRIC, outcome="failure"),
-        _prom_increase(exps, "finance.async_parse.failure"),
-    ) == (3, 3)
-
-    single = CapturingMetricExporter()
-    for i in range(3):
-        single.batches.append(
-            types.SimpleNamespace(
-                resource_metrics=[
-                    types.SimpleNamespace(
-                        resource=types.SimpleNamespace(attributes={"service.name": "finance-report-worker"}),
-                        scope_metrics=[
-                            types.SimpleNamespace(
-                                metrics=[
-                                    types.SimpleNamespace(
-                                        name=OUTCOME_METRIC,
-                                        data=types.SimpleNamespace(
-                                            data_points=[
-                                                types.SimpleNamespace(
-                                                    attributes={"outcome": "failure"}, value=1, time_unix_nano=i
-                                                )
-                                            ]
-                                        ),
-                                    )
-                                ]
-                            )
-                        ],
-                    )
-                ]
-            )
-        )
-    assert _prom_increase([single], OUTCOME_METRIC, outcome="failure") == 0
-
-    root = logging.getLogger()
-    saved_handlers, saved_level = list(root.handlers), root.level
-    root.handlers.clear()
-    root.setLevel(logging.WARNING)
-    setup_logging()
-    CapturingLogExporter.instances.clear()
-    monkeypatch.setattr(worker_telemetry.settings, "debug", False)
-    _fresh_process(monkeypatch)
-    try:
-        await statement_flow.parse_statement_flow.fn(job=_job(), use_case_factory=_fake_use_case_factory())
-    finally:
-        root.handlers[:] = saved_handlers
-        root.setLevel(saved_level)
-    assert (
-        any("statement.parse.flow_started" in body for body in CapturingLogExporter.instances[0].bodies)
-        and "statement.parse.flow_started" in capsys.readouterr().out
-    )

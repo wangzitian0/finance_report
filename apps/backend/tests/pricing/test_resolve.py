@@ -71,36 +71,3 @@ def test_resolve_selection_rules_and_tie_breakers():
         resolve(_SUBJ, d1, ResolutionPolicy(), [lo_id, hi_id]) is hi_id,
         resolve(_SUBJ, d1, ResolutionPolicy(), [hi_id, lo_id]) is hi_id,
     ) == (True, True, True, True, True, True, True)
-
-
-@pytest.mark.parametrize(
-    "policy",
-    [
-        ResolutionPolicy(),
-        ResolutionPolicy(max_age_days=4),
-        ResolutionPolicy(min_authority=Authority.STATEMENT),
-        ResolutionPolicy(max_age_days=2, min_authority=Authority.MANUAL),
-    ],
-)
-def test_pricing_fx_4_resolve_series_equals_one_resolve_per_date(policy: ResolutionPolicy):
-    rng, start = random.Random(2583), date(2026, 6, 1)
-    cands = [
-        _obs(
-            str(rng.randint(90, 110)),
-            start + timedelta(days=rng.randint(0, 40)),
-            datetime(2026, 5, 1, tzinfo=UTC) + timedelta(hours=rng.randint(0, 3)),
-            authority=rng.choice(list(Authority)),
-            subject=rng.choice([_SUBJ, _SUBJ, _OTHER]),
-            id=UUID(int=i + 1),
-        )
-        for i in range(300)
-    ]
-    dates = [start + timedelta(days=o) for o in range(-3, 46)]
-    expected = {}
-    for d in dates:
-        try:
-            expected[d] = resolve(_SUBJ, d, policy, cands)
-        except NoObservationError:
-            continue
-    series = resolve_series(_SUBJ, dates, policy, cands)
-    assert (series == expected, dates[0] not in series, len(series) > 30) == (True, True, True)

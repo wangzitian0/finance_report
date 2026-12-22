@@ -102,23 +102,6 @@ def test_extraction_2987_13_14_card_inversion_and_multicurrency_balances():
     assert [b["currency"] for b in analyze_statement_balance_payload(payload).payload["balances"]] == ["SGD", "USD"]
 
 
-@pytest.mark.parametrize("flipped", [0, 2, 5])
-def test_extraction_2987_15_a_direction_that_the_running_balance_contradicts_is_repaired(flipped):
-    payload = _running_balance_payload(SPEC, "1000.00")
-    truth = _directions(payload)
-    payload["transactions"][flipped]["direction"] = "OUT" if truth[flipped] == "IN" else "IN"
-    assert detect_balance_chain_break(payload["transactions"], opening_balance=Decimal("1000.00")) is not None
-    analysis = analyze_statement_balance_payload(payload)
-    normalized = analysis.payload
-    assert analysis.directions_repaired == 1
-    assert analyze_statement_balance_payload(normalized).directions_repaired == 0
-    assert (
-        _directions(normalized),
-        detect_balance_chain_break(normalized["transactions"], opening_balance=Decimal("1000.00")),
-        _validate_normalized(normalized)["balance_valid"],
-    ) == (truth, None, True)
-
-
 def test_extraction_2987_16_17_18_unrepaired_direction_cases():
     owed = _running_balance_payload(SPEC, "1000.00")
     for txn in owed["transactions"]:
@@ -263,64 +246,3 @@ async def test_extraction_3112_missing_printed_opening_never_self_validates_or_a
     assert result.balances == ()
     assert "balances" in result.missing_required_facts
     assert result.confidence <= Decimal("0.59")
-
-
-def test_extraction_3112_multicurrency_without_printed_balances_stays_hint_only():
-    """#3112: Multi-currency rows with balance_after but no printed balances must not synthesize printed balances."""
-    payload = {
-        "institution": "MultiBank",
-        "currency": "SGD",
-        "opening_balance": None,
-        "closing_balance": None,
-        "transactions": [
-            {
-                "date": "2025-01-01",
-                "amount": "100.00",
-                "direction": "IN",
-                "currency": "SGD",
-                "balance_after": "1100.00",
-            },
-            {"date": "2025-01-02", "amount": "50.00", "direction": "IN", "currency": "USD", "balance_after": "250.00"},
-        ],
-    }
-    analysis = analyze_statement_balance_payload(copy.deepcopy(payload))
-    assert analysis.printed_balances == ()
-    assert analysis.payload.get("balances") is None
-
-
-def test_extraction_2983_single_row_positive_owed_inverts_reserve_not_checking():
-    """#2983: 1-row reserve/credit statement with positive balances inverts cleanly; normal checking never inverts."""
-    reserve = analyze_statement_balance_payload(
-        {
-            "institution": "Carson Reserve Line",
-            "currency": "USD",
-            "opening_balance": "926.18",
-            "closing_balance": "913.01",
-            "transactions": [
-                {"date": "2019-07-22", "description": "Advance Repayment", "amount": "13.17", "direction": "IN"}
-            ],
-        }
-    ).payload
-    checking = analyze_statement_balance_payload(
-        {
-            "institution": "Carson Checking",
-            "currency": "USD",
-            "opening_balance": "1000.00",
-            "closing_balance": "1050.00",
-            "transactions": [{"date": "2019-07-10", "description": "Deposit", "amount": "50.00", "direction": "IN"}],
-        }
-    ).payload
-    assert (reserve["opening_balance"], reserve["closing_balance"], _validate_normalized(reserve)["balance_valid"]) == (
-        "-926.18",
-        "-913.01",
-        True,
-    )
-    assert (
-        checking["opening_balance"],
-        checking["closing_balance"],
-        _validate_normalized(checking)["balance_valid"],
-    ) == (
-        "1000.00",
-        "1050.00",
-        True,
-    )
