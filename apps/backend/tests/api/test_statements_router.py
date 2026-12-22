@@ -327,6 +327,37 @@ async def test_approve_statement_rejects_stale_source_result_digest(client: Asyn
     assert fresh_resp.status_code == status.HTTP_200_OK
 
 
+@pytest.mark.parametrize(
+    ("has_doc", "storage_err", "expected_status"),
+    [
+        (True, False, status.HTTP_200_OK),
+        (False, False, status.HTTP_404_NOT_FOUND),
+        (True, True, status.HTTP_502_BAD_GATEWAY),
+    ],
+)
+async def test_get_statement_document_streams_and_handles_errors(
+    client: AsyncClient, db, test_user, monkeypatch, has_doc, storage_err, expected_status
+):
+    statement = await add_statement(db, test_user.id, f"hash_doc_{has_doc}_{storage_err}", confidence=75)
+    if has_doc:
+        await seed_uploaded_document(
+            db, statement, file_path="statements/doc/preview.pdf", original_filename="moomoo.pdf"
+        )
+    await db.commit()
+    if storage_err:
+        failing_storage(monkeypatch, method="get_object")
+    else:
+        monkeypatch.setattr("src.routers.statements.StorageService", DummyStorage)
+    resp = await client.get(f"/statements/{statement.id}/document")
+    assert resp.status_code == expected_status
+    if expected_status == status.HTTP_200_OK:
+        assert (
+            resp.content == b"dummy content"
+            and resp.headers["content-type"].startswith("application/pdf")
+            and resp.headers["content-disposition"] == "inline"
+        )
+
+
 async def test_list_and_transactions_flow(client: AsyncClient, monkeypatch, storage_stub, test_user):
     _patch_parse_document(
         monkeypatch,

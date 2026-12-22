@@ -56,6 +56,14 @@ async def test_effective_accessor_falls_back_to_env_default(db: AsyncSession, te
         await set_base_currency(db, "USD", user_id=uuid4())
 
 
+async def test_invalid_currency_returns_422_and_is_not_persisted(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    response = await client.put("/users/me/settings/base-currency", json={"base_currency": "XYZ"})
+    assert response.status_code == 422
+    assert await get_effective_base_currency(db, user_id=test_user.id) == Currency(settings.base_currency).code
+
+
 @pytest.mark.uc("UC-02")
 async def test_audit_39_6_put_changes_only_the_callers_base_currency(client: AsyncClient, db: AsyncSession) -> None:
     default = Currency(settings.base_currency).code

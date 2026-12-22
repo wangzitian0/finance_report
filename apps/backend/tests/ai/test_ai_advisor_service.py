@@ -418,6 +418,31 @@ async def test_advisor_context_sources_and_degradation(
     )
 
 
+def test_prompt_consumes_structured_advisor_facts_without_trusting_blocked_state() -> None:
+    prompt = get_ai_advisor_prompt(
+        {
+            "total_assets": "SGD 100.00",
+            "total_liabilities": "SGD 0.00",
+            "equity": "SGD 100.00",
+            "advisor_context": '{"report_readiness":{"state":"blocked","trusted":false},"suggestions":[{"confidence_tier":"blocked","limitation":"review first"}]}',
+            "advisor_suggestions": "Report readiness is blocked [blocked]",
+        },
+        "en",
+    )
+    assert all(
+        s in prompt
+        for s in (
+            "Structured advisor facts",
+            "Blocked reports are not trusted",
+            "stale, unreviewed, unsupported, or manual-trusted data must keep its limitation",
+            "Report readiness is blocked [blocked]",
+        )
+    )
+    assert AIAdvisorService()._jsonable(
+        {"amounts": [Decimal("12.34")], "as_of": date(2026, 1, 31), "account_type": AccountType.ASSET}
+    ) == {"amounts": ["12.34"], "as_of": "2026-01-31", "account_type": "ASSET"}
+
+
 async def test_chat_stream_redacts_sensitive_numbers_before_provider_and_persistence(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -256,6 +256,59 @@ async def test_manual_journal_api_attestation_and_legacy_rows(client: AsyncClien
     assert await _find_existing_entry(db, user_id=test_user.id, transaction_id=legacy.source_id) is None
 
 
+def _reverse_unordered_journal_line_reads(state: ORMExecuteState) -> Result | None:
+    stmt = state.statement
+    if (
+        state.is_select
+        and isinstance(stmt, Select)
+        and not stmt._order_by_clauses
+        and any(col.get("expr") is JournalLine for col in stmt.column_descriptions)
+    ):
+        return state.invoke_statement(statement=stmt.order_by(JournalLine.line_no.desc()))
+    return None
+
+
+@contextmanager
+def _reverse_line_reads() -> Iterator[None]:
+    event.listen(Session, "do_orm_execute", _reverse_unordered_journal_line_reads)
+    try:
+        yield
+    finally:
+        event.remove(Session, "do_orm_execute", _reverse_unordered_journal_line_reads)
+
+
+async def test_post_order_and_decimal_scale_invariants(client: AsyncClient, db: AsyncSession, test_user) -> None:
+    debit = await make_account(db, test_user.id, f"checking {uuid4()}", AccountType.ASSET)
+    credit = await make_account(db, test_user.id, f"equity {uuid4()}", AccountType.EQUITY)
+    usd = await make_account(db, test_user.id, f"usd {uuid4()}", AccountType.ASSET, "USD")
+    sgd = await make_account(db, test_user.id, f"sgd {uuid4()}", AccountType.INCOME, "SGD", commit=True)
+
+    _, r1 = await _post_draft(client, debit.id, credit.id, "Checking Deposit", "1000.00", "1000.00")
+    draft1 = r1.json()["id"]
+    with _reverse_line_reads():
+        assert [
+            ln.account_id
+            for ln in await db.scalars(select(JournalLine).where(JournalLine.journal_entry_id == UUID(draft1)))
+        ] == [credit.id, debit.id]
+        posted = await client.post(f"/journal-entries/{draft1}/postings")
+    assert posted.status_code == 200 and [ln["account_id"] for ln in posted.json()["lines"]] == [
+        str(debit.id),
+        str(credit.id),
+    ]
+
+    _, r2 = await _post_draft(client, usd.id, sgd.id, "Short decimals", "100", "135", "USD", "SGD", fx_rate="1.35")
+    assert (await client.post(f"/journal-entries/{r2.json()['id']}/postings")).json()["status"] == "posted"
+    for match, data in (
+        ("more than 2 decimal places", [{"account_id": usd.id, "amount": Decimal("1.234")}]),
+        (
+            "more than 6 decimal places",
+            [{"account_id": usd.id, "amount": Decimal("1"), "fx_rate": Decimal("1.1234567")}],
+        ),
+    ):
+        with pytest.raises(ValidationError, match=match):
+            anchored_posting._at_stored_scale(data)
+
+
 async def test_submit_anchored_journal_entries_batch_validates_and_rejects_superseded(
     db: AsyncSession, test_user
 ) -> None:

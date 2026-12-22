@@ -35,3 +35,20 @@ def test_counter_key_accepts_valid() -> None:
             for value in ("report.generated", "statement.uploaded", "a.b.c", "user.signed_in")
         )
     )
+
+
+def test_counter_key_rejects_invalid() -> None:
+    invalid = [
+        "",
+        "report",
+        "Report.Generated",
+        "report..generated",
+        ".report",
+        "report.",
+        "report generated",
+        "report-generated",
+        "1report.generated",
+    ]
+    for value in invalid:
+        with pytest.raises(InvalidCounterKeyError):
+            CounterKey(value)

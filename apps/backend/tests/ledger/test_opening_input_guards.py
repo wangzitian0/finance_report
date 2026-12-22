@@ -17,6 +17,41 @@ from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.ledger._ledger_helpers import make_account
 
 
+@pytest.mark.parametrize(
+    "case", ["empty", "foreign", "system", "inactive", "numeric", "currency", "tiny_fx", "missing_emitter"]
+)
+async def test_opening_invalid_inputs_leave_no_stock(db, test_user, case: str) -> None:
+    account = await make_account(
+        db,
+        test_user.id,
+        "Guarded stock",
+        AccountType.ASSET,
+        "USD" if case == "tiny_fx" else "SGD",
+        is_system=case == "system",
+        is_active=case != "inactive",
+    )
+    balances = (
+        {}
+        if case == "empty"
+        else {uuid4() if case == "foreign" else account.id: 1 if case == "numeric" else Decimal("100")}
+    )
+    kwargs = {"source_decision_id": uuid4()} if case == "missing_emitter" else {}
+    with pytest.raises(ValidationError):
+        await initialize_opening_positions(
+            db,
+            test_user.id,
+            entry_date=date(2026, 1, 1),
+            balances=balances,
+            currency="USD" if case in {"currency", "tiny_fx"} else "SGD",
+            base_currency="SGD",
+            fx_rates={"USD": Decimal("0.00000001")},
+            **kwargs,
+        )
+    assert (
+        await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)) == 0
+    )
+
+
 async def test_historical_anchored_opening_is_not_recreated(db, test_user) -> None:
     asset = await make_account(db, test_user.id, "Legacy bank", AccountType.ASSET)
     equity = await make_account(db, test_user.id, "Legacy equity", AccountType.EQUITY, is_system=True)
