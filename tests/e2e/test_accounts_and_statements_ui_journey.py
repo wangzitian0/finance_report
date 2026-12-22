@@ -7,6 +7,7 @@ from tests.benchmarks.statement_generators import generate_standard_operations_c
 from tests.e2e._journey_helpers import get_url, setup_runner_page
 
 
+@pytest.mark.uc("UC-03")
 @pytest.mark.e2e
 async def test_accounts_surface_and_balance_display(page: Page) -> None:
     await setup_runner_page(
@@ -41,6 +42,7 @@ async def test_accounts_surface_and_balance_display(page: Page) -> None:
     await expect(page.get_by_text("UI Created Clearing Account")).to_be_visible(timeout=10000)
 
 
+@pytest.mark.uc("UC-13")
 @pytest.mark.e2e
 async def test_statement_detail_and_review_surface(page: Page) -> None:
     stmt_id = await setup_runner_page(

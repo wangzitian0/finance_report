@@ -82,6 +82,7 @@ async def test_invalid_currency_returns_422_and_is_not_persisted(
     assert await get_effective_base_currency(db, user_id=test_user.id) == Currency(settings.base_currency).code
 
 
+@pytest.mark.uc("UC-02")
 async def test_audit_39_6_put_changes_only_the_callers_base_currency(client: AsyncClient, db: AsyncSession) -> None:
     default = Currency(settings.base_currency).code
     target = "EUR" if default != "EUR" else "USD"
@@ -98,6 +99,7 @@ async def test_audit_39_6_put_changes_only_the_callers_base_currency(client: Asy
     assert operator_row is None
 
 
+@pytest.mark.uc("UC-02")
 async def test_audit_39_8_usd_user_reports_and_revaluation_use_user_effective_base_currency(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:

@@ -234,6 +234,7 @@ async def test_discover_fx_conversions(db: AsyncSession, test_user, ambiguous: b
         assert discovered[0].pair.implied_rate == Decimal("1.36")
 
 
+@pytest.mark.uc("UC-30")
 async def test_sequential_fx_transfer_pairing_and_settlement_clears_1199(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     usd_bank = Account(user_id=uid, name="USD Checking", type=AccountType.ASSET, currency="USD")

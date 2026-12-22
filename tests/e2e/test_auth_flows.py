@@ -20,6 +20,7 @@ AUTH_LANDING_URL_PATTERN = re.compile("/(?:dashboard)?(?:[?#].*)?$")
 LOGIN_URL_PATTERN = re.compile(r"/login(?:[?#].*)?$")
 
 
+@pytest.mark.uc("UC-01")
 @pytest.mark.e2e
 async def test_registration_login_logout_and_tenant_isolation(page: Page) -> None:
     email = f"e2e-test-{uuid.uuid4().hex[:8]}@example.com"

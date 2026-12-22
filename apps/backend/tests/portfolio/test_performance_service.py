@@ -174,6 +174,7 @@ async def test_returns_with_portfolio_transactions(db: AsyncSession, test_user, 
     ) == (True, True, True, True, True, True, True)
 
 
+@pytest.mark.uc("UC-39")
 async def test_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, investment_account):
     start = date.today() - timedelta(days=365)
     await _flush(
@@ -187,6 +188,7 @@ async def test_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, inves
     assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), mwr == xirr) == (True, True)
 
 
+@pytest.mark.uc("UC-39")
 async def test_time_weighted_return_matches_snapshot_period(db: AsyncSession, test_user, investment_account):
     start, end = date.today() - timedelta(days=30), date.today()
     await _flush(

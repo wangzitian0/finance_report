@@ -43,6 +43,7 @@ async def _seed_user(db: AsyncSession, uid, prefix: str, cap: str, sal: str) -> 
         await post_journal_entry(db, entry.id, uid)
 
 
+@pytest.mark.uc("UC-01")
 async def test_reports_exclude_other_users_entries(db: AsyncSession, test_user: User, test_database_url: str) -> None:
     user_a = test_user.id
     user_b = (await UserFactory.create_async(db)).id

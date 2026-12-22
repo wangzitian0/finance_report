@@ -104,6 +104,7 @@ async def _failed_first_run(db, user, statement_id):
     return first.id
 
 
+@pytest.mark.uc("UC-10")
 async def test_post_runs_starts_a_rerun_with_hints_and_digest(client, db, monkeypatch, storage_stub, test_user):
     statement = await _statement(db, test_user)
     first_id = await _failed_first_run(db, test_user, statement.id)

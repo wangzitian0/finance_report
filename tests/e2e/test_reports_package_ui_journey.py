@@ -41,6 +41,7 @@ DISPOSITIONS = {
 }
 
 
+@pytest.mark.uc("UC-46", "UC-47")
 @pytest.mark.e2e
 async def test_reports_package_snapshot_freeze_and_tax_zip_download(page: Page, tmp_path: Path) -> None:
     """Compact core_e2e proof: snapshot freeze on /reports?tab=package + Tax ZIP download + manifest.json SHA-256."""

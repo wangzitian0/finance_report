@@ -50,6 +50,7 @@ async def test_bad_dates_cannot_hide_offsetting_transactions(bad_date):
         await _parse(payload)
 
 
+@pytest.mark.uc("UC-08")
 @pytest.mark.parametrize("conflict", [None, "balance", "account"])
 def test_paged_currency_and_account_conservation(conflict):
     parts = [
@@ -198,10 +199,12 @@ async def test_bank_vs_brokerage_payload_routing(overrides, expected_brokerage):
     )
 
 
+@pytest.mark.uc("UC-10")
 async def test_reparse_preserves_history_and_current_membership(db, test_user, monkeypatch):
     await verify_reparse_preserves_history(db, test_user, monkeypatch)
 
 
+@pytest.mark.uc("UC-10")
 async def test_posted_source_cannot_be_silently_superseded(db, test_user):
     await verify_posted_cannot_be_superseded(db, test_user)
 

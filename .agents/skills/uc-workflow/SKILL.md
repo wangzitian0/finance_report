@@ -11,7 +11,7 @@ See `docs/agents/orchestration.md` (work order), `common/testing/tdd.md` (two-la
 
 ## Step 0 — route to the right axis
 
-- **End-to-end business user cases (`UC-01`..`UC-50`)**: specify `UC:` and `Driving Domain:` in your issue/PR, and cover the journey in `tests/e2e/` or `tests/benchmarks/`.
+- **End-to-end business user cases (`UC-01`..`UC-50`)**: look the case up in `common/meta/data/user_cases.yaml`, specify `UC:` and `Driving Domain:` in your issue/PR, cover the journey in `tests/e2e/` or `tests/benchmarks/`, and mark the test that asserts the behaviour with `@pytest.mark.uc("UC-05")`. Never mark a test that does not assert it; `python -m common.testing.uc_report` shows which cases have proof.
 - **Foundation work (`security` or `platform`)**: specify `Domain: security` or `Domain: platform` directly without inventing fake `UC-xx` entries, and update `common/platform/readme.md` or the owning security spec as appropriate.
 - **Package contracts and specs**: update `common/<pkg>/readme.md` (and `common/<pkg>/contract/` or `common/<pkg>/conformance/` when used). Never duplicate test tables into markdown docs.
 

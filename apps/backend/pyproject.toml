@@ -108,6 +108,7 @@ markers = [
     "no_db: Pure tests that must not initialize the autouse database fixture",
     "db: Tests requiring database access",
     "vcr: Tests replaying recorded HTTP cassettes via pytest-recording",
+    "uc(id): user case(s) the test proves, from common/meta/data/user_cases.yaml",
 ]
 
 # A test that never returns must fail by name inside the PR budget, not at the 15-minute

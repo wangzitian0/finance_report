@@ -10,6 +10,7 @@ from src.reporting import EquationDiagnosticCategory, diagnose_equation_imbalanc
 from tests.reporting._report_fixtures import make_entry, seed_accounts
 
 
+@pytest.mark.uc("UC-43")
 @pytest.mark.parametrize(
     ("delta", "drafts", "multi", "expected_bal", "expected_cat", "action_contains", "action_excludes"),
     [
@@ -46,6 +47,7 @@ def test_flow_24_diagnostics_categories(
         assert res.details == {"delta": str(delta)}
 
 
+@pytest.mark.uc("UC-43")
 async def test_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_reports_unclassified_discrepancy(
     client: AsyncClient, db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:

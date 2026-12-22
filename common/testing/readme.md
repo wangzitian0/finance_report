@@ -17,6 +17,18 @@
 - A planned job's prerequisite jobs are planned too.
 - A file that a lane's tests read requires that lane, wherever the file lives.
 
+### Test board
+
+Facts about the test suite. None of it is a merge gate. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
+
+A `uc` mark is a claim that the test asserts what the case title names. A test that may skip or is expected to fail is not counted as proof.
+
+- `python -m common.testing.uc_report`: proof per user case (`common/meta/data/user_cases.yaml`), from `@pytest.mark.uc` claims, by layer and stage.
+- `python -m common.testing.false_green`: counts of test shapes that can pass without proof; each counter is defined in the module.
+- `python -m common.testing.mutation_report`: a seeded mutation sample of every business domain, run by hand or by the `Mutation Report` workflow; the first measurement is in `common/testing/data/mutation_baseline.json`.
+
+The `Tooling Tests` job writes the first two to its job summary and the `test-board` artifact, with the delta against the newest `main` artifact (`board_baseline.py`) or the words `no baseline`.
+
 ### Package declaration protocol
 
 Domain packages verify invariants through focused backend/frontend tests, while `tests/e2e/` and `tests/benchmarks/` cover end-to-end business journeys.

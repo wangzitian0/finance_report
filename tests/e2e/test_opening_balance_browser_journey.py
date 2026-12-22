@@ -30,6 +30,7 @@ async def _balance_sheet(page: Page, as_of_date: str) -> dict:
     return await resp.json()
 
 
+@pytest.mark.uc("UC-04")
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_opening_balance_recorded_through_browser(authenticated_page_unique: Page, record_property) -> None:

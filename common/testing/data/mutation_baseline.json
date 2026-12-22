@@ -1,0 +1,16 @@
+{
+  "measured_on": "2026-12-22",
+  "commit": "f8826c8",
+  "note": "First measurement: 30 mutants per domain in selected modules of five domains, full unit/API suite; 150 sampled, 5 import-breaking ones excluded. mutation_report samples every module of nine domains, so its rates are not directly comparable.",
+  "sampled": 150,
+  "excluded_import_breaking": 5,
+  "suite_tests": 2207,
+  "total": {"caught": 94, "scored": 145},
+  "domains": {
+    "ledger": {"caught": 21, "scored": 30},
+    "reconciliation": {"caught": 22, "scored": 30},
+    "extraction": {"caught": 16, "scored": 30},
+    "reporting": {"caught": 18, "scored": 25},
+    "portfolio": {"caught": 17, "scored": 30}
+  }
+}

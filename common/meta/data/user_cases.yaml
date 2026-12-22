@@ -1,0 +1,204 @@
+# User cases of the product: what the test board measures proof against.
+# Fields: id, title, level (core | edge), domain (the package that owns the behaviour).
+# A test claims a user case with @pytest.mark.uc("UC-05"); see common/testing/uc_report.py.
+user_cases:
+- id: UC-01
+  title: "Multi-Tenant Registration, Login & Session Isolation"
+  level: core
+  domain: identity
+- id: UC-02
+  title: "Base Reporting Currency Configuration"
+  level: edge
+  domain: identity
+- id: UC-03
+  title: "Chart of Accounts Creation & Hierarchy Management"
+  level: core
+  domain: ledger
+- id: UC-04
+  title: "Opening Balance Initialization"
+  level: core
+  domain: ledger
+- id: UC-05
+  title: "Standard Statement Drag & Drop Upload and OCR"
+  level: core
+  domain: extraction
+- id: UC-06
+  title: "Batch Multi-Month Ingestion & Continuity Gap Detection"
+  level: core
+  domain: extraction
+- id: UC-07
+  title: "Custom Non-Standard CSV Column Mapping"
+  level: edge
+  domain: extraction
+- id: UC-08
+  title: "Multi-Currency Combined Bank Statement Extraction"
+  level: edge
+  domain: extraction
+- id: UC-09
+  title: "Duplicate Statement Upload Idempotency"
+  level: edge
+  domain: extraction
+- id: UC-10
+  title: "Hint-Guided Statement Re-Parse & Re-Classification Run"
+  level: edge
+  domain: extraction
+- id: UC-11
+  title: "Upload-to-Report Workflow Status & Event Tracking"
+  level: edge
+  domain: workflow
+- id: UC-12
+  title: "Physical Receipt & Screenshot Mobile Capture"
+  level: edge
+  domain: extraction
+- id: UC-13
+  title: "Stage-1 Review Quick Human Approval"
+  level: core
+  domain: extraction
+- id: UC-14
+  title: "Stage-1 Balance Mismatch Defense & Rejection Guidance"
+  level: core
+  domain: extraction
+- id: UC-15
+  title: "Cross-Statement Overlapping Transaction Deduplication"
+  level: edge
+  domain: extraction
+- id: UC-16
+  title: "Low Quality Document Triage and Rejection Recovery"
+  level: edge
+  domain: extraction
+- id: UC-17
+  title: "Contextual In-Page AI Assistant & Recovery"
+  level: edge
+  domain: advisor
+- id: UC-18
+  title: "Manual Category Correction & AI Feedback Logging"
+  level: edge
+  domain: extraction
+- id: UC-19
+  title: "High-Confidence AI Auto-Accept Policy"
+  level: edge
+  domain: extraction
+- id: UC-20
+  title: "North-Star Correction-Loop Replay Evaluation"
+  level: edge
+  domain: extraction
+- id: UC-21
+  title: "Stage-2 Interactive Economic Intent Allocation"
+  level: core
+  domain: reconciliation
+- id: UC-22
+  title: "On-the-Fly Counter Account Creation During Review"
+  level: edge
+  domain: ledger
+- id: UC-23
+  title: "Batch Rule Commit & Clearing"
+  level: edge
+  domain: reconciliation
+- id: UC-24
+  title: "Payroll Gross-to-Net & Tax/CPF Deductions Split"
+  level: edge
+  domain: ledger
+- id: UC-25
+  title: "Mortgage Principal Amortization and Interest Split"
+  level: edge
+  domain: ledger
+- id: UC-26
+  title: "Journal Entry Lifecycle (List, Post & Void Reversal)"
+  level: core
+  domain: ledger
+- id: UC-27
+  title: "Inter-Account Transfer Automatic Pairing"
+  level: core
+  domain: reconciliation
+- id: UC-28
+  title: "Cross-Period In-Transit Processing Funds Visibility"
+  level: edge
+  domain: ledger
+- id: UC-29
+  title: "Credit Card Repayment & Refund Clearing"
+  level: edge
+  domain: reconciliation
+- id: UC-30
+  title: "Multi-Currency Transfer Realized FX Gain/Loss Decomposition"
+  level: edge
+  domain: reconciliation
+- id: UC-31
+  title: "Reconciliation Immaterial Adjustment & Penny Rounding Write-Off"
+  level: edge
+  domain: reconciliation
+- id: UC-32
+  title: "Brokerage Monthly Statement Position Sync"
+  level: core
+  domain: portfolio
+- id: UC-33
+  title: "Stock/Fund Trade Lots & Cost-Basis Accounting (FIFO/LIFO/AvgCost)"
+  level: edge
+  domain: portfolio
+- id: UC-34
+  title: "Dividend Gross-to-Net & Withholding Tax Split"
+  level: edge
+  domain: portfolio
+- id: UC-35
+  title: "Real-Time Market Price Refresh & Unrealized PnL"
+  level: edge
+  domain: pricing
+- id: UC-36
+  title: "Alternative Asset Appraisal & Valuation Ingestion"
+  level: edge
+  domain: pricing
+- id: UC-37
+  title: "ESOP & RSU Long-Term Compensation Valuation & Restricted Scope"
+  level: edge
+  domain: pricing
+- id: UC-38
+  title: "Multi-Dimensional Asset Allocation Breakdown"
+  level: edge
+  domain: portfolio
+- id: UC-39
+  title: "Investment Performance Disclosure Schedule (TWR / XIRR)"
+  level: edge
+  domain: portfolio
+- id: UC-40
+  title: "Home Three-Statement Cockpit & Period Dimension Navigation"
+  level: core
+  domain: reporting
+- id: UC-41
+  title: "Audit Data-Quality Health Score & Invariant Readiness Gate"
+  level: edge
+  domain: reporting
+- id: UC-42
+  title: "Balance Sheet Accounting Equation Validation"
+  level: core
+  domain: reporting
+- id: UC-43
+  title: "Accounting Equation Out-of-Balance Diagnostic Triage"
+  level: edge
+  domain: reporting
+- id: UC-44
+  title: "Income Statement Comparative Trend Analysis"
+  level: edge
+  domain: reporting
+- id: UC-45
+  title: "Cash Flow Statement Multi-Activity Invariant Verification"
+  level: edge
+  domain: reporting
+- id: UC-46
+  title: "Frozen Personal Financial Report Package Snapshot & Export"
+  level: core
+  domain: reporting
+- id: UC-47
+  title: "Annual Tax & Audit Package ZIP Export"
+  level: edge
+  domain: reporting
+- id: UC-48
+  title: "Financial Report to PDF Provenance Drilldown"
+  level: edge
+  domain: reporting
+- id: UC-49
+  title: "Recurring Subscriptions & Anomaly Alerts"
+  level: edge
+  domain: reconciliation
+- id: UC-50
+  title: "Natural Language Financial AI Assistant with Tool Calling"
+  level: core
+  domain: advisor

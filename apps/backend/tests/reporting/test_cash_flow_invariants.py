@@ -1,3 +1,4 @@
+import pytest
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -36,6 +37,7 @@ from src.reporting.extension.package_document import PackageAssembler
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 
 
+@pytest.mark.uc("UC-45")
 async def test_flow26_cash_flow_direct_method_invariants(db: AsyncSession, test_user: User) -> None:
     cash_hand, cash_bank, eq, rev, off, equip, inv, cap_gain, loan = await seed_accounts(
         db,

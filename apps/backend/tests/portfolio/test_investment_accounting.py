@@ -156,6 +156,7 @@ async def test_buy_and_currency_mismatch_guard(db: AsyncSession, test_user, char
         )
 
 
+@pytest.mark.uc("UC-33")
 async def test_sell_transaction_fifo_avgcost_and_lifo(
     db: AsyncSession, test_user, chart, svc: InvestmentAccountingService
 ):
@@ -256,6 +257,7 @@ async def test_sell_transaction_fifo_avgcost_and_lifo(
     )
 
 
+@pytest.mark.uc("UC-34")
 async def test_dividend_transaction_with_and_without_withholding_tax(
     db: AsyncSession, test_user, chart, svc: InvestmentAccountingService
 ):

@@ -22,6 +22,7 @@ from src.schemas.pricing import ManualValuationSnapshotCreate
 
 
 class TestAssetsValuationApi:
+    @pytest.mark.uc("UC-36")
     async def test_flow5_create_list_supersede_and_invalid_filter(self, client: AsyncClient) -> None:
         prop_payload = {
             "component_type": "property_value",

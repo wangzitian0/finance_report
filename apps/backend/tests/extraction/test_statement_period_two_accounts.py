@@ -77,6 +77,7 @@ async def _entry_count(db, user_id) -> int:
     return len(rows.scalars().all())
 
 
+@pytest.mark.uc("UC-15")
 async def test_same_month_on_a_second_account_needs_review_before_it_posts(client: AsyncClient, db, test_user):
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_pdf", "DBS From PDF", suffix="", last4="1234")
     csv_month = await _month_on_account(
@@ -319,6 +320,7 @@ async def test_an_envelope_that_changes_account_currency_or_period_ends_the_conf
     assert (statement.stage1_conflicts_resolved_at is not None) is kept
 
 
+@pytest.mark.uc("UC-15")
 async def test_multi_row_duplicates_and_transfer_pairs_are_all_flagged_once():
     """#2966: 3+ identical rows or asymmetric multi-row transfer pairs are each flagged once."""
     d = date(2025, 1, 15)

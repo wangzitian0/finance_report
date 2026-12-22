@@ -567,6 +567,7 @@ async def test_reporting_package_document_5_trace_and_snapshot_rollback_together
     )
 
 
+@pytest.mark.uc("UC-46")
 async def test_export_snapshot_user_scoped_and_immutable(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):

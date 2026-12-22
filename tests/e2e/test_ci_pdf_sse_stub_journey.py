@@ -24,6 +24,7 @@ EXPECTED_PATH = (
 )
 
 
+@pytest.mark.uc("UC-05", "UC-13", "UC-14")
 @pytest.mark.e2e
 async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     authenticated_page_unique: Page, tmp_path: Path, record_property

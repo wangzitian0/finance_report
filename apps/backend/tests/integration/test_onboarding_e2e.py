@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.ledger import verify_accounting_equation
 
 
+@pytest.mark.uc("UC-01")
 async def test_first_run_registration_account_entry_journey(public_client: AsyncClient, db: AsyncSession) -> None:
     creds = {"email": "first-run-ledger@example.com", "password": "CorrectHorseBatteryStaple1!"}
     reg = await public_client.post("/auth/register", json={**creds, "name": "First Run User"})

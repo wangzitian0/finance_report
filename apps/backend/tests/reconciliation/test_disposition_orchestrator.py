@@ -1,5 +1,6 @@
 """Tests for StatementApproved event, disposition_orchestrator, and multi-account splits."""
 
+import pytest
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -120,6 +121,7 @@ async def test_low_confidence_classification_routes_to_stage2_review_instead_of_
     assert any("low_confidence" in reason for reason in outcome.review_reasons)
 
 
+@pytest.mark.uc("UC-24")
 async def test_submit_split_disposition_posts_payroll_split_via_balanced_command(db: AsyncSession, test_user) -> None:
     bank_acc = Account(user_id=test_user.id, name="Main Bank", type=AccountType.ASSET, currency="SGD", is_active=True)
     salary_acc = Account(

@@ -322,6 +322,7 @@ class TestReconciliationEndpoints:
             resp := await client.get("/reconciliation/unmatched", params={"statement_id": str(statement.id)})
         ).status_code == status.HTTP_200_OK and resp.json() == {"items": [], "total": 0}
 
+    @pytest.mark.uc("UC-21")
     async def test_submit_reviewed_disposition_from_unmatched_success(self, client: AsyncClient, db, test_user: User):
         _, _, transaction, expense = await _seed_expense_setup(db, test_user, expense_name="Expense - Dining")
         response = await client.post(
@@ -695,6 +696,7 @@ async def _create_test_bank_account(db, user: User, currency: str = "SGD") -> Ac
 
 
 class TestReconciliationAdjustmentApi:
+    @pytest.mark.uc("UC-31")
     @pytest.mark.parametrize(
         ("bank_balance", "expected_diff", "is_gain", "bank_dir", "rounding_dir"),
         [
@@ -733,6 +735,7 @@ class TestReconciliationAdjustmentApi:
         )
         assert rounding.account.type in (AccountType.INCOME, AccountType.EXPENSE)
 
+    @pytest.mark.uc("UC-31")
     @pytest.mark.parametrize(
         ("missing_acc", "currency", "bank_balance", "expected_status", "detail_part"),
         [
