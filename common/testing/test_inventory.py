@@ -182,9 +182,10 @@ class _Marks:
         names: set[str] = set()
         ucs: list[str] = []
         for stmt in body:
-            if isinstance(stmt, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets
-            ):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else []
+            if isinstance(stmt, ast.AnnAssign) and stmt.value:
+                targets = [stmt.target]
+            if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets):
                 value = stmt.value
                 items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
                 found_names, found_ucs = self.read(items)
@@ -455,11 +456,18 @@ def _without_comment(line: str) -> str:
     return line
 
 
+def _switched_off(node: Mapping[str, object]) -> bool:
+    """Whether a job or step has a literal ``if: false``."""
+    condition = str(node.get("if", "")).replace("${{", "").replace("}}", "")
+    return condition.strip().lower() == "false"
+
+
 def executed_commands(ci_text: str) -> str:
     """The lines the ``run:`` steps of a workflow execute as commands."""
     commands: list[str] = []
     for job in yaml.safe_load(ci_text)["jobs"].values():
-        for step in job.get("steps", []):
+        steps = [] if _switched_off(job) else job.get("steps", [])
+        for step in (s for s in steps if not _switched_off(s)):
             terminator = ""
             for line in str(step.get("run", "")).splitlines():
                 if terminator:

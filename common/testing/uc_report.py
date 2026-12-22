@@ -22,6 +22,7 @@ when no report can be made (an unreadable registry, a crash of the tool).
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -235,6 +236,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     previous, note = board_io.load_previous(args.previous, SCHEMA_VERSION)
     board_io.emit(report, render_markdown(report, previous, note), args)
+    # The board step stays green, so say on the run page that something is listed.
+    if report["problems"] and os.environ.get("GITHUB_ACTIONS"):
+        print(f"::warning::the test board lists {len(report['problems'])} problem(s); see its Problems section")
     return 0
 
 

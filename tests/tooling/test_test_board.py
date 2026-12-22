@@ -208,6 +208,61 @@ def test_a_test_that_may_skip_or_is_expected_to_fail_is_no_proof(tmp_path: Path)
 
 
 @pytest.mark.parametrize(
+    "workflow",
+    [
+        "jobs:\n  test:\n    if: false\n    steps:\n      - run: |\n",
+        "jobs:\n  test:\n    if: ${{ false }}\n    steps:\n      - run: |\n",
+        "jobs:\n  test:\n    steps:\n      - if: false\n        run: |\n",
+    ],
+    ids=["job", "job-expression", "step"],
+)
+def test_a_disabled_job_or_step_proves_nothing(tmp_path: Path, workflow: str) -> None:
+    root = _board_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": workflow + textwrap.indent(_COMMANDS, " " * 10),
+            "apps/backend/tests/test_x.py": """
+                import pytest
+
+                @pytest.mark.uc("UC-01")
+                def test_x():
+                    pass
+                """,
+        },
+        "UC-01",
+    )
+    assert _report(uc_report, root)["use_cases"]["UC-01"]["strongest_pre_merge"] == "none"
+
+
+def test_a_problem_on_the_board_is_a_warning_in_ci(tmp_path: Path, monkeypatch, capsys) -> None:
+    source = """
+    import pytest
+
+    @pytest.mark.uc("UC-99")
+    def test_x():
+        pass
+    """
+    root = _board_repo(tmp_path / "repo", {"apps/backend/tests/test_x.py": source}, "UC-01")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    argv = ["--root", str(root), "--markdown", str(tmp_path / "board.md")]
+    assert uc_report.main(argv) == 0
+    assert "::warning::the test board lists 1 problem" in capsys.readouterr().out
+
+
+def test_an_annotated_pytestmark_is_read(tmp_path: Path) -> None:
+    source = """
+    import pytest
+
+    pytestmark: list = [pytest.mark.skip, pytest.mark.uc("UC-01")]
+
+    def test_x():
+        pass
+    """
+    [node], problems = test_inventory.scan_source("apps/backend/tests/test_x.py", textwrap.dedent(source))
+    assert problems == [] and node.uc_ids == ("UC-01",) and "skip" in node.markers
+
+
+@pytest.mark.parametrize(
     ("step", "proof"),
     [
         ('pytest tests/integration -m "integration"', "integration"),
