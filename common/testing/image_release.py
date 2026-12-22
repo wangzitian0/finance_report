@@ -98,23 +98,40 @@ def verify(
             raise ReleaseError(f"no local image {ref}")
         images[ref] = image_id
     _write(out, {"sha": sha, "tests": tests, "images": images})
+    # The job output: publish trusts it, not the artifacts.
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as fh:
+            fh.write(f"image_ids={json.dumps(images, separators=(',', ':'))}\n")
 
 
-def publish(*, verification: Path, out: Path, run: Runner) -> None:
-    """Push the verified images. A ``:<sha7>`` tag is written once."""
+def _expected_ids(text: str) -> dict[str, str]:
+    try:
+        ids = json.loads(text)
+    except json.JSONDecodeError:
+        ids = None
+    if not isinstance(ids, dict) or not ids:
+        raise ReleaseError("the journey job named no image IDs")
+    return ids
+
+
+def publish(*, verification: Path, expected_ids: str, out: Path, run: Runner) -> None:
+    """Push the verified images. A ``:<sha7>`` tag is written once.
+
+    ``expected_ids`` is the output of the journey job. The record and the images come
+    from artifacts, which any job of the run can overwrite; a job output cannot be.
+    """
+    expected = _expected_ids(expected_ids)
     record = _read(verification)
-    if (
-        record is None
-        or not record.get("images")
-        or not record.get("tests", {}).get("passed")
-    ):
+    if record is None or not record.get("tests", {}).get("passed"):
         raise ReleaseError(f"no verification at {verification}")
+    if record.get("images") != expected:
+        raise ReleaseError(f"{verification} is not the record of the journey job")
     # Every image is checked before the first push.
-    for ref, verified_id in record["images"].items():
+    for ref, verified_id in expected.items():
         if _image_id(run, ref) != verified_id:
             raise ReleaseError(f"{ref} is not the verified image")
     images: list[dict[str, str]] = []
-    for ref in record["images"]:
+    for ref in expected:
         if digest := _registry_digest(run, ref):
             images.append({"ref": ref, "state": "already-present", "digest": digest})
         else:
@@ -171,6 +188,7 @@ def main(argv: Sequence[str] | None = None, *, run: Runner = subprocess.run) -> 
     verify_args.add_argument("--out", type=Path, required=True)
     publish_args = commands.add_parser("publish", help="push the verified images")
     publish_args.add_argument("--verification", type=Path, required=True)
+    publish_args.add_argument("--expected-ids", required=True)
     publish_args.add_argument("--out", type=Path, required=True)
     report_args = commands.add_parser("report", help="write the summary of the run")
     report_args.add_argument("--sha", required=True)
@@ -186,7 +204,12 @@ def main(argv: Sequence[str] | None = None, *, run: Runner = subprocess.run) -> 
                 junit=args.junit, sha=args.sha, refs=args.image, out=args.out, run=run
             )
         elif args.command == "publish":
-            publish(verification=args.verification, out=args.out, run=run)
+            publish(
+                verification=args.verification,
+                expected_ids=args.expected_ids,
+                out=args.out,
+                run=run,
+            )
         else:
             text = render_report(
                 sha=args.sha,
