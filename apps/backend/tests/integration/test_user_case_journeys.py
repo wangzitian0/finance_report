@@ -1,18 +1,22 @@
-"""User-case journeys through the public API (UC-07, 16, 22, 29, 35, 44, and the empty cash-flow proof).
+"""User-case journeys through the public API (UC-07, 16, 22, 25, 29, 35, 44, 50, and journeys without a mark).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
 which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
 checked again after each test (``conftest.py``).
 """
 
+import base64
+import hashlib
 import json
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
+import fitz
 import httpx
 import pytest
 from httpx import AsyncClient
+from pydantic_ai.models.function import DeltaToolCall
 from src.extraction import wait_for_parse_tasks
 
 pytestmark = pytest.mark.integration
@@ -622,3 +626,289 @@ async def test_price_refresh_turns_a_purchase_at_cost_into_an_unrealized_gain(
     # 4000.00 of cash left, the shares at their cost of 1000.00, and the 200.00 the new price adds.
     assert Decimal(sheet["total_assets"]) == Decimal("5200.00")
     assert sheet["is_balanced"] is True
+
+
+async def _ask(client: AsyncClient, message: str) -> tuple[str, list[tuple[str, dict[str, Any]]]]:
+    """Send one chat message. Return the session and the server-sent events, without the keep-alive comments."""
+    response = await client.post("/chat", json={"message": message})
+    assert response.status_code == 200, response.text
+    events = []
+    for frame in response.text.split("\n\n"):
+        lines = [line for line in frame.split("\n") if line and not line.startswith(":")]
+        if not lines:
+            continue
+        assert len(lines) == 2, frame
+        events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+    return response.headers["X-Session-Id"], events
+
+
+@pytest.mark.uc("UC-50")
+async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_callers_own_books(
+    client: AsyncClient, public_client: AsyncClient, fake_llm
+) -> None:
+    """The model stand-in picks the tool and its dates; the product runs the tool and streams the answer.
+
+    The stand-in words its answer from what the tool returned, so a missing or wrong tool result gives no such answer.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    salary = await _account(client, "Salary", "INCOME")
+    rent = await _account(client, "Rent", "EXPENSE")
+    await _post_entry(client, "2026-04-30", rent, bank, "999.00")  # the month before the one asked about
+    await _post_entry(client, "2026-05-01", bank, salary, "5000.00")
+    await _post_entry(client, "2026-05-31", rent, bank, "1500.00")
+    # Another user's books for the same month must not reach the answer.
+    signed_up = await public_client.post(
+        "/auth/register", json={"email": "neighbour@example.com", "name": "Neighbour", "password": "Passw0rd!2026"}
+    )
+    assert signed_up.status_code == 201, signed_up.text
+    public_client.headers["Authorization"] = f"Bearer {signed_up.json()['access_token']}"
+    their_bank = await _account(public_client, "Their Bank", "ASSET")
+    their_pay = await _account(public_client, "Their Pay", "INCOME")
+    await _post_entry(public_client, "2026-05-15", their_bank, their_pay, "88888.00")
+
+    question = "What did I earn and spend in May 2026?"
+
+    def model(content: Any):
+        if content == question:
+            arguments = json.dumps({"start_date": "2026-05-01", "end_date": "2026-05-31"})
+            return {0: DeltaToolCall(name="get_income_statement", json_args=arguments, tool_call_id="may")}
+        report = json.loads(content)
+        return f"In May 2026 you earned {report['total_income']} SGD and spent {report['total_expenses']} SGD."
+
+    asked = fake_llm(model)
+    before = await _balances(client)
+
+    session_id, events = await _ask(client, question)
+
+    # The question, then what the tool read for the model.
+    assert len(asked) == 2
+    assert asked[0] == question
+    names = [name for name, _payload in events]
+    assert len(names) >= 3, events
+    assert (names[0], names[-1], set(names[1:-1])) == ("meta", "done", {"delta"}), events
+    answer = "".join(payload["text"] for name, payload in events if name == "delta")
+    assert answer == (
+        "In May 2026 you earned 5000.00 SGD and spent 1500.00 SGD.\n\nThe above analysis is for reference only."
+    )
+    sessions = (await _get(client, f"/chat/history?session_id={session_id}"))["sessions"]
+    assert len(sessions) == 1
+    assert [(turn["role"], turn["content"]) for turn in sessions[0]["messages"]] == [
+        ("user", question),
+        ("assistant", answer),
+    ]
+    # Asking reads the books and changes nothing in them.
+    assert (await _get(client, "/journal-entries"))["total"] == 3
+    assert await _balances(client) == before
+
+
+@pytest.mark.uc("UC-25")
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta -4000.00; unclassified cash -4000.00, discrepancy 0.00)",
+    reason="an entry that pays a loan and an expense at once gets no cash flow activity, not even per line",
+)
+async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_and_interest_as_expense(
+    client: AsyncClient,
+) -> None:
+    """Two instalments of the same amount: the principal share grows as the interest share falls.
+
+    The borrower enters each split from the lender's schedule. The product computes no amortization schedule.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    loan = await _account(client, "HDB Loan", "LIABILITY")
+    interest = await _account(client, "Loan Interest", "EXPENSE")
+    opened = await client.post(
+        "/accounts/opening-balances",
+        json={"entry_date": "2026-04-30", "balances": {bank: "10000.00", loan: "300000.00"}},
+    )
+    assert opened.status_code == 201, opened.text
+    for day, principal, interest_part in [("2026-05-05", "1200.00", "800.00"), ("2026-06-05", "1203.20", "796.80")]:
+        draft = await client.post(
+            "/journal-entries",
+            json={
+                "entry_date": day,
+                "memo": f"HDB LOAN INSTALMENT {day}",
+                "lines": [
+                    {"account_id": loan, "direction": "DEBIT", "amount": principal, "currency": "SGD"},
+                    {"account_id": interest, "direction": "DEBIT", "amount": interest_part, "currency": "SGD"},
+                    {"account_id": bank, "direction": "CREDIT", "amount": "2000.00", "currency": "SGD"},
+                ],
+            },
+        )
+        assert draft.status_code == 201, draft.text
+        posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
+        assert posted.status_code == 200, posted.text
+
+    # The bank shows one amount for each instalment. Both are matched to the split entries, not booked again.
+    rows = [
+        ("2026-05-05", "HDB LOAN INSTALMENT 2026-05-05", "2000.00", ""),
+        ("2026-06-05", "HDB LOAN INSTALMENT 2026-06-05", "2000.00", ""),
+    ]
+    statement = await _upload(
+        client,
+        "loan.csv",
+        _bank_csv("2026-05-01", "2026-06-30", "10000.00", "6000.00", rows),
+        "DBS",
+        account_id=bank,
+    )
+    run = await client.post("/reconciliation/runs", json={"statement_id": statement})
+    assert run.status_code == 200, run.text
+    assert (run.json()["auto_accepted"], run.json()["unmatched"]) == (2, 0)
+    approved = await _approve(client, statement)
+    assert approved.status_code == 200, approved.text
+
+    # The opening balances and the two instalments.
+    assert (await _get(client, "/journal-entries"))["total"] == 3
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["HDB Loan"], balances["Loan Interest"]) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+        Decimal("1596.80"),
+    )
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "800.00", "-800.00")
+    assert _totals(await _income(client, "2026-06-01", "2026-06-30")) == _money("0.00", "796.80", "-796.80")
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-06-30")
+    assert (Decimal(sheet["total_assets"]), Decimal(sheet["total_liabilities"])) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+    )
+
+
+def _document(text: str, kind: str) -> bytes:
+    """A one-page PDF, or a PNG picture of that page, with the text printed on it."""
+    with fitz.open() as pages:
+        page = pages.new_page(width=300, height=200)
+        page.insert_text((20, 40), text)
+        return pages.tobytes() if kind == "pdf" else page.get_pixmap().tobytes("png")
+
+
+def _extraction(institution: str, rows: list[tuple[str, str, str, str]], **facts: str | None) -> str:
+    """What the model stand-in reads off a document. Each row is (date, description, amount, direction)."""
+    transactions = [
+        {"date": day, "description": memo, "amount": amount, "direction": direction, "currency": "SGD"}
+        for day, memo, amount, direction in rows
+    ]
+    return json.dumps({"institution": institution, "currency": "SGD", **facts, "transactions": transactions})
+
+
+async def test_photographed_receipt_is_read_reviewed_and_booked(client: AsyncClient, fake_llm) -> None:
+    """The picture names no account and prints no balances: the reviewer supplies them before it can be booked.
+
+    No UC-12 mark: the camera capture on a phone is a page control, which the public API can not exercise.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    photo = _document("NTUC FairPrice 14/05/2026 TOTAL 23.45", "png")
+    asked = fake_llm(_extraction("NTUC FairPrice", [("2026-05-14", "NTUC FAIRPRICE", "23.45", "OUT")]))
+    switched = await client.patch(
+        "/users/me/settings", json={"enable_ai_classification": False, "auto_accept_ai_suggestions": False}
+    )
+    assert switched.status_code == 200, switched.text
+
+    uploaded = await client.post("/statements", files={"file": ("IMG_0412.png", photo, "image/png")})
+    assert uploaded.status_code == 202, uploaded.text
+    await wait_for_parse_tasks()
+    statement = uploaded.json()["id"]
+
+    # The model was shown the photo itself.
+    assert len(asked) >= 1
+    shown = [part.url for part in asked[0] if hasattr(part, "url")]
+    assert shown == [f"data:image/png;base64,{base64.b64encode(photo).decode()}"]
+    review = await _get(client, f"/statements/{statement}/review")
+    assert len(review["transactions"]) == 1
+    row = review["transactions"][0]
+    assert (row["txn_date"], row["description"], row["direction"], Decimal(row["amount"])) == (
+        "2026-05-14",
+        "NTUC FAIRPRICE",
+        "OUT",
+        Decimal("23.45"),
+    )
+    assert (await _get(client, "/journal-entries"))["total"] == 0
+    refused = await _approve(client, statement, auto_fill_default_categories=True)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error_id"] == "custody_account_required"
+    original = await client.get(f"/statements/{statement}/document")
+    assert (original.status_code, original.headers["content-type"], original.content) == (200, "image/png", photo)
+
+    envelope = await client.post(
+        f"/statements/{statement}/review-envelopes",
+        json={
+            "source_result_digest": review["source_result_digest"],
+            "account_id": bank,
+            "currency": "SGD",
+            "period_start": "2026-05-14",
+            "period_end": "2026-05-14",
+            "opening_balance": "500.00",
+            "closing_balance": "476.55",
+            "rationale": "Balances of the card account on the day of the receipt",
+        },
+    )
+    assert envelope.status_code == 200, envelope.text
+    approved = await _approve(client, statement, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    assert (await _balances(client))["DBS Savings"] == Decimal("476.55")
+    assert _totals(await _income(client, "2026-05-14", "2026-05-14")) == _money("0.00", "23.45", "-23.45")
+
+
+async def test_balance_sheet_amount_drills_down_to_the_identity_of_its_pdf(client: AsyncClient, fake_llm) -> None:
+    """Balance sheet line, then its journal lines, then the source document of one of them.
+
+    No UC-48 mark: the source node names the file and its digest but not the statement, so nothing leads from it to
+    the PDF bytes (``GET /statements/{id}/document``).
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    rows = [("2026-05-02", "Salary", "5000.00", "IN"), ("2026-05-05", "Rent", "1500.00", "OUT")]
+    fake_llm(
+        _extraction(
+            "DBS",
+            rows,
+            period_start="2026-05-01",
+            period_end="2026-05-31",
+            opening_balance="1000.00",
+            closing_balance="4500.00",
+        )
+    )
+    switched = await client.patch(
+        "/users/me/settings", json={"enable_ai_classification": False, "auto_accept_ai_suggestions": False}
+    )
+    assert switched.status_code == 200, switched.text
+    pdf = _document("DBS statement May 2026", "pdf")
+    uploaded = await client.post(
+        "/statements",
+        files={"file": ("may.pdf", pdf, "application/pdf")},
+        data={"institution": "DBS", "account_id": bank},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    await wait_for_parse_tasks()
+    approved = await _approve(client, uploaded.json()["id"], auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-05-31")
+    assert len(sheet["assets"]) == 1
+    line = sheet["assets"][0]
+    assert (line["name"], Decimal(line["amount"])) == ("DBS Savings", Decimal("4500.00"))
+    behind = await _get(client, f"/reports/account-lineage?account_id={line['account_id']}&as_of_date=2026-05-31")
+    assert len(behind["lines"]) == 3
+    assert sorted(Decimal(item["amount"]) for item in behind["lines"]) == [
+        Decimal("-1500.00"),
+        Decimal("1000.00"),
+        Decimal("5000.00"),
+    ]
+    salary = next(item for item in behind["lines"] if Decimal(item["amount"]) == Decimal("5000.00"))
+
+    trail = await _get(
+        client,
+        f"/statements/evidence-lineage?entity_type=journal_line&entity_id={salary['journal_line_id']}"
+        "&direction=upstream",
+    )
+    assert trail["blockers"] == []
+    documents = [node for node in trail["nodes"] if node["node_kind"] == "source_document"]
+    assert len(documents) == 1
+    assert (documents[0]["properties"]["original_filename"], documents[0]["properties"]["file_hash"]) == (
+        "may.pdf",
+        hashlib.sha256(pdf).hexdigest(),
+    )
+    facts = [node for node in trail["nodes"] if node["node_kind"] == "atomic_fact"]
+    assert len(facts) == 1
+    assert (facts[0]["properties"]["txn_date"], Decimal(facts[0]["properties"]["amount"])) == (
+        "2026-05-02",
+        Decimal("5000.00"),
+    )

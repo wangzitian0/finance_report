@@ -35,8 +35,8 @@ class SentToModel(list):
 def install_fake_model(monkeypatch: pytest.MonkeyPatch, reply: Callable[[Any], str] | str) -> SentToModel:
     """Make each model call of the test answer with ``reply``, and return what the code sent.
 
-    ``reply`` is a string, or a function of the last user content (a string, or a list of parts). The function
-    returns the reply text, or raises: the SDK then re-raises the error as it does for a provider error, and
+    ``reply`` is a string, or a function of the last content sent (a string, a list of parts, or the return value of
+    a tool). The function returns the reply text, returns a tool call (streamed calls only), or raises: the SDK then re-raises the error as it does for a provider error, and
     product code may turn it into a fallback. So a reply function cannot fail the test with ``assert``: check
     the returned list after the call. A later call in the same test replaces the earlier model.
     """
@@ -56,7 +56,8 @@ def install_fake_model(monkeypatch: pytest.MonkeyPatch, reply: Callable[[Any], s
         result = answer(messages[-1].parts[-1].content)
         # A list is a reply in several chunks; an exception in the list is raised at its place (a failure after the
         # first chunk), and each chunk gives the event loop a turn so that two tasks can interleave.
-        for chunk in [result] if isinstance(result, (str, BaseException)) else result:
+        # A dict is one tool call of the model (``{0: DeltaToolCall(...)}``): the SDK runs the tool and asks again.
+        for chunk in [result] if isinstance(result, (str, BaseException, dict)) else result:
             if isinstance(chunk, BaseException):
                 raise chunk
             yield chunk
