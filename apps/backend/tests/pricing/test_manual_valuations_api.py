@@ -154,6 +154,57 @@ async def test_manual_valuation_snapshot_filter_errors_and_components_api(client
     )
 
 
+async def test_manual_valuation_service_history_dedup_and_scope(db, test_user):
+    service = ValuationService()
+    ident = dict(
+        component_type=ManualValuationComponentType.PROPERTY_VALUE,
+        as_of_date=date(2026, 5, 18),
+        source="manual appraisal",
+    )
+    first = await service.create_valuation_snapshot(
+        db, user_id=test_user.id, value=Decimal("1000000.00"), currency="SGD", **ident
+    )
+    corrected = await service.create_valuation_snapshot(
+        db, user_id=test_user.id, value=Decimal("1100000.00"), currency="USD", **ident
+    )
+    await db.commit()
+    await db.refresh(first)
+    history = (
+        (
+            await db.execute(
+                select(ManualValuationSnapshot)
+                .where(
+                    ManualValuationSnapshot.user_id == test_user.id,
+                    ManualValuationSnapshot.component_type == ident["component_type"],
+                    ManualValuationSnapshot.source == ident["source"],
+                    ManualValuationSnapshot.as_of_date == ident["as_of_date"],
+                )
+                .order_by(ManualValuationSnapshot.version.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    snapshots, total = await service.list_valuation_snapshots(db, test_user.id)
+    assert (
+        (
+            first.value,
+            first.version,
+            first.superseded_by_id,
+            corrected.value,
+            corrected.currency,
+            corrected.version,
+            corrected.superseded_by_id,
+        ),
+        [(h.version, h.value) for h in history],
+        (total, snapshots[0].value),
+    ) == (
+        (Decimal("1000000.00"), 1, corrected.id, Decimal("1100000.00"), "USD", 2, None),
+        [(2, Decimal("1100000.00")), (1, Decimal("1000000.00"))],
+        (1, Decimal("1100000.00")),
+    )
+
+
 async def test_manual_valuation_snapshot_latest_components_and_restricted_toggle(db, test_user):
     service = ValuationService()
     for ctype, as_of, val, src in (

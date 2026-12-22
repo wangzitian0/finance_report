@@ -499,3 +499,23 @@ async def test_get_holdings_sql_count_is_constant_across_portfolio_size(db, db_e
         snap_by_asset["ASSET_06"].unrealized_pnl,
         snap_by_asset["ASSET_06"].provenance,
     ) == (Decimal("1716.00"), None, None, "imported")
+
+
+class TestPositionService:
+    async def test_reconcile_positions_skips_snapshot_with_null_fields(self, test_user):
+        broken = SimpleNamespace(
+            id=uuid4(),
+            asset_identifier="BROKEN-ASSET",
+            quantity=None,
+            market_value=Decimal("100.00"),
+            broker="Moomoo",
+            currency="USD",
+            snapshot_date=date(2024, 1, 1),
+        )
+        query_result = MagicMock()
+        query_result.scalars.return_value.all.return_value = [broken]
+        db = AsyncMock()
+        db.execute.return_value = query_result
+        result = await PositionService().reconcile_positions(db, test_user.id)
+        assert (result.skipped, result.skipped_assets) == (1, ["BROKEN-ASSET"])
+        db.flush.assert_awaited_once()

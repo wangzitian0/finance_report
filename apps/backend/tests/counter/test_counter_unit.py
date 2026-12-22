@@ -26,3 +26,12 @@ pytestmark = pytest.mark.no_db
 def test_count_rejects_negative(bad) -> None:
     with pytest.raises(NegativeCountError):
         Count(bad)
+
+
+def test_counter_key_accepts_valid() -> None:
+    assert all(
+        (
+            str(CounterKey(value)) == value
+            for value in ("report.generated", "statement.uploaded", "a.b.c", "user.signed_in")
+        )
+    )

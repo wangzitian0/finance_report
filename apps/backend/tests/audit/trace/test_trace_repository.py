@@ -90,6 +90,85 @@ async def test_audit_trace_record_4_repository_is_append_only_and_fail_closed(db
         await SqlTraceRecordRepository(failing_db).append(observation())
 
 
+async def test_decision_head_advances_invalidates_and_tracks_ancestry(db) -> None:
+    pv1, pv2, p_head_pol = (
+        decision_policy(assertion_version="v1"),
+        decision_policy(assertion_version="v2"),
+        decision_policy(assertion_id="typed-decision-head"),
+    )
+    repo = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((pv1, pv2, p_head_pol)))
+    p1 = observation()
+    await repo.append(p1)
+    d1 = _decision(p1, policy=pv1)
+    await repo.append(d1)
+    assert await repo.current_decision(p1.scope, d1.lineage) == d1
+
+    p2 = observation(
+        scope=p1.scope,
+        target_version="v2",
+        assertion_id=p1.assertion.id,
+        assertion_version="v2",
+        execution_id="execution-2",
+    )
+    await repo.append(p2)
+    d2 = _decision(p2, policy=pv2, occurred_at=p2.occurred_at.replace(microsecond=1), supersedes_id=d1.record_id)
+    await repo.append(d2)
+    assert (d2.lineage, d2.target.version, d2.assertion.version, await repo.current_decision(p1.scope, d1.lineage)) == (
+        d1.lineage,
+        "v2",
+        "v2",
+        d2,
+    )
+    with pytest.raises(TraceRecordPersistenceError, match="must supersede"):
+        await repo.append(_decision(p2, policy=pv2))
+
+    proj = current_authoritative_trace_decision_projection(p1.scope).subquery()
+    assert d2.record_id in set((await db.execute(select(proj.c.decision_id))).scalars())
+    await repo.append(
+        observation(
+            scope=p1.scope,
+            target_version="v3",
+            assertion_version="v3",
+            execution_id="execution-3",
+            supersedes_id=p2.record_id,
+        )
+    )
+    assert d2.record_id not in set((await db.execute(select(proj.c.decision_id))).scalars())
+
+    p_head = observation(assertion_id="typed-decision-head-input")
+    d_head = _decision(p_head, policy=p_head_pol)
+    assert await repo.decision_head(p_head.scope, d_head.lineage) is None
+    await repo.append(p_head)
+    await repo.append(d_head)
+    current = await repo.decision_head(p_head.scope, d_head.lineage)
+    assert (current.record, current.ancestry_current, await repo.current_decision(p_head.scope, d_head.lineage)) == (
+        d_head,
+        True,
+        d_head,
+    )
+
+    p_corr = observation(
+        scope=p_head.scope,
+        target_version="v2",
+        assertion_id=p_head.assertion.id,
+        assertion_version="v2",
+        execution_id="execution-2",
+        supersedes_id=p_head.record_id,
+    )
+    await repo.append(p_corr)
+    stale = await repo.decision_head(p_head.scope, d_head.lineage)
+    repo._restore = AsyncMock(wraps=repo._restore)
+    assert (stale.record, stale.ancestry_current, await repo.current_decision(p_head.scope, d_head.lineage)) == (
+        d_head,
+        False,
+        None,
+    )
+    repo._restore.assert_not_awaited()
+    replacement = _decision(p_corr, policy=p_head_pol, supersedes_id=d_head.record_id)
+    await repo.append(replacement)
+    assert await repo.current_decision(p_head.scope, d_head.lineage) == replacement
+
+
 async def test_database_constraints_reject_invalid_graphs_without_repository(db) -> None:
     async def _check(match: str, fn) -> None:
         with pytest.raises(DBAPIError, match=match):

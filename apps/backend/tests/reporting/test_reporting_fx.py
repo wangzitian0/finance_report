@@ -273,6 +273,58 @@ async def test_reporting_fx_additional_coverage_and_edge_cases(
     )
 
 
+async def test_reports_lazy_resolve_missing_hkd_sgd_from_bridge_rates(db: AsyncSession, test_user_id) -> None:
+    hkd_cash, hkd_salary = await seed_accounts(
+        db, test_user_id, ("HKD Cash", AccountType.ASSET, "HKD"), ("HKD Salary", AccountType.INCOME, "HKD")
+    )
+    await seed_fx_rates(
+        db, ("USD", "HKD", "7.800000", date(2025, 6, 30)), ("USD", "SGD", "1.350000", date(2025, 6, 30))
+    )
+    await post_pair(
+        db,
+        test_user_id,
+        date(2025, 6, 30),
+        "HKD salary",
+        hkd_cash,
+        hkd_salary,
+        "780.00",
+        currency="HKD",
+        fx_rate=Decimal("0.173077"),
+        commit=True,
+    )
+    inc = await generate_income_statement(
+        db, test_user_id, start_date=date(2025, 6, 1), end_date=date(2025, 6, 30), currency="SGD"
+    )
+    bs = await generate_balance_sheet(db, test_user_id, as_of_date=date(2025, 6, 30), currency="SGD")
+    assert (inc["total_income"], bs["total_assets"], bs["net_income"], bs["is_balanced"]) == (
+        Decimal("135.00"),
+        Decimal("135.00"),
+        Decimal("135.00"),
+        True,
+    )
+    # Report reads resolve bridge rates read-only without mutating fx_rates (#3380).
+    from src.pricing import get_exchange_rate
+
+    derived_before = (
+        await db.execute(
+            select(FxRate).where(
+                FxRate.base_currency == "HKD", FxRate.quote_currency == "SGD", FxRate.rate_date == date(2025, 6, 30)
+            )
+        )
+    ).scalar_one_or_none()
+    assert derived_before is None
+
+    assert await get_exchange_rate(db, "HKD", "SGD", date(2025, 6, 30), lazy_load=True) == Decimal("0.173077")
+    derived = (
+        await db.execute(
+            select(FxRate).where(
+                FxRate.base_currency == "HKD", FxRate.quote_currency == "SGD", FxRate.rate_date == date(2025, 6, 30)
+            )
+        )
+    ).scalar_one()
+    assert (derived.rate, derived.source) == (Decimal("0.173077"), "derived:bridge:USD")
+
+
 async def test_reporting_2728_1_balance_sheet_exposes_native_amount_when_fx_rate_missing(
     db: AsyncSession, test_user_id
 ) -> None:

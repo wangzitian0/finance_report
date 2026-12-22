@@ -77,3 +77,34 @@ async def test_system_accounts_cannot_be_updated_or_deleted(client: AsyncClient,
         db, user_id=test_user.id, broker_name="Moomoo SG", currency="SGD"
     )
     assert resolved.id != inactive_broker.id and resolved.is_active is True
+
+
+async def test_accounts_service_crud_and_not_found(db: AsyncSession, test_user) -> None:
+    uid = test_user.id
+    acc1 = await account_service.create_account(
+        db,
+        uid,
+        AccountCreate(name="Operating", type=AccountType.ASSET, currency="SGD", code="1001", description="Main"),
+    )
+    await account_service.create_account(
+        db, uid, AccountCreate(name="Card", type=AccountType.LIABILITY, currency="SGD")
+    )
+    fetched = await account_service.get_account(db, uid, acc1.id)
+    assert fetched.id == acc1.id and fetched.code == "1001"
+    updated = await account_service.update_account(
+        db, uid, acc1.id, AccountUpdate(name="New Name", code="2002", description="Updated", is_active=False)
+    )
+    assert (updated.name, updated.code, updated.description, updated.is_active) == (
+        "New Name",
+        "2002",
+        "Updated",
+        False,
+    )
+    results, total = await account_service.list_accounts(db, uid)
+    assert total >= 2 and len(results) >= 2
+    liab, liab_total = await account_service.list_accounts(db, uid, account_type=AccountType.LIABILITY)
+    assert liab_total >= 1 and all(a.type == AccountType.LIABILITY for a in liab)
+    with pytest.raises(AccountNotFoundError):
+        await account_service.get_account(db, uid, uuid4())
+    with pytest.raises(AccountNotFoundError):
+        await account_service.update_account(db, uid, uuid4(), AccountUpdate(name="Missing"))

@@ -10,6 +10,52 @@ from src.reporting.extension.reporting_calc import MAX_NET_WORTH_MONTHLY_POINTS
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_fx_rates
 
 
+async def test_net_worth_timeseries_daily_and_fx(db, test_user) -> None:
+    cash, eq, exp, usd_cash, usd_eq = await seed_accounts(
+        db,
+        test_user.id,
+        ("Cash", AccountType.ASSET),
+        ("Owner Equity", AccountType.EQUITY),
+        ("Dining", AccountType.EXPENSE),
+        ("USD Cash", AccountType.ASSET, "USD"),
+        ("USD Equity", AccountType.EQUITY, "USD"),
+    )
+    await post_lines(
+        db,
+        test_user.id,
+        date(2026, 1, 1),
+        "Init",
+        [(cash, Direction.DEBIT, "1000.00", "SGD"), (eq, Direction.CREDIT, "1000.00", "SGD")],
+    )
+    await post_lines(
+        db,
+        test_user.id,
+        date(2026, 1, 3),
+        "Din",
+        [(exp, Direction.DEBIT, "200.00", "SGD"), (cash, Direction.CREDIT, "200.00", "SGD")],
+    )
+    await post_lines(
+        db,
+        test_user.id,
+        date(2026, 1, 1),
+        "USD",
+        [
+            (usd_cash, Direction.DEBIT, "100.00", "USD", Decimal("1.00")),
+            (usd_eq, Direction.CREDIT, "100.00", "USD", Decimal("1.00")),
+        ],
+    )
+    await seed_fx_rates(db, ("USD", "SGD", "1.30", date(2026, 1, 1)), ("USD", "SGD", "1.40", date(2026, 1, 2)))
+    rep = await get_net_worth_timeseries(
+        db, test_user.id, start_date=date(2026, 1, 1), end_date=date(2026, 1, 3), granularity="daily", currency="SGD"
+    )
+    assert rep["currency"] == "SGD" and [p["date"] for p in rep["points"]] == [
+        date(2026, 1, 1),
+        date(2026, 1, 2),
+        date(2026, 1, 3),
+    ]
+    assert [p["net_worth"] for p in rep["points"]] == [Decimal("1130.00"), Decimal("1140.00"), Decimal("940.00")]
+
+
 async def test_net_worth_timeseries_monthly_series_and_router(client, db, test_user) -> None:
     empty = await get_net_worth_timeseries(
         db, test_user.id, start_date=date(1970, 1, 1), end_date=date(2026, 6, 10), granularity="monthly", currency="SGD"

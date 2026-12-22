@@ -266,6 +266,19 @@ async def test_check_database_and_ai_provider(mock_settings) -> None:
     assert (ai_err.ok, ai_err.name) == (False, "llm") and "Authentication failed" in ai_err.detail
 
 
+@pytest.mark.parametrize(("db_ok", "expected_result", "log_method"), [(True, True, "info"), (False, False, "error")])
+async def test_full_mode_handles_db_status(
+    mock_settings, boot_mocks, db_ok: bool, expected_result: bool, log_method: str
+) -> None:
+    boot_mocks.db.return_value, boot_mocks.s3.return_value, boot_mocks.ai.return_value = (
+        ProbeResult(name="database", ok=db_ok, detail="DB"),
+        ProbeResult(name="object_storage", ok=True, detail="OK"),
+        ProbeResult(name="llm", ok=True, detail="OK"),
+    )
+    assert await Bootloader.validate(BootMode.FULL) is expected_result
+    getattr(boot_mocks.logger, log_method).assert_called()
+
+
 @pytest.mark.parametrize(
     "attr_name",
     ["secret_key", "database_url", "s3_secret_key", "s3_access_key", "s3_endpoint", "s3_bucket", "next_public_app_url"],

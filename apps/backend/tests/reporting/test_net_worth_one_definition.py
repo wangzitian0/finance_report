@@ -124,6 +124,54 @@ async def _assemble(db: AsyncSession, user_id: UUID, *, include_restricted: bool
     )
 
 
+async def test_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocation_sources(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    await _seed_issue_2645_account(db, test_user.id)
+    liquid = (
+        await client.get(f"/reports/balance-sheet?as_of_date={AS_OF.isoformat()}&currency=SGD&include_restricted=false")
+    ).json()
+    full = (
+        await client.get(f"/reports/balance-sheet?as_of_date={AS_OF.isoformat()}&currency=SGD&include_restricted=true")
+    ).json()
+    excluded = {
+        r["asset_class"]: (_money(r["total_assets"]), _money(r["total_liabilities"]), _money(r["net_worth"]))
+        for r in liquid["excluded_holdings"]
+    }
+    assert excluded == {
+        "real_estate": (PROPERTY, MORTGAGE, PROPERTY - MORTGAGE),
+        "restricted_comp": (ESOP, Decimal("0.00"), ESOP),
+    }
+    assert [r["asset_class"] for r in liquid["excluded_holdings"]] == ["real_estate", "restricted_comp"] and full[
+        "excluded_holdings"
+    ] == []
+    assert (_money(full["total_assets"]) - _money(full["total_liabilities"])) - sum(
+        n for _, _, n in excluded.values()
+    ) == _money(liquid["total_assets"]) - _money(liquid["total_liabilities"])
+
+    assert (
+        await client.get(
+            f"/reports/net-worth/allocation?as_of_date={AS_OF.isoformat()}&currency=SGD&include_restricted=false"
+        )
+    ).json()["excluded_holdings"] == liquid["excluded_holdings"]
+    alloc_full = (
+        await client.get(
+            f"/reports/net-worth/allocation?as_of_date={AS_OF.isoformat()}&currency=SGD&include_restricted=true"
+        )
+    ).json()
+    lines = [line for row in alloc_full["rows"] for line in row["source_lines"]]
+    assert {frozenset(line) for line in lines} == {frozenset({"source_type", "source_id", "label", "value"})}
+    by_label = {line["label"]: line for line in lines}
+    assert (by_label["DBS Savings"]["source_type"], by_label["Valuation: Condo (property value)"]["source_type"]) == (
+        "ledger_account",
+        "manual_valuation",
+    )
+    assert (
+        by_label["DBS Savings"]["source_id"] is not None
+        and by_label["Valuation: Condo (property value)"]["source_id"] is not None
+    )
+
+
 async def test_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
@@ -189,6 +237,50 @@ async def test_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
         and any("Employer RSU (USD 1,000.00)" in n for n in sched.notes)
         and "restricted_holding_fx_unavailable" in [b.code for b in doc.readiness.blockers]
     )
+
+
+async def test_reporting_net_worth_scope_11_12_20_package_scope_and_disclosures(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    await _seed_issue_2645_account(db, test_user.id)
+    liquid, full = (
+        await _assemble(db, test_user.id, include_restricted=False),
+        await _assemble(db, test_user.id, include_restricted=True),
+    )
+    note_fn = lambda d: next(n.disclosure for n in d.sections.notes.notes if n.note_id == "restricted-asset-treatment")
+    assert [(r.asset_class, r.net_worth) for r in liquid.sections.balance_sheet.excluded_holdings] == [
+        ("real_estate", PROPERTY - MORTGAGE),
+        ("restricted_comp", ESOP),
+    ]
+    assert (
+        liquid.sections.balance_sheet.total_assets - liquid.sections.balance_sheet.total_liabilities == LIQUID_NET_WORTH
+    )
+    assert "real estate SGD 550,000.00 net" in note_fn(liquid) and "restricted comp SGD 42,000.00 net" in note_fn(
+        liquid
+    )
+    assert (
+        full.sections.balance_sheet.excluded_holdings == []
+        and "This package includes restricted and illiquid holdings" in note_fn(full)
+    )
+    assert (
+        liquid.context.include_restricted,
+        full.context.include_restricted,
+        liquid.context.model_dump(mode="json")["include_restricted"],
+    ) == (False, True, False)
+
+    snap_resp = await client.post(
+        "/reports/package/snapshots",
+        json={
+            "framework_id": "personal_us_gaap_like",
+            "start_date": PERIOD_START.isoformat(),
+            "end_date": AS_OF.isoformat(),
+            "as_of_date": AS_OF.isoformat(),
+            "currency": "SGD",
+        },
+    )
+    assert snap_resp.status_code == 200 and [
+        r["asset_class"] for r in snap_resp.json()["document"]["sections"]["balance_sheet"]["excluded_holdings"]
+    ] == ["real_estate", "restricted_comp"]
 
 
 async def test_issue_2659_cases_1_2_3_mixed_liquidity_and_coherence(

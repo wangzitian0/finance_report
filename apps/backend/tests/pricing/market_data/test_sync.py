@@ -425,3 +425,36 @@ async def test_market_data_freshness_sync_backfill_and_same_currency_skip(
         backfill.stock.inserted,
         same_ccy.triggered,
     ) == (True, True, True, False, True, [("IBM", date(2024, 5, 28), date(2024, 6, 3))], 1, False)
+
+
+async def test_market_data_sync_state_and_status_observation_fallback(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        market_data._providers,
+        "_fetch_validated_stock_price_series",
+        lambda *_a: _coro(market_data.ValidatedMarketObservationSeries(observations=[], provider_success=True)),
+    )
+    res = await market_data.sync_stock_prices(
+        db, symbols=["AAPL"], start_date=date(2026, 1, 10), end_date=date(2026, 1, 11)
+    )
+    state = await db.scalar(
+        select(MarketDataSyncState).where(MarketDataSyncState.kind == "stock", MarketDataSyncState.scope == "AAPL")
+    )
+    assert (res.inserted, res.missing, state.last_success_date) == (0, 2, date(2026, 1, 11))
+    empty_status = await market_data.get_market_data_status(
+        db, pairs=[], symbols=["AAPL"], now=datetime(2026, 1, 11, 1, 0, tzinfo=UTC)
+    )
+    db.add(
+        StockPrice(
+            symbol="AAPL", price=Decimal("190.000000"), currency="USD", price_date=date(2026, 1, 10), source="test"
+        )
+    )
+    await db.commit()
+    fb_status = await market_data.get_market_data_status(
+        db, pairs=[], symbols=["AAPL"], now=datetime(2026, 1, 11, 1, 0, tzinfo=UTC)
+    )
+    assert (
+        (len(empty_status), empty_status[0].fresh, empty_status[0].last_observation_date),
+        (len(fb_status), fb_status[0].fresh, fb_status[0].last_observation_date),
+    ) == ((1, False, None), (1, True, date(2026, 1, 10)))

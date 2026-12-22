@@ -1,0 +1,110 @@
+"""Multi-caliber closing/opening verification wiring tests (#3302)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import fitz
+import pytest
+
+from src.extraction import DocumentSource
+from src.extraction.extension.service import ExtractionService
+from src.observability import telemetry_metrics
+
+pytestmark = pytest.mark.no_db
+
+ROWS = [
+    ("2026-05-02", "Salary Acme Pte Ltd", "3000.00", "IN"),
+    ("2026-05-03", "Interest", "1.50", "IN"),
+    ("2026-05-10", "Grocery Market", "85.40", "OUT"),
+    ("2026-05-12", "Phone Plan", "23.60", "OUT"),
+    ("2026-05-20", "Coffee House", "55.00", "OUT"),
+]
+COMPUTED_CLOSING = "4837.50"
+
+
+def _header_payload(opening: str, closing: str) -> dict:
+    return {
+        "institution": "Stage One Routing Bank",
+        "account_last4": "7702",
+        "currency": "SGD",
+        "period_start": "2026-05-01",
+        "period_end": "2026-05-31",
+        "opening_balance": opening,
+        "closing_balance": closing,
+    }
+
+
+def _rows_payload(opening: str | None = "2000.00", closing: str | None = COMPUTED_CLOSING) -> dict:
+    return {
+        "institution": "Stage One Routing Bank",
+        "account_last4": "7702",
+        "currency": "SGD",
+        "period_start": "2026-05-01",
+        "period_end": "2026-05-31",
+        "opening_balance": opening,
+        "closing_balance": closing,
+        "transactions": [
+            {"date": d, "description": desc, "amount": amt, "direction": dir_} for d, desc, amt, dir_ in ROWS
+        ],
+    }
+
+
+def _statement_pdf() -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Stage One Routing Bank Statement")
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+async def _parse_multicaliber(
+    tmp_path,
+    *,
+    header: dict,
+    rows: dict,
+    targeted_rows: dict | None = None,
+    file_type: str = "pdf",
+    content: bytes | None = None,
+):
+    svc = ExtractionService()
+    svc.api_key = "test-key"
+    svc.multimodal_model = "test-vision-model"
+    raw = content if content is not None else _statement_pdf()
+    path = tmp_path / f"statement.{file_type}"
+    path.write_bytes(raw)
+
+    async def fake_model(*, messages, model, **kwargs):
+        prompt_text = messages[0]["content"][0]["text"]
+        if "HEADER & BALANCES CHECK ONLY" in prompt_text:
+            return dict(header)
+        if "TARGETED PAGE VERIFICATION" in prompt_text and targeted_rows is not None:
+            return dict(targeted_rows)
+        return dict(rows)
+
+    with (
+        patch.object(svc, "_extract_json_with_model", new=AsyncMock(side_effect=fake_model)),
+        patch("src.extraction.extension.service.settings.ai_extract_max_attempts", 1),
+    ):
+        return await svc.parse_document(
+            DocumentSource.resolve(path=path, content=raw),
+            institution="Stage One Routing Bank",
+            user_id=uuid4(),
+            file_type=file_type,
+        )
+
+
+async def test_extraction_2918_image_upload_uses_multicaliber_verification(tmp_path):
+    res = await _parse_multicaliber(
+        tmp_path,
+        header=_header_payload("2000.00", COMPUTED_CLOSING),
+        rows=_rows_payload(opening=None, closing=None),
+        file_type="png",
+        content=b"\x89PNG\r\n\x1a\n",
+    )
+    assert res.balance_validated is True
+    assert res.confidence >= Decimal("0.85")
+    assert len(res.transactions) == len(ROWS)

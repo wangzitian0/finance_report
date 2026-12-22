@@ -92,6 +92,44 @@ async def test_rejected_statement_transactions_excluded_and_user_isolation(db, t
     assert resolved_own is not None and resolved_own.id == user_doc.id
 
 
+async def test_validate_statement_balance_uses_quarantined_transactions_fallback(db, test_user) -> None:
+    """Quarantined statements with empty formal rows compute calculated_closing from quarantined draft rows."""
+    from src.extraction.extension.statement_validation import validate_balance_chain
+
+    stmt = build_statement(test_user.id, "hash_quarantined_val", 35)
+    stmt.currency = "USD"
+    stmt.opening_balance = Decimal("3005.93")
+    stmt.closing_balance = Decimal("6682.22")
+    stmt.balance_validated = False
+    stmt.extraction_metadata = {
+        "quarantined_transactions": [
+            {
+                "source_row": 1,
+                "txn_date": "2019-07-01",
+                "description": "Deposit",
+                "amount": "1000.00",
+                "direction": "IN",
+                "currency": "USD",
+            },
+            {
+                "source_row": 2,
+                "txn_date": "2019-07-02",
+                "description": "Debit",
+                "amount": "57.18",
+                "direction": "OUT",
+                "currency": "USD",
+            },
+        ]
+    }
+    db.add(stmt)
+    await db.flush()
+    res = await validate_balance_chain(db, statement_id=stmt.id, statement=stmt, transactions=[])
+    assert Decimal(res["calculated_closing"]) == Decimal("3948.75")
+    assert Decimal(res["closing_delta"]) == Decimal("2733.47")
+    assert res["closing_match"] is False
+    assert res["balance_valid"] is False
+
+
 def test_compose_statement_list_item_preserves_is_brokerage_metadata():
     from src.extraction.base.issue_codes import StatementIssueCode
     from src.extraction.orm.statement_summary import StatementSummary

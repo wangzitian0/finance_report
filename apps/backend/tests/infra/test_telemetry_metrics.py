@@ -13,6 +13,7 @@ import pytest
 from src.observability import telemetry_metrics
 
 pytestmark = pytest.mark.no_db
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +99,94 @@ def _enable_otel(
 
 def _obs_vals(obs) -> list[object]:
     return [item[0] if isinstance(item, tuple) else getattr(item, "value") for item in obs]
+
+
+def test_configure_metrics_lifecycle_and_import_failure(monkeypatch) -> None:
+    monkeypatch.setattr(telemetry_metrics.settings, "otel_exporter_otlp_endpoint", None)
+    telemetry_metrics.mark_metrics_export_active(True)
+    telemetry_metrics.configure_otel_metrics()
+    assert not telemetry_metrics.is_metrics_export_active() and telemetry_metrics._instruments == {}
+
+    meter = _enable_otel(monkeypatch)
+    assert telemetry_metrics.is_metrics_export_active() is True
+    assert "http.server.request.count" not in meter.counters and "http.server.request.duration" not in meter.histograms
+    assert "finance.statement_parse.outcome" in meter.counters and "finance.ai_provider.latency" not in meter.histograms
+    assert {"db.pool.size", "finance.async_parse.in_flight"} <= set(meter.gauges)
+
+    telemetry_metrics.record_rate_limit_rejected(scope="global_api")
+    monkeypatch.setattr(telemetry_metrics.settings, "otel_exporter_otlp_endpoint", None)
+    telemetry_metrics.configure_otel_metrics()
+    telemetry_metrics.record_rate_limit_rejected(scope="global_api")
+    assert (
+        not telemetry_metrics.is_metrics_export_active()
+        and telemetry_metrics._instruments == {}
+        and len(meter.counters["finance.rate_limit.rejected"].add_calls) == 1
+    )
+
+    _enable_otel(monkeypatch)
+    real_import = builtins.__import__
+    monkeypatch.delitem(sys.modules, "opentelemetry.metrics", raising=False)
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        lambda n, *a, **kw: (_ for _ in ()).throw(ImportError("blocked"))
+        if n == "opentelemetry" or n.startswith("opentelemetry.metrics")
+        else real_import(n, *a, **kw),
+    )
+    telemetry_metrics.configure_otel_metrics()
+    assert not telemetry_metrics.is_metrics_export_active() and telemetry_metrics._instruments == {}
+
+
+def test_endpoints_gauges_and_record_metrics(monkeypatch) -> None:
+    pipeline = (REPO_ROOT / "apps/backend/src/extraction/extension/statement_pipeline.py").read_text(encoding="utf-8")
+    flow = (REPO_ROOT / "apps/backend/src/statement_flow.py").read_text(encoding="utf-8")
+    assert all(
+        tok in pipeline
+        for tok in ("run_with_async_parse_tracking", "statement_id=job.statement_id", "request_id=job.request_id")
+    )
+    assert all(
+        tok in flow
+        for tok in (
+            "run_with_async_parse_tracking",
+            "statement_id=parse_job.statement_id",
+            "request_id=parse_job.request_id",
+        )
+    )
+
+    meter = _enable_otel(monkeypatch)
+    telemetry_metrics.set_async_parse_in_flight(3)
+    telemetry_metrics.set_db_pool_observer(lambda: {"size": 5, "checkedout": 2, "overflow": 1})
+    assert (
+        telemetry_metrics._observe_async_parse_in_flight(),
+        telemetry_metrics._observe_db_pool_size(),
+        telemetry_metrics._observe_db_pool_checkedout(),
+        telemetry_metrics._observe_db_pool_overflow(),
+    ) == ([(3, {})], [(5, {})], [(2, {})], [(1, {})])
+    pool = types.SimpleNamespace(size=lambda: 7, checkedout=lambda: 3, overflow=lambda: 1)
+    telemetry_metrics.configure_database_pool_metrics(
+        types.SimpleNamespace(sync_engine=types.SimpleNamespace(pool=pool))
+    )
+    assert (
+        _obs_vals(telemetry_metrics._observe_db_pool_size()),
+        _obs_vals(telemetry_metrics._observe_db_pool_checkedout()),
+        _obs_vals(telemetry_metrics._observe_db_pool_overflow()),
+    ) == ([7], [3], [1])
+
+    telemetry_metrics.record_statement_parse_outcome(outcome="success", parser="csv")
+    telemetry_metrics.record_reconciliation_match_outcome(outcome="accepted")
+    telemetry_metrics.record_statement_classification_outcome(outcome="failed")
+    telemetry_metrics.record_statement_classification_outcome(outcome="classified")
+    telemetry_metrics.record_rate_limit_rejected(scope="global_api")
+    assert meter.counters["finance.statement_parse.outcome"].add_calls == [(1, {"outcome": "success", "parser": "csv"})]
+    assert meter.counters["finance.reconciliation.match.outcome"].add_calls == [(1, {"outcome": "accepted"})]
+    assert meter.counters["finance.statement_classification.outcome"].add_calls == [
+        (1, {"outcome": "failed"}),
+        (1, {"outcome": "classified"}),
+    ]
+    assert (
+        meter.counters["finance.rate_limit.rejected"].add_calls == [(1, {"scope": "global_api"})]
+        and "finance.confidence_north_star" not in meter.histograms
+    )
 
 
 async def test_async_parse_tracking_success_and_failure(monkeypatch) -> None:

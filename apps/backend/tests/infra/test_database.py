@@ -86,3 +86,45 @@ async def test_health_database_check_answers_while_the_request_pool_is_full(
         await requests.dispose()
 
     assert (result.ok, result.detail) == (True, "Connection successful")
+
+
+#: One page of the frontend sends about 10 API calls at the same time (measured in #3347).
+PAGE_REQUESTS = 10
+
+
+def test_the_pool_keeps_each_connection_that_one_page_opens() -> None:
+    """A second page load opens no database connection (#3347).
+
+    A `QueuePool` closes each connection above `pool_size` when its request ends, and the next
+    burst opens it again. On Staging, 30 requests in bursts of 10 opened 20 database sessions
+    and used 2 to 5 times the CPU of the same 30 requests in bursts of 5.
+    """
+    from src.database import pool_options
+
+    options = pool_options("postgresql+asyncpg://user:secret@db.invalid/app")
+    opened: list[Mock] = []
+
+    def _open() -> Mock:
+        opened.append(Mock())
+        return opened[-1]
+
+    pool = QueuePool(_open, pool_size=options["pool_size"], max_overflow=options["max_overflow"], timeout=1)
+
+    def _load_one_page() -> None:
+        held = [pool.connect() for _ in range(PAGE_REQUESTS)]
+        for connection in held:
+            connection.close()
+
+    _load_one_page()
+    assert len(opened) == PAGE_REQUESTS
+    _load_one_page()
+    assert len(opened) == PAGE_REQUESTS
+    assert options["connect_args"] == {
+        "command_timeout": 30,
+        "server_settings": {
+            "statement_timeout": "30000",
+            "lock_timeout": "15000",
+            "idle_in_transaction_session_timeout": "60000",
+        },
+    }
+    assert pool_options("sqlite+aiosqlite:///:memory:") == {"pool_pre_ping": True}

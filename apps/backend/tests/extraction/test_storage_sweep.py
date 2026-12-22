@@ -80,3 +80,21 @@ async def test_sweep_orphaned_objects_cases(
             == expected_deleted
         )
     assert mock_storage.delete_object.called is expect_delete_call
+
+
+@pytest.mark.parametrize(
+    ("bucket", "list_kw"),
+    [
+        (None, {}),
+        ("test-bucket", {"return_value": []}),
+        ("test-bucket", {"side_effect": StorageError("connection error")}),
+    ],
+)
+async def test_sweep_short_circuits_and_handles_list_errors(bucket, list_kw):
+    with (
+        patch("src.runtime.extension.storage_sweep.settings") as mock_settings,
+        patch("src.runtime.extension.storage_sweep.StorageService"),
+        patch("src.runtime.extension.storage_sweep._list_storage_keys", **list_kw),
+    ):
+        mock_settings.s3_bucket = bucket
+        assert await sweep_orphaned_storage_objects() == 0

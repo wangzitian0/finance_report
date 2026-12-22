@@ -168,3 +168,46 @@ async def test_auto_fill_o1_sql_query_count_and_applied_superseded_drafts(db_eng
         assert winner.status == ClassificationStatus.APPLIED
         assert winner.tags == {"category": "Travel", "source_tag": "preserve_me", "accepted_by_user": True}
         assert loser.status == ClassificationStatus.SUPERSEDED
+
+
+async def test_auto_fill_auto_bank_custody_resolution(db: AsyncSession, test_user) -> None:
+    """Invariant 3: creates AUTO-BANK custody account once and binds unmapped statement."""
+    stmt = await add_statement(
+        db,
+        test_user.id,
+        f"hash-autobank-{uuid4().hex}",
+        account_id=None,
+        institution="OCBC",
+        account_last4="9988",
+        currency="SGD",
+    )
+    t1 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 5), description="Coffee", amount=Decimal("5.00"), direction="OUT"
+    )
+    t2 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 6), description="Bonus", amount=Decimal("200.00"), direction="IN"
+    )
+
+    resolved = await auto_fill_default_statement_dispositions(db, stmt, test_user.id)
+    assert resolved == 2
+    assert stmt.account_id is not None
+
+    custody = await db.get(Account, stmt.account_id)
+    assert custody is not None
+    assert custody.code == "AUTO-BANK"
+    assert custody.name == "OCBC *9988"
+    assert custody.currency == "SGD"
+
+    posted = (
+        await db.execute(
+            select(func.count())
+            .select_from(JournalEntry)
+            .where(
+                JournalEntry.user_id == test_user.id,
+                JournalEntry.source_id.in_([t1.id, t2.id]),
+                JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES),
+                JournalEntry.status != JournalEntryStatus.VOID,
+            )
+        )
+    ).scalar_one()
+    assert posted == 2

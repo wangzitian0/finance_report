@@ -58,6 +58,29 @@ async def test_telemetry_check_http() -> None:
         assert (await TelemetryCheck(endpoint="http://otel-collector:4318/v1/traces").probe()).ok is False
 
 
+async def test_analytics_check_requires_client_id_and_ready_healthcheck() -> None:
+    assert (await AnalyticsCheck(api_url="", client_id="cid").probe()).ok is False
+    missing_cid = await AnalyticsCheck(api_url="https://op.example.com/api", client_id="").probe()
+    assert missing_cid.ok is False and "OPENPANEL_CLIENT_ID" in missing_cid.detail
+
+    with patch("httpx.AsyncClient.get", AsyncMock(return_value=_http(200, {"ready": True}))) as get_fn:
+        ok = await AnalyticsCheck(api_url="https://op.example.com/api", client_id="cid").probe()
+    assert ok.ok is True
+    assert get_fn.await_args.args[0] == "https://op.example.com/api/healthcheck"
+
+    for outcome in (
+        _http(200),
+        _http(200, {"status": "ok"}),
+        _http(200, {"ready": False}),
+        _http(404),
+        _http(503),
+        httpx.ConnectError("down"),
+    ):
+        kw = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
+        with patch("httpx.AsyncClient.get", AsyncMock(**kw)):
+            assert (await AnalyticsCheck(api_url="https://op.example.com/api", client_id="cid").probe()).ok is False
+
+
 async def test_llm_check_probes_models_chat_fallback_and_redacts_key() -> None:
     assert (await LlmCheck(api_key=None, provider="zai", base_url="https://ai.example/v1").probe()).ok is False
     assert (await LlmCheck(api_key="   ", provider="zai", base_url="https://ai.example/v1").probe()).ok is False

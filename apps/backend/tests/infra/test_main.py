@@ -152,6 +152,51 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
     )
 
 
+async def test_background_job_once_handlers_execute_real_wrappers(db_engine, monkeypatch) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from src import main as main_module
+
+    recorded_failures: list[str] = []
+    monkeypatch.setattr(main_module, "reap_stale_parsing_runs", AsyncMock(return_value=4))
+    monkeypatch.setattr(main_module, "run_daily_market_data_sync", AsyncMock())
+    monkeypatch.setattr(main_module, "sweep_orphaned_storage_objects", AsyncMock(return_value=2))
+    monkeypatch.setattr(
+        main_module,
+        "record_market_data_sync_failure",
+        lambda *, reason: recorded_failures.append(reason),
+    )
+
+    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(main_module, "async_session_maker", maker)
+
+    assert await main_module.run_background_job_once("parsing-reap") == {
+        "job": "parsing_supervisor",
+        "cli_name": "parsing-reap",
+        "reaped": 4,
+    }
+    assert await main_module.run_background_job_once("market-data-sync") == {
+        "job": "market_data_scheduler",
+        "cli_name": "market-data-sync",
+        "completed": 1,
+    }
+    assert await main_module.run_background_job_once("storage-sweep") == {
+        "job": "storage_sweep",
+        "cli_name": "storage-sweep",
+        "deleted": 2,
+    }
+    assert await main_module.run_background_job_once("outbox-drain") == {
+        "job": "outbox_relay",
+        "cli_name": "outbox-drain",
+        "published": 0,
+    }
+
+    monkeypatch.setattr(main_module, "run_daily_market_data_sync", AsyncMock(side_effect=RuntimeError("sync boom")))
+    with pytest.raises(RuntimeError, match="sync boom"):
+        await main_module.run_background_job_once("market-data-sync")
+    assert recorded_failures == ["RuntimeError"]
+
+
 async def test_global_exception_handler_maps_transient_pg_lock_and_timeout_to_503(monkeypatch) -> None:
     import json
     from types import SimpleNamespace

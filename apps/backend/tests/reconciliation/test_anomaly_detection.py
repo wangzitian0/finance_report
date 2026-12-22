@@ -7,6 +7,21 @@ from tests.factories import AtomicTransactionFactory
 OUT = TransactionDirection.OUT
 
 
+async def test_detect_new_merchant_anomaly(db, test_user):
+    txn = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        amount=Decimal("30.00"),
+        direction=OUT,
+        txn_date=date.today(),
+        description="BRANDNEWSHOP online",
+    )
+    await db.commit()
+    anomalies = await detect_anomalies(db, txn, user_id=test_user.id)
+    types = [a.anomaly_type for a in anomalies]
+    assert "NEW_MERCHANT" in types
+
+
 async def test_detect_frequency_spike(db, test_user):
     today = date.today()
     for i in range(6):

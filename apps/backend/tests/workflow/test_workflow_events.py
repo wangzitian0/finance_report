@@ -457,6 +457,15 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
     )
 
 
+async def test_sync_uses_bounded_workflow_event_lookup(db, db_engine, test_user) -> None:
+    for index in range(3):
+        await _make_statement(db, test_user.id, original_filename=f"bulk-{index}.csv", file_hash=f"{index}" * 64)
+    await db.commit()
+    with _capture_sql(db_engine, lambda s: s.startswith("select") and "workflow_events" in s) as stmts:
+        await sync_workflow_events_for_user(db, user_id=test_user.id, base_currency="SGD")
+    assert len(stmts) <= 3 and "source_id in (" in stmts[0]
+
+
 async def test_badge_aggregate_and_pending_recon(db, db_engine, test_user) -> None:
     await _seed_workflow_event(
         db,
