@@ -568,6 +568,8 @@ def build_report(
         return {
             **counts([v.journeys for v in items]),
             "either_caught": sum("caught" in pair for pair in pairs),
+            # A mutant that one suite can not score and the other lets survive has no "either" answer.
+            "either_scored": sum("caught" in pair or pair == ("survived", "survived") for pair in pairs),
             "only_journeys": pairs.count(("survived", "caught")),
             "only_unit": pairs.count(("caught", "survived")),
         }
@@ -678,10 +680,11 @@ def render_markdown(
     out.append(
         board_io.table(
             ["domain", "journeys catch", "journeys scored", "journeys unscored"]
-            + ["either catches", "only journeys", "only unit/API"],
+            + ["either catches", "either scored", "only journeys", "only unit/API"],
             [
                 [name]
-                + [row[key] for key in ("caught", "scored", "unscored", "either_caught", "only_journeys", "only_unit")]
+                + [row[key] for key in ("caught", "scored", "unscored")]
+                + [row[key] for key in ("either_caught", "either_scored", "only_journeys", "only_unit")]
                 for name, row in [*journeys["domains"].items(), ("total", journeys["total"])]
             ],
         )

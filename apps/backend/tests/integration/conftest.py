@@ -47,7 +47,8 @@ async def journey_invariants(request: pytest.FixtureRequest, db_engine, patch_da
             + "\n".join(violations or ["(none)"])
             + ("" if gap is None else "\nDeclared by known_invariant_gap:\n" + "\n".join(expected))
         )
-    except Exception:
+    except AssertionError:
         # The verdict of the books check, not a broken fixture: ``common/testing/mutation_probe.py`` reads this.
+        # Any other error means the check did not reach a verdict.
         request.node.user_properties.append(("books_check", "failed"))
         raise

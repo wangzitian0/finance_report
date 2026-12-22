@@ -1018,6 +1018,7 @@ def test_journey_catches_are_counted_beside_the_unit_catches(tmp_path: Path) -> 
         "unscored": 0,
         "scored": 9,
         "either_caught": 7,
+        "either_scored": 9,
         "only_journeys": 4,
         "only_unit": 2,
     }
@@ -1026,8 +1027,8 @@ def test_journey_catches_are_counted_beside_the_unit_catches(tmp_path: Path) -> 
     spare = [m for m in report["mutants"] if m["line"] == 14]
     assert [(m["journeys"]["outcome"], m["journeys"]["covering"]) for m in spare] == [("survived", 0)] * 2
     markdown = (tmp_path / "report.md").read_text()
-    assert "| total | 5 | 9 | 0 | 7 | 4 | 2 |" in markdown
-    assert "| ledger | 5 | 9 | 0 | 7 | 4 | 2 |" in markdown
+    assert "| total | 5 | 9 | 0 | 7 | 9 | 4 | 2 |" in markdown
+    assert "| ledger | 5 | 9 | 0 | 7 | 9 | 4 | 2 |" in markdown
     assert "Earlier run (seed 7): 1 of 3 (33%)." in markdown
 
 
@@ -1057,10 +1058,10 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
     code, out = _measure(
         tmp_path,
         """\
-        from src.ledger.rule import books, seed, sweep
+        from src.ledger.rule import books, drop, seed, sweep
 
         def test_runs():
-            books(1), seed(1), sweep(1)
+            books(1), seed(1), sweep(1), drop(1)
         """,
         {
             "apps/backend/pytest.ini": "[pytest]\nasyncio_mode = auto\n",
@@ -1073,6 +1074,9 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
 
                 def sweep(amount):
                     return amount + 3
+
+                def drop(amount):
+                    return amount + 4
                 """,
             "apps/backend/tests/__init__.py": "",
             "apps/backend/tests/conftest.py": _STUB_CONFTEST,
@@ -1084,6 +1088,8 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
                     return len(BOOK)
 
                 async def journey_violations(engine):
+                    if BOOK == ["lost"]:
+                        raise ConnectionError("the database went away")
                     return [] if BOOK == [2] else [f"wrong_books: {BOOK}"]
                 """,
             "apps/backend/tests/integration/__init__.py": "",
@@ -1091,7 +1097,7 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
             "apps/backend/tests/integration/conftest.py": conftest,
             "apps/backend/tests/integration/test_journey.py": """\
                 import pytest
-                from src.ledger.rule import books, seed, sweep
+                from src.ledger.rule import books, drop, seed, sweep
                 from tests._support.journey_invariants import BOOK
 
                 pytestmark = pytest.mark.integration
@@ -1117,6 +1123,9 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
 
                 async def test_swept(swept):
                     BOOK.append(2)
+
+                async def test_dropped():
+                    BOOK.append(2 if drop(1) == 5 else "lost")
                 """,
         },
     )
@@ -1130,8 +1139,10 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(tm
         (5, "off by one"): "unscored",
         (8, "arithmetic"): "unscored",  # a teardown error that is not the books check
         (8, "off by one"): "unscored",
+        (11, "arithmetic"): "unscored",  # the books check itself breaks: that is no verdict
+        (11, "off by one"): "unscored",
     }
-    assert report["total"] == {"caught": 0, "survived": 6, "unscored": 0, "scored": 6}
+    assert report["total"] == {"caught": 0, "survived": 8, "unscored": 0, "scored": 8}
 
 
 def test_an_unscored_suite_is_in_no_only_column() -> None:
@@ -1163,12 +1174,13 @@ def test_an_unscored_suite_is_in_no_only_column() -> None:
     )
 
     def row(*values: int) -> dict[str, int]:
-        keys = ("caught", "survived", "unscored", "scored", "either_caught", "only_journeys", "only_unit")
+        keys = ("caught", "survived", "unscored", "scored", "either_caught", "either_scored", "only_journeys")
+        keys = (*keys, "only_unit")
         return dict(zip(keys, values, strict=True))
 
-    assert report["journeys"]["domains"]["ledger"] == row(3, 2, 1, 5, 5, 1, 1)
-    assert report["journeys"]["domains"]["pricing"] == row(1, 0, 1, 1, 1, 1, 0)
-    assert report["journeys"]["total"] == row(4, 2, 2, 6, 6, 2, 1)
+    assert report["journeys"]["domains"]["ledger"] == row(3, 2, 1, 5, 5, 6, 1, 1)
+    assert report["journeys"]["domains"]["pricing"] == row(1, 0, 1, 1, 1, 1, 1, 0)
+    assert report["journeys"]["total"] == row(4, 2, 2, 6, 6, 7, 2, 1)
     assert report["total"] == {"caught": 3, "survived": 3, "unscored": 2, "scored": 6}
 
 
