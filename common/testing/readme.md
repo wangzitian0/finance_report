@@ -25,7 +25,7 @@ A `uc` mark is a claim that the test asserts what the case title names. A test t
 
 - `python -m common.testing.uc_report`: proof per user case (`common/meta/data/user_cases.yaml`), from `@pytest.mark.uc` claims, by layer and stage.
 - `python -m common.testing.false_green`: counts of test shapes that can pass without proof; each counter is defined in the module.
-- `python -m common.testing.mutation_report`: a seeded mutation sample of every business domain, run by hand or by the `Mutation Report` workflow; the first measurement is in `common/testing/data/mutation_baseline.json`.
+- `python -m common.testing.mutation_report`: a seeded mutation sample of every business domain, judged by the unit/API tests and, apart from them, by the integration tests, run by hand or by the `Mutation Report` workflow; the first measurement is in `common/testing/data/mutation_baseline.json`.
 
 The `Tooling Tests` job writes the first two to its job summary and the `test-board` artifact, with the delta against the newest `main` artifact (`board_baseline.py`) or the words `no baseline`.
 

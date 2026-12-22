@@ -1,8 +1,9 @@
 name: Mutation Report
 
 # Injects small bugs into scratch copies of the business domains and reports which
-# ones the unit/API tests catch (common/testing/mutation_report.py). Manual only:
-# it is not a required check, it has no threshold, and it gates nothing.
+# ones the unit/API tests catch and, apart from that, which ones the integration
+# tests catch (common/testing/mutation_report.py). Manual only: it is not a
+# required check, it has no threshold, and it gates nothing.
 on:
   workflow_dispatch:
     inputs:
@@ -41,8 +42,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The integration tests need what the backend-integration job of ci.yml
+      # gives them: PostgreSQL above, and a live S3 service here.
+      - name: Start MinIO
+        uses: ./.github/actions/setup-minio
+        with:
+          container-name: finance-report-minio-mutation
+
       - name: Set up backend environment
         uses: ./.github/actions/setup-backend-env
+
+      - name: Wait for MinIO
+        uses: ./.github/actions/setup-minio
+        with:
+          step: wait
 
       - name: Run the mutation sample
         env:
