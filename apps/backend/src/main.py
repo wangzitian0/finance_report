@@ -2,6 +2,7 @@
 """Finance Report Backend - FastAPI Application."""
 
 import asyncio
+import importlib
 import logging
 import os
 import traceback
@@ -170,6 +171,7 @@ def _init_otel_instrumentation() -> None:
         logger.warning("OTEL instrumentation not available", exc_info=True)
 
 
+HEALTH_CHECK_TIMEOUT_SECONDS = 3.0
 _PROBE_PATHS = frozenset({"/health", "/api/health"})
 _RATE_LIMIT_EXEMPT_PATHS = _PROBE_PATHS | frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
 
@@ -204,6 +206,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await Bootloader.validate(mode=BootMode.CRITICAL)
     # The import of the provider client runs here, before the first request (#3358).
     await load_model_client()
+    # The workflow check imports the Prefect client: about 450 modules, 4.9 s on Staging, where the image has no
+    # compiled bytecode. On the first `/health` it held the event loop, and each check of that answer timed out.
+    importlib.import_module("prefect.client.orchestration")
     stop_event = asyncio.Event()
     tasks: list[asyncio.Task[None]] = [
         asyncio.create_task(BACKGROUND_JOB_LOOPS[job.name](stop_event))
@@ -231,7 +236,17 @@ app = FastAPI(
 )
 
 
-async def _check_database_probe() -> ProbeResult:
+def _check_database_probe() -> ProbeResult | Awaitable[ProbeResult]:
+    """The database check of `/health`. The SDK calls it on a thread of its own, as each other check.
+
+    A test session lives on the request loop, so the check of a test is handed back to the SDK to await there.
+    """
+    if app.dependency_overrides.get(get_db) or get_test_session_maker():
+        return _check_test_database()
+    return _boot_probe("_check_database")()
+
+
+async def _check_test_database() -> ProbeResult:
     if override := app.dependency_overrides.get(get_db):
         gen = override()
         try:
@@ -252,9 +267,17 @@ async def _check_database_probe() -> ProbeResult:
     return await Bootloader._check_database()
 
 
-def _boot_probe(method_name: str) -> Callable[[], Awaitable[ProbeResult]]:
-    async def _run() -> ProbeResult:
-        return await getattr(Bootloader, method_name)()
+def _boot_probe(method_name: str) -> Callable[[], ProbeResult]:
+    """One dependency check of `/health`, on a thread and an event loop of its own.
+
+    On the event loop of the requests, a check waits behind them. Under the E2E load, the three Prefect round
+    trips of the workflow check took more than the 3 s bound while Prefect answered (Staging, 2026-12-22). The
+    SDK runs a sync check on a thread. The inner bound cancels a database or Prefect call that does not answer.
+    The Redis and S3 clients call from a thread that no cancel reaches: their own socket timeouts end them.
+    """
+
+    def _run() -> ProbeResult:
+        return asyncio.run(asyncio.wait_for(getattr(Bootloader, method_name)(), HEALTH_CHECK_TIMEOUT_SECONDS))
 
     return _run
 
@@ -313,11 +336,11 @@ async def _health_extra() -> dict[str, Any]:
     }
 
 
-def _build_health_checks() -> dict[str, Callable[[], Awaitable[ProbeResult]]]:
+def _build_health_checks() -> dict[str, Callable[[], ProbeResult | Awaitable[ProbeResult]]]:
     in_gha = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     tier = resolve_tier_or_production(settings.environment, github_actions=in_gha)
     probed, _ = Bootloader._required_checks(tier)
-    checks: dict[str, Callable[[], Awaitable[ProbeResult]]] = {}
+    checks: dict[str, Callable[[], ProbeResult | Awaitable[ProbeResult]]] = {}
     for name in sorted(probed):
         checks[name] = _check_database_probe if name == "database" else _boot_probe(probed[name])
     return checks
@@ -344,7 +367,7 @@ init_service(
     manifest=_env_manifest,
     log_level=logging.DEBUG if settings.debug else logging.INFO,
     health_extra=_health_extra,
-    check_timeout_seconds=3.0,
+    check_timeout_seconds=HEALTH_CHECK_TIMEOUT_SECONDS,
     cache_seconds=_cache_ttl,
 )
 

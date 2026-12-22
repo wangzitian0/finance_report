@@ -566,6 +566,10 @@ jobs:
       contents: read
       packages: read
 
+    # publish-images trusts this output: another job can overwrite an artifact.
+    outputs:
+      image_ids: ${{ steps.record.outputs.image_ids }}
+
     steps:
       - uses: actions/checkout@v7
         with:
@@ -634,6 +638,7 @@ jobs:
             --junit-path test-results/browser-e2e-smoke.junit.xml
 
       - name: Record what was verified
+        id: record
         run: |
           python3 -I common/testing/image_release.py verify \
             --junit test-results/browser-e2e-smoke.junit.xml \
@@ -793,7 +798,7 @@ jobs:
   # a commit whose CI is red has no image tag. It writes the report of a publishing run.
   publish-images:
     name: Publish Images
-    needs: [changes, finish]
+    needs: [changes, finish, browser-e2e-smoke]
     if: ${{ !cancelled() && needs.changes.outputs.publish_images == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -831,11 +836,14 @@ jobs:
 
       - name: Publish the verified images
         if: needs.finish.result == 'success'
+        env:
+          EXPECTED_IDS: ${{ needs.browser-e2e-smoke.outputs.image_ids }}
         run: |
           set -euo pipefail
           zstd -dc "$RUNNER_TEMP/images.tar.zst" | docker load
           python3 -I common/testing/image_release.py publish \
             --verification image-report/verification.json \
+            --expected-ids "$EXPECTED_IDS" \
             --out image-report/publication.json
 
       - name: Report what was verified and published

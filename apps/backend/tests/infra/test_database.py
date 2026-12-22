@@ -17,6 +17,7 @@ from src.database import (
     split_postgresql_ddl,
 )
 from src.identity.extension.sql import User
+from src.runtime import DatabaseCheck
 from tests.conftest import _DIRTY_TABLES, _cleanup_dirty_tables
 
 
@@ -70,3 +71,18 @@ def test_split_postgresql_ddl_respects_dollar_quotes():
         and stmts[0].endswith("$$ LANGUAGE plpgsql;")
     )
     assert stmts[1] == "DROP TRIGGER IF EXISTS trg_test ON my_table;" and stmts[2].startswith("CREATE TRIGGER trg_test")
+
+
+async def test_health_database_check_answers_while_the_request_pool_is_full(
+    db_engine, test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request pool with no free connection does not report the database as down."""
+    requests = create_app_engine(test_database_url, pool_size=1, max_overflow=0, pool_timeout=0.2)
+    monkeypatch.setattr(database, "engine", requests)
+    try:
+        async with requests.connect():
+            result = await DatabaseCheck(test_database_url).probe()
+    finally:
+        await requests.dispose()
+
+    assert (result.ok, result.detail) == (True, "Connection successful")

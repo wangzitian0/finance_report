@@ -25,8 +25,8 @@
 The chain of a commit's `:<sha7>` images (#3479):
 
 1. `browser-e2e-smoke` builds both images from `docker-compose.yml` (`docker buildx bake`) and starts them with `docker-compose.e2e.yml` on top (`common/testing/image_stack.sh`). The model is the stub `tests/e2e/_stub_llm.py`; no real model is called.
-2. The `ci_browser_smoke` journeys run against that stack, on pull requests and on `main`. A stack that does not start, or a selection with no test, fails the job. `image_release.py verify` records the image IDs.
-3. `publish-images` runs after `finish`. It pushes the recorded images only on a `main` push or a manual run whose every planned lane passed, so a red commit has no image tag. An existing `:<sha7>` tag is never overwritten.
+2. The `ci_browser_smoke` journeys run against that stack, on pull requests and on `main`. A stack that does not start, or a selection with no test, fails the job. `image_release.py verify` records the image IDs, also as the job output `image_ids`.
+3. `publish-images` runs after `finish`. It pushes the recorded images only on a `main` push or a manual run whose every planned lane passed, so a red commit has no image tag. It pushes only images whose IDs equal that job output, because any job of a run can overwrite the run's artifacts. An existing `:<sha7>` tag is never overwritten.
 4. Each run writes one report (job summary and the `image-report` artifact): what was verified and which images were published.
 
 `browser-e2e-smoke` runs the change's code and dependencies on the runner, so it holds `packages: read` only. `image-cache` writes `:buildcache` in a job of its own and does not count in the verdict of the commit.

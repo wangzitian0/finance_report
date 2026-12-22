@@ -195,12 +195,27 @@ def test_a_missing_junit_report_or_image_records_no_verification(
     assert code != 0 and not out.exists()
 
 
+TESTED = {BACKEND: "sha256:b", FRONTEND: "sha256:f"}
+
+
 def _publish(
-    tmp_path: Path, registry: _Registry, verification: Path
+    tmp_path: Path,
+    registry: _Registry,
+    verification: Path,
+    expected: dict[str, str] | str = TESTED,
 ) -> tuple[int, Path]:
     out = tmp_path / "publication.json"
+    ids = expected if isinstance(expected, str) else json.dumps(expected)
     code = image_release.main(
-        ["publish", "--verification", str(verification), "--out", str(out)],
+        [
+            "publish",
+            "--verification",
+            str(verification),
+            "--expected-ids",
+            ids,
+            "--out",
+            str(out),
+        ],
         run=registry,
     )
     return code, out
@@ -251,6 +266,36 @@ def test_an_image_other_than_the_verified_one_is_not_published(tmp_path: Path) -
     assert code != 0 and registry.pushed == []
 
 
+def test_a_swapped_artifact_is_not_published(tmp_path: Path) -> None:
+    """Any job of a run can overwrite its artifacts; only the journey job sets its
+    outputs. A record and images that agree with each other are not enough."""
+    registry = _Registry(local={BACKEND: "sha256:evil", FRONTEND: "sha256:f"})
+    _, verification = _verify(tmp_path, registry, "pass")
+    code, _ = _publish(tmp_path, registry, verification)
+    assert code != 0 and registry.pushed == []
+
+
+@pytest.mark.parametrize("expected", ["", "{}", "not json", "[1]"])
+def test_nothing_is_published_without_the_ids_of_the_journey_job(
+    tmp_path: Path, expected: str
+) -> None:
+    registry = _Registry()
+    _, verification = _verify(tmp_path, registry, "pass")
+    code, _ = _publish(tmp_path, registry, verification, expected)
+    assert code != 0 and registry.pushed == []
+
+
+def test_the_verification_hands_the_image_ids_to_the_job_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    code, _ = _verify(tmp_path, _Registry(), "pass")
+    assert code == 0
+    name, value = outputs.read_text(encoding="utf-8").strip().split("=", 1)
+    assert name == "image_ids" and json.loads(value) == TESTED
+
+
 def test_nothing_is_published_without_a_verification(tmp_path: Path) -> None:
     registry = _Registry()
     code, _ = _publish(tmp_path, registry, tmp_path / "absent.json")
@@ -283,7 +328,16 @@ def test_only_the_job_after_the_verdict_publishes_images() -> None:
                 and "image_release.py publish" in str(step.get("run", ""))
             ), name
     publish = JOBS[PUBLISH_JOB]
-    assert set(publish["needs"]) == {"changes", "finish"}
+    assert set(publish["needs"]) == {"changes", "finish", IMAGE_JOB}
+    record = _step(IMAGE_JOB, "image_release.py verify")
+    assert JOBS[IMAGE_JOB]["outputs"]["image_ids"] == (
+        f"${{{{ steps.{record['id']}.outputs.image_ids }}}}"
+    )
+    push = _step(PUBLISH_JOB, "image_release.py publish")
+    assert push["env"]["EXPECTED_IDS"] == (
+        f"${{{{ needs.{IMAGE_JOB}.outputs.image_ids }}}}"
+    )
+    assert '--expected-ids "$EXPECTED_IDS"' in push["run"]
     assert (
         publish["if"]
         == "${{ !cancelled() && needs.changes.outputs.publish_images == 'true' }}"
