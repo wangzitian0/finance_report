@@ -82,6 +82,25 @@ def test_paged_currency_and_account_conservation(conflict):
         } == {"SGD", "USD", "EUR"}
 
 
+async def test_retry_discards_provisional_institution(monkeypatch):
+    statement = StatementSummaryFactory.build(institution="Pending Detection")
+    monkeypatch.setattr(
+        statements,
+        "_resolve_uploaded_document",
+        AsyncMock(return_value=MagicMock(file_path="synthetic/source.pdf", original_filename="synthetic.pdf")),
+    )
+    monkeypatch.setattr(statements, "run_in_threadpool", AsyncMock(return_value=b"synthetic"))
+    dispatch = AsyncMock(return_value=None)
+    monkeypatch.setattr(statements, "submit_parse_pipeline", dispatch)
+    monkeypatch.setattr(
+        statements,
+        "start_user_extract_run",
+        AsyncMock(return_value=StartedRun(run_id=uuid4(), statement=statement, content=b"synthetic")),
+    )
+    await statements._queue_statement_reparse(AsyncMock(), statement, statement.user_id, allowed_statuses=frozenset())
+    assert dispatch.call_args.kwargs["job"].institution is None
+
+
 @pytest.mark.uc("UC-10")
 async def test_reparse_preserves_history_and_current_membership(db, test_user, monkeypatch):
     await verify_reparse_preserves_history(db, test_user, monkeypatch)
@@ -105,6 +124,10 @@ async def test_legacy_result_cannot_bypass_currency_identity(db, test_user):
 
 async def test_generated_multicurrency_pdf_preserves_every_batch(db, test_user):
     await verify_multicurrency_pdf_batches(db, test_user)
+
+
+async def test_membership_rejects_ambiguous_custody_and_excludes_superseded_sources(db, test_user):
+    await verify_membership_excludes_ambiguous_and_superseded(db, test_user)
 
 
 @pytest.mark.parametrize(

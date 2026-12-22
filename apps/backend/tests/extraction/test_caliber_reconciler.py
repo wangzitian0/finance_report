@@ -57,6 +57,56 @@ def _make_multipage_pdf(pages: int = 4) -> bytes:
 
 
 @pytest.mark.no_db
+def test_caliber_result_preserves_reconciled_digest_and_separates_calibers() -> None:
+    kwargs = dict(
+        producer_version="extractor:glm-5.3-flash",
+        source_content_digest="a" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="DBS",
+        account_last4="1234",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        balances=(),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.60"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.LIVE_LLM,
+            provider="zai",
+            model="glm-5.3-flash",
+        ),
+        statement_currency="SGD",
+    )
+    reconciled_default = StatementExtractionResult.create(**kwargs)
+    assert "caliber" not in reconciled_default.to_payload()
+    assert "page_numbers" not in reconciled_default.to_payload()
+
+    header = StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 4))
+    line_items = StatementExtractionResult.create(
+        **kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2, 3, 4)
+    )
+    checkpoints = StatementExtractionResult.create(
+        **kwargs, caliber=ExtractionCaliber.PAGE_CHECKPOINTS, page_numbers=(1, 2, 3, 4)
+    )
+    targeted = StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.TARGETED_PAGE, page_numbers=(3,))
+
+    ids = {r.result_id for r in (reconciled_default, header, line_items, checkpoints, targeted)}
+    digests = {r.content_digest for r in (reconciled_default, header, line_items, checkpoints, targeted)}
+    assert len(ids) == 5 and len(digests) == 5
+    for rec in (reconciled_default, header, line_items, checkpoints, targeted):
+        assert StatementExtractionResult.from_payload(rec.to_payload()) == rec
+
+    bad_payload = {**targeted.to_payload(), "page_numbers": [True]}
+    with pytest.raises(ValueError, match="page_numbers entries must be int"):
+        StatementExtractionResult.from_payload(bad_payload)
+
+
+@pytest.mark.no_db
 def test_reconcile_caliber_detects_missing_page_rows_via_row_count() -> None:
     header = CaliberObservation(
         caliber=ExtractionCaliber.HEADER_SUMMARY,
@@ -263,6 +313,33 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
 
 
 @pytest.mark.no_db
+def test_splice_targeted_page_rows_preserves_multi_page_order_for_non_contiguous_pages() -> None:
+    base_payload = {
+        "transactions": [
+            {"page": 1, "date": "2026-01-01", "description": "P1", "amount": "10.00", "direction": "IN"},
+            {"page": 2, "date": "2026-01-05", "description": "P2_old", "amount": "20.00", "direction": "IN"},
+            {"page": 3, "date": "2026-01-10", "description": "P3", "amount": "30.00", "direction": "IN"},
+            {"page": 4, "date": "2026-01-15", "description": "P4", "amount": "40.00", "direction": "IN"},
+            {"page": 5, "date": "2026-01-20", "description": "P5_old", "amount": "50.00", "direction": "IN"},
+        ]
+    }
+    targeted_payload = {
+        "transactions": [
+            {"page": 5, "date": "2026-01-20", "description": "P5_new", "amount": "55.00", "direction": "IN"},
+            {"page": 2, "date": "2026-01-05", "description": "P2_new", "amount": "25.00", "direction": "IN"},
+        ]
+    }
+    spliced, pages = splice_targeted_page_rows(
+        base_payload,
+        (1, 2, 3, 4, 5),
+        targeted_payload=targeted_payload,
+        targeted_pages=(2, 5),
+    )
+    assert [row["description"] for row in spliced["transactions"]] == ["P1", "P2_new", "P3", "P4", "P5_new"]
+    assert pages == (1, 2, 3, 4, 5)
+
+
+@pytest.mark.no_db
 def test_reconcile_caliber_evaluates_multi_account_and_brokerage_position_arithmetic() -> None:
     multi_header = CaliberObservation(
         caliber=ExtractionCaliber.HEADER_SUMMARY,
@@ -412,3 +489,92 @@ def test_reconcile_caliber_observations_normalizes_positive_credit_card_balances
     )
     bad_verdict = reconcile_caliber_observations([header, bad_rows, checkpoints], total_pages=4, is_credit_card=True)
     assert bad_verdict.agreed is False
+
+
+@pytest.mark.no_db
+def test_reconcile_caliber_balanceless_continuous_chain_omits_fallback_discrepancy_pages() -> None:
+    """Unprinted opening/closing without meta or chain breaks omit targeted pages and skip full retry."""
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "CMB", "currency": "CNY", "opening_balance": None, "closing_balance": None},
+        page_numbers=(1, 2, 3, 6),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "CNY",
+            "transactions": [
+                {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"},
+            ],
+        },
+        page_numbers=(1, 2, 3, 4, 5, 6),
+        row_page_numbers=(1, 2),
+    )
+    verdict = reconcile_caliber_observations([header, rows], total_pages=6)
+    assert verdict.agreed is False
+    assert verdict.header_closing_match is None
+    assert verdict.discrepancy_pages == ()
+    assert verdict.should_retry_full_extraction is False
+
+    # Multi-account balanceless continuous chains behave the same way.
+    multi_header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "Silk Road Banking"},
+        page_numbers=(1, 2, 3, 5),
+    )
+    multi_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "accounts": [
+                {
+                    "account_last4": "9838",
+                    "currency": "HKD",
+                    "transactions": [
+                        {"date": "2025-09-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"}
+                    ],
+                },
+                {
+                    "account_last4": "2002",
+                    "currency": "USD",
+                    "transactions": [
+                        {"date": "2025-09-20", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"}
+                    ],
+                },
+            ]
+        },
+        page_numbers=(1, 2, 3, 4, 5),
+    )
+    multi_verdict = reconcile_caliber_observations([multi_header, multi_rows], total_pages=5)
+    assert multi_verdict.agreed is False
+    assert multi_verdict.header_closing_match is None
+    assert multi_verdict.discrepancy_pages == ()
+    assert multi_verdict.should_retry_full_extraction is False
+
+    # Genuine mismatch or chain break triggers should_retry_full_extraction and non-empty discrepancy_pages.
+    mismatch_header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"institution": "CMB", "currency": "CNY", "opening_balance": "100.00", "closing_balance": "500.00"},
+        page_numbers=(1, 6),
+    )
+    mismatch_verdict = reconcile_caliber_observations([mismatch_header, rows], total_pages=6)
+    assert mismatch_verdict.header_closing_match is False
+    assert mismatch_verdict.should_retry_full_extraction is True
+    assert mismatch_verdict.discrepancy_pages != ()
+
+    broken_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "currency": "CNY",
+            "transactions": [
+                {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "999.00"},
+            ],
+        },
+        page_numbers=(1, 2),
+        row_page_numbers=(1, 2),
+    )
+    broken_verdict = reconcile_caliber_observations([header, broken_rows], total_pages=6)
+    assert broken_verdict.chain_break_index == 1
+    assert broken_verdict.should_retry_full_extraction is True
+    assert broken_verdict.discrepancy_pages == (2,)

@@ -919,6 +919,260 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
     assert "LARGE_AMOUNT" in scoped_types and "NEW_MERCHANT" not in scoped_types
 
 
+def test_normal_entry_combinations_parity_and_precomputation() -> None:
+    uid = uuid4()
+    txn = AtomicTransaction(
+        id=uuid4(),
+        user_id=uid,
+        txn_date=date(2026, 1, 1),
+        direction=TransactionDirection.OUT,
+        currency="SGD",
+        amount=Decimal("100.00"),
+        description="Test Txn",
+    )
+
+    def _e(amt: Decimal, bal: bool = True) -> JournalEntry:
+        eid = uuid4()
+        lines = [
+            JournalLine(
+                id=uuid4(),
+                journal_entry_id=eid,
+                account_id=uuid4(),
+                direction=Direction.DEBIT,
+                amount=amt,
+                currency="SGD",
+            )
+        ] + (
+            [
+                JournalLine(
+                    id=uuid4(),
+                    journal_entry_id=eid,
+                    account_id=uuid4(),
+                    direction=Direction.CREDIT,
+                    amount=amt,
+                    currency="SGD",
+                )
+            ]
+            if bal
+            else []
+        )
+        return JournalEntry(
+            id=eid,
+            user_id=uid,
+            source_type=JournalEntrySourceType.MANUAL,
+            status=JournalEntryStatus.POSTED,
+            entry_date=date(2026, 1, 1),
+            memo="E",
+            decision_authority_state=JournalEntryAuthorityState.LEGACY_UNPROVEN,
+            lines=lines,
+        )
+
+    e50a, e50b, e30, e20, e_bad = (
+        _e(Decimal("50")),
+        _e(Decimal("50")),
+        _e(Decimal("30")),
+        _e(Decimal("20")),
+        _e(Decimal("100"), False),
+    )
+    combos = list(_normal_entry_combinations(txn, [e50a, e50b, e30, e20, e_bad], DEFAULT_CONFIG, base_currency="SGD"))
+    singles = [c for c in combos if len(c) == 1]
+    assert (
+        len(singles) == 4
+        and e_bad not in [c[0] for c in singles]
+        and ([e50a, e50b] in [c for c in combos if len(c) == 2] or [e50b, e50a] in [c for c in combos if len(c) == 2])
+    )
+    triple_ids = [{e.id for e in t} for t in combos if len(t) == 3]
+    assert {e50a.id, e30.id, e20.id} in triple_ids and {e50b.id, e30.id, e20.id} in triple_ids
+
+
+@pytest.mark.parametrize(
+    ("combined", "amount", "expected"),
+    [
+        (Decimal("101.00"), Decimal("100.00"), True),
+        (Decimal("101.01"), Decimal("100.00"), False),
+        (Decimal("98.99"), Decimal("100.00"), False),
+        (Decimal("0.30"), Decimal("0.10"), True),
+        (Decimal("0.31"), Decimal("0.10"), False),
+    ],
+)
+def test_within_combination_tolerance_boundaries(combined: Decimal, amount: Decimal, expected: bool) -> None:
+    assert (
+        _within_combination_tolerance(combined, SimpleNamespace(amount=amount, currency="USD"), DEFAULT_CONFIG)
+        is expected
+    )
+
+
+async def _ambiguous_matching(db: AsyncSession, monkeypatch, fake_ai_semantic):
+    """One ambiguous candidate (the algorithmic total is 75): run the matching with the given model function."""
+    from src.reconciliation.extension import matching as matching_mod
+
+    uid = (await UserFactory.create_async(db)).id
+    exp = await AccountFactory.create_async(db, user_id=uid, name="Ambiguous Exp", type=AccountType.EXPENSE)
+    await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Alpha ZZZ",
+        txn_amount="100.00",
+        txn_date=date(2024, 1, 10),
+        pair_specs=[("100.00", "QQQ")],
+        credit_account=exp,
+    )
+    monkeypatch.setattr(matching_mod, "ai_semantic_score", fake_ai_semantic)
+    monkeypatch.setattr(matching_mod, "load_reconciliation_config", lambda: _cfg(enable_ai_reconciliation=True))
+    return uid
+
+
+async def test_a_failed_model_call_keeps_the_algorithmic_score_and_says_so(db: AsyncSession, monkeypatch) -> None:
+    """A failed call must not be blended in as a score of 50: that changed a decision as if the model had judged."""
+    from src.llm import ModelCallFailed, ModelFailureKind
+
+    async def failing(_prompt: str) -> int:
+        raise ModelCallFailed(ModelFailureKind.UNAVAILABLE, "ModelServerError (http=500)")
+
+    uid = await _ambiguous_matching(db, monkeypatch, failing)
+    matches = await execute_matching(db, user_id=uid, currency="SGD", release_session_for_llm=True)
+    assert len(matches) == 1 and matches[0].match_score == 75
+    assert matches[0].score_breakdown["ai_semantic_unavailable"] == 1.0
+    assert "hybrid_applied" not in matches[0].score_breakdown and "ai_semantic" not in matches[0].score_breakdown
+
+
+async def test_a_model_score_of_50_is_blended_and_is_not_marked_unavailable(db: AsyncSession, monkeypatch) -> None:
+    async def says_fifty(_prompt: str) -> int:
+        return 50
+
+    uid = await _ambiguous_matching(db, monkeypatch, says_fifty)
+    matches = await execute_matching(db, user_id=uid, currency="SGD", release_session_for_llm=True)
+    assert matches[0].match_score == 50
+    assert matches[0].score_breakdown["ai_semantic"] == 50.0 and matches[0].score_breakdown["hybrid_applied"] == 1.0
+    assert "ai_semantic_unavailable" not in matches[0].score_breakdown
+
+
+async def test_resolve_semantic_scores_maps_a_failed_prompt_to_none_and_stops_siblings_on_a_bug(monkeypatch) -> None:
+    from src.llm import ModelCallFailed, ModelFailureKind
+    from src.reconciliation.extension import matching as matching_mod
+
+    async def partly_failing(prompt: str) -> int:
+        if prompt == "p2":
+            raise ModelCallFailed(ModelFailureKind.RATE_LIMIT, "ModelRateLimitError (http=429)")
+        return 80
+
+    monkeypatch.setattr(matching_mod, "ai_semantic_score", partly_failing)
+    assert await matching_mod._resolve_semantic_scores(["p1", "p2", "p3"]) == {"p1": 80, "p2": None, "p3": 80}
+
+    finished: list[str] = []
+    cancelled: list[str] = []
+    started_count = 0
+    both_started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def bug_then_slow(prompt: str) -> int:
+        nonlocal started_count
+        if prompt == "bug":
+            await both_started.wait()
+            raise ZeroDivisionError("a bug")
+        started_count += 1
+        if started_count == 2:
+            both_started.set()
+        try:
+            await never.wait()
+        except asyncio.CancelledError:
+            cancelled.append(prompt)
+            raise
+        finished.append(prompt)
+        return 80
+
+    monkeypatch.setattr(matching_mod, "ai_semantic_score", bug_then_slow)
+    with pytest.raises(ZeroDivisionError):
+        await matching_mod._resolve_semantic_scores(["slow1", "bug", "slow2"])
+    assert finished == []
+    assert set(cancelled) == {"slow1", "slow2"}
+
+
+async def test_many_to_one_pending_match_prevents_normal_phase_double_binding(db: AsyncSession, test_user) -> None:
+    """#2928: a PENDING_REVIEW match in many_to_one marks the entry consumed for normal_matching in the same run."""
+    uid = test_user.id
+    stmt, txns, entries = await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Batch Bulk payment",
+        txn_amount=["50.00", "50.00"],
+        pair_specs=[("103.00", "Different XYZ")],
+    )
+    single_txn = AtomicTransaction(
+        user_id=uid,
+        txn_date=txns[0].txn_date,
+        description="Single payment",
+        amount=Decimal("103.00"),
+        direction=TransactionDirection.OUT,
+        currency="SGD",
+        dedup_hash=f"single-m2o-guard-{uuid4().hex}",
+        source_documents=txns[0].source_documents,
+    )
+    db.add(single_txn)
+    await db.flush()
+    with patch(
+        "src.reconciliation.extension.matching.load_reconciliation_config",
+        return_value=_cfg(enable_ai_reconciliation=False, auto_accept=99, pending_review=50),
+    ):
+        matches = await execute_matching(db, user_id=uid, currency="SGD")
+    entry_id = str(entries[0].id)
+    bound_to_entry = [m for m in matches if entry_id in (m.journal_entry_ids or [])]
+    # Only the 2 transactions in the many-to-one group should claim the entry, NOT the 3rd single transaction.
+    assert len(bound_to_entry) == 2
+    assert {m.atomic_txn_id for m in bound_to_entry} == {txns[0].id, txns[1].id}
+    assert single_txn.id not in {m.atomic_txn_id for m in bound_to_entry}
+
+
+async def test_concurrent_execute_matching_runs_never_double_bind_journal_entry(
+    db: AsyncSession, db_engine, test_user
+) -> None:
+    """#2890: two overlapping execute_matching runs serialize cleanly and never bind one entry to two transactions."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    uid = test_user.id
+    _, txns, entries = await _seed_scenario(
+        db,
+        uid,
+        txn_desc="Coffee Shop",
+        txn_amount=["25.00", "25.00"],
+        pair_specs=[("25.00", "Coffee Shop")],
+    )
+    await db.commit()
+    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def run_one():
+        async with maker() as session:
+            res = await execute_matching(session, user_id=uid, currency="SGD")
+            await session.commit()
+            return res
+
+    with patch(
+        "src.reconciliation.extension.matching.load_reconciliation_config",
+        return_value=_cfg(enable_ai_reconciliation=False),
+    ):
+        await asyncio.gather(run_one(), run_one())
+
+    active = (
+        (
+            await db.execute(
+                select(ReconciliationMatch)
+                .join(AtomicTransaction, ReconciliationMatch.atomic_txn_id == AtomicTransaction.id)
+                .where(
+                    AtomicTransaction.user_id == uid,
+                    ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+                    ReconciliationMatch.superseded_by_id.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    entry_id = str(entries[0].id)
+    claimed_by = [m for m in active if entry_id in (m.journal_entry_ids or [])]
+    assert len(claimed_by) == 1
+    assert claimed_by[0].atomic_txn_id in {txns[0].id, txns[1].id}
+
+
 async def test_execute_matching_defaults_to_releasing_connection_for_llm(
     db: AsyncSession, db_engine, monkeypatch
 ) -> None:

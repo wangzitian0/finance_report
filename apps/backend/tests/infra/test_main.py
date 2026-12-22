@@ -12,6 +12,55 @@ from fastapi import Request
 from httpx import AsyncClient
 
 
+async def test_health_healthy_and_degraded_failures(
+    client: AsyncClient, public_client: AsyncClient, monkeypatch
+) -> None:
+    from infra2_sdk.service import ProbeResult
+    from src.boot import Bootloader
+    from src.database import get_db
+    from src.main import app
+
+    monkeypatch.setattr(
+        Bootloader, "_check_s3", AsyncMock(return_value=ProbeResult(name="object_storage", ok=True, detail="Reachable"))
+    )
+    ok = await client.get("/health")
+    d = ok.json()
+    assert (
+        ok.status_code == 200
+        and {"status", "timestamp", "checks"} <= set(d)
+        and (d["status"], d["checks"]["database"]["ok"], d["checks"]["object_storage"]["ok"]) == ("healthy", True, True)
+    )
+
+    async def bad_db():
+        s = MagicMock()
+        s.execute.side_effect = Exception("DB Down")
+        yield s
+
+    app.dependency_overrides[get_db] = bad_db
+    try:
+        r_db = await public_client.get("/health")
+    finally:
+        app.dependency_overrides.clear()
+    assert (r_db.status_code, r_db.json()["status"], r_db.json()["checks"]["database"]["ok"]) == (
+        200,
+        "degraded",
+        False,
+    )
+
+    monkeypatch.setattr(
+        Bootloader,
+        "_check_s3",
+        AsyncMock(return_value=ProbeResult(name="object_storage", ok=False, detail="Bucket missing")),
+    )
+    r_s3 = await public_client.get("/health")
+    assert (r_s3.status_code, r_s3.json()["status"], r_s3.json()["checks"]["object_storage"]["ok"]) == (
+        200,
+        "degraded",
+        False,
+    )
+    assert r_s3.json()["checks"]["object_storage"]["detail"] in {"failed", "timeout"}
+
+
 async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch) -> None:
     from unittest.mock import patch
 
@@ -150,6 +199,54 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
         "req-123",
         ErrorIds.UNHANDLED_EXCEPTION,
     )
+
+
+async def test_lifespan_starts_and_stops_all_background_jobs_and_run_once(monkeypatch) -> None:
+    import asyncio
+    from src import main as main_module
+    from src.boot import Bootloader
+    from src.runtime import BACKGROUND_JOBS
+
+    started: list[str] = []
+    cancelled: list[str] = []
+
+    def _make_fake_loop(job_name: str):
+        async def _loop(stop_event: asyncio.Event) -> None:
+            started.append(job_name)
+            try:
+                await stop_event.wait()
+            except asyncio.CancelledError:
+                cancelled.append(job_name)
+                raise
+
+        return _loop
+
+    in_process_jobs = [job for job in BACKGROUND_JOBS if job.scheduler == "in_process"]
+    monkeypatch.setattr(Bootloader, "validate", AsyncMock())
+    monkeypatch.setattr(
+        main_module,
+        "BACKGROUND_JOB_LOOPS",
+        {job.name: _make_fake_loop(job.name) for job in in_process_jobs},
+    )
+
+    async with main_module.lifespan(main_module.app):
+        await asyncio.sleep(0.01)
+        assert sorted(started) == sorted(job.name for job in in_process_jobs)
+
+    assert sorted(cancelled) == sorted(job.name for job in in_process_jobs)
+
+    once_calls: list[str] = []
+
+    async def _fake_once() -> dict[str, int]:
+        once_calls.append("outbox-drain")
+        return {"published": 2}
+
+    monkeypatch.setitem(main_module.BACKGROUND_JOB_ONCE, "outbox_relay", _fake_once)
+    res = await main_module.run_background_job_once("outbox-drain")
+    assert (once_calls, res) == (["outbox-drain"], {"job": "outbox_relay", "cli_name": "outbox-drain", "published": 2})
+
+    with pytest.raises(ValueError, match="Unknown background job"):
+        await main_module.run_background_job_once("no-such-job")
 
 
 async def test_background_job_once_handlers_execute_real_wrappers(db_engine, monkeypatch) -> None:

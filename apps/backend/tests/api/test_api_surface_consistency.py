@@ -14,6 +14,7 @@ from src.deps import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from src.main import _resolve_app_version, app
 from src.reporting import DEFAULT_INCLUDE_RESTRICTED, PACKAGE_INCLUDE_RESTRICTED
 
+_BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
 _UNTAGGED_UTILITY_PATHS = frozenset({"/", "/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
 _api_routes = lambda: [c for c in iter_route_contexts(app.routes) if isinstance(c.route, APIRoute)]
 
@@ -219,6 +220,44 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
     assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
     assert "/statements/{statement_id}/brokerage-imports" not in paths
     assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
+
+
+_undocumented = lambda routes: [
+    f"{c.path} ({c.endpoint.__name__})"
+    for c in iter_route_contexts(routes)
+    if isinstance(c.route, APIRoute)
+    and c.endpoint is not None
+    and c.endpoint.__module__ != "infra2_sdk.service"
+    and (not (inspect.getdoc(c.endpoint) or "").strip() or (inspect.getdoc(c.endpoint) or "").strip().endswith(".."))
+]
+
+
+@pytest.mark.no_db
+def test_issue3014_routes_have_docstrings_and_app_version_reads_env(
+    monkeypatch: Any, openapi_schema: dict[str, Any]
+) -> None:
+    probe = APIRouter()
+
+    @probe.get("/probe-missing-docstring")
+    async def no_doc_handler() -> dict[str, str]:
+        return {"status": "ok"}
+
+    assert _undocumented(app.routes) == [] and _undocumented(probe.routes) == [
+        "/probe-missing-docstring (no_doc_handler)"
+    ]
+    main_src = (_BACKEND_SRC / "main.py").read_text(encoding="utf-8")
+    assert (
+        'version="0.1.0"' not in main_src
+        and "version='0.1.0'" not in main_src
+        and openapi_schema["info"]["version"] == app.version
+    )
+    monkeypatch.delenv("SERVICE_VERSION", raising=False)
+    monkeypatch.setenv("GIT_COMMIT_SHA", "abc1234")
+    assert _resolve_app_version() == "abc1234"
+    monkeypatch.setenv("GIT_COMMIT_SHA", "unknown")
+    assert _resolve_app_version() == "0.1.0"
+    monkeypatch.setenv("SERVICE_VERSION", "v9.8.7")
+    assert _resolve_app_version() == "9.8.7"
 
 
 @pytest.mark.no_db

@@ -192,6 +192,68 @@ async def _seed_match(
     return doc_id, txn, entry, m
 
 
+async def test_pending_items_accept_reject_and_guards(db, test_user):
+    uid = test_user.id
+    assert "skip_amount_validation" not in inspect.signature(accept_match).parameters
+    await _seed_match(db, uid, status=ReconciliationStatus.ACCEPTED)
+    assert await get_pending_items(db, user_id=uid) == []
+    _, _, _, pending = await _seed_match(db, uid, status=ReconciliationStatus.PENDING_REVIEW)
+    assert [m.status for m in await get_pending_items(db, user_id=uid)] == [ReconciliationStatus.PENDING_REVIEW]
+
+    _, _, _, acc_done = await _seed_match(db, uid, status=ReconciliationStatus.ACCEPTED)
+    _, _, _, rej_done = await _seed_match(db, uid, status=ReconciliationStatus.REJECTED)
+    assert (await accept_match(db, acc_done.id, user_id=uid)).version == 1 and (
+        await reject_match(db, str(rej_done.id), user_id=uid)
+    ).version == 1
+    for fn in (accept_match, reject_match):
+        with pytest.raises(MatchNotFoundError, match="Match not found"):
+            await fn(db, str(uuid4()), user_id=uid)
+
+    _, txn, entry, rev = await _seed_match(db, uid, reviewed=True)
+    res_acc = await accept_match(db, rev.id, user_id=uid)
+    await db.refresh(entry)
+    assert (res_acc.status, res_acc.version, entry.status, entry.source_type) == (
+        ReconciliationStatus.ACCEPTED,
+        2,
+        JournalEntryStatus.RECONCILED,
+        JournalEntrySourceType.AUTO_PARSED,
+    )
+    res_rej = await reject_match(db, str(pending.id), user_id=uid)
+    assert (res_rej.status, res_rej.version) == (ReconciliationStatus.REJECTED, 2)
+
+    _, bad_txn, _, bad_rev = await _seed_match(db, uid, reviewed=True)
+    bad_txn.amount = Decimal("500.00")
+    await db.commit()
+    with pytest.raises(AmountMismatchError, match="Amount mismatch"):
+        await accept_match(db, bad_rev.id, user_id=uid)
+
+    acc = await AccountFactory.create_async(db, user_id=uid, name="Mapped")
+    _, txn_empty = await _seed_txn(db, uid, account_id=acc.id, amount=Decimal("42.00"), commit=False)
+    m_empty = await ReconciliationMatchFactory.create_async(
+        db, atomic_txn_id=txn_empty.id, journal_entry_ids=[], status=ReconciliationStatus.PENDING_REVIEW
+    )
+    await db.commit()
+    with pytest.raises(EntryCreationError, match="pre-existing journal entry"):
+        await accept_match(db, m_empty.id, user_id=uid)
+    await db.refresh(m_empty)
+    assert m_empty.status == ReconciliationStatus.PENDING_REVIEW and m_empty.journal_entry_ids == []
+
+    _, txn_void = await _seed_txn(db, uid, amount=Decimal("100.00"), commit=False)
+    void_entry = await create_valid_void_entry(db, uid, memo="Void match candidate")
+    m_void = await ReconciliationMatchFactory.create_async(
+        db,
+        atomic_txn_id=txn_void.id,
+        journal_entry_ids=[str(void_entry.id)],
+        status=ReconciliationStatus.PENDING_REVIEW,
+        match_score=95,
+    )
+    await db.commit()
+    with pytest.raises(EntryCreationError, match="current decision authority"):
+        await accept_match(db, m_void.id, user_id=uid)
+    await db.refresh(void_entry)
+    assert void_entry.status == JournalEntryStatus.VOID
+
+
 async def test_accept_pending_and_batch_decide_matches(db, test_user):
     uid = test_user.id
     assert (
@@ -219,6 +281,73 @@ async def test_accept_pending_and_batch_decide_matches(db, test_user):
         and all(m.status == ReconciliationStatus.ACCEPTED for m in (m3, m4))
         and e3.status == JournalEntryStatus.RECONCILED
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no_mapping",
+        "bad_stmt",
+        "unowned_bank",
+        "mismatched_bank",
+        "wrong_user",
+        "out_no_disp",
+        "in_no_disp",
+        "unbalanced",
+    ],
+)
+async def test_create_entry_error_branches(db, test_user, case: str):
+    uid = test_user.id
+    if case == "no_mapping":
+        _, txn = await _seed_txn(db, uid, direction=TransactionDirection.IN, amount=Decimal("75.00"))
+        with pytest.raises(ValueError, match="Account mapping required before statement posting"):
+            await create_entry_from_txn(db, txn, user_id=uid, auto_post=True, base_currency="SGD")
+    elif case == "bad_stmt":
+        stmt, txn = await _seed_txn(db, uid)
+        other, _ = await _seed_txn(db, uid)
+        other.user_id = uuid4()
+        with pytest.raises(ValueError, match="Preloaded statement does not match"):
+            await create_entry_from_txn(db, txn, user_id=uid, preloaded_statement=other, base_currency="SGD")
+    elif case in ("unowned_bank", "mismatched_bank"):
+        acc = await AccountFactory.create_async(db, user_id=uid)
+        other_acc = await AccountFactory.create_async(
+            db, user_id=(await UserFactory.create_async(db)).id if case == "unowned_bank" else uid, name="Other Bank"
+        )
+        stmt, txn = await _seed_txn(db, uid, account_id=acc.id)
+        with pytest.raises(
+            ValueError,
+            match="Bank account does not belong to user"
+            if case == "unowned_bank"
+            else "Preloaded bank account does not match statement",
+        ):
+            await create_entry_from_txn(
+                db, txn, user_id=uid, preloaded_statement=stmt, preloaded_bank_account=other_acc, base_currency="SGD"
+            )
+    elif case == "wrong_user":
+        _, txn = await _seed_txn(db, uid)
+        with pytest.raises(ValueError, match="Transaction does not belong to user"):
+            await create_entry_from_txn(db, txn, user_id=uuid4(), base_currency="SGD")
+    elif case in ("out_no_disp", "in_no_disp"):
+        _, txn = await _seed_txn(
+            db,
+            uid,
+            create_account=True,
+            direction=TransactionDirection.OUT if case == "out_no_disp" else TransactionDirection.IN,
+        )
+        with pytest.raises(ValueError, match="Authoritative economic disposition"):
+            await create_entry_from_txn(db, txn, user_id=uid, base_currency="SGD")
+    else:
+        _, txn = await _seed_txn(
+            db, uid, create_account=True, direction=TransactionDirection.IN, amount=Decimal("10.00")
+        )
+        with (
+            patch(
+                "src.extraction.extension.review_queue.submit_anchored_journal_entry",
+                side_effect=ValidationError("not balanced"),
+            ),
+            pytest.raises(ValueError, match="Generated entry does not balance"),
+        ):
+            await _reviewed_entry(db, txn, user_id=uid)
 
 
 async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_user):

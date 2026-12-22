@@ -47,6 +47,40 @@ def test_parse_helpers_and_to_llm_settings() -> None:
     )
 
 
+def test_explicit_empty_cors_rate_limits_and_thresholds(monkeypatch) -> None:
+    from pydantic.fields import FieldInfo
+
+    assert _extract_env_candidate_names(FieldInfo(), "fallback_field") == ["fallback_field"]
+    assert Settings._empty_cors_origins_is_none("   ") is None
+    assert Settings._empty_cors_origins_is_none("http://localhost:3000") == "http://localhost:3000"
+    assert (
+        Settings._empty_rate_limits_use_default("", type("I", (), {"field_name": "api_rate_limit_requests"})()) == 300
+    )
+
+    s = Settings(_env_file=None, cors_origins_str="   ", api_rate_limit_requests="  ")
+    assert "http://localhost:3000" in s.cors_origins and s.api_rate_limit_requests == 300
+
+    for k, v in (
+        ("TRUST_PROXY", "true"),
+        ("RECONCILIATION_AUTO_ACCEPT_THRESHOLD", "92"),
+        ("RECONCILIATION_REVIEW_THRESHOLD", "75"),
+    ):
+        monkeypatch.setenv(k, v)
+    s2 = Settings(_env_file=None)
+    assert (s2.trust_proxy, s2.reconciliation_auto_accept_threshold, s2.reconciliation_review_threshold) == (
+        True,
+        92,
+        75,
+    )
+
+    monkeypatch.setenv("RECONCILIATION_AUTO_ACCEPT_THRESHOLD", "")
+    monkeypatch.setenv("RECONCILIATION_REVIEW_THRESHOLD", "   ")
+    s3 = Settings(_env_file=None)
+    direct = Settings(_env_file=None, reconciliation_auto_accept_threshold="", reconciliation_review_threshold="  ")
+    assert (s3.reconciliation_auto_accept_threshold, s3.reconciliation_review_threshold) == (None, None)
+    assert (direct.reconciliation_auto_accept_threshold, direct.reconciliation_review_threshold) == (None, None)
+
+
 def _ai_alias_settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
     for name in ("LLM_API_KEY", "AI_API_KEY", "ZAI_API_KEY"):
         monkeypatch.delenv(name, raising=False)

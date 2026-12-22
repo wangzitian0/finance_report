@@ -35,6 +35,46 @@ def _set_otel(
         monkeypatch.setattr(observability_module.settings, "environment", env)
 
 
+def test_otel_settings_and_telemetry_contract(monkeypatch) -> None:
+    _set_env(monkeypatch, OTEL_EXPORTER_OTLP_ENDPOINT=None, OTEL_SERVICE_NAME=None, OTEL_RESOURCE_ATTRIBUTES=None)
+    d = Settings(_env_file=None)
+    assert (d.otel_exporter_otlp_endpoint, d.otel_service_name, d.otel_resource_attributes) == (
+        None,
+        "finance-report-backend",
+        None,
+    )
+
+    _set_env(
+        monkeypatch,
+        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+        OTEL_SERVICE_NAME="finance-report-worker",
+        OTEL_RESOURCE_ATTRIBUTES="deployment.environment=staging",
+    )
+    s = Settings(_env_file=None)
+    assert (s.otel_exporter_otlp_endpoint, s.otel_service_name, s.otel_resource_attributes) == (
+        "http://collector:4318",
+        "finance-report-worker",
+        "deployment.environment=staging",
+    )
+
+    _set_env(
+        monkeypatch,
+        ENVIRONMENT="production",
+        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+        OTEL_RESOURCE_ATTRIBUTES="service.version=abc123",
+    )
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+    for env, ep, attrs in (
+        ("production", "http://collector:4318", "deployment.environment=production"),
+        ("production", None, ""),
+        ("development", "http://collector:4318", ""),
+        ("development", "http://collector:4318", "deployment.environment=production"),
+    ):
+        _set_env(monkeypatch, ENVIRONMENT=env, OTEL_EXPORTER_OTLP_ENDPOINT=ep, OTEL_RESOURCE_ATTRIBUTES=attrs)
+        assert Settings(_env_file=None).environment == env
+
+
 def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> None:
     monkeypatch.setattr(observability_module.settings, "otel_exporter_otlp_endpoint", None)
     monkeypatch.setattr(telemetry_metrics_module.settings, "otel_exporter_otlp_endpoint", None)

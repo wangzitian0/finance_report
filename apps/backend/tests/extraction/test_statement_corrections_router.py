@@ -37,6 +37,45 @@ async def _seed_stmt_txn(db, user_id, name: str, file_hash: str, *, amount: Deci
     return statement_id, txn_id
 
 
+async def test_post_correction_applies_classification_and_unblocks_stage1_approval(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    statement_id, txn_id = await _seed_stmt_txn(
+        db,
+        test_user.id,
+        "DBS Modal Review",
+        "hash_modal_review_2432",
+        amount=Decimal("20.00"),
+        txn_date=date(2025, 1, 4),
+        description="Opaque merchant",
+    )
+    approval_body = {"create_account_if_missing": False, "auto_fill_default_categories": False}
+
+    blocked = await client.post(f"/statements/{statement_id}/approvals", json=approval_body)
+    bad_dir = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "SALARY"}
+    )
+    corr = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "DINING"}
+    )
+    review = await client.get(f"/statements/{statement_id}/review")
+    approved = await client.post(f"/statements/{statement_id}/approvals", json=approval_body)
+    r_txn = review.json()["transactions"][0]
+    assert blocked.status_code == 409 and blocked.json()["detail"].startswith("Economic review required:")
+    assert bad_dir.status_code == 400 and "does not fit" in bad_dir.json()["detail"]
+    assert (
+        corr.status_code,
+        corr.json()["corrected_category"],
+        review.status_code,
+        r_txn["proposed_category"],
+        r_txn["confidence_score"],
+        r_txn["confidence_tier"],
+        approved.status_code,
+        approved.json()["journal_entries_created"],
+    ) == (201, "DINING", 200, "DINING", 100, "HIGH", 200, 1)
+
+
 async def test_post_correction_transfer_draft_is_posted_on_stage1_approval(
     client: AsyncClient, db, test_user, monkeypatch
 ):

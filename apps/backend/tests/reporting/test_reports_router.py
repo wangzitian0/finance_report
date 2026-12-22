@@ -91,6 +91,133 @@ async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data)
         assert r2.status_code == 200 and "Sales,200.0" in r2.text and "Total Income,,200.0" in r2.text
 
 
+async def test_currencies_diagnostics_lineage_and_statement_custody_cash_flow(
+    client, db: AsyncSession, test_user
+) -> None:
+    assert (await client.get("/reports/currencies")).json()[0] == "SGD"
+    await seed_fx_rates(db, ("EUR", "GBP", "0.86", date(2024, 6, 1)), ("SGD", "USD", "0.74", date(2024, 6, 1)))
+    assert {"SGD", "USD", "EUR", "GBP"} <= set((await client.get("/reports/currencies")).json())
+
+    resp = await client.get("/reports/balance-sheet/diagnostics")
+    assert resp.status_code == 200 and {"is_balanced", "equation_delta", "primary_category", "suggested_action"} <= set(
+        resp.json()
+    )
+    with patch("src.routers.reports.run_balance_sheet_diagnostics", side_effect=ReportError("Diagnostics failure")):
+        assert (await client.get("/reports/balance-sheet/diagnostics")).status_code == 400
+    assert (await client.get(f"/reports/account-lineage?account_id={uuid4()}")).status_code == 404
+
+    custody, income = await seed_accounts(
+        db, test_user.id, ("DBS Multiplier", AccountType.ASSET), ("Bonus Income", AccountType.INCOME)
+    )
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=sha256(f"{test_user.id}:{custody.id}:2026-01".encode()).hexdigest(),
+        institution="DBS",
+        account_id=custody.id,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("1500.00"),
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    rec = StatementExtractionResultRecord(
+        user_id=test_user.id,
+        statement_id=stmt.id,
+        content_digest=sha256(f"res:{stmt.id}".encode()).hexdigest(),
+        source_content_digest=sha256(f"src:{stmt.id}".encode()).hexdigest(),
+        schema_version="2",
+        producer_version="test-2765",
+        payload={"source_type": StatementSourceType.BANK.value, "period_start": "2026-01-01"},
+        source_trace_record_id=uuid4(),
+        created_at=datetime.now(UTC),
+    )
+    db.add(rec)
+    await db.flush()
+    stmt.current_extraction_result_id = rec.id
+    await post_pair(db, test_user.id, date(2026, 1, 15), "Multiplier Bonus", custody, income, "1500.00", commit=True)
+
+    lin = await client.get(f"/reports/account-lineage?account_id={custody.id}&currency=SGD")
+    assert lin.status_code == 200 and lin.json()["account_id"] == str(custody.id)
+    params = {"start_date": "2026-01-01", "end_date": "2026-01-31", "currency": "SGD"}
+    preview = (await client.get("/reports/cash-flow", params=params)).json()
+    assert (
+        preview["summary"]["operating_activities"],
+        preview["summary"]["net_cash_flow"],
+        preview["summary"]["ending_cash"],
+    ) == ("1500.00", "1500.00", "1500.00")
+    assert "cash_identity_compatibility_fallback" not in preview["proof_reasons"] and len(preview["operating"]) == 1
+    events_page = (
+        await client.get(
+            "/reports/cash-flow/line-events", params={**params, "line_id": preview["operating"][0]["line_id"]}
+        )
+    ).json()
+    assert (events_page["total"], events_page["events"][0]["memo"], events_page["events"][0]["amount"]) == (
+        1,
+        "Multiplier Bonus",
+        "1500.00",
+    )
+    export_resp = await client.get("/reports/exports", params={**params, "report_type": "cash-flow", "format": "csv"})
+    assert (
+        export_resp.status_code == 200
+        and "Operating,Bonus Income,1500.00,SGD,Inflow - Bonus Income" in export_resp.text
+    )
+
+
+async def test_credit_card_only_user_cash_flow_keeps_empty_custody_set(client, db: AsyncSession, test_user) -> None:
+    """Liability-only approved statement yields empty cash custody set rather than None fallback."""
+    card, dining = await seed_accounts(
+        db, test_user.id, ("Liberty Card", AccountType.LIABILITY), ("Dining Expense", AccountType.EXPENSE)
+    )
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash=sha256(f"{test_user.id}:{card.id}:2026-02".encode()).hexdigest(),
+        institution="Liberty Card",
+        account_id=card.id,
+        currency="SGD",
+        period_start=date(2026, 2, 1),
+        period_end=date(2026, 2, 28),
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("-200.00"),
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    rec = StatementExtractionResultRecord(
+        user_id=test_user.id,
+        statement_id=stmt.id,
+        content_digest=sha256(f"cc-res:{stmt.id}".encode()).hexdigest(),
+        source_content_digest=sha256(f"cc-src:{stmt.id}".encode()).hexdigest(),
+        schema_version="2",
+        producer_version="test-3253",
+        payload={"source_type": StatementSourceType.BANK.value, "period_start": "2026-02-01"},
+        source_trace_record_id=uuid4(),
+        created_at=datetime.now(UTC),
+    )
+    db.add(rec)
+    await db.flush()
+    stmt.current_extraction_result_id = rec.id
+    await post_pair(db, test_user.id, date(2026, 2, 10), "Dining charge", dining, card, "200.00", commit=False)
+    manual_bank, salary = await seed_accounts(
+        db, test_user.id, ("Unbound Cash", AccountType.ASSET), ("Side Income", AccountType.INCOME)
+    )
+    await post_pair(
+        db, test_user.id, date(2026, 2, 12), "Manual cash entry", manual_bank, salary, "500.00", commit=True
+    )
+
+    resp = await client.get(
+        "/reports/cash-flow",
+        params={"start_date": "2026-02-01", "end_date": "2026-02-28", "currency": "SGD"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["summary"]["ending_cash"] == "0.00"
+    assert payload["summary"]["net_cash_flow"] == "0.00"
+    assert "cash_identity_missing" in payload["proof_reasons"]
+
+
 async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_and_package(
     client, db: AsyncSession, test_user
 ) -> None:
@@ -369,3 +496,30 @@ async def test_reports_package_policy_decisions_endpoint_returns_paginated_decis
     assert payload["limit"] == 10 and payload["offset"] == 0
     assert payload["total"] == len(payload["decisions"])
     assert payload["total"] >= 0
+
+
+async def test_get_data_quality_health_endpoint_success_and_params(client, seeded_report_data) -> None:
+    resp = await client.get("/reports/data-quality")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data["score"], int) and data["score"] > 0
+    assert data["grade"] in {"A_AUDIT_READY", "B_BALANCED_GAPS", "C_ATTENTION_NEEDED"}
+    assert {
+        "as_of_date",
+        "currency",
+        "temporal_continuity_invariant",
+        "reconciliation_purity_invariant",
+        "lineage_anchors_invariant",
+    } <= data.keys()
+    assert (
+        data["equation_invariant"]["is_healthy"] is True
+        and isinstance(data["timeline"], list)
+        and len(data["timeline"]) == 12
+        and isinstance(data["action_items"], list)
+    )
+
+    custom = await client.get("/reports/data-quality?as_of_date=2026-06-30&currency=USD")
+    assert custom.status_code == 200 and (
+        custom.json()["as_of_date"],
+        custom.json()["currency"],
+    ) == ("2026-06-30", "USD")

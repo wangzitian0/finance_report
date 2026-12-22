@@ -71,6 +71,51 @@ def _pos_snap(
         )
 
 
+async def test_portfolio_currency_conversion_and_missing_fx_errors(db: AsyncSession, test_user) -> None:
+    acq, rep_date = date(2025, 1, 15), date(2025, 3, 31)
+    [broker] = await seed_accounts(db, test_user.id, ("Moomoo USD", AccountType.ASSET))
+    _pos_snap(
+        db, test_user.id, broker, ticker="META", qty="10", cost="1000.00", mv="1500.00", as_of=rep_date, ccy="USD"
+    )
+    await db.commit()
+    missing_rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    assert missing_rep["total_assets"] == Decimal("0.00")
+    assert any(
+        w.get("type") == "missing_fx_portfolio_rate"
+        and w.get("base_currency") == "USD"
+        and w.get("quote_currency") == "SGD"
+        for w in missing_rep["portfolio_warnings"]
+    )
+
+    db.add_all(
+        [
+            FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.30"), rate_date=acq, source="test"),
+            FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.35"), rate_date=rep_date, source="test"),
+        ]
+    )
+    await db.commit()
+    rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    assert rep["total_assets"] == Decimal("2025.00") and any(
+        line["amount"] == Decimal("2025.00") for line in rep["assets"]
+    )
+
+    await seed_valuations(
+        db,
+        test_user.id,
+        (
+            ManualValuationComponentType.RSU,
+            ManualValuationLiquidityClass.RESTRICTED,
+            "1000.00",
+            "EUR",
+            rep_date,
+            "Employer RSU",
+        ),
+        commit=True,
+    )
+    with pytest.raises(ReportError, match="No FX rate available"):
+        await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+
+
 @pytest.mark.uc("UC-37")
 async def test_balance_sheet_restricted_exclusion_and_valuation_gap_warning(db: AsyncSession, test_user) -> None:
     rep_date = date(2025, 3, 31)

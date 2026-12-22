@@ -293,3 +293,15 @@ def test_reporting_calc_helpers_and_exports() -> None:
     assert (backend_src / "pricing/extension/valuation.py").read_text(encoding="utf-8").count(
         "def _valuation_line_name"
     ) == 1
+
+
+def test_prompts_csv_mapping_and_reconciliation() -> None:
+    prompt = build_csv_mapping_prompt(["Date", "Description", "Amount"], [["2025-01-15", "Coffee Shop", "25.00"]])
+    assert "Date | Description | Amount" in prompt and "Coffee Shop" in prompt and "Return your JSON mapping" in prompt
+    capped = build_csv_mapping_prompt(["Date", "Desc"], [["row", "row"] for _ in range(10)])
+    assert capped.count("row | row") == 5
+    recon = build_reconciliation_prompt(
+        txn_description="SALARY ACME CORP", entry_memo="Monthly payroll", date_diff_days=2, amount_match_pct=99.5
+    )
+    assert all(tok in recon for tok in ("SALARY ACME CORP", "Monthly payroll", "2 days apart", "similarity_score"))
+    assert all(band in RECONCILIATION_SEMANTIC_PROMPT for band in ("90-100", "70-89", "50-69", "0-49"))

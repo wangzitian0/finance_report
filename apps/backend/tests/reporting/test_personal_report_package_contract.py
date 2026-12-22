@@ -95,6 +95,108 @@ _PKG_REQ = PersonalReportPackageGenerateRequest(
 )
 
 
+async def _traceability_payload(
+    db: AsyncSession, *, user_id, start_date: date, end_date: date, as_of_date: date
+) -> dict:
+    return await build_personal_report_package_traceability_payload(
+        contributions=await PackageAssembler()._contributions(
+            db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
+        )
+    )
+
+
+def _make_pair_entry(
+    user_id,
+    entry_date: date,
+    debit_id,
+    credit_id,
+    *,
+    amount: Decimal = Decimal("100.00"),
+    memo: str = "Income",
+    source_id=None,
+) -> JournalEntry:
+    entry = JournalEntry(
+        user_id=user_id,
+        entry_date=entry_date,
+        memo=memo,
+        source_type=JournalEntrySourceType.USER_CONFIRMED,
+        source_id=source_id,
+        status=JournalEntryStatus.POSTED,
+    )
+    entry.lines = [
+        JournalLine(account_id=debit_id, direction=Direction.DEBIT, amount=amount, currency="SGD"),
+        JournalLine(account_id=credit_id, direction=Direction.CREDIT, amount=amount, currency="SGD"),
+    ]
+    return entry
+
+
+async def test_package_preview_routes_through_the_single_assembler_and_legacy_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = _package_document(
+        readiness_state="ready",
+        blocking_count=0,
+        section_label="Total Assets",
+        lifecycle=PersonalReportPackageDocumentLifecycle.PREVIEW,
+        snapshot_id=None,
+        frozen_at=None,
+    )
+    calls: list[str] = []
+
+    class FakeSession:
+        committed = False
+
+        async def commit(self) -> None:
+            self.committed = True
+
+        scalar = AsyncMock(
+            return_value=ReportSnapshot(
+                id=uuid4(),
+                user_id=uuid4(),
+                report_type=ReportType.PACKAGE,
+                as_of_date=date(2025, 12, 31),
+                start_date=date(2025, 1, 1),
+                report_data={"framework_id": "personal_us_gaap_like"},
+                is_latest=True,
+            )
+        )
+
+    class FakeAssembler:
+        async def assemble(self, *_args, **kwargs):
+            assert (kwargs["currency"], kwargs["as_of_date"]) == ("SGD", date(2025, 12, 31))
+            return (calls.append("assemble"), document)[1]
+
+    session = FakeSession()
+    monkeypatch.setattr("src.routers.reports.PackageAssembler", FakeAssembler)
+    resp = await preview_personal_report_package(
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        as_of_date=date(2025, 12, 31),
+        currency="sgd",
+        include_restricted=False,
+        ctx=RequestContext(session, uuid4()),
+    )
+    assert (
+        calls,
+        session.committed,
+        resp,
+        resp.readiness,
+        [line.line_id for line in resp.sections.traceability_appendix.lines],
+    ) == (
+        ["assemble"],
+        False,
+        package_preview(document),
+        document.readiness,
+        [line.line_id for line in document.sections.traceability_appendix.lines],
+    ) and not hasattr(resp, "input_manifest")
+    with pytest.raises(ValueError, match="only a preview document"):
+        package_preview(document.model_copy(update={"lifecycle": PersonalReportPackageDocumentLifecycle.FROZEN}))
+    with pytest.raises(DomainError) as exc_info:
+        await get_personal_report_package_snapshot(snapshot_id=uuid4(), ctx=RequestContext(session, uuid4()))
+    assert exc_info.value.status_code == 400
+
+
 async def _install_trace_anchored_package_fixture(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch, *, fault_after_trace_flush: bool = False
 ) -> UUID:
@@ -313,3 +415,242 @@ async def test_export_snapshot_user_scoped_and_immutable(
         and "Live Changed" not in csv_body
         and (row["amount"], row["currency"]) == ("", "")
     )
+
+
+async def test_package_traceability_returns_dynamic_current_user_identifiers(db: AsyncSession, test_user: User):
+    rdate, stmt_txn_id, other = date(2026, 5, 31), uuid4(), await UserFactory.create_async(db)
+    bank, income, inv = [
+        await AccountFactory.create_async(db, user_id=test_user.id, name=n, type=t)
+        for n, t in [
+            ("Trace Bank", AccountType.ASSET),
+            ("Trace Salary", AccountType.INCOME),
+            ("Trace Brokerage", AccountType.ASSET),
+        ]
+    ]
+    ob, oi = [
+        await AccountFactory.create_async(db, user_id=other.id, name=n, type=t)
+        for n, t in [("Other Bank", AccountType.ASSET), ("Other Income", AccountType.INCOME)]
+    ]
+    doc = UploadedDocument(
+        user_id=test_user.id,
+        file_path="s3://trace/statement.csv",
+        file_hash=f"trace-{uuid4().hex}",
+        original_filename="trace-statement.csv",
+        document_type=DocumentType.BANK_STATEMENT,
+    )
+    db.add(doc)
+    await db.flush()
+    db.add_all(
+        [
+            StatementSummary(
+                user_id=test_user.id,
+                account_id=bank.id,
+                uploaded_document_id=doc.id,
+                file_hash=doc.file_hash,
+                institution="Trace Bank",
+                currency="SGD",
+                period_start=date(2026, 5, 1),
+                period_end=rdate,
+                opening_balance=Decimal("0.00"),
+                closing_balance=Decimal("100.00"),
+                status=BankStatementStatus.APPROVED,
+                balance_validated=True,
+                stage1_status=Stage1Status.APPROVED,
+            ),
+            AtomicTransaction(
+                id=stmt_txn_id,
+                user_id=test_user.id,
+                txn_date=rdate,
+                description="Traceable income",
+                amount=Decimal("100.00"),
+                direction=TransactionDirection.IN,
+                currency="SGD",
+                dedup_hash=uuid4().hex + uuid4().hex,
+                source_documents=[{"doc_id": str(doc.id), "doc_type": DocumentType.BANK_STATEMENT.value}],
+            ),
+            entry := _make_pair_entry(
+                test_user.id, rdate, bank.id, income.id, source_id=stmt_txn_id, memo="Traceable income"
+            ),
+            other_entry := _make_pair_entry(other.id, rdate, ob.id, oi.id, source_id=uuid4(), memo="Other income"),
+            pos := ManagedPosition(
+                user_id=test_user.id,
+                account_id=inv.id,
+                asset_identifier="TRACE",
+                quantity=Decimal("10"),
+                cost_basis=Decimal("100.00"),
+                currency="SGD",
+                acquisition_date=date(2026, 1, 1),
+                status=PositionStatus.ACTIVE,
+                cost_basis_method=CostBasisMethod.FIFO,
+            ),
+        ]
+    )
+    await db.flush()
+    atomic = AtomicPosition(
+        user_id=test_user.id,
+        snapshot_date=rdate,
+        asset_identifier="TRACE",
+        broker="Trace Broker",
+        quantity=Decimal("10"),
+        market_value=Decimal("125.00"),
+        currency="SGD",
+        asset_type=AssetType.STOCK,
+        dedup_hash=f"trace-{uuid4()}",
+        source_documents={"documents": [{"doc_id": "brokerage-doc-trace", "doc_type": "brokerage_statement"}]},
+    )
+    manual = ManualValuationSnapshot(
+        user_id=test_user.id,
+        component_type=ManualValuationComponentType.PROPERTY_VALUE,
+        liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
+        as_of_date=rdate,
+        value=Decimal("500000.00"),
+        currency="SGD",
+        source="Trace Property",
+    )
+    dividend = DividendIncome(
+        user_id=test_user.id, position_id=pos.id, payment_date=rdate, amount=Decimal("8.25"), currency="SGD"
+    )
+    price = MarketDataOverride(
+        user_id=test_user.id,
+        asset_identifier="TRACE",
+        price_date=rdate,
+        price=Decimal("12.50"),
+        currency="SGD",
+        source=PriceSource.MANUAL,
+    )
+    db.add_all([atomic, manual, dividend, price])
+    await db.commit()
+    lines = {
+        line["line_id"]: line
+        for line in PersonalReportPackageTraceabilityResponse.model_validate(
+            await _traceability_payload(
+                db, user_id=test_user.id, start_date=date(2026, 5, 1), end_date=rdate, as_of_date=rdate
+            )
+        ).model_dump(mode="json")["lines"]
+    }
+    ta, inv_line = lines["balance_sheet.total_assets"], lines["investment_performance.market_value"]
+    assert (
+        f"pricing_observation:{manual.id}" in ta["source_anchor"]["identifiers"]
+        and f"atomic_transaction:{stmt_txn_id}" not in ta["source_anchor"]["identifiers"]
+    )
+    assert any(
+        d["source_kind"] == "pricing_valuation_observation"
+        and d["source_id"] == str(manual.id)
+        and d["amount"] == "500000.00"
+        and d["currency"] == "SGD"
+        and d["review_state"] == "unproven"
+        and d["reason_code"] == "missing_observation_decision"
+        for d in ta["source_anchor"]["details"]
+    )
+    assert any(
+        d["journal_entry_id"] == str(entry.id)
+        and d["source_kind"] == "journal_line"
+        and d["review_state"] == "unproven"
+        for d in ta["ledger_anchor"]["details"]
+    )
+    assert inv_line["source_anchor"]["identifiers"] == [] and all(
+        f"{p}:{oid}" not in inv_line["source_anchor"]["identifiers"]
+        for p, oid in (("atomic_position", atomic.id), ("dividend_income", dividend.id), ("market_price", price.id))
+    )
+    assert not any(
+        str(other_entry.id) in ident
+        for line in lines.values()
+        for k in ("source_anchor", "ledger_anchor")
+        for ident in line[k]["identifiers"]
+    )
+
+
+async def test_package_traceability_surfaces_manual_valuation_basis(db: AsyncSession, test_user: User):
+    rdate = date(2026, 5, 31)
+    with_b = ManualValuationSnapshot(
+        user_id=test_user.id,
+        component_type=ManualValuationComponentType.PROPERTY_VALUE,
+        liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
+        as_of_date=rdate,
+        value=Decimal("500000.00"),
+        currency="SGD",
+        source="Appraised Property",
+        valuation_basis=ManualValuationBasis.MARKET_APPRAISAL,
+    )
+    without_b = ManualValuationSnapshot(
+        user_id=test_user.id,
+        component_type=ManualValuationComponentType.LONG_TERM_SAVINGS,
+        liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
+        as_of_date=rdate,
+        value=Decimal("12000.00"),
+        currency="SGD",
+        source="Legacy Savings",
+        valuation_basis=None,
+    )
+    db.add_all([with_b, without_b])
+    await db.commit()
+    lines = {
+        line["line_id"]: line
+        for line in PersonalReportPackageTraceabilityResponse.model_validate(
+            await _traceability_payload(
+                db, user_id=test_user.id, start_date=date(2026, 5, 1), end_date=rdate, as_of_date=rdate
+            )
+        ).model_dump(mode="json")["lines"]
+    }
+    details = {
+        d["source_id"]: d
+        for d in lines["balance_sheet.total_assets"]["source_anchor"]["details"]
+        if d["source_kind"] == "pricing_valuation_observation"
+    }
+    assert (details[str(with_b.id)]["valuation_basis"], details[str(without_b.id)]["valuation_basis"]) == (
+        "market_appraisal",
+        "unspecified",
+    )
+
+
+@pytest.mark.parametrize(
+    ("account_type", "direction", "line_id", "dedup"),
+    [
+        (AccountType.INCOME, Direction.CREDIT, "income_statement.total_income", False),
+        (AccountType.ASSET, Direction.DEBIT, "balance_sheet.total_assets", True),
+    ],
+)
+async def test_traceability_renders_only_ledger_owned_source_membership(account_type, direction, line_id, dedup):
+    jl = JournalLineContribution(
+        line_id=uuid4(),
+        account_id=uuid4(),
+        account_type=account_type,
+        direction=direction,
+        amount=Decimal("42.00"),
+        currency="SGD",
+    )
+    j = ResolvedJournalContribution(
+        entry_id=uuid4(),
+        entry_date=date(2026, 5, 31),
+        lines=(jl,),
+        state="unproven",
+        reason_code="missing_current_decision_anchor",
+        decision=None,
+    )
+    contrib = PackageSectionContribution(
+        contribution_type="ledger_command",
+        section_ids=("balance_sheet", "income_statement", "traceability_appendix"),
+        payload=j,
+        state=j.state,
+        decision=j.decision,
+        input_refs=j.input_refs,
+        reason_code=j.reason_code,
+    )
+    target = {
+        line["line_id"]: line
+        for line in (
+            await build_personal_report_package_traceability_payload(
+                contributions=(contrib, contrib) if dedup else (contrib,)
+            )
+        )["lines"]
+    }[line_id]
+    assert (
+        target["source_anchor"].get("identifiers", []) == []
+        and target["ledger_anchor"]["identifiers"] == [f"journal_line:{jl.line_id}"]
+        and len(target["ledger_anchor"]["details"]) == 1
+        and "unproven_package_input" in target["blocker_codes"]
+    )
+    assert (
+        target["ledger_anchor"]["details"][0]["source_type"],
+        target["ledger_anchor"]["details"][0]["review_state"],
+    ) == ("decision_anchored_journal", "unproven")

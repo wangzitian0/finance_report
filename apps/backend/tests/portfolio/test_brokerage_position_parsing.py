@@ -377,6 +377,52 @@ def test_parse_brokerage_positions_ignores_non_position_events(filename, payload
     assert parse_brokerage_positions(payload, filename=filename) == []
 
 
+def test_brokerage_payload_from_statement_preserves_outflow_sign():
+    stmt = StatementSummary(
+        id=uuid4(),
+        user_id=uuid4(),
+        file_hash="issue-404-futu-outflow",
+        institution="Futu",
+        currency="SGD",
+        status=BankStatementStatus.APPROVED,
+    )
+    txns = [
+        AtomicTransaction(
+            user_id=stmt.user_id,
+            txn_date=date(2026, 5, 18),
+            description="Platform fee",
+            amount=Decimal("4.23"),
+            direction=TransactionDirection.OUT,
+            reference=None,
+            currency=None,
+            dedup_hash="issue-404-futu-outflow-txn",
+            source_documents=[],
+        )
+    ]
+    payload = _brokerage_payload_from_statement(stmt, txns)
+    assert (
+        payload["institution"],
+        payload["statement"]["period_end"],
+        payload["statement"]["currency"],
+        payload["transactions"] == payload["events"],
+        payload["transactions"],
+    ) == (
+        "Futu",
+        None,
+        "SGD",
+        True,
+        [
+            {
+                "date": "2026-05-18",
+                "description": "Platform fee",
+                "amount": "-4.23",
+                "currency": "SGD",
+                "raw_text": "Platform fee",
+            }
+        ],
+    )
+
+
 def _import_svc() -> BrokeragePositionImportService:
     return BrokeragePositionImportService(position_reconciler=PositionService().reconcile_positions)
 
@@ -516,6 +562,124 @@ async def test_import_empty_and_direct_endpoint_payloads(client, db, test_user):
     ) == (("Unknown Broker", 0, 0, 0, 0, 0, 0), 200, ("Unknown Broker", 0, 0, 0), 200, ("Interactive Brokers", 1, 1, 1))
 
 
+@pytest.mark.parametrize("use_structured", [False, True])
+async def test_statement_scoped_brokerage_import_and_account_link(client, db, test_user, use_structured):
+    kwargs = {}
+    ext_res = None
+    if use_structured:
+        ext_res = StatementExtractionResult.create(
+            producer_version="extractor@brokerage-test",
+            source_content_digest="b" * 64,
+            source_type=StatementSourceType.BROKERAGE,
+            evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+            statement_currency="SGD",
+            institution="Moomoo",
+            account_last4="1582",
+            period_start=date(2026, 5, 1),
+            period_end=date(2026, 5, 31),
+            balances=(),
+            transactions=(),
+            positions=(
+                ExtractedPositionFact(
+                    fact_id="moomoo-position-1",
+                    symbol="Fullerton SGD Money Market Fund",
+                    quantity=Decimal("1"),
+                    market_value=Decimal("1250.50"),
+                    currency="SGD",
+                    confidence=Decimal("0.95"),
+                    asset_type="money_market",
+                ),
+            ),
+            confidence=Decimal("0.95"),
+            balance_validated=None,
+            warnings=(),
+            review_reasons=("position import requires explicit review",),
+            provenance=SourceProvenance(
+                intake_mode="pdf",
+                method=ExtractionMethod.GOLDEN_FIXTURE,
+                provider="fixture-provider",
+                model="fixture-model-v1",
+            ),
+        )
+        kwargs = {
+            "opening_balance": None,
+            "closing_balance": None,
+            "balance_validated": False,
+            "extraction_metadata": {"is_brokerage": True},
+            "transactions": [],
+        }
+    else:
+        kwargs = {
+            "opening_balance": Decimal("1000.00"),
+            "closing_balance": Decimal("2250.50"),
+            "balance_validated": True,
+            "transactions": [
+                {
+                    "txn_date": date(2026, 5, 18),
+                    "description": "Fullerton SGD Money Market Fund",
+                    "amount": Decimal("1250.50"),
+                    "direction": TransactionDirection.IN,
+                    "currency": "SGD",
+                }
+            ],
+        }
+    stmt = await _seed_statement(
+        db,
+        test_user.id,
+        file_hash=f"issue-404-{use_structured}",
+        file_path="statements/moomoo/test.pdf",
+        original_filename="moomoo-2504.pdf",
+        account_last4="1582",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        confidence_score=95,
+        **kwargs,
+    )
+    if ext_res is not None:
+        traces = build_extraction_trace_records(
+            ext_res,
+            user_id=test_user.id,
+            execution_id=f"brokerage-pref:{stmt.id}",
+            occurred_at=datetime.now(UTC),
+        )
+        await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+        await persist_statement_extraction_result(
+            db, statement=stmt, result=ext_res, source_trace_record_id=traces[0].record_id
+        )
+    stmt_id = stmt.id
+    await db.commit()
+    resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt_id)})
+    data = resp.json()
+    positions = (await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).scalars().all()
+    linked = (await db.execute(select(StatementSummary).where(StatementSummary.id == stmt_id))).scalar_one()
+    acct = await db.get(Account, linked.account_id)
+    assert (
+        resp.status_code,
+        data["broker"],
+        data["parsed_positions"],
+        data["created_atomic_positions"],
+        data["reconcile_created"],
+        len(positions),
+        positions[0].asset_identifier,
+        positions[0].market_value,
+        data["account_id"],
+        acct.type,
+        acct.name,
+    ) == (
+        200,
+        "Moomoo",
+        1,
+        1,
+        1,
+        1,
+        "Fullerton SGD Money Market Fund",
+        Decimal("1250.50"),
+        str(linked.account_id),
+        AccountType.ASSET,
+        "Moomoo",
+    )
+
+
 @pytest.mark.uc("UC-32")
 async def test_statement_import_flows_to_holdings_and_balance_sheet(client, db, test_user):
     stmt = await _seed_statement(
@@ -627,6 +791,99 @@ async def test_statement_scoped_brokerage_import_status_errors(client, db, test_
     resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(stmt.id)})
     assert resp.status_code == 400
     assert all(frag in resp.text for frag in fragments)
+
+
+async def test_brokerage_import_validation_404_and_json_float_guards(client):
+    assert (await client.post("/portfolio/brokerage-imports", json={"statement_id": str(uuid4())})).status_code == 404
+    assert (await client.post("/portfolio/brokerage-imports", json={})).status_code == 422
+    assert (
+        await client.post(
+            "/portfolio/brokerage-imports", json={"statement_id": str(uuid4()), "payload": {"positions": []}}
+        )
+    ).status_code == 422
+    float_resp = await client.post(
+        "/portfolio/brokerage-imports",
+        json={
+            "filename": "ibkr.csv",
+            "payload": {
+                "institution": "Interactive Brokers",
+                "statement": {"period_end": "2026-05-18", "currency": "USD"},
+                "positions": [{"symbol": "MSFT", "quantity": 2.5, "market_value": 860.0, "currency": "USD"}],
+            },
+        },
+    )
+    str_resp = await client.post(
+        "/portfolio/brokerage-imports",
+        json={
+            "filename": "ibkr.csv",
+            "payload": {
+                "institution": "Interactive Brokers",
+                "statement": {"period_end": "2026-05-18", "currency": "USD"},
+                "positions": [{"symbol": "MSFT", "quantity": "2", "market_value": "860.00", "currency": "USD"}],
+            },
+        },
+    )
+    assert (float_resp.status_code, "float" in str(float_resp.json()["detail"]).lower(), str_resp.status_code) == (
+        422,
+        True,
+        200,
+    )
+
+
+async def test_extraction_2661_1_positions_csv_with_date_column_imports_without_422(client, db, test_user):
+    headers = ["Symbol", "Quantity", "Market Value", "Currency", "As-Of Date"]
+    rows = [
+        {"Symbol": "AAPL", "Quantity": "10", "Market Value": "1900.25", "Currency": "USD", "As-Of Date": "2026-05-15"},
+        {"Symbol": "MSFT", "Quantity": "5", "Market Value": "2150.00", "Currency": "USD", "As-Of Date": "2026-05-18"},
+    ]
+    payload = parse_brokerage_csv_payload(headers, rows, institution="Interactive Brokers", filename="positions.csv")
+    resp = await client.post("/portfolio/brokerage-imports", json={"filename": "positions.csv", "payload": payload})
+    data = resp.json()
+    assert (
+        payload["period_start"],
+        payload["period_end"],
+        payload["snapshot_date"],
+        payload["statement"]["period_end"],
+        [p["snapshot_date"] for p in payload["positions"]],
+        resp.status_code,
+        data["parsed_positions"],
+        data["created_atomic_positions"],
+        data["reconcile_created"],
+    ) == ("2026-05-15", "2026-05-18", "2026-05-18", "2026-05-18", ["2026-05-15", "2026-05-18"], 200, 2, 2, 2)
+
+
+async def test_brokerage_import_persists_cost_basis_and_unit_cost_and_treats_na_as_none(client, db, test_user):
+    """#2920: Statement-stated cost_basis and unit_cost persist on AtomicPosition while N/A stays None."""
+    headers = ["Symbol", "Quantity", "Market Value", "Cost Basis", "Unit Cost", "Currency", "As-Of Date"]
+    rows = [
+        {
+            "Symbol": "VTI",
+            "Quantity": "10",
+            "Market Value": "2800.00",
+            "Cost Basis": "2500.00",
+            "Unit Cost": "250.000000",
+            "Currency": "USD",
+            "As-Of Date": "2026-05-18",
+        },
+        {
+            "Symbol": "SPAXX",
+            "Quantity": "500",
+            "Market Value": "500.00",
+            "Cost Basis": "N/A",
+            "Unit Cost": "--",
+            "Currency": "USD",
+            "As-Of Date": "2026-05-18",
+        },
+    ]
+    payload = parse_brokerage_csv_payload(headers, rows, institution="Fidelity", filename="fidelity.csv")
+    resp = await client.post("/portfolio/brokerage-imports", json={"filename": "fidelity.csv", "payload": payload})
+    assert resp.status_code == 200
+    imported = {
+        pos.asset_identifier: pos
+        for pos in (await db.scalars(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).all()
+    }
+    assert (imported["VTI"].cost_basis, imported["VTI"].unit_cost) == (Decimal("2500.00"), Decimal("250.000000"))
+    assert (imported["SPAXX"].cost_basis, imported["SPAXX"].unit_cost) == (None, None)
 
 
 async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject_cleanup(

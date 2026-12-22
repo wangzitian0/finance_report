@@ -125,6 +125,49 @@ async def test_complete_dormant_source_human_confirmation(client, db, test_user,
     }
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"opening_balance": "9000", "closing_balance": "9000"},
+        {"period_start": "2024-12-01"},
+        {"period_end": "2025-02-28"},
+        {"currency": "USD"},
+        {"source_result_digest": "f" * 64},
+    ],
+)
+async def test_human_confirmation_cannot_rewrite_known_source(client, db, test_user, change):
+    _, _, statement, result, record, command = await _dormant(db, test_user.id)
+    response = await client.post(f"/statements/{statement.id}/review-envelopes", json={**command, **change})
+    assert (
+        response.status_code,
+        record.payload == result.to_payload(),
+        await list_opening_positions(db, user_id=test_user.id, as_of=date.max),
+    ) == (400, True, ())
+
+
+async def test_human_confirmation_ownership_and_custody_guards(client, db, test_user):
+    _, _, statement, _, _, command = await _dormant(db, test_user.id)
+    conflicting = await make_account(db, test_user.id, name="Conflicting Bank")
+    other = await UserFactory.create_async(db)
+    foreign = await make_account(db, other.id, name="Foreign Bank")
+    await db.commit()
+    rebind = await client.post(
+        f"/statements/{statement.id}/review-envelopes", json={**command, "account_id": str(conflicting.id)}
+    )
+    foreign_acct = await client.post(
+        f"/statements/{statement.id}/review-envelopes", json={**command, "account_id": str(foreign.id)}
+    )
+    await db.refresh(statement)
+    _, _, foreign_statement, _, _, foreign_command = await _dormant(db, other.id)
+    foreign_stmt = await client.post(f"/statements/{foreign_statement.id}/review-envelopes", json=foreign_command)
+    assert (
+        rebind.status_code,
+        str(statement.account_id),
+        foreign_acct.status_code,
+        foreign_stmt.status_code,
+    ) == (400, command["account_id"], 400, 404)
+
+
 async def test_revoked_retired_and_stale_reparse_envelope_guards(client, db, test_user):
     account, document, statement, _, record, command = await _dormant(db, test_user.id)
     confirmation = await client.post(f"/statements/{statement.id}/review-envelopes", json=command)
@@ -185,6 +228,28 @@ async def test_revoked_retired_and_stale_reparse_envelope_guards(client, db, tes
         stale_resp.status_code,
         after_reparse.state,
     ) == (True, True, 400, "unproven")
+
+
+def test_complete_cash_review_eligibility_keeps_healthy_sources_automatic():
+    result = replace(
+        _missing_source_result(source_digest="a" * 64),
+        statement_currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        balances=(StatementBalanceFact("SGD", Decimal("100"), Decimal("110")),),
+        confidence=Decimal("0.75"),
+        balance_validated=True,
+    )
+    assert not result.requires_review and supports_reviewed_statement_envelope(result)
+    assert not any(
+        supports_reviewed_statement_envelope(r)
+        for r in (
+            replace(result, confidence=Decimal("0.85")),
+            replace(result, balance_validated=False),
+            replace(result, source_type=StatementSourceType.BROKERAGE),
+            replace(result, balances=(*result.balances, StatementBalanceFact("USD", Decimal("1"), Decimal("1")))),
+        )
+    )
 
 
 async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_envelope(client, db, test_user):

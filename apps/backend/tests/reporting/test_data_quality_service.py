@@ -194,6 +194,100 @@ async def test_compute_personal_data_quality_temporal_gap_and_pending_and_no_stm
     assert len(rev) == 1 and "Review 1 Pending Statement" in rev[0].title and rev[0].action_url == "/upload"
 
 
+async def test_compute_personal_data_quality_ledger_entries_without_statements_is_not_100(
+    db: AsyncSession, test_user: User
+) -> None:
+    acc, sal = await seed_accounts(db, test_user.id, ("DBS Cash", AccountType.ASSET), ("Salary", AccountType.INCOME))
+    await post_pair(db, test_user.id, date(2026, 9, 15), "Salary without statement", acc, sal, "5000.00")
+    res_no_stmt = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 1), currency="SGD")
+    assert res_no_stmt.score < 80 and res_no_stmt.grade != QualityGrade.A_AUDIT_READY
+    assert not any(
+        i.is_healthy
+        for i in (
+            res_no_stmt.temporal_continuity_invariant,
+            res_no_stmt.reconciliation_purity_invariant,
+            res_no_stmt.lineage_anchors_invariant,
+        )
+    )
+    assert any(a.action_type == "UPLOAD_STATEMENT" for a in res_no_stmt.action_items)
+
+
+@pytest.mark.parametrize(
+    ("stats", "expected_score", "expected_delta", "action_id", "action_url", "title_substr"),
+    [
+        (
+            ReconciliationStats(
+                total_transactions=12,
+                matched_transactions=8,
+                unmatched_transactions=4,
+                pending_review=0,
+                auto_accepted=0,
+                match_rate=0.66,
+            ),
+            73,
+            Decimal("4"),
+            "reconcile_unmatched_transactions",
+            "/reconciliation?tab=unmatched",
+            None,
+        ),
+        (
+            ReconciliationStats(
+                total_transactions=20,
+                matched_transactions=15,
+                unmatched_transactions=2,
+                pending_review=3,
+                auto_accepted=0,
+                match_rate=0.75,
+            ),
+            None,
+            Decimal("3"),
+            None,
+            None,
+            "Confirm 3 Reconciliation Match",
+        ),
+        (
+            ReconciliationStats(
+                total_transactions=12,
+                matched_transactions=6,
+                unmatched_transactions=6,
+                pending_review=0,
+                auto_accepted=6,
+                match_rate=0.5,
+            ),
+            70,
+            Decimal("6"),
+            None,
+            None,
+            None,
+        ),
+    ],
+)
+@patch("src.reporting.extension.data_quality_service.get_reconciliation_stats")
+async def test_compute_personal_data_quality_reconciliation_stats(
+    mock_recon: AsyncMock,
+    db: AsyncSession,
+    test_user: User,
+    stats: ReconciliationStats,
+    expected_score: int | None,
+    expected_delta: Decimal,
+    action_id: str | None,
+    action_url: str | None,
+    title_substr: str | None,
+) -> None:
+    mock_recon.return_value = stats
+    res = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 1), currency="SGD")
+    assert (res.reconciliation_purity_invariant.is_healthy, res.reconciliation_purity_invariant.delta) == (
+        False,
+        expected_delta,
+    )
+    if expected_score is not None:
+        assert res.score == expected_score
+    if action_id:
+        assert [a.action_url for a in res.action_items if a.id == action_id] == [action_url]
+    if title_substr:
+        assert title_substr in next(a for a in res.action_items if a.action_type == "RECONCILE_TRANSACTIONS").title
+
+
 async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
     db: AsyncSession, test_user: User
 ) -> None:

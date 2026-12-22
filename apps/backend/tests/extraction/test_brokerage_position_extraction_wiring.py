@@ -50,6 +50,46 @@ def _synthetic_moomoo_positions_payload():
     }
 
 
+def _synthetic_ibkr_multicurrency_payload():
+    return {
+        "institution": "Interactive Brokers",
+        "snapshot_date": "2026-06-30",
+        "positions": [
+            {"symbol": "ACME", "quantity": "10", "market_value": "2124.00", "currency": "USD"},
+            {"symbol": "GLOBEX", "quantity": "5", "market_value": "2276.00", "currency": "USD"},
+            {"symbol": "INITECH", "quantity": "100", "market_value": "80500.00", "currency": "HKD"},
+            {"symbol": "UMBRELLA", "quantity": "3", "market_value": "3810.00", "currency": "SGD"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("institution", "filename", "payload", "expected_prefix"),
+    [
+        ("Moomoo", "moomoo-positions-2506.png", {"institution": "Moomoo", "positions": []}, BROKERAGE_POSITIONS_PROMPT),
+        ("DBS", "dbs-statement.png", {"institution": "DBS", "transactions": []}, SYSTEM_PROMPT),
+    ],
+)
+async def test_B1_extract_financial_data_selects_prompt_by_document_kind(
+    monkeypatch, institution, filename, payload, expected_prefix
+):
+    service, captured = ExtractionService(), {}
+    service.api_key = "test-key"
+
+    async def capture_prompt(*, messages, **kwargs):
+        captured["prompt"] = messages[0]["content"][0]["text"]
+        return payload
+
+    monkeypatch.setattr(service, "_extract_json_with_model", capture_prompt)
+    await service.extract_financial_data(
+        file_content=b"\x89PNG\r\n",
+        institution=institution,
+        file_type="png",
+        filename=filename,
+    )
+    assert captured["prompt"].startswith(expected_prefix)
+
+
 async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
     fixture, statement_id, user_id, file_hash = (
         _synthetic_moomoo_positions_payload(),
@@ -156,3 +196,52 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
             spec["currency"],
             date(2026, 6, 30),
         )
+
+
+async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypatch):
+    payload = _synthetic_ibkr_multicurrency_payload()
+    assert brokerage_currency_balances(payload, filename="ibkr-multicurrency-2506.pdf") == []
+
+    service = ExtractionService()
+    service.extract_financial_data = AsyncMock(return_value=payload)
+    res = await service.parse_document(
+        DocumentSource.resolve(path=Path("ibkr-multicurrency-2506.pdf"), content=b"%PDF-1.7"),
+        institution="Interactive Brokers",
+        user_id=test_user.id,
+    )
+    assert (
+        res.transactions,
+        res.evidence_type,
+        res.period_start,
+        res.period_end,
+        res.balances,
+        res.missing_required_facts,
+    ) == ((), StatementEvidenceType.POSITION_SNAPSHOT, date(2026, 6, 30), date(2026, 6, 30), (), ())
+
+    nav_payload = {
+        **payload,
+        "balances": [
+            {"currency": "USD", "opening": "4400.00", "closing": "4400.00"},
+            {"currency": "HKD", "opening": "80500.00", "closing": "80500.00"},
+            {"currency": "SGD", "opening": "3810.00", "closing": "3810.00"},
+        ],
+    }
+    service.extract_financial_data = AsyncMock(return_value=nav_payload)
+    monkeypatch.setattr(
+        "src.extraction.extension.service.validate_balance_per_currency",
+        lambda _e: {
+            "balance_valid": False,
+            "balance_computable": True,
+            "per_currency": [
+                {"currency": "USD", "balance_valid": False, "expected_closing": "4400.00", "actual_closing": "4000.00"},
+                {"currency": "HKD", "balance_valid": True},
+            ],
+        },
+    )
+    nav_res = await service.parse_document(
+        DocumentSource.resolve(path=Path("ibkr-multicurrency-2506.pdf"), content=b"%PDF-1.7"),
+        institution="Interactive Brokers",
+        user_id=test_user.id,
+    )
+    assert (len(nav_res.balances), nav_res.balance_validated, bool(nav_res.review_reasons)) == (3, False, True)
+    assert "USD" in nav_res.review_reasons[0] and "self-check failed" in nav_res.review_reasons[0].lower()

@@ -79,6 +79,45 @@ async def test_system_accounts_cannot_be_updated_or_deleted(client: AsyncClient,
     assert resolved.id != inactive_broker.id and resolved.is_active is True
 
 
+async def test_delete_account_with_transactions_and_delete_statement(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    acc = Account(user_id=test_user.id, name="DelConstraint", type=AccountType.ASSET, currency="SGD")
+    db.add(acc)
+    await db.flush()
+    entry = JournalEntry(
+        user_id=test_user.id, entry_date=date.today(), memo="Txn", source_type="manual", status=JournalEntryStatus.DRAFT
+    )
+    db.add(entry)
+    await db.flush()
+    db.add(
+        JournalLine(
+            journal_entry_id=entry.id,
+            account_id=acc.id,
+            direction=Direction.DEBIT,
+            amount=Decimal("10"),
+            currency="SGD",
+        )
+    )
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        file_hash="hash123",
+        institution="Bank",
+        currency="SGD",
+        period_start=date.today(),
+        period_end=date.today(),
+        opening_balance=Decimal("0"),
+        closing_balance=Decimal("0"),
+        status=BankStatementStatus.PARSED,
+    )
+    db.add(stmt)
+    await db.commit()
+    del_acc = await client.delete(f"/accounts/{acc.id}")
+    assert del_acc.status_code == 400 and "transactions" in del_acc.text.lower()
+    assert (await client.delete(f"/statements/{stmt.id}")).status_code == 204
+    assert (await client.get(f"/statements/{stmt.id}")).status_code == 404
+
+
 async def test_accounts_service_crud_and_not_found(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     acc1 = await account_service.create_account(

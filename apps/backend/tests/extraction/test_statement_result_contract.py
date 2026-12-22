@@ -192,6 +192,49 @@ def test_extraction_result_envelope_2_round_trips_and_missing_facts():
     assert (multi_ccy.to_payload()["statement_currency"], multi_ccy.missing_required_facts) == (None, ())
 
 
+async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_needs_review():
+    service = ExtractionService()
+    service.extract_financial_data = AsyncMock(
+        return_value={
+            "institution": "Example Bank",
+            "transactions": [{"description": "Undated row", "amount": "10.00", "direction": "IN"}],
+        }
+    )
+    with pytest.raises(ExtractionError, match="date or amount"):
+        await service.parse_document(
+            DocumentSource.resolve(path=Path("undated-live.pdf"), content=b"undated-live"),
+            institution="Example Bank",
+            user_id=uuid4(),
+        )
+
+    service.extract_financial_data = AsyncMock(
+        return_value={
+            "institution": "Example Bank",
+            "transactions": [
+                {"date": "2026-02-01", "description": "Unqualified live row", "amount": "10.00", "direction": "IN"}
+            ],
+        }
+    )
+    res = await service.parse_document(
+        DocumentSource.resolve(path=Path("partial-live.pdf"), content=b"partial-live"),
+        institution="Example Bank",
+        user_id=uuid4(),
+    )
+    assert (
+        res.missing_required_facts,
+        res.balance_validated,
+        res.confidence <= Decimal("0.59"),
+        res.review_reasons,
+    ) == (
+        ("statement_currency", "period", "balances", "transaction_currency"),
+        None,
+        True,
+        (
+            "Source is missing required facts: statement currency, statement period, opening and closing balances, transaction currency",
+        ),
+    )
+
+
 def test_extraction_result_envelope_1_rejects_malformed_source_facts():
     complete = _complete_result()
     checks = [

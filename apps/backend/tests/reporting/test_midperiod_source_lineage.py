@@ -76,3 +76,33 @@ async def test_empty_source_anchor_and_future_movements() -> None:
         "unavailable",
         "no_selected_source_contribution",
     )
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    ("source_end", "stock_allowed"), [(None, False), (date(2026, 1, 31), False), (date(2026, 1, 7), True)]
+)
+def test_future_or_undated_positions_are_not_stock_evidence(source_end: date | None, stock_allowed: bool) -> None:
+    source = SimpleNamespace(
+        source_result=SimpleNamespace(
+            balances=(),
+            transactions=(),
+            positions=(ExtractedPositionFact("p1", "TEST", Decimal("1"), Decimal("9999"), "SGD", None),),
+        ),
+        effective_period_start=date(2026, 1, 1),
+        effective_period_end=source_end,
+        input_refs=(),
+        statement_id=uuid4(),
+        state="unproven",
+        decision=None,
+        reason_code="source_decision_missing",
+    )
+    contrib = _statement_section_contribution(
+        source, start_date=date(2026, 1, 1), end_date=date(2026, 1, 7), as_of_date=date(2026, 1, 7)
+    )
+    assert (
+        ("balance_sheet" in contrib.section_ids),
+        ("investment_performance" in contrib.section_ids),
+        "income_statement" in contrib.section_ids,
+        contrib.is_authoritative,
+    ) == (stock_allowed, stock_allowed, False, False)

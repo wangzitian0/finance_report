@@ -132,6 +132,41 @@ async def test_fx_liability_inversion_and_multi_currency_aggregation(
     )
 
 
+async def test_historical_vs_average_discrepancy_bridge_and_spot_fallbacks(
+    db: AsyncSession, multi_currency_accounts, test_user_id
+) -> None:
+    _s, usd_savings, _c, salary, _d = multi_currency_accounts
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.30", date(2025, 1, 1)),
+        ("USD", "SGD", "1.40", date(2025, 1, 15)),
+        ("USD", "SGD", "1.50", date(2025, 1, 31)),
+    )
+    await post_pair(
+        db,
+        test_user_id,
+        date(2025, 1, 15),
+        "Salary",
+        usd_savings,
+        salary,
+        "100.00",
+        currency="USD",
+        fx_rate=Decimal("1.40"),
+        commit=True,
+    )
+    bs = await generate_balance_sheet(db, test_user_id, as_of_date=date(2025, 1, 31), currency="SGD")
+    assert (bs["total_assets"], bs["net_income"], bs["unrealized_fx_gain_loss"]) == (
+        Decimal("150.00"),
+        Decimal("140.00"),
+        Decimal("10.00"),
+    )
+    assert (
+        await generate_income_statement(
+            db, test_user_id, start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), currency="SGD"
+        )
+    )["comprehensive_income"] == Decimal("150.00")
+
+
 @pytest.mark.parametrize(
     ("fn_name", "entry_dt", "d_idx", "c_idx", "kwargs"),
     [

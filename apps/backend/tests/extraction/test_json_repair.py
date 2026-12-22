@@ -41,3 +41,24 @@ pytestmark = pytest.mark.no_db
 def test_repair_json_object_recovers_valid_objects(raw, expected):
     repaired = ExtractionService._repair_json_object(raw)
     assert repaired is not None and json.loads(repaired) == expected
+
+
+@pytest.mark.parametrize("raw", ["totally not json", "", '{"a": 1, "b": 2', '{"note": "a } b"'])
+def test_repair_json_object_returns_none_when_unrecoverable(raw):
+    assert ExtractionService._repair_json_object(raw) is None
+
+
+async def test_extraction_salvages_and_rejects_fenced_and_truncated_responses(monkeypatch):
+    service = ExtractionService()
+    install_fake_model(monkeypatch, '```json\n{"institution": "DBS", "transactions": []}\n```')
+    with patch.object(service, "api_key", "test-key"):
+        assert await service._extract_json_with_model(
+            messages=[{"role": "user", "content": "x"}], model="test-model"
+        ) == {"institution": "DBS", "transactions": []}
+
+    truncated = '{"institution": "DBS POSB", "account_last4": "8123", "currency": "SGD", "opening_balance": "124781.91", "closing_balance": null, "transactions": [{"date": "2024-11-01", "description": "PayNow Transfer", "amount": "15.00", "direction": "OUT", "currency": "SGD", "balance_after": "124766.91"}, {"date": "2024-11-02", "description": "Truncated mid-row'
+    assert JSON_MAX_TOKENS == 32768 and ExtractionService._repair_json_object(truncated) is None
+    for bad, match in [("not json at all", None), (truncated, "json_parse")]:
+        install_fake_model(monkeypatch, bad)
+        with patch.object(service, "api_key", "test-key"), pytest.raises(ExtractionError, match=match):
+            await service._extract_json_with_model(messages=[{"role": "user", "content": "x"}], model="test-model")

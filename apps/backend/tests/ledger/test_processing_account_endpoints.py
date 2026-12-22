@@ -18,6 +18,24 @@ from src.ledger import (
 from tests.ledger._ledger_helpers import make_account
 
 
+async def test_processing_endpoints_empty(client: AsyncClient) -> None:
+    summary = (await client.get("/reconciliation/transfers/summary")).json()
+    assert (
+        summary["pending_count"],
+        Decimal(summary["pending_total"]),
+        Decimal(summary["current_balance"]),
+        summary["currency"],
+        summary["oldest_pending_date"],
+    ) == (
+        0,
+        Decimal("0"),
+        Decimal("0"),
+        "SGD",
+        None,
+    )
+    assert (await client.get("/reconciliation/transfers/pending")).json() == {"total": 0, "items": []}
+
+
 @pytest.mark.uc("UC-28")
 async def test_pending_excludes_fully_paired_and_lists_days_outstanding(
     client: AsyncClient, db: AsyncSession, test_user

@@ -1,0 +1,100 @@
+from copy import deepcopy
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from src.extraction.orm.layer2 import AssetType
+from src.pricing import ManualValuationComponentType
+from src.reporting.extension.framework_policy import (
+    _find_rule,
+    _manual_domain_and_instrument,
+    _position_domain_and_instrument,
+    _result_id,
+    _rule,
+    derive_framework_policy_result,
+    get_framework_policy_matrix,
+)
+from src.schemas.reporting import (
+    FrameworkPolicyDecision,
+    FrameworkPolicyEvidenceAnchor,
+    FrameworkPolicyFact,
+    FrameworkPolicyMatrix,
+    FrameworkPolicyResult,
+    PersonalReportingFrameworkId,
+    PolicyDimension,
+    PolicyFactDomain,
+    PolicyProvenance,
+    PolicyReviewState,
+)
+
+pytestmark = pytest.mark.no_db
+
+_PERIOD = {"report_period_start": date(2026, 5, 1), "report_period_end": date(2026, 5, 31)}
+
+
+def _anchor(identifier: str = "statement:dbs-2026-05") -> FrameworkPolicyEvidenceAnchor:
+    return FrameworkPolicyEvidenceAnchor(
+        anchor_id=identifier,
+        anchor_type="source_record",
+        source_system="test_fixture",
+        source_id=identifier,
+        description="Fixture source evidence",
+    )
+
+
+def _fact(
+    domain: PolicyFactDomain, *, instrument_type: str = "fixture", fact_id: str | None = None
+) -> FrameworkPolicyFact:
+    return FrameworkPolicyFact(
+        fact_id=fact_id or f"fact-{domain.value}",
+        domain=domain,
+        instrument_type=instrument_type,
+        amount=Decimal("100.00"),
+        currency="SGD",
+        event_date=date(2026, 5, 31),
+        anchors=[_anchor(f"source:{domain.value}")],
+    )
+
+
+def test_policy_derivation_determinism_and_gaps() -> None:
+    facts = [
+        _fact(PolicyFactDomain.CASH),
+        _fact(PolicyFactDomain.LISTED_SECURITY, instrument_type="listed_equity"),
+        _fact(PolicyFactDomain.FX, instrument_type="fx_transaction"),
+    ]
+    original = deepcopy([f.model_dump(mode="json") for f in facts])
+    first = derive_framework_policy_result(PersonalReportingFrameworkId.US_GAAP_LIKE, facts=facts, **_PERIOD)
+    second = derive_framework_policy_result(PersonalReportingFrameworkId.US_GAAP_LIKE, facts=facts, **_PERIOD)
+    assert [f.model_dump(mode="json") for f in facts] == original
+    assert first == second
+    assert first.gaps == []
+    assert {d.provenance for d in first.decisions} == {PolicyProvenance.DETERMINISTIC_MATRIX}
+    assert {d.review_state for d in first.decisions} == {PolicyReviewState.ACCEPTED}
+
+    base_d = first.decisions[0]
+    base_id = _result_id(
+        PersonalReportingFrameworkId.US_GAAP_LIKE, matrix_version="1.0", decisions=[base_d], gaps=[], **_PERIOD
+    )
+    assert base_id != _result_id(
+        PersonalReportingFrameworkId.US_GAAP_LIKE,
+        matrix_version="1.0",
+        decisions=[base_d.model_copy(update={"presentation": "Changed."})],
+        gaps=[],
+        **_PERIOD,
+    )
+    assert base_id != _result_id(
+        PersonalReportingFrameworkId.US_GAAP_LIKE, matrix_version="1.1", decisions=[base_d], gaps=[], **_PERIOD
+    )
+
+    gap_res = derive_framework_policy_result(
+        PersonalReportingFrameworkId.US_GAAP_LIKE,
+        facts=[_fact(PolicyFactDomain.LISTED_SECURITY, instrument_type="private_token", fact_id="fact-private-token")],
+        **_PERIOD,
+    )
+    assert gap_res.decisions == [] and len(gap_res.gaps) == 1
+    gap = gap_res.gaps[0]
+    assert (gap.code, gap.blocker, gap.fact_id) == ("unsupported_policy_domain", True, "fact-private-token")
+    assert "market value" not in gap.remediation.lower()

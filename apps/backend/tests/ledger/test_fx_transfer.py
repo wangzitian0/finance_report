@@ -116,6 +116,47 @@ def test_fx_pair_classify_round_trip_and_conversion() -> None:
     )
 
 
+def test_non_candidate_and_invalid_transfer_legs() -> None:
+    out_leg, in_leg = _legs()
+    acct = uuid4()
+    same_out, same_in = _legs(user_id=out_leg.user_id, out_account=acct, in_account=acct)
+    same_ccy_out, same_ccy_in = _legs(user_id=out_leg.user_id, in_currency="SGD")
+    other_out, _ = _legs(user_id=out_leg.user_id)
+    _, other_user_in = _legs()
+    far_in = TransferLeg(
+        user_id=out_leg.user_id,
+        account_id=in_leg.account_id,
+        direction="IN",
+        amount=_IN_AMOUNT,
+        currency="USD",
+        occurred_at=datetime(2025, 6, 6, 12, 0, tzinfo=UTC),
+    )
+    for left, right in (
+        (out_leg, far_in),
+        (out_leg, other_out),
+        (out_leg, other_user_in),
+        (same_out, same_in),
+        (same_ccy_out, same_ccy_in),
+        (same_ccy_in, same_ccy_out),
+    ):
+        assert pair_fx_legs(left, right, _MARKET_RATE) is None
+
+    for direction, amount, occurred_at in (
+        ("SIDEWAYS", Decimal("1.00"), _WHEN),
+        ("OUT", Decimal("0"), _WHEN),
+        ("OUT", Decimal("100.00"), datetime(2025, 6, 1, 12, 0)),
+    ):
+        with pytest.raises(FxTransferError):
+            TransferLeg(
+                user_id=uuid4(),
+                account_id=uuid4(),
+                direction=direction,
+                amount=amount,
+                currency="SGD",
+                occurred_at=occurred_at,
+            )
+
+
 async def _rate_resolver(base: str, quote: str, _on_date: date) -> Decimal | None:
     b, q = base.upper(), quote.upper()
     if b == q:

@@ -43,6 +43,70 @@ from tests.factories import StatementSummaryFactory
 
 
 @pytest.mark.parametrize(
+    "case", ["missing_fields", "missing_provider", "provider_failure", "invalid_rate", "valid_rate"]
+)
+async def test_statement_opening_requires_valid_historical_inputs(db, test_user, case):
+    account = await make_account(db, test_user.id, name="Foreign source", currency="USD")
+    statement = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=account.id,
+        currency="USD",
+        opening_balance=None if case == "missing_fields" else Decimal("100"),
+        period_start=date(2026, 1, 1),
+    )
+    provider = (
+        AsyncMock(side_effect=ValueError("FX unavailable"))
+        if case == "provider_failure"
+        else AsyncMock(return_value=Decimal("0") if case == "invalid_rate" else Decimal("1.35"))
+    )
+    deps = replace(compose_statement_posting_dependencies(), fx_rate_provider=provider, fx_rate_error=ValueError)
+    if case == "valid_rate":
+        assert await try_auto_post_statement_opening_balance(db, statement, test_user.id, dependencies=deps)
+        provider.assert_awaited_once_with(db, "USD", "SGD", date(2026, 1, 1), lazy_load=True)
+    else:
+        with pytest.raises(ValueError):
+            await try_auto_post_statement_opening_balance(
+                db, statement, test_user.id, dependencies=None if case == "missing_provider" else deps
+            )
+        assert (
+            await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id))
+            == 0
+        )
+
+
+@pytest.mark.parametrize(
+    ("period_start", "opening", "conflict"),
+    [(date(2025, 2, 1), "1500", False), (date(2025, 1, 1), "1000", False), (date(2025, 1, 1), "2000", True)],
+)
+async def test_statement_opening_chronological_and_same_date_guards(db, test_user, period_start, opening, conflict):
+    account = await make_account(db, test_user.id, name="SGD Checking")
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2025, 1, 1),
+        balances={account.id: Decimal("1000")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    stmt = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        account_id=account.id,
+        currency="SGD",
+        opening_balance=Decimal(opening),
+        period_start=period_start,
+    )
+    if conflict:
+        with pytest.raises(
+            ValueError, match="Opening balance conflicts with existing opening position for the same date"
+        ):
+            await try_auto_post_statement_opening_balance(db, stmt, test_user.id, base_currency="SGD")
+    else:
+        assert await try_auto_post_statement_opening_balance(db, stmt, test_user.id, base_currency="SGD") is False
+        pos = await list_opening_positions(db, user_id=test_user.id, as_of=date.max)
+        assert len(pos) == 1 and (pos[0].effective_date, pos[0].amount) == (date(2025, 1, 1), Decimal("1000"))
+
+
+@pytest.mark.parametrize(
     "verify",
     [
         verify_reconcile_chain_out_of_order,

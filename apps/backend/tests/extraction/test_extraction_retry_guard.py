@@ -50,6 +50,29 @@ async def _run(attempts: list, *, max_attempts: int = 2):
         return slices[0].payload, mock
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        ExtractionError("model failed"),
+        ValueError("v"),
+        KeyError("k"),
+        TypeError("t"),
+        AttributeError("a"),
+        ArithmeticError("n"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+async def test_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(error, caplog):
+    """A failed model call or a reading of the wrong shape in a later pass keeps the earlier pass, and the log says that the loop ended on a failure."""
+    caplog.set_level("INFO")
+    first = _bank("12.50")
+    result, mock = await _run([first, error])
+    assert result is first and mock.await_count == 2
+    records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
+    assert len(records) == 1
+    assert records[0].ended_on_failure is True and records[0].failed_pass == type(error).__name__
+
+
 async def _run_with_parse_time_left(seconds: float, *, margin: float = 0.0):
     """Run the loop on a first pass with a balance gap and a later pass that never returns, `seconds` before the parse is killed."""
     first, calls = _bank("12.50"), []
@@ -89,6 +112,12 @@ async def test_extraction_later_pass_that_outlives_the_parse_deadline_is_dropped
     assert len(records) == 1 and records[0].ended_on_failure is True and records[0].failed_pass == "TimeoutError"
 
 
+async def test_extraction_later_pass_is_not_started_when_the_parse_has_no_time_left():
+    """The margin before the deadline is kept for what follows the loop: no later pass starts inside it."""
+    kept, calls, elapsed = await _run_with_parse_time_left(5, margin=10)
+    assert (kept, calls) == (True, 1) and elapsed < 3
+
+
 async def test_extraction_retry_guard_cases():
     first = _bank("12.50")
     res1, m1 = await _run([first, ValueError("Multiple accounts in one extraction require separate source review")])
@@ -112,6 +141,75 @@ async def test_extraction_retry_guard_cases():
         res4 is first,
         m4.await_count,
     ) == (True, 2, True, 1, True, 2, True, 2)
+
+
+def test_extraction_merge_and_balance_evaluable():
+    merged = merge_paged_extractions(
+        [
+            {"account_last4": "21001", "transactions": [{"amount": "1.00"}]},
+            {"account_last4": "XXXX-XXXXX3-81001", "transactions": [{"amount": "2.00"}]},
+        ]
+    )
+    with pytest.raises(ValueError, match="Multiple accounts"):
+        merge_paged_extractions([{"account_last4": "1234"}, {"account_last4": "5678"}])
+    assert (
+        len(merged["transactions"]),
+        balance_is_evaluable("0.00", "100.00", None),
+        balance_is_evaluable(None, None, [{"currency": "SGD"}]),
+        balance_is_evaluable("0.00", None, None),
+        balance_is_evaluable(None, None, None),
+    ) == (2, True, True, False, False)
+
+
+async def test_extraction_media_batches_run_bounded_parallel_with_accurate_page_ranges():
+    import asyncio
+    import re
+
+    service = ExtractionService()
+    batches = [
+        [{"type": "text", "text": f"[Page {i}]\nx"} for i in range(1, 16)],
+        [{"type": "text", "text": "[Page 16]\nx"}],
+        [{"type": "text", "text": "[Page 17]\nx"}],
+        [{"type": "text", "text": "[Page 18]\nx"}],
+        [{"type": "text", "text": "[Page 19]\nx"}],
+    ]
+    in_flight = 0
+    max_in_flight = 0
+    seen_ranges: list[tuple[int, int]] = []
+
+    async def fake_extract(*, messages, model, seed_override, user_id):
+        nonlocal in_flight, max_in_flight
+        prompt_text = messages[0]["content"][0]["text"]
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            return {"page_checkpoints": []}
+        if "PARTIAL DOCUMENT" in prompt_text:
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            match = re.search(r"pages (\d+)-(\d+) of a (\d+)-page", prompt_text)
+            assert match is not None
+            seen_ranges.append((int(match.group(1)), int(match.group(2))))
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            return {
+                "institution": "DBS",
+                "currency": "SGD",
+                "transactions": [{"date": "2026-01-10", "amount": "1.00", "direction": "IN", "currency": "SGD"}],
+            }
+        return {"institution": "DBS", "currency": "SGD", "opening_balance": "0.00", "closing_balance": "5.00"}
+
+    with patch.object(service, "_extract_json_with_model", side_effect=fake_extract):
+        merged, meta_agreed = await service._extract_json_from_media_batches(
+            media_batches=batches,
+            model="test-model",
+            prompt="extract",
+            seed_override=None,
+            user_id=None,
+        )
+
+    assert meta_agreed is True
+    assert len(merged["transactions"]) == 5
+    assert 1 < max_in_flight <= 3
+    assert sorted(seen_ranges) == [(1, 15), (16, 16), (17, 17), (18, 18), (19, 19)]
 
 
 async def test_extraction_vision_stops_when_second_pass_does_not_improve():
@@ -204,6 +302,101 @@ async def test_extraction_pre_model_diagnostics_flushed_even_when_cancelled():
     assert flushed[0]["modality"] == "pdf_vision"
     assert flushed[0]["page_count"] == 1
     assert flushed[0]["batch_count"] == 1
+
+
+async def test_extraction_duplicate_currency_triggers_pass2_accounts_feedback():
+    """DuplicateCurrencyError in Pass 1 retries Pass 2 with 'accounts' feedback before rejecting."""
+    service = ExtractionService()
+    seen_feedback: list[str] = []
+    pass1_dup = {
+        "institution": "Carson Bank",
+        "currency": "USD",
+        "period_start": "2019-07-01",
+        "period_end": "2019-07-31",
+        "opening_balance": "3005.93",
+        "closing_balance": "6682.22",
+        "balances": [
+            {"currency": "USD", "opening": "3005.93", "closing": "6682.22"},
+            {"currency": "USD", "opening": "926.18", "closing": "913.01"},
+        ],
+        "transactions": [{"date": "2019-07-01", "amount": "100.00", "direction": "IN", "currency": "USD"}],
+    }
+    pass2_split = {
+        "institution": "Carson Bank",
+        "period_start": "2019-07-01",
+        "period_end": "2019-07-31",
+        "accounts": [
+            {
+                "account_last4": "6547",
+                "currency": "USD",
+                "opening_balance": "3005.93",
+                "closing_balance": "6682.22",
+                "transactions": [{"date": "2019-07-31", "amount": "3676.29", "direction": "IN", "currency": "USD"}],
+            },
+            {
+                "account_last4": "3216",
+                "currency": "USD",
+                "opening_balance": "926.18",
+                "closing_balance": "913.01",
+                "transactions": [{"date": "2019-07-22", "amount": "13.17", "direction": "OUT", "currency": "USD"}],
+            },
+        ],
+    }
+
+    async def fake_with_meta(**kwargs):
+        seen_feedback.append(str(kwargs.get("feedback") or ""))
+        return (pass1_dup if len(seen_feedback) == 1 else pass2_split), None
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="carson.pdf"),
+            institution="Carson Bank",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert len(slices) == 2
+    assert len(seen_feedback) == 2 and '"accounts"' in seen_feedback[1]
+
+
+async def test_extraction_cancelled_error_preserves_partial_diagnostics():
+    """Wall-clock CancelledError preserves partial modality, pass durations, and balance_gap."""
+    import asyncio
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    attempt_num = 0
+
+    async def pass1_then_cancel(**kwargs):
+        nonlocal attempt_num
+        attempt_num += 1
+        service._active_modality = "pdf_vision"
+        service._active_page_count = 6
+        service._active_batch_count = 1
+        if attempt_num == 1:
+            service._active_pass_durations_ms.append(42000)
+            return _bank("12.50"), None
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=pass1_then_cancel),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await service.extract_document_slices(
+                DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="slow.pdf"),
+                institution="DBS",
+                user_id=__import__("uuid").uuid4(),
+                file_type="pdf",
+            )
+    assert service.last_run_diagnostics is not None
+    assert service.last_run_diagnostics["modality"] == "pdf_vision"
+    assert service.last_run_diagnostics["page_count"] == 6
+    assert service.last_run_diagnostics["batch_count"] == 1
+    assert service.last_run_diagnostics["pass_durations_ms"] == [42000]
+    assert service.last_run_diagnostics["balance_gap"] == "12.50"
 
 
 def test_split_paged_extractions_folds_balanceless_card_and_isolates_paged_meta():
@@ -450,6 +643,191 @@ async def test_extraction_brokerage_positions_snapshot_retry_and_caliber_disagre
         )
     assert call_idx == 2
     assert svc_disagree.last_caliber_verdict is agreed_verdict
+
+
+async def test_single_batch_merge_rescues_null_meta_balances_and_splits_multi_account():
+    """Single-batch calibers preserve rows balances when meta is null and split distinct account_last4 slices."""
+    service = ExtractionService()
+
+    # Case 1: clean_meta has null opening/closing/balances while rows caliber extracted them -> preserved.
+    meta_null = {
+        "institution": "Silk Road Banking",
+        "account_last4": "0838",
+        "currency": "HKD",
+        "period_start": "2025-09-01",
+        "period_end": "2025-09-30",
+        "opening_balance": None,
+        "closing_balance": None,
+    }
+    rows_with_bal = {
+        "opening_balance": "42580.00",
+        "closing_balance": "42426.99",
+        "balances": [{"currency": "HKD", "opening": "42580.00", "closing": "42426.99"}],
+        "transactions": [
+            {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+        ],
+    }
+
+    responses_case1 = [meta_null, rows_with_bal]
+    with patch.object(service, "_extract_json_with_model", side_effect=lambda **_kw: responses_case1.pop(0)):
+        merged1, _ = await service._extract_json_from_media_batches(
+            media_batches=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]],
+            model="glm-5.3-flash",
+            prompt="BASE",
+            seed_override=None,
+            user_id=None,
+            split_single_batch=True,
+        )
+    assert merged1["opening_balance"] == "42580.00"
+    assert merged1["closing_balance"] == "42426.99"
+
+    # Case 2: clean_meta has non-empty balances -> takes precedence; distinct account_last4 -> splits into accounts.
+    meta_multi = {
+        "institution": "Silk Road Banking",
+        "account_last4": "0838",
+        "currency": "HKD",
+        "period_start": "2025-09-01",
+        "period_end": "2025-09-30",
+        "opening_balance": "42580.00",
+        "closing_balance": "42426.99",
+    }
+    rows_multi = {
+        "account_last4": "0002",
+        "currency": "USD",
+        "opening_balance": "9999.00",
+        "closing_balance": "9817.96",
+        "transactions": [
+            {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+        ],
+    }
+    responses_case2 = [meta_multi, rows_multi]
+    with patch.object(service, "_extract_json_with_model", side_effect=lambda **_kw: responses_case2.pop(0)):
+        merged2, _ = await service._extract_json_from_media_batches(
+            media_batches=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]],
+            model="glm-5.3-flash",
+            prompt="BASE",
+            seed_override=None,
+            user_id=None,
+            split_single_batch=True,
+        )
+    assert "accounts" in merged2
+    by_last4 = {acc["account_last4"]: acc for acc in merged2["accounts"]}
+    assert set(by_last4) == {"0838", "0002"}
+    assert by_last4["0838"]["opening_balance"] == "42580.00"
+
+
+def test_split_multi_account_extraction_falls_back_when_partial_balances_have_none():
+    """Slice 0 inherits top-level balances when partial balances entry has None opening or closing."""
+    from src.extraction.base.validation import split_multi_account_extraction
+
+    slices = split_multi_account_extraction(
+        {
+            "institution": "Silk Road Banking",
+            "currency": "HKD",
+            "period_start": "2025-09-01",
+            "period_end": "2025-09-30",
+            "opening_balance": "42580.00",
+            "closing_balance": "42426.99",
+            "balances": [{"currency": "HKD", "opening": None, "closing": "42426.99"}],
+            "transactions": [
+                {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+                {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+            ],
+        }
+    )
+    assert len(slices) == 2
+    assert slices[0].payload["currency"] == "HKD"
+    assert slices[0].payload["opening_balance"] == "42580.00"
+    assert slices[0].payload["closing_balance"] == "42426.99"
+
+
+def test_multipage_batching_bounds_wall_clock_and_meta_pages():
+    """Verify PDF batch cap (3p), supervisor wall clock (300s), and head+last meta page selection."""
+    import fitz
+
+    from src.extraction.extension._media import _PdfVisionBatchSequence
+    from src.extraction.extension.statement_parsing_supervisor import PARSING_MAX_WALL_CLOCK_SECONDS
+
+    assert ExtractionService.PDF_VISION_MAX_PAGES == 3
+    assert PARSING_MAX_WALL_CLOCK_SECONDS == 300
+
+    doc = fitz.open()
+    for page_no in range(1, 6):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"Page {page_no}")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    service = ExtractionService()
+    seq = _PdfVisionBatchSequence(
+        owner=service,
+        file_content=pdf_bytes,
+        page_count=5,
+        batch_size=service.PDF_VISION_MAX_PAGES,
+    )
+    meta_pages, meta_page_numbers = seq.pop_head_tail_meta_pages()
+    assert len(seq) == 2
+    assert meta_page_numbers == [1, 2, 3, 5]
+    assert len(meta_pages) == 4
+    assert seq._cached_batch_index == 0
+    assert seq._cached_batch is not None and len(seq._cached_batch) == 3
+
+
+async def test_multibatch_extraction_caps_in_flight_calls_to_two():
+    """Multi-batch PDF vision extraction bounds concurrent model calls to <=2 even with checkpoints enabled."""
+    import asyncio
+
+    service = ExtractionService()
+    active = 0
+    max_active = 0
+    total_calls = 0
+
+    async def fake_extract(*, messages, model, seed_override=None, user_id=None, escalate=None):
+        nonlocal active, max_active, total_calls
+        active += 1
+        max_active = max(max_active, active)
+        total_calls += 1
+        try:
+            await asyncio.sleep(0.02)
+            text = str(messages[-1]["content"][0]["text"])
+            if "page_checkpoints" in text:
+                return {"page_checkpoints": []}
+            if "transactions" in text or "Extract transactions" in text or "Part " in text:
+                return {
+                    "institution": "Silk Road Banking",
+                    "account_last4": "0838",
+                    "currency": "HKD",
+                    "transactions": [{"date": "2025-09-01", "amount": "10.00", "direction": "OUT", "currency": "HKD"}],
+                }
+            return {
+                "institution": "Silk Road Banking",
+                "account_last4": "0838",
+                "currency": "HKD",
+                "period_start": "2025-09-01",
+                "period_end": "2025-09-30",
+                "opening_balance": "100.00",
+                "closing_balance": "80.00",
+            }
+        finally:
+            active -= 1
+
+    batches = [
+        [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}} for _ in range(3)],
+        [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}} for _ in range(2)],
+    ]
+    with patch.object(service, "_extract_json_with_model", side_effect=fake_extract):
+        merged, _ = await service._extract_json_from_media_batches(
+            media_batches=batches,
+            model="glm-5.3-flash",
+            prompt="Extract transactions",
+            seed_override=None,
+            user_id=None,
+            allow_multiple_accounts=False,
+            split_single_batch=False,
+        )
+    assert total_calls == 5
+    assert max_active <= 2
+    assert len(merged["transactions"]) == 2
 
 
 def test_split_paged_extractions_propagates_nested_paged_meta_and_folds_hyphenated_continuations():

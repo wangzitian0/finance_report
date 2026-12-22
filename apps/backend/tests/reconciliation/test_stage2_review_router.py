@@ -142,6 +142,68 @@ async def test_stage2_queue_checks_and_resolution(db, test_user):
     assert (resolved.status, resolved.resolution_note) == (CheckStatus.APPROVED, "Looks fine")
 
 
+async def test_resolve_conflicts_and_reject_reset(db, test_user):
+    uid, ctx = test_user.id, RequestContext(db, test_user.id)
+    acc = await create_statement_account(db, uid, "Resolve Conflict Account")
+    stmt = build_statement(uid, "hash_stage1_resolve", 90)
+    stmt.status, stmt.stage1_status, stmt.account_id, stmt.opening_balance, stmt.closing_balance = (
+        BankStatementStatus.PARSED,
+        Stage1Status.PENDING_REVIEW,
+        acc.id,
+        Decimal("100.00"),
+        Decimal("140.00"),
+    )
+    db.add(stmt)
+    await db.commit()
+    for _ in range(2):
+        await add_txn(
+            db,
+            stmt,
+            txn_date=date(2025, 1, 15),
+            description="Duplicate deposit",
+            amount=Decimal("20.00"),
+            direction="IN",
+        )
+    await add_reviewed_disposition_rule(
+        db, user_id=uid, keyword="duplicate deposit", account_type=AccountType.INCOME, category="SALARY"
+    )
+    await db.commit()
+
+    with pytest.raises(DomainError) as exc_blk:
+        await statements_router.approve_statement_stage1(statement_id=stmt.id, request=Stage1ApprovalRequest(), ctx=ctx)
+    assert exc_blk.value.status_code == status.HTTP_400_BAD_REQUEST
+    assert (
+        await statements_router.resolve_review_conflicts(
+            statement_id=stmt.id, request=ResolveConflictsRequest(), ctx=ctx
+        )
+    ).resolved is True
+    assert (await statements_router.get_review_conflicts(statement_id=stmt.id, ctx=ctx)).resolved is True
+    approved = await statements_router.approve_statement_stage1(
+        statement_id=stmt.id, request=Stage1ApprovalRequest(), ctx=ctx
+    )
+    assert (approved.id, approved.status) == (stmt.id, BankStatementStatus.APPROVED)
+
+    with pytest.raises(DomainError) as exc_404:
+        await statements_router.resolve_review_conflicts(
+            statement_id=statements_router.UUID("00000000-0000-0000-0000-000000000000"),
+            request=ResolveConflictsRequest(),
+            ctx=ctx,
+        )
+    assert exc_404.value.status_code == status.HTTP_404_NOT_FOUND
+
+    stmt2 = build_statement(uid, "hash_stage1_resolve_reset", 90)
+    stmt2.status = BankStatementStatus.PARSED
+    db.add(stmt2)
+    await db.commit()
+    await statements_router.resolve_review_conflicts(statement_id=stmt2.id, request=ResolveConflictsRequest(), ctx=ctx)
+    await db.refresh(stmt2)
+    assert stmt2.stage1_conflicts_resolved_at is not None
+    await statement_validation_mod.reject_statement(db, stmt2.id, uid, reason="reparse")
+    await db.commit()
+    await db.refresh(stmt2)
+    assert stmt2.stage1_conflicts_resolved_at is None
+
+
 async def test_queue_and_run_id_scoping(db, test_user):
     ctx = RequestContext(db, test_user.id)
     db.add_all([_chk(test_user.id, run_id="run-queue", related=[f"txn-{i}"]) for i in range(55)])

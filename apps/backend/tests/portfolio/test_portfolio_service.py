@@ -141,6 +141,25 @@ async def test_get_holdings_happy_and_provenance(db, test_user, svc, active_posi
     )
 
 
+async def test_get_holdings_future_snapshot_default_and_explicit_as_of(db, test_user, svc, account):
+    fut = date.today() + timedelta(days=12)
+    await _flush(
+        db,
+        _pos(test_user.id, account.id, "FULLERTON_SGD_MMF", cost=Decimal("1000.00"), acq_date=fut),
+        _atom(
+            test_user.id, "FULLERTON_SGD_MMF", "Moomoo", mv=Decimal("1234.00"), snap_date=fut, dedup_hash="future_snap"
+        ),
+    )
+    holdings = await svc.get_holdings(db, test_user.id, base_currency="SGD")
+    assert (len(holdings), holdings[0].asset_identifier, holdings[0].market_value) == (
+        1,
+        "FULLERTON_SGD_MMF",
+        Decimal("1234.00"),
+    )
+    with pytest.raises(PortfolioNotFoundError):
+        await svc.get_holdings(db, test_user.id, as_of_date=date.today(), base_currency="SGD")
+
+
 async def test_get_holdings_explicit_as_of_historical_fx_fallback_and_filters(db, test_user, svc, account):
     hist, curr = date(2025, 1, 31), date(2025, 2, 28)
     await _flush(
@@ -241,6 +260,66 @@ async def test_get_holdings_explicit_as_of_historical_fx_fallback_and_filters(db
         Decimal("30.00"),
         (PositionStatus.DISPOSED, hist, None),
     )
+
+
+async def test_get_holdings_fx_zero_cost_and_user_isolation(db, test_user, svc, account):
+    other_id = (await UserFactory.create_async(db)).id
+    await _flush(
+        db,
+        _pos(test_user.id, account.id, "MSFT", qty=Decimal("50"), cost=Decimal("5000.00"), currency="USD", acq_days=30),
+        _atom(
+            test_user.id,
+            "MSFT",
+            "Broker",
+            qty=Decimal("50"),
+            mv=Decimal("6000.00"),
+            currency="USD",
+            dedup_hash="msft_fx_test",
+        ),
+        FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.35"), rate_date=date.today(), source="test"),
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.30"),
+            rate_date=date.today() - timedelta(days=30),
+            source="test",
+        ),
+        _pos(
+            test_user.id,
+            account.id,
+            "FREE",
+            qty=Decimal("10"),
+            cost=Decimal("0.00"),
+            acq_days=10,
+            method=CostBasisMethod.AVGCOST,
+        ),
+        _atom(test_user.id, "FREE", "Broker", qty=Decimal("10"), mv=Decimal("500.00"), dedup_hash="free_zero_cost"),
+        _pos(test_user.id, account.id, "NOCLASS", qty=Decimal("10"), cost=Decimal("1000.00"), acq_days=10),
+        _atom(
+            other_id,
+            "NOCLASS",
+            "B",
+            qty=Decimal("10"),
+            mv=Decimal("1200.00"),
+            dedup_hash="noclass_other_user",
+            sector="Other",
+        ),
+        MarketDataOverride(
+            user_id=test_user.id,
+            asset_identifier="NOCLASS",
+            price_date=date.today(),
+            price=Decimal("120.00"),
+            currency="SGD",
+            source=PriceSource.MANUAL,
+        ),
+    )
+    by_asset = {h.asset_identifier: h for h in await svc.get_holdings(db, test_user.id, base_currency="SGD")}
+    msft, free, noclass = by_asset["MSFT"], by_asset["FREE"], by_asset["NOCLASS"]
+    assert (
+        (msft.market_value, msft.cost_basis, msft.currency),
+        free.unrealized_pnl_percent,
+        (noclass.asset_type, noclass.sector, noclass.geography),
+    ) == ((Decimal("8100.00"), Decimal("6500.00"), "SGD"), Decimal("0.00"), (None, None, None))
 
 
 async def test_get_portfolio_summary_cases(db, test_user, svc, account):
@@ -501,7 +580,95 @@ async def test_get_holdings_sql_count_is_constant_across_portfolio_size(db, db_e
     ) == (Decimal("1716.00"), None, None, "imported")
 
 
+async def _fetch_positions(db, user_id, *, status_filter=None):
+    query = select(ManagedPosition).where(ManagedPosition.user_id == user_id).order_by(ManagedPosition.asset_identifier)
+    if status_filter is not None:
+        query = query.where(ManagedPosition.status == status_filter)
+    rows = list((await db.execute(query)).scalars().all())
+    return rows, len(rows)
+
+
+def _snap(
+    user_id,
+    asset="AAPL",
+    qty="10.0",
+    mv="1500.00",
+    snap_date=date(2024, 1, 15),
+    broker="Moomoo",
+    currency="USD",
+    dedup=None,
+) -> AtomicPosition:
+    return AtomicPosition(
+        user_id=user_id,
+        snapshot_date=snap_date,
+        asset_identifier=asset,
+        broker=broker,
+        quantity=Decimal(qty),
+        market_value=Decimal(mv),
+        currency=currency,
+        dedup_hash=dedup or f"{asset}_{snap_date}_{broker}_{qty}",
+        source_documents={},
+    )
+
+
+async def _reconcile(db, user_id, *snaps, status_filter=None):
+    db.add_all(snaps)
+    await db.flush()
+    result = await PositionService().reconcile_positions(db, user_id)
+    positions, total = await _fetch_positions(db, user_id, status_filter=status_filter)
+    return result, positions, total
+
+
 class TestPositionService:
+    async def test_reconcile_lifecycle_create_update_dispose_and_reactivate(self, db, test_user):
+        r0, empty, total0 = await _reconcile(db, test_user.id)
+        _, created, total1 = await _reconcile(db, test_user.id, _snap(test_user.id))
+        created_state = (
+            len(created),
+            total1,
+            created[0].asset_identifier,
+            created[0].quantity,
+            created[0].status,
+            await db.scalar(select(Account.name).where(Account.id == created[0].account_id)),
+        )
+        _, updated, _ = await _reconcile(
+            db, test_user.id, _snap(test_user.id, qty="15.0", mv="2250.00", snap_date=date(2024, 1, 16))
+        )
+        updated_state = (len(updated), updated[0].quantity)
+        disp_res, active_after_disp, active_count = await _reconcile(
+            db,
+            test_user.id,
+            _snap(test_user.id, qty="0.0", mv="0.00", snap_date=date(2024, 1, 17)),
+            status_filter=PositionStatus.ACTIVE,
+        )
+        disposed_row = (
+            await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == test_user.id))
+        ).scalar_one()
+        disposed_state = (
+            disp_res.disposed,
+            disp_res.updated,
+            len(active_after_disp),
+            active_count,
+            disposed_row.status,
+            disposed_row.disposal_date,
+        )
+        _, reactivated, _ = await _reconcile(
+            db, test_user.id, _snap(test_user.id, qty="5.0", mv="800.00", snap_date=date(2024, 1, 18))
+        )
+        assert (
+            (empty, total0, r0.created),
+            created_state,
+            updated_state,
+            disposed_state,
+            (len(reactivated), reactivated[0].status, reactivated[0].quantity, reactivated[0].disposal_date),
+        ) == (
+            ([], 0, 0),
+            (1, 1, "AAPL", Decimal("10.0"), PositionStatus.ACTIVE, "Moomoo"),
+            (1, Decimal("15.0")),
+            (1, 0, 0, 0, PositionStatus.DISPOSED, date(2024, 1, 17)),
+            (1, PositionStatus.ACTIVE, Decimal("5.0"), None),
+        )
+
     async def test_reconcile_positions_skips_snapshot_with_null_fields(self, test_user):
         broken = SimpleNamespace(
             id=uuid4(),
@@ -519,3 +686,44 @@ class TestPositionService:
         result = await PositionService().reconcile_positions(db, test_user.id)
         assert (result.skipped, result.skipped_assets) == (1, ["BROKEN-ASSET"])
         db.flush.assert_awaited_once()
+
+    async def test_portfolio_brokerage_import_13_reconcile_normalizes_cnh_and_rejects_invalid_currency(
+        self, db, test_user
+    ):
+        res, positions, _ = await _reconcile(
+            db,
+            test_user.id,
+            _snap(
+                test_user.id,
+                "BABA",
+                qty="10.0",
+                mv="7200.00",
+                snap_date=date(2026, 1, 15),
+                broker="Futu",
+                currency="CNH",
+                dedup="hash_cnh",
+            ),
+        )
+        acct = await db.get(Account, positions[0].account_id)
+        assert (res.created, len(positions), positions[0].asset_identifier, positions[0].currency, acct.currency) == (
+            1,
+            1,
+            "BABA",
+            "CNY",
+            "CNY",
+        )
+        db.add(
+            _snap(
+                test_user.id,
+                "BADCCY",
+                qty="5.0",
+                mv="100.00",
+                snap_date=date(2026, 1, 16),
+                broker="Futu",
+                currency="XYZ",
+                dedup="hash_xyz",
+            )
+        )
+        await db.flush()
+        with pytest.raises(PositionServiceError, match="XYZ"):
+            await PositionService().reconcile_positions(db, test_user.id)

@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.audit import JournalEntrySourceType, TraceEmitter
+from src.audit.orm import TraceRecordRow
+from src.extraction import (
+    DispositionDecision,
+    EconomicIntent,
+    IntentProposal,
+    IntentProposalOrigin,
+    StatementTransaction,
+    TransactionDirection,
+)
+from src.extraction.extension import review_queue
+from src.extraction.extension.disposition_trace import (
+    DispositionTraceInput,
+    FinancialCommandRequest,
+    authorize_financial_command,
+    authorize_financial_commands_many,
+    emit_disposition_trace_records,
+    emit_disposition_trace_records_many,
+)
+from src.extraction.extension.review_queue import StatementEntryRequest, create_entries_from_txns, create_entry_from_txn
+from src.extraction.orm.layer2 import AtomicTransaction
+from src.ledger import (
+    Direction,
+    JournalEntryStatus,
+    ValidationError,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry, JournalLine
+from tests.extraction._statement_run_helpers import make_account
+from tests.factories import AtomicTransactionFactory, seed_parsed_statement
+from tests.query_budget import capture_sql as _capture_sql
+from tests.statement_ingestion import posting_dependencies, reviewed_posting_inputs
+
+pytestmark = pytest.mark.asyncio
+OCCURRED_AT = datetime(2026, 7, 1, tzinfo=UTC)
+
+
+class _SingleRepository:
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def _st_txn(txn):
+    return StatementTransaction(
+        transaction_id=txn.id,
+        transaction_date=txn.txn_date,
+        amount=txn.amount,
+        currency=txn.currency,
+        direction=txn.direction,
+        description=txn.description,
+    )
+
+
+def _intent(txn):
+    return EconomicIntent.INCOME if txn.direction == TransactionDirection.IN else EconomicIntent.EXPENSE
+
+
+def _proposal(txn):
+    return IntentProposal(
+        schema_version="1",
+        policy_version="reviewed-test-v1",
+        origin=IntentProposalOrigin.REVIEWED_RULE,
+        intent=_intent(txn),
+        category="TEST",
+        confidence=Decimal("1"),
+        evidence=("reviewed-test",),
+    )
+
+
+async def _transactions(
+    db: AsyncSession, user_id: UUID, count: int, prefix: str = "Posting batch"
+) -> list[AtomicTransaction]:
+    rows = [
+        {
+            "description": f"{prefix} {i}",
+            "amount": Decimal("5.00") + i,
+            "direction": TransactionDirection.OUT if i % 2 else TransactionDirection.IN,
+            "date": date(2026, 7, 1) + timedelta(days=i),
+        }
+        for i in range(count)
+    ]
+    return list((await seed_parsed_statement(db, user_id, transactions=rows)).transactions)
+
+
+async def _inputs(
+    db: AsyncSession, user_id: UUID, transactions: list[AtomicTransaction]
+) -> list[tuple[DispositionTraceInput, DispositionDecision, Account]]:
+    inputs = []
+    for txn in transactions:
+        decision, counter = await reviewed_posting_inputs(db, user_id=user_id, transaction=txn, intent=_intent(txn))
+        inputs.append(
+            (
+                DispositionTraceInput(transaction=_st_txn(txn), proposal=_proposal(txn), decision=decision),
+                decision,
+                counter,
+            )
+        )
+    return inputs
+
+
+def _emitter(db: AsyncSession):
+    return posting_dependencies().trace_emitter_factory(db)
+
+
+async def _emit_each(db: AsyncSession, user_id: UUID, items: list[DispositionTraceInput], emitter=None) -> list:
+    em = emitter or _emitter(db)
+    return [
+        await emit_disposition_trace_records(
+            emitter=em,
+            user_id=user_id,
+            execution_id="batch-test-execution",
+            occurred_at=OCCURRED_AT,
+            transaction=i.transaction,
+            proposal=i.proposal,
+            decision=i.decision,
+        )
+        for i in items
+    ]
+
+
+async def _rollback_run(db: AsyncSession, coro, *, capture_sql: bool = False):
+    nested = await db.begin_nested()
+    if not capture_sql:
+        res = await coro
+        await nested.rollback()
+        return res
+    with _capture_sql(db) as sql_run:
+        res = await coro
+    await nested.rollback()
+    return res, sql_run
+
+
+async def _requests(
+    db: AsyncSession, user_id: UUID, transactions: list[AtomicTransaction]
+) -> tuple[list[FinancialCommandRequest], TraceEmitter]:
+    emitter, debit, credit, requests = _emitter(db), uuid4(), uuid4(), []
+    for (item, _, _), txn in zip(await _inputs(db, user_id, transactions), transactions, strict=True):
+        records = (await _emit_each(db, user_id, [item], emitter=emitter))[0]
+        lines = [
+            {"account_id": debit, "direction": Direction.DEBIT, "amount": txn.amount, "currency": "SGD"},
+            {"account_id": credit, "direction": Direction.CREDIT, "amount": txn.amount, "currency": "SGD"},
+        ]
+        requests.append(
+            FinancialCommandRequest(
+                upstream_decision=records[-1],
+                entry_date=txn.txn_date,
+                memo=txn.description,
+                lines_data=lines,
+                base_currency="SGD",
+                source_id=txn.id,
+            )
+        )
+    return requests, emitter
+
+
+async def _authorize_each(emitter: TraceEmitter, user_id: UUID, requests: list[FinancialCommandRequest]) -> list:
+    return [
+        await authorize_financial_command(
+            emitter=emitter,
+            user_id=user_id,
+            upstream_decision=r.upstream_decision,
+            entry_date=r.entry_date,
+            memo=r.memo,
+            lines_data=r.lines_data,
+            base_currency=r.base_currency,
+            source_id=r.source_id,
+        )
+        for r in requests
+    ]
+
+
+async def test_extraction_statement_approve_5_batch_command_anchors_and_edge_cases(db, test_user):
+    requests, emitter = await _requests(db, test_user.id, await _transactions(db, test_user.id, 4))
+    batch, batch_sql = await _rollback_run(
+        db,
+        authorize_financial_commands_many(emitter=emitter, user_id=test_user.id, requests=requests),
+        capture_sql=True,
+    )
+    with _capture_sql(db) as single_run:
+        single = await _authorize_each(emitter, test_user.id, requests)
+    assert (
+        len(batch) == 4
+        and len({a.decision_id for a in batch}) == 4
+        and batch == single
+        and len(batch_sql) <= 8
+        and 3 * len(batch_sql) < len(single_run)
+    )
+
+    req3, em3 = await _requests(db, test_user.id, await _transactions(db, test_user.id, 3))
+    first = await _authorize_each(em3, test_user.id, req3[:1])
+    b3 = await _rollback_run(db, authorize_financial_commands_many(emitter=em3, user_id=test_user.id, requests=req3))
+    leg3 = await _rollback_run(
+        db,
+        authorize_financial_commands_many(
+            emitter=TraceEmitter(_SingleRepository(em3.repository)), user_id=test_user.id, requests=req3
+        ),
+    )
+    s3 = [*first, *await _authorize_each(em3, test_user.id, req3[1:])]
+    assert len({a.decision_id for a in s3}) == 3 and b3 == s3 and leg3 == s3
+
+    tx2 = await _transactions(db, test_user.id, 2)
+    req2, em2 = await _requests(db, test_user.id, tx2)
+    new_src = (
+        await _emit_each(
+            db, test_user.id, [item for item, _, _ in await _inputs(db, test_user.id, tx2[:1])], emitter=em2
+        )
+    )[0][-1]
+    doubled = [replace(req2[0], upstream_decision=new_src), req2[0]]
+    bd = await _rollback_run(db, authorize_financial_commands_many(emitter=em2, user_id=test_user.id, requests=doubled))
+    assert (
+        new_src.record_id != req2[0].upstream_decision.record_id
+        and bd == await _authorize_each(em2, test_user.id, doubled)
+        and bd[0] == bd[1]
+    )
+
+    foreign = replace(req2[1], upstream_decision=req2[0].upstream_decision)
+    with pytest.raises(ValueError, match="current authoritative source decision"):
+        await authorize_financial_commands_many(emitter=em2, user_id=test_user.id, requests=[req2[0], foreign])
+    assert await authorize_financial_commands_many(emitter=em2, user_id=test_user.id, requests=[]) == []

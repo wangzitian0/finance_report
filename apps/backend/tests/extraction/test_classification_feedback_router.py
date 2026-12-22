@@ -103,6 +103,32 @@ async def test_extraction_post_ai_feedback_persists_accept_and_edit_accept(
     )
 
 
+async def test_extraction_get_ai_suggestions_empty_review_band_and_fallback(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    empty_resp = await client.get("/statements/classification-suggestions")
+    assert (empty_resp.status_code, empty_resp.json()) == (200, {"items": [], "total": 0})
+
+    cls = await _seed_suggestion(db, test_user.id, confidence=72, description="Coffee shop")
+    await _seed_suggestion(db, test_user.id, confidence=40, description="Below band")
+    await _seed_suggestion(db, test_user.id, confidence=90, description="Above band")
+    await _seed_suggestion(
+        db, test_user.id, confidence=70, description="Already applied", status_value=ClassificationStatus.APPLIED
+    )
+    await _seed_suggestion(db, test_user.id, confidence=70, description="Fallback txn", tags=None)
+    await db.commit()
+    resp = await client.get("/statements/classification-suggestions")
+    items = resp.json()["items"]
+    by_desc = {it["transaction"]: it for it in items}
+    assert (
+        resp.status_code,
+        len(items),
+        by_desc["Coffee shop"]["suggestion_id"],
+        by_desc["Coffee shop"]["ai_score"],
+        by_desc["Fallback txn"]["suggested_category_or_match"],
+    ) == (200, 2, str(cls.id), 72, "AI classification")
+
+
 async def test_extraction_ai_suggestions_pagination_and_tenant_scope(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:

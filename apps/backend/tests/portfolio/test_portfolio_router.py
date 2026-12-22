@@ -86,6 +86,125 @@ async def portfolio_with_data(db: AsyncSession, test_user, investment_account):
     return {"position": position, "atomic": atomic, "account": investment_account}
 
 
+async def test_get_holdings_empty_portfolio(client: AsyncClient):
+    resp = await client.get("/portfolio/holdings")
+    assert (resp.status_code, resp.json()) == (200, {"items": [], "total": 0, "warnings": []})
+
+
+async def test_holding_detail_dividends_realized_and_cost_basis_endpoints(
+    client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
+):
+    pos = portfolio_with_data["position"]
+    await _commit(
+        db,
+        DividendIncome(
+            user_id=test_user.id,
+            position_id=pos.id,
+            payment_date=date(2026, 2, 15),
+            amount=Decimal("42.50"),
+            currency="SGD",
+        ),
+        InvestmentTransaction(
+            user_id=test_user.id,
+            position_id=pos.id,
+            transaction_date=date(2026, 3, 1),
+            transaction_type=InvestmentTransactionType.SELL,
+            asset_identifier="AAPL",
+            quantity=Decimal("5"),
+            unit_price=Decimal("130.00"),
+            gross_amount=Decimal("650.00"),
+            fees=Decimal("1.00"),
+            currency="SGD",
+            cost_basis=Decimal("500.00"),
+            realized_pnl=Decimal("149.00"),
+            cost_basis_method=CostBasisMethod.FIFO,
+        ),
+    )
+    div_resp = await client.get("/portfolio/AAPL/dividends")
+    real_resp = await client.get("/portfolio/AAPL/realized")
+    patch_resp = await client.patch("/portfolio/AAPL", json={"cost_basis_method": "LIFO"})
+    await db.refresh(pos)
+    div_item = div_resp.json()[0]
+    real_item = real_resp.json()[0]
+    assert (
+        div_resp.status_code,
+        {k: div_item[k] for k in ("ex_date", "pay_date", "amount", "currency", "reinvested", "journal_entry_id")},
+        real_resp.status_code,
+        (real_item["quantity"], real_item["basis"], real_item["proceeds"], real_item["gain_loss"]),
+        patch_resp.status_code,
+        patch_resp.json(),
+        pos.cost_basis_method,
+    ) == (
+        200,
+        {
+            "ex_date": "2026-02-15",
+            "pay_date": "2026-02-15",
+            "amount": "42.50",
+            "currency": "SGD",
+            "reinvested": False,
+            "journal_entry_id": None,
+        },
+        200,
+        ("5.000000", "500.00", "649.00", "149.00"),
+        200,
+        {"updated_count": 1, "cost_basis_method": "LIFO"},
+        CostBasisMethod.LIFO,
+    )
+
+
+async def test_portfolio_summary_zeroes_and_404_missing_holding(client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        portfolio_router.portfolio_service,
+        "get_portfolio_summary",
+        AsyncMock(side_effect=AssetNotFoundError("no holdings")),
+    )
+    resp = await client.get("/portfolio/summary?as_of_date=2026-05-20")
+    data = resp.json()
+    missing = await client.patch("/portfolio/MISSING", json={"cost_basis_method": "FIFO"})
+    assert (
+        resp.status_code,
+        data["total_market_value"],
+        data["realized_pnl_ytd"],
+        data["dividend_income_ytd"],
+        data["holdings_count"],
+        missing.status_code,
+        missing.json()["detail"],
+    ) == (200, "0.00", "0.00", "0.00", 0, 404, "Holding not found")
+
+
+async def test_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnings(
+    client: AsyncClient, db: AsyncSession, test_user
+):
+    snap_date = date(2025, 1, 31)
+    await _commit(
+        db,
+        _make_atomic_position(
+            test_user.id,
+            "ORPHAN-FUND",
+            broker="Test Broker",
+            quantity=Decimal("10"),
+            market_value=Decimal("1000.00"),
+            snapshot_date=snap_date,
+            dedup_hash="orphan_snapshot_warning",
+        ),
+    )
+    resp = await client.get(f"/portfolio/holdings?as_of_date={snap_date.isoformat()}")
+    body = resp.json()
+    assert (
+        resp.status_code,
+        body["items"],
+        [w["type"] for w in body["warnings"]],
+        body["warnings"][0]["asset_identifier"],
+        body["warnings"][0]["as_of_date"],
+    ) == (
+        200,
+        [],
+        ["unreconciled_snapshot_skipped"],
+        "ORPHAN-FUND",
+        snap_date.isoformat(),
+    )
+
+
 @pytest.mark.uc("UC-39")
 async def test_get_investment_performance_report_schedule(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
@@ -355,6 +474,41 @@ async def test_report_schedule_uses_manual_override_after_period_end(
     assert any(link.startswith("price_source:market_data_override:FULLERTON_SGD_MMF:") for link in data["source_links"])
 
 
+@pytest.mark.parametrize("dimension", ["sector", "geography", "asset-class"])
+async def test_allocation_endpoints_empty_and_with_data(
+    client: AsyncClient, db: AsyncSession, test_user, investment_account, dimension
+):
+    empty = await client.get(f"/portfolio/allocation/{dimension}")
+    assert (empty.status_code, empty.json()) == (200, [])
+    await _commit(
+        db,
+        _make_managed_position(test_user.id, investment_account.id, "AAPL"),
+        _make_atomic_position(
+            test_user.id,
+            "AAPL",
+            sector="Technology",
+            geography="US",
+            asset_type="stock",
+            dedup_hash=f"alloc_{dimension}",
+        ),
+    )
+    pop = await client.get(f"/portfolio/allocation/{dimension}")
+    rows = pop.json()
+    assert (
+        pop.status_code,
+        isinstance(rows, list),
+        len(rows) >= 1,
+        rows[0]["count"] >= 1,
+        Decimal(rows[0]["value"]) > Decimal("0"),
+    ) == (200, True, True, True, True)
+    assert {"category", "value", "percentage", "count"} <= set(rows[0])
+    assert (
+        await client.get(
+            f"/portfolio/allocation/{dimension}?as_of_date={(date.today() - timedelta(days=15)).isoformat()}"
+        )
+    ).status_code == 200
+
+
 async def test_portfolio_2673_1_create_holding_dividend_posts_balanced_journal_entry(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):
@@ -506,3 +660,17 @@ async def test_record_trade_buy_sell_lifecycle_creates_lots_journal_and_realized
         Decimal("598.00"),
         Decimal("196.00"),
     )
+
+
+async def test_performance_report_schedule_defaults_to_user_base_currency(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    """#2923: GET /portfolio/performance/report-schedule defaults to user's base_currency when currency omitted."""
+    test_user.base_currency = "USD"
+    await db.commit()
+    resp = await client.get(
+        "/portfolio/performance/report-schedule",
+        params={"period_start": "2026-01-01", "period_end": "2026-03-31", "as_of_date": "2026-03-31"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["currency"] == "USD"

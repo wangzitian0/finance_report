@@ -10,6 +10,39 @@ from src.reconciliation.extension.correction_service import get_few_shot_example
 from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
 
 
+async def test_record_correction_stores_and_guards(db, test_user):
+    txn1 = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="Grab taxi")
+    txn2 = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="Unknown merchant")
+    other_user = await UserFactory.create_async(db)
+    other_account = await AccountFactory.create_async(db, user_id=other_user.id, name="Other User Account")
+    await db.commit()
+
+    c1 = await record_correction(db, user_id=test_user.id, transaction_id=txn1.id, corrected_category="Transport")
+    c2 = await record_correction(db, user_id=test_user.id, transaction_id=txn2.id, corrected_category="Entertainment")
+    await db.commit()
+    assert (
+        c1.original_category,
+        c1.corrected_category,
+        c1.transaction_description,
+        c1.user_id,
+        c2.original_category,
+        c2.corrected_category,
+    ) == (None, "TRANSPORT", "Grab taxi", test_user.id, None, "ENTERTAINMENT")
+
+    with pytest.raises(ValueError, match="not found"):
+        await record_correction(db, user_id=test_user.id, transaction_id=uuid4(), corrected_category="Transport")
+    with pytest.raises(ValueError, match="Account .* not found"):
+        await record_correction(
+            db,
+            user_id=test_user.id,
+            transaction_id=txn1.id,
+            corrected_category="Transport",
+            corrected_account_id=other_account.id,
+        )
+    with pytest.raises(SuggestionCorrectionError):
+        await record_correction(db, user_id=test_user.id, transaction_id=txn1.id, corrected_category="Food & Dining")
+
+
 async def test_few_shot_examples_reads_live_db_without_process_cache(db, test_user):
     assert not hasattr(correction_service, "_correction_cache")
     assert not hasattr(correction_service, "invalidate_correction_cache")

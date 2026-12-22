@@ -244,6 +244,66 @@ async def test_sync_fx_rates_incremental_skip_missing_disagreement_and_default_p
     )
 
 
+async def test_sync_ignores_mismatched_observation_types(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    d5 = date(2026, 1, 5)
+    monkeypatch.setattr(
+        market_data._providers,
+        "_fetch_validated_fx_rate_series",
+        lambda _b, _q, s, _e: _coro(
+            _make_stock_series("AAPL", [s], price=Decimal("100.000000"), source="bad_provider")
+        ),
+    )
+    monkeypatch.setattr(
+        market_data._providers,
+        "_fetch_validated_stock_price_series",
+        lambda _sym, s, _e: _coro(_make_fx_series("USD", "SGD", [s], rate=Decimal("1.350000"), source="bad_provider")),
+    )
+    fx_res = await market_data.sync_fx_rates(db, pairs=["USD/SGD"], start_date=d5, end_date=d5)
+    stock_res = await market_data.sync_stock_prices(db, symbols=["AAPL"], start_date=d5, end_date=d5)
+    assert (fx_res.inserted, fx_res.missing, stock_res.inserted, stock_res.missing) == (0, 1, 0, 1)
+
+
+async def test_observed_fx_pairs_and_active_stock_symbols(db: AsyncSession, test_user) -> None:
+    acct = Account(user_id=test_user.id, name="HKD Cash", type=AccountType.ASSET, currency="HKD")
+    db.add(acct)
+    await db.flush()
+    assert await observed_fx_pairs(db, test_user.id) == ["HKD/SGD", "USD/SGD"]
+    entry = JournalEntry(user_id=test_user.id, entry_date=date(2026, 1, 5), memo="JPY spend")
+    db.add(entry)
+    await db.flush()
+    db.add_all(
+        [
+            JournalLine(
+                journal_entry_id=entry.id,
+                account_id=acct.id,
+                direction=Direction.DEBIT,
+                amount=Decimal("100.00"),
+                currency="JPY",
+            ),
+            _pos(test_user.id, acct.id, "VWRA", quantity=Decimal("2"), currency="EUR"),
+            _pos(test_user.id, acct.id, "aapl", quantity=Decimal("2")),
+            _pos(test_user.id, acct.id, "MSFT", quantity=Decimal("0"), cost_basis=Decimal("0.00")),
+            _pos(test_user.id, acct.id, "TSLA", quantity=Decimal("1"), status=PositionStatus.DISPOSED),
+            AtomicPosition(
+                user_id=test_user.id,
+                snapshot_date=date(2026, 1, 5),
+                asset_identifier="VWRA",
+                broker="Test Broker",
+                quantity=Decimal("2"),
+                market_value=Decimal("100.00"),
+                currency="GBP",
+                dedup_hash="vwra-gbp-snapshot",
+                source_documents={},
+            ),
+        ]
+    )
+    await db.commit()
+    assert (await observed_fx_pairs(db, test_user.id), await active_stock_symbols(db, test_user.id)) == (
+        ["EUR/SGD", "GBP/SGD", "HKD/SGD", "JPY/SGD", "USD/SGD"],
+        ["AAPL", "VWRA"],
+    )
+
+
 async def test_persist_stock_price_and_upsert_sync_state_concurrency(
     db: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

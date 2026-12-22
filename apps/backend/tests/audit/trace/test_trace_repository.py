@@ -305,6 +305,89 @@ async def test_repository_collision_read_failures_and_ordered_restore() -> None:
     assert await repo._restore(_row_from_record(dec), frozenset()) == dec
 
 
+async def test_repository_rejects_invalid_supersessions_and_corrupt_rows(db) -> None:
+    repository, original = SqlTraceRecordRepository(db), observation()
+    await repository.append(original)
+    correction = observation(
+        scope=original.scope, target_version="v2", assertion_version="v2", supersedes_id=original.record_id
+    )
+    await repository.append(correction)
+    tampered = observation(scope=original.scope, target_id="tampered-parent-set")
+    object.__setattr__(tampered, "parent_ids", (correction.record_id,))
+    object.__setattr__(tampered, "record_id", uuid4())
+    type_change = TraceRecord._construct(
+        record_type=TraceRecordType.DECISION,
+        scope=original.scope,
+        target=original.target,
+        target_class=original.target_class,
+        assertion=original.assertion,
+        authority=original.authority,
+        result=TraceResult.AUTHORITATIVE,
+        execution_id=original.execution_id,
+        causality=decision_policy().causality,
+        evidence_manifest_digest="c" * 64,
+        occurred_at=original.occurred_at,
+        parent_ids=(original.record_id,),
+        supersedes_id=original.record_id,
+        score=None,
+        reason_code="invalid_type_change",
+    )
+    for bad, match in (
+        (
+            observation(scope=original.scope, target_version="v2", assertion_version="v2", supersedes_id=uuid4()),
+            "superseded record is missing",
+        ),
+        (type_change, "cannot change TraceRecord type"),
+        (
+            observation(
+                scope=original.scope,
+                target_version="v2",
+                assertion_version="v2",
+                target_class=TraceTargetClass.GENERAL,
+                supersedes_id=original.record_id,
+            ),
+            "target class",
+        ),
+        (
+            observation(
+                scope=original.scope, target_version="v3", assertion_version="v3", supersedes_id=original.record_id
+            ),
+            "not a current lineage head",
+        ),
+        (tampered, "observation cannot persist parent"),
+    ):
+        with pytest.raises(TraceRecordPersistenceError, match=match):
+            await repository.append(bad)
+
+    for field, val, match in (
+        ("schema_version", "2", "unsupported persisted"),
+        ("parent_count", 1, "parent count mismatch"),
+        ("content_digest", "0" * 64, "digest mismatch"),
+    ):
+        row = _row_from_record(original)
+        setattr(row, field, val)
+        with pytest.raises(TraceRecordPersistenceError, match=match):
+            await repository._restore(row, frozenset())
+
+    policy = decision_policy(assertion_id="restore-parent")
+    decision = _decision(original, policy=policy)
+    missing_parent_repo = SqlTraceRecordRepository(
+        AsyncMock(execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: (original.record_id,)))),
+        TraceDecisionPolicyRegistry((policy,)),
+    )
+    missing_parent_repo._get = AsyncMock(return_value=None)
+    with pytest.raises(TraceRecordPersistenceError, match="persisted decision parent is missing"):
+        await missing_parent_repo._restore(_row_from_record(decision), frozenset())
+
+    live_dec = _decision(correction, policy=policy)
+    await SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,))).append(live_dec)
+    replaying = SqlTraceRecordRepository(
+        db, TraceDecisionPolicyRegistry((decision_policy(assertion_id="restore-parent", result=TraceResult.REVIEW),))
+    )
+    with pytest.raises(TraceRecordPersistenceError, match="persisted decision policy replay"):
+        await replaying.get(original.scope, live_dec.record_id)
+
+
 async def test_repository_ancestry_orm_listener_caches_and_isolation(db) -> None:
     assert not await SqlTraceRecordRepository(db)._has_current_ancestry(
         TraceScope.tenant(uuid4()), uuid4(), frozenset()

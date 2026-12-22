@@ -56,6 +56,14 @@ async def _stmt(db, uid, file_hash: str, *, account_name: str = "Bank A", linked
     return s, bank
 
 
+async def _entry(db, entry_id: str) -> JournalEntry:
+    return (
+        await db.execute(
+            select(JournalEntry).where(JournalEntry.id == UUID(entry_id)).options(selectinload(JournalEntry.lines))
+        )
+    ).scalar_one()
+
+
 async def _count(db, col, *cond) -> int:
     return (await db.execute(select(func.count(col)).where(*cond))).scalar_one()
 
@@ -244,3 +252,119 @@ async def test_sequential_cross_currency_1199_multiccy_custody_and_retire_cleanu
         )
     assert await get_processing_balance(db, uid, currency="SGD") == Decimal("0.00")
     assert await verify_accounting_equation(db, user_id=uid, base_currency="SGD") is True
+
+
+async def test_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_keywords(db, test_user, monkeypatch):
+    uid = test_user.id
+    s_usd, _ = await _stmt(db, uid, "kw_usd", account_name="Bank USD", currency="USD")
+    t_usd = await add_txn(
+        db,
+        s_usd,
+        txn_date=date(2025, 1, 11),
+        description="Transfer to savings",
+        amount=Decimal("80.00"),
+        direction="OUT",
+    )
+
+    async def _no_fx(*_a, **_kw):
+        raise PricingError("offline no rate")
+
+    monkeypatch.setattr("src.reconciliation.extension.phases.transfer_detection.get_exchange_rate", _no_fx)
+    assert (
+        await run_transfer_detection_phase(
+            db,
+            transactions=[t_usd],
+            matched_txn_ids=set(),
+            repository=SqlReconciliationRepository(db),
+            user_id=uid,
+            base_currency="SGD",
+        )
+        == []
+    )
+    assert await _count(db, Account.id, Account.code == PROCESSING_ACCOUNT_CODE) == 0
+
+    s_a, bank_a = await _stmt(db, uid, "pair_a", account_name="Bank A")
+    s_b, _ = await _stmt(db, uid, "pair_b", account_name="Bank B")
+    desc = "Funds moved between own accounts, reference NAMED20250110001"
+    out_t, in_t = (
+        await add_txn(db, s_a, txn_date=date(2025, 1, 10), description=desc, amount=Decimal("500.00"), direction="OUT"),
+        await add_txn(db, s_b, txn_date=date(2025, 1, 11), description=desc, amount=Decimal("500.00"), direction="IN"),
+    )
+    matches = await post_named_transfer_legs(
+        db,
+        user_id=uid,
+        named=[
+            NamedTransfer(transaction=out_t, category="TRANSFER", score=90),
+            NamedTransfer(transaction=in_t, category="TRANSFER", score=90),
+        ],
+        base_currency="SGD",
+    )
+    before = await _count(db, ReconciliationTransferPair.id)
+    await persist_transfer_pairs(
+        db, await find_transfer_pairs(db, uid, currency="SGD", description_scorer=score_description, threshold=85)
+    )
+    assert len(matches) == 2 and (before, await _count(db, ReconciliationTransferPair.id)) == (1, 1)
+    assert (
+        await db.scalar(select(Account).where(Account.user_id == uid, Account.is_system.is_(True)))
+    ).type is AccountType.ASSET
+
+    long_t = await add_txn(
+        db, s_a, txn_date=date(2025, 1, 12), description="W" * 495, amount=Decimal("80.00"), direction="OUT"
+    )
+    long_m = await post_named_transfer_legs(
+        db, user_id=uid, named=[NamedTransfer(transaction=long_t, category="TRANSFER", score=88)], base_currency="SGD"
+    )
+    entry = await _entry(db, long_m[0].journal_entry_ids[0])
+    assert len(entry.memo) == 500 and entry.memo.startswith("Transfer OUT: WWW")
+    assert (
+        await create_transfer_out_entry(
+            db,
+            user_id=uid,
+            source_account_id=bank_a.id,
+            amount=long_t.amount,
+            txn_date=long_t.txn_date,
+            description=long_t.description,
+            currency=long_t.currency,
+            source_id=long_t.id,
+        )
+    ).id == entry.id
+
+    kw_rows = [
+        await add_txn(
+            db, s_a, txn_date=date(2025, 1, 13), description="Transfer to savings", amount=Decimal("80.00"), direction=d
+        )
+        for d in ("OUT", "OUT", "IN", "IN")
+    ]
+    created = await run_transfer_detection_phase(
+        db,
+        transactions=kw_rows,
+        matched_txn_ids=set(),
+        repository=SqlReconciliationRepository(db),
+        user_id=uid,
+        base_currency="SGD",
+    )
+    await db.commit()
+    assert (
+        len(created) == 4
+        and (await db.execute(select(Account).where(Account.code == PROCESSING_ACCOUNT_CODE))).scalar_one().currency
+        == "SGD"
+    )
+    assert {r.id for r in kw_rows} <= set((await db.execute(select(JournalEntry.source_id))).scalars().all())
+
+
+async def test_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_user, db_engine):
+    s, _ = await _stmt(db, test_user.id, "lock")
+    t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
+    await db.commit()
+    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+    first, second = sessions(), sessions()
+    try:
+        assert await SqlReconciliationRepository(first).claim_transaction_for_decision(t.id) is None
+        second_pid = await backend_pid(second)
+        waiting = asyncio.create_task(SqlReconciliationRepository(second).claim_transaction_for_decision(t.id))
+        assert await backend_waits_for_a_lock(db_engine, second_pid)
+        await first.commit()
+        assert await asyncio.wait_for(waiting, timeout=15) is None
+    finally:
+        await first.close()
+        await second.close()

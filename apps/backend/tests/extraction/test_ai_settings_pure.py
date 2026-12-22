@@ -16,6 +16,22 @@ pytestmark = pytest.mark.no_db
 
 
 @pytest.mark.parametrize(
+    ("overrides", "default", "expected"),
+    [
+        (None, False, False),
+        ({}, True, True),
+        ({"enable_ai_reconciliation": "yes"}, False, False),
+        ({"enable_ai_reconciliation": True}, False, True),
+        ({"enable_ai_reconciliation": False}, True, False),
+    ],
+)
+def test_evaluate_reconciliation_enabled_honors_boolean_override(
+    overrides: dict[str, object] | None, default: bool, expected: bool
+) -> None:
+    assert evaluate_reconciliation_enabled(overrides, default=default) is expected
+
+
+@pytest.mark.parametrize(
     ("overrides", "defaults", "expected_preference", "expected_effective"),
     [
         ({}, AiSettingsDefaults(True, True, True), True, True),

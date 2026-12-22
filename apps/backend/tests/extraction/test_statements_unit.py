@@ -29,6 +29,32 @@ from tests.api._statement_router_fixtures import add_txn, build_statement
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.no_db
+async def test_build_statement_storage_key_and_high_confidence_guards() -> None:
+    sid = uuid4()
+    assert (
+        statements_router.build_statement_storage_key(
+            statement_id=sid, file_hash="abcdef1234567890ffff", extension="PDF"
+        ),
+        statements_router.build_statement_storage_key(
+            statement_id=sid, file_hash="abcdef1234567890ffff", extension="exe"
+        ),
+    ) == (f"statements/{sid}/abcdef1234567890.pdf", f"statements/{sid}/abcdef1234567890.bin")
+    statement_pipeline.PENDING_PARSE_TASKS.clear()
+    await statement_pipeline.wait_for_parse_tasks()
+
+    stmt = build_statement(uuid4(), "hash_candidate_true", 85)
+    stmt.status = BankStatementStatus.APPROVED
+    r1 = is_high_confidence_auto_approve_candidate(stmt)
+    stmt.confidence_score = 84
+    r2 = is_high_confidence_auto_approve_candidate(stmt)
+    stmt.confidence_score, stmt.balance_validated = 90, False
+    r3 = is_high_confidence_auto_approve_candidate(stmt)
+    stmt.balance_validated, stmt.status = True, BankStatementStatus.PARSED
+    r4 = is_high_confidence_auto_approve_candidate(stmt)
+    assert (r1, r2, r3, r4) == (True, False, False, False)
+
+
 async def test_rejected_statement_transactions_excluded_and_user_isolation(db, test_user) -> None:
     statement = build_statement(test_user.id, "hash_rejected_leak_test", 80)
     statement.status = BankStatementStatus.REJECTED
@@ -90,6 +116,22 @@ async def test_rejected_statement_transactions_excluded_and_user_isolation(db, t
     await db.commit()
     resolved_own = await statement_pipeline.resolve_uploaded_document(db, iso_stmt, test_user.id)
     assert resolved_own is not None and resolved_own.id == user_doc.id
+
+
+async def test_create_statement_account_dedup_and_watchdog_removed(db, test_user) -> None:
+    s1, s2 = (
+        build_statement(test_user.id, "hash_confirm_dedup_1", 80),
+        build_statement(test_user.id, "hash_confirm_dedup_2", 80),
+    )
+    for s in (s1, s2):
+        s.account_id, s.institution, s.account_last4, s.currency = None, "Standard Chartered Bank", None, "SGD"
+    db.add_all([s1, s2])
+    await db.commit()
+    a1 = await create_statement_account_from_confirmation(db, s1, test_user.id)
+    a2 = await create_statement_account_from_confirmation(db, s2, test_user.id)
+    assert (a1.name, a2.id, s2.account_id) == ("Standard Chartered Bank", a1.id, a1.id)
+    assert "reset_for_retry" not in inspect.signature(statements_router._queue_statement_reparse).parameters
+    assert not hasattr(supervisor, "reset_stale_parsing_jobs") and not hasattr(supervisor, "PARSING_STALE_THRESHOLD")
 
 
 async def test_validate_statement_balance_uses_quarantined_transactions_fallback(db, test_user) -> None:

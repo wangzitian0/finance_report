@@ -26,6 +26,75 @@ from src.schemas.reporting import PersonalReportingFrameworkId, PersonalReportPa
 from tests.reporting._report_fixtures import seed_accounts, seed_valuations
 
 
+async def test_package_policy_api_and_market_price_sources(db: AsyncSession, test_user: User) -> None:
+    rep_date = date(2026, 5, 31)
+    pos1 = AtomicPosition(
+        user_id=test_user.id,
+        snapshot_date=rep_date,
+        asset_identifier="HKAPI",
+        broker="Broker",
+        quantity=Decimal("10"),
+        market_value=Decimal("125.00"),
+        currency="SGD",
+        asset_type=AssetType.STOCK,
+        dedup_hash=f"fw-api-{uuid4()}",
+        source_documents={"documents": [{"doc_id": "d1", "doc_type": "brokerage_statement"}]},
+    )
+    pos2 = AtomicPosition(
+        user_id=test_user.id,
+        snapshot_date=rep_date,
+        asset_identifier="SYNCED",
+        broker="Broker",
+        quantity=Decimal("10"),
+        market_value=Decimal("125.00"),
+        currency="SGD",
+        asset_type=AssetType.STOCK,
+        dedup_hash=f"fw-sync-{uuid4()}",
+        source_documents={"documents": [{"doc_id": "d2", "doc_type": "brokerage_statement"}]},
+    )
+    override = MarketDataOverride(
+        user_id=test_user.id,
+        asset_identifier="HKAPI",
+        price_date=rep_date,
+        price=Decimal("12.50"),
+        currency="SGD",
+        source=PriceSource.API,
+    )
+    synced = StockPrice(
+        symbol="SYNCED", price_date=rep_date, price=Decimal("12.500000"), currency="SGD", source="test_provider"
+    )
+    db.add_all([pos1, pos2, override, synced])
+    await db.flush()
+    us_res = await derive_user_framework_policy_result(
+        db,
+        test_user.id,
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        report_period_start=date(2026, 5, 1),
+        report_period_end=rep_date,
+        as_of_date=rep_date,
+    )
+    hk_res = await derive_user_framework_policy_result(
+        db,
+        test_user.id,
+        framework_id=PersonalReportingFrameworkId.HKFRS_LIKE,
+        report_period_start=date(2026, 5, 1),
+        report_period_end=rep_date,
+        as_of_date=rep_date,
+    )
+    assert us_res.result_id.startswith("policy-result:personal_us_gaap_like:") and hk_res.result_id.startswith(
+        "policy-result:personal_hkfrs_like:"
+    )
+    assert us_res.gaps == hk_res.gaps == []
+    assert us_res.decisions[0].line_mappings["balance_sheet"] == "assets.marketable_securities"
+    assert hk_res.decisions[0].line_mappings["balance_sheet"] == "assets.financial_assets_at_fair_value"
+    assert {"atomic_position", "market_price"} <= {a.anchor_type for a in hk_res.decisions[0].evidence_anchors}
+    assert any(
+        a.anchor_type == "market_price" and a.source_system == "stock_price" and a.source_id == str(synced.id)
+        for d in us_res.decisions
+        for a in d.evidence_anchors
+    )
+
+
 async def test_framework_facts_include_ledger_manual_position_and_dividend_sources(
     db: AsyncSession, test_user: User
 ) -> None:

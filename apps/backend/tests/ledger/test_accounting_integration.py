@@ -38,6 +38,58 @@ from tests.ledger._ledger_helpers import (
 )
 
 
+async def test_balances_and_accounting_equation_across_account_types(db: AsyncSession, test_user_id) -> None:
+    asset, liability, equity, income, expense, empty = [
+        await make_account(db, test_user_id, name, atype)
+        for name, atype in (
+            ("Bank", AccountType.ASSET),
+            ("Card", AccountType.LIABILITY),
+            ("Equity", AccountType.EQUITY),
+            ("Salary", AccountType.INCOME),
+            ("Food", AccountType.EXPENSE),
+            ("Empty", AccountType.LIABILITY),
+        )
+    ]
+    await make_entry(
+        db,
+        test_user_id,
+        [
+            (asset.id, Direction.DEBIT, "1000"),
+            (expense.id, Direction.DEBIT, "100"),
+            (liability.id, Direction.CREDIT, "200"),
+            (equity.id, Direction.CREDIT, "300"),
+            (income.id, Direction.CREDIT, "600"),
+        ],
+    )
+    await make_entry(
+        db,
+        test_user_id,
+        [(asset.id, Direction.DEBIT, "9999"), (income.id, Direction.CREDIT, "9999")],
+        status=JournalEntryStatus.DRAFT,
+    )
+    await db.commit()
+
+    assert await calculate_account_balance(db, asset.id, test_user_id) == Decimal("1000.00")
+    assert await calculate_account_balance(db, income.id, test_user_id) == Decimal("600.00")
+    assert await calculate_account_balance(db, empty.id, test_user_id) == Decimal("0")
+    balances = await calculate_account_balances(db, [asset, liability, equity, income, expense], test_user_id)
+    assert (
+        balances[asset.id],
+        balances[liability.id],
+        balances[equity.id],
+        balances[income.id],
+        balances[expense.id],
+    ) == (
+        Decimal("1000.00"),
+        Decimal("200.00"),
+        Decimal("300.00"),
+        Decimal("600.00"),
+        Decimal("100.00"),
+    )
+    assert await calculate_account_balances(db, [], test_user_id) == {}
+    assert await verify_accounting_equation(db, test_user_id, base_currency="SGD") is True
+
+
 async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id) -> None:
     bank = await make_account(db, test_user_id, "Bank", AccountType.ASSET)
     salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME)

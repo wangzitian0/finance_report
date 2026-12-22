@@ -207,3 +207,30 @@ async def test_csv_parsing_formats_and_skips(csv_content, institution, expected_
             assert [t["reference"] for t in txns] == val
         else:
             assert result[key] == val
+
+
+@pytest.mark.parametrize(
+    ("csv_content", "institution", "match"),
+    [
+        (b"Transaction Date,Amount\n", "DBS", "(No valid transactions|empty or has no data rows)"),
+        (
+            b"Transaction Date,Debit Amount,Credit Amount,Description\n15 Jan 2025,-,-,Dash",
+            "DBS",
+            "No valid transactions",
+        ),
+        (
+            b"Transaction Date,Debit Amount,Credit Amount,Description\n15 Jan 2025,abc,,Bad",
+            "DBS",
+            "No valid transactions",
+        ),
+        (b"Date,Description,Reference\n2025-01-15,Some transaction,REF001", "Unknown Bank", "No valid transactions"),
+        (
+            b"Transaction Date,Debit Amount,Credit Amount,Description\nBAD DATE,,,R1\nALSO BAD,,,R2",
+            "DBS",
+            "No valid transactions found in CSV",
+        ),
+    ],
+)
+async def test_csv_parsing_rejects_empty_or_invalid_rows(csv_content, institution, match):
+    with pytest.raises(ExtractionError, match=match):
+        await ExtractionService()._parse_csv_content(csv_content, institution)

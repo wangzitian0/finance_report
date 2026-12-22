@@ -29,6 +29,34 @@ def _parse_job(filename: str = "stmt.pdf", *, force_prefect: bool = False) -> Pa
     )
 
 
+async def test_prefect_api_url_fails_closed_for_parse_and_classify(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When PREFECT_API_URL is set, Prefect dispatch errors must fail closed instead of falling back in-process."""
+    import prefect.deployments as prefect_deployments
+
+    monkeypatch.setattr(statement_pipeline.settings, "prefect_api_url", "http://prefect:4200/api")
+    monkeypatch.setattr(prefect_deployments, "run_deployment", AsyncMock(side_effect=RuntimeError("prefect down")))
+
+    factory = MagicMock()
+    with pytest.raises(RuntimeError, match="prefect down"):
+        await statement_pipeline.submit_parse_pipeline(job=_parse_job(), content=b"pdf", use_case_factory=factory)
+    factory.assert_not_called()
+
+    create_task_called = False
+    orig_create_task = asyncio.create_task
+
+    def guarded_create_task(coro, *args, **kwargs):
+        nonlocal create_task_called
+        create_task_called = True
+        return orig_create_task(coro, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_task", guarded_create_task)
+    with pytest.raises(RuntimeError, match="prefect down"):
+        await statement_pipeline.submit_classify_run(
+            uuid4(), session_maker=MagicMock(), posting_dependencies=MagicMock()
+        )
+    assert create_task_called is False
+
+
 async def test_csv_parse_with_force_prefect_dispatches_to_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
     """Explicit force_prefect=True dispatches deterministic CSV reruns to Prefect instead of running in-process."""
     import prefect.deployments as prefect_deployments

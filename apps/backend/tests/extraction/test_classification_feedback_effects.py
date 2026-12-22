@@ -78,6 +78,58 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
     )
 
 
+async def test_feedback_edge_cases_foreign_applied_repeat_and_pending_list(
+    client: AsyncClient, db: AsyncSession, test_user: User
+):
+    other = await UserFactory.create_async(db)
+    foreign, applied, rejected, corrected, accepted = (
+        await _draft(db, other.id),
+        await _draft(db, test_user.id, status=ClassificationStatus.APPLIED),
+        await _draft(db, test_user.id),
+        await _draft(db, test_user.id),
+        await _draft(db, test_user.id),
+    )
+    for missing in (uuid4(), foreign.id):
+        assert (await _post(client, missing, "reject")).status_code == 404 and (
+            await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == missing))
+        ).scalars().all() == []
+
+    assert (await _post(client, foreign.id, "edit_accept", {"value": "GROCERIES"})).status_code == 404
+    await db.refresh(foreign)
+    r_app = await _post(client, applied.id, "reject")
+    await _post(client, rejected.id, "reject")
+    r_second = await _post(client, rejected.id, "accept")
+    await db.refresh(applied)
+    await db.refresh(rejected)
+    orphan_feedback = (
+        (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id.in_([applied.id])))).scalars().all()
+    )
+    assert (
+        foreign.status,
+        foreign.tags["category"],
+        r_app.status_code,
+        applied.status,
+        r_second.status_code,
+        rejected.status,
+        orphan_feedback,
+    ) == (
+        ClassificationStatus.DRAFT,
+        "DINING",
+        409,
+        ClassificationStatus.APPLIED,
+        409,
+        ClassificationStatus.SUPERSEDED,
+        [],
+    )
+
+    await _post(client, corrected.id, "edit_accept", {"value": "groceries"})
+    await _post(client, accepted.id, "accept")
+    listed = {
+        item["suggestion_id"] for item in (await client.get("/statements/classification-suggestions")).json()["items"]
+    }
+    assert str(accepted.id) not in listed and str(corrected.id) not in listed
+
+
 @pytest.mark.parametrize(
     ("direction", "initial_category", "corrected_value", "category", "account_name"),
     [
@@ -221,3 +273,16 @@ async def test_extraction_classification_hardening_3056_superseded_draft_returns
     assert (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == old_draft.id))).scalars().all() == []
     await db.refresh(live)
     assert live.tags["category"] == "GROCERIES"
+
+
+async def test_extraction_classification_hardening_3056_accept_persists_accepted_by_user_tag(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    """#3056: Accept persists accepted_by_user=True so re-ask recognizes user confirmation."""
+    draft = await _draft(db, test_user.id, category="DINING")
+    resp = await _post(client, draft.id, "accept")
+    assert resp.status_code == 201
+    assert resp.json()["effect"] == "accepted"
+    await db.refresh(draft)
+    assert draft.status is ClassificationStatus.APPLIED
+    assert draft.tags["accepted_by_user"] is True

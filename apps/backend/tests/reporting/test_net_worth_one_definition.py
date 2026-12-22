@@ -28,7 +28,10 @@ BANK_BALANCE = Decimal("20360.65")
 PROPERTY = Decimal("1200000.00")
 MORTGAGE = Decimal("650000.00")
 ESOP = Decimal("42000.00")
+FULL_NET_WORTH = BANK_BALANCE + PROPERTY + ESOP - MORTGAGE
 LIQUID_NET_WORTH = BANK_BALANCE
+MAIN_SHAPE_DOCUMENT = Path(__file__).resolve().parents[1] / "fixtures" / "package_document_main_shape.json"
+MAIN_SHAPE_DECISION_VERSION = "5d3cf05a636eec9fb6913e7b96c62445cc56cf33640c2a405f50ef9d61c46d66"
 
 _money = lambda v: Decimal(str(v))
 _scope_q = lambda inc: "" if inc is None else f"&include_restricted={'true' if inc else 'false'}"
@@ -122,6 +125,19 @@ async def _assemble(db: AsyncSession, user_id: UUID, *, include_restricted: bool
         currency="SGD",
         include_restricted=include_restricted,
     )
+
+
+@pytest.mark.parametrize(
+    ("include_restricted", "expected"),
+    [(None, FULL_NET_WORTH), (True, FULL_NET_WORTH), (False, LIQUID_NET_WORTH)],
+    ids=["route-default", "include-restricted", "exclude-restricted"],
+)
+async def test_reporting_net_worth_scope_1_every_surface_reads_one_net_worth(
+    client: AsyncClient, db: AsyncSession, test_user, include_restricted: bool | None, expected: Decimal
+) -> None:
+    await _seed_issue_2645_account(db, test_user.id)
+    worths = await _surface_net_worths(client, include_restricted)
+    assert worths == dict.fromkeys(worths, expected)
 
 
 async def test_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocation_sources(
@@ -283,6 +299,62 @@ async def test_reporting_net_worth_scope_11_12_20_package_scope_and_disclosures(
     ] == ["real_estate", "restricted_comp"]
 
 
+def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() -> None:
+    unconv = ExcludedHoldingRow(
+        asset_class="restricted_comp",
+        total_assets=None,
+        total_liabilities=None,
+        net_worth=None,
+        warnings=[
+            {"type": "missing_fx_rate_excluded_holding", "currency": "USD", "target_currency": "SGD"},
+            {"type": "fx_conversion_failed_excluded_holding", "currency": "HKD", "target_currency": "SGD"},
+        ],
+    )
+    assert (
+        _restricted_asset_treatment_disclosure(
+            "Base.", include_restricted=False, excluded_holdings=[unconv], currency="SGD"
+        )
+        == "Base. This package excludes these restricted and illiquid holdings, with the liabilities of their class, from the balance sheet: restricted comp: amount not available, FX conversion failed for HKD to SGD, no FX rate for USD to SGD."
+    )
+    assert (
+        _restricted_asset_treatment_disclosure("Base.", include_restricted=False, excluded_holdings=[], currency="SGD")
+        == "Base. On the as-of date this package excludes no restricted or illiquid holding: no such valuation is current on that date."
+    )
+
+    old_ctx = PersonalReportPackageContext.model_validate(
+        {
+            "framework_id": "personal_us_gaap_like",
+            "start_date": "2025-11-01",
+            "end_date": "2026-10-23",
+            "as_of_date": "2026-10-23",
+            "currency": "SGD",
+        }
+    )
+    assert old_ctx.include_restricted is None and "include_restricted" not in old_ctx.model_dump(mode="json")
+
+    stored = json.loads(MAIN_SHAPE_DOCUMENT.read_text(encoding="utf-8"))
+    assert (
+        "include_restricted" not in stored["context"]
+        and "restricted_fair_value_total_excludes" not in stored["sections"]["annualized_income_long_term"]
+    )
+    assert (
+        personal_report_package_target(
+            snapshot_id=UUID(stored["snapshot_id"]),
+            context=stored["context"],
+            framework_policy=stored["framework_policy"],
+            statement_disposition_policy=stored["statement_disposition_policy"],
+            input_manifest=stored["input_manifest"],
+            sections=stored["sections"],
+        ).version
+        == MAIN_SHAPE_DECISION_VERSION
+    )
+    doc = PersonalReportPackageDocument.model_validate(stored)
+    assert (
+        doc.model_dump(mode="json") == stored
+        and personal_report_package_decision_ref(doc).target.version == MAIN_SHAPE_DECISION_VERSION
+    )
+
+
 async def test_issue_2659_cases_1_2_3_mixed_liquidity_and_coherence(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
@@ -428,3 +500,52 @@ async def test_issue_2659_case_3_different_first_dates_for_mortgage_and_property
         ("2026-03-31", Decimal("0.00"), BANK_BALANCE),
         ("2026-04-30", Decimal("0.00"), BANK_BALANCE),
     ]
+
+
+async def test_data_quality_caliber_disagreed_and_fx_gap_action_item(db: AsyncSession, test_user, monkeypatch) -> None:
+    """#2964: Restricted/FX fallback emits RESOLVE_FX_RATE action item, and disagreed calibers penalize quality."""
+    from src.extraction import BankStatementStatus
+    from src.pricing import NoObservationError
+    from src.reporting.extension import data_quality_service as dqs
+    from src.reporting.extension.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
+    from src.reporting.extension.reporting_calc import ReportError
+    from tests.factories import StatementSummaryFactory, UploadedDocumentFactory
+
+    (bank,) = await seed_accounts(db, test_user.id, ("DBS Savings", AccountType.ASSET))
+    doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    await StatementSummaryFactory.create_async(
+        db,
+        test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash=doc.file_hash,
+        account_id=bank.id,
+        status=BankStatementStatus.APPROVED,
+        currency="SGD",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        opening_balance=Decimal("100.00"),
+        closing_balance=Decimal("100.00"),
+        balance_validated=True,
+        extraction_metadata={"caliber_reconciliation": {"agreed": False}},
+    )
+    await db.commit()
+
+    async def diag_fx_then_balanced(*_a, include_restricted: bool = True, **_kw):
+        if include_restricted:
+            err = ReportError("No FX rate available")
+            err.__cause__ = NoObservationError("missing FX")
+            raise err
+        return EquationDiagnosticResult(
+            is_balanced=True,
+            equation_delta=Decimal("0.00"),
+            primary_category=EquationDiagnosticCategory.BALANCED,
+            confidence=1.0,
+            suggested_action="Balanced without restricted",
+        )
+
+    monkeypatch.setattr(dqs, "run_balance_sheet_diagnostics", diag_fx_then_balanced)
+    quality = await dqs.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
+    assert any(item.id == "resolve_valuation_fx_rate" for item in quality.action_items)
+    assert quality.lineage_anchors_invariant.is_healthy is False
+    assert "disagreed" in quality.lineage_anchors_invariant.summary
+    assert quality.score < 100

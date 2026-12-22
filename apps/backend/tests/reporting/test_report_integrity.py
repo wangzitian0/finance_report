@@ -59,6 +59,88 @@ async def _post(db, user_id, debit, credit, amount, *, category=None, on=date(20
     )
 
 
+@pytest.mark.parametrize("framework", list(PersonalReportingFrameworkId))
+async def test_processing_and_categories_survive_framework_reporting(db, test_user, framework) -> None:
+    bank, dest, income, expense = await seed_accounts(
+        db,
+        test_user.id,
+        ("Generated custody", AccountType.ASSET),
+        ("Generated dest", AccountType.ASSET),
+        ("All receipts", AccountType.INCOME),
+        ("All payments", AccountType.EXPENSE),
+    )
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2025, 12, 31),
+        balances={bank.id: Decimal("100")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    proc = await get_or_create_processing_account(db, test_user.id, currency="SGD")
+    for step, exp in enumerate((Decimal("0"), Decimal("30"), Decimal("0"))):
+        if exp:
+            await _post(db, test_user.id, proc, bank, "30")
+        elif step == 2:
+            await _post(db, test_user.id, dest, proc, "30")
+        rep = await assemble_framework_balance_sheet(
+            db, test_user.id, framework_id=framework, as_of_date=END, currency="SGD", base_currency="SGD"
+        )
+        assert (
+            next(line["amount"] for line in rep["assets"] if line["line_id"] == "assets.cash_in_transit"),
+            rep["total_assets"],
+            rep["is_balanced"],
+        ) == (exp, Decimal("100"), True)
+        cf = await generate_cash_flow(
+            db,
+            test_user.id,
+            start_date=START,
+            end_date=END,
+            currency="SGD",
+            cash_account_ids=frozenset((bank.id, dest.id)),
+        )
+        assert (
+            cf["cash_bridge"]["classified_activity"],
+            cf["cash_bridge"]["unclassified_cash"],
+            cf["summary"]["ending_cash"],
+        ) == (0, 0, Decimal("100"))
+
+    for d, c, amt, cat in (
+        (bank, income, "500", "SALARY"),
+        (bank, income, "10", "INTEREST"),
+        (expense, bank, "100", "HOUSING"),
+        (expense, bank, "5", "FEES"),
+        (expense, bank, "3", "OTHER_EXPENSE"),
+    ):
+        await _post(db, test_user.id, d, c, amt, category=cat)
+    res = await assemble_framework_income_statement(
+        db, test_user.id, framework_id=framework, start_date=START, end_date=END, currency="SGD", base_currency="SGD"
+    )
+    amts = {line["line_id"]: line["amount"] for line in (*res["income"], *res["expenses"])}
+    assert (
+        amts["income.salary"],
+        amts["income.dividends_and_interest"],
+        amts["expenses.housing"],
+        amts["expenses.fees"],
+        amts["expenses.other"],
+        amts["expenses.investment_fees"],
+        res["total_income"],
+        res["total_expenses"],
+    ) == (Decimal("500"), Decimal("10"), Decimal("100"), Decimal("5"), Decimal("3"), 0, Decimal("510"), Decimal("108"))
+    await update_account(db, test_user.id, income.id, AccountUpdate(name="Interest"))
+    assert (
+        await assemble_framework_income_statement(
+            db,
+            test_user.id,
+            framework_id=framework,
+            start_date=START,
+            end_date=END,
+            currency="SGD",
+            base_currency="SGD",
+        )
+    )["income"] == res["income"]
+
+
 async def test_persisted_package_integrity(db, test_user, monkeypatch) -> None:
     bank, _, _ = await seed_ready_package_state(db, test_user.id, monkeypatch, opening_date=date(2025, 12, 31))
     await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=score_description)

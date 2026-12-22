@@ -95,6 +95,26 @@ async def _seed_anchored(
     return source_identity, target, obs, decision, repository, command
 
 
+async def test_decision_anchor_rejects_noncurrent_or_mismatched_authority() -> None:
+    uid = uuid4()
+    target = VersionedTraceRef("journal_command", f"statement-transaction:{uuid4()}", "a" * 64)
+    decision = _decision_records(user_id=uid, target=target)[-1]
+    anchor = DecisionAnchor.from_record(decision)
+    await validate_decision_anchor(_TraceRepository((decision,), current=decision), user_id=uid, anchor=anchor)
+    for match, repo, caller_uid, expected in (
+        ("current", _TraceRepository((decision,), current=None), uid, None),
+        (
+            "target",
+            _TraceRepository((decision,), current=decision),
+            uid,
+            VersionedTraceRef(target.kind, target.id, "b" * 64),
+        ),
+        ("tenant", _TraceRepository((decision,), current=decision), uuid4(), None),
+    ):
+        with pytest.raises(DecisionAnchorError, match=match):
+            await validate_decision_anchor(repo, user_id=caller_uid, anchor=anchor, expected_target=expected)
+
+
 async def test_submit_anchored_journal_entry_idempotent_immutable_and_contributions(
     db: AsyncSession, test_user
 ) -> None:
@@ -182,3 +202,102 @@ async def test_submit_anchored_journal_entry_idempotent_immutable_and_contributi
         )
         == []
     )
+
+
+async def _post_draft(
+    client: AsyncClient,
+    debit_id,
+    credit_id,
+    memo: str,
+    d_amt: str,
+    c_amt: str,
+    d_ccy: str = "SGD",
+    c_ccy: str = "SGD",
+    fx_rate: str | None = None,
+) -> tuple[dict, object]:
+    d_line = {"account_id": str(debit_id), "direction": "DEBIT", "amount": d_amt, "currency": d_ccy}
+    if fx_rate:
+        d_line["fx_rate"] = fx_rate
+    payload = {
+        "entry_date": "2026-07-18",
+        "memo": memo,
+        "rationale": "Checked.",
+        "lines": [d_line, {"account_id": str(credit_id), "direction": "CREDIT", "amount": c_amt, "currency": c_ccy}],
+    }
+    return payload, await client.post("/journal-entries", json=payload)
+
+
+async def test_manual_journal_api_attestation_and_legacy_rows(client: AsyncClient, db: AsyncSession, test_user) -> None:
+    debit = await make_account(db, test_user.id, f"manual cash {uuid4()}", AccountType.ASSET)
+    credit = await make_account(db, test_user.id, f"manual income {uuid4()}", AccountType.INCOME, commit=True)
+    payload, resp = await _post_draft(client, debit.id, credit.id, "Manual attested income", "100.00", "100.00")
+    assert (
+        resp.status_code == 201
+        and resp.json()["decision_authority_state"] == "anchored"
+        and resp.json()["decision_anchor_id"]
+    )
+    assert (await client.post("/journal-entries", json={**payload, "source_type": "auto_parsed"})).status_code == 422
+    conflict = await client.post("/journal-entries", json={**payload, "rationale": "Different rationale."})
+    assert conflict.status_code == 400 and "different manual attestation" in conflict.json()["detail"]
+
+    legacy = JournalEntry(
+        user_id=test_user.id,
+        entry_date=date(2020, 1, 1),
+        memo="Legacy",
+        source_type=JournalEntrySourceType.AUTO_PARSED,
+        source_id=uuid4(),
+    )
+    db.add(legacy)
+    await db.flush()
+    assert (
+        legacy.decision_authority_state is JournalEntryAuthorityState.LEGACY_UNPROVEN
+        and legacy.decision_anchor_id is None
+    )
+    assert await _find_existing_entry(db, user_id=test_user.id, transaction_id=legacy.source_id) is None
+
+
+async def test_submit_anchored_journal_entries_batch_validates_and_rejects_superseded(
+    db: AsyncSession, test_user
+) -> None:
+    uid = test_user.id
+    _, t1, _, _, repo, cmd1 = await _seed_anchored(db, uid, "Batch anchored 1")
+    _, t2, obs2, _, _, cmd2 = await _seed_anchored(db, uid, "Batch anchored 2")
+    assert repo is not None
+    # Use the shared repository on the session so get_many + current_decisions resolve both anchors.
+    entries = await anchored_posting.submit_anchored_journal_entries(
+        db,
+        user_id=uid,
+        commands=[cmd1, cmd2],
+        base_currency="SGD",
+        trace_repository=repo,
+    )
+    assert len(entries) == 2
+    assert {e.decision_anchor_id for e in entries} == {
+        cmd1.decision_anchor.decision_id,
+        cmd2.decision_anchor.decision_id,
+    }
+
+    superseded = TraceRecord.observation(
+        scope=obs2.scope,
+        target=VersionedTraceRef(t2.kind, t2.id, "v2"),
+        target_class=TraceTargetClass.FINANCIAL,
+        assertion=obs2.assertion,
+        authority=obs2.authority,
+        result=TraceResult.PASS,
+        execution_id="batch-supersede-obs",
+        evidence_manifest_digest="5" * 64,
+        occurred_at=datetime(2026, 7, 19, tzinfo=UTC),
+        score=None,
+        reason_code="batch-superseded",
+        supersedes_id=obs2.record_id,
+    )
+    await repo.append(superseded)
+    _, _, _, _, _, cmd3 = await _seed_anchored(db, uid, "Batch anchored 3")
+    with pytest.raises(DecisionAnchorError, match="current authority decision"):
+        await anchored_posting.submit_anchored_journal_entries(
+            db,
+            user_id=uid,
+            commands=[cmd2, cmd3],
+            base_currency="SGD",
+            trace_repository=repo,
+        )

@@ -33,6 +33,20 @@ from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.observability import detect_pii
 
 
+def _extracted(txns: list[dict], *, institution: str = "DBS", currency: str | None = None, **extra) -> dict:
+    base = {
+        "institution": institution,
+        "period_start": "2025-01-01",
+        "period_end": "2025-01-31",
+        "opening_balance": "0.00",
+        "closing_balance": "100.00",
+        "transactions": txns,
+    }
+    if currency is not None:
+        base["currency"] = currency
+    return {**base, **extra}
+
+
 @pytest.mark.parametrize(
     ("opening", "closing", "txns", "valid", "diff", "note_sub"),
     [
@@ -59,6 +73,60 @@ def test_balance_validation(opening, closing, txns, valid, diff, note_sub):
 
 
 @pytest.mark.parametrize(
+    ("extracted", "validation", "low", "high"),
+    [
+        (
+            _extracted(
+                [{"date": "2025-01-15", "amount": "100.00", "direction": "IN"}],
+                opening_balance="1000.00",
+                closing_balance="1100.00",
+            ),
+            {"balance_valid": True, "difference": "0.00"},
+            85,
+            100,
+        ),
+        (
+            _extracted(
+                [{"date": "2025-01-15", "amount": "100.00", "direction": "IN"}],
+                opening_balance="1000.00",
+                closing_balance="1105.00",
+            ),
+            {"balance_valid": False, "difference": "5.00"},
+            60,
+            84,
+        ),
+        (
+            {
+                "institution": "DBS",
+                "period_start": "invalid-date",
+                "period_end": "2025-01-31",
+                "opening_balance": "0",
+                "closing_balance": "0",
+                "transactions": [],
+            },
+            {"balance_valid": False, "difference": "100.00"},
+            0,
+            59,
+        ),
+        (
+            {
+                "institution": "DBS",
+                "period_start": "2025-01-01",
+                "period_end": "2025-01-31",
+                "opening_balance": "0",
+                "closing_balance": "0",
+            },
+            {"balance_valid": True, "difference": "0.00"},
+            0,
+            100,
+        ),
+    ],
+)
+def test_confidence_bands(extracted, validation, low, high):
+    assert low <= compute_confidence_breakdown(extracted, validation).score <= high
+
+
+@pytest.mark.parametrize(
     ("file_type", "mime", "data", "expected_type"),
     [
         ("pdf", "application/pdf", "https://s3.example.test/bucket/statement.pdf?signature=secret", "image_url"),
@@ -75,6 +143,206 @@ def test_media_payload_types(file_type, mime, data, expected_type):
         if expected_type == "file"
         else payload["image_url"]["url"] == data
     )
+
+
+async def test_pdf_render_institution_detection_and_service_helpers():
+    service = ExtractionService()
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf)
+    pdf.drawString(72, 720, "DBS statement fixture")
+    pdf.save()
+    batches = service._render_pdf_pages_as_image_payload_batches(buf.getvalue())
+    assert len(batches) == len(batches[0]) == 1 and batches[0][0]["image_url"]["url"].startswith(
+        "data:image/png;base64,"
+    )
+
+    with pytest.raises(ExtractionError, match="No valid file content or accessible URL"):
+        service._build_ai_file_input(
+            file_content=None,
+            file_url="http://10.0.0.5/statements/file.pdf?token=secret",
+            file_type="pdf",
+            mime_type="application/pdf",
+            prefer_url=True,
+        )
+    with pytest.raises(ExtractionError, match="Institution is required for CSV"):
+        await service.parse_document(
+            DocumentSource.resolve(path=Path("test.csv"), content=b"date,amount\n2025-01-01,100"),
+            institution=None,
+            user_id=uuid4(),
+            file_type="csv",
+            account_id=None,
+        )
+    with pytest.raises(Exception) as exc_info:
+        await service.parse_document(
+            DocumentSource.resolve(path=Path("test.pdf"), content=b"fake pdf content"),
+            institution=None,
+            user_id=uuid4(),
+            file_type="pdf",
+            account_id=None,
+        )
+    assert "Institution is required" not in str(exc_info.value)
+    with pytest.raises(ExtractionError, match="File content is required"):
+        await service.parse_document(
+            DocumentSource(path=Path("test.pdf"), content=None, url=None, content_hash="0" * 64, filename="test.pdf"),
+            institution="DBS",
+            user_id=uuid4(),
+            file_type="pdf",
+            account_id=None,
+        )
+
+    d = service._safe_date("2025-01-01")
+    assert (
+        (d.year, d.month, d.day),
+        service._safe_decimal("100.50", required=False),
+        service._safe_decimal(None, required=False),
+    ) == ((2025, 1, 1), Decimal("100.50"), None)
+    for fn, arg, match in [
+        (service._safe_date, "invalid-date", "Invalid date format"),
+        (service._safe_date, None, "Date is required"),
+        (lambda v: service._safe_decimal(v, required=False), "abc", "Invalid decimal value"),
+        (lambda v: service._safe_decimal(v, required=True), None, "Decimal value is required"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            fn(arg)
+
+
+@pytest.mark.parametrize(
+    ("txns", "expected"),
+    [
+        (
+            [
+                {"balance_after": "1000.00", "amount": "100.00", "direction": "IN"},
+                {"balance_after": "1100.00", "amount": "100.00", "direction": "IN"},
+                {"balance_after": "1050.00", "amount": "50.00", "direction": "OUT"},
+            ],
+            Decimal("1"),
+        ),
+        (
+            [
+                {"balance_after": "1000.00", "amount": "100.00", "direction": "IN"},
+                {"balance_after": "5000.00", "amount": "100.00", "direction": "IN"},
+            ],
+            Decimal("0"),
+        ),
+        ([{"balance_after": "1000.00", "amount": "100.00", "direction": "IN"}], Decimal("0")),
+        ([{"amount": "100.00", "direction": "IN"}, {"amount": "200.00", "direction": "OUT"}], Decimal("0")),
+        ([], Decimal("0")),
+        (
+            [
+                {"balance_after": "1000.00", "amount": "100.00", "direction": "IN"},
+                {"balance_after": "1100.00", "amount": "100.00", "direction": "IN"},
+                {"balance_after": "9999.00", "amount": "50.00", "direction": "OUT"},
+            ],
+            Decimal("0.5"),
+        ),
+    ],
+)
+def test_progression(txns, expected):
+    assert _balance_progression_ratio(txns) == expected
+
+
+@pytest.mark.parametrize(
+    ("txns", "header", "expected"),
+    [
+        ([{"currency": "SGD"}, {"currency": "SGD"}, {"currency": "SGD"}], "SGD", Decimal("1")),
+        ([{"currency": "USD"}, {"currency": "EUR"}], "SGD", Decimal("0")),
+        ([{"currency": "SGD"}, {"currency": "SGD"}, {"currency": "USD"}], None, Decimal("2") / Decimal("3")),
+        ([{"amount": "100"}, {"amount": "200"}], "SGD", Decimal("0")),
+        ([], "SGD", Decimal("0")),
+        ([{"currency": "SGD"}, {"currency": "USD"}, {"currency": "SGD"}, {"currency": "SGD"}], "SGD", Decimal("0.75")),
+        ([{"currency": "SGD"}, {"amount": "100"}, {"amount": "200"}], "SGD", Decimal("1") / Decimal("3")),
+    ],
+)
+def test_consistency(txns, header, expected):
+    assert _currency_consistency_ratio(txns, header) == expected
+
+
+def test_brokerage_and_effective_count_penalty():
+    bal = {"balance_valid": True, "difference": "0.00"}
+    one_broker = _extracted(
+        [{"date": "2025-06-15", "description": "Aggregate", "amount": "100.00", "direction": "IN", "currency": "HKD"}],
+        institution="Futu",
+        currency="HKD",
+        period_start="2025-06-01",
+        period_end="2025-06-30",
+    )
+    two_broker = _extracted(
+        [
+            {"date": "2025-06-10", "description": "Buy", "amount": "40.00", "direction": "OUT", "currency": "HKD"},
+            {"date": "2025-06-20", "description": "Sell", "amount": "140.00", "direction": "IN", "currency": "HKD"},
+        ],
+        institution="Futu",
+        currency="HKD",
+        period_start="2025-06-01",
+        period_end="2025-06-30",
+    )
+    unpenalized, penalized = (
+        compute_confidence_breakdown(one_broker, bal, is_brokerage=False).score,
+        compute_confidence_breakdown(one_broker, bal, is_brokerage=True).score,
+    )
+    not_capped, capped = (
+        compute_confidence_breakdown(two_broker, bal, is_brokerage=True).score,
+        compute_confidence_breakdown(two_broker, bal, is_brokerage=True, effective_txn_count=1).score,
+    )
+    assert (
+        penalized <= 60 < unpenalized
+        and compute_confidence_breakdown(one_broker, bal).score == unpenalized
+        and capped <= 60 < not_capped
+    )
+    assert (
+        compute_confidence_breakdown(
+            _extracted([{"date": "2025-01-01", "description": "A", "amount": "100.00", "direction": "IN"}]),
+            bal,
+            is_brokerage=False,
+        ).score
+        == 85
+    )
+
+
+async def test_parse_document_activates_split_single_batch_on_vision_images():
+    from unittest.mock import AsyncMock, patch
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    service.multimodal_model = "test-vision-model"
+    calls: list[str] = []
+
+    async def fake_model(*, messages, model, **kwargs):
+        prompt_text = messages[0]["content"][0]["text"]
+        calls.append(prompt_text)
+        if "HEADER & BALANCES CHECK ONLY" in prompt_text:
+            return {
+                "institution": "DBS",
+                "currency": "SGD",
+                "period_start": "2025-01-01",
+                "period_end": "2025-01-31",
+                "opening_balance": "100.00",
+                "closing_balance": "110.00",
+            }
+        return {
+            "opening_balance": "100.00",
+            "closing_balance": "110.00",
+            "transactions": [{"date": "2025-01-05", "description": "Deposit", "amount": "10.00", "direction": "IN"}],
+        }
+
+    service._extract_json_with_model = AsyncMock(side_effect=fake_model)
+    with patch.object(
+        service,
+        "_build_vision_media_payload_batches",
+        return_value=[[{"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]],
+    ):
+        result = await service.parse_document(
+            DocumentSource.resolve(path=Path("scan.png"), content=b"png-bytes", filename="scan.png"),
+            institution="DBS",
+            user_id=uuid4(),
+            file_type="png",
+        )
+    assert len(calls) == 2
+    # Both independent calibers run concurrently even for single-image receipts and agree.
+    assert sum("HEADER & BALANCES CHECK ONLY" in prompt for prompt in calls) == 1
+    assert result.requires_review is False
+    assert result.balance_validated is True
+    assert result.confidence >= Decimal("0.85")
 
 
 async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_user):
@@ -123,6 +391,26 @@ async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_u
     ) == (None, False, False, False, False)
     with pytest.raises(BalanceChainValidationError, match="Opening balance is required"):
         _raise_if_balance_chain_invalid(validation)
+
+
+@pytest.mark.no_db
+def test_reading_findings_guides_missing_institution_check():
+    """#3167: pass-2 findings guide checking headers, footers, disclaimers, URLs, and logos when institution is missing."""
+    from src.extraction.base.findings import FindingCode, reading_findings
+
+    findings = reading_findings(
+        {
+            "institution": None,
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "currency": "USD",
+        },
+        institution_given=False,
+    )
+    missing = [f for f in findings if f.code is FindingCode.MISSING_FACT]
+    assert len(missing) == 1
+    assert "institution" in missing[0].feedback
+    assert "page headers, footers, legal disclaimers, URLs, and logo text" in missing[0].feedback
 
 
 @pytest.mark.no_db
@@ -195,3 +483,33 @@ def test_analyze_statement_balance_payload_inverts_credit_card_with_in_purchases
     assert flipped.printed_closing_balance == Decimal("-9532.91")
     assert [t["direction"] for t in flipped.payload["transactions"]] == ["OUT", "IN"]
     assert [t["balance_after"] for t in flipped.payload["transactions"]] == ["-9546.75", "-9532.91"]
+
+
+@pytest.mark.no_db
+def test_looks_like_credit_card_pdf_detects_billing_markers_without_bank_false_positives():
+    """Page-1 billing markers identify card statements while bank repayment lines stay unaffected."""
+
+    def _pdf_with_text(lines: list[str]) -> bytes:
+        buf = BytesIO()
+        c = canvas.Canvas(buf)
+        y = 750
+        for line in lines:
+            c.drawString(72, y, line)
+            y -= 20
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    card_pdf = _pdf_with_text(["Liberty National Bank", "New Balance 9,532.91", "Minimum Payment Due 95.33"])
+    bank_pdf = _pdf_with_text(["DBS Savings Account", "05 Mar 2025 Credit Card Repayment 500.00"])
+
+    assert (
+        ExtractionService._looks_like_credit_card_pdf(
+            card_pdf, filename="bsb_002_liberty_national.pdf", institution="Liberty National Bank"
+        )
+        is True
+    )
+    assert (
+        ExtractionService._looks_like_credit_card_pdf(bank_pdf, filename="dbs_statement.pdf", institution="DBS Bank")
+        is False
+    )

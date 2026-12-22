@@ -128,6 +128,35 @@ async def portfolio_with_transactions(db: AsyncSession, test_user, investment_ac
     return {"account": investment_account, "position": pos}
 
 
+async def test_returns_with_empty_and_realistic_data(db: AsyncSession, test_user):
+    today = date.today()
+    with pytest.raises(InsufficientDataError):
+        await calculate_xirr(db, test_user.id, base_currency="SGD")
+    with pytest.raises(InsufficientDataError):
+        await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
+    with pytest.raises(InsufficientDataError):
+        await calculate_time_weighted_return(db, test_user.id, today - timedelta(days=30), today, base_currency="SGD")
+    with pytest.raises(InsufficientDataError):
+        await calculate_time_weighted_return(db, test_user.id, today, today, base_currency="SGD")
+    with pytest.raises(InsufficientDataError):
+        await calculate_dividend_yield(db, test_user.id, base_currency="SGD")
+    await _flush(
+        db,
+        AtomicTransaction(
+            user_id=test_user.id,
+            txn_date=today - timedelta(days=30),
+            amount=Decimal("1000.00"),
+            currency="SGD",
+            direction=TransactionDirection.IN,
+            description="Cash only deposit",
+            source_documents={},
+            dedup_hash="cash_only",
+        ),
+    )
+    with pytest.raises(InsufficientDataError):
+        await calculate_xirr(db, test_user.id, base_currency="SGD")
+
+
 async def test_returns_with_portfolio_transactions(db: AsyncSession, test_user, portfolio_with_transactions):
     today = date.today()
     xirr = await calculate_xirr(db, test_user.id, base_currency="SGD")
@@ -207,6 +236,30 @@ async def test_dividend_yield_active_and_disposed_after_as_of(
     )
     assert await calculate_dividend_yield(db, test_user.id, as_of, base_currency="SGD") == Decimal(
         "1.00" if disposed_after_as_of else "2.00"
+    )
+
+
+async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, investment_account, monkeypatch):
+    start = date.today() - timedelta(days=365)
+    await _flush(
+        db,
+        _buy(test_user.id, start, "MOON", Decimal("1.00")),
+        _pos(test_user.id, investment_account.id, "MOON", start, qty=Decimal("1"), cost=Decimal("1.00")),
+        _atom(test_user.id, date.today(), "MOON", Decimal("1000000.00"), "moon_snapshot", qty=Decimal("1")),
+    )
+    assert await calculate_xirr(db, test_user.id, base_currency="SGD") > Decimal("1000")
+    monkeypatch.setattr(
+        "src.portfolio.extension.performance._xirr_newton",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("forced failure")),
+    )
+    from tests._support.log_capture import capture_structured_logs
+
+    with capture_structured_logs() as logs:
+        with pytest.raises(XIRRCalculationError):
+            await calculate_xirr(db, test_user.id, base_currency="SGD")
+    assert logs and "cash_flows" not in logs[-1]
+    assert (
+        "1000000" not in repr(logs[-1]) and logs[-1]["error_type"] == "ValueError" and logs[-1]["cash_flow_count"] >= 2
     )
 
 
@@ -310,3 +363,34 @@ async def test_xirr_rejects_same_sign_zero_horizon_and_decimal_overflow_cleanly(
     monkeypatch.setattr(performance_module, "_decimal_power", _overflow)
     with pytest.raises(XIRRCalculationError):
         await calculate_xirr(db, user3.id, as_of_date=today, base_currency="SGD")
+
+
+async def test_xirr_prechecks_single_sign_and_subday_horizon_without_error_logs(
+    db: AsyncSession, test_user, investment_account
+):
+    from src.portfolio.extension.performance_report import build_investment_performance_report_schedule
+    from tests._support.log_capture import capture_structured_logs
+
+    today = date.today()
+    # Same-day BUY + valuation (<1 day horizon): pre-check raises XIRRCalculationError with 0 ERROR logs.
+    await _flush(
+        db,
+        _buy(test_user.id, today, "SUBDAY", Decimal("1000.00"), Decimal("10")),
+        _pos(test_user.id, investment_account.id, "SUBDAY", today, qty=Decimal("10"), cost=Decimal("1000.00")),
+        _atom(test_user.id, today, "SUBDAY", Decimal("1050.00"), "subday_snapshot", qty=Decimal("10")),
+    )
+    with capture_structured_logs() as logs:
+        with pytest.raises(XIRRCalculationError, match="non-zero"):
+            await calculate_xirr(db, test_user.id, as_of_date=today, base_currency="SGD")
+        schedule = await build_investment_performance_report_schedule(
+            db,
+            test_user.id,
+            period_start=today - timedelta(days=30),
+            period_end=today,
+            as_of_date=today,
+            currency="SGD",
+        )
+    assert not any(entry.get("level") == "error" for entry in logs), logs
+    assert schedule.xirr is None and schedule.money_weighted_return is None
+    assert any(n.startswith("XIRR unavailable:") for n in schedule.notes)
+    assert any(n.startswith("MWR unavailable:") for n in schedule.notes)

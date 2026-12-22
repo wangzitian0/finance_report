@@ -116,3 +116,69 @@ async def test_reporting_cash_events_1_and_2_touch_and_authoritative_classificat
         by_id[inv.id]["decision_anchor_id"],
         by_id[inv.id]["event_types"],
     ) == ("Investing", "system", "anchored", inv.decision_anchor_id, ["investment_buy"])
+
+
+async def test_reporting_cash_events_5_dual_tenant_predicates_reject_hostile_entries(
+    db: AsyncSession, test_user
+) -> None:
+    foreign_user = User(email=f"foreign-{uuid4()}@example.com", hashed_password="hashed")
+    db.add(foreign_user)
+    await db.flush()
+    cash, own_inc = await seed_accounts(
+        db, test_user.id, ("Custody A", AccountType.ASSET), ("Own Income", AccountType.INCOME)
+    )
+    f_cash, f_inc = await seed_accounts(
+        db, foreign_user.id, ("Foreign Cash", AccountType.ASSET), ("Foreign Income", AccountType.INCOME)
+    )
+    await post_lines(
+        db,
+        foreign_user.id,
+        date(2026, 1, 15),
+        "Foreign",
+        [(f_cash, Direction.DEBIT, "50"), (f_inc, Direction.CREDIT, "50")],
+    )
+    own = await post_lines(
+        db, test_user.id, date(2026, 1, 15), "Own", [(cash, Direction.DEBIT, "20"), (own_inc, Direction.CREDIT, "20")]
+    )
+
+    stmt = _cash_event_rows_statement(test_user.id, end_date=date(2026, 1, 31), cash_account_ids=frozenset({cash.id}))
+    eq_cols = {
+        (el.left.table.name, el.left.name)
+        for el in visitors.iterate(stmt)
+        if isinstance(el, BinaryExpression)
+        and el.operator is operators.eq
+        and getattr(el.left, "table", None) is not None
+    }
+    assert {("journal_entries", "user_id"), ("accounts", "user_id")} <= eq_cols
+    assert (
+        len(
+            [
+                el
+                for el in visitors.iterate(stmt)
+                if isinstance(el, BinaryExpression)
+                and el.operator is operators.ne
+                and getattr(el.left, "name", None) == "user_id"
+            ]
+        )
+        == 1
+    )
+    assert (
+        len(
+            [
+                el
+                for el in visitors.iterate(stmt)
+                if isinstance(el, BinaryExpression)
+                and el.operator is operators.in_op
+                and getattr(el.left, "name", None) == "account_id"
+            ]
+        )
+        == 1
+    )
+
+    rep = await _report(db, test_user.id, {cash.id})
+    assert rep["summary"]["net_cash_flow"] == Decimal("20.00") and len(rep["event_lineage"]) == 1
+    assert (
+        rep["event_lineage"][0]["journal_entry_id"],
+        rep["event_lineage"][0]["activity"],
+        rep["event_lineage"][0]["reason_code"],
+    ) == (own.id, "Operating", None)

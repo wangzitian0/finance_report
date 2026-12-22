@@ -15,6 +15,56 @@ from src.reconciliation.orm.correction import CorrectionLog
 from tests.factories import AtomicTransactionFactory, StatementSummaryFactory, UploadedDocumentFactory
 
 
+def _correction(*, description=None, original=None, corrected="Office Supplies"):
+    return CorrectionLog(
+        user_id=uuid4(),
+        transaction_id=uuid4(),
+        original_category=original,
+        corrected_category=corrected,
+        transaction_description=description,
+    )
+
+
+def test_corpus_and_replay_low_confidence_reduction():
+    corpus = build_corpus_from_corrections(
+        [
+            _correction(description="  Starbucks  COFFEE ", original="Travel", corrected="Meals"),
+            _correction(description=None, original="Misc", corrected="Software"),
+            _correction(description="   ", original="Groceries", corrected="Food"),
+            _correction(description="   ", original=None, corrected="Ignored"),
+        ]
+    )
+    assert ([r.key for r in corpus], corpus[0].corrected_category, corpus[0].proposed_category) == (
+        ["starbucks coffee", "misc", "groceries"],
+        "Meals",
+        "Travel",
+    )
+
+    reduced = replay_low_confidence_reduction(
+        [
+            CorrectionRecord(key="rent", corrected_category="Housing", proposed_category="Misc"),
+            CorrectionRecord(key="salary", corrected_category="Income", proposed_category=None),
+            CorrectionRecord(key="rent", corrected_category="Housing", proposed_category="Misc"),
+            CorrectionRecord(key="coffee", corrected_category="Meals", proposed_category="Travel"),
+        ],
+        train_ratio=Decimal("0.5"),
+    )
+    unchanged = replay_low_confidence_reduction(
+        [CorrectionRecord(key=k, corrected_category=k.upper(), proposed_category=None) for k in ("a", "b", "c", "d")],
+        train_ratio=Decimal("0.5"),
+    )
+    assert (
+        reduced.holdout_size,
+        reduced.grounded,
+        reduced.proportion_before,
+        reduced.proportion_after,
+        reduced.reduced,
+        unchanged.grounded,
+        unchanged.proportion_after == unchanged.proportion_before,
+        unchanged.reduced,
+    ) == (2, 1, Decimal("1"), Decimal("0.5"), True, 0, True, False)
+
+
 @pytest.mark.uc("UC-20")
 async def test_service_builds_corpus_and_replays(client, db, test_user):
     empty_resp = await client.get("/statements/correction-loop/replay")

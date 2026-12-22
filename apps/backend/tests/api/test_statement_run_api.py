@@ -161,6 +161,40 @@ async def test_post_runs_of_a_csv_statement_with_hints_gives_400(client, db, mon
     assert accepted.status_code == 202 and len(jobs) == 1 and jobs[0].force_prefect is True
 
 
+@pytest.mark.parametrize(
+    ("action", "payload", "race_status"),
+    [
+        ("runs", {}, BankStatementStatus.APPROVED),
+        ("rejections", {"notes": "check again"}, BankStatementStatus.RETIRED),
+    ],
+)
+async def test_status_change_after_initial_read_gives_409_and_no_write(
+    client, db, monkeypatch, storage_stub, test_user, action, payload, race_status
+):
+    statement = await _statement(db, test_user)
+    values = {"status": race_status}
+    if race_status is BankStatementStatus.APPROVED:
+        values["account_id"] = (await create_statement_account(db, test_user.id)).id
+        await db.commit()
+    jobs = _capture_dispatch(monkeypatch)
+    maker, original = create_session_maker_from_db(db), statement_pipeline.resolve_uploaded_document
+
+    async def resolve_after_race(*args, **kwargs):
+        async with maker() as other_tab:
+            await other_tab.execute(
+                update(StatementSummary).where(StatementSummary.id == statement.id).values(**values)
+            )
+            await other_tab.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr("src.routers.statements._resolve_uploaded_document", resolve_after_race)
+    assert (await client.post(f"/statements/{statement.id}/{action}", json=payload)).status_code == 409
+    row = await db.scalar(
+        select(StatementSummary).where(StatementSummary.id == statement.id).execution_options(populate_existing=True)
+    )
+    assert row.status is race_status and await _runs(db, statement.id) == [] and jobs == []
+
+
 @pytest.mark.parametrize(("filename", "expected_note"), [("bank.csv", None), ("bank.pdf", "check the dates")])
 async def test_reject_records_hints_only_for_prompt_file_types(
     client, db, monkeypatch, storage_stub, test_user, filename, expected_note
@@ -207,6 +241,34 @@ async def _finished_run(db, user, statement_id, kind: RunKind, result_summary: d
     await finish_run(db, run.id, result_summary=result_summary)
     await db.commit()
     return run.id
+
+
+async def test_statement_list_returns_the_kind_of_the_active_run(client, db, test_user):
+    """#3029 item 1: a statement stays `parsed` during a classify run; the list item names the active run."""
+    active = await _statement(db, test_user, name="active.pdf")
+    ended = await _statement(db, test_user, name="ended.pdf")
+    idle = await _statement(db, test_user, name="idle.pdf")
+    await create_run(
+        db,
+        statement_id=active.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.SYSTEM,
+        trigger=RunTrigger.UPLOAD,
+        hints=RunHints(),
+    )
+    await _finished_run(db, test_user, ended.id, RunKind.CLASSIFY, {"outcome": "classified"})
+
+    items = (await client.get("/statements")).json()["items"]
+
+    assert {item["id"]: item["active_run_kind"] for item in items} == {
+        str(active.id): "classify",
+        str(ended.id): None,
+        str(idle.id): None,
+    }
+    # The detail route returns the same field.
+    assert (await client.get(f"/statements/{active.id}")).json()["active_run_kind"] == "classify"
+    assert (await client.get(f"/statements/{idle.id}")).json()["active_run_kind"] is None
 
 
 async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(client, db, test_user) -> None:
@@ -279,3 +341,23 @@ async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(cl
             )
         )
     assert conflict_exc.value.error_id == "economic_disposition_required"
+
+
+async def test_run_hints_target_pages_persists_without_altering_empty_digest(
+    client, db, test_user, monkeypatch, storage_stub
+) -> None:
+    stmt = await _statement(db, test_user, name="multi.pdf")
+    _capture_dispatch(monkeypatch)
+
+    assert run_prompt_digest(PARSING_PROMPT_TEMPLATE_VERSION, None, RunHints()) == run_prompt_digest(
+        PARSING_PROMPT_TEMPLATE_VERSION, None, RunHints(keywords=[], note=None, target_pages=[])
+    )
+
+    resp = await client.post(
+        f"/statements/{stmt.id}/runs",
+        json={"kind": "extract", "hints": {"keywords": [], "note": "Page 2", "target_pages": [2]}},
+    )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["hints"]["target_pages"] == [2]
+    assert body["hints"]["note"] == "Page 2"

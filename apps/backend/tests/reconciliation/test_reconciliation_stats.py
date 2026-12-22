@@ -38,6 +38,121 @@ from tests.factories import (
 from tests.statement_ingestion import posting_dependencies
 
 
+async def test_get_reconciliation_stats_dedup_distribution_and_unmatched_alignment(db, test_user) -> None:
+    assert (RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE) == (85, 60)
+    empty = await get_reconciliation_stats(db, uuid4(), include_distribution=False)
+    assert (
+        empty.total_transactions,
+        empty.matched_transactions,
+        empty.unmatched_transactions,
+        empty.pending_review,
+        empty.auto_accepted,
+        empty.match_rate,
+        empty.score_distribution,
+    ) == (0, 0, 0, 0, 0, 0.0, None)
+
+    uid = test_user.id
+    await AccountFactory.create_async(db, user_id=uid)
+    txns = [
+        await AtomicTransactionFactory.create_async(
+            db, user_id=uid, txn_date=date(2024, 1, 15 + i), description=desc, amount=Decimal(amt), direction=direction
+        )
+        for i, (desc, amt, direction) in enumerate(
+            [
+                ("Salary", "5000", TransactionDirection.IN),
+                ("Groceries", "100", TransactionDirection.OUT),
+                ("Rent", "2000", TransactionDirection.OUT),
+            ]
+        )
+    ]
+    m1 = await ReconciliationMatchFactory.create_async(
+        db,
+        atomic_txn_id=txns[0].id,
+        journal_entry_ids=[str(uuid4())],
+        match_score=95,
+        status=ReconciliationStatus.AUTO_ACCEPTED,
+    )
+    await ReconciliationMatchFactory.create_async(
+        db,
+        atomic_txn_id=txns[2].id,
+        journal_entry_ids=[str(uuid4())],
+        match_score=70,
+        status=ReconciliationStatus.PENDING_REVIEW,
+    )
+    stats = await get_reconciliation_stats(db, uid, include_distribution=False)
+    assert (
+        stats.total_transactions,
+        stats.matched_transactions,
+        stats.unmatched_transactions,
+        stats.pending_review,
+        stats.auto_accepted,
+        stats.score_distribution,
+    ) == (3, 1, 1, 1, 1, None)
+    assert stats.match_rate == pytest.approx(33.33, rel=0.01)
+
+    await ReconciliationMatchFactory.create_async(
+        db,
+        atomic_txn_id=txns[0].id,
+        journal_entry_ids=[str(uuid4())],
+        match_score=91,
+        status=ReconciliationStatus.SUPERSEDED,
+        superseded_by_id=m1.id,
+    )
+    assert (await get_reconciliation_stats(db, uid, include_distribution=False)).matched_transactions == 1
+
+    scores = [50, 55, 65, 70, 75, 85, 88, 92, 95, 100]
+    uid2 = (await UserFactory.create_async(db)).id
+    await AccountFactory.create_async(db, user_id=uid2)
+    retired = await seed_parsed_statement(
+        db,
+        uid2,
+        original_filename="retired.pdf",
+        transactions=[
+            {
+                "description": "Retired",
+                "amount": Decimal("50.00"),
+                "direction": TransactionDirection.OUT,
+                "date": date(2026, 2, 1),
+            }
+        ],
+    )
+    retired.statement.status = BankStatementStatus.RETIRED
+    for i, s in enumerate(scores):
+        t = await AtomicTransactionFactory.create_async(
+            db, user_id=uid2, txn_date=date(2024, 2, 1 + i), description=f"D{i}", amount=Decimal(str(100 + i))
+        )
+        await ReconciliationMatchFactory.create_async(
+            db,
+            atomic_txn_id=t.id,
+            journal_entry_ids=[str(uuid4())],
+            match_score=s,
+            status=ReconciliationStatus.AUTO_ACCEPTED,
+        )
+    t_pend = await AtomicTransactionFactory.create_async(
+        db, user_id=uid2, txn_date=date(2026, 2, 3), description="Rent", amount=Decimal("1200.00")
+    )
+    t_u = await AtomicTransactionFactory.create_async(
+        db, user_id=uid2, txn_date=date(2026, 2, 4), description="Coffee", amount=Decimal("6.50")
+    )
+    await ReconciliationMatchFactory.create_async(
+        db,
+        atomic_txn_id=t_pend.id,
+        journal_entry_ids=[str(uuid4())],
+        match_score=72,
+        status=ReconciliationStatus.PENDING_REVIEW,
+    )
+    await db.commit()
+    dist_stats = await get_reconciliation_stats(db, uid2, include_distribution=True)
+    assert dist_stats.score_distribution == {"0-59": 2, "60-79": 4, "80-89": 2, "90-100": 3}
+    assert (
+        dist_stats.total_transactions,
+        dist_stats.matched_transactions,
+        dist_stats.pending_review,
+        dist_stats.unmatched_transactions,
+    ) == (12, 10, 1, 1)
+    assert [r.id for r in await list_unmatched_transactions(db, uid2)] == [t_u.id]
+
+
 async def test_reconciliation_2465_and_2826_posted_and_stage2_scope(db, test_user) -> None:
     uid = test_user.id
     bank = await create_statement_account(db, uid, "DBS Stats Posted")

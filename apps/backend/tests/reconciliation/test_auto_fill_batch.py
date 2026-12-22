@@ -211,3 +211,55 @@ async def test_auto_fill_auto_bank_custody_resolution(db: AsyncSession, test_use
         )
     ).scalar_one()
     assert posted == 2
+
+
+async def test_auto_fill_manual_decision_conflict_rejects_atomically(db: AsyncSession, test_user) -> None:
+    """Invariant 2: conflicting pre-recorded manual decision fails with ReviewedDispositionError."""
+    bank = await create_statement_account(db, test_user.id, "Conflict Bank")
+    stmt = await add_statement(db, test_user.id, f"hash-conflict-{uuid4().hex}", account_id=bank.id)
+    t1 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 10), description="Lunch", amount=Decimal("18.00"), direction="OUT"
+    )
+    custom_acc = Account(
+        user_id=test_user.id, name="Custom Dining", type=AccountType.EXPENSE, currency="SGD", is_active=True
+    )
+    db.add(custom_acc)
+    await db.flush()
+
+    deps = compose_reviewed_disposition_dependencies(db)
+    stxn = StatementTransaction(
+        transaction_id=t1.id,
+        transaction_date=t1.txn_date,
+        amount=t1.amount,
+        currency=t1.currency,
+        direction=t1.direction,
+        description=t1.description,
+    )
+    proposal = IntentProposal(
+        schema_version="1",
+        policy_version="reviewed-disposition-v1",
+        origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
+        intent=EconomicIntent.EXPENSE,
+        category="Custom Dining",
+        confidence=None,
+        evidence=("reviewed-command:manual-custom",),
+    )
+    decision = deps.disposition_policy.decide(
+        stxn,
+        proposal=proposal,
+        context=DispositionContext(counter_account_id=custom_acc.id, counter_account_type=custom_acc.type.value),
+        mode=DispositionMode.ENFORCE,
+    )
+    await emit_disposition_trace_records(
+        emitter=deps.trace_emitter,
+        user_id=test_user.id,
+        execution_id=f"reviewed-disposition:{t1.id}:manual-custom",
+        occurred_at=datetime.now(UTC),
+        transaction=stxn,
+        proposal=proposal,
+        decision=decision,
+    )
+    await db.flush()
+
+    with pytest.raises(ReviewedDispositionError, match="incompatible with the already-recorded decision"):
+        await auto_fill_default_statement_dispositions(db, stmt, test_user.id)

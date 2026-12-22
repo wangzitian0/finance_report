@@ -140,6 +140,17 @@ async def test_one_position_without_a_purchase_empties_the_summary_totals_of_two
     ) == (Decimal("4100.00"), None, None, None, 1)
 
 
+async def test_balance_sheet_basis_carries_zero_ledger_cost_without_a_purchase(db, test_user):
+    position = await _import_two_snapshots(db, test_user.id)
+
+    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
+
+    assert (basis[position.account_id]["market_value"], basis[position.account_id]["cost_basis"]) == (
+        Decimal("2100.00"),
+        Decimal("0"),
+    )
+
+
 async def test_recorded_purchase_gives_the_cost_and_a_later_snapshot_keeps_it(db, test_user):
     cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
     broker = Account(user_id=test_user.id, name="Moomoo", type=AccountType.ASSET, currency="SGD")

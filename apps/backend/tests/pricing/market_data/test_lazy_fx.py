@@ -13,6 +13,56 @@ from src.pricing.extension import market_data
 from src.pricing.orm.market_data import FxRate
 
 
+async def test_persist_fx_rate_existing_and_concurrent_insert(db: AsyncSession) -> None:
+    d30 = date(2025, 6, 30)
+    db.add(FxRate(base_currency="HKD", quote_currency="SGD", rate=Decimal("0.173000"), rate_date=d30, source="manual"))
+    await db.commit()
+    kept = await market_data._persist_fx_rate(
+        db, market_data.FxRateObservation("hkd", "sgd", Decimal("0.180000"), d30, "yahoo_finance")
+    )
+    row = (
+        await db.execute(select(FxRate).where(FxRate.base_currency == "HKD", FxRate.quote_currency == "SGD"))
+    ).scalar_one()
+    assert (kept, row.rate, row.source) == (Decimal("0.173000"), Decimal("0.173000"), "manual")
+
+    class NestedTransaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class FakeSession:
+        def __init__(self, row_on_second):
+            self.execute_calls, self.rolled_back, self.added, self._row = 0, False, None, row_on_second
+
+        async def execute(self, _stmt):
+            self.execute_calls += 1
+            val = None if self.execute_calls == 1 else self._row
+            return type("_Res", (), {"one_or_none": lambda _s: val})()
+
+        def add(self, value):
+            self.added = value
+
+        async def flush(self):
+            raise IntegrityError("insert fx", {}, Exception("duplicate"))
+
+        async def rollback(self):
+            self.rolled_back = True
+
+        def begin_nested(self):
+            return NestedTransaction()
+
+    concurrent = FakeSession(
+        type("_Row", (), {"rate": Decimal("0.173500"), "rate_date": d30, "source": "concurrent"})()
+    )
+    obs = market_data.FxRateObservation("HKD", "SGD", Decimal("0.173077"), d30, "yahoo_finance")
+    res = await market_data._persist_fx_rate(concurrent, obs)
+    assert (res, concurrent.rolled_back, concurrent.added is not None) == (Decimal("0.173500"), False, True)
+    with pytest.raises(IntegrityError):
+        await market_data._persist_fx_rate(FakeSession(None), obs)
+
+
 async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None:
     calls = []
     payload = {

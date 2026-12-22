@@ -33,6 +33,110 @@ from tests.statement_ingestion import (
 )
 
 
+@pytest.mark.parametrize("fail_commit", [False, True])
+async def test_background_task_dirty_last4_and_commit_failure(db, test_user, monkeypatch, fail_commit):
+    sid, uid = uuid4(), test_user.id
+    account = await make_account(db, uid, f"DBS {uuid4().hex[:8]}")
+    db.add(
+        StatementSummaryFactory.build(
+            id=sid, user_id=uid, status=BankStatementStatus.PARSING, file_hash=f"bg_{sid.hex[:8]}", institution="DBS"
+        )
+    )
+    await db.commit()
+    original_commit, armed = AsyncSession.commit, False
+
+    async def maybe_fail_commit(session_self):
+        nonlocal armed
+        if armed:
+            armed = False
+            raise RuntimeError("Simulated DB commit failure")
+        return await original_commit(session_self)
+
+    if fail_commit:
+        monkeypatch.setattr(AsyncSession, "commit", maybe_fail_commit)
+
+    async def mock_extract(*_args, **_kwargs):
+        return ([], None)
+
+    async def mock_materialize(*args, **kwargs):
+        nonlocal armed
+        session = kwargs["db"]
+        summary = await session.get(StatementSummary, sid)
+        (
+            summary.account_last4,
+            summary.account_id,
+            summary.currency,
+            summary.period_start,
+            summary.period_end,
+            summary.opening_balance,
+            summary.closing_balance,
+            summary.confidence_score,
+            summary.balance_validated,
+            summary.validation_error,
+            summary.status,
+        ) = (
+            "5533",
+            account.id,
+            "SGD",
+            date(2025, 1, 1),
+            date(2025, 1, 31),
+            Decimal("1000.00"),
+            Decimal("1000.00"),
+            90,
+            True,
+            None,
+            BankStatementStatus.APPROVED,
+        )
+        res = build_statement_extraction_result(
+            source=args[1],
+            file_type="pdf",
+            statement=summary,
+            transactions=[],
+            provider_payload={"transactions": []},
+            model="fixture-model",
+            provider="fixture-provider",
+            method=ExtractionMethod.GOLDEN_FIXTURE,
+            is_brokerage=False,
+            evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+            positions=[],
+        )
+        await session.flush()
+        armed = fail_commit
+        return [res]
+
+    monkeypatch.setattr("src.extraction.extension.service.ExtractionService.extract_document_slices", mock_extract)
+    monkeypatch.setattr(
+        "src.extraction.extension.service.ExtractionService.materialize_extracted_slices", mock_materialize
+    )
+    job = ParseJob(
+        statement_id=sid,
+        run_id=await run_for(db, sid),
+        filename="test.pdf",
+        institution="DBS",
+        user_id=uid,
+        account_id=account.id,
+        file_hash=f"bg_{sid.hex[:8]}",
+        storage_key="test_path",
+    )
+    if fail_commit:
+        with pytest.raises(RetryableStatementIngestionError, match="Simulated DB commit failure"):
+            await parse_statement_background(job=job, content=b"dummy", session_maker=create_session_maker_from_db(db))
+        db.expire_all()
+        assert ((s := await db.get(StatementSummary, sid)).status, s.validation_error) == (
+            BankStatementStatus.PARSING,
+            None,
+        )
+    else:
+        await parse_statement_background(job=job, content=b"dummy", session_maker=create_session_maker_from_db(db))
+        db.expire_all()
+        assert (
+            (s := await db.get(StatementSummary, sid)).status,
+            s.account_last4,
+            s.confidence_score,
+            s.balance_validated,
+        ) == (BankStatementStatus.APPROVED, "5533", 90, True)
+
+
 async def test_deterministic_bug_fails_fast_without_retries(db, test_user, monkeypatch):
     """#3279 Class C: deterministic code/data bugs fail StatementRun immediately without burning retries."""
     from src.composition import compose_statement_posting_dependencies

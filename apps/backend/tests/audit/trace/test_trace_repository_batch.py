@@ -31,6 +31,52 @@ def _causal_set(scope: TraceScope, count: int, *, policy) -> list[TraceRecord]:
     return records
 
 
+async def test_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> None:
+    policy = decision_policy()
+    registry = TraceDecisionPolicyRegistry((policy,))
+    repository = SqlTraceRecordRepository(db, registry)
+    records = _causal_set(TraceScope.tenant(uuid4()), 6, policy=policy)
+    with capture_sql_with_params(db) as captured:
+        await repository.append_many(records)
+    locks = [i for i, (t, _) in enumerate(captured) if "pg_advisory_xact_lock" in t]
+    reads = [i for i, (t, _) in enumerate(captured) if t.startswith("SELECT trace_records")]
+    keys = captured[locks[0]][1][0]
+    assert len(locks) == 1 and reads and locks[0] < min(reads)
+    assert len(keys) == len({r.lineage for r in records}) == 12 and list(keys) == sorted(keys)
+
+    scope = TraceScope.tenant(uuid4())
+    original = observation(scope=scope)
+    await repository.append_many([original])
+    correction = observation(
+        scope=scope, target_version="v2", assertion_version="v2", supersedes_id=original.record_id, score="0.5"
+    )
+    pol_v2 = decision_policy(assertion_version="v2")
+    decision = TraceRecord.decision(
+        scope=scope,
+        target=correction.target,
+        policy=pol_v2,
+        execution_id=correction.execution_id,
+        occurred_at=correction.occurred_at,
+        parents=[correction],
+    )
+    mixed = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((pol_v2,)))
+    with SqlStatements(db) as statements:
+        emitted = await mixed.append_many([correction, decision])
+    assert (
+        emitted,
+        await mixed._is_lineage_head(scope, original.record_id),
+        await mixed.current_decision(scope, decision.lineage),
+    ) == ((correction, decision), False, decision)
+    assert "pg_advisory_xact_lock" in statements.texts[0] and "unnest" in statements.texts[0]
+
+    first, second = observation(), observation()
+    assert (
+        first.scope != second.scope
+        and await repository.append_many([first, second]) == (first, second)
+        and await repository.append_many([]) == ()
+    )
+
+
 async def test_audit_trace_record_9_batch_failures_and_head_chunks(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))
@@ -162,3 +208,72 @@ async def test_audit_trace_record_9_batch_failures_and_head_chunks(db) -> None:
     )
     with pytest.raises(TraceRecordPersistenceError, match="ambiguous physical"):
         await SqlTraceRecordRepository(ambiguous_db).lineages_with_decision_head(chunk_scope, [absent])
+
+
+async def test_audit_trace_record_10_proof_cache_invalidation_and_transactions(db) -> None:
+    policy = decision_policy()
+    registry = TraceDecisionPolicyRegistry((policy,))
+    repository = SqlTraceRecordRepository(db, registry)
+    c_scope = TraceScope.tenant(uuid4())
+    committed = _causal_set(c_scope, 1, policy=policy)
+    await repository.append_many(committed)
+    assert repository._cache and repository._decision_head_cache
+    await db.commit()
+    assert not (
+        repository._cache
+        or repository._ancestry_cache
+        or repository._lineage_head_cache
+        or repository._decision_head_cache
+    )
+    assert await repository.get(c_scope, committed[1].record_id) == committed[1]
+
+    sp = await db.begin_nested()
+    rb = observation(scope=c_scope, target_id="rolled-back")
+    await repository.append_many([rb])
+    assert (c_scope, rb.record_id) in repository._cache
+    await sp.rollback()
+    assert (
+        (c_scope, rb.record_id) not in repository._cache
+        and await repository.get(c_scope, rb.record_id) is None
+        and await repository.get(c_scope, committed[1].record_id) == committed[1]
+    )
+
+    async with db.begin_nested():
+        rel = observation(scope=c_scope, target_id="released")
+        await repository.append_many([rel])
+    assert (c_scope, rel.record_id) in repository._cache
+    with SqlStatements(db) as stmts:
+        assert await repository._has_current_ancestry(c_scope, rel.record_id, frozenset())
+    assert stmts.texts == []
+
+    scope = TraceScope.tenant(uuid4())
+    parent, dec = _causal_set(scope, 1, policy=policy)
+    single = observation(scope=scope, target_id="single")
+    await repository.append_many([parent, dec, single])
+    with SqlStatements(db) as stmts:
+        assert (
+            await repository.get(scope, dec.record_id),
+            await repository._is_lineage_head(scope, dec.record_id),
+            await repository._has_current_ancestry(scope, dec.record_id, frozenset()),
+            await repository._has_current_ancestry(scope, parent.record_id, frozenset({dec.record_id})),
+            await repository.current_decision(scope, dec.lineage),
+            await repository._has_current_ancestry(scope, single.record_id, frozenset()),
+        ) == (dec, True, True, True, dec, True)
+    assert stmts.texts == []
+
+    await repository.append(
+        observation(
+            scope=scope,
+            target_id=parent.target.id,
+            target_version="v2",
+            assertion_version="v2",
+            supersedes_id=parent.record_id,
+            score="0.5",
+        )
+    )
+    head = await repository.decision_head(scope, dec.lineage)
+    assert (
+        await repository.current_decision(scope, dec.lineage) is None
+        and head is not None
+        and head.ancestry_current is False
+    )
