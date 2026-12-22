@@ -71,6 +71,7 @@ CI_BACKEND_TEST_INPUT_PREFIXES: tuple[str, ...] = (
     "tests/e2e/fixtures/",
     "common/testing/__init__.py",
     "common/testing/db_isolation.py",
+    "tests/benchmarks/oracles.py",
 )
 # Read by the browser smoke harness.
 CI_E2E_INPUT_PREFIXES: tuple[str, ...] = (
