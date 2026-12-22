@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import calendar
+import functools
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,7 @@ from tests.e2e._journey_helpers import (
     create_account,
     create_opening_balances,
     e2e_tls_verify,
+    gather_bounded,
     get_json,
     get_url,
     post_json,
@@ -83,17 +85,19 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                 Decimal("42000.00"),
                 Decimal("52000.00"),
             )
-            running, uploaded_filenames = INITIAL_OPENING_BALANCE, []
 
             async def _reconnecting_get(url: str) -> httpx.Response:
                 return await get_with_reconnect(client, url, reconnects)
 
+            uploaded_filenames: list[str] = []
+            month_calls = []
             for m_idx in range(1, TOTAL_MONTHS + 1):
                 p_start, p_end = (
                     date(2026, m_idx, 1),
                     date(2026, m_idx, calendar.monthrange(2026, m_idx)[1]),
                 )
-                m_open, m_close = running, running + MONTHLY_NET
+                m_open = INITIAL_OPENING_BALANCE + MONTHLY_NET * (m_idx - 1)
+                m_close = m_open + MONTHLY_NET
                 filename = f"statement_2026_{m_idx:02d}_{uuid.uuid4().hex[:6]}.csv"
                 uploaded_filenames.append(filename)
                 csv_text = "\n".join(
@@ -104,26 +108,29 @@ async def test_twelve_consecutive_months_tie_out_on_deployed_revision(
                         "",
                     ]
                 )
-                await upload_parse_and_approve_csv(
-                    client,
-                    filename=filename,
-                    csv_bytes=csv_text.encode("utf-8"),
-                    institution="Twelve Month Savings Bank",
-                    account_id=account_id,
-                    dispositions=DISPOSITIONS,
-                    expected_txns=2,
-                    reconnects=reconnects,
-                    get=_reconnecting_get,
-                    envelope=FixtureEnvelope(
-                        currency=CURRENCY,
-                        period_start=p_start,
-                        period_end=p_end,
-                        opening_balance=m_open,
-                        closing_balance=m_close,
-                        rationale="The generated monthly CSV declares these source facts.",
-                    ),
+                month_calls.append(
+                    functools.partial(
+                        upload_parse_and_approve_csv,
+                        client,
+                        filename=filename,
+                        csv_bytes=csv_text.encode("utf-8"),
+                        institution="Twelve Month Savings Bank",
+                        account_id=account_id,
+                        dispositions=DISPOSITIONS,
+                        expected_txns=2,
+                        reconnects=reconnects,
+                        get=_reconnecting_get,
+                        envelope=FixtureEnvelope(
+                            currency=CURRENCY,
+                            period_start=p_start,
+                            period_end=p_end,
+                            opening_balance=m_open,
+                            closing_balance=m_close,
+                            rationale="The generated monthly CSV declares these source facts.",
+                        ),
+                    )
                 )
-                running = m_close
+            await gather_bounded(month_calls)
 
             bs = await get_json(
                 client,

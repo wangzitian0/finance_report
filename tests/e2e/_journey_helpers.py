@@ -14,12 +14,12 @@ import tempfile
 import time
 import urllib.request
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -496,6 +496,37 @@ async def poll_statement_via_page(
             return last
         await page.wait_for_timeout(poll_ms)
     pytest.fail(f"statement {statement_id} never reached {target_statuses} within {timeout_ms}ms; last={last}")
+
+
+_T = TypeVar("_T")
+
+#: Months of one journey that upload, parse and approve at the same time. The server serializes the approvals of
+#: one user with a per-user lock (#2966), so this overlaps the uploads, the parsing and the reviewed dispositions.
+JOURNEY_MONTH_CONCURRENCY = 3
+
+
+async def gather_bounded(
+    calls: Sequence[Callable[[], Awaitable[_T]]], *, limit: int = JOURNEY_MONTH_CONCURRENCY
+) -> list[_T]:
+    """Run ``calls`` with at most ``limit`` in flight and return the results in input order.
+
+    The calls start in input order. The first failure cancels the calls that still run and raises that failure,
+    so an assertion in one month fails the journey as it does when the months run one by one.
+    """
+    semaphore = asyncio.Semaphore(limit)
+
+    async def _run(call: Callable[[], Awaitable[_T]]) -> _T:
+        async with semaphore:
+            return await call()
+
+    tasks = [asyncio.ensure_future(_run(call)) for call in calls]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 async def upload_parse_and_approve_csv(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import calendar
+import functools
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,7 @@ from tests.e2e._journey_helpers import (
     create_account,
     create_opening_balances,
     e2e_tls_verify,
+    gather_bounded,
     get_json,
     get_url,
     post_json,
@@ -139,14 +141,19 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 return await get_with_reconnect(client, url, reconnects)
 
             # Step 1: Upload months 1 and 12 (10 missing intermediate months -> 35,000.00 in 3198)
-            for month_idx in (1, 12):
-                await _upload_month(
-                    client,
-                    account_id=account_id,
-                    month_idx=month_idx,
-                    reconnects=reconnects,
-                    get_fn=_reconnecting_get,
-                )
+            await gather_bounded(
+                [
+                    functools.partial(
+                        _upload_month,
+                        client,
+                        account_id=account_id,
+                        month_idx=month_idx,
+                        reconnects=reconnects,
+                        get_fn=_reconnecting_get,
+                    )
+                    for month_idx in (1, 12)
+                ]
+            )
 
             dq_step1 = await get_json(
                 client,
@@ -305,14 +312,19 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 assert Decimal(str(m_cf["summary"]["net_cash_flow"])) == MONTHLY_NET
 
             # Step 3: Upload remaining 9 months -> 3198 returns to 0.00, full year net income = 42,000.00, package trusted
-            for month_idx in (2, 3, 4, 5, 7, 8, 9, 10, 11):
-                await _upload_month(
-                    client,
-                    account_id=account_id,
-                    month_idx=month_idx,
-                    reconnects=reconnects,
-                    get_fn=_reconnecting_get,
-                )
+            await gather_bounded(
+                [
+                    functools.partial(
+                        _upload_month,
+                        client,
+                        account_id=account_id,
+                        month_idx=month_idx,
+                        reconnects=reconnects,
+                        get_fn=_reconnecting_get,
+                    )
+                    for month_idx in (2, 3, 4, 5, 7, 8, 9, 10, 11)
+                ]
+            )
 
             assert await _gap_equity_balance(client, reconnects) == Decimal("0.00")
             inc_step3 = await get_json(
