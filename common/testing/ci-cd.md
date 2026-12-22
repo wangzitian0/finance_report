@@ -11,8 +11,8 @@
   - `docs/**`, `AGENTS.md`, `README.md`, `vision.md`, `.github/workflows/docs.yml`, and `.github/copilot-instructions.md`: `lint` and `tooling`.
   - `apps/backend/**` and the files its tests read (`tests/fixtures/**`, `tests/e2e/fixtures/**`, `common/testing/__init__.py`, `common/testing/db_isolation.py`): `schema-migrations`, `backend`, `backend-integration`, `tooling`, and browser smoke with its `frontend-build`.
   - `apps/frontend/**`: `frontend-build`, `frontend-vitest`, `tooling`, and browser smoke.
-  - Other `tests/e2e/**`: `tooling` and browser smoke with its `frontend-build`.
-  - Other `tests/tooling/**`, `tests/benchmarks/**`, and `common/testing/**`: `tooling`.
+  - Other `tests/e2e/**` and what browser smoke reads (`tests/benchmarks/**`, `common/testing/{provider_gate,sse_chat,test_selection,test_timing}.py`): `tooling` and browser smoke with its `frontend-build`.
+  - Other `tests/tooling/**` and `common/testing/**`: `tooling`.
   - Shared `common/<other>/**` and `runtime-hooks.manifest.json`: the backend lanes, `frontend-vitest`, `tooling`, and browser smoke.
   - CI definition files (`matrix.CI_DEFINITION_PATHS`) and unknown paths fail closed: every test lane.
 - On `main` pushes and manual runs, every test lane runs if any path outside the documentation set changed; a documentation-only push runs `lint`, `tooling`, and `container-images`.

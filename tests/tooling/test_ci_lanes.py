@@ -7,6 +7,9 @@ import dataclasses
 import itertools
 import json
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,6 +59,43 @@ def _needs(planned: tuple[str, ...], **results: str) -> dict:
     return needs
 
 
+BACKEND = ("schema-migrations", "backend", "backend-integration")
+SMOKE = ("frontend-build", "tooling", "browser-e2e-smoke")
+BACKEND_PR = (*BACKEND, *SMOKE)
+
+
+def test_the_plan_for_each_kind_of_change_and_event() -> None:
+    """Exact plans, so no event or lane can be dropped from the planner unnoticed."""
+    every = ci_lanes.LANES
+    expected = {
+        # path: (pull request, main push, manual dispatch)
+        "docs/index.md": (
+            ("tooling",),
+            ("tooling", "container-images"),
+            ("frontend-build", "tooling", "container-images"),
+        ),
+        "tests/tooling/test_x.py": (("tooling",), every, every),
+        "tests/e2e/test_x.py": (SMOKE, every, every),
+        "apps/backend/tests/test_x.py": (BACKEND_PR, every, every),
+        "apps/backend/src/main.py": ((*BACKEND_PR, "container-images"), every, every),
+        "apps/frontend/src/app/page.tsx": (
+            (
+                "frontend-build",
+                "frontend-vitest",
+                "tooling",
+                "browser-e2e-smoke",
+                "container-images",
+            ),
+            every,
+            every,
+        ),
+    }
+    for path, plans in expected.items():
+        for event, plan in zip((PR, MAIN, DISPATCH), plans, strict=True):
+            ordered = tuple(lane for lane in every if lane in plan)
+            assert _plan([path], event) == ordered, (path, event["event_name"])
+
+
 def test_a_planned_job_has_its_prerequisite_jobs_planned() -> None:
     """A planned job whose ``needs`` are skipped is skipped too and fails ``finish``."""
     base = classify_changed_paths(["README.md"])
@@ -84,7 +124,7 @@ def test_every_job_is_gated_by_the_plan_and_judged_by_finish() -> None:
         s for s in JOBS["finish"]["steps"] if s.get("name") == "Check job status"
     )
     assert step["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}"
-    assert step["run"].strip() == "python3 -m common.testing.ci_lanes"
+    assert step["run"].strip() == "python3 -I common/testing/ci_lanes.py"
     assert not step.get("continue-on-error")
 
 
@@ -139,9 +179,23 @@ def test_finish_entrypoint_reads_the_needs_context(
     assert "::error::tooling" in capsys.readouterr().out
 
 
+def test_the_verdict_runs_on_the_standard_library_alone(tmp_path: Path) -> None:
+    """The required check must not depend on application code or installed packages."""
+    script = tmp_path / "ci_lanes.py"
+    shutil.copy(ROOT / "common" / "testing" / "ci_lanes.py", script)
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(script)],
+        env={"NEEDS_JSON": json.dumps(_needs(("tooling",)))},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_a_tooling_only_merge_to_main_can_go_green() -> None:
     """Run 50440863143 (3f9392a) failed only at ``finish``: smoke was required, never built."""
-    paths = ["common/testing/test_timing.py", "tests/tooling/test_x.py"]
+    paths = ["common/testing/lockfile_registry.py", "tests/tooling/test_x.py"]
     planned = _plan(paths, MAIN)
     assert {"frontend-build", "browser-e2e-smoke"} <= set(planned)
     assert ci_lanes.verdict(_needs(planned)) == []
@@ -155,29 +209,31 @@ def test_documentation_changes_still_run_the_tooling_contracts() -> None:
         assert _plan([path], MAIN) == ("tooling", "container-images"), path
 
 
-def _backend_test_inputs_outside_the_app() -> set[str]:
-    """Repo paths the backend tests import or build a path to, outside ``apps/``."""
+def _inputs_outside_the_app(roots: list[Path]) -> set[str]:
+    """Repo paths that ``roots``, and the test helpers they import, read."""
     chain = re.compile(r"""['"](?:tests|common|docs)['"](?:\s*/\s*['"][^'"{}]+['"])+""")
+    helper = re.compile(r"(common\.testing|tests)(\.\w+)+|common\.testing")
     paths: set[str] = set()
     modules: list[str] = []
 
-    def _imports(source: str) -> None:
-        for node in ast.walk(ast.parse(source)):
-            names = []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-            elif isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            modules.extend(n for n in names if n.startswith("common.testing"))
-
-    for file in (ROOT / "apps/backend/tests").rglob("*.py"):
+    def _scan(file: Path) -> None:
         text = file.read_text(encoding="utf-8")
-        _imports(text)
         for match in chain.findall(text):
             path = "/".join(re.findall(r"""['"]([^'"]+)['"]""", match))
             if (ROOT / path).exists():
                 paths.add(path)
+        for node in ast.walk(ast.parse(text)):
+            names: list[str] = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names = [node.value]  # e.g. a pytest ``-p`` plugin
+            modules.extend(n for n in names if helper.fullmatch(n))
 
+    for root in roots:
+        _scan(root)
     seen: set[str] = set()
     while modules:
         module = modules.pop()
@@ -188,23 +244,43 @@ def _backend_test_inputs_outside_the_app() -> set[str]:
         for candidate in (base.with_suffix(".py"), base / "__init__.py"):
             if candidate.is_file():
                 paths.add(candidate.relative_to(ROOT).as_posix())
-                _imports(candidate.read_text(encoding="utf-8"))
+                _scan(candidate)
     return paths
 
 
+def _not_planned(paths: set[str], lane: str) -> list[str]:
+    return sorted(
+        path
+        for path in paths
+        if lane not in _plan([path if (ROOT / path).is_file() else f"{path}/x"], PR)
+    )
+
+
 def test_files_the_backend_tests_read_require_the_backend_lanes() -> None:
-    inputs = _backend_test_inputs_outside_the_app()
+    inputs = _inputs_outside_the_app(
+        sorted((ROOT / "apps" / "backend" / "tests").rglob("*.py"))
+    )
     assert {
         "tests/fixtures/readings",
         "tests/e2e/fixtures/vision_hard_gate_statement.csv",
         "common/testing/db_isolation.py",
     } <= inputs, f"the detector lost a known input: {sorted(inputs)}"
-    uncovered = sorted(
-        path
-        for path in inputs
-        if "backend"
-        not in _plan([path if (ROOT / path).is_file() else f"{path}/probe"], PR)
-    )
+    uncovered = _not_planned(inputs, "backend")
+    assert uncovered == [], f"editing these skips the tests that read them: {uncovered}"
+
+
+def test_files_the_browser_smoke_reads_require_it() -> None:
+    selection = ROOT / "common" / "testing" / "test_selection.py"
+    inputs = _inputs_outside_the_app(
+        [selection, *sorted((ROOT / "tests" / "e2e").rglob("*.py"))]
+    ) | {selection.relative_to(ROOT).as_posix()}
+    assert {
+        "common/testing/provider_gate.py",
+        "common/testing/sse_chat.py",
+        "common/testing/test_timing.py",
+        "tests/benchmarks/statement_generators.py",
+    } <= inputs, f"the detector lost a known input: {sorted(inputs)}"
+    uncovered = _not_planned(inputs, "browser-e2e-smoke")
     assert uncovered == [], f"editing these skips the tests that read them: {uncovered}"
 
 

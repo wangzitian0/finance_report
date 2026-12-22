@@ -867,4 +867,5 @@ jobs:
         if: ${{ always() }}
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 -m common.testing.ci_lanes
+        # A script, not `-m`: importing the package would load backend code.
+        run: python3 -I common/testing/ci_lanes.py

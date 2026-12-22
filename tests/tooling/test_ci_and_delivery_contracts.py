@@ -925,9 +925,8 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     ) == (True, False, False, True, False, True)
 
     for tooling_path in (
-        "tests/benchmarks/pdf_corpus_oracle.py",
         "tests/tooling/test_ci_and_delivery_contracts.py",
-        "common/testing/test_selection.py",
+        "common/testing/lockfile_registry.py",
     ):
         tl = classify_changed_paths([tooling_path])
         assert (

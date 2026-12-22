@@ -63,13 +63,7 @@ CI_DEFINITION_PATHS: frozenset[str] = frozenset(
         "common/testing/preflight.py",
     }
 )
-CI_TOOLING_ONLY_PREFIXES: tuple[str, ...] = (
-    "tests/e2e/",
-    "tests/benchmarks/",
-    "tests/fixtures/",
-    "tests/tooling/",
-    "common/testing/",
-)
+CI_TOOLING_ONLY_PREFIXES: tuple[str, ...] = ("tests/tooling/", "common/testing/")
 CI_BACKEND_PREFIXES: tuple[str, ...] = ("apps/backend/",)
 # Read by the backend tests although they live outside apps/backend/.
 CI_BACKEND_TEST_INPUT_PREFIXES: tuple[str, ...] = (
@@ -77,6 +71,15 @@ CI_BACKEND_TEST_INPUT_PREFIXES: tuple[str, ...] = (
     "tests/e2e/fixtures/",
     "common/testing/__init__.py",
     "common/testing/db_isolation.py",
+)
+# Read by the browser smoke harness.
+CI_E2E_INPUT_PREFIXES: tuple[str, ...] = (
+    "tests/e2e/",
+    "tests/benchmarks/",
+    "common/testing/provider_gate.py",
+    "common/testing/sse_chat.py",
+    "common/testing/test_selection.py",
+    "common/testing/test_timing.py",
 )
 CI_FRONTEND_PREFIXES: tuple[str, ...] = ("apps/frontend/",)
 CI_SHARED_FAIL_CLOSED_EXACT: frozenset[str] = frozenset({"runtime-hooks.manifest.json"})
@@ -102,7 +105,7 @@ def classify_ci_path(path: str) -> CiPathLanes:
         return _BACKEND_ONLY
     if path.startswith(CI_FRONTEND_PREFIXES):
         return _FRONTEND_ONLY
-    if path.startswith("tests/e2e/"):
+    if path.startswith(CI_E2E_INPUT_PREFIXES):
         return _E2E_ONLY
     if path.startswith(CI_TOOLING_ONLY_PREFIXES):
         return _TOOLING_ONLY
