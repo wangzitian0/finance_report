@@ -164,12 +164,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     # LPT + pytest-xdist startup-pair order for core_e2e (-n 4):
     # xdist LoadScheduling deals 2 items per worker at startup; interleave one
     # heavy multi-statement journey with one fast single-test spec in each
-    # initial pair so twelve_month and sparse_then_fill never share a worker.
-    _e2e(
-        "test_twelve_month_journey.py",
-        (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-42 (#2370): deterministic core_e2e.",
-    ),
+    # initial pair so the sparse_then_fill journey never shares a worker with another slow one.
     _e2e(
         "test_confidence_metrics_journey.py",
         (NEEDS_DEPLOYED_ENV,),
@@ -178,7 +173,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_sparse_then_fill_journey.py",
         (NEEDS_DEPLOYED_ENV,),
-        "Core-journey proof UC-06/UC-43/UC-45 (#2976): deterministic core_e2e.",
+        "Core-journey proof UC-06/UC-42/UC-43/UC-45 (#2976, #2370, #3479): one four-month upload-and-approve journey, deterministic core_e2e.",
     ),
     _e2e(
         "test_auth_flows.py",
@@ -359,7 +354,6 @@ CORE_E2E_PARALLELISM = 4
 CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"
 CI_BROWSER_SMOKE_EXCLUDES: frozenset[str] = frozenset(
     {
-        "tests/e2e/test_twelve_month_journey.py",
         "tests/e2e/test_sparse_then_fill_journey.py",
         "tests/e2e/test_production_readonly_smoke.py",
     }

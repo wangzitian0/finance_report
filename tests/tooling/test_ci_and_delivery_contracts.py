@@ -1125,7 +1125,6 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     deterministic_journeys = {
         "tests/e2e/test_transfer_processing_journey.py",
         "tests/e2e/test_opening_balance_browser_journey.py",
-        "tests/e2e/test_twelve_month_journey.py",
         "tests/e2e/test_sparse_then_fill_journey.py",
         "tests/e2e/test_confidence_metrics_journey.py",
     }
@@ -1267,16 +1266,12 @@ def test_core_e2e_stage_runs_in_xdist_workers(
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
             and stmt.name.startswith("test_")
         )
-    twelve_idx = collected_items.index("tests/e2e/test_twelve_month_journey.py")
     sparse_idx = collected_items.index("tests/e2e/test_sparse_then_fill_journey.py")
-    assert twelve_idx // 2 != sparse_idx // 2
-    assert twelve_idx < matrix.CORE_E2E_PARALLELISM * 2
     assert sparse_idx < matrix.CORE_E2E_PARALLELISM * 2
 
     ci_smoke_nodes = set(matrix.ci_browser_smoke_selection())
     assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in ci_smoke_nodes
     assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" not in set(nodes)
-    assert "tests/e2e/test_twelve_month_journey.py" not in ci_smoke_nodes
     assert "tests/e2e/test_sparse_then_fill_journey.py" not in ci_smoke_nodes
 
     assert (
