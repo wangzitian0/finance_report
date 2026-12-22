@@ -44,6 +44,11 @@ async def _seed_user(db: AsyncSession, uid, prefix: str, cap: str, sal: str) -> 
 
 
 @pytest.mark.uc("UC-01")
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 1000.00; unclassified cash 1000.00, discrepancy 0.00)",
+    "articulation: cash_flow_bridge_failed (delta 9999.00; unclassified cash 9999.00, discrepancy 0.00)",
+    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
+)
 async def test_reports_exclude_other_users_entries(db: AsyncSession, test_user: User, test_database_url: str) -> None:
     user_a = test_user.id
     user_b = (await UserFactory.create_async(db)).id

@@ -148,6 +148,10 @@ _CASES = (
 )
 
 
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 350.00; unclassified cash 350.00, discrepancy 0.00)",
+    reason="A reviewed intent with no category posts no economic category: the cash flow leaves the movement unclassified",
+)
 async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_user, monkeypatch) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     monkeypatch.setattr(settings, "git_commit_sha", _SHA)

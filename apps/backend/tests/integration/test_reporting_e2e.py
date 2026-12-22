@@ -12,6 +12,10 @@ from tests.factories import AccountFactory
 from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
 
 
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 5000.00; unclassified cash 5000.00, discrepancy 0.00)",
+    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
+)
 async def test_multicurrency_reporting_cycle_reconciles_bs_is_cf(db: AsyncSession, test_user) -> None:
     uid, period_start, period_end = test_user.id, date(2026, 1, 1), date(2026, 1, 31)
     cash = await AccountFactory.create_async(db, user_id=uid, name="Cash SGD", code="1001", type=AccountType.ASSET)

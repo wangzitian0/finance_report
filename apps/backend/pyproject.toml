@@ -109,6 +109,8 @@ markers = [
     "db: Tests requiring database access",
     "vcr: Tests replaying recorded HTTP cassettes via pytest-recording",
     "uc(id): user case(s) the test proves, from common/meta/data/user_cases.yaml",
+    "no_ledger_journey(reason): integration test that posts no entry, so the post-journey invariants do not apply",
+    "known_invariant_gap(*violations, reason): the journey breaks exactly these post-journey invariants today",
 ]
 
 # A test that never returns must fail by name inside the PR budget, not at the 15-minute

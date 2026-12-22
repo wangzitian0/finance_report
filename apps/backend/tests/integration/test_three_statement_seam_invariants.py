@@ -80,6 +80,11 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.uc("UC-27")
+@pytest.mark.known_invariant_gap(
+    "processing_not_cleared: 100.00 SGD is still in transit",
+    "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
+    reason="The journey ends with one transfer leg that no other leg pairs; the journey books a USD line with no market rate, and the cash flow statement refuses the period",
+)
 async def test_s1_review_required_unclassified_card_and_sequential_transfer_clearing(
     db: AsyncSession, test_user
 ) -> None:
@@ -273,6 +278,10 @@ async def test_s1_review_required_unclassified_card_and_sequential_transfer_clea
     assert await verify_accounting_equation(db, user_id=fx_uid, base_currency="SGD") is True
 
 
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 1350.00; unclassified cash 1350.00, discrepancy 0.00)",
+    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
+)
 async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db: AsyncSession, test_user) -> None:
     """S2/Phase1: non-base CTA accuracy, unrounded-only rounding absorption, and offline DB-inverse vs missing FX."""
     uid = test_user.id
@@ -354,6 +363,10 @@ async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db
     assert any(b.code == "missing_fx_rates" for b in readiness.blockers)
 
 
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 100.00; unclassified cash 100.00, discrepancy 0.00)",
+    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
+)
 async def test_s3_brokerage_custody_separation_and_point_in_time_holdings(db: AsyncSession, test_user) -> None:
     """S3/Phase2B: brokerage cash/custody split, 1-cent cost basis preservation, and historical point-in-time holdings."""
     uid = test_user.id
@@ -425,6 +438,7 @@ async def test_s3_brokerage_custody_separation_and_point_in_time_holdings(db: As
     assert bs_sept["total_assets"] - bs_june["total_assets"] == Decimal("100.00")
 
 
+@pytest.mark.no_ledger_journey(reason="Parser arithmetic and correction lookup")
 async def test_s4_s5_noncontiguous_splicing_brokerage_arithmetic_and_correction_prior(
     db: AsyncSession, test_user
 ) -> None:
