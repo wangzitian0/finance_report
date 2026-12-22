@@ -561,7 +561,6 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
     assert "statement_continuity_gap" in {b.code for b in readiness.blockers}
 
 
-@pytest.mark.uc("UC-29")
 async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:
     """Credit card repayment through 1199 Processing -> LIABILITY classifies as Financing, never Unclassified."""
     from src.ledger import (

@@ -286,7 +286,6 @@ async def test_queue_and_run_id_scoping(db, test_user):
     assert (m_in.status, m_out.status) == (ReconciliationStatus.ACCEPTED, ReconciliationStatus.PENDING_REVIEW)
 
 
-@pytest.mark.uc("UC-23")
 async def test_batch_accept_reject_idempotency_errors_and_evidence_graph(db, test_user):
     uid, ctx = test_user.id, RequestContext(db, test_user.id)
     _, _, txn_ref, entry_ref = await _seed_approved_statement_with_posted_txn(

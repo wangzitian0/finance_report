@@ -8,14 +8,15 @@ A test claims a user case with ``@pytest.mark.uc("UC-05")``. The claim means a
 person read the test and saw it assert that behaviour; this scan can not check
 that. It only counts the claims of the static inventory (``test_inventory``).
 
-- *Proof* of a user case: a marked test function that a stage runs.
-- *Strongest pre-merge proof*: the highest layer of a marked test that a ``ci/``
-  stage runs, ranked ``unit < api < integration < browser``; ``none`` otherwise.
-- *Post-merge only*: layers of marked tests that run only after merge.
+- *Proof* of a user case: a marked test function that a stage runs and that can
+  not skip and is not expected to fail (``TestNode.skips``).
+- *Strongest pre-merge proof*: the highest layer of a proof that a ``ci/`` stage
+  runs, ranked ``unit < api < integration < browser``; ``none`` otherwise.
+- *Post-merge only*: layers of proofs that run only after merge.
 
-The exit code is non-zero only when the report itself can not be trusted: an
-unreadable registry, a marker with an unknown id, a marker on a tooling test, or
-a scan that fails. Low or falling coverage never fails a run.
+A claim with an unknown id or on a tooling test is not counted and is listed
+under *Problems*, with the problems of the scan. The exit code is non-zero only
+when no report can be made (an unreadable registry, a crash of the tool).
 """
 
 from __future__ import annotations
@@ -75,19 +76,22 @@ def _strongest(nodes: Sequence[TestNode]) -> str:
     return PROOF_LAYERS[max(layers)] if layers else NONE
 
 
-def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode]) -> dict[str, Any]:
+def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode], problems: Sequence[str] = ()) -> dict[str, Any]:
+    problems = list(problems)
     known = {case.id for case in cases}
     claims: dict[str, list[TestNode]] = {case.id: [] for case in cases}
     for node in nodes:
         for uc_id in node.uc_ids:
             where = f"{node.path}:{node.line} ({node.qualname})"
             if uc_id not in known:
-                raise InventoryError(f"{where}: unknown user case id {uc_id!r}")
-            if node.layer not in PROOF_LAYERS:
-                raise InventoryError(
-                    f"{where}: {uc_id} is claimed by a {node.layer} test, which does not exercise the product"
+                problems.append(f"{where}: unknown user case id {uc_id!r}; the claim is not counted")
+            elif node.layer not in PROOF_LAYERS:
+                problems.append(
+                    f"{where}: {uc_id} is claimed by a {node.layer} test, which does not exercise the product; "
+                    "the claim is not counted"
                 )
-            claims[uc_id].append(node)
+            else:
+                claims[uc_id].append(node)
 
     use_cases: dict[str, Any] = {}
     for case in cases:
@@ -99,9 +103,10 @@ def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode]) -> dict[s
             "tests": {layer: sorted(n.node_id for n in marked if n.layer == layer) for layer in PROOF_LAYERS},
             "pre_merge_tests": sorted(n.node_id for n in marked if n.pre_merge),
             "post_merge_only_layers": sorted(
-                {n.layer for n in marked if n.stages and not n.pre_merge},
+                {n.layer for n in marked if n.stages and not n.skips and not n.pre_merge},
                 key=PROOF_LAYERS.index,
             ),
+            "tests_that_may_skip": sorted(n.node_id for n in marked if n.stages and n.skips),
             "tests_no_stage_runs": sorted(n.node_id for n in marked if not n.stages),
             "strongest_pre_merge": _strongest(marked),
         }
@@ -112,7 +117,8 @@ def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode]) -> dict[s
         layer_counts[layer] = {
             "test_functions": len(mine),
             "pre_merge": sum(n.pre_merge for n in mine),
-            "post_merge_only": sum(bool(n.stages) and not n.pre_merge for n in mine),
+            "post_merge_only": sum(bool(n.stages) and not n.skips and not n.pre_merge for n in mine),
+            "may_skip": sum(bool(n.stages) and bool(n.skips) for n in mine),
             "no_stage": sum(not n.stages for n in mine),
         }
 
@@ -120,6 +126,7 @@ def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode]) -> dict[s
     core = [c.id for c in cases if c.level == "core"]
     return {
         "schema_version": SCHEMA_VERSION,
+        "problems": sorted(set(problems)),
         "layer_counts": layer_counts,
         "use_cases": use_cases,
         "summary": {
@@ -147,6 +154,9 @@ def render_delta(report: dict[str, Any], previous: dict[str, Any] | None, note: 
             out.append(
                 f"- {layer} test functions: {counts['test_functions']} ({signed(counts['test_functions'] - was)})"
             )
+    was_wrong, wrong = len(previous.get("problems", [])), len(report["problems"])
+    if wrong != was_wrong:
+        out.append(f"- problems: {wrong} ({signed(wrong - was_wrong)})")
     old, new = previous["use_cases"], report["use_cases"]
     for uc_id in sorted(set(old) | set(new)):
         was = old.get(uc_id, {}).get("strongest_pre_merge", "not listed")
@@ -166,14 +176,16 @@ def render_markdown(report: dict[str, Any], previous: dict[str, Any] | None, not
         f"{summary['core_total']} core). Without one: "
         f"{', '.join(summary['uncovered_pre_merge']) or 'none'}.\n\n"
         "A proof is a test marked `uc`; the scan does not judge how complete it is. "
+        "A test that may skip or is expected to fail is not one. "
         "Frontend Vitest tests are not scanned.\n\n"
     )
+    if report["problems"]:
+        listed = "".join(f"- {problem}\n" for problem in report["problems"])
+        head += f"## Problems ({len(report['problems'])})\n\n{listed}\n"
+    columns = ["test_functions", "pre_merge", "post_merge_only", "may_skip", "no_stage"]
     counts = board_io.table(
-        ["layer", "test functions", "pre-merge", "post-merge only", "no stage"],
-        [
-            [name, c["test_functions"], c["pre_merge"], c["post_merge_only"], c["no_stage"]]
-            for name, c in layers.items()
-        ],
+        ["layer", "test functions", "pre-merge", "post-merge only", "may skip or xfail", "no stage"],
+        [[name, *[c[column] for column in columns]] for name, c in layers.items()],
     )
     rows = []
     for uc_id, row in report["use_cases"].items():
@@ -216,10 +228,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     board_io.add_report_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        report = build_report(
-            load_registry(args.root / REGISTRY),
-            test_inventory.build_inventory(args.root),
-        )
+        inventory = test_inventory.build_inventory(args.root)
+        report = build_report(load_registry(args.root / REGISTRY), inventory.nodes, inventory.problems)
     except InventoryError as error:
         print(f"uc_report: {error}", file=sys.stderr)
         return 1

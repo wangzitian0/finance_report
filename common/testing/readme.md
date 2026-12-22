@@ -19,7 +19,9 @@
 
 ### Test board
 
-Facts about the test suite. None of it is a merge gate: a tool fails only when its report can not be trusted.
+Facts about the test suite. None of it is a merge gate. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
+
+A `uc` mark is a claim that the test asserts what the case title names. A test that may skip or is expected to fail is not counted as proof.
 
 - `python -m common.testing.uc_report`: proof per user case (`common/meta/data/user_cases.yaml`), from `@pytest.mark.uc` claims, by layer and stage.
 - `python -m common.testing.false_green`: counts of test shapes that can pass without proof; each counter is defined in the module.

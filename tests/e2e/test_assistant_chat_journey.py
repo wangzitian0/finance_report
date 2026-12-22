@@ -88,7 +88,6 @@ async def _ask(client: httpx.AsyncClient, question: str) -> tuple[str, dict, flo
     return parsed.text, parsed.advisor_metadata, seconds
 
 
-@pytest.mark.uc("UC-50")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

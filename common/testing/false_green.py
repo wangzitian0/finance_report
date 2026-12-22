@@ -33,6 +33,9 @@ test roots (``apps/backend/tests``, ``tests/e2e``, ``tests/tooling``).
     Inside an ``assert``, ``all(...)`` over a collection ``C`` (the first
     iterable of its comprehension, or the argument itself) when no assertion of
     the same function proves ``C`` non-empty. ``all`` of an empty ``C`` is true.
+    A proof inside an ``if``, loop, ``except`` handler, ``case`` or a ``try``
+    with handlers counts only for an ``all()`` inside the same block, and only
+    what must hold counts: the assertion itself or an operand of ``and``.
     ``C`` counts as proven non-empty by: ``len(C)`` compared with ``==``, ``!=``,
     ``>`` or ``>=`` to anything except the literals that allow zero; ``assert C``
     or ``C`` as an operand of ``and``; ``C``, or a comprehension over ``C``,
@@ -75,6 +78,7 @@ _PATCH_CALLS = frozenset(
     | {"monkeypatch.setattr", "monkeypatch.delattr", "monkeypatch.setitem"}
 )
 _FunctionNode = (ast.FunctionDef, ast.AsyncFunctionDef)
+_TRY = (ast.Try, ast.TryStar)
 
 
 # --- patches of product code ------------------------------------------------
@@ -227,9 +231,18 @@ def _source_of(node: ast.expr) -> ast.expr:
     return node
 
 
+def _must_hold(test: ast.expr) -> Iterator[ast.expr]:
+    """The parts of an assertion that are all true when it passes."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        for value in test.values:
+            yield from _must_hold(value)
+    else:
+        yield test
+
+
 def _comparisons(test: ast.expr) -> Iterator[tuple[ast.expr, ast.cmpop, ast.expr]]:
-    """``(left, op, right)`` of every comparison, tuple pairs included."""
-    for node in ast.walk(test):
+    """``(left, op, right)`` of the comparisons that must hold, tuple pairs included."""
+    for node in _must_hold(test):
         if not isinstance(node, ast.Compare):
             continue
         operands = [node.left, *node.comparators]
@@ -261,14 +274,7 @@ def _len_proves(op: ast.cmpop, bound: ast.expr) -> bool:
 
 def _proven_non_empty(test: ast.expr) -> set[str]:
     """Dumps of the collections one assertion proves to hold something."""
-    proven: set[str] = set()
-    pending = [test]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
-            pending.extend(node.values)
-        elif isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
-            proven.add(ast.dump(node))
+    proven = {ast.dump(node) for node in _must_hold(test) if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript))}
 
     def is_len(node: ast.expr) -> bool:
         return isinstance(node, ast.Call) and ast.unparse(node.func) == "len" and len(node.args) == 1
@@ -292,26 +298,35 @@ def _proven_non_empty(test: ast.expr) -> set[str]:
     return proven
 
 
-def _own_asserts(function: ast.AST) -> Iterator[ast.Assert]:
-    """Assert statements of one function, not of functions defined inside it."""
-    pending = list(ast.iter_child_nodes(function))
-    while pending:
-        node = pending.pop()
-        if isinstance(node, _FunctionNode):
-            continue
-        if isinstance(node, ast.Assert):
-            yield node
-        pending.extend(ast.iter_child_nodes(node))
+def _own_asserts(node: ast.AST, path: tuple[str, ...] = ()) -> Iterator[tuple[ast.Assert, tuple[str, ...]]]:
+    """``(assert, conditional blocks around it)`` of one scope, inner functions excluded."""
+    conditional: tuple[str, ...] = ()
+    if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor)):
+        conditional = ("body", "orelse")
+    elif isinstance(node, _TRY) and node.handlers:
+        conditional = ("body", "orelse")
+    elif isinstance(node, (ast.ExceptHandler, ast.match_case)):
+        conditional = ("body",)
+    for name, value in ast.iter_fields(node):
+        children = value if isinstance(value, list) else [value]
+        inside = (*path, f"{id(node)}.{name}") if name in conditional else path
+        for child in children:
+            if not isinstance(child, ast.AST) or isinstance(child, _FunctionNode):
+                continue
+            if isinstance(child, ast.Assert):
+                yield child, inside
+            else:
+                yield from _own_asserts(child, inside)
 
 
 def all_without_size(tree: ast.Module) -> Iterator[ast.AST]:
     scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, _FunctionNode))]
     for scope in scopes:
         asserts = list(_own_asserts(scope))
-        proven: set[str] = set()
-        for statement in asserts:
-            proven |= _proven_non_empty(statement.test)
-        for statement in asserts:
+        proofs = [(path, _proven_non_empty(statement.test)) for statement, path in asserts]
+        for statement, here in asserts:
+            # A proof counts only if it runs whenever this assertion does.
+            proven = {dump for path, dumps in proofs if here[: len(path)] == path for dump in dumps}
             for node in ast.walk(statement.test):
                 if not (
                     isinstance(node, ast.Call)
@@ -340,21 +355,26 @@ def scan_source(path: str, source: str) -> dict[str, list[str]]:
     return {name: [f"{path}:{line}" for line in sorted(n.lineno for n in nodes)] for name, nodes in finders.items()}
 
 
-def build_report(root: Path, nodes: Sequence[TestNode]) -> dict[str, Any]:
+def build_report(root: Path, nodes: Sequence[TestNode], problems: Sequence[str] = ()) -> dict[str, Any]:
+    problems = list(problems)
     found: dict[str, list[str]] = {name: [] for name in COUNTERS}
     for test_root in test_inventory.TEST_ROOTS:
-        files = test_inventory.python_test_files(root, test_root)
-        if not files:
-            raise InventoryError(f"no Python files under {test_root}")
-        for file in files:
+        for file in test_inventory.python_test_files(root, test_root):
             relative = file.relative_to(root).as_posix()
-            for name, places in scan_source(relative, file.read_text(encoding="utf-8")).items():
+            try:
+                places_by_name = scan_source(relative, file.read_text(encoding="utf-8"))
+            except (SyntaxError, ValueError) as error:
+                if not any(problem.startswith(f"{relative}:") for problem in problems):
+                    problems.append(f"{relative}: not parsed, so nothing in it is counted: {error}")
+                continue
+            for name, places in places_by_name.items():
                 found[name].extend(places)
     found["e2e_tests_no_stage_runs"] = sorted(
         node.node_id for node in nodes if node.path.startswith(f"{test_inventory.E2E_TESTS}/") and not node.stages
     )
     return {
         "schema_version": SCHEMA_VERSION,
+        "problems": sorted(set(problems)),
         "counters": {name: {"count": len(places), "locations": places} for name, places in found.items()},
     }
 
@@ -374,6 +394,11 @@ def render_markdown(report: dict[str, Any], previous: dict[str, Any] | None, not
     ]
     if previous is None:
         out.append(f"{note}\n")
+    if report["problems"]:
+        out.append(
+            f"**{len(report['problems'])} problems** (listed in the user-case report): a count that "
+            "fell may be a file that was not read.\n"
+        )
     out.append(board_io.table(["counter", "count", "delta"], rows))
     for name, counter in report["counters"].items():
         if counter["locations"]:
@@ -388,8 +413,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     board_io.add_report_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        report = build_report(args.root, test_inventory.build_inventory(args.root))
-    except (InventoryError, SyntaxError) as error:
+        inventory = test_inventory.build_inventory(args.root)
+        report = build_report(args.root, inventory.nodes, inventory.problems)
+    except InventoryError as error:
         print(f"false_green: {error}", file=sys.stderr)
         return 1
     previous, note = board_io.load_previous(args.previous, SCHEMA_VERSION)

@@ -324,6 +324,7 @@ async def test_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnings(
     )
 
 
+@pytest.mark.uc("UC-39")
 async def test_get_investment_performance_report_schedule(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):

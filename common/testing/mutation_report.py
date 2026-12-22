@@ -19,9 +19,12 @@ Method:
 4. The sites of each domain are put in an order drawn from ``seed:domain``; the
    first ``--per-domain`` covered ones are the sample.
 5. Each mutant runs the tests that cover its lines, up to the first failure.
-   *caught*: a test failed. *survived*: all passed. *unscored*: anything else
-   (the suite did not start, a timeout), or the failing test also fails without
-   the mutant. The catch rate is caught / (caught + survived).
+   After a failure the same list runs again without the mutant (the control).
+   *caught*: a test failed in its own body and the control passed. *survived*:
+   all passed. *unscored*: anything else (the suite did not start, a timeout, a
+   setup or teardown error, or a control that does not pass, as with a test that
+   needs state left by a test outside the list). The catch rate is caught /
+   (caught + survived); caught / sampled is its floor.
 
 The same commit and seed give the same mutants. Verdicts are as stable as the
 tests are.
@@ -230,27 +233,45 @@ def sample(
     return chosen
 
 
-def void_unreliable(verdicts: Sequence[Verdict], failed_without_mutant: Sequence[str]) -> None:
-    """A catch whose failing tests all fail on unchanged code proves nothing."""
-    unreliable = set(failed_without_mutant)
-    for verdict in verdicts:
-        if verdict.outcome == "caught" and set(verdict.failed) <= unreliable:
-            verdict.outcome = "unscored"
-            verdict.reason = "the failing test also fails without the mutant"
+@dataclass(frozen=True)
+class Run:
+    """One pytest run: ``code`` is ``None`` after a timeout."""
+
+    code: int | None
+    passed: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)  # failed in the test body
+    errored: list[str] = field(default_factory=list)  # failed in setup or teardown
+    output: str = ""
+
+    @property
+    def clean(self) -> bool:
+        return self.code == 0 and not self.failed and not self.errored
 
 
-def classify(code: int | None, failed: Sequence[str], output: str = "") -> tuple[str, str]:
-    """Outcome of one mutant run; ``code`` is ``None`` after a timeout."""
-    if code is None:
+def classify(run: Run) -> tuple[str, str]:
+    """Outcome of one mutant run, before the control."""
+    if run.code is None:
         return "unscored", "the run exceeded --mutant-timeout"
-    if code == 0 and not failed:
+    if run.clean:
         return "survived", ""
-    if code == 1 and failed:
+    if run.code == 1 and run.failed:
         return "caught", ""
-    if "+ Timeout +" in output:
+    if "+ Timeout +" in run.output:
         return "unscored", "a test hit its per-test timeout"
-    error = next((line[1:].strip() for line in output.splitlines() if line.startswith("E ")), "")
-    return "unscored", f"pytest exit {code} with {len(failed)} failed tests {error[:160]}".strip()
+    error = next((line[1:].strip() for line in run.output.splitlines() if line.startswith("E ")), "")
+    what = (
+        f"setup or teardown error in {run.errored[0]}" if run.errored else f"pytest exit {run.code} with no failed test"
+    )
+    return "unscored", f"{what} {error[:160]}".strip()
+
+
+def confirm(outcome: str, reason: str, control: Run) -> tuple[str, str]:
+    """A catch counts only if the same tests pass without the mutant."""
+    if outcome != "caught" or control.clean:
+        return outcome, reason
+    broken = [*control.failed, *control.errored]
+    detail = broken[0] if broken else f"exit {control.code}"
+    return "unscored", f"the same tests do not pass without the mutant: {detail}"
 
 
 # --- running tests in a copy ------------------------------------------------
@@ -280,8 +301,7 @@ def run_pytest(
     namespace: str,
     timeout: float,
     extra_env: Mapping[str, str] | None = None,
-) -> tuple[int | None, list[str], list[str], str]:
-    """``(exit code or None on timeout, passed, failed, output tail)``."""
+) -> Run:
     log = copy_root / ".mutation-probe.log"
     log.unlink(missing_ok=True)
     backend = copy_root / BACKEND
@@ -307,17 +327,17 @@ def run_pytest(
             ).returncode
         except subprocess.TimeoutExpired:
             code = None
-    outcomes: dict[str, set[str]] = {"PASS": set(), "FAIL": set()}
+    outcomes: dict[str, set[str]] = {"PASS": set(), "FAIL": set(), "ERROR": set()}
     if log.exists():
         for line in log.read_text(encoding="utf-8").splitlines():
             outcome, _, nodeid = line.partition(" ")
             outcomes[outcome].add(nodeid)
-    failed = sorted(outcomes["FAIL"])
-    return (
+    return Run(
         code,
-        sorted(outcomes["PASS"] - outcomes["FAIL"]),
-        failed,
-        output.read_text(errors="replace")[-4000:],
+        passed=sorted(outcomes["PASS"] - outcomes["FAIL"] - outcomes["ERROR"]),
+        failed=sorted(outcomes["FAIL"]),
+        errored=sorted(outcomes["ERROR"]),
+        output=output.read_text(errors="replace")[-4000:],
     )
 
 
@@ -352,7 +372,7 @@ def run_baseline(
 ) -> tuple[dict[str, dict[int, set[str]]], set[str], list[str]]:
     """``(coverage, passing tests, tests that failed once but pass alone)``."""
     data_file = copy_root / ".mutation-coverage"
-    code, passed, failed, tail = run_pytest(
+    run = run_pytest(
         copy_root,
         [
             *SUITE_ARGS,
@@ -367,21 +387,23 @@ def run_baseline(
         timeout=timeout,
         extra_env={"COVERAGE_FILE": str(data_file)},
     )
-    if code not in (0, 1) or not passed:
-        raise MutationError(f"the suite did not run in the scratch copy (exit {code}):\n{tail}")
-    if failed:
-        again, _, still_failing, tail = run_pytest(
+    if run.code not in (0, 1) or not run.passed:
+        raise MutationError(f"the suite did not run in the scratch copy (exit {run.code}):\n{run.output}")
+    broken = sorted({*run.failed, *run.errored})
+    if broken:
+        again = run_pytest(
             copy_root,
-            [_argfile(copy_root, failed)],
+            [_argfile(copy_root, broken)],
             namespace=f"{namespace}base",
             timeout=timeout,
         )
-        if again != 0 or still_failing:
-            raise MutationError(f"tests fail without any mutant (exit {again}): {still_failing or failed}\n{tail}")
+        if not again.clean:
+            still = [*again.failed, *again.errored] or broken
+            raise MutationError(f"tests fail without any mutant (exit {again.code}): {still}\n{again.output}")
     coverage = read_coverage(data_file, copy_root / BACKEND)
     if not coverage:
         raise MutationError("the coverage run recorded no line of src")
-    return coverage, set(passed), failed
+    return coverage, set(run.passed), broken
 
 
 # --- measurement ------------------------------------------------------------
@@ -438,15 +460,22 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
         target = copies[index] / BACKEND / site.path
         try:
             tests = covering_tests(site, coverage)
+
+            def run() -> Run:
+                return run_pytest(
+                    copies[index],
+                    [_argfile(copies[index], tests), "-x"],
+                    namespace=f"{namespace}{index}",
+                    timeout=args.mutant_timeout,
+                )
+
             target.write_bytes(apply(source[site.path], site))
-            code, _, failed, output = run_pytest(
-                copies[index],
-                [_argfile(copies[index], tests), "-x"],
-                namespace=f"{namespace}{index}",
-                timeout=args.mutant_timeout,
-            )
-            outcome, reason = classify(code, failed, output)
-            return Verdict(site, outcome, len(tests), reason, failed)
+            mutated = run()
+            outcome, reason = classify(mutated)
+            if outcome == "caught":
+                target.write_bytes(source[site.path])
+                outcome, reason = confirm(outcome, reason, run())
+            return Verdict(site, outcome, len(tests), reason, mutated.failed)
         finally:
             target.write_bytes(source[site.path])
             free.put(index)
@@ -460,19 +489,6 @@ def measure(args: argparse.Namespace, work: Path) -> dict[str, Any]:
                 f"{verdict.site.path}:{verdict.site.line} {verdict.site.kind}",
                 flush=True,
             )
-
-    # Control: the tests that "caught" a mutant must pass without it.
-    catching = sorted({nodeid for v in verdicts for nodeid in v.failed})
-    if catching:
-        control, ran, broken_anyway, tail = run_pytest(
-            copies[0],
-            [_argfile(copies[0], catching)],
-            namespace=f"{namespace}ctl",
-            timeout=args.suite_timeout,
-        )
-        if control not in (0, 1) or not (ran or broken_anyway):
-            raise MutationError(f"the control run of the catching tests did not run (exit {control}):\n{tail}")
-        void_unreliable(verdicts, broken_anyway)
 
     return build_report(
         verdicts,
@@ -566,7 +582,11 @@ def render_markdown(
     out = [
         "# Mutation sample\n",
         f"Caught {total['caught']} of {total['scored']} scored mutants "
-        f"({_rate(total)}); {total['unscored']} unscored. Seed {report['seed']}, "
+        f"({_rate(total)}); {total['unscored']} unscored. Floor, with every unscored "
+        f"mutant counted as missed: {total['caught']} of "
+        f"{total['scored'] + total['unscored']} sampled "
+        f"({_rate({'caught': total['caught'], 'scored': total['scored'] + total['unscored']})}). "
+        f"Seed {report['seed']}, "
         f"{report['per_domain']} per domain, {report['suite_tests']} passing tests in "
         f"the suite, {report['seconds']['total']} s "
         f"(coverage run {report['seconds']['baseline']} s).\n",

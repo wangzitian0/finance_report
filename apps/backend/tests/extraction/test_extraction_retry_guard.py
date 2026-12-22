@@ -608,7 +608,6 @@ async def test_extraction_brokerage_retries_preserves_best_verdict_and_wall_cloc
     assert not issubclass(ParseWallClockTimeoutError, RetryableStatementIngestionError)
 
 
-@pytest.mark.uc("UC-07")
 async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_mapping():
     """#2964: High thinking omits temperature/do_sample, respects 6-page cap, uses JPEG fallback, and maps CSV."""
     import json

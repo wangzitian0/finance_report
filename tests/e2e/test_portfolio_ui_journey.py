@@ -8,7 +8,6 @@ from playwright.async_api import Page, expect
 from tests.e2e._journey_helpers import get_url, setup_runner_page
 
 
-@pytest.mark.uc("UC-35")
 @pytest.mark.e2e
 async def test_portfolio_trade_price_override_holdings_and_schedule(page: Page) -> None:
     """Compact core_e2e proof: /portfolio?panel=trade -> ?panel=prices -> HoldingsTable & InvestmentPerformanceSchedule."""

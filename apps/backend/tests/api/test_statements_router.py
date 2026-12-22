@@ -929,7 +929,6 @@ async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliat
     assert body["caliber_reconciliation"]["discrepancy_pages"] == [2]
 
 
-@pytest.mark.uc("UC-12")
 async def test_upload_receipt_image_persists_uploaded_document(
     client: AsyncClient, db, monkeypatch, storage_stub, test_user
 ) -> None:

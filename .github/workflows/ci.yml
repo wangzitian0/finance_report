@@ -671,18 +671,22 @@ jobs:
       - name: Fetch the test board of main
         id: board_fetch
         continue-on-error: true
+        timeout-minutes: 3
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           apps/backend/.venv/bin/python -m common.testing.board_baseline \
             --repo "$GITHUB_REPOSITORY" --current-run "$GITHUB_RUN_ID" \
-            --out-dir "$RUNNER_TEMP/test-board-main"
+            --out-dir "$RUNNER_TEMP/test-board-main" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Report the test board
         id: board_report
         continue-on-error: true
+        timeout-minutes: 5
         if: ${{ !cancelled() }}
+        shell: bash
         run: |
           out="$RUNNER_TEMP/test-board"
           for tool in uc_report false_green; do
@@ -692,12 +696,13 @@ jobs:
             fi
             apps/backend/.venv/bin/python -m "common.testing.$tool" \
               --json "$out/$tool.json" --markdown "$out/$tool.md" "${previous[@]}"
-            cat "$out/$tool.md" >> "$GITHUB_STEP_SUMMARY"
+            tee -a "$GITHUB_STEP_SUMMARY" < "$out/$tool.md"
           done
 
       - name: Upload the test board
         id: board_upload
         continue-on-error: true
+        timeout-minutes: 3
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:

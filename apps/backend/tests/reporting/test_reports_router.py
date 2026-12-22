@@ -468,7 +468,6 @@ async def test_credit_card_only_user_cash_flow_keeps_empty_custody_set(client, d
     assert "cash_identity_missing" in payload["proof_reasons"]
 
 
-@pytest.mark.uc("UC-29")
 async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_and_package(
     client, db: AsyncSession, test_user
 ) -> None:

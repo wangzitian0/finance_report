@@ -1,7 +1,8 @@
 """pytest plugin of ``mutation_report``: who ran, and which copy was imported.
 
-Loaded with ``-p common.testing.mutation_probe``. It appends ``PASS <nodeid>`` or
-``FAIL <nodeid>`` to ``$MUTATION_PROBE_LOG``, and stops the run when ``src`` is
+Loaded with ``-p common.testing.mutation_probe``. It appends ``PASS <nodeid>``,
+``FAIL <nodeid>`` (the test itself failed) or ``ERROR <nodeid>`` (its setup or
+teardown did) to ``$MUTATION_PROBE_LOG``, and stops the run when ``src`` is
 imported from anywhere but ``$MUTATION_SOURCE_ROOT``: a mutant that the tests
 never import would be reported as a survivor.
 
@@ -42,7 +43,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if not log:
         return
     if report.failed:
-        outcome = "FAIL"
+        outcome = "FAIL" if report.when == "call" else "ERROR"
     elif report.when == "call" and report.passed:
         outcome = "PASS"
     else:

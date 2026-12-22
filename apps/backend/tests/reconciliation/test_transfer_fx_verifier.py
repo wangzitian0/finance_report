@@ -62,7 +62,7 @@ def test_verify_fx_transfer_conservation_blocks_outlier_rate():
     assert verdict.reason_code == "fx_implied_rate_out_of_tolerance"
 
 
-@pytest.mark.uc("UC-24", "UC-25")
+@pytest.mark.uc("UC-24")
 def test_verify_split_conservation_payroll_and_mortgage():
     # Net bank inflow 4000 = Gross 5000 CREDIT - Tax 400 DEBIT - Pension 600 DEBIT
     payroll = verify_split_conservation(

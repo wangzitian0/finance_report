@@ -105,7 +105,7 @@ async def test_journal_unbalanced_rejection_then_balanced_post(page: Page) -> No
     await expect(page.get_by_text(memo_text)).to_be_visible(timeout=15000)
 
 
-@pytest.mark.uc("UC-26", "UC-48")
+@pytest.mark.uc("UC-26")
 @pytest.mark.e2e
 async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     page: Page,

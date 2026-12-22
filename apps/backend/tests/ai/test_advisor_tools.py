@@ -35,7 +35,6 @@ from src.llm.extension.agent import CallSite, iterate_text
 from tests.factories import UserFactory
 
 
-@pytest.mark.uc("UC-50")
 async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools(db: AsyncSession, test_user) -> None:
     other_user = UserFactory.build()
     db.add(other_user)
