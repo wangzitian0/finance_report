@@ -200,8 +200,6 @@ async def test_http_checks(make_check, name: str, outcomes: list[tuple[object, b
 
 
 async def test_database_and_object_storage_checks() -> None:
-    from src.database import engine as shared_engine
-
     injected = MagicMock(dispose=AsyncMock())
     injected.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
     with patch("src.runtime.extension.adapters.create_async_engine") as create_fn:
@@ -215,21 +213,6 @@ async def test_database_and_object_storage_checks() -> None:
     )
     create_fn.assert_not_called()
     injected.dispose.assert_not_awaited()
-
-    shared_mock = MagicMock(url=shared_engine.url, dispose=AsyncMock())
-    shared_mock.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
-    with (
-        patch("src.database.engine", shared_mock),
-        patch("src.runtime.extension.adapters.create_async_engine") as create_fn,
-    ):
-        ok_shared = await DatabaseCheck(shared_engine.url.render_as_string(hide_password=False)).probe()
-    assert (ok_shared.name, ok_shared.ok, ok_shared.detail) == (
-        "database",
-        True,
-        "Connection successful",
-    )
-    create_fn.assert_not_called()
-    shared_mock.dispose.assert_not_awaited()
 
     eng = MagicMock(dispose=AsyncMock())
     eng.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())

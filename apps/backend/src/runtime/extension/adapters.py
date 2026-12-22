@@ -12,8 +12,8 @@ from infra2_sdk.service import ProbeResult
 from infra2_sdk.storage import Redis, S3
 from infra2_sdk.telemetry import redact
 from sqlalchemy import text
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -34,7 +34,11 @@ def _absent(name: str, detail: str = "Not configured", start: float | None = Non
 
 
 class DatabaseCheck:
-    """Postgres reachability via `SELECT 1`, reusing the shared pooled engine when URLs match."""
+    """Postgres reachability via `SELECT 1`, on a connection of its own.
+
+    The check takes no connection from the pool of the requests. With all 15 in use, it waited in that queue and
+    reported the database as down (Staging, 2026-12-22 16:26 UTC: more than 20 requests waited).
+    """
 
     name = "database"
 
@@ -48,13 +52,8 @@ class DatabaseCheck:
         owns_engine = False
         try:
             if engine is None:
-                from src.database import engine as shared_engine
-
-                if make_url(self._database_url) == shared_engine.url:
-                    engine = shared_engine
-                else:
-                    engine = create_async_engine(self._database_url, echo=False, hide_parameters=True)
-                    owns_engine = True
+                engine = create_async_engine(self._database_url, echo=False, hide_parameters=True, poolclass=NullPool)
+                owns_engine = True
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
             return _ok(self.name, "Connection successful", start)
