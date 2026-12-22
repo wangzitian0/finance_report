@@ -811,7 +811,10 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # A step that runs out of time fails the job, which continue-on-error covers.
+      # A job that runs out of time is cancelled, which may leave the run not green.
       - name: Write the build cache
+        timeout-minutes: 15
         run: bash common/testing/image_stack.sh cache
 
   # The only job that pushes a :<sha7> image, and only when every planned lane passed:
