@@ -17,6 +17,7 @@ from src.database import (
     split_postgresql_ddl,
 )
 from src.identity.extension.sql import User
+from src.runtime import DatabaseCheck
 from tests.conftest import _DIRTY_TABLES, _cleanup_dirty_tables
 
 
@@ -97,6 +98,21 @@ async def test_test_infra_3176_a_committed_row_is_cleaned_before_the_next_test(
         assert await _count_users(db_engine, user_id) == 0
     finally:
         await second.dispose()
+
+
+async def test_health_database_check_answers_while_the_request_pool_is_full(
+    db_engine, test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request pool with no free connection does not report the database as down."""
+    requests = create_app_engine(test_database_url, pool_size=1, max_overflow=0, pool_timeout=0.2)
+    monkeypatch.setattr(database, "engine", requests)
+    try:
+        async with requests.connect():
+            result = await DatabaseCheck(test_database_url).probe()
+    finally:
+        await requests.dispose()
+
+    assert (result.ok, result.detail) == (True, "Connection successful")
 
 
 #: One page of the frontend sends about 10 API calls at the same time (measured in #3347).
