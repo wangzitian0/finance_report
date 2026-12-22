@@ -153,6 +153,7 @@ async def test_workflow_contract_and_routes() -> None:
     }
 
 
+@pytest.mark.uc("UC-11")
 async def test_workflow_status_endpoint_returns_priority_summaries(
     public_client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
@@ -478,6 +479,7 @@ async def test_workflow_event_patch_is_user_scoped(
     )
 
 
+@pytest.mark.uc("UC-11")
 async def test_sync_derived_events_and_session_timeline(client: AsyncClient, db: AsyncSession, test_user: User) -> None:
     stmt = await _make_statement(db, test_user.id, original_filename="idempotent.csv", file_hash="d" * 64)
     await db.commit()

@@ -27,6 +27,7 @@ def test_verify_same_currency_transfer_flags_mismatch():
     assert verdict.reason_code == "same_currency_transfer_mismatch"
 
 
+@pytest.mark.uc("UC-30")
 def test_verify_fx_transfer_conservation_computes_realized_fx_gain_loss():
     verdict = verify_fx_transfer_conservation(
         out_amount=Decimal("1000.00"),
@@ -61,6 +62,7 @@ def test_verify_fx_transfer_conservation_blocks_outlier_rate():
     assert verdict.reason_code == "fx_implied_rate_out_of_tolerance"
 
 
+@pytest.mark.uc("UC-24", "UC-25")
 def test_verify_split_conservation_payroll_and_mortgage():
     # Net bank inflow 4000 = Gross 5000 CREDIT - Tax 400 DEBIT - Pension 600 DEBIT
     payroll = verify_split_conservation(

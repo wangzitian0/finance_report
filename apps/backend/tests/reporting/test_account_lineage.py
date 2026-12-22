@@ -11,6 +11,7 @@ from src.reporting import ReportError, generate_balance_sheet, generate_income_s
 from tests.reporting._report_fixtures import post_pair, seed_accounts
 
 
+@pytest.mark.uc("UC-48")
 async def test_account_lineage_returns_posted_contributing_lines(db: AsyncSession, test_user) -> None:
     cash, income, expense = await seed_accounts(
         db,

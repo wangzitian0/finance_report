@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from uuid import uuid4
 
 from httpx import AsyncClient
@@ -101,6 +102,7 @@ async def test_own_parent_create_update_succeeds_and_self_parent_rejected(client
     assert self_resp.status_code == 400
 
 
+@pytest.mark.uc("UC-03")
 async def test_multihop_parent_cycle_rejected_and_delete_referenced_account_returns_409(
     client: AsyncClient,
 ) -> None:

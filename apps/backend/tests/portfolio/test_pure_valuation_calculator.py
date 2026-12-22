@@ -11,6 +11,7 @@ from src.portfolio.base.valuation_calculator import (
 pytestmark = pytest.mark.no_db
 
 
+@pytest.mark.uc("UC-38")
 def test_allocation_breakdown_aggregates_sorts_and_handles_empty() -> None:
     empty = calculate_allocation_breakdown([])
     breakdown = calculate_allocation_breakdown(

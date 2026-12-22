@@ -65,6 +65,7 @@ async def _seed_suggestion(
     return cls
 
 
+@pytest.mark.uc("UC-18")
 async def test_extraction_post_ai_feedback_persists_accept_and_edit_accept(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:

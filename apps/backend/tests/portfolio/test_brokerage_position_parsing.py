@@ -485,6 +485,7 @@ def _import_svc() -> BrokeragePositionImportService:
     return BrokeragePositionImportService(position_reconciler=PositionService().reconcile_positions)
 
 
+@pytest.mark.uc("UC-32")
 async def test_import_interactive_brokers_positions_idempotently_reconciles(db, test_user):
     service = _import_svc()
     payload = {
@@ -813,6 +814,7 @@ async def test_statement_scoped_brokerage_import_and_account_link(client, db, te
     )
 
 
+@pytest.mark.uc("UC-32")
 async def test_statement_import_flows_to_holdings_and_balance_sheet(client, db, test_user):
     stmt = await _seed_statement(
         db,

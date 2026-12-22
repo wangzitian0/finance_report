@@ -79,6 +79,7 @@ from tests.statement_ingestion import posting_dependencies
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.uc("UC-27")
 async def test_s1_review_required_unclassified_card_and_sequential_transfer_clearing(
     db: AsyncSession, test_user
 ) -> None:

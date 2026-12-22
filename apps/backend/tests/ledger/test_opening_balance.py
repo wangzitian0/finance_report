@@ -60,6 +60,7 @@ async def test_opening_balances_and_single_asset_equity_offset(client: AsyncClie
     assert bs2["is_balanced"] is True and Decimal(bs2["total_assets"]) == Decimal("18000.00")
 
 
+@pytest.mark.uc("UC-04")
 @pytest.mark.parametrize(
     "case", ["unknown", "prior_activity", "non_base", "acct_mismatch", "system", "equity_mismatch"]
 )

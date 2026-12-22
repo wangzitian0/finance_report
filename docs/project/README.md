@@ -1,6 +1,6 @@
 # Project Overview
 
-Package specifications live in [common/readme.md](../../common/readme.md) (`common/<pkg>/readme.md`), and end-to-end business journeys are verified in `tests/e2e/` and `tests/benchmarks/`. Live delivery status lives in GitHub issues and CI outputs.
+Package specifications live in [common/readme.md](../../common/readme.md) (`common/<pkg>/readme.md`), the user cases are listed in [`common/meta/data/user_cases.yaml`](../../common/meta/data/user_cases.yaml), and end-to-end business journeys are verified in `tests/e2e/` and `tests/benchmarks/`. Live delivery status lives in GitHub issues and CI outputs.
 
 ## Current Milestone: Usable
 

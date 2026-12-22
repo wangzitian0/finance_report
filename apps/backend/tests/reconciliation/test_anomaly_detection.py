@@ -1,3 +1,4 @@
+import pytest
 from datetime import date, timedelta
 from decimal import Decimal
 from src.extraction import TransactionDirection
@@ -7,6 +8,7 @@ from tests.factories import AtomicTransactionFactory
 OUT = TransactionDirection.OUT
 
 
+@pytest.mark.uc("UC-49")
 async def test_detect_large_amount_anomaly(db, test_user):
     for i in range(30):
         await AtomicTransactionFactory.create_async(
@@ -95,6 +97,7 @@ async def test_detect_weekend_large_anomaly(db, test_user):
     assert "WEEKEND_LARGE" in types
 
 
+@pytest.mark.uc("UC-49")
 async def test_detect_frequency_spike(db, test_user):
     today = date.today()
     for i in range(6):

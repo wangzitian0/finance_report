@@ -94,6 +94,7 @@ async def test_balance_sheet_equation_and_provenance(db: AsyncSession, chart_of_
     assert (inc["income"][0]["provenance"], inc["expenses"][0]["provenance"]) == ("imported", "derived")
 
 
+@pytest.mark.uc("UC-42")
 async def test_reporting_dashboard_fixture_exact_totals(db: AsyncSession, chart_of_accounts, test_user_id) -> None:
     cash, liability, equity, income, expense = chart_of_accounts
     db.add_all(

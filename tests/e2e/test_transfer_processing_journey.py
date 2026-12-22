@@ -98,6 +98,7 @@ async def _run_transfer_pair(
     return [(acc_id, stmt_id, parsed) for acc_id, stmt_id, parsed, _, _ in parsed_items]
 
 
+@pytest.mark.uc("UC-27", "UC-28")
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_transfer_between_accounts_clears_through_processing(

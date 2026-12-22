@@ -169,6 +169,7 @@ async def test_portfolio_currency_conversion_and_missing_fx_errors(db: AsyncSess
         await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
 
 
+@pytest.mark.uc("UC-37")
 async def test_balance_sheet_restricted_exclusion_and_valuation_gap_warning(db: AsyncSession, test_user) -> None:
     rep_date = date(2025, 3, 31)
     await seed_valuations(

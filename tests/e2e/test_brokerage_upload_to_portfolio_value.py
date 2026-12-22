@@ -116,6 +116,7 @@ def _assert_portfolio_market_valuation_covered(
     ), msg
 
 
+@pytest.mark.uc("UC-32")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

@@ -35,6 +35,7 @@ from tests.extraction._statement_run_helpers import (
 )
 
 
+@pytest.mark.uc("UC-08")
 @pytest.mark.parametrize(
     ("file_hash", "declared", "txns", "check_key"),
     [

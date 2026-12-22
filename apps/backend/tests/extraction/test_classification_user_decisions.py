@@ -125,6 +125,7 @@ async def test_extraction_classification_hardening_7_user_feedback_survives_newe
     assert (effect, await _states(db, txn)) == (expected_effect, {(tc.POLICY_RULE_NAME, 1): expected_state})
 
 
+@pytest.mark.uc("UC-18")
 async def test_extraction_classification_hardening_7_reject_retires_all_and_correction_logs_and_reader(db, test_user):
     txn1 = await _txn(db, test_user, "SHOP 1")
     await _row(db, test_user, txn1, version=1, status=ClassificationStatus.APPLIED, category="DINING", score=92)

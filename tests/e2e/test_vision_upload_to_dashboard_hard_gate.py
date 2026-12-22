@@ -17,6 +17,7 @@ from tests.e2e._journey_helpers import (
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "csv_envelope_hard_gate_statement.csv"
 
 
+@pytest.mark.uc("UC-05", "UC-13", "UC-42")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

@@ -905,6 +905,7 @@ async def test_portfolio_summary_falls_back_to_ledger_dividend_income_ytd(
     assert (resp.status_code, resp.json()["dividend_income_ytd"]) == (200, "200.00")
 
 
+@pytest.mark.uc("UC-33")
 async def test_record_trade_buy_sell_lifecycle_creates_lots_journal_and_realized_route(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:

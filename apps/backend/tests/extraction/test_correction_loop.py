@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from decimal import Decimal
 from uuid import uuid4
 
@@ -64,6 +65,7 @@ def test_corpus_and_replay_low_confidence_reduction():
     ) == (2, 1, Decimal("1"), Decimal("0.5"), True, 0, True, False)
 
 
+@pytest.mark.uc("UC-20")
 async def test_service_builds_corpus_and_replays(client, db, test_user):
     empty_resp = await client.get("/statements/correction-loop/replay")
     assert (

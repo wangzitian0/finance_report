@@ -207,6 +207,7 @@ _MESSAGES_FOR_THE_MODEL = (
 )
 
 
+@pytest.mark.uc("UC-50")
 @pytest.mark.parametrize("message", _MESSAGES_FOR_THE_MODEL)
 async def test_a_message_is_never_refused_by_a_keyword_list(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch, message: str
@@ -290,6 +291,7 @@ async def test_chat_stream_preserves_benign_numeric_and_cjk_questions(
     assert len(calls) == 1 and calls[0][-1]["content"] == message
 
 
+@pytest.mark.uc("UC-50")
 def test_prompt_states_the_rules_in_priority_order() -> None:
     prompt = get_ai_advisor_prompt({}, language="en")
     assert "the rule with the lower number wins" in prompt

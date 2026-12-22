@@ -51,6 +51,7 @@ async def test_accounts_endpoints(client: AsyncClient, db: AsyncSession, test_us
     assert account["id"] not in {item["id"] for item in (await client.get("/accounts")).json()["items"]}
 
 
+@pytest.mark.uc("UC-03")
 async def test_system_accounts_cannot_be_updated_or_deleted(client: AsyncClient, db: AsyncSession, test_user) -> None:
     sys_account = await get_or_create_processing_account(db, test_user.id, currency="SGD")
     await db.commit()

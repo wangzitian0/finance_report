@@ -1,3 +1,4 @@
+import pytest
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -36,6 +37,7 @@ from src.reporting.extension.package_document import PackageAssembler
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 
 
+@pytest.mark.uc("UC-45")
 async def test_flow26_cash_flow_direct_method_invariants(db: AsyncSession, test_user: User) -> None:
     cash_hand, cash_bank, eq, rev, off, equip, inv, cap_gain, loan = await seed_accounts(
         db,
@@ -559,6 +561,7 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
     assert "statement_continuity_gap" in {b.code for b in readiness.blockers}
 
 
+@pytest.mark.uc("UC-29")
 async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:
     """Credit card repayment through 1199 Processing -> LIABILITY classifies as Financing, never Unclassified."""
     from src.ledger import (

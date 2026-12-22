@@ -69,6 +69,7 @@ def _line_total_matching(lines: list[dict], *, key: str, value: str, exact: bool
     return line_total(matches)
 
 
+@pytest.mark.uc("UC-37", "UC-42")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

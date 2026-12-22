@@ -23,6 +23,7 @@ async def test_everyday_user_shell(authenticated_page: Page) -> None:
     assert await nav.get_by_role("link", name="Journal").count() == 0
 
 
+@pytest.mark.uc("UC-40", "UC-42")
 @pytest.mark.e2e
 async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: Page) -> None:
     page = authenticated_page_unique

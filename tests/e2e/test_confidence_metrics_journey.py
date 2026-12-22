@@ -31,6 +31,7 @@ LOW_CONFIDENCE_CSV_HEADER = (
 DISPOSITIONS = {"salary credit acme": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY")}
 
 
+@pytest.mark.uc("UC-20")
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_unique: Page, record_property) -> None:

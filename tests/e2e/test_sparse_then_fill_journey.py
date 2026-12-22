@@ -119,6 +119,7 @@ async def _gap_equity_balance(
     return abs(Decimal(str(gap_line["amount"])))
 
 
+@pytest.mark.uc("UC-06", "UC-42", "UC-45")
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_arrive(

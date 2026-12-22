@@ -156,6 +156,7 @@ async def _opening_equity_count(db, user_id) -> int:
     )
 
 
+@pytest.mark.uc("UC-04")
 async def test_auto_approve_posts_validated_opening_balance_and_skips_zero(db, test_user):
     stmt = await _parse_and_auto_post(db, test_user, _drawdown_payload(), "open-1")
     inc = await generate_income_statement(

@@ -168,6 +168,7 @@ async def test_balance_sheet_basis_carries_zero_ledger_cost_without_a_purchase(d
     )
 
 
+@pytest.mark.uc("UC-35")
 async def test_recorded_purchase_gives_the_cost_and_a_later_snapshot_keeps_it(db, test_user):
     cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
     broker = Account(user_id=test_user.id, name="Moomoo", type=AccountType.ASSET, currency="SGD")
@@ -677,6 +678,7 @@ async def test_3tier_point_in_time_holdings_trades_snapshots_performance_and_all
     assert timedelta(days=1).days == 1
 
 
+@pytest.mark.uc("UC-35")
 async def test_manual_price_override_precedence_over_synced_price_and_snapshot(db: AsyncSession, test_user) -> None:
     """Manual price overrides take priority #1 over synced stock prices and atomic snapshots."""
     from src.portfolio.extension.holdings import list_point_in_time_valued_positions

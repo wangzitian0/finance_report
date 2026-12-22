@@ -119,6 +119,7 @@ async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient
     ) == {JournalEntrySourceType.AUTO_PARSED, JournalEntrySourceType.USER_CONFIRMED}
 
 
+@pytest.mark.uc("UC-19")
 @pytest.mark.parametrize("case", ["outage", "setting_off", "observe"])
 async def test_outage_setting_off_and_observe_mode_do_not_post(
     client: AsyncClient, db, test_user, monkeypatch, case: str
@@ -159,6 +160,7 @@ async def test_outage_setting_off_and_observe_mode_do_not_post(
         ).first() is None
 
 
+@pytest.mark.uc("UC-19")
 async def test_policy_threshold_follows_the_setting(db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     on = await statement_disposition_policy_for_user(db, test_user.id)
@@ -251,6 +253,7 @@ async def test_weak_loan_posts_to_suspense_and_never_to_income_or_expense(
     ).first() is None
 
 
+@pytest.mark.uc("UC-19")
 async def test_high_confidence_statement_posts_when_parsed(db, test_user, monkeypatch):
     statement, bank = await create_statement_with_bank(
         db, test_user.id, "auto_parse_time", closing="85.00", confidence=95

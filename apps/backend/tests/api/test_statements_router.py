@@ -104,6 +104,7 @@ def _patch_parse_document(
     monkeypatch.setattr(statement_parsing_mod.ExtractionService, "materialize_extracted_slices", fake_materialize)
 
 
+@pytest.mark.uc("UC-09")
 async def test_upload_statement_duplicate(client: AsyncClient, monkeypatch, storage_stub, test_user):
     _patch_parse_document(monkeypatch, test_user.id)
     assert (await _post_upload(client, "statement.pdf", b"duplicate-statement")).status_code == status.HTTP_202_ACCEPTED
@@ -734,6 +735,7 @@ async def test_list_and_transactions_flow(client: AsyncClient, monkeypatch, stor
     ) == (1, statement_id, statement_id, 1, "Salary", 1)
 
 
+@pytest.mark.uc("UC-09")
 async def test_upload_statement_releases_db_transaction_during_s3_and_handles_concurrent_duplicate(
     client: AsyncClient, db, db_engine, monkeypatch, test_user
 ):
@@ -927,6 +929,7 @@ async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliat
     assert body["caliber_reconciliation"]["discrepancy_pages"] == [2]
 
 
+@pytest.mark.uc("UC-12")
 async def test_upload_receipt_image_persists_uploaded_document(
     client: AsyncClient, db, monkeypatch, storage_stub, test_user
 ) -> None:

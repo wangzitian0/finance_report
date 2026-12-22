@@ -29,6 +29,7 @@ async def test_reconciliation_workbench_surface_and_navigation(
         await expect(page.get_by_role("heading", name=heading, exact=True)).to_be_visible(timeout=15000)
 
 
+@pytest.mark.uc("UC-21")
 @pytest.mark.e2e
 async def test_reconciliation_unmatched_interactive_disposition(page: Page) -> None:
     stmt_id = await setup_runner_page(

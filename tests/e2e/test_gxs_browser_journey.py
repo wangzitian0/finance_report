@@ -31,6 +31,7 @@ DISPOSITIONS = {
 }
 
 
+@pytest.mark.uc("UC-05", "UC-13", "UC-21", "UC-42", "UC-45", "UC-46", "UC-48")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

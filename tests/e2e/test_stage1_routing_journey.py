@@ -166,6 +166,7 @@ async def _wait_for_auto_accept(
     )
 
 
+@pytest.mark.uc("UC-14", "UC-19")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical

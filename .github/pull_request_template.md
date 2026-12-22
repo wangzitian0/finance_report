@@ -8,6 +8,8 @@ Closes #<!-- issue number -->
 
 ## Linked Domain and User Cases
 
+<!-- User case ids: common/meta/data/user_cases.yaml -->
+
 | Field | Value |
 |-------|-------|
 | **Driving Domain** | `<domain>` (or `security` / `platform`) |

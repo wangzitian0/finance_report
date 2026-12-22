@@ -637,6 +637,7 @@ async def test_bench_cases_1_3_5_6_multistep_rollforwards(db: AsyncSession, test
     )
 
 
+@pytest.mark.uc("UC-06")
 async def test_flow_2_batch_multimonth_continuity_and_gap_detection(db: AsyncSession, test_user_id) -> None:
     acc_id, now = uuid4(), datetime.now(UTC)
     s1 = StatementCoverageRow(

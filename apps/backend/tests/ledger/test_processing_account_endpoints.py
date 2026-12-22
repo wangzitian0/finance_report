@@ -85,6 +85,7 @@ async def test_processing_summary_net_balance_and_paired_exclusion(
     )
 
 
+@pytest.mark.uc("UC-28")
 async def test_pending_excludes_fully_paired_and_lists_days_outstanding(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
