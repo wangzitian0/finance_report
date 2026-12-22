@@ -29,7 +29,13 @@ CSV = f"Date,Description,Debit Amount,Credit Amount\n2026-06-01,{TRANSFER_DESCRI
 
 
 @pytest.mark.usefixtures("review_path")
-@pytest.mark.parametrize("matched", [False, True])
+@pytest.mark.parametrize(
+    "matched",
+    [
+        pytest.param(False, marks=pytest.mark.no_ledger_journey(reason="Posting is refused: review is required")),
+        True,
+    ],
+)
 async def test_non_pnl_transfer_exclusion_behavior(db, test_user, monkeypatch, matched: bool) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     proposals = {

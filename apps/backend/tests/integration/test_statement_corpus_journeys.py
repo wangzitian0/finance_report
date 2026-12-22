@@ -130,6 +130,7 @@ async def _seed_and_accept_case(client, db, user_id, case: CorpusCase, prefix: s
     return approve_resp.json()["account_id"]
 
 
+@pytest.mark.no_ledger_journey(reason="Checks the corpus manifest file")
 def test_corpus_manifest_is_diverse():
     assert len(CORPUS_FINGERPRINTS) == len(set(CORPUS_FINGERPRINTS)) == 10
     cases = [load_corpus_case(fp) for fp in CORPUS_FINGERPRINTS]

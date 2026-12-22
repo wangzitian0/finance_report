@@ -138,6 +138,7 @@ async def test_seam1_edit_accept_posts_on_approval_and_rejects_duplicate_feedbac
     assert detail.get("status") == ClassificationStatus.APPLIED.value
 
 
+@pytest.mark.no_ledger_journey(reason="Parse retry: nothing is approved or posted")
 async def test_seam2_real_extraction_service_transient_llm_error_triggers_auto_retry(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,6 +233,7 @@ async def test_seam2_real_extraction_service_transient_llm_error_triggers_auto_r
     assert extract_runs[1].trigger is RunTrigger.AUTO_RETRY
 
 
+@pytest.mark.no_ledger_journey(reason="Row locking only")
 async def test_seam3_reconciliation_match_lock_does_not_block_atomic_txn_key_share(
     db: AsyncSession, db_engine, test_user
 ) -> None:
@@ -274,6 +276,7 @@ async def test_seam3_reconciliation_match_lock_does_not_block_atomic_txn_key_sha
         await session1.rollback()
 
 
+@pytest.mark.no_ledger_journey(reason="Review read error: nothing is posted")
 async def test_seam3_review_endpoint_reports_unverifiable_text_layer_on_read_error(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
@@ -299,6 +302,12 @@ async def test_seam3_review_endpoint_reports_unverifiable_text_layer_on_read_err
     assert "UNVERIFIABLE_TEXT_LAYER" in stmt_resp.json()["issue_codes"]
 
 
+@pytest.mark.known_invariant_gap(
+    "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
+    "articulation: balance sheet is not balanced (delta -135.00)",
+    reason="The journey books a USD line with no market rate: the cash flow refuses the period, and the balance sheet "
+    "answers with the USD account as 0.00, unbalanced, with a warning",
+)
 async def test_seam4_income_statement_forwards_fx_warnings_on_missing_unrealized_fx_rate(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
@@ -335,6 +344,7 @@ async def test_seam4_income_statement_forwards_fx_warnings_on_missing_unrealized
     assert any(w.get("type") == "missing_fx_revaluation_partial_skip" for w in warnings)
 
 
+@pytest.mark.no_ledger_journey(reason="Database failure of the report endpoints")
 async def test_seam4_reports_return_503_without_raw_sql_leak_on_db_error(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -365,6 +375,7 @@ async def test_seam4_reports_return_503_without_raw_sql_leak_on_db_error(
     assert "secret_internal_table" not in is_resp.text
 
 
+@pytest.mark.no_ledger_journey(reason="Chat suggestion timeout")
 async def test_seam4_chat_suggestions_degrades_to_200_on_timeout(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

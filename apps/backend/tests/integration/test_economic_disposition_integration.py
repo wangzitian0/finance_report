@@ -99,6 +99,10 @@ async def _add_leg(db: AsyncSession, txn: AtomicTransaction, entry: JournalEntry
     return m
 
 
+@pytest.mark.known_invariant_gap(
+    "processing_not_cleared: 100.00 SGD is still in transit",
+    reason="The journey ends with one transfer leg that no other leg pairs",
+)
 async def test_reconciliation_economic_disposition_2_and_3_uniqueness_and_concurrency(
     db: AsyncSession, db_engine, test_user
 ) -> None:
@@ -171,6 +175,7 @@ async def test_reconciliation_economic_disposition_2_and_3_uniqueness_and_concur
         ) == (1, 1)
 
 
+@pytest.mark.no_ledger_journey(reason="Pair persistence over draft entries")
 async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_trip(
     db: AsyncSession, test_user
 ) -> None:
@@ -260,6 +265,10 @@ async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_t
         entry_total_amount(mixed)
 
 
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta -100.00; unclassified cash -100.00, discrepancy 0.00)",
+    reason="The cash identity is guessed from account names, so one side of an own-account transfer is not cash",
+)
 async def test_reconciliation_economic_disposition_6_retry_and_phase_permutation_are_idempotent(
     db: AsyncSession, db_engine, test_user
 ) -> None:

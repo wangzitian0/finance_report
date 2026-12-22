@@ -413,6 +413,32 @@ def _lines(path: str, source: str, counter: str) -> list[int]:
     return [int(place.rsplit(":", 1)[1]) for place in found]
 
 
+def test_the_board_counts_journeys_that_break_or_skip_the_books_check(tmp_path: Path) -> None:
+    source = """
+    import pytest
+
+    @pytest.mark.known_invariant_gap("x", reason="r")
+    def test_broken():
+        pass
+
+    @pytest.mark.no_ledger_journey(reason="r")
+    def test_outside():
+        pass
+
+    def test_checked():
+        pass
+
+    @pytest.mark.parametrize("posts", [pytest.param(False, marks=pytest.mark.no_ledger_journey(reason="r")), True])
+    def test_one_case_outside(posts):
+        pass
+    """
+    path = "apps/backend/tests/integration/test_flow.py"
+    counters = _report(false_green, _board_repo(tmp_path / "repo", {path: source}))["counters"]
+    assert counters["journeys_with_a_broken_invariant"]["locations"] == [f"{path}::test_broken"]
+    outside = counters["integration_tests_without_the_books_check"]["locations"]
+    assert outside == [f"{path}:15", f"{path}::test_outside"]
+
+
 def test_counts_patches_of_product_code_only_in_journey_tests() -> None:
     source = """
         from unittest.mock import patch

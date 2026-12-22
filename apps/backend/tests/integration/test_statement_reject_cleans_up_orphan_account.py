@@ -72,6 +72,7 @@ async def _find_account(db, user_id, institution: str, last4: str) -> Account | 
     ).scalar_one_or_none()
 
 
+@pytest.mark.no_ledger_journey(reason="Account lifecycle of a parse: nothing is posted")
 async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(db, test_user):
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(return_value=_unreconciled_payload("DBS", "9911"))
@@ -132,6 +133,7 @@ async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(d
     )
 
 
+@pytest.mark.no_ledger_journey(reason="Parse without a database")
 async def test_no_db_session_skips_account_lifecycle_entirely():
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(return_value=_unreconciled_payload("DBS", "4242"))
