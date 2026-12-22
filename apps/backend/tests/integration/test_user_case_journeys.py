@@ -8,6 +8,7 @@ checked again after each test (``conftest.py``).
 import base64
 import hashlib
 import json
+import secrets
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -658,7 +659,8 @@ async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_call
     await _post_entry(client, "2026-05-31", rent, bank, "1500.00")
     # Another user's books for the same month must not reach the answer.
     signed_up = await public_client.post(
-        "/auth/register", json={"email": "neighbour@example.com", "name": "Neighbour", "password": "Passw0rd!2026"}
+        "/auth/register",
+        json={"email": "neighbour@example.com", "name": "Neighbour", "password": secrets.token_urlsafe(24)},
     )
     assert signed_up.status_code == 201, signed_up.text
     public_client.headers["Authorization"] = f"Bearer {signed_up.json()['access_token']}"
