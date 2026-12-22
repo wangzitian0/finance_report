@@ -1,4 +1,4 @@
-"""User-case journeys through the public API (UC-07, 16, 22, 25, 29, 35, 44, 50, and journeys without a mark).
+"""User-case journeys through the public API (UC-07, 16, 22, 29, 35, 44, 50, and journeys without a mark).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
 which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
@@ -685,6 +685,8 @@ async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_call
     # The question, then what the tool read for the model.
     assert len(asked) == 2
     assert asked[0] == question
+    # The instructions carry a summary of the books, and it is the caller's alone: 5000.00 - 1500.00 - 999.00.
+    assert '"equity": "SGD 2501.00"' in asked.requests[0][-1].instructions
     names = [name for name, _payload in events]
     assert len(names) >= 3, events
     assert (names[0], names[-1], set(names[1:-1])) == ("meta", "done", {"delta"}), events
@@ -703,17 +705,17 @@ async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_call
     assert await _balances(client) == before
 
 
-@pytest.mark.uc("UC-25")
 @pytest.mark.known_invariant_gap(
     "articulation: cash_flow_bridge_failed (delta -4000.00; unclassified cash -4000.00, discrepancy 0.00)",
-    reason="an entry that pays a loan and an expense at once gets no cash flow activity, not even per line",
+    reason="the lines of a manual entry carry no event type, so a principal repayment is not classed as financing",
 )
 async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_and_interest_as_expense(
     client: AsyncClient,
 ) -> None:
     """Two instalments of the same amount: the principal share grows as the interest share falls.
 
-    The borrower enters each split from the lender's schedule. The product computes no amortization schedule.
+    The borrower enters each split from the lender's schedule. No UC-25 mark: the product computes no amortization
+    schedule, so only the booking of a given split is proven.
     """
     bank = await _account(client, "DBS Savings", "ASSET")
     loan = await _account(client, "HDB Loan", "LIABILITY")
@@ -811,6 +813,7 @@ async def test_photographed_receipt_is_read_reviewed_and_booked(client: AsyncCli
     statement = uploaded.json()["id"]
 
     # The model was shown the photo itself.
+    # A picture without balances is read again, so the model is called more than once.
     assert len(asked) >= 1
     shown = [part.url for part in asked[0] if hasattr(part, "url")]
     assert shown == [f"data:image/png;base64,{base64.b64encode(photo).decode()}"]

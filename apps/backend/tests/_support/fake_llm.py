@@ -49,6 +49,8 @@ def install_fake_model(monkeypatch: pytest.MonkeyPatch, reply: Callable[[Any], s
     def respond(messages: Any, _info: Any) -> ModelResponse:
         sent.requests.append(list(messages))
         result = answer(messages[-1].parts[-1].content)
+        if isinstance(result, dict):
+            raise TypeError("a tool call is answered on streamed calls only")
         return ModelResponse(parts=[TextPart(result if isinstance(result, str) else "".join(map(str, result)))])
 
     async def respond_stream(messages: Any, _info: Any):
