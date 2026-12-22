@@ -46,6 +46,13 @@ test roots (``apps/backend/tests``, ``tests/e2e``, ``tests/tooling``).
 ``e2e_tests_no_stage_runs``
     Test functions under ``tests/e2e/`` that no CI step and no post-merge or
     scheduled hook selects (see ``test_inventory``).
+
+``journeys_with_a_broken_invariant``
+    Tests marked ``known_invariant_gap``: they pass although the books they
+    leave break a post-journey invariant, which the marker names exactly.
+
+``integration_tests_without_the_books_check``
+    Tests marked ``no_ledger_journey``.
 """
 
 from __future__ import annotations
@@ -67,6 +74,8 @@ COUNTERS = (
     "status_in_set_assertions",
     "all_without_size_assertion",
     "e2e_tests_no_stage_runs",
+    "journeys_with_a_broken_invariant",
+    "integration_tests_without_the_books_check",
 )
 
 _PATCH_CALLS = frozenset(
@@ -372,6 +381,11 @@ def build_report(root: Path, nodes: Sequence[TestNode], problems: Sequence[str] 
     found["e2e_tests_no_stage_runs"] = sorted(
         node.node_id for node in nodes if node.path.startswith(f"{test_inventory.E2E_TESTS}/") and not node.stages
     )
+    for name, mark in (
+        ("journeys_with_a_broken_invariant", "known_invariant_gap"),
+        ("integration_tests_without_the_books_check", "no_ledger_journey"),
+    ):
+        found[name] = sorted(node.node_id for node in nodes if mark in node.markers)
     return {
         "schema_version": SCHEMA_VERSION,
         "problems": sorted(set(problems)),
