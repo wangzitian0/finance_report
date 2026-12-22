@@ -236,7 +236,17 @@ app = FastAPI(
 )
 
 
-async def _check_database_probe() -> ProbeResult:
+def _check_database_probe() -> ProbeResult | Awaitable[ProbeResult]:
+    """The database check of `/health`. The SDK calls it on a thread of its own, as each other check.
+
+    A test session lives on the request loop, so the check of a test is handed back to the SDK to await there.
+    """
+    if app.dependency_overrides.get(get_db) or get_test_session_maker():
+        return _check_test_database()
+    return _boot_probe("_check_database")()
+
+
+async def _check_test_database() -> ProbeResult:
     if override := app.dependency_overrides.get(get_db):
         gen = override()
         try:
@@ -254,7 +264,7 @@ async def _check_database_probe() -> ProbeResult:
             return ProbeResult(name="database", ok=True, detail="ok", duration_ms=0.0)
         except Exception as exc:  # noqa: BLE001
             return ProbeResult(name="database", ok=False, detail=safe_error_message(exc), duration_ms=0.0)
-    return await asyncio.to_thread(_boot_probe("_check_database"))
+    return await Bootloader._check_database()
 
 
 def _boot_probe(method_name: str) -> Callable[[], ProbeResult]:
@@ -262,7 +272,8 @@ def _boot_probe(method_name: str) -> Callable[[], ProbeResult]:
 
     On the event loop of the requests, a check waits behind them. Under the E2E load, the three Prefect round
     trips of the workflow check took more than the 3 s bound while Prefect answered (Staging, 2026-12-22). The
-    SDK runs a sync check on a thread. The inner bound frees that thread when a dependency does not answer.
+    SDK runs a sync check on a thread. The inner bound cancels a database or Prefect call that does not answer.
+    The Redis and S3 clients call from a thread that no cancel reaches: their own socket timeouts end them.
     """
 
     def _run() -> ProbeResult:

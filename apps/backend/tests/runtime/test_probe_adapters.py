@@ -216,13 +216,14 @@ async def test_database_and_object_storage_checks() -> None:
 
     eng = MagicMock(dispose=AsyncMock())
     eng.connect.return_value.__aenter__.return_value = AsyncMock(execute=AsyncMock())
-    with patch("src.runtime.extension.adapters.create_async_engine", return_value=eng):
+    with patch("src.runtime.extension.adapters.create_async_engine", return_value=eng) as create_fn:
         assert (
             (ok := await DatabaseCheck("postgresql+asyncpg://postgres:secret123@127.0.0.1:5999/other").probe()).name,
             ok.ok,
             ok.detail,
         ) == ("database", True, "Connection successful")
     eng.dispose.assert_awaited_once()
+    assert create_fn.call_args.kwargs["connect_args"]["command_timeout"] == 30
 
     dsn = "postgresql+asyncpg://postgres:super_secret_password@127.0.0.1:5999/other"
     with patch("src.runtime.extension.adapters.create_async_engine", side_effect=Exception(f"failed {dsn}")):

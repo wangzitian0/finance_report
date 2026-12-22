@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -334,6 +336,7 @@ async def test_health_checks_keep_their_bound_while_the_request_loop_is_busy(mon
         return check
 
     monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
+    monkeypatch.setattr(main_module, "get_test_session_maker", lambda: None)
     for method, name in (
         ("_check_database", "database"),
         ("_check_s3", "object_storage"),
@@ -371,7 +374,43 @@ async def test_health_checks_keep_their_bound_while_the_request_loop_is_busy(mon
     )
 
 
-async def test_health_check_thread_ends_when_its_dependency_does_not_answer(monkeypatch) -> None:
+async def test_health_database_check_does_not_wait_for_the_default_executor(monkeypatch) -> None:
+    """Password hashing, S3 reads and PDF rendering share that executor. A full one is not a database fault."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from infra2_sdk.service import ProbeResult, init_service
+    from src import main as main_module
+    from src.boot import Bootloader
+
+    async def ok() -> ProbeResult:
+        return ProbeResult(name="database", ok=True, detail="OK")
+
+    monkeypatch.setattr(main_module, "get_test_session_maker", lambda: None)
+    monkeypatch.setattr(Bootloader, "_check_database", ok)
+    test_app = FastAPI()
+    init_service(
+        test_app,
+        "finance-report-backend",
+        checks={"database": main_module._check_database_probe},
+        check_timeout_seconds=1.0,
+        cache_seconds=0.0,
+    )
+    loop = asyncio.get_running_loop()
+    release = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(loop, "_default_executor", executor)
+        busy = loop.run_in_executor(None, release.wait)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
+                payload = (await client.get("/health")).json()
+        finally:
+            release.set()
+            await busy
+
+    assert payload["checks"]["database"]["detail"] == "ok"
+
+
+async def test_health_check_cancels_a_call_that_does_not_answer(monkeypatch) -> None:
     from src import main as main_module
     from src.boot import Bootloader
 

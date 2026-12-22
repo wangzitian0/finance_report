@@ -52,7 +52,16 @@ class DatabaseCheck:
         owns_engine = False
         try:
             if engine is None:
-                engine = create_async_engine(self._database_url, echo=False, hide_parameters=True, poolclass=NullPool)
+                from src.database import pool_options
+
+                # The session limits of the request engine: the boot check has no other bound.
+                engine = create_async_engine(
+                    self._database_url,
+                    echo=False,
+                    hide_parameters=True,
+                    poolclass=NullPool,
+                    connect_args=pool_options(self._database_url).get("connect_args", {}),
+                )
                 owns_engine = True
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
