@@ -666,9 +666,11 @@ jobs:
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
-      # The test board reports facts about the test suite. It has no threshold:
-      # only a crash of a tool fails these steps.
+      # The test board reports facts about the test suite. It is not a gate: a
+      # failed board step leaves the job green and the last step says so.
       - name: Fetch the test board of main
+        id: board_fetch
+        continue-on-error: true
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -678,6 +680,8 @@ jobs:
             --out-dir "$RUNNER_TEMP/test-board-main"
 
       - name: Report the test board
+        id: board_report
+        continue-on-error: true
         if: ${{ !cancelled() }}
         run: |
           out="$RUNNER_TEMP/test-board"
@@ -692,6 +696,8 @@ jobs:
           done
 
       - name: Upload the test board
+        id: board_upload
+        continue-on-error: true
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
@@ -699,6 +705,18 @@ jobs:
           path: ${{ runner.temp }}/test-board
           if-no-files-found: error
           overwrite: true
+
+      - name: Say that the test board is incomplete
+        if: >-
+          ${{ !cancelled() && (steps.board_fetch.outcome == 'failure' ||
+          steps.board_report.outcome == 'failure' || steps.board_upload.outcome == 'failure') }}
+        env:
+          OUTCOMES: >-
+            fetch=${{ steps.board_fetch.outcome }} report=${{ steps.board_report.outcome }}
+            upload=${{ steps.board_upload.outcome }}
+        run: |
+          echo "::warning::The test board is incomplete: $OUTCOMES"
+          echo "**Test board incomplete** ($OUTCOMES). A missing baseline or delta here does not mean no change." >> "$GITHUB_STEP_SUMMARY"
 
   browser-e2e-smoke:
     name: Browser E2E Smoke
