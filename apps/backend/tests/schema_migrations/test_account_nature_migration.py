@@ -339,7 +339,12 @@ async def test_migration_0088_turns_what_the_statement_heuristic_confirmed_into_
                             "status, created_at, updated_at) VALUES (:id, :user_id, :file_hash, :account_id, 'Bank', "
                             "'parsed', now(), now())"
                         ),
-                        {"id": uuid.uuid4(), "user_id": user_id, "file_hash": f"{index:064d}", "account_id": account_id},
+                        {
+                            "id": uuid.uuid4(),
+                            "user_id": user_id,
+                            "file_hash": f"{index:064d}",
+                            "account_id": account_id,
+                        },
                     )
 
         _alembic(url, "upgrade", SUGGESTION_REVISION)
