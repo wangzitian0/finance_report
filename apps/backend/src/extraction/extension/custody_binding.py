@@ -18,8 +18,11 @@ from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
+    PROCESSING_ACCOUNT_CODE,
     AccountCreate,
     AccountLike,
+    AccountNature,
     AccountType,
     account_service,
     cash_custody_account_ids_subquery,
@@ -282,6 +285,81 @@ async def resolve_cash_flow_custody_ids(
     return None
 
 
+_CUSTODY_ACCOUNT_CODES = ("AUTO-BANK", "AUTO-CARD")
+
+
+def _custody_account_code(account_type: AccountType) -> str:
+    return "AUTO-CARD" if account_type is AccountType.LIABILITY else "AUTO-BANK"
+
+
+def custody_account_nature(account_type: AccountType) -> AccountNature:
+    """What a statement's own account holds: debt on a credit card, or money."""
+    return AccountNature.CREDIT_CARD if account_type is AccountType.LIABILITY else AccountNature.CASH
+
+
+def custody_account_names(institution: str, account_last4: str | None) -> tuple[str, ...]:
+    """Every name of the custody account of one source identity. The first one is the name of a new account.
+
+    The other formats belong to accounts that older statement paths created. Every lookup accepts them.
+    """
+    institution = institution.strip()
+    last4 = (account_last4 or "").strip()
+    if not last4:
+        return (institution,)
+    return (f"{institution} ••{last4}", f"{institution} *{last4}")
+
+
+async def _lock_custody_identity(
+    db: AsyncSession, *, user_id: UUID, institution: str, account_last4: str, currency: str
+) -> None:
+    """Serialize every path that resolves or creates the custody account of one identity, until commit."""
+    identity = [str(user_id), institution.strip(), account_last4.strip(), currency]
+    lock_key = json.dumps(identity, separators=(",", ":"))
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"bank-custody:{lock_key}"}
+    )
+
+
+async def get_or_create_custody_account(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    institution: str,
+    account_last4: str | None,
+    currency: str,
+    account_type: AccountType,
+    description: str,
+) -> AccountLike:
+    """Resolve or create the cash account of a statement that has no custody binding of its own.
+
+    The bound account of the identity wins. Otherwise the account is found by any of its names. An investment
+    account is never taken, even when a broker has the same name as the institution.
+    """
+    currency = normalize_currency_code(currency)
+    if institution and account_last4:
+        await _lock_custody_identity(
+            db, user_id=user_id, institution=institution, account_last4=account_last4, currency=currency
+        )
+        bound = await find_bound_bank_custody_account(
+            db, user_id=user_id, institution=institution, account_last4=account_last4, currency=currency
+        )
+        if bound is not None and (bound.code or "").strip().upper() not in NON_CASH_ASSET_CODES:
+            return bound
+    name, *alias_names = custody_account_names(institution, account_last4)
+    return await account_service.get_or_create_named_account(
+        db,
+        user_id=user_id,
+        name=name,
+        alias_names=alias_names,
+        account_type=account_type,
+        currency=currency,
+        code=_custody_account_code(account_type),
+        nature=custody_account_nature(account_type),
+        description=description,
+        exclude_codes=(*sorted(NON_CASH_ASSET_CODES), PROCESSING_ACCOUNT_CODE),
+    )
+
+
 async def validate_custody_account(
     db: AsyncSession, *, user_id: UUID, account_id: UUID, currency: str | None
 ) -> AccountLike:
@@ -418,9 +496,8 @@ async def resolve_bank_custody(
     currency = normalize_currency_code(currency)
     if not institution or not account_last4 or not currency:
         raise ExtractionError("Bank custody requires exact institution, account suffix, and currency")
-    lock_key = json.dumps([str(user_id), institution, account_last4, currency], separators=(",", ":"))
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"bank-custody:{lock_key}"}
+    await _lock_custody_identity(
+        db, user_id=user_id, institution=institution, account_last4=account_last4, currency=currency
     )
     explicit = (
         await validate_custody_account(db, user_id=user_id, account_id=account_id, currency=currency)
@@ -457,27 +534,45 @@ async def resolve_bank_custody(
     account = explicit
     if account is None and history:
         account = await validate_custody_account(db, user_id=user_id, account_id=next(iter(history)), currency=currency)
-    created = account is None
+    created = False
     if account is None:
         if not create_if_missing:
             raise CustodyBindingNotEstablishedError(
                 "Account mapping required before posting. No established custody matches the source identity."
             )
-        account = await account_service.create_account(
+        names = custody_account_names(institution, account_last4)
+        # An account that a statement path created for this identity and no binding claims yet. An account that
+        # a user typed is taken only when the user selects it.
+        account = await account_service.find_named_account(
             db,
-            user_id,
-            AccountCreate(
-                name=f"{institution} ••{account_last4}",
-                type=account_type,
-                currency=currency,
-                code="AUTO-CARD" if account_type is AccountType.LIABILITY else "AUTO-BANK",
-            ),
+            user_id=user_id,
+            names=names,
+            account_type=account_type,
+            currency=currency,
+            nature=custody_account_nature(account_type),
+            only_codes=_CUSTODY_ACCOUNT_CODES,
+            exclude_account_ids=select(BankCustodyBinding.account_id).where(BankCustodyBinding.user_id == user_id),
         )
+        if account is None:
+            created = True
+            # In the caller's transaction: a rolled back source leaves no account behind.
+            account = await account_service.create_account(
+                db,
+                user_id,
+                AccountCreate(
+                    name=names[0],
+                    type=account_type,
+                    currency=currency,
+                    code=_custody_account_code(account_type),
+                ),
+                nature=custody_account_nature(account_type),
+            )
     binding = BankCustodyBinding(
         user_id=user_id, institution=institution, account_last4=account_last4, currency=currency, account_id=account.id
     )
     db.add(binding)
     await db.flush()
+    await account_service.suggest_nature_of_bound_account(db, account.id)
     return BankCustodyAllocation(account, binding, created, True)
 
 

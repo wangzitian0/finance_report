@@ -8,6 +8,9 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID
 
+#: The equity account that a manual valuation delta is posted against. Its lines restate a balance and move no money.
+VALUATION_RESERVE_ACCOUNT_NAME = "Valuation Adjustment Reserve"
+
 
 class ManualValuationComponentType(str, Enum):
     """Manual net-worth component classification owned by pricing."""

@@ -165,6 +165,7 @@ export interface components {
       currency: string;
       description?: string | null;
       name: string;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
       type: _S["AccountType"];
     };
@@ -191,6 +192,7 @@ export interface components {
       start_date?: string | null;
       total: string;
     };
+    AccountNature: "cash" | "cash_in_transit" | "listed_security" | "fund" | "restricted_compensation" | "property" | "investment_property" | "retirement_and_insurance" | "receivable" | "other_asset" | "tax_receivable" | "credit_card" | "loan" | "mortgage" | "tax_payable" | "other_liability" | "opening_balance" | "unexplained_gap" | "owner_equity" | "valuation_reserve" | "operating_income" | "interest_income" | "dividend_income" | "investment_gain" | "fx_gain" | "operating_expense" | "interest_expense" | "investment_fee" | "withholding_tax" | "investment_loss" | "fx_loss";
     AccountResponse: {
       balance?: string | null;
       code?: string | null;
@@ -201,7 +203,9 @@ export interface components {
       is_active: boolean;
       is_system: boolean;
       name: string;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
+      suggested_nature?: _S["AccountNature"] | null;
       type: _S["AccountType"];
       updated_at: string;
       user_id: string;
@@ -212,6 +216,7 @@ export interface components {
       description?: string | null;
       is_active?: boolean | null;
       name?: string | null;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
     };
     AdvisorSuggestion: {
@@ -1650,7 +1655,7 @@ export interface components {
       source_currency?: string | null;
       type: _S["AccountType"];
     };
-    ReportLineId: "assets.cash_and_cash_equivalents" | "assets.cash_in_transit" | "income.salary" | "income.investment_income" | "income.refunds" | "income.other" | "expenses.dining" | "expenses.groceries" | "expenses.transport" | "expenses.housing" | "expenses.utilities" | "expenses.shopping" | "expenses.healthcare" | "expenses.entertainment" | "expenses.travel" | "expenses.education" | "expenses.insurance" | "expenses.fees" | "expenses.other" | "assets.marketable_securities" | "assets.financial_assets_at_fair_value" | "assets.investments.funds" | "assets.restricted_compensation" | "assets.investment_property" | "assets.biological_assets" | "assets.manual_private_assets" | "liabilities.financial_liabilities" | "equity.fx_translation" | "income.dividends_and_interest" | "income.unrealized_investment_gain_loss" | "income.fair_value_change_in_financial_assets" | "income.fx_gain_loss" | "expenses.investment_fees" | "cash.ending_cash" | "investing.fees" | "cash.internal_transfers" | "notes.fund_liquidity" | "notes.tax_hooks" | "notes.restricted_asset_treatment" | "notes.manual_valuation_basis" | "notes.liability_coverage" | "notes.transfer_matching" | "notes.tax_relevant_items" | "notes.us_like_market_price_basis" | "notes.hk_like_fair_value_basis";
+    ReportLineId: "assets.cash_and_cash_equivalents" | "assets.cash_in_transit" | "income.salary" | "income.investment_income" | "income.refunds" | "income.other" | "expenses.dining" | "expenses.groceries" | "expenses.transport" | "expenses.housing" | "expenses.utilities" | "expenses.shopping" | "expenses.healthcare" | "expenses.entertainment" | "expenses.travel" | "expenses.education" | "expenses.insurance" | "expenses.fees" | "expenses.other" | "assets.marketable_securities" | "assets.financial_assets_at_fair_value" | "assets.investments.funds" | "assets.restricted_compensation" | "assets.investment_property" | "assets.biological_assets" | "assets.manual_private_assets" | "liabilities.financial_liabilities" | "equity.opening_balances" | "equity.owner_equity" | "equity.unexplained_balance_differences" | "equity.valuation_reserve" | "equity.fx_translation" | "income.dividends_and_interest" | "income.unrealized_investment_gain_loss" | "income.fair_value_change_in_financial_assets" | "income.fx_gain_loss" | "expenses.investment_fees" | "cash.ending_cash" | "investing.fees" | "cash.internal_transfers" | "notes.fund_liquidity" | "notes.tax_hooks" | "notes.restricted_asset_treatment" | "notes.manual_valuation_basis" | "notes.liability_coverage" | "notes.transfer_matching" | "notes.tax_relevant_items" | "notes.us_like_market_price_basis" | "notes.hk_like_fair_value_basis";
     ResolveCheckRequest: {
       action: string;
       note?: string | null;

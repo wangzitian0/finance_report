@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from src.ledger import (
     AccountBase,
     AccountCreate,
+    AccountNature,
     AccountType,
     AccountUpdate,
     CodeStr,
@@ -41,6 +42,8 @@ class AccountResponse(AccountBase, BaseResponse):
     is_active: bool
     is_system: bool
     balance: MoneyAmount | None = None
+    nature: AccountNature | None = None
+    suggested_nature: AccountNature | None = None
     created_at: datetime
     updated_at: datetime
 

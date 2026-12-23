@@ -157,10 +157,6 @@ async def _opening_equity_count(db, user_id) -> int:
 
 
 @pytest.mark.uc("UC-04")
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -48800.00; unclassified cash -48800.00, discrepancy 0.00)",
-    reason="A reviewed intent with no category posts no economic category: the cash flow leaves the movement unclassified",
-)
 async def test_auto_approve_posts_validated_opening_balance_and_skips_zero(db, test_user):
     stmt = await _parse_and_auto_post(db, test_user, _drawdown_payload(), "open-1")
     inc = await generate_income_statement(
@@ -180,10 +176,6 @@ async def test_auto_approve_posts_validated_opening_balance_and_skips_zero(db, t
     ) == (stmt.account_id, 1, Decimal("3053.14"))
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -48800.00; unclassified cash -48800.00, discrepancy 0.00)",
-    reason="A reviewed intent with no category posts no economic category: the cash flow leaves the movement unclassified",
-)
 async def test_zero_opening_balance_posts_no_opening_entry(db, test_user):
     payload = _drawdown_payload()
     payload["opening_balance"], payload["closing_balance"] = "0.00", "-48777.68"
@@ -234,10 +226,6 @@ async def test_zero_created_count_still_posts_opening_balance_and_deduplicates_p
     assert await _opening_equity_count(db, test_user.id) == 1
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -48800.00; unclassified cash -48800.00, discrepancy 0.00)",
-    reason="A reviewed intent with no category posts no economic category: the cash flow leaves the movement unclassified",
-)
 async def test_statement_opening_balance_uses_persisted_usd_base(db, test_user) -> None:
     payload = _drawdown_payload()
     payload["currency"] = "USD"

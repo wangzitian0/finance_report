@@ -14,10 +14,6 @@ from tests.factories import AccountFactory
 from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta 1000.00; unclassified cash 1000.00, discrepancy 0.00)",
-    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
-)
 async def test_augmentation_seam_excludes_superseded_without_source_assurance(
     db: AsyncSession, test_user: User
 ) -> None:

@@ -393,13 +393,13 @@ async def test_portfolio_2427_1_balance_sheet_disposition_honors_trade_account_a
     db: AsyncSession, test_user, svc: InvestmentAccountingService, chart: dict[str, Account]
 ):
     default_loan = await _get_or_create_default_counter_account(
-        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)"
+        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)", nature=None
     )
     default_loan.name = "OCBC Home Mortgage (SGD)"
     await db.flush()
     db.info.pop("_default_account_cache", None)
     resolved_again = await _get_or_create_default_counter_account(
-        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)"
+        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)", nature=None
     )
     custom_broker = Account(
         user_id=test_user.id, name="IBKR Brokerage Assets", code="1325", type=AccountType.ASSET, currency="SGD"

@@ -292,7 +292,13 @@ async def test_cjk_few_shot_matching_exact_prior_zero_llm_and_autofill_fx_transf
 
     await seed_fx_rates(db, ("EUR", "SGD", "1.45", date(2026, 6, 5)), commit=False)
     eur_bank = await account_service.get_or_create_named_account(
-        db, user_id=test_user.id, name="EUR Checking", account_type=AccountType.ASSET, currency="EUR", code="AUTO-BANK"
+        db,
+        user_id=test_user.id,
+        name="EUR Checking",
+        account_type=AccountType.ASSET,
+        currency="EUR",
+        code="AUTO-BANK",
+        nature=None,
     )
     _, stmt, txns = await parse_and_load_statement_projection(
         ExtractionService(),
