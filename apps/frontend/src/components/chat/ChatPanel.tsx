@@ -258,7 +258,7 @@ export default function ChatPanel({
       response: Response,
       assistantId: string,
       metadata?: Pick<ChatBubbleViewModel, "citations" | "actions">,
-    ) => {
+    ): Promise<boolean> => {
       const reader = response.body?.getReader();
       if (!reader) {
         updateMessage(
@@ -267,7 +267,7 @@ export default function ChatPanel({
           false,
           metadata,
         );
-        return;
+        return false;
       }
       const decoder = new TextDecoder();
       let buffer = "";
@@ -319,9 +319,15 @@ export default function ChatPanel({
         setError(streamError);
       }
       updateMessage(assistantId, aggregated, false, metadata);
+      return streamError === null;
     },
     [updateMessage],
   );
+
+  /** Puts an unanswered question back in the composer, unless the user has typed something else. */
+  const keepForRetry = useCallback((question: string) => {
+    setInput((current) => current || question);
+  }, []);
 
   const sendMessage = useCallback(
     async (text?: string) => {
@@ -357,12 +363,14 @@ export default function ChatPanel({
         }
         const metadata = parseChatMetadata(res);
         if (metadata) updateMessage(assistantId, "", true, metadata);
-        await handleStream(res, assistantId, metadata);
+        const answered = await handleStream(res, assistantId, metadata);
+        if (!answered) keepForRetry(messageText);
         void refreshSessionList();
         setIsStreaming(false);
       } catch (err) {
         setError(formatErrorMessage(err));
         updateMessage(assistantId, formatErrorMessage(err), false);
+        keepForRetry(messageText);
         setIsStreaming(false);
       }
     },
@@ -370,6 +378,7 @@ export default function ChatPanel({
       handleStream,
       input,
       isStreaming,
+      keepForRetry,
       refreshSessionList,
       sessionId,
       updateMessage,

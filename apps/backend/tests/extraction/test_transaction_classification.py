@@ -15,7 +15,7 @@ from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.reconciliation import ClassificationStatus, RuleType
 from src.reconciliation.extension import transaction_classification as tc
-from src.reconciliation.extension.prompts.classification import StatementClassificationContext
+from src.reconciliation.extension.prompts.classification import OwnAccountLine, StatementClassificationContext
 from src.reconciliation.extension.transaction_classification import (
     POLICY_VERSIONS,
     CategoryProposal,
@@ -204,7 +204,10 @@ def test_statement_context_and_amount_date_in_prompt():
         period_end="2026-02-28",
         custody_account_name="DBS ••1234",
         custody_account_type="ASSET",
-        own_accounts=("DBS *1234 (ASSET, SGD)", "OCBC *5678 (LIABILITY, SGD)"),
+        own_accounts=(
+            OwnAccountLine(account="DBS *1234", type="ASSET", currency="SGD", nature="cash"),
+            OwnAccountLine(account="OCBC *5678", type="LIABILITY", currency="SGD", nature="credit_card"),
+        ),
     )
     prompt = build_classification_prompt(
         [txn],
@@ -218,7 +221,7 @@ def test_statement_context_and_amount_date_in_prompt():
             '"amount": "250.00"',
             '"currency": "SGD"',
             '"institution": "DBS"',
-            "OCBC *5678",
+            '{"account": "OCBC *5678", "type": "LIABILITY", "currency": "SGD", "nature": "credit_card"}',
         )
     )
 

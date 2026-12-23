@@ -1,4 +1,4 @@
-import { render as R, screen as S, waitFor as W } from "@testing-library/react";
+import { fireEvent, render as R, screen as S, waitFor as W } from "@testing-library/react";
 import { beforeEach, describe, expect as E, it, vi } from "vitest";
 import ChatPanel from "@/components/chat/ChatPanel";
 import { apiOperation, apiOperationStream } from "@/lib/api";
@@ -70,4 +70,49 @@ describe("ChatPanel", () => {
     E(S.getAllByText("Unable to load chat history.")).toHaveLength(1);
     E(S.getAllByRole("alert")).toHaveLength(2);
   });
+
+  it.each([
+    ["the request never arrives", () => stream.mockRejectedValueOnce(new TypeError("Failed to fetch"))],
+    ["the connection drops mid-answer", () => stream.mockResolvedValueOnce({ response: brokenStream(), sessionId: "sess-2" })],
+    ["the server ends the stream with an error", () => stream.mockResolvedValueOnce({ response: sse('event: error\ndata: {"error":"AI service temporarily unavailable."}\n\n'), sessionId: "sess-2" })],
+  ])("keeps the question in the composer when %s, so one click sends it again", async (_case, fail) => {
+    mockChat(X.CHAT_SUGGESTIONS, { sessions: [] });
+    fail();
+    R(<ChatPanel initialPrompt="Explain this transaction: 'GIRO' 12.00 SGD" autoSendInitialPrompt={false} />);
+    await W(() => X.noTxt(/Loading chat history/i));
+    X.clkBtn("Send");
+    await W(() => E(stream).toHaveBeenCalledTimes(1));
+    await W(() => E(S.getByRole("textbox")).toHaveValue("Explain this transaction: 'GIRO' 12.00 SGD"));
+    E(S.getByRole("button", { name: "Send" })).toBeEnabled();
+
+    X.clkBtn("Send");
+    await S.findByText("Assistant answer");
+    E(stream.mock.calls[1][1]).toMatchObject({ body: { message: "Explain this transaction: 'GIRO' 12.00 SGD" } });
+    E(S.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("does not overwrite what the user typed while the failing answer was on its way", async () => {
+    mockChat(X.CHAT_SUGGESTIONS, { sessions: [] });
+    let drop: (reason: Error) => void = () => {};
+    stream.mockReturnValueOnce(new Promise((_, reject) => { drop = reject; }));
+    R(<ChatPanel initialPrompt="First question" autoSendInitialPrompt={false} />);
+    await W(() => X.noTxt(/Loading chat history/i));
+    X.clkBtn("Send");
+    fireEvent.change(S.getByRole("textbox"), { target: { value: "Second question" } });
+    drop(new TypeError("Failed to fetch"));
+    await S.findAllByText("Failed to fetch");
+    E(S.getByRole("textbox")).toHaveValue("Second question");
+  });
 });
+
+const sse = (frames: string) => new Response(frames, { headers: { "Content-Type": "text/event-stream" } });
+const brokenStream = () => {
+  let sent = false;
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (sent) return controller.error(new TypeError("network error"));
+      sent = true;
+      controller.enqueue(new TextEncoder().encode('event: delta\ndata: {"text":"Half of an"}\n\n'));
+    },
+  }));
+};

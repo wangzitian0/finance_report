@@ -47,6 +47,7 @@ def _to_account_view(row: Account) -> AccountView:
         code=getattr(row, "code", None),
         parent_id=getattr(row, "parent_id", None),
         description=getattr(row, "description", None),
+        nature=getattr(row, "nature", None),
     )
 
 
@@ -192,18 +193,20 @@ async def list_active_custody_accounts(
     *,
     user_id: UUID,
     limit: int = 20,
+    include_system: bool = True,
 ) -> list[AccountView]:
-    """Return active asset/liability accounts ordered by name up to ``limit``."""
-    stmt = (
-        select(Account)
-        .where(
-            Account.user_id == user_id,
-            Account.is_active.is_(True),
-            Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
-        )
-        .order_by(Account.name)
-        .limit(limit)
-    )
+    """Return active asset/liability accounts ordered by name up to ``limit``.
+
+    ``include_system=False`` leaves out the accounts that only the system keeps, such as Processing.
+    """
+    conditions = [
+        Account.user_id == user_id,
+        Account.is_active.is_(True),
+        Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
+    ]
+    if not include_system:
+        conditions.append(Account.is_system.is_(False))
+    stmt = select(Account).where(*conditions).order_by(Account.name, Account.currency, Account.id).limit(limit)
     rows = (await db.execute(stmt)).scalars().all()
     return [_to_account_view(row) for row in rows]
 

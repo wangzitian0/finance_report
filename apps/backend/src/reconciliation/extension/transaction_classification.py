@@ -13,7 +13,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
@@ -43,9 +42,10 @@ from src.extraction import (
     same_prompt_classify_run_ids,
     scan_balanced_json_candidates,
 )
-from src.ledger import AccountLike, AccountNature, AccountType, general_account_name
+from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountLike, AccountNature, AccountType, general_account_name
 from src.observability import get_logger
 from src.platform import ConflictError, ValidationFailedError
+from src.reconciliation.base.category_table import CATEGORY_TABLE, TransactionCategory
 from src.reconciliation.base.classification_vocabulary import (
     AppliedAccountClassificationStat,
     ClassificationStatus,
@@ -85,100 +85,34 @@ def classify_escalation_scope(max_rows: int = MAX_ESCALATED_CLASSIFY_ROWS_PER_ST
         _CLASSIFY_RUN_ACTIVE_CV.reset(active_token)
 
 
-class TransactionCategory(str, Enum):
-    """The fixed, closed category catalog (v1). The model may only propose these."""
+def _counterpart_type(nature: AccountNature | None) -> AccountType | None:
+    return None if nature is None else ACCOUNT_TYPE_BY_NATURE[nature]
 
-    SALARY = "SALARY"
-    INTEREST = "INTEREST"
-    INVESTMENT_INCOME = "INVESTMENT_INCOME"
-    REFUND = "REFUND"
-    OTHER_INCOME = "OTHER_INCOME"
-    DINING = "DINING"
-    GROCERIES = "GROCERIES"
-    TRANSPORT = "TRANSPORT"
-    HOUSING = "HOUSING"
-    UTILITIES = "UTILITIES"
-    SHOPPING = "SHOPPING"
-    HEALTHCARE = "HEALTHCARE"
-    ENTERTAINMENT = "ENTERTAINMENT"
-    TRAVEL = "TRAVEL"
-    EDUCATION = "EDUCATION"
-    INSURANCE = "INSURANCE"
-    FEES = "FEES"
-    OTHER_EXPENSE = "OTHER_EXPENSE"
-    TRANSFER = "TRANSFER"
-    CARD_REPAYMENT = "CARD_REPAYMENT"
-    LOAN_PRINCIPAL = "LOAN_PRINCIPAL"
-    INVESTMENT_TRADE = "INVESTMENT_TRADE"
 
+_PNL_TYPES = (AccountType.INCOME, AccountType.EXPENSE)
+_BALANCE_TYPES = (AccountType.ASSET, AccountType.LIABILITY)
 
 NON_PNL_CATEGORIES = frozenset(
-    {
-        TransactionCategory.TRANSFER,
-        TransactionCategory.CARD_REPAYMENT,
-        TransactionCategory.LOAN_PRINCIPAL,
-        TransactionCategory.INVESTMENT_TRADE,
-    }
+    row.category for row in CATEGORY_TABLE if _counterpart_type(row.counterpart_nature) not in _PNL_TYPES
 )
 PROCESSING_LEG_CATEGORIES = frozenset({TransactionCategory.TRANSFER, TransactionCategory.CARD_REPAYMENT})
 REVIEW_ONLY_CATEGORIES = frozenset({TransactionCategory.OTHER_INCOME, TransactionCategory.OTHER_EXPENSE})
 
-BALANCE_SHEET_ACCOUNTS: dict[TransactionCategory, tuple[str, AccountType]] = {
-    TransactionCategory.LOAN_PRINCIPAL: ("Loans Payable ({currency})", AccountType.LIABILITY),
-    TransactionCategory.INVESTMENT_TRADE: ("Investments ({currency})", AccountType.ASSET),
-}
 
-NON_PNL_GUIDANCE = {
-    TransactionCategory.TRANSFER: "TRANSFER is money moved between the user's own accounts.",
-    TransactionCategory.CARD_REPAYMENT: "CARD_REPAYMENT is a payment toward the user's own credit card.",
-    TransactionCategory.LOAN_PRINCIPAL: "LOAN_PRINCIPAL is a loan drawdown or a repayment of loan principal.",
-    TransactionCategory.INVESTMENT_TRADE: "INVESTMENT_TRADE is a purchase or a sale of an investment.",
-}
+def _accounts(types: tuple[AccountType, ...]) -> dict[TransactionCategory, tuple[str, AccountType]]:
+    return {
+        row.category: (row.account_name, ACCOUNT_TYPE_BY_NATURE[row.counterpart_nature])
+        for row in CATEGORY_TABLE
+        if row.account_name is not None and _counterpart_type(row.counterpart_nature) in types
+    }
 
-CATEGORY_ACCOUNTS: dict[TransactionCategory, tuple[str, AccountType]] = {
-    TransactionCategory.SALARY: ("Income - Salary", AccountType.INCOME),
-    TransactionCategory.INTEREST: ("Income - Interest", AccountType.INCOME),
-    TransactionCategory.INVESTMENT_INCOME: ("Income - Investment", AccountType.INCOME),
-    TransactionCategory.REFUND: ("Income - Refunds", AccountType.INCOME),
-    TransactionCategory.OTHER_INCOME: ("Income - Other", AccountType.INCOME),
-    TransactionCategory.DINING: ("Expense - Dining", AccountType.EXPENSE),
-    TransactionCategory.GROCERIES: ("Expense - Groceries", AccountType.EXPENSE),
-    TransactionCategory.TRANSPORT: ("Expense - Transport", AccountType.EXPENSE),
-    TransactionCategory.HOUSING: ("Expense - Housing", AccountType.EXPENSE),
-    TransactionCategory.UTILITIES: ("Expense - Utilities", AccountType.EXPENSE),
-    TransactionCategory.SHOPPING: ("Expense - Shopping", AccountType.EXPENSE),
-    TransactionCategory.HEALTHCARE: ("Expense - Healthcare", AccountType.EXPENSE),
-    TransactionCategory.ENTERTAINMENT: ("Expense - Entertainment", AccountType.EXPENSE),
-    TransactionCategory.TRAVEL: ("Expense - Travel", AccountType.EXPENSE),
-    TransactionCategory.EDUCATION: ("Expense - Education", AccountType.EXPENSE),
-    TransactionCategory.INSURANCE: ("Expense - Insurance", AccountType.EXPENSE),
-    TransactionCategory.FEES: ("Expense - Fees", AccountType.EXPENSE),
-    TransactionCategory.OTHER_EXPENSE: ("Expense - Other", AccountType.EXPENSE),
-}
 
+BALANCE_SHEET_ACCOUNTS = _accounts(_BALANCE_TYPES)
+CATEGORY_ACCOUNTS = _accounts(_PNL_TYPES)
 
 #: What the account of each category holds. Every category that names an account is here.
 CATEGORY_NATURES: dict[TransactionCategory, AccountNature] = {
-    TransactionCategory.SALARY: AccountNature.OPERATING_INCOME,
-    TransactionCategory.INTEREST: AccountNature.INTEREST_INCOME,
-    TransactionCategory.INVESTMENT_INCOME: AccountNature.INVESTMENT_GAIN,
-    TransactionCategory.REFUND: AccountNature.OPERATING_INCOME,
-    TransactionCategory.OTHER_INCOME: AccountNature.OPERATING_INCOME,
-    TransactionCategory.DINING: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.GROCERIES: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.TRANSPORT: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.HOUSING: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.UTILITIES: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.SHOPPING: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.HEALTHCARE: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.ENTERTAINMENT: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.TRAVEL: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.EDUCATION: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.INSURANCE: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.FEES: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.OTHER_EXPENSE: AccountNature.OPERATING_EXPENSE,
-    TransactionCategory.LOAN_PRINCIPAL: AccountNature.LOAN,
-    TransactionCategory.INVESTMENT_TRADE: AccountNature.LISTED_SECURITY,
+    row.category: row.counterpart_nature for row in CATEGORY_TABLE if row.account_name is not None
 }
 
 
@@ -501,18 +435,23 @@ def build_classification_prompt(
     statement_context: StatementClassificationContext | None = None,
 ) -> str:
     """Return the prompt of one batch with statement context, examples, and reviewer guidance."""
-    guidance = " ".join(NON_PNL_GUIDANCE[c] for c in policy.catalog if c in NON_PNL_GUIDANCE)
-    if guidance:
-        guidance += templates.OTHER_BUCKET_GUIDANCE
     lines = "\n".join(json.dumps(_prompt_row_dict(i, t), ensure_ascii=False) for i, t in enumerate(transactions))
-    catalog = ", ".join(c.value for c in policy.catalog)
-    prompt = templates.INDEXED_PROMPT.format(catalog=catalog, guidance=guidance, lines=lines)
+    prompt = templates.INDEXED_PROMPT.format(
+        categories=templates.category_table_block(policy.catalog),
+        guidance=templates.OTHER_BUCKET_GUIDANCE.lstrip(),
+        lines=lines,
+    )
     return (
         prompt
         + templates.statement_context_block(statement_context)
         + templates.few_shot_examples_block(few_shot_examples)
         + hints_block(hints, templates.HINTS_PURPOSE)
     )
+
+
+def rendered_category_table() -> str:
+    """The category list as the prompt of the newest policy holds it: an input of the digest of a classify run."""
+    return templates.category_table_block(POLICY_VERSIONS[-1].catalog)
 
 
 async def ask_model(
