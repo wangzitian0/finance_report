@@ -485,14 +485,21 @@ def test_the_board_counts_journeys_that_break_or_skip_the_books_check(
         pass
     """
     path = "apps/backend/tests/integration/test_flow.py"
-    counters = _report(false_green, _board_repo(tmp_path / "repo", {path: source}))[
-        "counters"
-    ]
+    browser = "tests/e2e/test_screen.py"
+    counters = _report(
+        false_green, _board_repo(tmp_path / "repo", {path: source, browser: source})
+    )["counters"]
     assert counters["journeys_with_a_broken_invariant"]["locations"] == [
-        f"{path}::test_broken"
+        f"{path}::test_broken",
+        f"{browser}::test_broken",
     ]
-    outside = counters["integration_tests_without_the_books_check"]["locations"]
-    assert outside == [f"{path}:15", f"{path}::test_outside"]
+    outside = counters["journeys_without_the_books_check"]["locations"]
+    assert outside == [
+        f"{path}:15",
+        f"{path}::test_outside",
+        f"{browser}:15",
+        f"{browser}::test_outside",
+    ]
 
 
 def test_counts_patches_of_product_code_only_in_journey_tests() -> None:
@@ -1277,8 +1284,9 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(
                     return [] if BOOK == [2] else [f"wrong_books: {BOOK}"]
                 """,
             "apps/backend/tests/integration/__init__.py": "",
-            # The conftest of the real journeys, run as it is.
+            # The conftest of the real journeys, run as it is, with the rules that it reads.
             "apps/backend/tests/integration/conftest.py": conftest,
+            "common/testing/journey_books.py": (ROOT / "common/testing/journey_books.py").read_text(),
             "apps/backend/tests/integration/test_journey.py": """\
                 import pytest
                 from src.ledger.rule import books, drop, seed, sweep

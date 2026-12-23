@@ -22,6 +22,7 @@ LOGIN_URL_PATTERN = re.compile(r"/login(?:[?#].*)?$")
 
 @pytest.mark.uc("UC-01")
 @pytest.mark.e2e
+@pytest.mark.no_ledger_journey(reason="Signs up, signs in and out, and reads accounts; it records no transaction")
 async def test_registration_login_logout_and_tenant_isolation(page: Page) -> None:
     email = f"e2e-test-{uuid.uuid4().hex[:8]}@example.com"
     password = "TestPassword123!"

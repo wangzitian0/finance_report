@@ -33,6 +33,8 @@ The `Tooling Tests` job writes the first two to its job summary and the `test-bo
 
 Domain packages verify invariants through focused backend/frontend tests, while `tests/e2e/` and `tests/benchmarks/` cover end-to-end business journeys.
 
+Every journey ends with a check of the books it left (`journey_books.py`): entry balance, line ownership, a cleared processing account, and three statements that agree with the ledger. A journey that posted nothing fails. The integration journeys run it from `apps/backend/tests/integration/conftest.py` over the database; the `ci_browser_smoke` journeys, on PR CI and on Staging, from `tests/e2e/conftest.py` over the public API of their users. A test says it posts nothing with `no_ledger_journey(reason=...)`, and names a broken invariant exactly with `known_invariant_gap(violation, ..., reason=...)`.
+
 ### Test Stratification (L1-L4)
 
 - **L1 (Dependency and wiring contracts)**: OpenAPI parity, env manifests, toolchain contracts, router boundaries, and import-layer rules (`tests/tooling/`).

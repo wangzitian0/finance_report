@@ -10,11 +10,14 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import text
 
+from common.testing import journey_books
 from src.ledger import AccountType, Direction, JournalEntryStatus
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
+from src.reporting import verify_three_statement_articulation
 from tests._support.journey_invariants import journey_violations
 from tests.factories import UserFactory
 
@@ -85,3 +88,54 @@ async def test_money_left_in_processing_is_a_violation(db, db_engine, test_user)
     violations = await journey_violations(db_engine)
 
     assert "processing_not_cleared: 25.00 SGD is still in transit" in violations, violations
+
+
+def _sound_facts() -> dict:
+    money = Decimal
+    return {
+        "balance_sheet_is_balanced": True,
+        "balance_sheet_equation_delta": money("0.00"),
+        "balance_sheet_net_income": money("10.00"),
+        "cumulative_ledger_net_income": money("10.00"),
+        "income_statement_net_income": money("10.00"),
+        "period_ledger_net_income": money("10.00"),
+        "income_statement_line_count": 1,
+        "cash_flow_beginning_cash": money("5.00"),
+        "cash_flow_ending_cash": money("15.00"),
+        "cash_flow_net_cash_flow": money("10.00"),
+        "cash_flow_opening_adjustment": money("0"),
+        "cash_flow_bridge_reconciles": True,
+        "cash_flow_discrepancy": money("0.00"),
+        "cash_flow_unclassified_cash": money("0.00"),
+        "balance_sheet_total_assets": money("110.00"),
+        "balance_sheet_total_liabilities": money("0.00"),
+        "balance_sheet_total_equity": money("100.00"),
+        "balance_sheet_unrealized_fx": money("0.00"),
+        "balance_sheet_net_worth_adjustment": money("0.00"),
+        "balance_sheet_cta_adjustment": money("0.00"),
+        "missing_fx_pairs": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("broken", "codes"),
+    [
+        ({}, []),
+        ({"balance_sheet_is_balanced": False}, ["balance_sheet_equation_failed"]),
+        ({"balance_sheet_total_assets": Decimal("111.00")}, ["balance_sheet_equation_failed"]),
+        ({"balance_sheet_equation_delta": Decimal("0.01")}, ["balance_sheet_equation_failed"]),
+        ({"cumulative_ledger_net_income": Decimal("9.99")}, ["statement_net_income_mismatch"]),
+        ({"period_ledger_net_income": Decimal("9.99")}, ["statement_net_income_mismatch"]),
+        ({"cash_flow_ending_cash": Decimal("15.01")}, ["cash_flow_rollforward_failed"]),
+        ({"cash_flow_bridge_reconciles": False}, ["cash_flow_bridge_failed"]),
+        ({"cash_flow_discrepancy": Decimal("1.00")}, ["cash_flow_bridge_failed"]),
+        ({"cash_flow_unclassified_cash": Decimal("-2.00")}, ["cash_flow_bridge_failed"]),
+        ({"missing_fx_pairs": ["USD/SGD"]}, ["missing_fx_rates"]),
+    ],
+)
+def test_the_browser_check_judges_the_statements_as_the_product_verifier_does(broken: dict, codes: list[str]) -> None:
+    facts = {**_sound_facts(), **broken}
+    product = [(f.code, f.delta) for f in verify_three_statement_articulation(**facts).failures]
+
+    assert journey_books.articulation_failures(**facts) == product
+    assert [code for code, _ in product] == codes

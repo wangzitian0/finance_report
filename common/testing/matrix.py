@@ -73,6 +73,7 @@ CI_BACKEND_TEST_INPUT_PREFIXES: tuple[str, ...] = (
     "common/testing/__init__.py",
     "common/testing/db_isolation.py",
     "tests/benchmarks/oracles.py",
+    "common/testing/journey_books.py",
 )
 # Read by the browser smoke harness.
 CI_E2E_INPUT_PREFIXES: tuple[str, ...] = (
@@ -352,6 +353,16 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "test_ci_pdf_sse_stub_journey.py",
         (NEEDS_LOCAL_LLM_STUB,),
         "PR CI local SSE LLM stub proof: PDF -> PyMuPDF -> PdfPreviewPane -> Stage-1 reject/approve.",
+        frontend_paths=(
+            "apps/frontend/src/app/(main)/upload/",
+            "apps/frontend/src/app/(main)/statements/",
+            "apps/frontend/src/components/statements/",
+        ),
+    ),
+    _e2e(
+        "test_mobile_picture_capture_journey.py",
+        (NEEDS_LOCAL_LLM_STUB,),
+        "PR CI UC-12 proof: phone camera input -> stubbed model reads that picture -> review -> approve.",
         frontend_paths=(
             "apps/frontend/src/app/(main)/upload/",
             "apps/frontend/src/app/(main)/statements/",

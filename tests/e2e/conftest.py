@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.testing import matrix  # noqa: E402
+from tests.e2e._books import (
+    check_books,
+    record_journey_user,
+    refuse_unexplained_markers,
+)  # noqa: E402
 from tests.e2e._journey_helpers import (  # noqa: E402
     AuthState,
     capture_page_failure_diagnostics,
@@ -205,6 +211,21 @@ async def browser() -> AsyncGenerator[Browser, None]:
         await browser.close()
 
 
+@pytest.fixture(autouse=True)
+async def books_check(request: pytest.FixtureRequest) -> AsyncGenerator[None, None]:
+    """After each browser journey of PR CI, check the books it left (``tests/e2e/_books.py``)."""
+    if (
+        request.node.path.relative_to(ROOT).as_posix()
+        not in matrix.ci_browser_smoke_selection()
+    ):
+        yield
+        return
+    refuse_unexplained_markers(request.node)
+    request.node._journey_tokens = []
+    yield
+    await check_books(request.node, request.node._journey_tokens)
+
+
 PIXEL_7_MOBILE_CONTEXT_OPTIONS: dict[str, object] = {
     "viewport": {"width": 412, "height": 915},
     "is_mobile": True,
@@ -274,6 +295,10 @@ async def _instrumented_context(
         or getattr(request.node, "_e2e_test_failed", False)
     ):
         await capture_page_failure_diagnostics(request.node)
+    # The user the browser is signed in as at the end, however the journey signed in.
+    for cookie in await context.cookies():
+        if cookie["name"] == "finance_access_token":
+            record_journey_user(request.node, cookie["value"])
     await context.close()
     if not allow_errors:
         assert not csp_violations, "CSP violation(s):\n  " + "\n  ".join(
@@ -382,6 +407,7 @@ async def auth_headers_unique(
         disable_auto_accept=not is_product_defaults,
         disable_ai_classification=(not is_product_defaults) and (not is_llm),
     )
+    record_journey_user(request.node, state.access_token)
     try:
         yield {"Authorization": f"Bearer {state.access_token}"}
     finally:
@@ -402,8 +428,31 @@ async def authenticated_page_unique(
         disable_auto_accept=not is_product_defaults,
         disable_ai_classification=(not is_product_defaults) and (not is_llm),
     )
+    record_journey_user(request.node, state.access_token)
     page = await open_authenticated_page(
         context,
+        request,
+        state,
+        base_url=TestConfig.APP_URL,
+        timeout_ms=TestConfig.TIMEOUT_MS,
+    )
+    try:
+        yield page
+    finally:
+        await _teardown_page(request, page, state)
+
+
+@pytest.fixture
+async def mobile_authenticated_page_unique(
+    mobile_context: BrowserContext, request: pytest.FixtureRequest
+) -> AsyncGenerator[Page, None]:
+    """A fresh user on the review path, in the Pixel 7 context."""
+    state = await register_e2e_user(
+        TestConfig.APP_URL, "e2e-mobile", disable_auto_accept=True
+    )
+    record_journey_user(request.node, state.access_token)
+    page = await open_authenticated_page(
+        mobile_context,
         request,
         state,
         base_url=TestConfig.APP_URL,

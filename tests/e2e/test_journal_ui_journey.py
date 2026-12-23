@@ -61,6 +61,10 @@ async def _open_new_entry_modal(
 
 @pytest.mark.uc("UC-26")
 @pytest.mark.e2e
+@pytest.mark.known_invariant_gap(
+    "articulation: cash_flow_bridge_failed (delta 500.00; unclassified cash 500.00, discrepancy 0.00)",
+    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
+)
 async def test_journal_unbalanced_rejection_then_balanced_post(page: Page) -> None:
     memo_text = "Balanced Capital Injection"
     await _open_new_entry_modal(
