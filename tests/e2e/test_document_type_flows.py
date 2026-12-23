@@ -3,8 +3,8 @@
 The nightly job runs all of them against Staging, as a signal and not a gate
 (.github/workflows/sparse-soak.yml, selection ``staging_document_flows``). No delivery
 cell runs them yet: ``staging.post`` has no time left for it. A flow fails when a step of the product fails: the upload, the parse,
-the review and posting, the brokerage import or the reports. It does not compare what
-the model read with the fixture. The scheduled audit does that.
+the classification, the review and posting, the brokerage import or the reports. It does
+not compare what the model read with the fixture. The scheduled audit does that.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from tests.e2e._journey_helpers import (
     register_e2e_user,
     release_ephemeral_e2e_user,
     upload_statement,
+    wait_for_no_active_statement_runs,
     wait_for_statement,
 )
 from tests.e2e.conftest import TestConfig
@@ -37,6 +38,8 @@ from tests.e2e.document_type_cases import CSV_STATEMENT, DOCUMENT_CASES, Documen
 ROOT = Path(__file__).resolve().parents[2]
 # Below the 10 minutes of the nightly step, so a slow parse fails here and names its state.
 PARSE_WAIT_MS = 390_000
+# The deadline of one classification run. With the parse wait it stays below the step.
+CLASSIFY_WAIT_SECONDS = 180.0
 # The meaning of a synthetic row is its direction: a real model can word a row
 # differently, so no disposition is keyed to a fixture description.
 _MEANING_BY_DIRECTION = {
@@ -101,6 +104,14 @@ async def test_document_type_flow(
             rows = parsed["transactions"]
             record_property("rows_read", len(rows))
             record_property("rows_in_document", case.rows)
+            # The parse creates the classify run in the transaction that sets ``parsed``.
+            runs = await wait_for_no_active_statement_runs(
+                client,
+                statement_id,
+                base_url=app_url,
+                timeout_seconds=CLASSIFY_WAIT_SECONDS,
+            )
+            classify_runs = [run for run in runs if run["kind"] == "classify"]
 
             approval = await approve_statement_with_fixture_review(
                 client,
@@ -161,5 +172,16 @@ async def test_document_type_flow(
                 + Decimal(str(income["total_expenses"]))
                 > 0
             ), income
+
+            # The review above brings its own dispositions, so it posts and reports even
+            # when the model classified nothing: only the run says so.
+            document = f"{case.case_id} ({case.filename}), statement {statement_id}"
+            assert classify_runs, f"{document}: no classification run: {runs}"
+            failed = [
+                f"{run['state']}: {run['error_code']}: {run['error_message']}"
+                for run in classify_runs
+                if run["state"] != "succeeded"
+            ]
+            assert not failed, f"{document}: classification failed: {'; '.join(failed)}"
     finally:
         release_ephemeral_e2e_user(state)
