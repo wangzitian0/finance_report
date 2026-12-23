@@ -1,0 +1,261 @@
+"""A manual void (the journal page's Void button) of a reconciled entry.
+
+The void reverses the entry and releases every live reconciliation match that rests on it, so no match
+keeps claiming a transaction for a void entry.
+"""
+
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.config import settings
+from src.ledger import (
+    AccountType,
+    JournalEntryStatus,
+    calculate_account_balance,
+    create_transfer_in_entry,
+    create_transfer_out_entry,
+    find_processing_account,
+    get_processing_balance,
+    mark_journal_entry_reconciled,
+    settle_fx_transfer_pair,
+)
+from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalEntry
+from src.reconciliation import ReconciliationStatus
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
+from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _void(client: AsyncClient, entry_id):
+    return await client.post(f"/journal-entries/{entry_id}/voidings", json={"reason": "Wrong posting"})
+
+
+async def _status(db: AsyncSession, model, row_id):
+    return await db.scalar(select(model.status).where(model.id == UUID(str(row_id))))
+
+
+async def _unmatched_ids(client: AsyncClient) -> set[str]:
+    response = await client.get("/reconciliation/unmatched")
+    assert response.status_code == 200, response.text
+    return {item["id"] for item in response.json()["items"]}
+
+
+async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unmatched(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Void Leg Bank")
+    statement = build_statement(user_id, "hash_void_reconciled_leg", 88)
+    statement.account_id, statement.opening_balance, statement.closing_balance = (
+        bank.id,
+        Decimal("100.00"),
+        Decimal("70.00"),
+    )
+    db.add(statement)
+    await db.flush()
+    txn = await add_txn(
+        db,
+        statement,
+        txn_date=date(2025, 1, 5),
+        description="Unlabeled movement",
+        amount=Decimal("30.00"),
+        direction="OUT",
+    )
+    bank_id, statement_id, txn_id = bank.id, statement.id, txn.id
+    await db.commit()
+
+    corrected = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "TRANSFER"}
+    )
+    approved = await client.post(
+        f"/statements/{statement_id}/approvals",
+        json={"create_account_if_missing": False, "auto_fill_default_categories": False},
+    )
+    assert (corrected.status_code, approved.status_code) == (201, 200), approved.text
+    listed = await client.get("/journal-entries", params={"status_filter": "reconciled"})
+    [leg] = listed.json()["items"]
+    match = await db.scalar(select(ReconciliationMatch).where(ReconciliationMatch.atomic_txn_id == txn_id))
+    assert match is not None
+    match_id = match.id
+    assert (match.status, match.journal_entry_ids) == (ReconciliationStatus.ACCEPTED, [leg["id"]])
+    processing = await find_processing_account(db, user_id)
+    assert processing is not None
+    processing_id = processing.id
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
+    assert await calculate_account_balance(db, processing_id, user_id) == Decimal("30.00")
+    assert str(txn_id) not in await _unmatched_ids(client)
+    await db.rollback()
+
+    response = await _void(client, leg["id"])
+
+    assert response.status_code == 200, response.text
+    await db.rollback()
+    assert await _status(db, JournalEntry, leg["id"]) == JournalEntryStatus.VOID
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.SUPERSEDED
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
+    assert await calculate_account_balance(db, processing_id, user_id) == Decimal("0.00")
+    assert str(txn_id) in await _unmatched_ids(client)
+
+
+async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client: AsyncClient, db, test_user):
+    user_id = test_user.id
+    bank = Account(user_id=user_id, name="Shared Bank", type=AccountType.ASSET, currency="SGD")
+    spend = Account(user_id=user_id, name="Shared Spend", type=AccountType.EXPENSE, currency="SGD")
+    db.add_all([bank, spend])
+    await db.commit()
+    bank_id, spend_id = bank.id, spend.id
+
+    async def _entry(amount: str) -> str:
+        created = await client.post(
+            "/journal-entries",
+            json={
+                "entry_date": "2025-01-15",
+                "memo": f"Manual {amount}",
+                "lines": [
+                    {"account_id": str(spend_id), "direction": "DEBIT", "amount": amount, "currency": "SGD"},
+                    {"account_id": str(bank_id), "direction": "CREDIT", "amount": amount, "currency": "SGD"},
+                ],
+            },
+        )
+        assert created.status_code == 201, created.text
+        posted = await client.post(f"/journal-entries/{created.json()['id']}/postings")
+        assert posted.status_code == 200, posted.text
+        return posted.json()["id"]
+
+    shared, sibling, pending_only = await _entry("50.00"), await _entry("20.00"), await _entry("8.00")
+    statement = build_statement(user_id, "hash_void_shared_entry", 90)
+    statement.account_id = bank_id
+    db.add(statement)
+    await db.flush()
+    matches: dict[str, ReconciliationMatch] = {}
+    for key, amount, entry_ids in (
+        ("split", "70.00", [shared, sibling]),
+        ("also_shared", "50.00", [shared]),
+        ("unaccepted", "8.00", [pending_only]),
+    ):
+        txn = await add_txn(
+            db, statement, txn_date=date(2025, 1, 15), description=key, amount=Decimal(amount), direction="OUT"
+        )
+        matches[key] = ReconciliationMatch(
+            id=uuid4(),
+            atomic_txn_id=txn.id,
+            journal_entry_ids=entry_ids,
+            match_score=80,
+            status=ReconciliationStatus.PENDING_REVIEW,
+            version=1,
+        )
+    db.add_all(matches.values())
+    match_ids = {key: match.id for key, match in matches.items()}
+    await db.commit()
+    accepted = await client.post(
+        "/reconciliation/matches",
+        json={"action": "accept", "match_ids": [str(match_ids["split"]), str(match_ids["also_shared"])]},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    async def _match_statuses() -> dict[str, ReconciliationStatus]:
+        await db.rollback()
+        return {key: await _status(db, ReconciliationMatch, match_id) for key, match_id in match_ids.items()}
+
+    released, kept, waiting = (
+        ReconciliationStatus.SUPERSEDED,
+        ReconciliationStatus.ACCEPTED,
+        ReconciliationStatus.PENDING_REVIEW,
+    )
+    assert await _match_statuses() == {"split": kept, "also_shared": kept, "unaccepted": waiting}
+    assert await _status(db, JournalEntry, shared) == JournalEntryStatus.RECONCILED
+
+    first = await _void(client, shared)
+
+    assert first.status_code == 200, first.text
+    assert await _match_statuses() == {"split": released, "also_shared": released, "unaccepted": waiting}
+    # The other entry of the split stays reconciled, and the same button voids it.
+    assert await _status(db, JournalEntry, sibling) == JournalEntryStatus.RECONCILED
+    assert (await _void(client, sibling)).status_code == 200
+
+    # A posted entry that only a pending match uses: that match cannot later accept a void entry.
+    assert await _status(db, JournalEntry, pending_only) == JournalEntryStatus.POSTED
+    assert (await _void(client, pending_only)).status_code == 200
+    assert await _match_statuses() == {"split": released, "also_shared": released, "unaccepted": released}
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("0.00")
+
+    repeated = await _void(client, shared)
+    assert repeated.status_code == 400, repeated.text
+
+
+async def test_refused_void_releases_nothing(client: AsyncClient, db, test_user):
+    statement = build_statement(test_user.id, "hash_void_refused_draft", 90)
+    db.add(statement)
+    await db.flush()
+    draft = JournalEntry(user_id=test_user.id, entry_date=date(2025, 1, 15), memo="Draft candidate")
+    db.add(draft)
+    await db.flush()
+    txn = await add_txn(
+        db, statement, txn_date=date(2025, 1, 15), description="Draft", amount=Decimal("5.00"), direction="OUT"
+    )
+    match = ReconciliationMatch(atomic_txn_id=txn.id, journal_entry_ids=[str(draft.id)], match_score=80)
+    db.add(match)
+    await db.flush()
+    draft_id, match_id = draft.id, match.id
+    await db.commit()
+
+    response = await _void(client, draft_id)
+
+    assert response.status_code == 400, response.text
+    await db.rollback()
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.PENDING_REVIEW
+
+
+async def test_void_of_a_settled_fx_leg_voids_its_settlement(client: AsyncClient, db, test_user):
+    user_id = test_user.id
+    usd_bank = Account(user_id=user_id, name="USD Checking", type=AccountType.ASSET, currency="USD")
+    sgd_bank = Account(user_id=user_id, name="SGD Savings", type=AccountType.ASSET, currency="SGD")
+    db.add_all([usd_bank, sgd_bank])
+    await db.flush()
+    out_leg = await create_transfer_out_entry(
+        db,
+        user_id=user_id,
+        source_account_id=usd_bank.id,
+        amount=Decimal("1000.00"),
+        txn_date=date(2025, 6, 20),
+        description="WIRE OUT",
+        currency="USD",
+        base_currency="SGD",
+        fx_rate=Decimal("1.350000"),
+        source_id=uuid4(),
+    )
+    in_leg = await create_transfer_in_entry(
+        db,
+        user_id=user_id,
+        dest_account_id=sgd_bank.id,
+        amount=Decimal("1365.00"),
+        txn_date=date(2025, 6, 22),
+        description="SGD RECEIPT",
+        currency="SGD",
+        base_currency="SGD",
+        source_id=uuid4(),
+    )
+    settlement = await settle_fx_transfer_pair(
+        db, user_id=user_id, out_entry_id=out_leg.id, in_entry_id=in_leg.id, base_currency="SGD"
+    )
+    assert settlement is not None
+    mark_journal_entry_reconciled(out_leg)
+    out_id, settlement_id = out_leg.id, settlement.id
+    await db.commit()
+
+    response = await _void(client, out_id)
+
+    assert response.status_code == 200, response.text
+    await db.rollback()
+    assert await _status(db, JournalEntry, settlement_id) == JournalEntryStatus.VOID
+    # Only the arrival leg is still in transit: 1365.00 left Processing for the SGD account.
+    assert await get_processing_balance(db, user_id, currency="SGD") == Decimal("-1365.00")
