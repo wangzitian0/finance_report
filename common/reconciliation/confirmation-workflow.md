@@ -14,7 +14,7 @@ See [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-wo
 | `pending_review` | `reject_match()` | `rejected` | — |
 | `auto_accepted` | system auto-accept | `accepted` | Score `>= 85` |
 | `accepted` | journal reconciled | `accepted` | Linked posted journal entry transitions to `reconciled` |
-| `pending_review` / `accepted` / `auto_accepted` | the user voids the entry that was posted from this transaction | `rejected` | [`common/reconciliation/readme.md#void-release`](./readme.md#void-release) |
+| `pending_review` / `accepted` / `auto_accepted` | the user voids the entry that was posted from this transaction, or one entry of a split match | `rejected` | [`common/reconciliation/readme.md#void-release`](./readme.md#void-release) |
 | no match | the user voids the entry that was posted from this transaction | `rejected` (new record) | [`common/reconciliation/readme.md#void-release`](./readme.md#void-release) |
 | `pending_review` / `accepted` / `auto_accepted` | the user voids any other linked journal entry | `superseded` | [`common/reconciliation/readme.md#void-release`](./readme.md#void-release) |
 

@@ -364,10 +364,11 @@ async def void_entry_releasing_dispositions(
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, [match.atomic_txn_id for match in matches])
     released = [match for match in matches if match.atomic_txn_id in owned_ids]
     for match in released:
-        # An entry posted from the row itself: the person refused that posting, so the match is rejected and
-        # the matching run does not post the row again. Any other row stays free for the run to match.
+        # The run must not post such a row: the person refused the entry posted from it, or the other entries of
+        # the match still hold part of its amount. Any other row stays free for the run to match.
         posted_from_row = entry is not None and entry.source_id == match.atomic_txn_id
-        match.status = ReconciliationStatus.REJECTED if posted_from_row else ReconciliationStatus.SUPERSEDED
+        split = len(match.journal_entry_ids) > 1
+        match.status = ReconciliationStatus.REJECTED if posted_from_row or split else ReconciliationStatus.SUPERSEDED
         match.version += 1
     # Matches are written before the entry and its accounts (posting lock order). A refused void raises
     # below, and the request transaction rolls the release back.

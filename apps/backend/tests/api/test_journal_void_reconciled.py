@@ -231,8 +231,9 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
         ("unaccepted", "8.00", [pending_only]),
         ("refused_before", "50.00", [shared]),
     ):
+        description = "GIRO bills" if key == "split" else key
         txn = await add_txn(
-            db, statement, txn_date=date(2025, 1, 15), description=key, amount=Decimal(amount), direction="OUT"
+            db, statement, txn_date=date(2025, 1, 15), description=description, amount=Decimal(amount), direction="OUT"
         )
         matches[key] = ReconciliationMatch(
             id=uuid4(),
@@ -274,11 +275,15 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
 
     assert first.status_code == 200, first.text
     assert await _match_statuses() == {
-        "split": released,
+        "split": rejected,
         "also_shared": released,
         "unaccepted": waiting,
         "refused_before": rejected,
     }
+    # Its sibling still holds 20.00 of the split row, so the run must not post that row's 70.00.
+    assert await _run_matching(client) == 0
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-28.00")
     # The other entry of the split stays reconciled, and the same button voids it.
     assert await _status(db, JournalEntry, sibling) == JournalEntryStatus.RECONCILED
     assert (await _void(client, sibling)).status_code == 200
@@ -287,7 +292,7 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
     assert await _status(db, JournalEntry, pending_only) == JournalEntryStatus.POSTED
     assert (await _void(client, pending_only)).status_code == 200
     assert await _match_statuses() == {
-        "split": released,
+        "split": rejected,
         "also_shared": released,
         "unaccepted": released,
         "refused_before": rejected,
