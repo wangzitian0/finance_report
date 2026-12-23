@@ -1039,7 +1039,11 @@ async def test_transfer_detection_error_handling(monkeypatch, error_factory, exp
         txn_date=date(2026, 1, 1),
         currency="SGD",
     )
-    repo = SimpleNamespace(claim_transaction=AsyncMock(return_value=None), add_match=AsyncMock())
+    repo = SimpleNamespace(
+        claim_transaction=AsyncMock(return_value=None),
+        was_released_by_void=AsyncMock(return_value=False),
+        add_match=AsyncMock(),
+    )
     monkeypatch.setattr(
         transfer_detection, "resolve_custody_account_id_for_transaction", AsyncMock(return_value=uuid4())
     )

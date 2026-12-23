@@ -47,6 +47,7 @@ from src.reconciliation import (
     post_named_transfers_for_user,
     release_transaction_dispositions,
     supersede_transaction_transfer_legs,
+    void_released_txn_ids,
 )
 from src.runtime import StorageService
 
@@ -122,6 +123,7 @@ def compose_statement_posting_dependencies(
 ) -> StatementPostingDependencies:
     return StatementPostingDependencies(
         transfer_exclusions=accepted_transfer_txn_ids,
+        void_released_txn_ids=void_released_txn_ids,
         fx_rate_provider=get_exchange_rate,
         fx_rate_error=PricingError,
         trace_emitter_factory=compose_financial_trace_emitter,

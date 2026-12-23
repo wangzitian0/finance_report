@@ -7,6 +7,10 @@ from typing import Any, Protocol
 from uuid import UUID
 
 
+# ``score_breakdown`` key of a row that a person's void released: the matching run never posts such a row.
+RELEASED_BY_VOID = "released_by_void"
+
+
 class ReconciliationRepository(Protocol):
     """Port for reconciliation matching reads/writes."""
 
@@ -31,6 +35,10 @@ class ReconciliationRepository(Protocol):
 
         A rejected suggestion is history and does not own the row.
         """
+        ...
+
+    async def was_released_by_void(self, txn_id: UUID) -> bool:
+        """Say whether a person's void released this row, now or in the past."""
         ...
 
     async def add_match(self, match: Any) -> None: ...

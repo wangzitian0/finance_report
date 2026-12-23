@@ -11,9 +11,9 @@ from src.ledger import (
     list_journal_entries_page,
     post_journal_entry,
     submit_manual_journal_entry,
-    void_journal_entry,
 )
 from src.observability import get_logger, log_financial_mutation
+from src.reconciliation import void_entry_releasing_dispositions
 from src.schemas import (
     JournalEntryCreate,
     JournalEntryListResponse,
@@ -121,13 +121,13 @@ async def void_entry(
     *,
     ctx: Ctx,
 ) -> JournalEntryResponse:
-    """Void a posted journal entry with a reason."""
+    """Void a posted or reconciled journal entry and release its reconciliation matches."""
     base_currency = await ctx.get_base_currency()
-    reversal_entry = await void_journal_entry(
+    reversal_entry, released_matches = await void_entry_releasing_dispositions(
         ctx.db,
-        entry_id,
-        void_request.reason,
-        ctx.user_id,
+        user_id=ctx.user_id,
+        entry_id=entry_id,
+        reason=void_request.reason,
         base_currency=base_currency,
     )
     await ctx.db.flush()
@@ -140,6 +140,7 @@ async def void_entry(
         resource_type="journal_entry",
         resource_id=entry_id,
         reversal_entry_id=str(reversal_entry.id),
+        released_matches=released_matches,
         reason_length=len(void_request.reason or ""),
     )
     return JournalEntryResponse.model_validate(reversal_entry)

@@ -66,6 +66,8 @@ async def run_transfer_detection_phase(
                 )
                 matched_txn_ids.add(txn.id)
                 continue
+            if await repository.was_released_by_void(txn.id):
+                continue  # only a person's decision posts a row that a void released
 
             source_account_id = await resolve_custody_account_id_for_transaction(
                 db, txn, user_id=user_id, create_if_missing=True

@@ -13,7 +13,8 @@ See [`common/extraction/confirmation-workflow.md`](../extraction/confirmation-wo
 | `pending_review` | `accept_match()` / `POST /api/reconciliation/matches` | `accepted` | No unresolved consistency checks in active Stage 2 scope; referenced entries reconcile idempotently |
 | `pending_review` | `reject_match()` | `rejected` | — |
 | `auto_accepted` | system auto-accept | `accepted` | Score `>= 85` |
-| `accepted` | journal reconciled | (terminal) | Linked posted journal entry transitions to `reconciled` |
+| `accepted` | journal reconciled | `accepted` | Linked posted journal entry transitions to `reconciled` |
+| `pending_review` / `accepted` / `auto_accepted` | a linked journal entry is voided by the user | `superseded` | [`common/reconciliation/readme.md#void-release`](./readme.md#void-release) |
 
 `accept_match()` and `POST /api/reconciliation/matches` never invent missing journal entries, categories, or accounts; they transition `pending_review -> accepted` and reconcile pre-existing referenced journal entries idempotently (`ReconciliationMatchBatchResponse` returns `approved_count`, `rejected_count`, and `journal_entries_reconciled`). See [Tolerance Reference](../extraction/confirmation-workflow.md#status-fields-tolerance) and [Confidence Tiers](../extraction/confirmation-workflow.md#confidence-tier-rollup).
 
