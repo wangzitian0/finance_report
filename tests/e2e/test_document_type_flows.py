@@ -1,8 +1,9 @@
 """One document of each upload path through the whole flow, on the real model.
 
 The nightly job runs all of them against Staging, as a signal and not a gate
-(.github/workflows/sparse-soak.yml, selection ``staging_document_flows``). No delivery
-cell runs them yet: ``staging.post`` has no time left for it. A flow fails when a step of the product fails: the upload, the parse,
+(.github/workflows/sparse-soak.yml, selection ``staging_document_flows``). Preview runs
+the photo alone, report-only (selection ``preview_real_model``). ``staging.post`` has no
+time left for them. A flow fails when a step of the product fails: the upload, the parse,
 the classification, the review and posting, the brokerage import or the reports. It does
 not compare what the model read with the fixture. The scheduled audit does that.
 """
