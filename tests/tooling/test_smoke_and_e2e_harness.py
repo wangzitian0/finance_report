@@ -2067,6 +2067,9 @@ def test_pytest_accepts_the_health_option_on_the_surface_smoke() -> None:
             "no:cacheprovider",
         ],
         cwd=ROOT,
+        # The option is under test, not the target: CI's strict session check would
+        # need a deployment to read. ``local`` turns it off, with or without CI.
+        env={**os.environ, "CI": "true", "TEST_ENV": "local"},
         capture_output=True,
         text=True,
     )

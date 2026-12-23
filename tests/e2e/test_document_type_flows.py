@@ -127,11 +127,17 @@ async def test_document_type_flow(
                     client, statement_id, base_url=app_url
                 )
                 record_property("positions_read", count)
+                assert len(holdings) >= 1, holdings
                 assert all(
                     Decimal(str(h["quantity"])) > 0
                     and Decimal(str(h["market_value"])) > 0
                     for h in holdings
                 ), holdings
+            else:
+                portfolio = await get_json(
+                    client, "/portfolio/holdings", base_url=app_url
+                )
+                assert portfolio["items"] == [], portfolio
 
             balance_sheet = await get_json(
                 client,
