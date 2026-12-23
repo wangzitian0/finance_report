@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 import pytest_asyncio
 
+from common.testing import journey_books
 from tests._support.journey_invariants import count_posted_entries, journey_violations
-
-_OWNER_PREFIX = re.compile(r"\buser [0-9a-f]{8}-[0-9a-f-]{27}: ")
-_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -39,8 +35,7 @@ async def journey_invariants(request: pytest.FixtureRequest, db_engine, patch_da
             posted = await count_posted_entries(db_engine)
             assert posted == 0, f"no_ledger_journey is false: the test posted {posted} entries"
             return
-        found = await journey_violations(db_engine)
-        violations = sorted(_ID.sub("<id>", _OWNER_PREFIX.sub("", violation)) for violation in found)
+        violations = journey_books.normalize(await journey_violations(db_engine))
         expected = sorted(gap.args) if gap is not None else []
         assert violations == expected, (
             "Invariants broken after the journey:\n"

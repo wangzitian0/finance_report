@@ -10,6 +10,7 @@ One rule of the integration check has no public reading: the service call
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -26,6 +27,12 @@ from tests.e2e.transport_retry import ReconnectCount, get_with_reconnect
 # The name of the system account that holds money in transit; the public account list hides system accounts.
 PROCESSING_ACCOUNT_NAME = "Processing"
 _PAGE = 100
+# A deployed environment answers one request now and then with "slow down" or with a gateway error. The check reads
+# only, so it asks again; an answer that stays is judged like any other.
+_PASSING_STATUSES = (429, 502, 503, 504)
+_ATTEMPTS = 3
+_MAX_PAUSE_SECONDS = 60.0  # the default window of the product's rate limit
+_sleep = asyncio.sleep
 
 
 @dataclass(frozen=True)
@@ -61,13 +68,30 @@ def record_journey_user(node: Any, access_token: str | None) -> None:
         tokens.append(access_token)
 
 
+def _retry_pause(response: httpx.Response, attempt: int) -> float:
+    """The seconds that ``Retry-After`` asks for, else one more per attempt; never more than ``_MAX_PAUSE_SECONDS``."""
+    try:
+        asked = float(response.headers.get("Retry-After", ""))
+    except ValueError:
+        asked = -1.0
+    return min(asked if asked >= 0 else float(attempt), _MAX_PAUSE_SECONDS)
+
+
 class _UserApi:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
         self._reconnects = ReconnectCount()
 
     async def get(self, path: str, **params: str | int) -> httpx.Response:
-        return await get_with_reconnect(self._client, api_url(path, APP_URL), self._reconnects, params=params or None)
+        url = api_url(path, APP_URL)
+        for attempt in range(1, _ATTEMPTS):
+            response = await get_with_reconnect(self._client, url, self._reconnects, params=params or None)
+            if response.status_code not in _PASSING_STATUSES:
+                return response
+            pause = _retry_pause(response, attempt)
+            print(f"books check: GET {path} answered {response.status_code}, asking again in {pause:g}s")
+            await _sleep(pause)
+        return await get_with_reconnect(self._client, url, self._reconnects, params=params or None)
 
     async def body(self, path: str, **params: str | int) -> Any:
         response = await self.get(path, **params)
@@ -133,9 +157,21 @@ async def _statements(api: _UserApi, entries: list[Entry]) -> dict[str, tuple[in
         await api.get("/reports/cash-flow", **period),
     )
     return {
-        name: (answer.status_code, answer.json())
+        name: (answer.status_code, _statement_body(name, answer))
         for name, answer in zip(journey_books.STATEMENT_NAMES, answers, strict=True)
     }
+
+
+def _statement_body(name: str, response: httpx.Response) -> dict[str, Any]:
+    """The JSON object of the answer. A gateway's error page is not one: its text then stands for the detail."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        return body
+    assert response.status_code != 200, f"books check: the {name} is not a JSON object: {response.text[:300]}"
+    return {"detail": response.text[:300]}
 
 
 async def read_books(

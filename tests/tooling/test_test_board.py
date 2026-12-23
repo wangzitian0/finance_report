@@ -1284,8 +1284,9 @@ def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(
                     return [] if BOOK == [2] else [f"wrong_books: {BOOK}"]
                 """,
             "apps/backend/tests/integration/__init__.py": "",
-            # The conftest of the real journeys, run as it is.
+            # The conftest of the real journeys, run as it is, with the rules that it reads.
             "apps/backend/tests/integration/conftest.py": conftest,
+            "common/testing/journey_books.py": (ROOT / "common/testing/journey_books.py").read_text(),
             "apps/backend/tests/integration/test_journey.py": """\
                 import pytest
                 from src.ledger.rule import books, drop, seed, sweep
