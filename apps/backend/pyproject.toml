@@ -134,11 +134,11 @@ addopts = [
 [tool.coverage.run]
 # Deny-list approach: source=["src"] makes coverage.py consider backend src.
 source = ["src"]
-# sys.monitoring costs about nothing and records code run inside greenlets without
-# a greenlet setting, which it rejects. The settrace tracer doubled test time in CI.
+# Required: greenlet+thread tracer for async. It records which tests ran each line,
+# which the mutation report needs and sys.monitoring does not. CI's line-only runs on
+# main use coverage-ci.rc, which is much faster.
 # parallel+sigterm let pytest-xdist workers write per-worker .coverage.* and flush on SIGTERM.
-core = "sysmon"
-concurrency = ["thread"]
+concurrency = ["greenlet", "thread"]
 parallel = true
 sigterm = true
 omit = [
