@@ -25,12 +25,17 @@ class ReconciliationRepository(Protocol):
         user_id: UUID,
         start_date: date,
         end_date: date,
+        source_types: Sequence[Any] | None = None,
     ) -> list[Any]:
         """Entries that a row can match. An entry that a match holds stays listed: its other sides are open."""
         ...
 
     async def load_entry_claims(self, *, user_id: UUID, entries: Sequence[Any]) -> EntryClaims:
         """The account sides of ``entries`` that statement rows already hold."""
+        ...
+
+    async def transactions_with_a_match(self, txn_ids: Sequence[UUID]) -> set[UUID]:
+        """Return the rows that already have a current match, a rejected one included."""
         ...
 
     async def get_active_match(self, txn_id: UUID) -> Any | None: ...

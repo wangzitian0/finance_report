@@ -124,12 +124,15 @@ NEEDS_MARKET_DATA = "market_data"
 NEEDS_DEPLOYED_ENV = "deployed_env"
 NEEDS_STATE_SENSITIVE = "state_sensitive"
 NEEDS_LOCAL_LLM_STUB = "local_llm_stub"
+NEEDS_SOAK = "soak"
 
 SMOKE_DUPLICATE_E2E_FILES: frozenset[str] = frozenset(
     {
         "tests/e2e/test_production_readonly_smoke.py",
     }
 )
+_DOCUMENT_FLOWS_FILE = "tests/e2e/test_document_type_flows.py"
+_SURFACE_SMOKE_FILE = "tests/e2e/test_runtime_surface_smoke.py"
 AUDIT_REPLAY_OVERLAP_FILES: frozenset[str] = frozenset(
     {
         "tests/e2e/test_statement_full_journey.py",
@@ -155,6 +158,7 @@ class E2ERow:
             and NEEDS_LLM_PROVIDER not in self.needs
             and NEEDS_MARKET_DATA not in self.needs
             and NEEDS_LOCAL_LLM_STUB not in self.needs
+            and NEEDS_SOAK not in self.needs
             and self.file not in SMOKE_DUPLICATE_E2E_FILES
         )
 
@@ -323,6 +327,16 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         "Core-journey proof UC-50 (#2461): live assistant answers with report amounts.",
     ),
     _e2e(
+        "test_document_type_flows.py",
+        (NEEDS_LLM_PROVIDER,),
+        "Real provider: one document of each upload path to its reports; nightly on Staging, no gate row until the cell has the time.",
+    ),
+    _e2e(
+        "test_sparse_then_fill_soak.py",
+        (NEEDS_SOAK, NEEDS_DEPLOYED_ENV),
+        "12-month sparse-then-fill soak on Staging, nightly; gates nothing (#3488).",
+    ),
+    _e2e(
         "test_ai_provider_connectivity.py",
         (NEEDS_LLM_PROVIDER,),
         "Real provider connectivity probe (llm marker); staging provider gate.",
@@ -380,16 +394,39 @@ CI_BROWSER_SMOKE_STAGE = "ci_browser_smoke"
 
 STAGING_AI_OCR_STAGE = "staging_ai_ocr"
 
+PREVIEW_WIRING_STAGE = "preview_wiring"
+PREVIEW_REAL_MODEL_STAGE = "preview_real_model"
+STAGING_DOCUMENT_FLOWS_STAGE = "staging_document_flows"
+SPARSE_SOAK_STAGE = "sparse_soak"
+DEPLOYED_MARKER = "e2e or smoke"
+
 STAGE_PARALLELISM: dict[str, int] = {
     CORE_E2E_STAGE: CORE_E2E_PARALLELISM,
     CI_BROWSER_SMOKE_STAGE: CORE_E2E_PARALLELISM,
     STAGING_AI_OCR_STAGE: 2,
+    PREVIEW_REAL_MODEL_STAGE: 2,
+    # One worker for each document case: they wait for the model together.
+    STAGING_DOCUMENT_FLOWS_STAGE: 5,
 }
 
 
 def stage_parallelism(stage: str) -> int:
     """Return the pytest-xdist worker count of a stage; 1 means one process."""
     return STAGE_PARALLELISM.get(stage, 1)
+
+
+#: Stages whose workers share the parametrized cases of one file. Any other stage needs two
+#: selected nodes before it runs in more than one process.
+SPLIT_FILE_STAGES: frozenset[str] = frozenset({STAGING_DOCUMENT_FLOWS_STAGE})
+
+#: The pytest option with which the E2E checks read an unhealthy health answer again. Only
+#: the Preview wiring check passes it; every gate needs its single health read healthy.
+REREAD_HEALTH_OPTION = "--reread-degraded-health"
+
+
+def stage_pytest_options(stage: str) -> tuple[str, ...]:
+    """Return the pytest options that only ``stage`` passes."""
+    return (REREAD_HEALTH_OPTION,) if stage == PREVIEW_WIRING_STAGE else ()
 
 
 def core_e2e_selection() -> tuple[str, ...]:
@@ -413,7 +450,7 @@ def gate_files() -> list[str]:
             row.file
             for row in E2E_ROWS
             if NEEDS_LLM_PROVIDER in row.needs
-            and row.file != _CONNECTIVITY_FILE
+            and row.file not in {_CONNECTIVITY_FILE, _DOCUMENT_FLOWS_FILE}
             and row.file not in AUDIT_REPLAY_OVERLAP_FILES
         }
     )
@@ -456,7 +493,38 @@ def staging_ai_ocr_selection(corpus: str = "all") -> tuple[str, ...]:
     return tuple(corpus_files(corpus))
 
 
+def preview_wiring_selection() -> tuple[str, ...]:
+    """The deployed Preview answers as one app: routes, auth gate, database and storage."""
+    return (_SURFACE_SMOKE_FILE,)
+
+
+def preview_real_model_selection() -> tuple[str, ...]:
+    """One small group of real model calls: one chat answer and one photo."""
+    return (
+        _CONNECTIVITY_FILE,
+        f"{_DOCUMENT_FLOWS_FILE}::test_document_type_flow[photo_image]",
+    )
+
+
+def staging_document_flows_selection() -> tuple[str, ...]:
+    """One document of each upload path; core_e2e runs the surface smoke of the deploy."""
+    return (_DOCUMENT_FLOWS_FILE,)
+
+
+def sparse_soak_selection() -> tuple[str, ...]:
+    return tuple(row.file for row in E2E_ROWS if NEEDS_SOAK in row.needs)
+
+
+_DEPLOYED_SELECTIONS = {
+    PREVIEW_WIRING_STAGE: preview_wiring_selection,
+    PREVIEW_REAL_MODEL_STAGE: preview_real_model_selection,
+    STAGING_DOCUMENT_FLOWS_STAGE: staging_document_flows_selection,
+    SPARSE_SOAK_STAGE: sparse_soak_selection,
+}
+
+
 SELECTIONS = {
+    **_DEPLOYED_SELECTIONS,
     CORE_E2E_STAGE: core_e2e_selection,
     CI_BROWSER_SMOKE_STAGE: ci_browser_smoke_selection,
     STAGING_AI_OCR_STAGE: staging_ai_ocr_selection,
@@ -471,6 +539,8 @@ def stage_selection(stage: str, *, corpus: str = "all") -> tuple[tuple[str, ...]
         nodes, marker = ci_browser_smoke_selection(), CORE_E2E_MARKER
     elif stage == STAGING_AI_OCR_STAGE:
         nodes, marker = staging_ai_ocr_selection(corpus), STAGING_AI_OCR_GATE_MARKER
+    elif stage in _DEPLOYED_SELECTIONS:
+        nodes, marker = _DEPLOYED_SELECTIONS[stage](), DEPLOYED_MARKER
     else:
         raise ValueError(
             f"unknown selection stage {stage!r}; known: {', '.join(sorted(SELECTIONS))}"

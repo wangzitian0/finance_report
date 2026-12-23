@@ -773,32 +773,31 @@ async def list_journal_match_candidates(
     start_date: date,
     end_date: date,
     matched_entry_ids_query: Select[tuple[UUID]],
+    source_types: Sequence[JournalEntrySourceType] | None = None,
 ) -> list[JournalEntryView]:
     """Return the entry views that a statement row can match, with lines and line accounts.
 
     Void entries and void reversals are never candidates. A reconciled entry stays a candidate while a journal match
-    holds it, because a match takes one account side of the entry and the other sides are open.
+    holds it, because a match takes one account side of the entry and the other sides are open. ``source_types`` keeps
+    only entries from those sources; None keeps every source.
     """
-    rows = (
-        (
-            await db.execute(
-                select(JournalEntry)
-                .where(JournalEntry.user_id == user_id)
-                .where(JournalEntry.entry_date.between(start_date, end_date))
-                .where(JournalEntry.status != JournalEntryStatus.VOID)
-                .where(not_void_reversal_filter(JournalEntry))
-                .where(
-                    or_(
-                        JournalEntry.status != JournalEntryStatus.RECONCILED,
-                        JournalEntry.id.in_(matched_entry_ids_query),
-                    )
-                )
-                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+    query = (
+        select(JournalEntry)
+        .where(JournalEntry.user_id == user_id)
+        .where(JournalEntry.entry_date.between(start_date, end_date))
+        .where(JournalEntry.status != JournalEntryStatus.VOID)
+        .where(not_void_reversal_filter(JournalEntry))
+        .where(
+            or_(
+                JournalEntry.status != JournalEntryStatus.RECONCILED,
+                JournalEntry.id.in_(matched_entry_ids_query),
             )
         )
-        .scalars()
-        .all()
+        .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
     )
+    if source_types is not None:
+        query = query.where(JournalEntry.source_type.in_(source_types))
+    rows = (await db.execute(query)).scalars().all()
     return [_to_journal_entry_view(row, include_lines=True, include_line_accounts=True) for row in rows]
 
 

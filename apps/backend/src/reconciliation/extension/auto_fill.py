@@ -48,6 +48,7 @@ from src.extraction import (
     lock_effective_transactions_statements_many,
     lock_statement_for_run,
     posted_entry_txn_ids,
+    resolve_statement_transactions,
     statement_disposition_policy_for_user,
 )
 from src.identity import get_effective_base_currency
@@ -67,7 +68,12 @@ from src.reconciliation.extension.disposition_orchestrator import (
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
-from src.reconciliation.extension.repository import posted_statement_source_ids, void_released_txn_ids
+from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_hand_entries
+from src.reconciliation.extension.repository import (
+    posted_statement_source_ids,
+    rows_awaiting_a_match_decision,
+    void_released_txn_ids,
+)
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
     ensure_statement_cash_account,
@@ -342,6 +348,9 @@ async def auto_fill_default_statement_dispositions(
     active_run = await get_active_run(db, statement.id)
     if active_run is not None:
         raise ActiveRunExists(active_run.id)
+    # A matching run takes its lock and then the rows. Take it before the rows are read or locked: after a run that
+    # is under way, this reads what the run decided, and holds no row that the run waits for.
+    await acquire_matching_run_lock(db, user_id=user_id)
     unmatched_txns = await _list_statement_unmatched_txns(db, statement, user_id)
     # Only a person's decision posts a row that a void released: a default category would be a guess.
     released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
@@ -354,6 +363,20 @@ async def auto_fill_default_statement_dispositions(
     txn_ids = [txn.id for txn in unmatched_txns]
     locked_txns = await lock_effective_atomic_transactions(db, user_id, txn_ids)
     unmatched_txns = [locked_txns[txn.id] for txn in unmatched_txns if txn.id in locked_txns]
+    if not unmatched_txns:
+        return 0
+    base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
+    # Before a row is filled, look for it among the entries the person typed in (the rows are locked by now).
+    matched = await match_rows_with_hand_entries(
+        db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
+    )
+    # While a row of the statement waits for that decision, nothing is filled: the entry may turn out to be
+    # another row's, and a row posted beside the suggestion would then be booked twice.
+    statement_txn_ids = [txn.id for txn in await resolve_statement_transactions(db, statement)]
+    if await rows_awaiting_a_match_decision(db, user_id, statement_txn_ids):
+        return 0
+    found = {match.atomic_txn_id for match in matched}
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found]
     if not unmatched_txns:
         return 0
     txn_ids = [txn.id for txn in unmatched_txns]
@@ -382,7 +405,6 @@ async def auto_fill_default_statement_dispositions(
         mode=DispositionMode(settings.statement_disposition_mode),
         policy=await statement_disposition_policy_for_user(db, user_id),
     )
-    base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
 
     candidate_account_ids = {s.account_id for s in suggestions.values() if s.account_id is not None}
     suggested_accounts = await list_accounts_by_ids(db, user_id=user_id, account_ids=candidate_account_ids)

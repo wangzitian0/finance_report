@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -215,7 +217,11 @@ async def refresh_market_data_for_brokerage_import(
 
 
 def compose_correction_callbacks() -> dict[str, Any]:
-    deps = compose_statement_posting_dependencies(DispositionMode.ENFORCE)
+    # A correction posts a booked row again, so it does not ask again whether the row is a hand-recorded payment.
+    deps = replace(
+        compose_statement_posting_dependencies(DispositionMode.ENFORCE),
+        disposition_orchestrator=partial(orchestrate_statement_disposition, compare_with_hand_entries=False),
+    )
     return {
         "supersede_transfer_legs": lambda db, uid, tid, rsn: supersede_transaction_transfer_legs(
             db, user_id=uid, transaction_id=tid, reason=rsn

@@ -1,0 +1,99 @@
+name: Staging Nightly
+
+# Two signals against Staging, neither a required check nor a gate: a red run is
+# the alert. It needs no secret.
+# - The 12-month sparse-then-fill journey (#3488). The gate runs the four-month
+#   window (#3479); this holds the report totals over a full year.
+# - One document of each upload path through the real model to approval and
+#   reports (tests/e2e/document_type_cases.py).
+#
+# It does not run the tree of `main`: it checks out the commit that Staging serves,
+# so it stays red until a released version contains both.
+#
+# Each run leaves on Staging six new users: one e2e-unique-<hex> with twelve
+# statements, and five e2e-flow-<type>-<hex> with one statement each
+# (@test.example.com), with their files, accounts, books and the brokerage
+# holdings. It reads the documents with the real model, on the Staging key. Nothing
+# in the run removes the data: the API has no call that does (deleting a statement
+# only retires it). The operator script apps/backend/scripts/purge_test_accounts.py
+# removes such a user only with --rotate-append-only, since posted entries are
+# immutable; nothing schedules it.
+on:
+  schedule:
+    - cron: '43 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sparse-soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Nightly Staging Signals
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APP_URL: https://report-staging.zitian.party
+      ENVIRONMENT: staging
+      TEST_ENV: staging
+      STRICT_E2E_GATES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # From here on the job runs the released tree, not `main`: a change that is not
+      # released cannot turn the soak red, and the soak is red while the release has
+      # no such test. A release deploy reports its tag as `version` and its commit as
+      # `git_sha`; the journey's deployment pin (tests/e2e/deployment_pin.py) takes
+      # the reported version.
+      - name: Check out the commit that Staging serves
+        run: |
+          set -euo pipefail
+          health="$(curl -fsS --retry 3 --max-time 20 "$APP_URL/api/health")"
+          git checkout --detach "$(jq -er .git_sha <<<"$health")"
+          echo "APP_VERSION_REF=$(jq -er .version <<<"$health")" >> "$GITHUB_ENV"
+
+      - name: Set up backend environment
+        uses: ./.github/actions/setup-backend-env
+
+      - name: Install E2E Playwright dependencies
+        run: cd apps/backend && uv sync --frozen --group e2e
+
+      - name: Install Playwright browser
+        id: browser
+        uses: ./.github/actions/install-playwright
+        with:
+          command: apps/backend/.venv/bin/playwright
+          working-directory: .
+          browser: chromium
+
+      - name: Run the twelve-month journey
+        timeout-minutes: 12
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.test_selection \
+            --stage sparse_soak \
+            --run \
+            --junit-path test-results/sparse-soak.junit.xml
+
+      # A red soak must not skip the document flows: each is its own signal.
+      - name: Run one real-model document of each type
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.test_selection \
+            --stage staging_document_flows \
+            --run \
+            --junit-path test-results/staging-document-flows.junit.xml
+
+      - name: Keep the failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sparse-soak-evidence
+          path: test-results/
+          if-no-files-found: ignore
