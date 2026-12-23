@@ -27,6 +27,7 @@ class AccountNature(str, enum.Enum):
     RETIREMENT_AND_INSURANCE = "retirement_and_insurance"
     RECEIVABLE = "receivable"
     OTHER_ASSET = "other_asset"
+    TAX_RECEIVABLE = "tax_receivable"  # an income-tax refund that is due
 
     CREDIT_CARD = "credit_card"
     LOAN = "loan"
@@ -65,6 +66,7 @@ ACCOUNT_TYPE_BY_NATURE: Mapping[AccountNature, AccountType] = MappingProxyType(
         AccountNature.RETIREMENT_AND_INSURANCE: AccountType.ASSET,
         AccountNature.RECEIVABLE: AccountType.ASSET,
         AccountNature.OTHER_ASSET: AccountType.ASSET,
+        AccountNature.TAX_RECEIVABLE: AccountType.ASSET,
         AccountNature.CREDIT_CARD: AccountType.LIABILITY,
         AccountNature.LOAN: AccountType.LIABILITY,
         AccountNature.MORTGAGE: AccountType.LIABILITY,

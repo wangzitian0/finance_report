@@ -18,6 +18,7 @@ EXPECTED = {
     "RETIREMENT_AND_INSURANCE": ("retirement_and_insurance", "ASSET"),
     "RECEIVABLE": ("receivable", "ASSET"),
     "OTHER_ASSET": ("other_asset", "ASSET"),
+    "TAX_RECEIVABLE": ("tax_receivable", "ASSET"),
     "CREDIT_CARD": ("credit_card", "LIABILITY"),
     "LOAN": ("loan", "LIABILITY"),
     "MORTGAGE": ("mortgage", "LIABILITY"),
