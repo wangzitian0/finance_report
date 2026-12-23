@@ -11,6 +11,7 @@ from playwright.async_api import Page, expect
 from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
 
 from tests.e2e._journey_helpers import (
+    api_url,
     assert_pinned_via_client,
     auth_headers,
     create_account,
@@ -271,7 +272,7 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 ),
                 wait_until="domcontentloaded",
             )
-            await page.get_by_role("button", name="US-like").click()
+            await page.get_by_role("button", name="US-like", exact=True).click()
             readiness_card = page.locator("#package-readiness")
             await expect(readiness_card).to_contain_text(
                 "Statement continuity gap", timeout=30000
@@ -369,6 +370,31 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 == EXPECTED_ENDING_CASH
             )
             assert "opening_gap_months" not in cf_step3["cash_bridge"]
+            # The review created counter accounts that nobody has classified. The package names them until their
+            # owner says what each one holds, and only then can it be trusted (#3508).
+            pkg_step3 = await get_json(
+                client,
+                "/reports/package",
+                reconnects=reconnects,
+                start_date=YEAR_START,
+                end_date=YEAR_END,
+                as_of_date=YEAR_END,
+                currency=CURRENCY,
+            )
+            assert [b["code"] for b in pkg_step3["readiness"]["blockers"]] == [
+                "account_nature_unclassified"
+            ]
+            listed = await get_json(
+                client, "/accounts", reconnects=reconnects, limit=500
+            )
+            unclassified = [a for a in listed["items"] if a["nature"] is None]
+            assert {a["type"] for a in unclassified} == {"INCOME", "EXPENSE"}
+            for account in unclassified:
+                confirmed = await client.put(
+                    api_url(f"/accounts/{account['id']}"),
+                    json={"nature": f"operating_{account['type'].lower()}"},
+                )
+                assert confirmed.status_code == 200, confirmed.text
             snap_step3 = await post_json(
                 client,
                 "/reports/package/snapshots",
