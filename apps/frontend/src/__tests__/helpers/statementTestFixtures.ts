@@ -655,6 +655,7 @@ export async function lowModalCloseFlow(api: ApiMock, toast: ReturnType<typeof v
   const { rerender } = ren(M({ onClose })); clk(LOW.ask); expect(sessionStorage.getItem(chatKey)).toContain(LOW.prompt); hasC(push, "/chat");
   for (const l of LOW.noLbls) noLbl(l); noBtn("Salary"); clk("Dining"); sub(lbl(LOW.cat)); await wDis(/Saving/i);
   sub(lbl(LOW.cat)); esc(); clk(LOW.cls); cN(api, 1); cN(onClose, 0); p.resolve({ id: "c1" }); await wCall(toast, LOW.ok, "success");
+  await wFor(() => en("Cancel")); // the toast fires before the save ends, and a saving dialog ignores Escape and close
   esc(); clk(LOW.cls); cN(onClose, 3); rerender(M({ onClose, transaction: LOW.inTxn })); expect([btn("Salary"), btn("Transfer")]).toBeTruthy();
   noBtn("Dining"); valIs(lbl(LOW.cat), "SALARY"); rerender(M({ isOpen: false, onClose })); esc(); cN(onClose, 3);
 }
