@@ -22,6 +22,22 @@ async def _seed(db, *, n=1, name="counter.Incremented"):
     await db.commit()
 
 
+async def test_run_once_dispatches_sync_async_and_skips_published(db):
+    registry, sync_seen, async_seen = SubscriberRegistry(), [], []
+
+    async def async_handler(e: DomainEvent) -> None:
+        async_seen.append(e.payload()["count"])
+
+    registry.subscribe("counter.Incremented", lambda e: sync_seen.append(e.payload()["count"]))
+    registry.subscribe("counter.Incremented", async_handler)
+    await _seed(db, n=2)
+    relay = OutboxRelay(registry)
+    assert await relay.run_once(db) == 2 and await relay.run_once(db) == 0
+    assert (sync_seen, async_seen) == ([1, 2], [1, 2])
+    rows = (await db.execute(sa.select(OutboxRecord).order_by(OutboxRecord.id))).scalars().all()
+    assert all(r.status == STATUS_PUBLISHED and r.published_at is not None for r in rows)
+
+
 async def test_run_once_isolates_poison_pill_via_savepoint_and_marks_failed(db):
     registry, good_seen, dead_letters = SubscriberRegistry(), [], []
 

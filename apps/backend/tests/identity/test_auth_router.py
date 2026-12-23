@@ -29,6 +29,32 @@ async def test_login_rejects_invalid_credentials(
     assert resp.status_code == 401 and (not seed_user or resp.json()["detail"] == "Invalid email or password")
 
 
+async def test_register_integrity_error_race_condition(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    @asynccontextmanager
+    async def _nested():
+        yield
+
+    fake_db = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        add=lambda _obj: None,
+        begin_nested=_nested,
+        flush=AsyncMock(side_effect=IntegrityError("x", {}, Exception("dup"))),
+        refresh=AsyncMock(),
+    )
+    monkeypatch.setattr(auth_router, "_check_rate_limit", AsyncMock())
+    monkeypatch.setattr(auth_router.register_rate_limiter, "reset_async", AsyncMock())
+    monkeypatch.setattr(auth_router, "hash_password", lambda _password: "hashed")
+    request = Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1234)})
+    payload = auth_router.RegisterRequest(email="race@example.com", password="password123", name="Race User")
+    with pytest.raises(ValidationFailedError) as exc_info:
+        await auth_router.register(request=request, response=Response(), data=payload, db=fake_db)
+    assert (exc_info.value.status_code, exc_info.value.detail) == (400, "Email already registered")
+
+
 async def test_browser_logout_expires_cookie(public_client):
     public_client.base_url = public_client.base_url.copy_with(scheme="https")
     payload = {"email": "logout@example.com", "password": "SyntheticLogout123!"}
@@ -67,6 +93,15 @@ def test_get_client_ip_uses_rightmost_forwarded_ip_and_shares_helper(monkeypatch
         monkeypatch.setattr(src.config.settings, "trust_proxy", trust_proxy)
         assert get_client_ip(request, trust_proxy=trust_proxy) == expected_ip
         assert auth_router._get_client_ip(request) == expected_ip
+
+
+@pytest.mark.parametrize(
+    ("payload", "detail_substr"),
+    [({"not_sub": "val"}, "missing subject"), ({"sub": "not-a-uuid"}, "invalid user id format")],
+)
+async def test_auth_coverage_errors(client, payload: dict, detail_substr: str) -> None:
+    resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {create_access_token(data=payload)}"})
+    assert resp.status_code == 401 and detail_substr in resp.json()["detail"].lower()
 
 
 async def test_soft_deleted_user_jwt_rejected_401(db: AsyncSession, public_client) -> None:

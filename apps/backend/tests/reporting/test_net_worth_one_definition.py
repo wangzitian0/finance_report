@@ -355,6 +355,60 @@ def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() 
     )
 
 
+@pytest.mark.parametrize(
+    ("cause_name", "second_err", "expected_calls", "expected_title", "raises_match"),
+    [
+        ("NoObservationError", None, [True, False], "A Restricted Holding Has No FX Rate", None),
+        ("PricingError", None, [True, False], "A Restricted Holding Did Not Convert to SGD", None),
+        ("NoObservationError", ReportError("ledger FX rate missing"), [True, False], None, "ledger FX rate missing"),
+        (None, ValueError("unsupported period"), [True], None, "unsupported period"),
+    ],
+)
+async def test_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_errors(
+    db: AsyncSession,
+    test_user,
+    monkeypatch: pytest.MonkeyPatch,
+    cause_name: str | None,
+    second_err: Exception | None,
+    expected_calls: list[bool],
+    expected_title: str | None,
+    raises_match: str | None,
+) -> None:
+    import src.pricing as pricing
+    import src.reporting.extension.data_quality_service as service
+
+    calls: list[bool] = []
+
+    def wrap(exc: Exception) -> ReportError:
+        e = ReportError(str(exc))
+        e.__cause__ = exc
+        return e
+
+    async def diagnostics(*_a, include_restricted: bool = True, **_kw):
+        calls.append(include_restricted)
+        if include_restricted and cause_name:
+            raise wrap(getattr(pricing, cause_name)("No FX rate available for USD/SGD on 2026-10-23"))
+        if second_err is not None:
+            raise (second_err if isinstance(second_err, ReportError) else wrap(second_err))
+        return EquationDiagnosticResult(
+            is_balanced=False,
+            equation_delta=Decimal("12.34"),
+            primary_category=EquationDiagnosticCategory.UNKNOWN_DISCREPANCY,
+            confidence=1.0,
+            suggested_action="Check.",
+        )
+
+    monkeypatch.setattr(service, "run_balance_sheet_diagnostics", diagnostics)
+    if raises_match:
+        with pytest.raises(ReportError, match=raises_match):
+            await service.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
+    else:
+        res = await service.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
+        assert (res.equation_invariant.is_healthy, res.equation_invariant.delta) == (False, Decimal("12.34"))
+        assert [i.title for i in res.action_items if i.id == "resolve_valuation_fx_rate"] == [expected_title]
+    assert calls == expected_calls
+
+
 async def test_issue_2659_cases_1_2_3_mixed_liquidity_and_coherence(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:

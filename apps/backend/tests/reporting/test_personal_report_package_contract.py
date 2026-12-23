@@ -130,6 +130,72 @@ def _make_pair_entry(
     return entry
 
 
+@pytest.mark.parametrize(
+    ("lifecycle", "match_msg"),
+    [
+        (PersonalReportPackageDocumentLifecycle.PREVIEW, "not a frozen document"),
+        (PersonalReportPackageDocumentLifecycle.FROZEN, "identity does not match"),
+    ],
+)
+def test_package_snapshot_document_version_guards(lifecycle, match_msg):
+    created_at = datetime(2026, 7, 19, tzinfo=UTC)
+    legacy = ReportSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        report_type=ReportType.PACKAGE,
+        as_of_date=date(2025, 12, 31),
+        start_date=date(2025, 1, 1),
+        report_data={"framework_id": "personal_us_gaap_like", "currency": "sgd"},
+        is_latest=True,
+        created_at=created_at,
+    )
+    assert (package_snapshot_summary(legacy).status.value, package_snapshot_summary(legacy).currency) == (
+        "legacy_unproven",
+        "SGD",
+    )
+    frozen = lifecycle is PersonalReportPackageDocumentLifecycle.FROZEN
+    legacy.report_data = _package_document(
+        readiness_state="ready" if frozen else "blocked",
+        blocking_count=0,
+        section_label="Doc",
+        lifecycle=lifecycle,
+        snapshot_id=(uuid4() if frozen else None),
+        frozen_at=(created_at if frozen else None),
+    ).model_dump(mode="json")
+    with pytest.raises(PackageDocumentVersionError, match=match_msg):
+        package_snapshot_document(legacy)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match_msg"),
+    [
+        (
+            {"status": "trusted", "lifecycle": "preview", "package_decision_id": str(uuid4())},
+            "only a frozen package document",
+        ),
+        (
+            {"status": "trusted", "snapshot_id": None, "package_decision_id": None},
+            "requires snapshot and TraceRecord decision ids",
+        ),
+        (
+            {"status": "draft", "lifecycle": "preview", "package_decision_id": str(uuid4())},
+            "preview package cannot persist",
+        ),
+    ],
+)
+def test_package_document_lifecycle_validation(overrides, match_msg):
+    frozen = _package_document(
+        readiness_state="ready",
+        blocking_count=0,
+        section_label="Frozen",
+        lifecycle=PersonalReportPackageDocumentLifecycle.FROZEN,
+        snapshot_id=uuid4(),
+        frozen_at=datetime(2026, 7, 19, tzinfo=UTC),
+    ).model_dump(mode="json")
+    with pytest.raises(ValueError, match=match_msg):
+        PersonalReportPackageDocument.model_validate({**frozen, **overrides})
+
+
 async def test_package_preview_routes_through_the_single_assembler_and_legacy_rejection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -654,3 +720,104 @@ async def test_traceability_renders_only_ledger_owned_source_membership(account_
         target["ledger_anchor"]["details"][0]["source_type"],
         target["ledger_anchor"]["details"][0]["review_state"],
     ) == ("decision_anchored_journal", "unproven")
+
+
+async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
+    rdate, unk_id = date(2026, 5, 31), uuid4()
+    bank, income = (
+        await AccountFactory.create_async(db, user_id=test_user.id, name="Evidence Trace Bank", type=AccountType.ASSET),
+        await AccountFactory.create_async(db, user_id=test_user.id, name="Unknown Income", type=AccountType.INCOME),
+    )
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        account_id=bank.id,
+        file_hash=f"evidence-trace-{uuid4().hex}",
+        institution="Trace Bank",
+        currency="SGD",
+        period_start=date(2026, 5, 1),
+        period_end=rdate,
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("120.00"),
+        status=BankStatementStatus.APPROVED,
+        balance_validated=True,
+        stage1_status=Stage1Status.APPROVED,
+    )
+    txn = ExtractedTransactionRow(
+        user_id=test_user.id,
+        txn_date=rdate,
+        description="Evidence graph income",
+        amount=Decimal("120.00"),
+        direction="IN",
+        currency="SGD",
+        reference="EG-INC",
+        currency_unresolved=False,
+        balance_after=None,
+        occurrence_index=0,
+        dedup_hash=DeduplicationService.calculate_transaction_hash(
+            test_user.id, rdate, Decimal("120.00"), TransactionDirection.IN, "Evidence graph income", "EG-INC"
+        ),
+    )
+    await dual_write_layer2(
+        db=db,
+        user_id=test_user.id,
+        statement=stmt,
+        transactions=[txn],
+        original_filename="evidence-statement.csv",
+        document_type=DocumentType.BANK_STATEMENT,
+    )
+    await db.flush()
+    atomic_txn = (
+        await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))
+    ).scalar_one()
+    decision, counter, source_dec, emitter = await anchored_reviewed_posting_inputs(
+        db, user_id=test_user.id, transaction=atomic_txn, intent=EconomicIntent.INCOME
+    )
+    entry = await create_entry_from_txn(
+        db,
+        atomic_txn,
+        user_id=test_user.id,
+        auto_post=True,
+        source_type=JournalEntrySourceType.USER_CONFIRMED,
+        preloaded_statement=stmt,
+        preloaded_bank_account=bank,
+        disposition=decision,
+        counter_account=counter,
+        source_decision=source_dec,
+        trace_emitter=emitter,
+        base_currency="SGD",
+    )
+    unk_entry = _make_pair_entry(
+        test_user.id, rdate, bank.id, income.id, amount=Decimal("88.00"), source_id=unk_id, memo="Unsupported source"
+    )
+    db.add(unk_entry)
+    await db.flush()
+    await db.refresh(entry, ["lines"])
+    await db.commit()
+    doc = (await db.execute(select(UploadedDocument).where(UploadedDocument.user_id == test_user.id))).scalar_one()
+    ti = {
+        line["line_id"]: line
+        for line in PersonalReportPackageTraceabilityResponse.model_validate(
+            await _traceability_payload(
+                db, user_id=test_user.id, start_date=date(2026, 5, 1), end_date=rdate, as_of_date=rdate
+            )
+        ).model_dump(mode="json")["lines"]
+    }["income_statement.total_income"]
+    assert (
+        all(
+            p not in ti["source_anchor"]["identifiers"]
+            for p in (
+                f"uploaded_document:{doc.id}",
+                f"atomic_transaction:{atomic_txn.id}",
+                f"statement_transaction:{unk_id}",
+            )
+        )
+        and ti["source_anchor"].get("identifiers", []) == []
+        and "unproven_package_input" in ti["blocker_codes"]
+    )
+    assert any(d["journal_entry_id"] == str(entry.id) for d in ti["ledger_anchor"]["details"]) and any(
+        d["source_kind"] == "journal_line"
+        and d["journal_entry_id"] == str(unk_entry.id)
+        and d["amount"] == "88.00"
+        and d["reason_code"] == "missing_current_decision_anchor"
+        for d in ti["ledger_anchor"]["details"]
+    )

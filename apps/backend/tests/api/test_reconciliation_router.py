@@ -215,6 +215,22 @@ class TestReconciliationEndpoints:
             empty_batch.json()["rejected_count"],
         ) == (ReconciliationStatus.ACCEPTED.value, ReconciliationStatus.REJECTED.value, 1, 0, 0, 0)
 
+    async def test_filters_unmatched_by_statement(self, client: AsyncClient, db, test_user: User):
+        selected_stmt, (selected_txn,) = await _seed_txns(db, test_user, count=1)
+        await _seed_txns(db, test_user, count=1)
+        foreign_stmt, _ = await _seed_txns(db, await UserFactory.create_async(db), count=1)
+
+        all_resp = await client.get("/reconciliation/unmatched")
+        scoped = await client.get("/reconciliation/unmatched", params={"statement_id": str(selected_stmt.id)})
+        foreign = await client.get("/reconciliation/unmatched", params={"statement_id": str(foreign_stmt.id)})
+        assert all_resp.status_code == 200 and {"items", "total"} <= all_resp.json().keys()
+        assert (
+            scoped.status_code == 200
+            and scoped.json()["total"] == 1
+            and [i["id"] for i in scoped.json()["items"]] == [str(selected_txn.id)]
+        )
+        assert foreign.status_code == 404 and "Statement" in foreign.json()["detail"]
+
     @pytest.mark.uc("UC-21")
     async def test_submit_reviewed_disposition_from_unmatched_success(self, client: AsyncClient, db, test_user: User):
         _, _, transaction, expense = await _seed_expense_setup(db, test_user, expense_name="Expense - Dining")
@@ -387,6 +403,27 @@ class TestReconciliationEndpoints:
                 await db.execute(select(JournalEntry).where(JournalEntry.source_id == txn_id))
             ).scalars().all() == []
 
+    @pytest.mark.parametrize("field", ["category", "rationale"])
+    async def test_reviewed_disposition_rejects_blank_semantic_fields(
+        self, field: str, client: AsyncClient, db, test_user: User
+    ):
+        _, _, transaction, expense = await _seed_expense_setup(db, test_user, expense_name="Expense - Blank Input")
+        resp = await client.post(
+            f"/reconciliation/unmatched/{transaction.id}/reviewed-dispositions",
+            json={
+                "intent": "expense",
+                "counter_account_id": str(expense.id),
+                "category": "DINING",
+                "rationale": "Reviewed source evidence.",
+                field: "   ",
+            },
+        )
+        assert (
+            resp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+            and (await db.execute(select(JournalEntry).where(JournalEntry.source_id == transaction.id))).scalars().all()
+            == []
+        )
+
     async def test_legacy_unmatched_routes_anomalies_and_unauthenticated(
         self, client: AsyncClient, public_client: AsyncClient, db, test_user: User
     ):
@@ -429,6 +466,34 @@ class TestReconciliationEndpoints:
             if valid_entry
             else entries == []
         )
+
+
+@pytest.mark.parametrize(
+    ("target", "exc", "url", "body", "detail_part"),
+    [
+        (
+            "src.routers.reconciliation.execute_matching",
+            ValidationError("Processing account currency is SGD; got transfer currency USD"),
+            "/reconciliation/runs",
+            {},
+            "Processing account currency is SGD",
+        ),
+        (
+            "src.reconciliation.extension.review_queue.accept_pending_matches",
+            EntryCreationError("Account mapping required before posting"),
+            "/reconciliation/matches",
+            {"action": "accept", "match_ids": [str(uuid4())]},
+            None,
+        ),
+    ],
+)
+async def test_reconciliation_router_error_mappings(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, target, exc, url, body, detail_part
+) -> None:
+    monkeypatch.setattr(target, AsyncMock(side_effect=exc))
+    assert (resp := await client.post(url, json=body)).status_code == 400 and (
+        detail_part is None or detail_part in resp.json()["detail"]
+    )
 
 
 async def test_run_reconciliation_filters_unmatched(

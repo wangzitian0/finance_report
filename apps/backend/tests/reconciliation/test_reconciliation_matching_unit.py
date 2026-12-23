@@ -1002,6 +1002,59 @@ def test_within_combination_tolerance_boundaries(combined: Decimal, amount: Deci
     )
 
 
+@pytest.mark.parametrize(
+    ("error_factory", "expected_exc"),
+    [
+        (
+            lambda: __import__(
+                "src.ledger", fromlist=["ProcessingCurrencyConflictError"]
+            ).ProcessingCurrencyConflictError("conflict"),
+            "ProcessingCurrencyConflictError",
+        ),
+        (lambda: RuntimeError("ledger unavailable"), "RuntimeError"),
+        (
+            lambda: __import__(
+                "src.ledger", fromlist=["TransferAccountCurrencyMismatchError"]
+            ).TransferAccountCurrencyMismatchError("mismatch"),
+            None,
+        ),
+    ],
+)
+async def test_transfer_detection_error_handling(monkeypatch, error_factory, expected_exc) -> None:
+    txn = SimpleNamespace(
+        id=uuid4(),
+        description="Transfer to savings",
+        direction="OUT",
+        amount=Decimal("25.00"),
+        txn_date=date(2026, 1, 1),
+        currency="SGD",
+    )
+    repo = SimpleNamespace(claim_transaction=AsyncMock(return_value=None), add_match=AsyncMock())
+    monkeypatch.setattr(
+        transfer_detection, "resolve_custody_account_id_for_transaction", AsyncMock(return_value=uuid4())
+    )
+    monkeypatch.setattr(transfer_detection, "create_transfer_out_entry", AsyncMock(side_effect=error_factory()))
+    monkeypatch.setattr(transfer_detection.logger, "exception", Mock())
+    matched_ids: set = set()
+    kw = {
+        "transactions": [txn],
+        "matched_txn_ids": matched_ids,
+        "repository": repo,
+        "user_id": uuid4(),
+        "base_currency": "SGD",
+    }
+    if expected_exc is None:
+        assert (
+            await transfer_detection.run_transfer_detection_phase(SimpleNamespace(), **kw) == []
+            and matched_ids == set()
+        )
+        repo.add_match.assert_not_awaited()
+    else:
+        with pytest.raises(Exception) as raised:
+            await transfer_detection.run_transfer_detection_phase(SimpleNamespace(), **kw)
+        assert type(raised.value).__name__ == expected_exc
+
+
 async def _ambiguous_matching(db: AsyncSession, monkeypatch, fake_ai_semantic):
     """One ambiguous candidate (the algorithmic total is 75): run the matching with the given model function."""
     from src.reconciliation.extension import matching as matching_mod

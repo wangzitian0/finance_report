@@ -274,6 +274,26 @@ async def test_parse_failure_state_and_log_contract_are_preserved(monkeypatch, e
     metric.assert_called_once_with(outcome="failure")
 
 
+def test_record_core_loop_degraded_allowlist_and_priming(monkeypatch) -> None:
+    meter = _enable_otel(monkeypatch)
+    warnings: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        telemetry_metrics, "logger", types.SimpleNamespace(warning=lambda m, **kw: warnings.append((m, kw)))
+    )
+
+    telemetry_metrics.record_core_loop_degraded(stage="unlisted_stage", reason="TimeoutError")
+    assert len(warnings) == 1 and meter.counters["finance.core_loop.degraded"].add_calls == []
+
+    telemetry_metrics.enable_series_priming(True)
+    telemetry_metrics.record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
+    telemetry_metrics.record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")
+    assert meter.counters["finance.core_loop.degraded"].add_calls == [
+        (0, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+        (1, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+        (1, {"stage": "chat_suggestions", "reason": "TimeoutError"}),
+    ]
+
+
 async def test_low_confidence_proportion_unit_stage_emissions_and_counter_priming(monkeypatch) -> None:
     from contextlib import asynccontextmanager
     from decimal import Decimal

@@ -73,6 +73,15 @@ async def test_extraction_later_pass_failure_keeps_the_kept_pass_and_says_so(err
     assert records[0].ended_on_failure is True and records[0].failed_pass == type(error).__name__
 
 
+async def test_extraction_log_says_ended_on_failure_only_when_the_last_pass_failed(caplog):
+    """Review of #3202: a failed pass 2 followed by a completed pass 3 is not a loop that ended on a failure."""
+    caplog.set_level("INFO")
+    result, mock = await _run([_bank("12.50"), ExtractionError("model failed"), _bank("4.00")], max_attempts=3)
+    assert mock.await_count == 3 and result["transactions"][0]["amount"] == "96.00"
+    records = [record for record in caplog.records if "keeping the best pass" in record.getMessage()]
+    assert len(records) == 1 and records[0].ended_on_failure is False and records[0].failed_pass is None
+
+
 async def _run_with_parse_time_left(seconds: float, *, margin: float = 0.0):
     """Run the loop on a first pass with a balance gap and a later pass that never returns, `seconds` before the parse is killed."""
     first, calls = _bank("12.50"), []
@@ -446,6 +455,69 @@ def test_split_paged_extractions_folds_balanceless_card_and_isolates_paged_meta(
     ]
     single = split_paged_extractions_by_account(card_parts)
     assert len(single) == 1 and single[0]["account_last4"] == "1111" and len(single[0]["transactions"]) == 2
+
+
+async def test_extraction_brokerage_retries_preserves_best_verdict_and_wall_clock_retries():
+    """#2964: Brokerage retries on failure, keeps best caliber verdict, and wall-clock timeout raises retryable."""
+    from src.extraction.base.caliber_reconciler import CaliberObservation, CaliberReconciliationVerdict
+    from src.extraction.base.result import ExtractionCaliber
+    from src.extraction.base.types import RetryableStatementIngestionError
+    from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError
+
+    service = ExtractionService()
+    good_verdict = CaliberReconciliationVerdict(
+        agreed=True,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=True,
+        header_vs_rows_meta_match=True,
+        checkpoint_breaks=(),
+        chain_break_index=None,
+        discrepancy_pages=(),
+        review_reasons=(),
+    )
+    bad_verdict = CaliberReconciliationVerdict(
+        agreed=False,
+        calibers_checked=(ExtractionCaliber.HEADER_SUMMARY, ExtractionCaliber.LINE_ITEMS),
+        header_closing_match=False,
+        header_vs_rows_meta_match=False,
+        checkpoint_breaks=(),
+        chain_break_index=0,
+        discrepancy_pages=(1,),
+        review_reasons=("Disagreed",),
+    )
+
+    attempt = 0
+
+    async def fake_with_meta(**kwargs):
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            service.last_caliber_observations = [
+                CaliberObservation(caliber=ExtractionCaliber.LINE_ITEMS, payload=_bank("2.00"), page_numbers=(1,))
+            ]
+            service.last_caliber_verdict = good_verdict
+            return {**_bank("2.00"), "institution": "IBKR"}, True
+        service.last_caliber_observations = [
+            CaliberObservation(caliber=ExtractionCaliber.LINE_ITEMS, payload=_bank("20.00"), page_numbers=(1,))
+        ]
+        service.last_caliber_verdict = bad_verdict
+        return {**_bank("20.00"), "institution": "IBKR"}, False
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 2),
+        patch.object(service, "_extract_financial_data_with_meta", side_effect=fake_with_meta),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=b"%PDF-1.4", filename="ibkr_cash.pdf"),
+            institution="IBKR",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+    assert attempt == 2
+    assert slices[0].payload["transactions"][0]["amount"] == "98.00"
+    assert service.last_caliber_verdict is good_verdict
+    assert issubclass(ParseWallClockTimeoutError, ExtractionError)
+    assert not issubclass(ParseWallClockTimeoutError, RetryableStatementIngestionError)
 
 
 async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_mapping():

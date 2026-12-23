@@ -161,6 +161,32 @@ async def test_post_runs_of_a_csv_statement_with_hints_gives_400(client, db, mon
     assert accepted.status_code == 202 and len(jobs) == 1 and jobs[0].force_prefect is True
 
 
+async def test_get_runs_empty_and_scoped_to_owner(client, db, test_user):
+    own_stmt = await _statement(db, test_user)
+    other = await UserFactory.create_async(db)
+    foreign_stmt = await _statement(db, other)
+    await create_run(
+        db,
+        statement_id=foreign_stmt.id,
+        user_id=other.id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.UPLOAD,
+        hints=RunHints(keywords=["secret"]),
+    )
+    await db.commit()
+
+    own_resp, foreign_resp = (
+        await client.get(f"/statements/{own_stmt.id}/runs"),
+        await client.get(f"/statements/{foreign_stmt.id}/runs"),
+    )
+    assert own_resp.status_code == 200 and own_resp.json() == {"items": [], "total": 0}
+    assert foreign_resp.status_code == 404 and "secret" not in foreign_resp.text
+    assert [r.seq for r in await list_runs(db, foreign_stmt.id, other.id)] == [1] and await list_runs(
+        db, foreign_stmt.id, uuid4()
+    ) == []
+
+
 @pytest.mark.parametrize(
     ("action", "payload", "race_status"),
     [

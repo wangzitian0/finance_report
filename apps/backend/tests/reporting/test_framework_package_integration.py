@@ -26,6 +26,70 @@ from src.schemas.reporting import PersonalReportingFrameworkId, PersonalReportPa
 from tests.reporting._report_fixtures import seed_accounts, seed_valuations
 
 
+@pytest.mark.no_db
+def test_contract_and_domain_mappings() -> None:
+    payload = dict(PERSONAL_REPORT_PACKAGE_CONTRACT) | {
+        "selected_framework_id": PersonalReportingFrameworkId.HKFRS_LIKE.value
+    }
+    dumped = PersonalReportPackageContractResponse.model_validate(payload).model_dump(mode="json")
+    assert dumped["selected_framework_id"] == "personal_hkfrs_like" and dumped["supported_frameworks"] == [
+        "personal_us_gaap_like",
+        "personal_hkfrs_like",
+    ]
+    assert (
+        "framework_policy_endpoint" not in dumped
+        and dumped["period_semantics"]["framework_id"] == "selected supported personal reporting framework"
+    )
+
+    for comp, exp_dom, exp_inst in (
+        (ManualValuationComponentType.PROPERTY_VALUE, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "property"),
+        (ManualValuationComponentType.CPF_BALANCE, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (ManualValuationComponentType.RETIREMENT_ACCOUNT, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (
+            ManualValuationComponentType.SOCIAL_SECURITY_PERSONAL_ACCOUNT,
+            PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE,
+            "manual_asset",
+        ),
+        (
+            ManualValuationComponentType.LONG_TERM_BENEFIT_ASSET,
+            PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE,
+            "manual_asset",
+        ),
+        (ManualValuationComponentType.LONG_TERM_SAVINGS, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (ManualValuationComponentType.TAX_REFUND, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (ManualValuationComponentType.INSURANCE_CASH_VALUE, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (ManualValuationComponentType.OTHER_ASSET, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "manual_asset"),
+        (ManualValuationComponentType.ESOP, PolicyFactDomain.RESTRICTED_COMPENSATION, "esop"),
+        (ManualValuationComponentType.RSU, PolicyFactDomain.RESTRICTED_COMPENSATION, "rsu"),
+        (ManualValuationComponentType.STOCK_OPTIONS, PolicyFactDomain.RESTRICTED_COMPENSATION, "stock_option"),
+        (ManualValuationComponentType.MORTGAGE_BALANCE, PolicyFactDomain.LIABILITY, "mortgage_liability"),
+        (ManualValuationComponentType.TAX_PAYABLE, PolicyFactDomain.LIABILITY, "payable"),
+        (ManualValuationComponentType.OTHER_LIABILITY, PolicyFactDomain.LIABILITY, "loan"),
+    ):
+        assert _manual_domain_and_instrument(SimpleNamespace(component_type=comp)) == (exp_dom, exp_inst)
+
+    for asset_t, exp_dom, exp_inst in (
+        (AssetType.STOCK, PolicyFactDomain.LISTED_SECURITY, "listed_equity"),
+        (AssetType.ETF, PolicyFactDomain.LISTED_SECURITY, "etf"),
+        (AssetType.MUTUAL_FUND, PolicyFactDomain.FUND, "fund"),
+        (AssetType.CASH, PolicyFactDomain.CASH, "cash"),
+        (AssetType.PROPERTY, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "property"),
+        (AssetType.BOND, PolicyFactDomain.LISTED_SECURITY, "bond"),
+        (AssetType.OTHER, PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE, "private_asset"),
+        (None, PolicyFactDomain.UNSUPPORTED, "unknown_asset"),
+    ):
+        assert _position_domain_and_instrument(SimpleNamespace(asset_type=asset_t)) == (exp_dom, exp_inst)
+
+    for acct_t, exp in (
+        (AccountType.ASSET, (PolicyFactDomain.CASH, "bank_account")),
+        (AccountType.LIABILITY, (PolicyFactDomain.LIABILITY, "loan")),
+        (AccountType.INCOME, (PolicyFactDomain.PERSONAL_INCOME, "unclassified_income")),
+        (AccountType.EXPENSE, (PolicyFactDomain.PERSONAL_EXPENSE, "unclassified_expense")),
+        (AccountType.EQUITY, None),
+    ):
+        assert _account_domain_and_instrument(SimpleNamespace(type=acct_t)) == exp
+
+
 async def test_package_policy_api_and_market_price_sources(db: AsyncSession, test_user: User) -> None:
     rep_date = date(2026, 5, 31)
     pos1 = AtomicPosition(

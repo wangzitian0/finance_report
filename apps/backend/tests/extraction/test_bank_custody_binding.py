@@ -38,6 +38,10 @@ from tests.extraction._statement_run_helpers import (
 from tests.factories import UserFactory, seed_parsed_statement
 
 
+async def test_concurrent_first_custody_imports(db_engine):
+    await verify_concurrent_first_custody_imports(db_engine)
+
+
 @pytest.mark.parametrize("condition", ["unique", "ambiguous", "foreign", "source_mismatch", "source_original"])
 async def test_historical_custody_adoption(db, test_user, condition):
     await verify_historical_custody_adoption_case(db, test_user, condition)
@@ -140,6 +144,37 @@ async def test_confirmed_create_reuses_and_mapped_posting_rejects_contradictory_
     ).id == first.account_id and pending_create.statement.account_id == first.account_id
     with pytest.raises(ValueError, match="contradicts"):
         await resolve_statement_posting_account(db, pending_map.statement, test_user.id)
+
+
+@pytest.mark.parametrize("seam", ["create", "posting"])
+async def test_brokerage_sources_do_not_allocate_bank_binding(db, test_user, seam):
+    account = await make_account(db, test_user.id, name="Broker Cash")
+    doc = UploadedDocument(
+        user_id=test_user.id,
+        file_path="synthetic-broker.pdf",
+        file_hash=f"b-{test_user.id.hex}",
+        original_filename="synthetic-broker.pdf",
+        document_type=DocumentType.BROKERAGE_STATEMENT,
+    )
+    db.add(doc)
+    await db.flush()
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash=doc.file_hash,
+        institution="IBKR",
+        account_last4="2468",
+        currency="SGD",
+        account_id=account.id,
+        status=BankStatementStatus.PARSED,
+    )
+    db.add(stmt)
+    await db.flush()
+    assert (
+        await (create_statement_account_from_confirmation if seam == "create" else resolve_statement_posting_account)(
+            db, stmt, test_user.id
+        )
+    ).id == account.id and await db.scalar(select(func.count()).select_from(BankCustodyBinding)) == 0
 
 
 @pytest.mark.parametrize("typed", [None, "bank", "brokerage"])

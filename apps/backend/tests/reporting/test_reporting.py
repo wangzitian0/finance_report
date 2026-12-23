@@ -210,6 +210,39 @@ async def test_reporting_dashboard_fixture_exact_totals(db: AsyncSession, chart_
     }
 
 
+@pytest.mark.parametrize(
+    ("fn_name", "kwargs", "match"),
+    [
+        (
+            "generate_income_statement",
+            {"start_date": date(2025, 2, 1), "end_date": date(2025, 1, 1), "currency": "SGD"},
+            "start_date must be before end_date",
+        ),
+        (
+            "get_category_breakdown",
+            {"breakdown_type": AccountType.ASSET, "period": "monthly", "currency": "SGD"},
+            "Breakdown type must be income or expense",
+        ),
+        (
+            "get_category_breakdown",
+            {"breakdown_type": AccountType.INCOME, "period": "weekly", "currency": "SGD"},
+            "Unsupported period",
+        ),
+        (
+            "generate_cash_flow",
+            {"start_date": date(2025, 2, 1), "end_date": date(2025, 1, 1), "currency": "SGD"},
+            "start_date must be before end_date",
+        ),
+    ],
+)
+async def test_reporting_validation_errors(
+    db: AsyncSession, chart_of_accounts, test_user_id, fn_name: str, kwargs: dict, match: str
+) -> None:
+    fn = globals()[fn_name]
+    with pytest.raises(ReportError, match=match):
+        await fn(db, test_user_id, **kwargs)
+
+
 async def test_balance_sheet_fx_error_partial_skip(db: AsyncSession, chart_of_accounts, test_user_id) -> None:
     db.add(
         make_pair_entry(

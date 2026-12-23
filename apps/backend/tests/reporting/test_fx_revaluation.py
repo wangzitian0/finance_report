@@ -34,6 +34,49 @@ async def fx_reval_accounts(db: AsyncSession, test_user_id):
     )
 
 
+async def test_calculate_unrealized_fx_revaluation_and_reval_entry_isolation(
+    db: AsyncSession, test_user_id, fx_reval_accounts
+) -> None:
+    usd_acc, sgd_acc, _ = fx_reval_accounts
+    assert await calculate_unrealized_fx_for_account(db, usd_acc, date(2025, 1, 31), "SGD") is None
+    await seed_fx_rates(db, ("USD", "SGD", "1.35", date(2025, 1, 31)))
+    await post_lines(
+        db,
+        test_user_id,
+        date(2025, 1, 15),
+        "USD deposit",
+        [
+            (usd_acc, Direction.DEBIT, "1000", "USD", Decimal("1.30")),
+            (sgd_acc, Direction.CREDIT, "1300", "SGD", Decimal("1")),
+        ],
+    )
+    await post_lines(
+        db,
+        test_user_id,
+        date(2025, 1, 31),
+        "FX Reval",
+        [(usd_acc, Direction.DEBIT, "50", "SGD", Decimal("1")), (sgd_acc, Direction.CREDIT, "50", "SGD", Decimal("1"))],
+        source_type=JournalEntrySourceType.FX_REVALUATION,
+        commit=True,
+    )
+
+    gains = await calculate_unrealized_fx_gains(db, test_user_id, date(2025, 1, 31), base_currency="SGD")
+    assert (gains.revaluation_date, gains.base_currency, gains.accounts_revalued[0].account_id) == (
+        date(2025, 1, 31),
+        "SGD",
+        usd_acc.id,
+    )
+    r = await calculate_unrealized_fx_for_account(db, usd_acc, date(2025, 1, 31), "SGD")
+    assert (
+        r.account_currency,
+        r.original_balance,
+        r.fx_rate_used,
+        r.original_balance_base,
+        r.revalued_balance_base,
+        r.unrealized_gain_loss,
+    ) == ("USD", Decimal("1000"), Decimal("1.35"), Decimal("1300"), Decimal("1350"), Decimal("50"))
+
+
 async def test_calculate_account_balance_in_currency_asset_zero_and_liability(
     db: AsyncSession, test_user_id, fx_reval_accounts
 ) -> None:

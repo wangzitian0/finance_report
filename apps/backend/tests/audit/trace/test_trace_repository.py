@@ -169,6 +169,44 @@ async def test_decision_head_advances_invalidates_and_tracks_ancestry(db) -> Non
     assert await repo.current_decision(p_head.scope, d_head.lineage) == replacement
 
 
+async def test_repository_rejects_forged_unregistered_missing_and_superseded_parents(db) -> None:
+    policy, parent = decision_policy(), observation()
+    decision = _decision(parent, policy=policy)
+    forged = TraceRecord._construct(
+        record_type=TraceRecordType.DECISION,
+        scope=parent.scope,
+        target=parent.target,
+        target_class=policy.target_class,
+        assertion=policy.assertion,
+        authority=policy.authority,
+        result=TraceResult.REVIEW,
+        execution_id=parent.execution_id,
+        causality=policy.causality,
+        evidence_manifest_digest="c" * 64,
+        occurred_at=parent.occurred_at,
+        parent_ids=(parent.record_id,),
+        supersedes_id=None,
+        score=None,
+        reason_code="caller_selected_result",
+    )
+    with pytest.raises(TraceRecordPersistenceError, match="parent is missing"):
+        await SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,))).append(decision)
+    await SqlTraceRecordRepository(db).append(parent)
+    for repo, rec, match in (
+        (SqlTraceRecordRepository(db), decision, "no registered"),
+        (SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,))), forged, "policy replay"),
+    ):
+        with pytest.raises(TraceRecordPersistenceError, match=match):
+            await repo.append(rec)
+    await SqlTraceRecordRepository(db).append(
+        observation(
+            scope=parent.scope, target_version="v2", assertion_version="v2", supersedes_id=parent.record_id, score="0.5"
+        )
+    )
+    with pytest.raises(TraceRecordPersistenceError, match="current parent"):
+        await SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,))).append(decision)
+
+
 async def test_database_constraints_reject_invalid_graphs_without_repository(db) -> None:
     async def _check(match: str, fn) -> None:
         with pytest.raises(DBAPIError, match=match):

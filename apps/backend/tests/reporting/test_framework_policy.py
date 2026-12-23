@@ -59,6 +59,72 @@ def _fact(
     )
 
 
+def test_policy_schema_validation_errors() -> None:
+    with pytest.raises(ValidationError, match="missing required policy dimensions"):
+        FrameworkPolicyDecision(
+            domain=PolicyFactDomain.CASH,
+            recognition="Recognize.",
+            measurement="Measure.",
+            classification="Cash.",
+            presentation="BS cash.",
+            disclosure=None,
+            line_mappings={"balance_sheet": "assets.cash_and_cash_equivalents"},
+            evidence_anchors=[_anchor()],
+        )
+    incomplete = FrameworkPolicyDecision.model_construct(
+        domain=PolicyFactDomain.CASH,
+        recognition="R.",
+        measurement="M.",
+        classification="C.",
+        presentation="P.",
+        disclosure=None,
+        line_mappings={"balance_sheet": "assets.cash"},
+    )
+    bad_decision = FrameworkPolicyDecision(
+        domain=PolicyFactDomain.CASH,
+        recognition="R.",
+        measurement="M.",
+        classification="C.",
+        presentation="P.",
+        disclosure="D.",
+        line_mappings={"balence_sheet": "assets.cash_and_cash_equivalents"},
+        evidence_anchors=[_anchor()],
+    )
+    bad_rule = _rule(
+        domain=PolicyFactDomain.CASH,
+        supported_instrument_types=["cash"],
+        recognition="R.",
+        measurement="M.",
+        classification="C.",
+        presentation="P.",
+        disclosure="D.",
+        line_mappings={"balence_sheet": "assets.cash_and_cash_equivalents"},
+        required_evidence=[],
+        disclosure_requirements=[],
+        blocker_conditions=[],
+    )
+    assert bad_rule.required_evidence == bad_rule.disclosure_requirements == bad_rule.blocker_conditions == []
+    with pytest.raises(ValidationError, match="unknown statement target 'balence_sheet'"):
+        FrameworkPolicyMatrix(framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE, version="test", rules=[bad_rule])
+    for kwargs, match in (
+        ({"framework_id": PersonalReportingFrameworkId.US_GAAP_LIKE, "decisions": [incomplete]}, "cash.disclosure"),
+        ({"framework_id": "cn_cas_like", "decisions": []}, None),
+        (
+            {"framework_id": PersonalReportingFrameworkId.US_GAAP_LIKE, "decisions": [bad_decision]},
+            "unknown statement target",
+        ),
+    ):
+        with pytest.raises(ValidationError, match=match):
+            FrameworkPolicyResult(
+                result_id="policy-result:test",
+                matrix_version="test",
+                generated_at=date(2026, 6, 1),
+                required_statements=["balance_sheet"],
+                **_PERIOD,
+                **kwargs,
+            )
+
+
 def test_policy_derivation_determinism_and_gaps() -> None:
     facts = [
         _fact(PolicyFactDomain.CASH),

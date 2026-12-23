@@ -210,6 +210,42 @@ async def test_audit_trace_record_9_batch_failures_and_head_chunks(db) -> None:
         await SqlTraceRecordRepository(ambiguous_db).lineages_with_decision_head(chunk_scope, [absent])
 
 
+async def test_audit_trace_record_9_collision_and_emitter_dispatch() -> None:
+    record = observation()
+    forged = MagicMock(content_digest="0" * 64, record_id=record.record_id)
+    with pytest.raises(TraceRecordPersistenceError, match="record id collision"):
+        await SqlTraceRecordRepository(AsyncMock())._append_fresh_set((record, forged))
+    repo = SqlTraceRecordRepository(AsyncMock())
+    repo._cache[record.scope, record.record_id] = forged
+    with pytest.raises(TraceRecordPersistenceError, match="record id collision"):
+        await repo.append_many([record])
+
+    first, second = observation(), observation()
+    sets, appended = [], []
+    batch = type(
+        "Batch", (), {"append_many": staticmethod(lambda recs: sets.append(tuple(recs)) or _aret(tuple(recs)))}
+    )()
+    single = SimpleNamespace(append=lambda rec: (appended.append(rec) or _aret(rec)))
+    mock_repo = MagicMock(append=AsyncMock(side_effect=lambda r: r))
+    assert (
+        await TraceEmitter(batch).emit_many([first, second]),
+        sets,
+        await TraceEmitter(single).emit_many([first, second]),
+        appended,
+        await TraceEmitter(mock_repo).emit_many([first]),
+    ) == (
+        (first, second),
+        [(first, second)],
+        (first, second),
+        [first, second],
+        (first,),
+    )
+
+
+async def _aret(val):
+    return val
+
+
 async def test_audit_trace_record_10_proof_cache_invalidation_and_transactions(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))

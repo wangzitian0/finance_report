@@ -141,12 +141,39 @@ async def test_an_expected_kind_is_logged_as_a_warning(provider, failures, monke
     assert logged == ["warning"]
 
 
+async def test_the_local_refusal_of_a_test_run_is_not_wrapped(monkeypatch, failures) -> None:
+    """With the session guard on and a key, the model request is refused. That is a test error, not a model failure."""
+    monkeypatch.setattr(settings, "ai_api_key", "test-key")
+    with pytest.raises(RuntimeError, match="not allowed") as raised:
+        await complete_text(SITE, "small", "x", decoding=DECODING, max_attempts=1)
+    assert not isinstance(raised.value, ModelCallFailed) and failures == []
+
+
 async def test_a_request_without_a_recording_reaches_the_test_and_is_not_a_model_failure(failures) -> None:
     """A replay for a request that has no recording is a test error: a call site must not turn it into `unavailable`."""
     # The real class needs a cassette to be built; the replay test of `test_llm_replay.py` raises the real one.
     refused = type("CannotOverwriteExistingCassetteException", (Exception,), {})("no recording")
     assert agent_module._wrap(SITE, refused) is refused and failures == []
     assert isinstance(agent_module._wrap(SITE, RuntimeError("something else")), ModelCallFailed)
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (UserError("bad use"), ModelFailureKind.NOT_CONFIGURED),
+        (ModelQuotaExceededError("m", "quota"), ModelFailureKind.RATE_LIMIT),
+        (ModelHTTPError(status_code=429, model_name="m", body="x"), ModelFailureKind.RATE_LIMIT),
+        (ModelHTTPError(status_code=500, model_name="m", body="x"), ModelFailureKind.UNAVAILABLE),
+        (ModelHTTPError(status_code=499, model_name="m", body="x"), ModelFailureKind.REJECTED),
+        (UnexpectedModelBehavior("no text"), ModelFailureKind.BAD_REPLY),
+        (ContentFilterError("filtered"), ModelFailureKind.BAD_REPLY),
+        (OutputTokenLimitExceeded("cut"), ModelFailureKind.BAD_REPLY),
+        (RuntimeError("AssertionError (http=none, provider_code=none)"), ModelFailureKind.UNCLASSIFIED),
+    ],
+    ids=lambda value: value.value if isinstance(value, ModelFailureKind) else type(value).__name__,
+)
+def test_the_kind_of_an_sdk_error_follows_its_class_and_status(error, kind) -> None:
+    assert agent_module._kind_of(error) is kind
 
 
 def test_each_kind_has_its_http_status_and_retry_flag() -> None:
@@ -164,6 +191,19 @@ def test_each_kind_has_its_http_status_and_retry_flag() -> None:
     for kind, (status, retryable) in expected.items():
         error = ModelCallFailed(kind, "summary")
         assert (error.status_code, error.retryable) == (status, retryable), kind
+
+
+def test_the_error_survives_copy_and_pickle() -> None:
+    error = ModelCallFailed(ModelFailureKind.RATE_LIMIT, "ModelRateLimitError (http=429)", call_site=SITE.value)
+    for clone in (copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert (clone.kind, clone.summary, clone.call_site, clone.status_code, clone.retryable) == (
+            ModelFailureKind.RATE_LIMIT,
+            "ModelRateLimitError (http=429)",
+            SITE.value,
+            429,
+            True,
+        )
+        assert str(clone) == str(error)
 
 
 def test_the_summary_of_a_failure_is_bounded(failures) -> None:

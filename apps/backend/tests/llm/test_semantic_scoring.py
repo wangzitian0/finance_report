@@ -27,3 +27,26 @@ async def test_ai_semantic_score_reads_and_clamps_the_reply(fake_llm, reply: str
     sent = fake_llm(reply)
     assert await ai_semantic_score("compare A with B") == expected
     assert sent == ["compare A with B"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "not json",
+        '{"reasoning": "no score"}',
+        "[1, 2]",
+        '"hi"',
+        "null",
+        '{"similarity_score": null}',
+        '{"similarity_score": "high"}',
+        '{"similarity_score": 1e999}',
+        '{"similarity_score": NaN}',
+    ],
+)
+async def test_a_reply_without_a_score_is_a_bad_reply_and_not_a_neutral_score(fake_llm, reply: str) -> None:
+    fake_llm(reply)
+    with pytest.raises(ModelCallFailed) as raised:
+        await ai_semantic_score("compare A with B")
+    assert raised.value.kind is ModelFailureKind.BAD_REPLY and raised.value.call_site == "reconciliation.semantic_score"
+    # The text that a caller logs holds the size of the reply, not the reply.
+    assert f"{len(reply)} characters" in raised.value.summary and reply not in raised.value.summary

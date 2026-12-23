@@ -91,6 +91,24 @@ async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data)
         assert r2.status_code == 200 and "Sales,200.0" in r2.text and "Total Income,,200.0" in r2.text
 
 
+@pytest.mark.parametrize(
+    ("params", "status_code", "detail"),
+    [
+        ({"report_type": "balance-sheet", "format": "json", "currency": "SGD"}, 422, None),
+        ({"report_type": "unsupported", "format": "csv", "currency": "SGD"}, 422, None),
+        (
+            {"report_type": "income-statement", "format": "csv", "currency": "SGD"},
+            400,
+            "start_date and end_date are required",
+        ),
+        ({"report_type": "cash-flow", "format": "csv"}, 400, None),
+    ],
+)
+async def test_export_report_validation_errors(client, params: dict, status_code: int, detail: str | None) -> None:
+    resp = await client.get("/reports/exports", params=params)
+    assert resp.status_code == status_code and (detail is None or detail in resp.json()["detail"])
+
+
 async def test_currencies_diagnostics_lineage_and_statement_custody_cash_flow(
     client, db: AsyncSession, test_user
 ) -> None:

@@ -110,3 +110,25 @@ async def test_pricing_ingest_2_3_direct_ingest_idempotent_resolvable_and_scoped
         [],
         [],
     )
+
+
+async def test_manual_and_malformed_statement_events_are_skipped(db, test_user):
+    manual = PriceObserved.create(
+        observation_id=uuid4(),
+        subject=PriceableSubject.component("property_value"),
+        as_of=date(2026, 6, 1),
+        source=ObservationSource.MANUAL,
+        value=Decimal("500000"),
+        currency="SGD",
+        user_id=test_user.id,
+        occurred_at=datetime.now(UTC),
+    )
+    bad = DomainEvent(event_type=EVENT_TYPE, occurred_at=datetime.now(UTC))
+    object.__setattr__(bad, "payload", lambda: {"source": "statement", "observation_id": "not-a-uuid"})
+    neg = _event(fact_id=uuid4(), user_id=test_user.id)
+    object.__setattr__(neg, "payload", lambda: {**PriceObserved.payload(neg), "value": "-1"})
+    no_user = _event(fact_id=uuid4(), user_id=None)
+    assert ([await ingest_statement_price(db, e) for e in (manual, bad, neg, no_user)], await _rows(db)) == (
+        [None, None, None, None],
+        [],
+    )

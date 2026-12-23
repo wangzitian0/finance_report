@@ -56,6 +56,19 @@ async def test_net_worth_timeseries_daily_and_fx(db, test_user) -> None:
     assert [p["net_worth"] for p in rep["points"]] == [Decimal("1130.00"), Decimal("1140.00"), Decimal("940.00")]
 
 
+@pytest.mark.parametrize(
+    ("start", "end", "gran", "match"),
+    [
+        (date(2025, 1, 1), date(2026, 2, 1), "daily", "Daily net worth time-series is capped"),
+        (date(2026, 2, 1), date(2026, 1, 1), "monthly", "from date must be before to date"),
+        (date(2026, 1, 1), date(2026, 1, 31), "weekly", "Unsupported net worth granularity"),
+    ],
+)
+async def test_net_worth_timeseries_validation_errors(db, start: date, end: date, gran: str, match: str) -> None:
+    with pytest.raises(ReportError, match=match):
+        await get_net_worth_timeseries(db, uuid4(), start_date=start, end_date=end, granularity=gran, currency="SGD")
+
+
 async def test_net_worth_timeseries_monthly_series_and_router(client, db, test_user) -> None:
     empty = await get_net_worth_timeseries(
         db, test_user.id, start_date=date(1970, 1, 1), end_date=date(2026, 6, 10), granularity="monthly", currency="SGD"

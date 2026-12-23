@@ -32,6 +32,54 @@ from tests.factories import AtomicTransactionFactory, StatementSummaryFactory, U
 pytestmark = pytest.mark.asyncio
 
 
+async def test_stage1_approve_preserves_auto_parsed_provenance(db: AsyncSession, test_user: User) -> None:
+    bank_account = await make_account(db, test_user.id, name=f"DBS Confirmed {uuid4()}")
+    document = await UploadedDocumentFactory.create_async(db, test_user.id)
+    statement = await StatementSummaryFactory.create_async(
+        db,
+        test_user.id,
+        uploaded_document_id=document.id,
+        account_id=bank_account.id,
+        file_hash=document.file_hash,
+        institution="DBS",
+        account_last4="1234",
+        currency="SGD",
+        period_start=date(2024, 2, 1),
+        period_end=date(2024, 2, 29),
+        opening_balance=Decimal("100.00"),
+        closing_balance=Decimal("80.00"),
+        status=BankStatementStatus.PARSED,
+        balance_validated=True,
+    )
+    txn = await AtomicTransactionFactory.create_async(
+        db,
+        test_user.id,
+        source_doc_id=document.id,
+        txn_date=date(2024, 2, 10),
+        description="Lunch",
+        amount=Decimal("20.00"),
+        direction=TransactionDirection.OUT,
+    )
+    await db.commit()
+    with pytest.raises(DomainError) as error:
+        await statements_router.approve_statement_stage1(
+            statement_id=statement.id, ctx=RequestContext(db, test_user.id)
+        )
+    await db.refresh(statement)
+    entry = (
+        await db.execute(
+            select(JournalEntry).where(JournalEntry.user_id == test_user.id, JournalEntry.source_id == txn.id)
+        )
+    ).scalar_one_or_none()
+    assert (error.value.status_code, error.value.detail, statement.status, statement.stage1_status, entry) == (
+        409,
+        "Economic review required: intent_missing",
+        BankStatementStatus.PARSED,
+        Stage1Status.PENDING_REVIEW,
+        None,
+    )
+
+
 async def test_normalize_source_type_priority_and_tiebreak() -> None:
     manual, legacy, parsed = (
         JournalEntry(source_type=JournalEntrySourceType.MANUAL),

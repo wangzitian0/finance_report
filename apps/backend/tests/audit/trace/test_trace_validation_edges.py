@@ -71,6 +71,32 @@ def _construct_from(record: TraceRecord, **overrides) -> TraceRecord:
     return TraceRecord._construct(**values)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"assertion_owner_digest": "not-a-digest"}, "lowercase sha256"),
+        ({"execution_stage": "unknown.stage"}, "not registered"),
+        ({"provenance": "unregistered"}, "provenance must"),
+        ({"tier": "LLM-LED", "proof_kind": "eval", "provenance": "deterministic"}, "cannot claim deterministic"),
+        ({"tier": "CODE-ONLY", "provenance": "live_llm"}, "cannot claim live_llm"),
+        ({"execution_stage": "manual.adjudication"}, "reserved"),
+    ],
+)
+def test_authority_profile_rejects_unregistered_combinations(kwargs: dict, message: str) -> None:
+    values = {
+        "package": "audit",
+        "tier": "CODE-ONLY",
+        "proof_kind": "exact",
+        "provenance": "deterministic",
+        "execution_stage": "github_ci.merge_authority",
+        "assertion_owner_digest": "a" * 64,
+        "producer_version": "test@1",
+    }
+    values.update(kwargs)
+    with pytest.raises(TraceRecordValidationError, match=message):
+        TraceAuthorityProfile(**values)
+
+
 def test_scope_refs_registry_codec_and_projection_fail_closed() -> None:
     policy, parent = decision_policy(), observation()
     kw = {

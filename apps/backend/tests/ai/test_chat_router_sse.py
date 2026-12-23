@@ -57,6 +57,39 @@ def _parse_sse(raw: str) -> list[tuple[str, dict[str, object]]]:
     return events
 
 
+async def test_chat_message_emits_sse_frames_and_envelope_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_setup_db(monkeypatch)
+    sid = uuid4()
+
+    async def _gen():
+        yield "Hello "
+        yield "world"
+
+    fake_stream = ChatStream(
+        session_id=sid,
+        stream=_gen(),
+        model_name="glm-5.3-flash",
+        cached=False,
+        metadata=ChatResponseMetadata(),
+    )
+    service_instance = MagicMock()
+    service_instance.chat_stream = AsyncMock(return_value=fake_stream)
+    monkeypatch.setattr(chat_router, "AIAdvisorService", lambda: service_instance)
+
+    response = await chat_router.chat_message(ChatRequest(message="Hi"), user_id=uuid4())
+    assert response.status_code == 200
+    assert response.media_type == "text/event-stream"
+    assert response.headers["x-session-id"] == str(sid)
+    assert response.headers["x-model-name"] == "glm-5.3-flash"
+    assert response.headers["x-accel-buffering"] == "no"
+
+    raw = await _collect_body(response)
+    events = _parse_sse(raw)
+    assert events[0] == ("meta", {"session_id": str(sid), "model_name": "glm-5.3-flash"})
+    assert [payload for ev, payload in events if ev == "delta"] == [{"text": "Hello "}, {"text": "world"}]
+    assert events[-1] == ("done", {})
+
+
 async def test_chat_message_midstream_failure_emits_error_event_and_prefirst_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

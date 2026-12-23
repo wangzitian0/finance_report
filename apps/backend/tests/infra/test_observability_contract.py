@@ -75,6 +75,51 @@ def test_otel_settings_and_telemetry_contract(monkeypatch) -> None:
         assert Settings(_env_file=None).environment == env
 
 
+@pytest.mark.parametrize(
+    ("env", "declared", "ok"),
+    [
+        ("production", "staging", False),
+        ("staging", "production", False),
+        ("production", "development", False),
+        ("staging", "staging", True),
+        ("production", "production", True),
+        ("staging", " STAGING", True),
+    ],
+)
+def test_runtime_guard_proofs_7_and_8_telemetry_tag(monkeypatch, env: str, declared: str, ok: bool) -> None:
+    _set_env(
+        monkeypatch,
+        ENVIRONMENT=env,
+        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+        OTEL_RESOURCE_ATTRIBUTES=f"deployment.environment={declared}",
+    )
+    if ok:
+        assert Settings(_env_file=None).environment == env
+    else:
+        with pytest.raises(ValidationError, match="deployment.environment"):
+            Settings(_env_file=None)
+    _set_env(
+        monkeypatch,
+        ENVIRONMENT=env,
+        OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+        OTEL_RESOURCE_ATTRIBUTES=f"deployment.environment.name={declared}",
+    )
+    if ok:
+        assert Settings(_env_file=None).environment == env
+    else:
+        with pytest.raises(ValidationError, match="deployment.environment"):
+            Settings(_env_file=None)
+    if env == "staging" and declared == "staging":
+        _set_env(
+            monkeypatch,
+            ENVIRONMENT="staging",
+            OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318",
+            OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging,deployment.environment=production",
+        )
+        with pytest.raises(ValidationError, match="deployment.environment"):
+            Settings(_env_file=None)
+
+
 def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> None:
     monkeypatch.setattr(observability_module.settings, "otel_exporter_otlp_endpoint", None)
     monkeypatch.setattr(telemetry_metrics_module.settings, "otel_exporter_otlp_endpoint", None)

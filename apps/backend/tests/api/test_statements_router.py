@@ -109,6 +109,40 @@ async def test_upload_statement_duplicate(client: AsyncClient, monkeypatch, stor
     assert (await _post_upload(client, "statement.pdf", b"duplicate-statement")).status_code == status.HTTP_409_CONFLICT
 
 
+@pytest.mark.parametrize(
+    ("filename", "content", "institution", "expected_status", "detail_part"),
+    [
+        ("statement.exe", b"content", "DBS", status.HTTP_400_BAD_REQUEST, "unsupported file type"),
+        (
+            "large-statement.pdf",
+            b"x" * (10 * 1024 * 1024 + 1),
+            "DBS",
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "10mb",
+        ),
+        (
+            "statement.csv",
+            b"date,amount\n2025-01-01,10.00\n",
+            None,
+            status.HTTP_400_BAD_REQUEST,
+            "institution",
+        ),
+    ],
+    ids=["bad_ext", "too_large", "missing_inst"],
+)
+async def test_upload_validation_rejections(
+    client: AsyncClient,
+    storage_stub,
+    filename,
+    content,
+    institution,
+    expected_status,
+    detail_part,
+):
+    resp = await _post_upload(client, filename, content, institution=institution)
+    assert resp.status_code == expected_status and detail_part in resp.json()["detail"].lower()
+
+
 async def test_upload_rejects_cross_user_account_id(client: AsyncClient, db, monkeypatch):
     other_user = await UserFactory.create_async(db)
     other_account = await AccountFactory.create_async(db, user_id=other_user.id, name="Other User Cash")
@@ -195,6 +229,74 @@ async def test_upload_ocr_pipeline_source_and_audit_logs(client: AsyncClient, db
         assert by_event[event].items() >= expected.items()
 
 
+async def test_upload_storage_failure_logs_safe_audit_context(client: AsyncClient, monkeypatch):
+    content, mock_error = b"storage-failure-input", MagicMock()
+    monkeypatch.setattr("src.routers.statements.logger.error", mock_error)
+    failing_storage(monkeypatch, detail="object store rejected upload without source bytes")
+
+    assert (
+        resp := await _post_upload(client, "staging-failure.pdf", content)
+    ).status_code == status.HTTP_503_SERVICE_UNAVAILABLE and "object store rejected" in resp.json()["detail"]
+    failed = next(c.kwargs for c in mock_error.call_args_list if c.args[0] == "statement.upload.storage_failed")
+    assert failed["request_id"] and failed["statement_id"] and "content" not in failed
+    assert (
+        failed.items()
+        >= {
+            "audit_event": "statement.upload.storage_failed",
+            "phase": "storage_upload_failed",
+            "progress": None,
+            "filename": "staging-failure.pdf",
+            "file_type": "pdf",
+            "file_size_bytes": len(content),
+            "file_hash_prefix": hashlib.sha256(content).hexdigest()[:12],
+            "error_type": "StorageError",
+            "safe_error_message": "object store rejected upload without source bytes",
+        }.items()
+    )
+
+
+async def test_statement_scoped_brokerage_import_audit_logs(client: AsyncClient, db, test_user, monkeypatch):
+    statement = await add_statement(db, test_user.id, "manual_brokerage_audit", confidence=95, institution="Moomoo")
+    await db.commit()
+    mock_info = MagicMock()
+    result = SimpleNamespace(
+        broker="Moomoo",
+        parsed_positions=1,
+        created_atomic_positions=1,
+        existing_atomic_positions=0,
+        reconcile_created=1,
+        reconcile_updated=0,
+        reconcile_disposed=0,
+        skipped=0,
+        account_id=None,
+    )
+    monkeypatch.setattr("src.routers.portfolio.logger.info", mock_info)
+    monkeypatch.setattr(
+        "src.routers.portfolio._brokerage_import_service.import_positions", AsyncMock(return_value=result)
+    )
+
+    resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(statement.id)})
+    assert resp.status_code == status.HTTP_200_OK and resp.json()["created_atomic_positions"] == 1
+    by_event = {call.args[0]: call.kwargs for call in mock_info.call_args_list}
+    assert (
+        by_event["statement.brokerage_import.started"].items()
+        >= {
+            "audit_event": "statement.brokerage_import.started",
+            "statement_id": str(statement.id),
+            "phase": "brokerage_import_started",
+        }.items()
+    )
+    assert (
+        by_event["statement.brokerage_import.completed"].items()
+        >= {
+            "audit_event": "statement.brokerage_import.completed",
+            "statement_id": str(statement.id),
+            "phase": "brokerage_import_completed",
+            "created_atomic_positions": 1,
+        }.items()
+    )
+
+
 async def test_pending_review_and_decisions(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
     contents = [b"review-70", b"review-90"]
     score_by_hash = {hashlib.sha256(c).hexdigest(): s for c, s in zip(contents, [70, 90])}
@@ -236,6 +338,79 @@ async def test_pending_review_and_decisions(client: AsyncClient, db, monkeypatch
     rejected = await statement_validation_mod.reject_statement(db, statement_id, test_user.id, reason="Incorrect data")
     await db.commit()
     assert rejected.status == BankStatementStatus.REJECTED
+
+
+async def test_stage1_reject_triggers_reparse(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
+    statement = await add_statement(db, test_user.id, "hash_stage1_reject_reparse", confidence=70)
+    document = await seed_uploaded_document(
+        db, statement, file_path="statements/reject-reparse.pdf", original_filename="reject-reparse.pdf"
+    )
+    statement_id, doc_name, doc_path = statement.id, document.original_filename, document.file_path
+    await db.commit()
+    queued: dict[str, object] = {}
+
+    async def fake_parse_bg(**kwargs):
+        queued.update(kwargs)
+
+    monkeypatch.setattr("src.composition.compose_statement_ingestion_use_case", _compose_mock_ingestion(fake_parse_bg))
+    resp = await client.post(f"/statements/{statement_id}/rejections", json={"notes": "Needs re-parse"})
+    assert resp.status_code == status.HTTP_200_OK
+    await statement_pipeline.wait_for_parse_tasks()
+    job = queued["job"]
+    assert (resp.json()["status"], resp.json()["validation_error"]) == (BankStatementStatus.PARSING.value, None)
+    assert isinstance(job, ParseJob) and (
+        job.statement_id,
+        job.filename,
+        job.user_id,
+        job.storage_key,
+        queued["content"],
+    ) == (statement_id, doc_name, test_user.id, doc_path, b"dummy content")
+    assert await db.scalar(select(func.count(JournalEntry.id)).where(JournalEntry.user_id == test_user.id)) == 0
+    assert (
+        await db.scalar(
+            select(func.count(JournalLine.id))
+            .join(JournalEntry)
+            .where(
+                JournalEntry.user_id == test_user.id,
+                JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
+            )
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    "prior_status", [BankStatementStatus.REJECTED, BankStatementStatus.PARSED, BankStatementStatus.PARSING]
+)
+@pytest.mark.parametrize("source_available", [True, False])
+async def test_retry_statement_storage_failure(
+    client: AsyncClient, db, monkeypatch, test_user, prior_status, source_available
+):
+    statement = await add_statement(
+        db, test_user.id, "hash", confidence=80, status=prior_status, validation_error="Original review failure"
+    )
+    if source_available:
+        await seed_uploaded_document(db, statement, file_path="path/to/file.pdf")
+    await db.commit()
+    failing_storage(monkeypatch, method="get_object")
+    submit = AsyncMock()
+    monkeypatch.setattr("src.routers.statements.submit_parse_pipeline", submit)
+
+    resp = await client.post(f"/statements/{statement.id}/runs", json={})
+    await db.refresh(statement)
+    assert (
+        resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        and "Failed to fetch file from storage" in resp.json()["detail"]
+    )
+    assert (statement.status, statement.validation_error) == (prior_status, "Original review failure")
+    submit.assert_not_awaited()
+
+
+async def test_retry_statement_invalid_status(client: AsyncClient, db, test_user):
+    statement = await add_statement(db, test_user.id, "hash_inv_status", status=BankStatementStatus.UPLOADED)
+    await db.commit()
+    resp = await client.post(f"/statements/{statement.id}/runs", json={})
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST and "stuck parsing statements" in resp.json()["detail"]
 
 
 @pytest.mark.parametrize(

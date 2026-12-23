@@ -178,6 +178,25 @@ async def test_duplicates_transfers_and_anomalies(db, test_user):
     )
 
 
+@pytest.mark.parametrize(
+    ("action", "expected_status", "note"),
+    [
+        ("approve", CheckStatus.APPROVED, "All good"),
+        ("flag", CheckStatus.FLAGGED, "Suspicious"),
+        ("reject", CheckStatus.REJECTED, None),
+    ],
+)
+async def test_resolve_check_actions(db, test_user, action, expected_status, note):
+    chk = await _check(db, test_user.id)
+    assert await has_unresolved_checks(db, test_user.id) is True
+    resolved = await resolve_check(db, chk.id, action, test_user.id, note)
+    assert (
+        (resolved.status, resolved.resolution_note) == (expected_status, note)
+        and resolved.resolved_at is not None
+        and await has_unresolved_checks(db, test_user.id) is False
+    )
+
+
 async def test_resolve_errors_and_list_filters(db, test_user):
     uid = test_user.id
     assert (await list_checks(db, uid, status=CheckStatus.PENDING))[0] == []
@@ -309,6 +328,25 @@ async def test_review_band_transfer_pair_decision(
             and resp.status_code == 200
             and resp.json()["total"] == 2
         )
+
+
+async def test_consistency_checks_guard_same_account_refund_and_adjacent_day_spend(db: AsyncSession, test_user) -> None:
+    uid = test_user.id
+    stmt_a, stmt_b = await _stmt(db, uid, f"a_{uuid4().hex}"), await _stmt(db, uid, f"b_{uuid4().hex}")
+    for d_dir, dt, desc in (
+        (TransactionDirection.OUT, date(2026, 6, 1), "Merchant purchase"),
+        (TransactionDirection.IN, date(2026, 6, 2), "Merchant refund"),
+    ):
+        await _txn(db, uid, "88.00", d_dir, dt, desc, doc_id=stmt_a.uploaded_document_id)
+    assert await detect_transfer_pairs(db, uid, stmt_a.id) == []
+    for d, doc_id, amt, desc in (
+        (date(2026, 6, 10), stmt_a.uploaded_document_id, "6.50", "MRT Transit"),
+        (date(2026, 6, 11), stmt_a.uploaded_document_id, "6.50", "MRT Transit"),
+        (date(2026, 6, 12), stmt_a.uploaded_document_id, "12.00", "Cafe Lunch"),
+        (date(2026, 6, 12), stmt_b.uploaded_document_id, "12.00", "Cafe Lunch"),
+    ):
+        await _txn(db, uid, amt, TransactionDirection.OUT, d, desc, doc_id=doc_id)
+    assert await detect_duplicates(db, uid, stmt_a.id) == []
 
 
 async def test_detect_anomalies_batch_o1_sql_query_count(db_engine) -> None:

@@ -107,6 +107,74 @@ def test_caliber_result_preserves_reconciled_digest_and_separates_calibers() -> 
 
 
 @pytest.mark.no_db
+def test_reconcile_caliber_observations_pinpoints_checkpoint_break_and_splices() -> None:
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={
+            "institution": "OCBC",
+            "currency": "SGD",
+            "opening_balance": "1000.00",
+            "closing_balance": "1300.00",
+        },
+        page_numbers=(1, 4),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "transactions": [
+                {"page": 1, "date": "2026-01-02", "description": "P1 Dep", "amount": "100.00", "direction": "IN"},
+                {"page": 2, "date": "2026-01-10", "description": "P2 Dep", "amount": "100.00", "direction": "IN"},
+                {"page": 3, "date": "2026-01-18", "description": "P3 Misread", "amount": "50.00", "direction": "OUT"},
+                {"page": 4, "date": "2026-01-25", "description": "P4 Dep", "amount": "50.00", "direction": "IN"},
+            ]
+        },
+        page_numbers=(1, 2, 3, 4),
+        row_page_numbers=(1, 2, 3, 4),
+    )
+    checkpoints = CaliberObservation(
+        caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+        payload={
+            "page_checkpoints": [
+                {"page": 1, "carried_forward_balance": "1100.00", "row_count": 1},
+                {"page": 2, "carried_forward_balance": "1200.00", "row_count": 1},
+                {"page": 3, "carried_forward_balance": "1250.00", "row_count": 1},
+                {"page": 4, "carried_forward_balance": "1300.00", "row_count": 1},
+            ]
+        },
+        page_numbers=(1, 2, 3, 4),
+    )
+
+    verdict = reconcile_caliber_observations([header, rows, checkpoints], total_pages=4)
+    assert verdict.agreed is False
+    assert verdict.discrepancy_pages == (3,)
+    assert len(verdict.checkpoint_breaks) == 1
+    assert verdict.checkpoint_breaks[0].page_numbers == (3,)
+    assert verdict.checkpoint_breaks[0].expected_delta == Decimal("100.00")
+
+    targeted = {
+        "transactions": [
+            {"page": 3, "date": "2026-01-18", "description": "P3 Fixed", "amount": "50.00", "direction": "IN"}
+        ]
+    }
+    spliced_payload, spliced_pages = splice_targeted_page_rows(
+        rows.payload,
+        rows.row_page_numbers,
+        targeted_payload=targeted,
+        targeted_pages=(3,),
+    )
+    assert spliced_pages == (1, 2, 3, 4)
+    repaired_rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload=spliced_payload,
+        page_numbers=(1, 2, 3, 4),
+        row_page_numbers=spliced_pages,
+    )
+    fixed_verdict = reconcile_caliber_observations([header, repaired_rows, checkpoints], total_pages=4)
+    assert fixed_verdict.agreed is True
+    assert fixed_verdict.discrepancy_pages == ()
+
+
+@pytest.mark.no_db
 def test_reconcile_caliber_detects_missing_page_rows_via_row_count() -> None:
     header = CaliberObservation(
         caliber=ExtractionCaliber.HEADER_SUMMARY,
@@ -136,6 +204,12 @@ def test_reconcile_caliber_detects_missing_page_rows_via_row_count() -> None:
     verdict = reconcile_caliber_observations([header, rows, checkpoints], total_pages=2)
     assert verdict.agreed is False
     assert 2 in verdict.discrepancy_pages
+
+
+@pytest.mark.no_db
+def test_prompt_template_fingerprint_pinned_to_v8() -> None:
+    assert PARSING_PROMPT_TEMPLATE_VERSION == "8"
+    assert len(parsing_template_fingerprint()) == 64
 
 
 async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds_confidence(

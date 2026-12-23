@@ -67,6 +67,68 @@ def _atomic(db, user_id, *, source_documents, dedup_hash: str) -> AtomicTransact
     return txn
 
 
+async def test_resolve_custody_account_cases(db, test_user):
+    acct1 = await make_account(db, test_user.id, name="DBS Checking")
+    acct2 = await make_account(db, test_user.id, name="OCBC")
+    doc1 = await _confirmed_doc(db, test_user.id, file_hash="hash-sum-3", account_id=acct1.id)
+    doc_wrap = await _confirmed_doc(db, test_user.id, file_hash="hash-wrap", account_id=acct1.id)
+    doc_none = await _confirmed_doc(db, test_user.id, file_hash="hash-noacct", account_id=None)
+    doc_ord2 = await _confirmed_doc(db, test_user.id, file_hash="hash-ord-2", account_id=acct2.id)
+
+    t_direct = _atomic(
+        db,
+        test_user.id,
+        source_documents=[{"doc_id": str(doc1.id), "doc_type": "bank_statement"}],
+        dedup_hash="dedup-sum-3",
+    )
+    t_wrap = _atomic(
+        db,
+        test_user.id,
+        source_documents={"documents": [{"doc_id": str(doc_wrap.id), "doc_type": "bank_statement"}]},
+        dedup_hash="dedup-wrap",
+    )
+    t_junk = _atomic(
+        db,
+        test_user.id,
+        source_documents=[
+            "junk",
+            {"doc_type": "bank_statement"},
+            {"doc_id": "not-a-uuid", "doc_type": "bank_statement"},
+            {"doc_id": str(uuid4()), "doc_type": "brokerage_statement"},
+        ],
+        dedup_hash="dedup-junk",
+    )
+    t_noacct = _atomic(
+        db,
+        test_user.id,
+        source_documents=[{"doc_id": str(doc_none.id), "doc_type": "bank_statement"}],
+        dedup_hash="dedup-noacct",
+    )
+    t_weird = _atomic(db, test_user.id, source_documents="weird", dedup_hash="dedup-weird")
+    t_order = _atomic(
+        db,
+        test_user.id,
+        source_documents=[
+            {"doc_id": str(doc_none.id), "doc_type": "bank_statement"},
+            {"doc_id": str(doc_ord2.id), "doc_type": "bank_statement"},
+        ],
+        dedup_hash="dedup-order",
+    )
+    t_empty = _atomic(db, test_user.id, source_documents=[], dedup_hash="dedup-no-source")
+    t_unknown = _atomic(
+        db,
+        test_user.id,
+        source_documents=[{"doc_id": str(uuid4()), "doc_type": "bank_statement"}],
+        dedup_hash="dedup-none",
+    )
+    await db.commit()
+
+    assert [
+        await resolve_custody_account_id(db, t)
+        for t in (t_direct, t_wrap, t_junk, t_noacct, t_weird, t_order, t_empty, t_unknown)
+    ] == [acct1.id, acct1.id, None, None, None, acct2.id, None, None]
+
+
 async def test_relational_source_document_readers_prefer_link_table_over_jsonb(db, test_user):
     acct1 = await make_account(db, test_user.id, name="Relational Bank 1")
     acct2 = await make_account(db, test_user.id, name="Relational Bank 2")

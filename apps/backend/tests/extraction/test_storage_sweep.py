@@ -98,3 +98,43 @@ async def test_sweep_short_circuits_and_handles_list_errors(bucket, list_kw):
     ):
         mock_settings.s3_bucket = bucket
         assert await sweep_orphaned_storage_objects() == 0
+
+
+def test_list_storage_keys_pagination_and_error():
+    aware = datetime(2026, 5, 29, 8, 0, tzinfo=UTC)
+    naive = datetime(2026, 5, 29, 9, 30)
+    mock_storage, mock_paginator = MagicMock(bucket="test-bucket"), MagicMock()
+    mock_storage.client.get_paginator.return_value = mock_paginator
+    mock_paginator.paginate.return_value = [
+        {"Contents": [{"Key": "statements/user-a/file-a.pdf", "LastModified": aware}]},
+        {},
+        {"Contents": [{"Key": "statements/user-b/file-b.pdf", "LastModified": naive}]},
+    ]
+    assert _list_storage_keys(mock_storage) == [
+        ("statements/user-a/file-a.pdf", aware),
+        ("statements/user-b/file-b.pdf", naive.replace(tzinfo=UTC)),
+    ]
+    mock_storage.client.get_paginator.assert_called_once_with("list_objects_v2")
+    mock_paginator.paginate.assert_called_once_with(Bucket="test-bucket", Prefix="statements/")
+
+    mock_paginator.paginate.side_effect = ClientError(
+        {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+    )
+    with pytest.raises(StorageError, match="Failed to list storage objects"):
+        _list_storage_keys(mock_storage)
+
+
+@pytest.mark.parametrize("preview_env", ["preview", "branch-main", "commit-42abcd1"])
+async def test_storage_sweep_skipped_in_preview_environment(preview_env: str):
+    with (
+        patch("src.runtime.extension.storage_sweep.settings") as mock_settings,
+        patch("src.runtime.extension.storage_sweep.StorageService") as mock_storage,
+        patch("src.runtime.extension.storage_sweep._list_storage_keys") as mock_list,
+    ):
+        mock_settings.environment, mock_settings.s3_bucket = (
+            preview_env,
+            "finance-report-staging",
+        )
+        assert await sweep_orphaned_storage_objects() == 0
+    mock_storage.assert_not_called()
+    mock_list.assert_not_called()

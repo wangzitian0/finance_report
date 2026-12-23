@@ -21,6 +21,54 @@ pytestmark = pytest.mark.no_db
 A, B, C = uuid4(), uuid4(), uuid4()
 
 
+def _money(val: str, ccy: str = "USD") -> Money:
+    return Money(Decimal(val), ccy)
+
+
+def test_entry_and_leg_construction_and_invariants() -> None:
+    assert len(Entry.transfer(debit=A, credit=B, money=_money("10.00")).legs) == 2
+    assert (
+        len(
+            Entry.of(
+                Leg(A, Direction.DEBIT, _money("100.00")),
+                Leg(B, Direction.CREDIT, _money("80.00")),
+                Leg(C, Direction.CREDIT, _money("20.00")),
+            ).legs
+        )
+        == 3
+    )
+    assert (
+        len(
+            Entry.of(
+                Leg(A, Direction.DEBIT, _money("10.00", "USD")),
+                Leg(B, Direction.CREDIT, _money("10.00", "USD")),
+                Leg(A, Direction.DEBIT, _money("5.00", "SGD")),
+                Leg(B, Direction.CREDIT, _money("5.00", "SGD")),
+            ).legs
+        )
+        == 4
+    )
+    for err, fn in (
+        (
+            UnbalancedEntryError,
+            lambda: Entry.of(Leg(A, Direction.DEBIT, _money("100.00")), Leg(B, Direction.CREDIT, _money("80.00"))),
+        ),
+        (
+            UnbalancedEntryError,
+            lambda: Entry.of(
+                Leg(A, Direction.DEBIT, _money("10.00", "USD")), Leg(B, Direction.CREDIT, _money("10.00", "SGD"))
+            ),
+        ),
+        (DegenerateEntryError, lambda: Entry.of()),
+        (DegenerateEntryError, lambda: Entry.of(Leg(A, Direction.DEBIT, _money("10.00")))),
+        (UnbalancedEntryError, lambda: Leg(A, Direction.DEBIT, _money("0.00"))),
+        (UnbalancedEntryError, lambda: Leg(A, Direction.DEBIT, _money("-1.00"))),
+        (TypeError, lambda: Leg(A, "DEBIT", _money("10.00"))),
+    ):
+        with pytest.raises(err):
+            fn()
+
+
 @pytest.mark.parametrize(
     ("lines", "match"),
     [

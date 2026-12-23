@@ -82,6 +82,34 @@ def test_paged_currency_and_account_conservation(conflict):
         } == {"SGD", "USD", "EUR"}
 
 
+async def test_legacy_identity_reuse_and_ambiguity(db, test_user):
+    account = AccountFactory.build(user_id=test_user.id, currency="SGD")
+    db.add(account)
+    await db.flush()
+    old_doc, _ = await _source(db, test_user.id, account=account)
+    new_doc, _ = await _source(db, test_user.id, account=account)
+    old = await _legacy(db, test_user.id, old_doc)
+    adopted = await _upsert(db, test_user.id, new_doc)
+    aliases = list(
+        (
+            await db.scalars(select(AtomicTransactionIdentity).where(AtomicTransactionIdentity.atomic_txn_id == old.id))
+        ).all()
+    )
+    assert (adopted.id, adopted.dedup_hash, len(aliases), aliases[0].user_id) == (
+        old.id,
+        old.dedup_hash,
+        1,
+        test_user.id,
+    )
+
+    other = await UserFactory.create_async(db)
+    amb_old, _ = await _source(db, other.id)
+    amb_new, _ = await _source(db, other.id)
+    await _legacy(db, other.id, amb_old)
+    with pytest.raises(ExtractionError, match="identity.*review|review.*identity"):
+        await _upsert(db, other.id, amb_new)
+
+
 async def test_retry_discards_provisional_institution(monkeypatch):
     statement = StatementSummaryFactory.build(institution="Pending Detection")
     monkeypatch.setattr(
@@ -145,6 +173,75 @@ async def test_membership_rejects_ambiguous_custody_and_excludes_superseded_sour
 )
 async def test_transaction_identity_rejects_unproven_adoption(db, test_user, failure):
     await verify_identity_rejection_case(db, test_user, failure)
+
+
+async def test_extraction_2983_paged_multiple_accounts_splits_without_rejecting(db, test_user):
+    """#2983: Paged extraction batches with distinct account_last4 split into separate StatementExtractionResults."""
+    from io import BytesIO
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf)
+    for idx in range(6):
+        pdf.drawString(72, 720, f"Consolidated BNP page {idx + 1}")
+        pdf.showPage()
+    pdf.save()
+    pdf_bytes = buf.getvalue()
+    meta = {
+        "institution": "BNP",
+        "period_start": "2025-01-01",
+        "period_end": "2025-01-31",
+        "opening_balance": "100.00",
+        "closing_balance": "150.00",
+    }
+    part1 = {
+        "institution": "BNP",
+        "account_last4": "1234",
+        "currency": "EUR",
+        "opening_balance": "100.00",
+        "closing_balance": "150.00",
+        "transactions": [
+            {"date": "2025-01-05", "description": "Deposit", "amount": "50.00", "direction": "IN", "currency": "EUR"}
+        ],
+    }
+    part2 = {
+        "institution": "BNP",
+        "account_last4": "5678",
+        "currency": "EUR",
+        "opening_balance": "300.00",
+        "closing_balance": "280.00",
+        "transactions": [
+            {
+                "date": "2025-01-06",
+                "description": "Withdrawal",
+                "amount": "20.00",
+                "direction": "OUT",
+                "currency": "EUR",
+            }
+        ],
+    }
+    service = ExtractionService()
+    service.api_key = "synthetic-provider-key"
+
+    async def _dispatch_caliber(*args, **kwargs):
+        messages = kwargs.get("messages") or (args[0] if args else [])
+        prompt_text = " ".join(
+            part.get("text", "") for msg in messages for part in (msg.get("content") or []) if isinstance(part, dict)
+        )
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            return {"page_checkpoints": []}
+        if "PARTIAL DOCUMENT (1/" in prompt_text:
+            return part1
+        if "PARTIAL DOCUMENT (2/" in prompt_text:
+            return part2
+        return meta
+
+    service._extract_json_with_model = AsyncMock(side_effect=_dispatch_caliber)
+    source = DocumentSource.resolve(path=Path("synthetic/paged_multi.pdf"), content=pdf_bytes)
+    results = await service.parse_documents(source, user_id=test_user.id, db=db)
+    assert len(results) == 2
+    assert [r.account_last4 for r in results] == ["1234", "5678"]
+    assert all(r.balance_validated is True for r in results)
 
 
 async def test_multi_account_sibling_records_extract_run_and_converges_metadata(db, test_user, monkeypatch):

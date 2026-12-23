@@ -295,6 +295,85 @@ def test_reporting_calc_helpers_and_exports() -> None:
     ) == 1
 
 
+@pytest.mark.parametrize(
+    ("raw_lines", "filter_zero", "expected"),
+    [
+        (
+            [
+                {"name": "Income - Other", "type": "income", "amount": Decimal("0.00"), "source_currency": "SGD"},
+                {"name": "Income - Other", "type": "income", "amount": Decimal("150.00"), "source_currency": "SGD"},
+                {"name": "Income - Salary", "type": "income", "amount": Decimal("5000.00"), "source_currency": "SGD"},
+                {"name": "Expense - Other", "type": "expense", "amount": Decimal("0.00"), "source_currency": "SGD"},
+            ],
+            True,
+            [("Income - Other", Decimal("150.00")), ("Income - Salary", Decimal("5000.00"))],
+        ),
+        (
+            [
+                {"name": "Income - Other", "type": "income", "amount": Decimal("0.00"), "source_currency": "SGD"},
+                {"name": "Income - Other", "type": "income", "amount": Decimal("0.00"), "source_currency": "SGD"},
+            ],
+            False,
+            [("Income - Other", Decimal("0.00"))],
+        ),
+        (
+            [
+                {
+                    "name": "Fee",
+                    "type": "expense",
+                    "amount": Decimal("10.00"),
+                    "source_currency": "SGD",
+                    "economic_report_line_id": "econ-fee-1",
+                },
+                {
+                    "name": "Fee",
+                    "type": "expense",
+                    "amount": Decimal("20.00"),
+                    "source_currency": "SGD",
+                    "economic_report_line_id": "econ-fee-2",
+                },
+                {
+                    "name": "Fee",
+                    "type": "expense",
+                    "amount": Decimal("5.00"),
+                    "source_currency": "SGD",
+                    "economic_report_line_id": "econ-fee-1",
+                },
+            ],
+            True,
+            [("Fee", Decimal("15.00")), ("Fee", Decimal("20.00"))],
+        ),
+    ],
+)
+def test_fold_and_deduplicate_income_lines(raw_lines: list[dict], filter_zero: bool, expected: list[tuple]) -> None:
+    folded = _fold_and_deduplicate_lines(raw_lines, filter_zero=filter_zero)
+    assert [(line["name"], line["amount"]) for line in folded] == expected
+
+
+def test_annualized_income_totals_and_resolve_line_currency() -> None:
+    totals = AnnualizedIncomeTotals()
+    totals.add("salary", Decimal("120000.00"))
+    totals.add("bonus", Decimal("15000.00"))
+    totals.add(None, Decimal("300.00"))
+    assert (totals.salary, totals.bonus, totals.dividend, totals.total) == (
+        Decimal("120000.00"),
+        Decimal("15000.00"),
+        Decimal("0.00"),
+        Decimal("135300.00"),
+    )
+    for bad in ("total", "not_a_bucket"):
+        with pytest.raises(ValueError, match="Unknown income bucket"):
+            totals.add(bad, Decimal("1.00"))
+
+    acct_usd = Account(name="Salary", type=AccountType.INCOME, currency="usd")
+    acct_none = Account(name="Salary", type=AccountType.INCOME, currency=None)
+    line_eur = JournalLine(direction=Direction.CREDIT, amount=Decimal("1.00"), currency="eur")
+    line_none = JournalLine(direction=Direction.CREDIT, amount=Decimal("1.00"), currency=None)
+    assert resolve_line_currency(line_eur, acct_usd, base_currency="SGD") == "EUR"
+    assert resolve_line_currency(line_none, acct_usd, base_currency="SGD") == "USD"
+    assert resolve_line_currency(line_none, acct_none, base_currency="sgd") == "SGD"
+
+
 def test_prompts_csv_mapping_and_reconciliation() -> None:
     prompt = build_csv_mapping_prompt(["Date", "Description", "Amount"], [["2025-01-15", "Coffee Shop", "25.00"]])
     assert "Date | Description | Amount" in prompt and "Coffee Shop" in prompt and "Return your JSON mapping" in prompt

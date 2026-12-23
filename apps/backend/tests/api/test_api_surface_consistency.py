@@ -89,6 +89,35 @@ def test_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
     assert unbounded == [], f"Unbounded or unpaginated collection GET endpoints: {unbounded}"
 
 
+async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncClient, db_engine) -> None:
+    from tests.query_budget import capture_sql
+
+    endpoints = (
+        "/accounts?limit=2&offset=1",
+        "/journal-entries?limit=2&offset=1",
+        "/statements?limit=2&offset=1",
+        "/statements/pending-review?limit=2&offset=1",
+        "/reconciliation/matches?limit=2&offset=1",
+        "/reconciliation/unmatched?limit=2&offset=1",
+        "/reconciliation/consistency-checks?limit=2&offset=1",
+        "/reports/package/snapshots?limit=2&offset=1",
+        "/pricing/manual-valuations?limit=2&offset=1",
+        "/chat/history?limit=2&offset=1",
+    )
+    missing_sql_pagination: list[str] = []
+    with capture_sql(db_engine) as recorded:
+        for url in endpoints:
+            recorded.clear()
+            resp = await client.get(url)
+            assert resp.status_code == 200, (url, resp.text)
+            has_limit = any(re.search(r"\bLIMIT\b", sql, re.IGNORECASE) for sql in recorded)
+            has_offset = any(re.search(r"\bOFFSET\b", sql, re.IGNORECASE) for sql in recorded)
+            if not (has_limit and has_offset):
+                missing_sql_pagination.append(f"{url}: limit={has_limit}, offset={has_offset}")
+
+    assert missing_sql_pagination == [], f"Collection endpoints missing SQL LIMIT/OFFSET: {missing_sql_pagination}"
+
+
 @pytest.mark.no_db
 def test_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
@@ -258,6 +287,13 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_env(
     assert _resolve_app_version() == "0.1.0"
     monkeypatch.setenv("SERVICE_VERSION", "v9.8.7")
     assert _resolve_app_version() == "9.8.7"
+
+
+async def test_http_error_has_structured_error_id(client: AsyncClient) -> None:
+    resp = await client.patch("/reconciliation/matches/00000000-0000-0000-0000-000000000000", json={"action": "accept"})
+    body = resp.json()
+    assert resp.status_code == status.HTTP_404_NOT_FOUND and body["error_id"] == "not_found"
+    assert isinstance(body["detail"], str) and body["detail"] and body["request_id"] == resp.headers["X-Request-ID"]
 
 
 @pytest.mark.no_db

@@ -143,6 +143,16 @@ class TestPurge:
 
 
 class TestStagingTenantRotation:
+    async def test_owned_tables_loads_workflow_sync_states_and_child_fk_tables(self):
+        assert "workflow_sync_states" in {t.name for t in owned_tables_in_delete_order()}
+        assert {
+            "atomic_transaction_source_documents",
+            "atomic_position_source_documents",
+            "journal_lines",
+            "reconciliation_matches",
+            "reconciliation_transfer_pair_legs",
+        } <= {t.name for t in non_user_child_tables_in_delete_order()}
+
     async def test_selection_respects_disposable_prefixes_age_and_allowlist(self, db):
         old_ts, fresh_ts = datetime.now(UTC) - timedelta(days=20), datetime.now(UTC) - timedelta(days=3)
         disposable_aged = [

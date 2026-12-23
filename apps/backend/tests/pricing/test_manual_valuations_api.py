@@ -154,6 +154,59 @@ async def test_manual_valuation_snapshot_filter_errors_and_components_api(client
     )
 
 
+@pytest.mark.no_db
+async def test_provenance_type_schema_and_row_lock() -> None:
+    assert ValuationComponentItem.__dataclass_fields__["provenance"].type == DataProvenance
+    assert (
+        ManualValuationSnapshotCreate(
+            component_type=ManualValuationComponentType.PROPERTY_VALUE,
+            as_of_date=date(2026, 5, 18),
+            value=Decimal("1.23"),
+            currency="sgd",
+            source="manual",
+        ).currency
+        == "SGD"
+    )
+
+    class _HeadQueryIssued(Exception):
+        pass
+
+    db = MagicMock()
+    db.execute = AsyncMock(side_effect=_HeadQueryIssued)
+    with pytest.raises(_HeadQueryIssued):
+        await record_manual_valuation(
+            db,
+            uuid4(),
+            component_type=ManualValuationComponentType.PROPERTY_VALUE,
+            liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
+            as_of=date(2026, 5, 18),
+            value=Decimal("1000000.00"),
+            currency="SGD",
+            source="manual appraisal",
+        )
+    assert "FOR UPDATE" in str(db.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+
+
+async def test_manual_valuation_snapshot_router_rolls_back_on_service_errors(client, monkeypatch):
+    from src.routers import pricing as pricing_router
+
+    async def fail(*_a, **_kw):
+        raise RuntimeError("create failed")
+
+    monkeypatch.setattr(pricing_router._valuations, "create_valuation_snapshot", fail)
+    resp = await client.post(
+        "/pricing/manual-valuations",
+        json={
+            "component_type": "property_value",
+            "as_of_date": "2026-05-18",
+            "value": "1.00",
+            "currency": "SGD",
+            "source": "manual",
+        },
+    )
+    assert resp.status_code == 500
+
+
 async def test_manual_valuation_service_history_dedup_and_scope(db, test_user):
     service = ValuationService()
     ident = dict(

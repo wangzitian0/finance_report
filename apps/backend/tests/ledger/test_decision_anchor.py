@@ -95,6 +95,40 @@ async def _seed_anchored(
     return source_identity, target, obs, decision, repository, command
 
 
+def test_registry_confidence_tier_and_contribution_invariants() -> None:
+    assert {p.assertion for p in ledger_trace_policy_registry().policies} == {
+        ManualJournalAttestationPolicy().assertion,
+        SystemJournalCommandPolicy().assertion,
+        OpeningPositionPolicy().assertion,
+    }
+    backend_src = Path(__file__).resolve().parents[2] / "src"
+    assert [
+        (path, node.name)
+        for pkg in ("ledger", "reporting", "advisor")
+        for path in (backend_src / pkg).rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "worst_confidence_tier" in node.name
+    ] == [(backend_src / "ledger" / "base" / "vocabulary.py", "worst_confidence_tier")]
+    assert (
+        worst_confidence_tier(["HIGH", "LOW", "TRUSTED"]),
+        worst_confidence_tier(["HIGH", "UNAVAILABLE", "LOW"]),
+        worst_confidence_tier([None], default="DETERMINISTIC"),
+    ) == ("LOW", "UNAVAILABLE", "DETERMINISTIC")
+    with pytest.raises(ValueError, match="unproven journal contribution cannot have a decision"):
+        ResolvedJournalContribution(
+            entry_id=uuid4(),
+            entry_date=date(2026, 7, 19),
+            lines=(),
+            state="unproven",
+            reason_code="missing_current_decision_anchor",
+            decision=TraceDecisionRef(
+                uuid4(),
+                VersionedTraceRef("journal_command", "entry-1", "1"),
+                VersionedTraceRef("ledger_authority", "posted", "1"),
+            ),
+        )
+
+
 async def test_decision_anchor_rejects_noncurrent_or_mismatched_authority() -> None:
     uid = uuid4()
     target = VersionedTraceRef("journal_command", f"statement-transaction:{uuid4()}", "a" * 64)
@@ -254,6 +288,34 @@ async def test_manual_journal_api_attestation_and_legacy_rows(client: AsyncClien
         and legacy.decision_anchor_id is None
     )
     assert await _find_existing_entry(db, user_id=test_user.id, transaction_id=legacy.source_id) is None
+
+
+@pytest.mark.parametrize("change", ["user_override", "operator_default"])
+async def test_ledger_79_9_post_uses_the_base_currency_stored_on_the_draft(
+    client: AsyncClient, db: AsyncSession, test_user, change: str
+) -> None:
+    created_base = Currency(settings.base_currency).code
+    changed_base = "USD" if created_base != "USD" else "EUR"
+    debit = await make_account(db, test_user.id, f"payroll cash {uuid4()}", AccountType.ASSET, created_base)
+    credit = await make_account(
+        db, test_user.id, f"payroll income {uuid4()}", AccountType.INCOME, created_base, commit=True
+    )
+    _, created = await _post_draft(
+        client, debit.id, credit.id, "Monthly payroll", "8000.00", "8000.00", created_base, created_base
+    )
+    assert created.status_code == 201
+    entry_id = UUID(created.json()["id"])
+    if change == "user_override":
+        assert (
+            await client.put("/users/me/settings/base-currency", json={"base_currency": changed_base})
+        ).status_code == 200
+    else:
+        db.add(AppConfig(key=BASE_CURRENCY_KEY, value=changed_base))
+        await db.commit()
+    assert (await client.get("/users/me/settings/base-currency")).json() == {"base_currency": changed_base}
+    posted = await client.post(f"/journal-entries/{entry_id}/postings")
+    assert posted.status_code == 200 and {ln["currency"] for ln in posted.json()["lines"]} == {created_base}
+    assert await db.scalar(select(JournalEntry.base_currency).where(JournalEntry.id == entry_id)) == created_base
 
 
 def _reverse_unordered_journal_line_reads(state: ORMExecuteState) -> Result | None:

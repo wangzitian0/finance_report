@@ -152,6 +152,45 @@ def test_observation_selection_and_provider_series_parsers() -> None:
     )
 
 
+async def test_persist_stock_price_returns_concurrent_row_after_integrity_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NestedTransaction:
+        async def __aenter__(self) -> "NestedTransaction":
+            return self
+
+        async def __aexit__(self, *_exc: object) -> bool:
+            return False
+
+    class FakeDb:
+        add = lambda _s, _r: None
+        rollback = lambda _s: _noop()
+        begin_nested = lambda _s: NestedTransaction()
+
+        async def flush(self) -> None:
+            raise IntegrityError("insert", {}, Exception("duplicate"))
+
+    async def _noop() -> None:
+        return None
+
+    calls = 0
+
+    async def fake_load(_db: object, _symbol: str, _requested_date: date) -> market_data._StoredStockPrice | None:
+        nonlocal calls
+        calls += 1
+        return (
+            None
+            if calls == 1
+            else market_data._StoredStockPrice(Decimal("150.000000"), "USD", date(2026, 1, 5), "concurrent")
+        )
+
+    monkeypatch.setattr(market_data._store, "_load_stored_stock_price_on_date", fake_load)
+    price = await market_data._persist_stock_price(
+        FakeDb(), market_data.StockPriceObservation("aapl", Decimal("160.000000"), "usd", date(2026, 1, 5), "provider")
+    )
+    assert (price, calls) == (Decimal("150.000000"), 2)
+
+
 async def test_fetch_validated_provider_single_and_series_cross_validate(monkeypatch: pytest.MonkeyPatch) -> None:
     d5 = date(2026, 1, 5)
     monkeypatch.setattr(

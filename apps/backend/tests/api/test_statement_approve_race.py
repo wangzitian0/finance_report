@@ -1,0 +1,171 @@
+"""Approve against a rerun, and a parse failure against an approved statement (#2994, slice S2 review).
+
+A rerun commits the status PARSING and an active run. An approve that read the statement before that
+commit must not post entries on top of it. The statement and the ledger must agree.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import func, select, update
+
+from src.composition import compose_statement_posting_dependencies
+from src.database import create_session_maker_from_db
+from src.extraction import (
+    BankStatementStatus,
+    ActiveRunExists,
+    ParseJob,
+    RunActorKind,
+    RunHints,
+    RunKind,
+    RunState,
+    RunTrigger,
+    TransactionDirection,
+    claim_run,
+    create_run,
+    finish_run,
+)
+from src.extraction.orm.statement_summary import StatementSummary
+from src.extraction.extension.statement_parsing import handle_parse_failure
+from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
+from src.extraction.orm.statement_run import StatementRun
+from src.ledger.orm.journal import JournalEntry
+from src.extraction.extension.statement_workflow import approve_statement_workflow as real_approve_statement_workflow
+from tests.api._statement_router_fixtures import create_statement_account
+from tests.factories import seed_parsed_statement
+from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
+
+ROWS = [
+    {
+        "description": "Salary Jan",
+        "amount": Decimal("2500.00"),
+        "direction": TransactionDirection.IN,
+        "date": date(2026, 1, 5),
+    },
+    {
+        "description": "Rent Jan",
+        "amount": Decimal("12.50"),
+        "direction": TransactionDirection.OUT,
+        "date": date(2026, 1, 6),
+    },
+]
+
+
+async def _approvable_statement(db, user):
+    seeded = await seed_parsed_statement(
+        db,
+        user.id,
+        institution="DBS",
+        original_filename="race.pdf",
+        opening_balance=Decimal("1000.00"),
+        transactions=ROWS,
+    )
+    seeded.document.file_path = "statements/race.pdf"
+    seeded.statement.account_last4 = "1234"
+    seeded.statement.period_start = ROWS[0]["date"]
+    seeded.statement.period_end = ROWS[-1]["date"]
+    await attach_reviewed_corpus_semantics(db, user.id, seeded.transactions)
+    # The custody account is bound up front: the route then writes nothing to the statement row before the
+    # approve, so a rerun of another tab can commit in that window.
+    seeded.statement.account_id = (await create_statement_account(db, user.id)).id
+    await db.commit()
+    return seeded.id
+
+
+async def _entry_count(db, user) -> int:
+    return await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == user.id))
+
+
+async def _fresh(db, statement_id) -> StatementSummary:
+    return await db.scalar(
+        select(StatementSummary).where(StatementSummary.id == statement_id).execution_options(populate_existing=True)
+    )
+
+
+async def test_extraction_2994_84_a_parse_failure_leaves_an_approved_statement_and_its_entries(client, db, test_user):
+    statement_id = await _approvable_statement(db, test_user)
+    approved = await client.post(f"/statements/{statement_id}/approvals", json={})
+    assert approved.status_code == 200, approved.text
+    entries_before = await _entry_count(db, test_user)
+    statement = await _fresh(db, statement_id)
+    file_hash, error_before = statement.file_hash, statement.validation_error
+    run = await create_run(
+        db,
+        statement_id=statement_id,
+        user_id=test_user.id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    await claim_run(db, run.id)
+    await db.commit()
+    job = ParseJob(
+        statement_id=statement_id,
+        run_id=run.id,
+        filename="race.pdf",
+        institution="DBS",
+        user_id=test_user.id,
+        account_id=None,
+        file_hash=file_hash,
+        storage_key="statements/race.pdf",
+        request_id="req-race",
+    )
+    maker = create_session_maker_from_db(db)
+
+    async with maker() as session:
+        parsed = await session.get(StatementSummary, statement_id)
+        await handle_parse_failure(parsed, session, job=job, message="The parse failed.", error_type="ExtractionError")
+
+    after = await _fresh(db, statement_id)
+    assert after.status is BankStatementStatus.APPROVED, "a failed parse must not reject an approved statement"
+    assert after.validation_error == error_before
+    assert await _entry_count(db, test_user) == entries_before
+    failed = await db.scalar(
+        select(StatementRun).where(StatementRun.id == run.id).execution_options(populate_existing=True)
+    )
+    assert failed.state is RunState.FAILED, "the run still ends as failed"
+
+
+async def _running_run(db, statement_id, user):
+    run = await create_run(
+        db,
+        statement_id=statement_id,
+        user_id=user.id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    await claim_run(db, run.id)
+    await db.commit()
+    return run.id
+
+
+async def _candidate_for_auto_approve(db, user):
+    """A statement that the parse marked as an auto-approve candidate: APPROVED, balanced, high confidence."""
+    statement_id = await _approvable_statement(db, user)
+    statement = await _fresh(db, statement_id)
+    statement.status = BankStatementStatus.APPROVED
+    statement.balance_validated = True
+    statement.confidence_score = 95
+    await db.commit()
+    return statement_id
+
+
+async def test_extraction_2994_87_the_auto_approve_of_a_still_running_run_posts_nothing(db, test_user):
+    statement_id = await _candidate_for_auto_approve(db, test_user)
+    run_id = await _running_run(db, statement_id, test_user)
+    user_id = test_user.id
+
+    with pytest.raises(ActiveRunExists) as caught:
+        await try_auto_approve_high_confidence_statement(
+            db, statement_id, user_id, dependencies=compose_statement_posting_dependencies()
+        )
+    await db.rollback()
+
+    assert caught.value.active_run_id == run_id
+    assert await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == user_id)) == 0

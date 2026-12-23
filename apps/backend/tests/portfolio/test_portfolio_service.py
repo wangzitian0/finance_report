@@ -262,6 +262,42 @@ async def test_get_holdings_explicit_as_of_historical_fx_fallback_and_filters(db
     )
 
 
+async def test_get_holdings_empty_unreconciled_and_disposed(db, test_user, svc, account, atomic_snapshot):
+    with pytest.raises(PortfolioNotFoundError):
+        await svc.get_holdings(db, test_user.id, base_currency="SGD")
+    await _flush(
+        db,
+        _atom(
+            test_user.id,
+            "UNREC",
+            "External",
+            qty=Decimal("1"),
+            mv=Decimal("10.00"),
+            snap_date=date(2025, 1, 31),
+            dedup_hash="unrec_only",
+        ),
+    )
+    with pytest.raises(PortfolioNotFoundError):
+        await svc.get_holdings(db, test_user.id, as_of_date=date(2025, 1, 31), base_currency="SGD")
+    await _flush(
+        db,
+        _pos(
+            test_user.id,
+            account.id,
+            "AAPL",
+            qty=Decimal("50"),
+            cost=Decimal("5000.00"),
+            acq_days=90,
+            disposal_date=date.today() - timedelta(days=10),
+            status=PositionStatus.DISPOSED,
+        ),
+    )
+    with pytest.raises(PortfolioNotFoundError):
+        await svc.get_holdings(db, test_user.id, include_disposed=False, base_currency="SGD")
+    disposed = await svc.get_holdings(db, test_user.id, include_disposed=True, base_currency="SGD")
+    assert (len(disposed), disposed[0].status) == (1, PositionStatus.DISPOSED)
+
+
 async def test_get_holdings_fx_zero_cost_and_user_isolation(db, test_user, svc, account):
     other_id = (await UserFactory.create_async(db)).id
     await _flush(

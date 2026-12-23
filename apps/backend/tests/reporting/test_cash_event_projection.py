@@ -182,3 +182,71 @@ async def test_reporting_cash_events_5_dual_tenant_predicates_reject_hostile_ent
         rep["event_lineage"][0]["activity"],
         rep["event_lineage"][0]["reason_code"],
     ) == (own.id, "Operating", None)
+
+
+async def test_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_adjustment(
+    db: AsyncSession, test_user
+) -> None:
+    cash, salary = await seed_accounts(
+        db, test_user.id, ("DBS Checking", AccountType.ASSET), ("Salary", AccountType.INCOME)
+    )
+    gap_equity = await account_service.get_or_create_unexplained_gap_equity_account(db, test_user.id, "SGD")
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2026, 1, 1),
+        balances={cash.id: Decimal("10000.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    for dt, memo, d_acc, c_acc, amt, ev, op in (
+        (date(2026, 1, 10), "Jan Salary", cash, salary, "2000.00", "bank_txn", "jan-salary"),
+        (
+            date(2026, 1, 25),
+            "Gap plug",
+            cash,
+            gap_equity,
+            "3000.00",
+            account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+            "cross-period-gap-test",
+        ),
+    ):
+        await submit_system_journal_entry(
+            db,
+            user_id=test_user.id,
+            entry_date=dt,
+            memo=memo,
+            lines_data=[
+                {
+                    "account_id": d_acc.id,
+                    "direction": Direction.DEBIT,
+                    "amount": Decimal(amt),
+                    "currency": "SGD",
+                    "event_type": ev,
+                },
+                {
+                    "account_id": c_acc.id,
+                    "direction": Direction.CREDIT,
+                    "amount": Decimal(amt),
+                    "currency": "SGD",
+                    "event_type": ev,
+                },
+            ],
+            base_currency="SGD",
+            operation=op,
+        )
+    await db.flush()
+    rep = await _report(db, test_user.id, {cash.id})
+    assert (
+        rep["proof_state"],
+        rep["proof_reasons"],
+        rep["summary"]["beginning_cash"],
+        rep["summary"]["operating_activities"],
+        rep["summary"]["net_cash_flow"],
+        rep["summary"]["ending_cash"],
+    ) == ("proven", [], Decimal("10000.00"), Decimal("2000.00"), Decimal("2000.00"), Decimal("15000.00"))
+    assert (
+        rep["cash_bridge"]["opening_stock_adjustment"],
+        rep["cash_bridge"]["unclassified_cash"],
+        rep["cash_bridge"]["reconciles"],
+    ) == (Decimal("3000.00"), Decimal("0.00"), True)

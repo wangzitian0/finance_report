@@ -68,6 +68,13 @@ async def _count(db, col, *cond) -> int:
     return (await db.execute(select(func.count(col)).where(*cond))).scalar_one()
 
 
+def _fail_ledger(monkeypatch) -> None:
+    async def _fail(*_a, **_kw):
+        raise AssertionError("ledger must not run")
+
+    monkeypatch.setattr(named_transfers, "post_transfer_leg", _fail)
+
+
 async def test_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_refusals(db, test_user, monkeypatch):
     uid = test_user.id
     s, _ = await _stmt(db, uid, "named_leg_twice")
@@ -136,6 +143,50 @@ async def test_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_ref
         == []
     )
     assert (await _count(db, JournalEntry.id), await _count(db, ReconciliationMatch.id)) == (2, 2)
+
+
+@pytest.mark.parametrize("currency", ["CNY", "XXX", ""])
+async def test_reconciliation_named_transfer_legs_2_currency_guards(db, test_user, currency, monkeypatch):
+    _fail_ledger(monkeypatch)
+    s, _ = await _stmt(db, test_user.id, f"foreign_{currency or 'blank'}")
+    s.currency = currency or "SGD"
+    t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
+    t.currency = currency
+
+    async def _no_fx(*_a, **_kw):
+        raise PricingError("offline no rate")
+
+    assert (
+        await post_named_transfer_legs(
+            db,
+            user_id=test_user.id,
+            named=[NamedTransfer(transaction=t, category="TRANSFER", score=88)],
+            base_currency="SGD",
+            fx_rate_provider=_no_fx,
+        )
+        == []
+    )
+    assert (
+        await _count(db, Account.id, Account.code == PROCESSING_ACCOUNT_CODE),
+        await _count(db, JournalEntry.id),
+    ) == (0, 0)
+
+    if currency == "CNY":
+        cny = await get_or_create_processing_account(db, test_user.id, currency="CNY")
+        s_p, _ = await _stmt(db, test_user.id, "proc_cny")
+        t_p = await add_txn(
+            db, s_p, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT"
+        )
+        assert (
+            await post_named_transfer_legs(
+                db,
+                user_id=test_user.id,
+                named=[NamedTransfer(transaction=t_p, category="TRANSFER", score=88)],
+                base_currency="SGD",
+            )
+            == []
+        )
+        assert (await db.get(Account, cny.id)).currency == "CNY" and await _count(db, JournalEntry.id) == 0
 
 
 async def test_sequential_cross_currency_1199_multiccy_custody_and_retire_cleanup(db, test_user, monkeypatch) -> None:

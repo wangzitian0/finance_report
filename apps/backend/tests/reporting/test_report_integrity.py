@@ -141,6 +141,89 @@ async def test_processing_and_categories_survive_framework_reporting(db, test_us
     )["income"] == res["income"]
 
 
+async def test_uncategorized_history_archiving_and_category_rounding(db, test_user) -> None:
+    bank, liab, income, expense, usd_bank, usd_inc = await seed_accounts(
+        db,
+        test_user.id,
+        ("Custody", AccountType.ASSET),
+        ("Liab", AccountType.LIABILITY),
+        ("Interest", AccountType.INCOME),
+        ("Inv fees", AccountType.EXPENSE),
+        ("USD custody", AccountType.ASSET, "USD"),
+        ("Mixed USD", AccountType.INCOME, "USD"),
+    )
+    await _post(db, test_user.id, bank, income, "50")
+    await _post(db, test_user.id, expense, bank, "10", category="UNKNOWN_FUTURE_CATEGORY")
+    uncat = await assemble_framework_income_statement(
+        db,
+        test_user.id,
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        start_date=START,
+        end_date=END,
+        currency="SGD",
+        base_currency="SGD",
+    )
+    amts = {line["line_id"]: line["amount"] for line in (*uncat["income"], *uncat["expenses"])}
+    assert (
+        amts["income.other"],
+        amts["expenses.other"],
+        amts["income.dividends_and_interest"],
+        amts["expenses.investment_fees"],
+    ) == (Decimal("50"), Decimal("10"), 0, 0)
+
+    db.add(FxRate(base_currency="USD", quote_currency="SGD", rate_date=START, rate=Decimal("1.5"), source="generated"))
+    await db.flush()
+    for cat in ("SALARY", "INTEREST", "OTHER_INCOME"):
+        await _post(db, test_user.id, usd_bank, usd_inc, "0.01", category=cat, fx_rate=Decimal("1.5"))
+    raw = await generate_income_statement(db, test_user.id, start_date=START, end_date=END, currency="SGD")
+    grouped = await assemble_framework_income_statement(
+        db,
+        test_user.id,
+        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+        start_date=START,
+        end_date=END,
+        currency="SGD",
+        base_currency="SGD",
+    )
+    assert (
+        grouped["total_income"] == raw["total_income"]
+        and sum(line["amount"] for line in grouped["income"]) == raw["total_income"]
+    )
+
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=date(2025, 12, 31),
+        balances={bank.id: Decimal("100"), liab.id: Decimal("40")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await _post(db, test_user.id, bank, income, "20", category="SALARY")
+    await _post(db, test_user.id, expense, bank, "5", category="HOUSING")
+
+    async def snap():
+        return (
+            await generate_balance_sheet(db, test_user.id, as_of_date=END, currency="SGD"),
+            await generate_income_statement(db, test_user.id, start_date=START, end_date=END, currency="SGD"),
+            await generate_cash_flow(
+                db, test_user.id, start_date=START, end_date=END, currency="SGD", cash_account_ids=frozenset((bank.id,))
+            ),
+            await assemble_framework_balance_sheet(
+                db,
+                test_user.id,
+                framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+                as_of_date=END,
+                currency="SGD",
+                base_currency="SGD",
+            ),
+        )
+
+    before = await snap()
+    for acc in (bank, liab, income, expense):
+        await update_account(db, test_user.id, acc.id, AccountUpdate(is_active=False))
+    assert await snap() == before
+
+
 async def test_persisted_package_integrity(db, test_user, monkeypatch) -> None:
     bank, _, _ = await seed_ready_package_state(db, test_user.id, monkeypatch, opening_date=date(2025, 12, 31))
     await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=score_description)

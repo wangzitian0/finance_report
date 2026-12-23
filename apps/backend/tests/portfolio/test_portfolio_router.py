@@ -300,6 +300,57 @@ async def test_get_investment_performance_report_schedule(
     )
 
 
+async def test_investment_schedule_publishes_the_exact_market_observation_it_uses(
+    client: AsyncClient, db: AsyncSession, portfolio_with_data
+):
+    as_of = date.today()
+    pos, atom = portfolio_with_data["position"], portfolio_with_data["atomic"]
+    pos.asset_identifier = atom.asset_identifier = " aapl "
+    stock_price = StockPrice(
+        symbol="AAPL", price=Decimal("125.05"), currency="SGD", price_date=as_of, source="recorded-provider"
+    )
+    await _commit(
+        db,
+        _make_managed_position(
+            pos.user_id,
+            pos.account_id,
+            "ZERO",
+            quantity=Decimal("0"),
+            cost_basis=Decimal("0.00"),
+            acquisition_date=as_of,
+        ),
+        stock_price,
+        StockPrice(symbol="ZERO", price=Decimal("5.00"), currency="SGD", price_date=as_of, source="recorded-provider"),
+        _make_atomic_position(
+            pos.user_id,
+            "ZERO",
+            quantity=Decimal("0"),
+            market_value=Decimal("0.00"),
+            snapshot_date=as_of,
+            dedup_hash="zero_schedule_market_selection",
+        ),
+    )
+    resp = await client.get(
+        "/portfolio/performance/report-schedule",
+        params={
+            "period_start": (as_of - timedelta(days=90)).isoformat(),
+            "period_end": as_of.isoformat(),
+            "as_of_date": as_of.isoformat(),
+            "currency": "SGD",
+        },
+    )
+    payload = resp.json()
+    assert (
+        resp.status_code,
+        next(h for h in payload["holdings"] if h["asset_identifier"] == " aapl ")["market_value"],
+        payload["market_valuation_selections"],
+    ) == (
+        200,
+        "12505.00",
+        [{"asset_identifier": " aapl ", "observation_id": str(stock_price.id), "requested_as_of": as_of.isoformat()}],
+    )
+
+
 async def test_investment_performance_schedule_converts_mixed_currency_amounts(
     client: AsyncClient, db: AsyncSession, test_user, investment_account
 ):

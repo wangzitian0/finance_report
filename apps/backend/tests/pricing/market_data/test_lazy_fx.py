@@ -13,6 +13,47 @@ from src.pricing.extension import market_data
 from src.pricing.orm.market_data import FxRate
 
 
+async def _coro(value):
+    return value
+
+
+async def test_get_exchange_rate_and_resolve_missing_fx_rate_paths(db: AsyncSession, monkeypatch) -> None:
+    d30 = date(2025, 6, 30)
+    monkeypatch.setattr(settings, "market_data_lazy_fetch_enabled", True)
+    monkeypatch.setattr(
+        market_data._providers,
+        "_fetch_yahoo_fx_rate",
+        lambda b, q, d: _coro(market_data.FxRateObservation(b, q, Decimal("0.173077"), d, "yahoo_finance")),
+    )
+    lazy_rate = await get_exchange_rate(db, "HKD", "SGD", d30, lazy_load=True)
+    provider_rate = (
+        await db.execute(
+            select(FxRate).where(FxRate.base_currency == "HKD", FxRate.quote_currency == "SGD", FxRate.rate_date == d30)
+        )
+    ).scalar_one()
+
+    db.add(
+        FxRate(
+            base_currency="EUR",
+            quote_currency="SGD",
+            rate=Decimal("1.450000"),
+            rate_date=date(2025, 6, 29),
+            source="test",
+        )
+    )
+    await db.commit()
+    stored_rate = await market_data.resolve_missing_fx_rate(db, "eur", "sgd", d30)
+    identity_rate = await market_data.resolve_missing_fx_rate(db, "sgd", "SGD", d30)
+    monkeypatch.setattr(market_data._providers, "_fetch_yahoo_or_derived_fx_rate", lambda *_a: _coro(None))
+    missing_rate = await market_data.resolve_missing_fx_rate(db, "GBP", "SGD", d30)
+    assert ((lazy_rate, provider_rate.rate, provider_rate.source), identity_rate, stored_rate, missing_rate) == (
+        (Decimal("0.173077"), Decimal("0.173077"), "yahoo_finance"),
+        Decimal("1"),
+        Decimal("1.450000"),
+        None,
+    )
+
+
 async def test_persist_fx_rate_existing_and_concurrent_insert(db: AsyncSession) -> None:
     d30 = date(2025, 6, 30)
     db.add(FxRate(base_currency="HKD", quote_currency="SGD", rate=Decimal("0.173000"), rate_date=d30, source="manual"))

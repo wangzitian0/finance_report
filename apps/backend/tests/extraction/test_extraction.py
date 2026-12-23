@@ -127,6 +127,43 @@ def test_confidence_bands(extracted, validation, low, high):
 
 
 @pytest.mark.parametrize(
+    ("institution", "required_groups"),
+    [
+        (
+            None,
+            [
+                ["financial statement parser"],
+                ["JSON"],
+                ["transactions"],
+                ["MULTI-SECTION"],
+                ["EVERY section"],
+                ["ONLY when the document explicitly prints it; otherwise null"],
+                ["NEVER derive, compute, or adjust a balance"],
+                ["the column that holds the amount decides the direction"],
+                ["NEVER compute it"],
+                ["NEVER invent, fabricate"],
+                ["NEVER cross-summed"],
+                ["EXACTLY ONCE"],
+                ["do NOT double-count"],
+            ],
+        ),
+        ("DBS", [["DBS"], ["Singapore", "GIRO", "PayNow"]]),
+        ("CMB", [["CMB", "招商"], ["Chinese", "中文"]]),
+        ("UnknownBank", [["financial statement parser"]]),
+        ("Futu", [["Futu", "富途"]]),
+        ("GXS", [["GXS"]]),
+        ("MariBank", [["MariBank"], ["Buy - Mari Invest"], ["Sell - Mari Invest"]]),
+    ],
+)
+def test_get_parsing_prompt(institution, required_groups):
+    prompt = get_parsing_prompt() if institution is None else get_parsing_prompt(institution)
+    assert all(
+        any((s in prompt.lower() if s == "financial statement parser" else s in prompt) for s in alts)
+        for alts in required_groups
+    )
+
+
+@pytest.mark.parametrize(
     ("file_type", "mime", "data", "expected_type"),
     [
         ("pdf", "application/pdf", "https://s3.example.test/bucket/statement.pdf?signature=secret", "image_url"),
@@ -343,6 +380,43 @@ async def test_parse_document_activates_split_single_batch_on_vision_images():
     assert result.requires_review is False
     assert result.balance_validated is True
     assert result.confidence >= Decimal("0.85")
+
+
+@pytest.mark.no_db
+async def test_brokerage_position_snapshot_without_institution_persists_as_parsed():
+    """#3167: brokerage/POSITION_SNAPSHOT without an institution stays PARSED with missing fact, not ExtractionError."""
+    from unittest.mock import AsyncMock
+
+    from src.extraction import StatementEvidenceType
+
+    service = ExtractionService()
+    payload = {
+        "institution": None,
+        "currency": "USD",
+        "period_start": "2026-06-30",
+        "period_end": "2026-06-30",
+        "positions": [
+            {
+                "symbol": "AAPL",
+                "quantity": "10",
+                "market_value": "2000.00",
+                "currency": "USD",
+                "snapshot_date": "2026-06-30",
+            }
+        ],
+        "transactions": [],
+    }
+    service.extract_financial_data = AsyncMock(return_value=payload)
+    result = await service.parse_document(
+        DocumentSource.resolve(path=Path("brokerage_holdings.pdf"), content=b"%PDF-1.4 dummy", filename="holdings.pdf"),
+        institution=None,
+        user_id=uuid4(),
+        file_type="pdf",
+    )
+    assert result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
+    assert result.institution is None
+    assert "institution" in result.missing_required_facts
+    assert any("institution" in reason.lower() for reason in result.review_reasons)
 
 
 async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_user):

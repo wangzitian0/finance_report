@@ -51,3 +51,30 @@ def test_no_orm_model_maps_the_dropped_tables() -> None:
     assert not set(_DROPPED_LLM_ENUMS) & {
         c.type.name for t in Base.metadata.tables.values() for c in t.columns if hasattr(c.type, "name")
     }
+
+
+@pytest.mark.no_db
+def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() -> None:
+    import src.extraction as extraction_pkg
+    from src.extraction.orm.retired_evidence_graph import _RetiredEvidenceNode, _reject_retired_write
+
+    assert {"evidence_nodes", "evidence_edges"} <= set(Base.metadata.tables)
+    assert not hasattr(extraction_pkg, "EvidenceNode")
+    assert not hasattr(extraction_pkg, "EvidenceEdge")
+
+    with pytest.raises(RuntimeError, match="retired"):
+        _reject_retired_write(None, None, _RetiredEvidenceNode())
+
+
+@pytest.mark.no_db
+def test_retired_journal_audit_log_is_dormant_expand_contract_tombstone() -> None:
+    import src.ledger as ledger_pkg
+    from src.ledger.orm import journal as journal_orm
+    from src.ledger.orm.retired_journal_audit_log import _RetiredJournalAuditLog, _reject_retired_write
+
+    assert "journal_audit_log" in Base.metadata.tables
+    assert not hasattr(ledger_pkg, "JournalAuditLog")
+    assert not hasattr(journal_orm, "JournalAuditLog")
+
+    with pytest.raises(RuntimeError, match="retired"):
+        _reject_retired_write(None, None, _RetiredJournalAuditLog())

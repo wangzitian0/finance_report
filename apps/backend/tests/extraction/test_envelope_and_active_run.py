@@ -95,6 +95,20 @@ def _projection(stored: StatementSummary) -> tuple:
 
 
 @pytest.mark.parametrize("ended", _ENDED)
+async def test_the_replay_of_a_confirmation_writes_nothing_after_the_review_ended(db, test_user, ended):
+    """#3029 item 9: a second tab replays the same command after the statement was approved or rejected."""
+    statement_id, user_id, command, first_id, _result, _record, stage1 = await _confirmed_then_ended(
+        db, test_user, ended, "7" if ended is BankStatementStatus.APPROVED else "8"
+    )
+    replay = await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)
+    await db.commit()
+    assert (replay.id, _projection(await _stored(db, statement_id))) == (
+        first_id,
+        (ended, stage1, "kept", Decimal("5.00"), False),
+    )
+
+
+@pytest.mark.parametrize("ended", _ENDED)
 async def test_a_new_confirmation_is_refused_after_the_review_ended(db, test_user, ended):
     """#3029 item 9: a different confirmation answers 409 and keeps the ended state and the first envelope."""
     statement_id, user_id, command, first_id, _result, _record, stage1 = await _confirmed_then_ended(

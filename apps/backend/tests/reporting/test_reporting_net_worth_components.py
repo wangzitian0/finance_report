@@ -71,6 +71,59 @@ def _pos_snap(
         )
 
 
+@pytest.mark.parametrize(
+    ("cost_entry", "neg_bank", "ticker", "cost", "mv", "future_days", "expected_assets", "expected_adj", "expect_line"),
+    [
+        ("1000.00", False, "AAPL", "1000.00", "1500.00", False, Decimal("1500.00"), Decimal("500.00"), True),
+        (None, False, "TSLA", "0.00", "1250.00", False, Decimal("1250.00"), Decimal("1250.00"), True),
+        (None, False, "FULLERTON_SGD_MMF", "0.00", "1234.00", True, Decimal("1234.00"), Decimal("1234.00"), True),
+        (None, True, "FULLERTON_SGD_MMF", "0.00", "1250.50", False, Decimal("671.72"), Decimal("1250.50"), True),
+        ("1200.00", False, "NVDA", "1000.00", "1500.00", False, Decimal("1700.00"), Decimal("500.00"), True),
+        (None, False, "MISSING", "1000.00", None, False, Decimal("0.00"), Decimal("0.00"), False),
+        ("1000.00", False, "MSFT", "1000.00", "1000.00", False, Decimal("1000.00"), Decimal("0.00"), False),
+    ],
+)
+async def test_portfolio_market_value_balance_sheet_cases(
+    db: AsyncSession,
+    test_user,
+    cost_entry: str | None,
+    neg_bank: bool,
+    ticker: str,
+    cost: str,
+    mv: str | None,
+    future_days: bool,
+    expected_assets: Decimal,
+    expected_adj: Decimal,
+    expect_line: bool,
+) -> None:
+    report_date = date.today() if future_days else date(2025, 3, 31)
+    snap_date = (
+        (
+            date(report_date.year + 1, 1, 31)
+            if report_date.month == 12
+            else date(report_date.year, report_date.month + 1, 1)
+        )
+        if future_days
+        else report_date
+    )
+    broker, equity, bank = await seed_accounts(
+        db,
+        test_user.id,
+        ("Moomoo", AccountType.ASSET),
+        ("Owner Equity", AccountType.EQUITY),
+        ("Bank - Main", AccountType.ASSET),
+    )
+    if cost_entry:
+        await post_pair(db, test_user.id, report_date, "Cost", broker, equity, cost_entry)
+    if neg_bank:
+        await post_pair(db, test_user.id, report_date, "Neg", equity, bank, "578.78")
+    _pos_snap(db, test_user.id, broker, ticker=ticker, qty="10", cost=cost, mv=mv, as_of=snap_date)
+    await db.commit()
+    rep = await generate_balance_sheet(db, test_user.id, as_of_date=report_date, currency="SGD")
+    assert (rep["total_assets"], rep["net_worth_adjustment_gain_loss"]) == (expected_assets, expected_adj)
+    assert any("market valuation adjustment" in line["name"].lower() for line in rep["assets"]) is expect_line
+
+
 async def test_portfolio_currency_conversion_and_missing_fx_errors(db: AsyncSession, test_user) -> None:
     acq, rep_date = date(2025, 1, 15), date(2025, 3, 31)
     [broker] = await seed_accounts(db, test_user.id, ("Moomoo USD", AccountType.ASSET))

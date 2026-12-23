@@ -100,6 +100,64 @@ async def _seed_statement(
     return stmt
 
 
+def test_detect_broker_and_value_coercion_helpers():
+    assert (
+        detect_broker(filename="moomoo-2504.pdf", institution=None, text=""),
+        detect_broker(filename="statement.pdf", institution="Futu Securities", text=""),
+        detect_broker(filename="activity.csv", institution=None, text="Interactive Brokers LLC"),
+        _clean_decimal(None),
+        _clean_decimal("N/A"),
+        _clean_decimal("1,234.56"),
+        _clean_decimal(Decimal("7.89")),
+        _clean_decimal("not-a-number"),
+        _parse_date(None),
+        _parse_date("UNKNOWN"),
+        _parse_date("2026-05").isoformat(),
+        _parse_date("2026/05/18").isoformat(),
+        _parse_date("bad-date"),
+        _payload_currency({}, default="sgd"),
+        _statement_date({"snapshot_date": "2026-06-01"}).isoformat(),
+        _asset_type("fund"),
+        _asset_type("money_market"),
+        _asset_type("equity"),
+        _asset_type("etf"),
+        _asset_type("unsupported"),
+    ) == (
+        "Moomoo",
+        "Futu",
+        "Interactive Brokers",
+        None,
+        None,
+        Decimal("1234.56"),
+        Decimal("7.89"),
+        None,
+        None,
+        None,
+        "2026-05-31",
+        "2026-05-18",
+        None,
+        "SGD",
+        "2026-06-01",
+        AssetType.MUTUAL_FUND,
+        AssetType.MUTUAL_FUND,
+        AssetType.STOCK,
+        AssetType.ETF,
+        None,
+    )
+    req = BrokerageImportRequest(payload={"positions": []}, filename="ibkr.csv", source_document_id="doc-1")
+    resp = BrokerageImportResponse(
+        broker="Interactive Brokers",
+        parsed_positions=0,
+        created_atomic_positions=0,
+        existing_atomic_positions=0,
+        reconcile_created=0,
+        reconcile_updated=0,
+        reconcile_disposed=0,
+        skipped=0,
+    )
+    assert (req.filename, req.source_document_id, resp.created_atomic_positions) == ("ibkr.csv", "doc-1", 0)
+
+
 @pytest.mark.parametrize(
     ("filename", "payload", "expected"),
     [

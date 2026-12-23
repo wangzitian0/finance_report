@@ -291,3 +291,17 @@ async def test_reporting_cash_flow_7_line_events_pages_equal_document(client, db
         params={"start_date": "2026-02-01", "end_date": "2026-01-01", "line_id": UNCLASSIFIED_LINE_ID},
     )
     assert rev.status_code == 400 and "start_date must be before end_date" in rev.text
+
+
+async def test_cash_event_read_resolves_an_account_that_the_caller_did_not_load(db: AsyncSession, test_user) -> None:
+    bank, salary = await seed_accounts(
+        db, test_user.id, ("Main Bank", AccountType.ASSET), ("Salary", AccountType.INCOME)
+    )
+    await _transfer(db, test_user.id, bank, salary, "30", date(2026, 1, 2), "salary-concurrent")
+    acc_by_id = {bank.id: bank}
+    events = await _load_cash_events(
+        db, test_user.id, end_date=date(2026, 1, 31), cash_account_ids=frozenset({bank.id}), account_by_id=acc_by_id
+    )
+    assert [(e.cash_lines[0][1].id, e.counterpart_lines[0][1].id) for e in events] == [(bank.id, salary.id)] and set(
+        acc_by_id
+    ) == {bank.id, salary.id}

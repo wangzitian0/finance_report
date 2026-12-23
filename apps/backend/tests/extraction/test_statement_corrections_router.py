@@ -37,6 +37,28 @@ async def _seed_stmt_txn(db, user_id, name: str, file_hash: str, *, amount: Deci
     return statement_id, txn_id
 
 
+async def test_post_create_and_invalid_category(client: AsyncClient, db, test_user):
+    document = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    txn = await AtomicTransactionFactory.create_async(
+        db, test_user.id, source_doc_id=document.id, description="Test purchase"
+    )
+    await db.commit()
+
+    ok = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn.id), "corrected_category": "Shopping"}
+    )
+    bad = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn.id), "corrected_category": "Food & Dining"}
+    )
+    assert (ok.status_code, ok.json()["transaction_id"], ok.json()["corrected_category"], bad.status_code) == (
+        201,
+        str(txn.id),
+        "SHOPPING",
+        400,
+    )
+    assert "not a category" in bad.json()["detail"]
+
+
 async def test_post_correction_applies_classification_and_unblocks_stage1_approval(
     client: AsyncClient, db, test_user, monkeypatch
 ):

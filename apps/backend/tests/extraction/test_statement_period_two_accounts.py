@@ -212,6 +212,31 @@ async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(clien
     assert await _entry_count(db, test_user.id) == 6
 
 
+async def test_a_new_extract_run_ends_the_confirmation(db, test_user):
+    """#3178: a new extraction gives new rows, so the confirmation of the earlier rows ends."""
+    from src.extraction import RunHints
+    from src.extraction.extension.statement_runs import start_user_extract_run
+
+    statement = await _month_on_account(db, test_user.id, "hash_3178_rerun", "DBS Rerun", suffix="", last4=None)
+    await db.commit()
+    assert (await resolve_statement_conflicts(db, statement.id, test_user.id)).stage1_conflicts_resolved_at
+
+    async def content() -> bytes:
+        return b"date,amount"
+
+    started = await start_user_extract_run(
+        db,
+        statement_id=statement.id,
+        user_id=test_user.id,
+        file_type="csv",
+        hints=RunHints(),
+        allowed_statuses=frozenset({BankStatementStatus.PARSED}),
+        strict_hints=False,
+        load_content=content,
+    )
+    assert started.statement.stage1_conflicts_resolved_at is None
+
+
 @pytest.mark.parametrize(
     ("changed", "kept"),
     [

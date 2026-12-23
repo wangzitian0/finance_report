@@ -97,6 +97,21 @@ async def _parse_multicaliber(
         )
 
 
+async def test_extraction_3112_header_rows_discrepancy_emits_caliber_discrepancy_metric(tmp_path):
+    with patch("src.extraction.extension.service.record_financial_invariant_violation") as record:
+        res = await _parse_multicaliber(
+            tmp_path,
+            header=_header_payload("2000.00", "4999.00"),
+            rows=_rows_payload(),
+        )
+    assert res.balance_validated is False
+    assert res.confidence <= Decimal("0.80")
+    assert len(res.transactions) == len(ROWS)
+    recorded_kinds = [c.kwargs["kind"] for c in record.call_args_list]
+    assert "caliber_discrepancy" in recorded_kinds
+    assert "caliber_discrepancy" in telemetry_metrics.INVARIANT_VIOLATION_KINDS
+
+
 async def test_extraction_2918_image_upload_uses_multicaliber_verification(tmp_path):
     res = await _parse_multicaliber(
         tmp_path,
@@ -108,3 +123,18 @@ async def test_extraction_2918_image_upload_uses_multicaliber_verification(tmp_p
     assert res.balance_validated is True
     assert res.confidence >= Decimal("0.85")
     assert len(res.transactions) == len(ROWS)
+
+
+async def test_extraction_closing_balance_source_2_corrupt_pdf_fails_cleanly(tmp_path):
+    svc = ExtractionService()
+    svc.api_key = "test-key"
+    svc.multimodal_model = "test-vision-model"
+    path = tmp_path / "broken.pdf"
+    path.write_bytes(b"not a pdf")
+    with pytest.raises(Exception, match="could not open PDF"):
+        await svc.parse_document(
+            DocumentSource.resolve(path=path, content=b"not a pdf"),
+            institution="Stage One Routing Bank",
+            user_id=uuid4(),
+            file_type="pdf",
+        )

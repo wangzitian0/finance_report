@@ -90,6 +90,77 @@ async def test_balances_and_accounting_equation_across_account_types(db: AsyncSe
     assert await verify_accounting_equation(db, test_user_id, base_currency="SGD") is True
 
 
+async def test_cross_user_isolation_and_db_boundary(db: AsyncSession, test_user_id) -> None:
+    salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME)
+    other_id = (await UserFactory.create_async(db)).id
+    other_acc = await make_account(db, other_id, "Other Cash", AccountType.ASSET, commit=True)
+
+    assert await validate_line_account_ownership(db, test_user_id, set()) == {}
+    missing_id = uuid4()
+    with pytest.raises(ValidationError, match=f"Account {missing_id} not found"):
+        await validate_line_account_ownership(db, test_user_id, {missing_id})
+    with pytest.raises(ValidationError, match="Account does not belong to user"):
+        await create_journal_entry(
+            db, test_user_id, date.today(), "Cross", lines_pair(other_acc.id, salary.id, "10.00")
+        )
+    with pytest.raises(IntegrityError, match="cannot reference cross-user account"):
+        await make_entry(
+            db,
+            test_user_id,
+            [(other_acc.id, Direction.DEBIT, "25"), (salary.id, Direction.CREDIT, "25")],
+            status=JournalEntryStatus.DRAFT,
+        )
+    await db.rollback()
+
+    other_acc = await make_account(db, other_id, "Other Cash 2", AccountType.ASSET)
+    salary = await make_account(db, test_user_id, "Salary 2", AccountType.INCOME)
+    polluted = JournalEntry(
+        user_id=test_user_id,
+        entry_date=date.today(),
+        memo="Pollution",
+        source_type=JournalEntrySourceType.MANUAL,
+        status=JournalEntryStatus.POSTED,
+    )
+    db.add(polluted)
+    await db.flush()
+    try:
+        await db.execute(text("SET LOCAL session_replication_role = replica"))
+        db.add_all(
+            [
+                JournalLine(
+                    journal_entry_id=polluted.id,
+                    account_id=other_acc.id,
+                    direction=Direction.DEBIT,
+                    amount=Decimal("99.00"),
+                    currency="SGD",
+                ),
+                JournalLine(
+                    journal_entry_id=polluted.id,
+                    account_id=salary.id,
+                    direction=Direction.CREDIT,
+                    amount=Decimal("99.00"),
+                    currency="SGD",
+                ),
+            ]
+        )
+        await db.flush()
+    finally:
+        await db.execute(text("SET LOCAL session_replication_role = DEFAULT"))
+    await db.commit()
+    assert (await calculate_account_balances(db, [other_acc], other_id))[other_acc.id] == Decimal("0")
+
+    unloaded = JournalEntry(
+        user_id=test_user_id,
+        entry_date=date.today(),
+        memo="Missing",
+        source_type=JournalEntrySourceType.MANUAL,
+        status=JournalEntryStatus.DRAFT,
+    )
+    unloaded.lines = [make_line(Direction.DEBIT, "25.00"), make_line(Direction.CREDIT, "25.00")]
+    with pytest.raises(ValidationError, match="not found"):
+        validate_journal_posting_invariants(unloaded)
+
+
 async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id) -> None:
     bank = await make_account(db, test_user_id, "Bank", AccountType.ASSET)
     salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME)

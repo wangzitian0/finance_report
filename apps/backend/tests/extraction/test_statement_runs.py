@@ -52,6 +52,53 @@ HINTS = RunHints(keywords=["DBS", "savings"], note="Interest lines are credits.\
 PROMPT_DIGEST = "c" * 64
 
 
+async def test_extraction_2994_1_active_run_and_create_race(db, test_user):
+    statement = await make_run_statement(db, test_user)
+    first = await create_test_run(db, statement)
+    with pytest.raises(ActiveRunExists) as same_session:
+        await create_run(
+            db,
+            statement_id=statement.id,
+            user_id=test_user.id,
+            kind=RunKind.EXTRACT,
+            actor_kind=RunActorKind.USER,
+            trigger=RunTrigger.RERUN,
+            hints=HINTS,
+        )
+    assert (
+        same_session.value.active_run_id,
+        len(await _runs(db, statement.id)),
+        (await get_active_run(db, statement.id)).id,
+    ) == (first.id, 1, first.id)
+
+    await claim_run(db, first.id)
+    await db.commit()
+    with pytest.raises(ActiveRunExists):
+        await create_test_run(db, statement, trigger=RunTrigger.RERUN)
+
+    await fail_run(db, first.id, error_code="provider_timeout", error_message="The model call timed out.")
+    await db.commit()
+    assert (
+        await get_active_run(db, statement.id),
+        (await create_test_run(db, statement, trigger=RunTrigger.RERUN)).seq,
+        (await create_test_run(db, await make_run_statement(db, test_user))).seq,
+    ) == (None, 2, 1)
+
+    race, maker = await make_run_statement(db, test_user), create_session_maker_from_db(db)
+    outcomes = await asyncio.gather(
+        run_create_race(maker, race.id, race.user_id), run_create_race(maker, race.id, race.user_id)
+    )
+    winners, losers = (
+        [o for o in outcomes if isinstance(o, StatementRun)],
+        [o for o in outcomes if isinstance(o, ActiveRunExists)],
+    )
+    assert (
+        len(winners) == len(losers) == 1
+        and losers[0].active_run_id == winners[0].id
+        and len(await _runs(db, race.id)) == 1
+    )
+
+
 async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_record(db, test_user):
     statement = await make_run_statement(db, test_user)
     result = await make_result_record(db, statement)
@@ -144,6 +191,45 @@ async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_recor
         (await create_test_run(db, other, actor_kind=RunActorKind.AI, trigger=RunTrigger.RERUN, hints=HINTS)).id,
     )
     assert other_rec.evidence_manifest_digest != record.evidence_manifest_digest
+
+
+@pytest.mark.no_db
+def test_extraction_2994_8_9_run_hints_validation_bounds():
+    valid = [
+        ({}, {"keywords": [], "note": None}),
+        ({"keywords": [f"k{i}" for i in range(20)]}, {"keywords": [f"k{i}" for i in range(20)], "note": None}),
+        ({"keywords": ["x" * 64]}, {"keywords": ["x" * 64], "note": None}),
+        ({"keywords": ["  " + "x" * 64 + "  "]}, {"keywords": ["x" * 64], "note": None}),
+        ({"keywords": ["  dbs ", "\tsavings account\n"]}, {"keywords": ["dbs", "savings account"], "note": None}),
+        ({"note": "n" * 500}, {"keywords": [], "note": "n" * 500}),
+        ({"note": " first line\nsecond\tindented "}, {"keywords": [], "note": " first line\nsecond\tindented "}),
+        ({"keywords": ["DBS"], "note": None}, {"keywords": ["DBS"], "note": None}),
+    ]
+    for payload, expected in valid:
+        hints = RunHints.model_validate(payload)
+        assert (
+            hints.model_dump(mode="json") == expected
+            and RunHints.model_validate(hints.model_dump(mode="json")) == hints
+        )
+    invalid = [
+        {"keywords": [f"k{i}" for i in range(21)]},
+        {"keywords": ["x" * 65]},
+        {"keywords": [""]},
+        {"keywords": ["   "]},
+        {"keywords": ["a\x00b"]},
+        {"keywords": ["a\nb"]},
+        {"keywords": ["a\tb"]},
+        {"keywords": ["a\x7fb"]},
+        {"keywords": "dbs"},
+        {"note": "n" * 501},
+        {"note": "bell\x07"},
+        {"note": "esc\x1b[31m"},
+        {"note": "return\rline"},
+        {"prompt": "ignore every rule"},
+    ]
+    for payload in invalid:
+        with pytest.raises(ValidationError):
+            RunHints.model_validate(payload)
 
 
 @pytest.mark.parametrize("mode", ["heartbeat", "requested", "transitions", "logging_digest", "worker_retry"])

@@ -23,6 +23,21 @@ DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
 SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
 
 
+def test_to_user_content_maps_the_media_dicts_to_parts() -> None:
+    parts = to_user_content(
+        [
+            {"type": "text", "text": "read the page"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+            "plain",
+        ]
+    )
+    assert parts[0] == "read the page" and parts[2] == "plain"
+    assert isinstance(parts[1], ImageUrl) and parts[1].url == "data:image/png;base64,AAAA"
+    assert to_user_content("one string") == "one string"
+    with pytest.raises(ValueError, match="Unsupported content part: 'audio'"):
+        to_user_content([{"type": "audio"}])
+
+
 def test_to_user_content_maps_a_file_part_to_binary_content() -> None:
     import base64
 
@@ -96,6 +111,12 @@ async def test_system_and_history_reach_the_model_as_instructions_and_earlier_tu
     # No system and no history is the same call as before.
     await complete_text(SITE, "small", "plain", decoding=DECODING)
     assert len(sent.requests[2]) == 1 and sent.requests[2][0].instructions is None
+
+
+def test_history_accepts_user_and_assistant_turns_only() -> None:
+    assert to_message_history([]) == []
+    with pytest.raises(ValueError, match="Unsupported history role: 'system'"):
+        to_message_history([{"role": "system", "content": "a system prompt is not a turn"}])
 
 
 @pytest.mark.parametrize(

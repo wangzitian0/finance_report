@@ -34,6 +34,51 @@ from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory, U
 from tests.ledger._ledger_helpers import make_account, make_entry
 
 
+async def test_processing_account_creation_and_isolation(db: AsyncSession, test_user) -> None:
+    uid = test_user.id
+    p1 = await get_or_create_processing_account(db, uid, currency="SGD")
+    p2 = await get_or_create_processing_account(db, uid, currency="SGD")
+    assert (p1.id, p1.name, p1.code, p1.type, p1.is_system, p1.currency) == (
+        p2.id,
+        "Processing",
+        "1199",
+        AccountType.ASSET,
+        True,
+        "SGD",
+    )
+    await make_account(db, uid, "Cash", AccountType.ASSET, code="1001", is_system=False)
+    accounts, total = await list_accounts(db, uid)
+    assert total == 1 and accounts[0].name == "Cash" and all(not a.is_system for a in accounts)
+
+    other_id = (await UserFactory.create_async(db)).id
+    p_other = await get_or_create_processing_account(db, other_id, currency="SGD")
+    assert p_other.user_id == other_id and p_other.id != p1.id
+
+
+@pytest.mark.parametrize(
+    ("source_type", "should_fail"),
+    [(JournalEntrySourceType.MANUAL, True), (JournalEntrySourceType.SYSTEM, False)],
+)
+async def test_processing_account_posting_authority(
+    db: AsyncSession, test_user, source_type, should_fail: bool
+) -> None:
+    uid = test_user.id
+    processing = await get_or_create_processing_account(db, uid, currency="SGD")
+    cash = await make_account(db, uid, "Cash", AccountType.ASSET, code="1001")
+    entry = await make_entry(
+        db,
+        uid,
+        [(processing.id, Direction.DEBIT, "100.00"), (cash.id, Direction.CREDIT, "100.00")],
+        status=JournalEntryStatus.DRAFT,
+        source_type=source_type,
+    )
+    if should_fail:
+        with pytest.raises(ValidationError, match="System accounts.*system-generated"):
+            await post_journal_entry(db, entry.id, uid)
+    else:
+        assert (await post_journal_entry(db, entry.id, uid)).status == JournalEntryStatus.POSTED
+
+
 async def test_transfer_detection_pairing_and_unpaired_queries(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     doc = await UploadedDocumentFactory.create_async(db, user_id=uid)

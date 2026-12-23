@@ -160,6 +160,114 @@ async def _run_concurrent(db_engine, step1, step2):
     return (sm, r1, r2)
 
 
+def test_workflow_model_and_schema_contracts() -> None:
+    st, et = WorkflowSession.__table__, WorkflowEvent.__table__
+    uqs = lambda tbl: {
+        tuple(c.columns.keys()): c.name for c in tbl.constraints if c.__class__.__name__ == "UniqueConstraint"
+    }
+    cks = lambda tbl: {c.name for c in tbl.constraints if c.__class__.__name__ == "CheckConstraint"}
+    idxs = lambda tbl: {i.name: tuple(i.columns.keys()) for i in tbl.indexes}
+    assert (
+        st.name,
+        et.name,
+        st.c.status.type.name,
+        bool(et.c.session_id.foreign_keys),
+        et.c.session_id.nullable,
+        {s.value for s in WorkflowSessionStatus},
+        uqs(st)["user_id", "dedupe_key"],
+        uqs(et)["user_id", "dedupe_key"],
+        "ck_workflow_sessions_report_href_internal" in cks(st),
+        "ck_workflow_events_action_href_internal" in cks(et),
+    ) == (
+        "workflow_sessions",
+        "workflow_events",
+        "workflow_session_status_enum",
+        True,
+        True,
+        {"active", "generated", "archived"},
+        "uq_workflow_sessions_user_dedupe_key",
+        "uq_workflow_events_user_dedupe_key",
+        True,
+        True,
+    )
+    assert {et.c.family.type.name, et.c.severity.type.name, et.c.status.type.name, et.c.report_impact.type.name} == {
+        "workflow_event_family_enum",
+        "workflow_event_severity_enum",
+        "workflow_event_status_enum",
+        "workflow_report_impact_enum",
+    }
+    assert idxs(st)["idx_workflow_sessions_user_status_last_event"] == ("user_id", "status", "last_event_at")
+    assert {
+        k: idxs(et)[k]
+        for k in (
+            "idx_workflow_events_user_session_occurred",
+            "idx_workflow_events_user_status_occurred",
+            "idx_workflow_events_user_severity_occurred",
+            "idx_workflow_events_user_family_occurred",
+            "idx_workflow_events_user_source",
+        )
+    } == {
+        "idx_workflow_events_user_session_occurred": ("user_id", "session_id", "occurred_at"),
+        "idx_workflow_events_user_status_occurred": ("user_id", "status", "occurred_at"),
+        "idx_workflow_events_user_severity_occurred": ("user_id", "severity", "occurred_at"),
+        "idx_workflow_events_user_family_occurred": ("user_id", "family", "occurred_at"),
+        "idx_workflow_events_user_source": ("user_id", "source_type", "source_id"),
+    }
+    assert {
+        "id",
+        "user_id",
+        "occurred_at",
+        "family",
+        "severity",
+        "status",
+        "title",
+        "summary",
+        "source_type",
+        "source_id",
+        "action_href",
+        "report_impact",
+        "dedupe_key",
+        "created_at",
+        "updated_at",
+    } <= {c.key for c in inspect(WorkflowEvent).columns}
+
+    valid = _event_create()
+    assert (valid.action_href, valid.report_impact) == ("/statements/123", WorkflowReportImpact.PROCESSING)
+    for fn in (
+        *[
+            lambda h=h: _event_create(action_href=h, dedupe_key=f"bad:{h}")
+            for h in ("https://example.com/review", "//example.com/review", "javascript:alert(1)", "statements/123")
+        ],
+        lambda: _event_create(
+            family=WorkflowEventFamily.REPORT_READY,
+            severity=WorkflowEventSeverity.SUCCESS,
+            action_href="/reports/current",
+            report_impact="published",
+        ),
+        lambda: WorkflowEventResponse.model_validate(
+            SimpleNamespace(
+                id=uuid4(),
+                user_id=uuid4(),
+                occurred_at=datetime.now(UTC),
+                family=WorkflowEventFamily.REPORT_READY,
+                severity=WorkflowEventSeverity.SUCCESS,
+                status=WorkflowEventStatus.UNREAD,
+                title="Report ready",
+                summary="The report can be opened.",
+                source_type="report",
+                source_id=uuid4(),
+                action_href="/reports/current",
+                report_impact="published",
+                dedupe_key="report:current:report.ready",
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        ),
+    ):
+        with pytest.raises(ValidationError):
+            fn()
+
+
 async def test_active_workflow_session_concurrency_and_reactivation(db, db_engine, test_user) -> None:
     sm, first, second = await _run_concurrent(
         db_engine,

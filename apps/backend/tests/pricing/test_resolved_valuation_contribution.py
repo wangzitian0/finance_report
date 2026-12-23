@@ -38,6 +38,48 @@ from src.schemas.portfolio import InvestmentPerformanceMarketValuationSelection
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.parametrize(
+    "state_kwargs",
+    [
+        {"state": "authoritative", "reason_code": None, "decision": None},
+        {
+            "state": "authoritative",
+            "reason_code": "unexpected",
+            "decision": TraceDecisionRef(
+                decision_id=uuid4(),
+                target=VersionedTraceRef("pricing_subject", "property_value", "1"),
+                assertion=VersionedTraceRef("pricing_authority", "selected_value", "1"),
+            ),
+        },
+        {"state": "unproven", "reason_code": None, "decision": None},
+        {
+            "state": "unproven",
+            "reason_code": "missing_observation",
+            "decision": TraceDecisionRef(
+                decision_id=uuid4(),
+                target=VersionedTraceRef("pricing_subject", "property_value", "1"),
+                assertion=VersionedTraceRef("pricing_authority", "selected_value", "1"),
+            ),
+        },
+    ],
+)
+async def test_resolved_valuation_contribution_rejects_inconsistent_authority_state(state_kwargs):
+    base = dict(
+        subject=PriceableSubject.component("property_value"),
+        requested_as_of=date(2026, 6, 1),
+        resolution_policy="fixture-policy",
+        lineage_id=None,
+        observation_id=None,
+        observation_version=None,
+        observation_as_of=None,
+        value=None,
+        currency=None,
+        source=None,
+    )
+    with pytest.raises(ValueError):
+        ResolvedValuationContribution(**base, **state_kwargs)
+
+
 async def _supersede_decision_parent(db, *, user_id, decision_id) -> None:
     repo = SqlTraceRecordRepository(db, pricing_trace_policy_registry())
     scope = TraceScope.tenant(user_id)
@@ -158,6 +200,79 @@ async def test_pricing_valuation_contribution_1_2_emit_supersede_and_pin(db, tes
             "max_age_days=30;min_authority=CRAWLER",
         ),
         (True, True, True),
+    )
+
+
+async def test_pricing_valuation_contribution_3_missing_or_stale_decision_is_unproven(db, test_user):
+    db.add_all(
+        [
+            ManualValuationSnapshot(
+                user_id=test_user.id,
+                component_type="property_value",
+                liquidity_class="illiquid",
+                as_of_date=date(2026, 6, 1),
+                value=Decimal("500000.00"),
+                currency="SGD",
+                source="legacy-import",
+            ),
+            StockPrice(
+                symbol="STALEHEAD",
+                price=Decimal("125.05"),
+                currency="SGD",
+                price_date=date(2026, 6, 15),
+                source="recorded-provider",
+            ),
+        ]
+    )
+    await db.flush()
+    missing = await resolve_valuation_contribution(
+        db,
+        user_id=test_user.id,
+        subject=PriceableSubject.component("property_value"),
+        as_of=date(2026, 6, 15),
+        policy=ResolutionPolicy(max_age_days=30),
+    )
+    cross_tenant = await resolve_valuation_contribution(
+        db,
+        user_id=uuid4(),
+        subject=PriceableSubject.component("property_value"),
+        as_of=date(2026, 6, 15),
+        policy=ResolutionPolicy(max_age_days=30),
+    )
+    market = await resolve_valuation_contribution(
+        db,
+        user_id=test_user.id,
+        subject=PriceableSubject.security("STALEHEAD"),
+        as_of=date(2026, 6, 15),
+        policy=ResolutionPolicy(max_age_days=0),
+    )
+    await _supersede_decision_parent(db, user_id=test_user.id, decision_id=market.decision_id)
+    stale = await resolve_valuation_contribution(
+        db,
+        user_id=test_user.id,
+        subject=PriceableSubject.security("STALEHEAD"),
+        as_of=date(2026, 6, 15),
+        policy=ResolutionPolicy(max_age_days=0),
+    )
+    decisions = tuple(
+        (
+            await db.execute(
+                select(TraceRecordRow.id).where(
+                    TraceRecordRow.scope_id == str(test_user.id), TraceRecordRow.record_type == TraceRecordType.DECISION
+                )
+            )
+        ).scalars()
+    )
+    assert (
+        (missing.is_authoritative, missing.decision_id, missing.reason_code),
+        (cross_tenant.is_authoritative, cross_tenant.reason_code),
+        (market.is_authoritative, market.decision_id is not None),
+        (stale.is_authoritative, stale.observation_id, stale.decision_id, stale.reason_code, decisions),
+    ) == (
+        (False, None, "missing_observation_decision"),
+        (False, "no_eligible_observation"),
+        (True, True),
+        (False, market.observation_id, None, "stale_observation_decision", (market.decision_id,)),
     )
 
 

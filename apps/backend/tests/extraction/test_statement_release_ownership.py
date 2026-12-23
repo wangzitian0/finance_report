@@ -260,6 +260,62 @@ async def test_reject_pending_duplicate_and_unreadable_result(db: AsyncSession, 
                 await retire_statement(db, cmd, dependencies=deps)
 
 
+async def test_concurrent_retires_and_advisory_lock(db: AsyncSession, db_engine, test_user):
+    shared, maker, deps = (
+        await _seed_shared_pair(db, test_user.id, duplicate_status=BankStatementStatus.APPROVED),
+        async_sessionmaker(db_engine, expire_on_commit=False),
+        posting_dependencies(),
+    )
+    async with maker() as first, maker() as second:
+        await retire_statement(
+            first, RetireStatementCommand(statement_id=shared.original_id, user_id=test_user.id), dependencies=deps
+        )
+        second_retire = asyncio.create_task(
+            retire_statement(
+                second,
+                RetireStatementCommand(statement_id=shared.duplicate_id, user_id=test_user.id),
+                dependencies=deps,
+            )
+        )
+        try:
+            finished, _ = await asyncio.wait({second_retire}, timeout=1.0)
+            assert not finished, "release 2 must wait for the advisory lock of release 1"
+            await first.commit()
+            await asyncio.wait_for(second_retire, timeout=10)
+            await second.commit()
+        finally:
+            if not second_retire.done():
+                second_retire.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await second_retire
+    async with maker() as v:
+        assert (
+            await _col(v, StatementSummary.status, StatementSummary.id == shared.original_id),
+            await _col(v, StatementSummary.status, StatementSummary.id == shared.duplicate_id),
+            await _col(v, JournalEntry.status, JournalEntry.id == shared.entry_id),
+        ) == (BankStatementStatus.RETIRED, BankStatementStatus.RETIRED, JournalEntryStatus.VOID)
+
+    lock_sql = text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(:key, 0)"
+    )
+    other = await UserFactory.create_async(db)
+    key, shared2 = (
+        {"key": f"statement-release:{other.id}"},
+        await _seed_shared_pair(db, other.id, duplicate_status=BankStatementStatus.PARSED),
+    )
+    before = (await db.execute(lock_sql, key)).scalar_one()
+    voided = await release_statement_ledger_effects(
+        db,
+        await db.get(StatementSummary, shared2.original_id),
+        other.id,
+        was_approved=True,
+        reason="Statement retired",
+        dependencies=deps,
+    )
+    after = (await db.execute(lock_sql, key)).scalar_one()
+    assert voided == 1 and after >= before + 1
+
+
 async def _seed_matched_transfer(db: AsyncSession, user_id: UUID):
     cash = Account(user_id=user_id, name="Cash", code="1001", type=AccountType.ASSET, currency="SGD")
     checking = Account(user_id=user_id, name="Checking", code="1002", type=AccountType.ASSET, currency="SGD")

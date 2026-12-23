@@ -192,6 +192,19 @@ def test_extraction_result_envelope_2_round_trips_and_missing_facts():
     assert (multi_ccy.to_payload()["statement_currency"], multi_ccy.missing_required_facts) == (None, ())
 
 
+def test_extraction_11_1_2_period_guards():
+    with pytest.raises(ValueError, match="period bounds must both be present or both be absent"):
+        replace(_complete_result(), period_start=None)
+    result = replace(_complete_result(), period_start=None, period_end=None)
+    assert (
+        result.transactions[0].transaction_date,
+        result.period_start,
+        result.period_end,
+        result.missing_required_facts,
+        result.requires_review,
+    ) == (date(2026, 1, 12), None, None, ("period",), True)
+
+
 async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_needs_review():
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(

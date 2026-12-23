@@ -135,6 +135,38 @@ async def test_llm_check_probes_models_chat_fallback_and_redacts_key() -> None:
     assert err.ok is False and "secret-llm-key" not in err.detail and "[REDACTED]" in err.detail
 
 
+async def test_redis_check_uses_redis_ping_and_rejects_auth_errors() -> None:
+    absent = await RedisCheck(url=None).probe()
+    assert (absent.name, absent.ok) == ("cache", False)
+
+    invalid = await RedisCheck(url="http://:secret_pw@cache:6379/0").probe()
+    assert (invalid.name, invalid.ok) == ("cache", False)
+    assert "secret_pw" not in invalid.detail
+
+    ok_client = MagicMock(ping=MagicMock(return_value=True))
+    with patch("redis.Redis.from_url", return_value=ok_client) as conn:
+        res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
+    assert (res.name, res.ok) == ("cache", True)
+    conn.assert_called_once()
+    ok_client.close.assert_called_once()
+
+    auth_client = MagicMock(
+        ping=MagicMock(side_effect=RuntimeError("ERR Authentication required for redis://:secret_pw@cache:6379/0"))
+    )
+    with patch("redis.Redis.from_url", return_value=auth_client):
+        auth_res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
+    assert (auth_res.name, auth_res.ok) == ("cache", False)
+    assert "secret_pw" not in auth_res.detail
+    auth_client.close.assert_called_once()
+
+    with patch(
+        "redis.Redis.from_url", side_effect=ConnectionRefusedError("refused for redis://:secret_pw@cache:6379/0")
+    ):
+        refused_res = await RedisCheck(url="redis://:secret_pw@cache:6379/0").probe()
+    assert (refused_res.name, refused_res.ok) == ("cache", False)
+    assert "secret_pw" not in refused_res.detail
+
+
 @pytest.mark.parametrize(
     ("make_check", "name", "outcomes"),
     [

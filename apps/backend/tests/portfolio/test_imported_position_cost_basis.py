@@ -140,6 +140,23 @@ async def test_one_position_without_a_purchase_empties_the_summary_totals_of_two
     ) == (Decimal("4100.00"), None, None, None, 1)
 
 
+async def test_performance_schedule_row_has_no_cost_and_no_profit_without_a_purchase(db, test_user):
+    await _import_two_snapshots(db, test_user.id)
+
+    schedule = await build_investment_performance_report_schedule(
+        db, test_user.id, period_start=date(2026, 7, 1), period_end=SEPTEMBER, as_of_date=SEPTEMBER, currency="SGD"
+    )
+    row = schedule.holdings[0]
+
+    assert (row.market_value, row.cost_basis, row.unrealized_pnl, schedule.unrealized_pnl) == (
+        Decimal("2100.00"),
+        None,
+        None,
+        None,
+    )
+    assert "No purchase is recorded for VWRA; cost basis and unrealized profit are not available." in schedule.notes
+
+
 async def test_balance_sheet_basis_carries_zero_ledger_cost_without_a_purchase(db, test_user):
     position = await _import_two_snapshots(db, test_user.id)
 

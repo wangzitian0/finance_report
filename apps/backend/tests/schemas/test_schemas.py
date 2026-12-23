@@ -68,6 +68,23 @@ def test_income_bucket_and_quantize_money(text, expected) -> None:
     assert _quantize_money(Decimal("1.005")) == Decimal("1.00")
 
 
+@pytest.mark.parametrize(
+    ("source_type", "expected"),
+    [
+        (JournalEntrySourceType.MANUAL, "manual"),
+        (JournalEntrySourceType.AUTO_PARSED, "imported"),
+        ("bank_statement", None),
+        (JournalEntrySourceType.SYSTEM, "derived"),
+        (JournalEntrySourceType.FX_REVALUATION, "derived"),
+        ("manual", "manual"),
+        (None, None),
+        ("not-a-valid-source", None),
+    ],
+)
+def test_provenance_from_source_type(source_type, expected) -> None:
+    assert _provenance_from_source_type(source_type) == expected
+
+
 def test_investment_validation_helpers() -> None:
     service = InvestmentAccountingService()
     service._validate_positive(Decimal("1"), "quantity")

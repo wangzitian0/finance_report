@@ -70,3 +70,39 @@ async def test_opening_balance_rejections(client: AsyncClient, db, test_user, ca
     assert resp.status_code == 400
     if case == "equity_mismatch":
         assert "Opening Balance Equity account currency is SGD" in resp.text
+
+
+async def test_guided_fx_and_tenant_scoping(client: AsyncClient, db, test_user, monkeypatch) -> None:
+    acc = await make_account(db, test_user.id, "Opening USD", AccountType.ASSET, "USD")
+    assert await account_service.opening_balance_currencies(db, test_user.id, [acc.id], "USD") == {"USD"}
+    with pytest.raises(ValidationError, match="currency does not match"):
+        await account_service.opening_balance_currencies(db, test_user.id, [acc.id], "SGD")
+    with pytest.raises(ValidationError, match="Unknown or non-owned"):
+        await account_service.opening_balance_currencies(db, uuid4(), [acc.id], "USD")
+    await db.commit()
+
+    provider = AsyncMock(return_value=Decimal("1.350000"))
+    monkeypatch.setattr(src.composition, "get_exchange_rate", provider)
+    foreign = await _api_account(client, "Foreign opening", "ASSET", "USD")
+    assert (
+        await client.post(
+            "/accounts/opening-balances",
+            json={"entry_date": "2026-01-01", "balances": {foreign: "100.00"}, "currency": "SGD"},
+        )
+    ).status_code == 400
+    provider.assert_not_awaited()
+    fx_resp = await client.post(
+        "/accounts/opening-balances",
+        json={"entry_date": "2026-01-01", "balances": {foreign: "100.00"}, "currency": "USD"},
+    )
+    assert fx_resp.status_code == 201
+    lines = fx_resp.json()["lines"]
+    asset_ln = next(ln for ln in lines if ln["account_id"] == foreign)
+    equity_ln = next(ln for ln in lines if ln["account_id"] != foreign)
+    assert (asset_ln["currency"], Decimal(asset_ln["amount"]), Decimal(asset_ln["fx_rate"])) == (
+        "USD",
+        Decimal("100.00"),
+        Decimal("1.350000"),
+    )
+    assert (equity_ln["currency"], Decimal(equity_ln["amount"])) == ("SGD", Decimal("135.00"))
+    assert provider.await_args.args[1:3] == ("USD", "SGD") and str(provider.await_args.args[3]) == "2026-01-01"

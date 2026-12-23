@@ -107,6 +107,30 @@ async def test_convert_amount_money_boundary(db: AsyncSession, monkeypatch: pyte
         await convert_amount(db, Decimal("0.50"), "BTC", "USD", date(2026, 1, 1))
 
 
+async def test_pricing_fx_2_prefetch_serves_and_errors(db: AsyncSession):
+    prefetched = PrefetchedFxRates()
+    await prefetched.prefetch(db, [])
+    assert prefetched.get_rate("USD", "SGD", date(2026, 6, 15)) is None
+    with pytest.raises(PricingError):
+        await prefetched.prefetch(db, [("USD", "SGD", date(2026, 6, 15), None, None)])
+    await _add_rates(
+        db, ("USD", "SGD", "1.30", date(2026, 6, 1), "test"), ("USD", "SGD", "1.40", date(2026, 6, 15), "test")
+    )
+    await prefetched.prefetch(
+        db,
+        [
+            ("USD", "SGD", date(2026, 6, 15), None, None),
+            ("USD", "SGD", date(2026, 6, 30), date(2026, 6, 1), date(2026, 6, 30)),
+        ],
+    )
+    assert (
+        prefetched.get_rate("USD", "SGD", date(2026, 6, 15)),
+        prefetched.get_rate("USD", "SGD", date(2026, 6, 30), date(2026, 6, 1), date(2026, 6, 30)),
+        prefetched.get_rate("SGD", "sgd", date(2026, 6, 15)),
+        prefetched.get_rate("GBP", "USD", date(2026, 6, 15)),
+    ) == (Decimal("1.40"), Decimal("1.35"), Decimal("1"), None)
+
+
 async def test_pricing_fx_4_6_rate_series_lookup_and_inverse_non_shadowing(db: AsyncSession, monkeypatch):
     await _add_rates(
         db,

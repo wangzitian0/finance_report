@@ -239,6 +239,24 @@ async def test_dividend_yield_active_and_disposed_after_as_of(
     )
 
 
+async def test_dividend_yield_with_income_requires_current_value(db: AsyncSession, test_user, investment_account):
+    today = date.today()
+    pos = _pos(test_user.id, investment_account.id, "DIV-ZERO", today - timedelta(days=400), qty=Decimal("120"))
+    await _flush(db, pos)
+    await _flush(
+        db,
+        DividendIncome(
+            user_id=test_user.id,
+            position_id=pos.id,
+            payment_date=today - timedelta(days=30),
+            amount=Decimal("240.00"),
+            currency="SGD",
+        ),
+    )
+    with pytest.raises(InsufficientDataError):
+        await calculate_dividend_yield(db, test_user.id, today, base_currency="SGD")
+
+
 async def test_xirr_convergence_and_forced_error(db: AsyncSession, test_user, investment_account, monkeypatch):
     start = date.today() - timedelta(days=365)
     await _flush(

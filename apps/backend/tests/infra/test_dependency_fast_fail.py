@@ -37,3 +37,23 @@ def test_decoding_spec_escalation_contract_rejects_extra_body_overrides() -> Non
                 extra_body={key: "override"},
                 max_attempts=1,
             )
+
+
+def test_run_prompt_digest_changes_on_model_and_few_shot_updates() -> None:
+    """Change run_prompt_digest whenever template_version, model, hints, or few_shot_examples change."""
+    base_hints = RunHints()
+    base = run_prompt_digest("v1", DEFAULT_LLM_MODEL, base_hints, few_shot_examples=())
+    assert base == run_prompt_digest("v1", DEFAULT_LLM_MODEL, base_hints, few_shot_examples=())
+
+    assert run_prompt_digest("v2", DEFAULT_LLM_MODEL, base_hints, few_shot_examples=()) != base
+    assert run_prompt_digest("v1", "other-model", base_hints, few_shot_examples=()) != base
+    assert run_prompt_digest("v1", DEFAULT_LLM_MODEL, RunHints(keywords=("FX",)), few_shot_examples=()) != base
+    assert (
+        run_prompt_digest(
+            "v1",
+            DEFAULT_LLM_MODEL,
+            base_hints,
+            few_shot_examples=({"description": "TRANSFER TO SAVINGS", "category": "TRANSFER"},),
+        )
+        != base
+    )

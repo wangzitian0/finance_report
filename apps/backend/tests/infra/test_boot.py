@@ -130,6 +130,16 @@ def _configure(mock_settings, environment: str, app_url: str, **overrides: objec
                 mp.setenv(env_name, str(val))
 
 
+async def test_bootloader_validate_modes(boot_mocks, mock_settings) -> None:
+    await Bootloader.validate(BootMode.DRY_RUN)
+    boot_mocks.db.return_value = ProbeResult(name="database", ok=True, detail="Connected", duration_ms=10)
+    await Bootloader.validate(BootMode.CRITICAL)
+    boot_mocks.db.assert_called_once()
+    boot_mocks.db.return_value = ProbeResult(name="database", ok=False, detail="Conn refused")
+    with pytest.raises(SystemExit):
+        await Bootloader.validate(BootMode.CRITICAL)
+
+
 @pytest.mark.parametrize("with_settings", [True, False])
 async def test_full_check_runs_and_proceeds(request, boot_mocks, with_settings: bool) -> None:
     if with_settings:
@@ -157,6 +167,28 @@ async def test_check_s3(mock_settings, error_msg: str | None) -> None:
         assert (st.ok, st.name) == (True, "object_storage")
         assert client.head_bucket.call_count == 1
         client.put_object.assert_not_called()
+
+
+async def test_check_s3_readonly_across_all_tiers(mock_settings) -> None:
+    for env_name in ("staging", "production", "prod", "preview", "prod-eu"):
+        ro_client = MagicMock()
+        mock_settings.environment = env_name
+        with patch("infra2_sdk.storage.S3.client", return_value=ro_client):
+            st_ro = await Bootloader._check_s3()
+        assert (st_ro.ok, st_ro.name) == (True, "object_storage"), env_name
+        assert ro_client.head_bucket.call_count == 1
+        ro_client.put_object.assert_not_called()
+        ro_client.get_object.assert_not_called()
+        ro_client.delete_object.assert_not_called()
+
+    with patch(
+        "httpx.AsyncClient.get", AsyncMock(return_value=MagicMock(status_code=200, json=lambda: {"ready": True}))
+    ) as get_fn:
+        st_analytics = await Bootloader._check_analytics()
+    assert (st_analytics.ok, st_analytics.name) == (True, "analytics")
+    assert get_fn.await_args.args[0] == "https://openpanel.zitian.party/api/healthcheck"
+    mock_settings.openpanel_client_id = ""
+    assert not (await Bootloader._check_analytics()).ok
 
 
 async def test_static_config_basics_exceptions_and_aliases(monkeypatch, mock_settings) -> None:
@@ -237,6 +269,15 @@ def test_llm_2953_production_and_local_runs_may_pin_every_model_role(
     if environment.strip().lower() in {"test", "testing"}:
         monkeypatch.setenv("GITHUB_ACTIONS", "true")
         assert Bootloader._check_llm_roles("ci") is False and Bootloader._check_llm_roles("testing") is False
+
+
+@pytest.mark.parametrize("blank", ("", "   "))
+def test_llm_2953_a_blank_role_variable_is_refused_by_the_real_settings(monkeypatch, blank: str) -> None:
+    monkeypatch.setenv("LLM_LARGE_MODEL", blank)
+    real = Settings(_env_file=None)
+    assert real.large_model == blank
+    with patch("src.boot.settings", real):
+        assert Bootloader._check_llm_roles("production") is False
 
 
 def test_llm_2953_a_blank_base_url_variable_is_refused_by_the_real_settings(monkeypatch) -> None:

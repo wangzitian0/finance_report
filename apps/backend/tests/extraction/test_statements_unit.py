@@ -134,6 +134,28 @@ async def test_create_statement_account_dedup_and_watchdog_removed(db, test_user
     assert not hasattr(supervisor, "reset_stale_parsing_jobs") and not hasattr(supervisor, "PARSING_STALE_THRESHOLD")
 
 
+_PARSE_JOB = {
+    "statement_id": "00000000-0000-0000-0000-000000000001",
+    "run_id": "00000000-0000-0000-0000-000000000002",
+    "filename": "a.pdf",
+    "institution": "DBS",
+    "user_id": "00000000-0000-0000-0000-000000000003",
+    "account_id": None,
+    "file_hash": "h",
+    "storage_key": "statements/a.pdf",
+    "request_id": "req",
+}
+
+
+def test_llm_2953_a_queued_parse_with_a_legacy_model_key_still_loads() -> None:
+    """A job that the older release queued carries `model`. The durable worker must ignore it, not fail."""
+    from src.extraction import ParseJob
+
+    legacy = ParseJob.from_prefect_params({**_PARSE_JOB, "model": "vendor/legacy-model"})
+    assert "model" not in legacy.to_prefect_params()
+    assert legacy.to_prefect_params() == ParseJob.from_prefect_params(_PARSE_JOB).to_prefect_params()
+
+
 async def test_validate_statement_balance_uses_quarantined_transactions_fallback(db, test_user) -> None:
     """Quarantined statements with empty formal rows compute calculated_closing from quarantined draft rows."""
     from src.extraction.extension.statement_validation import validate_balance_chain
@@ -197,3 +219,20 @@ def test_compose_statement_list_item_preserves_is_brokerage_metadata():
     summary.extraction_metadata = {"is_brokerage": False, "result_id": str(uuid4())}
     item_non_brokerage = compose_statement_list_item_response(summary, None)
     assert StatementIssueCode.MISSING_BALANCES in item_non_brokerage.issue_codes
+
+
+async def test_build_transaction_row_skips_zero_amount_informational_rows() -> None:
+    """Zero-amount ledger note rows are skipped instead of failing statement persistence."""
+    from src.extraction import ExtractionService, StatementEvidenceType
+
+    svc = ExtractionService()
+    row = svc._build_transaction_row(
+        txn={"date": "2024-03-01", "description": "Account Memo", "amount": "0.00", "direction": "IN"},
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        filename="bsb_002_liberty_national.pdf",
+        raw_statement_currency="USD",
+        user_id=uuid4(),
+        occurrence_counts={},
+        custody_scope="bank",
+    )
+    assert row is None

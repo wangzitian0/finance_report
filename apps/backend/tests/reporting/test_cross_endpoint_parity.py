@@ -239,6 +239,119 @@ async def test_multicurrency_secondary_custody_in_cash_flow_and_package_parity(
     assert "cash_identity_missing" not in blocker_codes
 
 
+async def test_staggered_multi_account_coverage_and_all_period_cash_flow(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    """Staggered accounts preserve earliest_start for All while keeping simultaneous coverage_start for 1Y."""
+    uid = test_user.id
+    test_user.base_currency = "SGD"
+    acct_a = await resolve_bank_custody_account(
+        db, user_id=uid, institution="Alpha Bank", account_last4="1111", currency="SGD", create_if_missing=True
+    )
+    acct_b = await resolve_bank_custody_account(
+        db, user_id=uid, institution="Beta Bank", account_last4="2222", currency="SGD", create_if_missing=True
+    )
+    [salary] = await seed_accounts(db, uid, ("Salary", AccountType.INCOME, "SGD"))
+
+    await _authoritative_bank_statement(
+        db,
+        user_id=uid,
+        primary_account=acct_a,
+        institution="Alpha Bank",
+        account_last4="1111",
+        primary_currency="SGD",
+        period_start=date(2025, 1, 1),
+        period_end=date(2025, 5, 31),
+        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("1000.00"), closing=Decimal("1500.00")),),
+        transactions=(
+            ExtractedTransactionFact(
+                fact_id="alpha-1",
+                transaction_date=date(2025, 3, 10),
+                description="Q1 Salary",
+                amount=Decimal("500.00"),
+                direction="IN",
+                currency="SGD",
+                balance_after=Decimal("1500.00"),
+                confidence=Decimal("0.99"),
+            ),
+        ),
+    )
+    await _authoritative_bank_statement(
+        db,
+        user_id=uid,
+        primary_account=acct_b,
+        institution="Beta Bank",
+        account_last4="2222",
+        primary_currency="SGD",
+        period_start=date(2025, 9, 1),
+        period_end=date(2025, 12, 31),
+        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("2000.00"), closing=Decimal("2300.00")),),
+        transactions=(
+            ExtractedTransactionFact(
+                fact_id="beta-1",
+                transaction_date=date(2025, 10, 10),
+                description="Q4 Bonus",
+                amount=Decimal("300.00"),
+                direction="IN",
+                currency="SGD",
+                balance_after=Decimal("2300.00"),
+                confidence=Decimal("0.99"),
+            ),
+        ),
+    )
+    await initialize_opening_positions(
+        db,
+        uid,
+        entry_date=date(2025, 1, 1),
+        balances={acct_a.id: Decimal("1000.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await initialize_opening_positions(
+        db,
+        uid,
+        entry_date=date(2025, 9, 1),
+        balances={acct_b.id: Decimal("2000.00")},
+        currency="SGD",
+        base_currency="SGD",
+    )
+    await post_entry(
+        db,
+        user_id=uid,
+        entry_date=date(2025, 3, 10),
+        memo="Alpha Salary",
+        entry=Entry.transfer(debit=acct_a.id, credit=salary.id, money=Money(Decimal("500.00"), "SGD")),
+        base_currency="SGD",
+    )
+    await post_entry(
+        db,
+        user_id=uid,
+        entry_date=date(2025, 10, 10),
+        memo="Beta Bonus",
+        entry=Entry.transfer(debit=acct_b.id, credit=salary.id, money=Money(Decimal("300.00"), "SGD")),
+        base_currency="SGD",
+    )
+    await db.commit()
+
+    cov_resp = await client.get("/reports/coverage", params={"as_of_date": "2025-12-31"})
+    assert cov_resp.status_code == 200, cov_resp.text
+    cov = cov_resp.json()
+    assert cov["coverage_start"] == "2025-09-01"
+    assert cov["earliest_start"] == "2025-01-01"
+
+    cf_resp = await client.get(
+        "/reports/cash-flow", params={"start_date": "2025-01-01", "end_date": "2025-12-31", "currency": "SGD"}
+    )
+    assert cf_resp.status_code == 200, cf_resp.text
+    cf = cf_resp.json()
+    assert cf["proof_state"] == "proven"
+    assert "opening_coverage_starts_after_period" not in cf["proof_reasons"]
+    assert Decimal(cf["summary"]["beginning_cash"]) == Decimal("1000.00")
+    assert Decimal(cf["summary"]["net_cash_flow"]) == Decimal("800.00")
+    assert Decimal(cf["cash_bridge"]["opening_stock_adjustment"]) == Decimal("2000.00")
+    assert Decimal(cf["summary"]["ending_cash"]) == Decimal("3800.00")
+
+
 @pytest.mark.asyncio
 async def test_credit_card_statement_posts_positive_liability_and_excludes_from_cash_flow(
     client, db, test_user

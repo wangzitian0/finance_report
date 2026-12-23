@@ -142,6 +142,36 @@ async def test_lineage_api_resolves_owned_anchor_and_both_directions(
     }
 
 
+async def test_lineage_api_returns_blocker_for_missing_or_cross_user_anchor(
+    client: AsyncClient, db: AsyncSession, test_user: User
+):
+    other_user_id = (await UserFactory.create_async(db)).id
+    other_doc = UploadedDocument(
+        user_id=other_user_id,
+        file_path="s3://lineage/other.csv",
+        file_hash=f"lineage-other-{uuid4().hex}",
+        original_filename="other.csv",
+        document_type=DocumentType.BANK_STATEMENT,
+        status=DocumentStatus.COMPLETED,
+    )
+    db.add(other_doc)
+    await db.flush()
+    other_entity_id = other_doc.id
+    await db.commit()
+    response = await client.get(
+        "/statements/evidence-lineage",
+        params={"entity_type": "uploaded_document", "entity_id": str(other_entity_id), "direction": "downstream"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["anchor"] is None
+    assert payload["nodes"] == []
+    assert payload["edges"] == []
+    assert payload["blockers"] == [
+        {"code": "graph_node_missing", "message": "No owned Evidence Graph node exists for this entity identity."}
+    ]
+
+
 async def test_lineage_api_lazily_materializes_historical_journal_line(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):

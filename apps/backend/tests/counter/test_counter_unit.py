@@ -21,6 +21,9 @@ from ._fake import InMemoryCounterRepository
 
 pytestmark = pytest.mark.no_db
 
+KEY = CounterKey("report.generated")
+OTHER = CounterKey("statement.uploaded")
+
 
 @pytest.mark.parametrize("bad", [-1, True])
 def test_count_rejects_negative(bad) -> None:
@@ -52,3 +55,22 @@ def test_counter_key_rejects_invalid() -> None:
     for value in invalid:
         with pytest.raises(InvalidCounterKeyError):
             CounterKey(value)
+
+
+async def test_increment_per_user_and_emits_event() -> None:
+    repo, bus, u1, u2 = InMemoryCounterRepository(), RecordingEventBus(), uuid4(), uuid4()
+    assert await increment(repo, user_id=u1, key=KEY, bus=bus) == Count(1)
+    assert await increment(repo, user_id=u1, key=KEY) == Count(2)
+    assert await increment(repo, user_id=u2, key=KEY) == Count(1)
+    assert await increment(repo, user_id=u1, key=OTHER) == Count(1)
+    assert (await repo.for_user(u1, KEY), await repo.for_user(u2, KEY), await repo.for_user(u1, OTHER)) == (2, 1, 1)
+
+    assert len(bus.published) == 1
+    ev = bus.published[0]
+    assert (ev.user_id, ev.key, ev.count, ev.event_type, ev.payload()["count"]) == (
+        u1,
+        KEY,
+        1,
+        EVENT_TYPE,
+        1,
+    ) and ev.occurred_at is not None

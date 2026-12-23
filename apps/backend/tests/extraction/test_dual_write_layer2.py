@@ -178,3 +178,88 @@ async def test_dual_write_persists_brokerage_extraction_metadata(db, test_user):
         None,
         DocumentType.BROKERAGE_STATEMENT.value,
     )
+
+
+async def test_dual_write_error_and_missing_db(db, test_user):
+    service = ExtractionService()
+    with (
+        patch.object(service, "extract_financial_data", return_value=MOCK_AI),
+        patch("src.extraction.extension.deduplication.resolve_source_identity", side_effect=Exception("DB error")),
+        pytest.raises(ExtractionError) as exc_info,
+    ):
+        await service.parse_document(
+            DocumentSource.resolve(path=Path("test_statement.pdf"), content=SAMPLE_BYTES),
+            institution="DBS",
+            user_id=test_user.id,
+            db=db,
+        )
+    assert "Failed to parse document" in str(exc_info.value) and "Failed to write to Layer 2" in str(
+        exc_info.value.__cause__
+    )
+
+    with patch.object(service, "extract_financial_data", return_value=MOCK_AI):
+        res = await service.parse_document(
+            DocumentSource.resolve(path=Path("test_statement.pdf"), content=SAMPLE_BYTES),
+            institution="DBS",
+            user_id=test_user.id,
+            db=None,
+        )
+    assert res is not None and len(res.transactions) == 2
+
+
+async def test_page_boundary_duplicate_deposit_survives(db, test_user):
+    service = ExtractionService()
+    payload = {
+        "account_last4": "0001",
+        "currency": "SGD",
+        "period_start": "2024-04-01",
+        "period_end": "2024-04-30",
+        "opening_balance": "1000.00",
+        "closing_balance": "1400.00",
+        "transactions": [
+            {
+                "date": "2024-04-12",
+                "description": "Incoming Transfer",
+                "amount": "250.00",
+                "direction": "IN",
+                "balance_after": "1250.00",
+            },
+            {
+                "date": "2024-04-12",
+                "description": "Incoming Transfer",
+                "amount": "250.00",
+                "direction": "IN",
+                "balance_after": "1250.00",
+            },
+            {
+                "date": "2024-04-13",
+                "description": "Card Spend",
+                "amount": "100.00",
+                "direction": "OUT",
+                "balance_after": "1400.00",
+            },
+        ],
+    }
+    with patch.object(service, "extract_financial_data", return_value=payload):
+        res, stmt, txns = await parse_and_load_statement_projection(
+            service,
+            db=db,
+            source=DocumentSource.resolve(path=Path("synthetic_statement.pdf"), content=b"SYNTHETIC-PAGE-BOUNDARY"),
+            institution="SynthBank",
+            user_id=test_user.id,
+        )
+    await db.commit()
+    atomic_txns = (
+        (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))).scalars().all()
+    )
+    deposits = [t for t in atomic_txns if t.direction == TransactionDirection.IN]
+    net = sum((t.amount if t.direction == TransactionDirection.IN else -t.amount for t in atomic_txns), Decimal("0.00"))
+    assert (
+        len(res.transactions),
+        len(txns),
+        len(deposits),
+        all(d.amount == Decimal("250.00") for d in deposits),
+        len(atomic_txns),
+        stmt.opening_balance + net == stmt.closing_balance,
+        stmt.balance_validated,
+    ) == (3, 3, 2, True, 3, True, True)

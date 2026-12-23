@@ -298,6 +298,43 @@ async def test_chat_stream_serves_a_cached_answer(db: AsyncSession, test_user, m
     assert "我的支出2024" in b1 and "我的收入2024" in b2
 
 
+@pytest.mark.parametrize(
+    ("raised_exc", "expected_cls", "match"),
+    [
+        (None, None, None),
+        (ModelCallFailed(ModelFailureKind.RATE_LIMIT, "ModelRateLimitError (http=429)"), ModelCallFailed, "rate_limit"),
+        (ValueError("bad internal state"), AIAdvisorError, "Internal error: ValueError"),
+    ],
+)
+async def test_stream_openrouter_environment_path_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    raised_exc: Exception | None,
+    expected_cls: type[Exception] | None,
+    match: str | None,
+) -> None:
+    """A failed model call leaves as `ModelCallFailed`. It is also a `ValueError`: it must not become an "Internal error"."""
+    service = AIAdvisorService()
+    service.large_model = "large"
+    calls: list[list[dict[str, str]]] = []
+
+    async def fake_stream_model(messages):
+        calls.append(messages)
+        if raised_exc is not None:
+            raise raised_exc
+        yield "hello"
+
+    monkeypatch.setattr(service, "_stream_model", fake_stream_model)
+    if expected_cls is not None:
+        with pytest.raises(expected_cls, match=match):
+            async for _ in service._stream_openrouter([{"role": "user", "content": "hi"}]):
+                pass
+        assert len(calls) == 1
+    else:
+        assert [item async for item in service._stream_openrouter([{"role": "user", "content": "hi"}])] == [
+            ("hello", "large")
+        ]
+
+
 async def test_chat_stream_requires_the_environment_api_key(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -312,6 +349,44 @@ async def test_chat_stream_requires_the_environment_api_key(
     result = await service.chat_stream(db, test_user.id, "How much did I save this month?", base_currency="SGD")
     assert result.cached is False and result.session_id is not None
     await result.stream.aclose()
+
+
+async def test_get_financial_context_handles_report_errors(
+    db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("generate_balance_sheet", "generate_income_statement", "get_category_breakdown"):
+        monkeypatch.setattr(ai_advisor_service, name, lambda *_a, **_k: aboom(ReportError("boom")))
+    context = await AIAdvisorService().get_financial_context(db, test_user.id, base_currency="SGD")
+    assert (
+        context["total_assets"],
+        context["total_liabilities"],
+        context["net_worth"],
+        context["opening_equity"],
+        context["net_income"],
+        context["monthly_income"],
+        context["monthly_expenses"],
+        context["top_expenses"],
+        context["match_rate"],
+        context["balance_sheet_confidence_tier"],
+        context["income_statement_confidence_tier"],
+    ) == (
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "N/A",
+        "0.0%",
+        "UNAVAILABLE",
+        "UNAVAILABLE",
+    )
+    prompt = get_ai_advisor_prompt(context, "en")
+    overview = prompt.split("Structured advisor facts")[0]
+    assert (
+        "Total assets: unavailable" in overview and "Monthly income: unavailable" in overview and "0.00" not in overview
+    )
 
 
 async def test_advisor_context_sources_and_degradation(
