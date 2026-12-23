@@ -16,7 +16,9 @@ import src.reconciliation as reconciliation
 from src.extraction.base.source_vocabulary import TransactionDirection
 from src.extraction.base.types import RunHints
 from src.extraction.orm.layer2 import AtomicTransaction
+from src.ledger import AccountNature, AccountType
 from src.llm import ModelCallFailed, ModelFailureKind
+from src.reconciliation.extension.prompts.classification import StatementClassificationContext
 from src.reconciliation.extension.transaction_classification import (
     CLASSIFICATION_BATCH_SIZE,
     POLICY_VERSIONS,
@@ -55,20 +57,67 @@ def _transactions() -> list[AtomicTransaction]:
     ]
 
 
-def test_the_prompt_of_the_recording_is_the_prompt_that_production_sends() -> None:
-    """The newest policy answers for every date; this is the prompt that a classify run builds for these rows."""
-    prompt = build_classification_prompt(_transactions(), policy_for(date(2026, 6, 1)))
+#: The accounts of the synthetic user: name, type and the nature that the user confirmed.
+ACCOUNTS = (
+    ("DBS Multiplier", AccountType.ASSET, AccountNature.CASH),
+    ("Emergency Savings 8841", AccountType.ASSET, AccountNature.CASH),
+    ("UOB One Card", AccountType.LIABILITY, AccountNature.CREDIT_CARD),
+    ("Old account", AccountType.ASSET, None),
+)
+
+
+async def _context_of_a_classify_run(monkeypatch: pytest.MonkeyPatch) -> StatementClassificationContext:
+    """The statement context that the code of a classify run builds; its database reads answer from ``ACCOUNTS``."""
+    accounts = [
+        SimpleNamespace(id=UUID(int=index + 1), name=name, type=kind, currency="SGD", nature=nature)
+        for index, (name, kind, nature) in enumerate(ACCOUNTS)
+    ]
+
+    async def account_by_id(_session, _account_id):
+        return accounts[0]
+
+    async def own_accounts(_session, **_kwargs):
+        return accounts
+
+    class _Session:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    monkeypatch.setattr(run_mod, "get_account_by_id", account_by_id)
+    monkeypatch.setattr(run_mod, "list_active_custody_accounts", own_accounts)
+    statement = SimpleNamespace(
+        institution="DBS",
+        currency="SGD",
+        account_last4="0021",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 1, 31),
+        account_id=accounts[0].id,
+    )
+    return await run_mod._build_statement_context(_Session(), statement, UUID(int=99))
+
+
+async def test_the_prompt_of_the_recording_is_the_prompt_that_production_sends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The newest policy answers for every date; a classify run sends these rows with the user's accounts."""
+    context = await _context_of_a_classify_run(monkeypatch)
+    prompt = build_classification_prompt(_transactions(), policy_for(date(2026, 6, 1)), statement_context=context)
     assert policy_for(date(2026, 6, 1)) is POLICY_VERSIONS[-1]
     assert all(
         f'"index": {index}, "direction": "{direction.value}", "description": "{description}"' in prompt
         for index, (description, direction, _) in enumerate(ROWS)
     )
+    assert '{"account": "UOB One Card", "type": "LIABILITY", "currency": "SGD", "nature": "credit_card"}' in prompt
+    assert '{"account": "Old account", "type": "ASSET", "currency": "SGD"}' in prompt
 
 
 @pytest.mark.vcr
-async def test_a_recorded_answer_parses_into_one_proposal_for_each_row(vcr_llm) -> None:
+async def test_a_recorded_answer_parses_into_one_proposal_for_each_row(
+    vcr_llm, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The real answer of the model to the indexed prompt: each row gets a known category and a 0-100 score."""
-    proposals = await _propose_batch(_transactions(), POLICY_VERSIONS[-1])
+    context = await _context_of_a_classify_run(monkeypatch)
+    proposals = await _propose_batch(_transactions(), POLICY_VERSIONS[-1], statement_context=context)
     assert len(proposals) == len(ROWS) and all(proposal is not None for proposal in proposals)
     known = {category.value for category in TransactionCategory}
     assert all(

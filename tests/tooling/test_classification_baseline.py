@@ -57,7 +57,9 @@ LABEL_COUNTS = {
     "EDUCATION": 3,
     "INSURANCE": 4,
     "FEES": 7,
-    "OTHER_EXPENSE": 7,
+    "INTEREST_EXPENSE": 3,
+    "INCOME_TAX": 2,
+    "OTHER_EXPENSE": 2,
     "TRANSFER": 8,
     "CARD_REPAYMENT": 5,
     "LOAN_PRINCIPAL": 5,
@@ -180,9 +182,14 @@ def test_the_context_lists_own_accounts_in_the_order_of_their_names() -> None:
     names = sorted(account.name for account in labelled.own_accounts)
     assert len(context.own_accounts) == len(names) > 5
     by_name = {a.name: a for a in labelled.own_accounts}
-    assert list(context.own_accounts) == [by_name[name].label for name in names]
-    assert "DBS *4821 (ASSET, SGD)" in context.own_accounts
-    assert "Brokerage - Moomoo SG (ASSET, SGD)" in context.own_accounts
+    assert list(context.own_accounts) == [by_name[name].line() for name in names]
+    seen = {
+        (line.account, line.type, line.currency, line.nature)
+        for line in context.own_accounts
+    }
+    assert ("DBS *4821", "ASSET", "SGD", "cash") in seen
+    assert ("Brokerage - Moomoo SG", "ASSET", "SGD", "cash") in seen
+    assert ("UOB *1208", "LIABILITY", "SGD", "credit_card") in seen
 
 
 @pytest.mark.parametrize("key", ["sg", "hk", "cn"])
@@ -195,13 +202,17 @@ def test_the_baseline_context_is_the_context_of_a_classify_run(
     order of their names, as the query of production asks.
     """
     from src.extraction.extension import statement_classification_run as run
-    from src.ledger import AccountType
+    from src.ledger import AccountNature, AccountType
 
     labelled = _labelled()
     [wanted] = [s for s in labelled.statements if s.key == key]
     accounts = {
         own.name: SimpleNamespace(
-            id=uuid4(), name=own.name, type=AccountType(own.type), currency=own.currency
+            id=uuid4(),
+            name=own.name,
+            type=AccountType(own.type),
+            currency=own.currency,
+            nature=AccountNature(own.nature),
         )
         for own in labelled.own_accounts
     }
@@ -218,7 +229,8 @@ def test_the_baseline_context_is_the_context_of_a_classify_run(
     async def account_by_id(_session, account_id):
         return next(a for a in accounts.values() if a.id == account_id)
 
-    async def custody_accounts(_session, *, user_id, limit):
+    async def custody_accounts(_session, *, user_id, limit, include_system):
+        assert not include_system
         return [accounts[name] for name in sorted(accounts)][:limit]
 
     class _Session:

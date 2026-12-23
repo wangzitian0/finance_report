@@ -180,19 +180,18 @@ def picture_mark(picture: bytes) -> str:
 
 def _classify_row(row: dict[str, Any]) -> tuple[str, str]:
     desc = str(row.get("description") or "").lower()
+    money_in = str(row.get("direction") or "").upper() == "IN"
+    if "income tax" in desc and not money_in:
+        return "INCOME_TAX", "Income tax payment"
     if "interest" in desc:
-        return "INTEREST", "Interest income entry"
+        return ("INTEREST", "Interest income entry") if money_in else ("INTEREST_EXPENSE", "Interest paid")
     if "hawker" in desc or "dining" in desc:
         return "DINING", "Dining expense"
     if "grab" in desc or "transport" in desc:
         return "TRANSPORT", "Transport payment"
     if "paynow" in desc or "transfer" in desc:
-        return "OTHER_INCOME" if str(row.get("direction") or "").upper() == "IN" else "OTHER_EXPENSE", "PayNow movement"
-    return (
-        ("OTHER_INCOME", "Default income")
-        if str(row.get("direction") or "").upper() == "IN"
-        else ("OTHER_EXPENSE", "Default expense")
-    )
+        return "OTHER_INCOME" if money_in else "OTHER_EXPENSE", "PayNow movement"
+    return ("OTHER_INCOME", "Default income") if money_in else ("OTHER_EXPENSE", "Default expense")
 
 
 def build_stub_content(prompt_text: str, picture: dict[str, Any] | None = None) -> str:

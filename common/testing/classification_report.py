@@ -76,12 +76,20 @@ class OwnAccount:
     currency: str
     institution: str | None = None
     last4: str | None = None
+    nature: str | None = None
 
-    @property
-    def label(self) -> str:
-        """The line of the own-account list, as ``_build_statement_context`` writes it."""
-        head = f"{self.institution} *{self.last4}" if self.institution else self.name
-        return f"{head} ({self.type}, {self.currency})"
+    def line(self) -> Any:
+        """The account as ``read_own_account_lines`` of a classify run holds it."""
+        from src.reconciliation import OwnAccountLine
+
+        return OwnAccountLine(
+            account=f"{self.institution} *{self.last4}"
+            if self.institution
+            else self.name,
+            type=self.type,
+            currency=self.currency,
+            nature=self.nature,
+        )
 
 
 @dataclass(frozen=True)
@@ -177,7 +185,7 @@ def statement_context(labelled: LabelledSet, key: str) -> Any:
         period_end=statement.period_end.isoformat(),
         custody_account_name=custody.name,
         custody_account_type=custody.type,
-        own_accounts=tuple(accounts[name].label for name in sorted(accounts)),
+        own_accounts=tuple(accounts[name].line() for name in sorted(accounts)),
     )
 
 

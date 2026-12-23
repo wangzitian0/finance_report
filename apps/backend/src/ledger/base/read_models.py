@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money
+from src.ledger.base.nature import AccountNature
 from src.ledger.base.vocabulary import AccountType, Direction, JournalEntryAuthorityState, JournalEntryStatus
 
 
@@ -75,6 +76,7 @@ class AccountView:
     code: str | None = None
     parent_id: UUID | None = None
     description: str | None = None
+    nature: AccountNature | None = None
 
 
 @dataclass(frozen=True)
