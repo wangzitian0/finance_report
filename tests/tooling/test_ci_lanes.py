@@ -269,3 +269,27 @@ def test_files_the_browser_smoke_reads_require_it() -> None:
     } <= inputs, f"the detector lost a known input: {sorted(inputs)}"
     uncovered = _not_planned(inputs, "browser-e2e-smoke")
     assert uncovered == [], f"editing these skips the tests that read them: {uncovered}"
+
+
+def test_dependency_audit_blocks_dependency_prs_and_runs_daily_off_the_merge_path() -> (
+    None
+):
+    """A newly published advisory must not turn an unrelated ``main`` commit red."""
+    audit = next(
+        s
+        for s in JOBS["lint"]["steps"]
+        if s.get("name") == "Audit frontend production dependencies"
+    )
+    assert audit["if"] == (
+        "github.event_name == 'pull_request' "
+        "&& needs.changes.outputs.frontend_changed == 'true'"
+    )
+    daily = yaml.safe_load(
+        (WORKFLOWS / "dependency-audit.yml").read_text(encoding="utf-8")
+    )
+    assert daily[True]["schedule"], "PyYAML reads the `on:` key as True"
+    assert any(
+        "npm run audit:prod" in str(step.get("run", ""))
+        for job in daily["jobs"].values()
+        for step in job["steps"]
+    )

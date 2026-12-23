@@ -33,6 +33,13 @@ from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
     verify_health_dependencies_and_cors,
     verify_routes_and_auth_contract,
 )
+import asyncio  # noqa: E402
+import shlex  # noqa: E402
+from decimal import Decimal  # noqa: E402
+from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+from _pytest.outcomes import Failed  # noqa: E402
+from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
+from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
 
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
 
@@ -411,6 +418,111 @@ def test_reap_orphaned_test_databases_and_lease_lifecycle(
         assert not hasattr(ti, dead_symbol), dead_symbol
 
 
+def _make_poll_client(steps: list[tuple[dict, list[dict]]]) -> httpx.AsyncClient:
+    state = {"idx": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/statements/stmt-1":
+            idx = min(state["idx"], len(steps) - 1)
+            payload = steps[idx][0]
+            if payload["status"] != "parsed":
+                state["idx"] += 1
+            return httpx.Response(200, json=payload)
+        if request.url.path == "/api/statements/stmt-1/runs":
+            idx = min(state["idx"], len(steps) - 1)
+            runs = steps[idx][1]
+            state["idx"] += 1
+            return httpx.Response(200, json={"items": runs, "total": len(runs)})
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
+    steps = [
+        ({"id": "stmt-1", "status": "parsing"}, []),
+        (
+            {"id": "stmt-1", "status": "parsed"},
+            [{"kind": "classify", "state": "requested"}],
+        ),
+        (
+            {"id": "stmt-1", "status": "parsed"},
+            [{"kind": "classify", "state": "running"}],
+        ),
+        ({"id": "stmt-1", "status": "approved", "transactions": [{"id": "t1"}]}, []),
+    ]
+
+    async def _run() -> tuple[dict, list[dict]]:
+        async with _make_poll_client(steps) as client:
+            return await wait_for_auto_approved_statement(
+                client,
+                api_url=lambda p: f"http://test.local/api{p}",
+                statement_id="stmt-1",
+                timeout_ms=5000,
+                poll_seconds=0.0,
+                fetch_entries=lambda _st: asyncio.sleep(
+                    0, result=(True, [{"id": "je-1"}])
+                ),
+            )
+
+    stmt, entries = asyncio.run(_run())
+    assert stmt["status"] == "approved" and entries == [{"id": "je-1"}]
+
+    for runs, fragment in (
+        (
+            [{"kind": "classify", "state": "failed", "error_code": "classify_timeout"}],
+            "classify_timeout",
+        ),
+        ([], "classify_run=None"),
+    ):
+
+        async def _fail_parsed(cur_runs=runs) -> None:
+            async with _make_poll_client(
+                [
+                    (
+                        {"id": "stmt-1", "status": "parsed", "confidence_score": 95},
+                        cur_runs,
+                    )
+                ]
+            ) as client:
+                await wait_for_auto_approved_statement(
+                    client,
+                    api_url=lambda p: f"http://test.local/api{p}",
+                    statement_id="stmt-1",
+                    timeout_ms=5000,
+                    poll_seconds=0.0,
+                    fetch_entries=lambda _st: asyncio.sleep(0, result=(True, [])),
+                )
+
+        with pytest.raises(Failed, match=fragment):
+            asyncio.run(_fail_parsed())
+
+    async def _fail_rejected() -> None:
+        async with _make_poll_client(
+            [
+                (
+                    {
+                        "id": "stmt-1",
+                        "status": "rejected",
+                        "validation_error": "bad balance",
+                    },
+                    [],
+                )
+            ]
+        ) as client:
+            await wait_for_auto_approved_statement(
+                client,
+                api_url=lambda p: f"http://test.local/api{p}",
+                statement_id="stmt-1",
+                timeout_ms=5000,
+                poll_seconds=0.0,
+                fetch_entries=lambda _st: asyncio.sleep(0, result=(True, [])),
+            )
+
+    with pytest.raises(Failed, match="status=rejected"):
+        asyncio.run(_fail_rejected())
+
+
 def test_version_check_pin_matches_tag_or_short_sha(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -497,6 +609,361 @@ def test_verify_session_target_prefix_sha_and_rejects_unknown_or_unhealthy(
         assert exc_info.value.returncode == 1
 
 
+def test_pdf_corpus_oracle_offline_non_short_circuit_and_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert oracle_mod.main(["--max-workers", "0"]) == 2
+    assert oracle_mod.main(["--fixture", "does_not_exist"]) == 2
+    assert oracle_mod.main(["--app-url", "  "]) == 2
+
+    report_path = tmp_path / "pdf_corpus_oracle.json"
+    summary_path = tmp_path / "pdf_corpus_oracle_summary.json"
+    rc = oracle_mod.main(
+        [
+            "--fixture",
+            "bsb_001_straits_capital",
+            "--json-report",
+            str(report_path),
+            "--output-summary",
+            str(summary_path),
+        ]
+    )
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert report["suite"] == "pdf_corpus_oracle" and report["mode"] == "offline"
+    assert (
+        report["summary"]["total"],
+        report["summary"]["passed"],
+        report["summary"]["failed"],
+    ) == (1, 1, 0)
+    assert summary["status"] == "PASS" and summary["failures_by_fixture"] == {}
+
+    seen_specs: list[str] = []
+
+    class _FakeClient:
+        def __init__(self, **_kw: Any) -> None:
+            self.headers: dict[str, str] = {}
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, path: str, *, json: dict[str, Any]) -> Any:
+            if (
+                path == "/api/auth/register"
+                and "bsb_001_straits_capital" in json["display_name"]
+            ):
+                return SimpleNamespace(status_code=500, text="register boom")
+            return SimpleNamespace(
+                status_code=201, json=lambda: {"access_token": "tok"}
+            )
+
+    def _fake_verify(
+        client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any
+    ) -> dict[str, Any]:
+        assert client.headers["Authorization"] == "Bearer tok"
+        seen_specs.append(spec.fixture_id)
+        return {
+            "fixture_id": spec.fixture_id,
+            "statement_id": "stmt-2",
+            "delete_status": 204,
+            "comparison": {"passed": True, "invariants": [], "failures": []},
+        }
+
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "Client", _FakeClient)
+        mp.setattr(oracle_mod, "run_live_pdf_statement_verification", _fake_verify)
+        live_report = tmp_path / "live_report.json"
+        live_summary = tmp_path / "live_summary.json"
+        live_rc = oracle_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--fixture",
+                "bsb_001_straits_capital",
+                "--fixture",
+                "dbs_statement_fixture",
+                "--max-workers",
+                "1",
+                "--json-report",
+                str(live_report),
+                "--output-summary",
+                str(live_summary),
+            ]
+        )
+    assert live_rc == 1 and seen_specs == ["dbs_statement_fixture"]
+    live_rep_data = json.loads(live_report.read_text(encoding="utf-8"))
+    live_sum_data = json.loads(live_summary.read_text(encoding="utf-8"))
+    assert live_rep_data["results"][0]["status"] == "FAIL"
+    assert live_rep_data["results"][1]["status"] == "PASS"
+    assert live_sum_data["status"] == "FAIL"
+    assert list(live_sum_data["failures_by_fixture"]) == ["bsb_001_straits_capital"]
+
+    barrier = threading.Barrier(2, timeout=2.0)
+    client_ids: dict[str, int] = {}
+    auth_headers: dict[str, str] = {}
+
+    class _ConcurrentClient:
+        def __init__(self, **_kw: Any) -> None:
+            self.headers: dict[str, str] = {}
+
+        def __enter__(self) -> _ConcurrentClient:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, path: str, *, json: dict[str, Any]) -> Any:
+            return SimpleNamespace(
+                status_code=201,
+                json=lambda: {"access_token": f"tok-{json['display_name']}"},
+            )
+
+    def _concurrent_verify(
+        client: Any, spec: oracle_mod.CorpusStatementSpec, **_kw: Any
+    ) -> dict[str, Any]:
+        client_ids[spec.fixture_id] = id(client)
+        auth_headers[spec.fixture_id] = client.headers["Authorization"]
+        barrier.wait()
+        return {
+            "fixture_id": spec.fixture_id,
+            "statement_id": f"stmt-{spec.fixture_id}",
+            "delete_status": 204,
+            "comparison": {"passed": True, "invariants": [], "failures": []},
+        }
+
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "Client", _ConcurrentClient)
+        mp.setattr(
+            oracle_mod, "run_live_pdf_statement_verification", _concurrent_verify
+        )
+        par_report = tmp_path / "parallel.json"
+        par_rc = oracle_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--fixture",
+                "dbs_statement_fixture",
+                "--fixture",
+                "bsb_001_straits_capital",
+                "--max-workers",
+                "2",
+                "--json-report",
+                str(par_report),
+            ]
+        )
+    assert (
+        par_rc == 0
+        and len(set(client_ids.values())) == 2
+        and len(set(auth_headers.values())) == 2
+    )
+    assert [
+        r["fixture_id"]
+        for r in json.loads(par_report.read_text(encoding="utf-8"))["results"]
+    ] == [
+        "bsb_001_straits_capital",
+        "dbs_statement_fixture",
+    ]
+
+    manifest = oracle_mod.yaml.safe_load(
+        (oracle_mod.REPO_ROOT / "runtime-hooks.manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    by_id = {c["id"]: c for c in manifest["checks"]}
+    tokens = shlex.split(by_id["pdf_corpus_oracle"]["argv"][2].split("&&", 1)[1])
+    assert tokens[:3] == ["python", "-m", "tests.benchmarks.pdf_corpus_oracle"]
+    assert tokens[tokens.index("--json-report") + 1].endswith("pdf_corpus_oracle.json")
+    assert tokens[tokens.index("--output-summary") + 1].endswith(
+        "pdf_corpus_oracle_summary.json"
+    )
+
+
+def _load_seed_fx_rates():
+    settings_stub = SimpleNamespace(database_url="postgresql+asyncpg://localhost/test")
+    sqla_stub = MagicMock()
+    src_config_stub = MagicMock()
+    src_config_stub.settings = settings_stub
+    fx_stub = MagicMock(side_effect=lambda **kwargs: SimpleNamespace(**kwargs))
+    market_data_stub = MagicMock()
+    market_data_stub.FxRate = fx_stub
+    module_stubs: dict[str, object] = {
+        "sqlalchemy": sqla_stub,
+        "sqlalchemy.ext": sqla_stub,
+        "sqlalchemy.ext.asyncio": sqla_stub,
+        "src": MagicMock(),
+        "src.config": src_config_stub,
+        "src.models": MagicMock(),
+        "src.pricing": MagicMock(),
+        "src.pricing.orm": MagicMock(),
+        "src.pricing.orm.market_data": market_data_stub,
+    }
+    sys.modules.pop("common.pricing.seed_fx_rates", None)
+    with patch.dict(sys.modules, module_stubs):
+        from common.pricing import seed_fx_rates
+
+    seed_fx_rates.settings = settings_stub
+    sys.modules["common.pricing.seed_fx_rates"] = seed_fx_rates
+    return seed_fx_rates
+
+
+async def test_seed_fx_rates_urls_seeding_and_cli(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_fx_rates = _load_seed_fx_rates()
+    with patch.object(
+        seed_fx_rates.settings, "database_url", "postgresql+asyncpg://localhost/test"
+    ):
+        assert (
+            seed_fx_rates.get_database_url("local")
+            == "postgresql+asyncpg://localhost/test"
+        )
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://staging-host/db")
+    assert (
+        seed_fx_rates.get_database_url("staging")
+        == "postgresql+asyncpg://staging-host/db"
+    )
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://prod-host/db")
+    assert (
+        seed_fx_rates.get_database_url("production")
+        == "postgresql+asyncpg://prod-host/db"
+    )
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    for env_name in ("staging", "production"):
+        with pytest.raises(SystemExit) as exc:
+            seed_fx_rates.get_database_url(env_name)
+        assert exc.value.code == 1
+
+    def _make_mock_session(existing_rates=None):
+        mock_scalars = MagicMock()
+        mock_scalars.all.return_value = existing_rates or []
+        mock_result = MagicMock()
+        mock_result.scalars.return_value = mock_scalars
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.commit = AsyncMock()
+        mock_session.add = MagicMock()
+        mock_ctx = AsyncMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_ctx.__aexit__ = AsyncMock(return_value=False)
+        mock_engine = MagicMock()
+        mock_engine.dispose = AsyncMock()
+        return mock_engine, MagicMock(return_value=mock_ctx), mock_session
+
+    mock_engine, mock_sm, mock_session = _make_mock_session()
+    with (
+        patch.object(
+            seed_fx_rates,
+            "get_database_url",
+            return_value="postgresql+asyncpg://localhost/test",
+        ),
+        patch(
+            "common.pricing.seed_fx_rates.create_async_engine", return_value=mock_engine
+        ),
+        patch("common.pricing.seed_fx_rates.async_sessionmaker", return_value=mock_sm),
+    ):
+        await seed_fx_rates.seed_fx_rates("local")
+    assert mock_session.add.call_count == 7
+    mock_session.commit.assert_awaited_once()
+    mock_engine.dispose.assert_awaited_once()
+    out = capsys.readouterr().out
+    assert (
+        "USD/USD" in out
+        and "Seeded 7 FX rates" in out
+        and "Unrealized FX gain: 300 SGD" in out
+    )
+
+    mock_rate = MagicMock(
+        base_currency="USD", quote_currency="SGD", rate=Decimal("1.28")
+    )
+    mock_engine2, mock_sm2, mock_session2 = _make_mock_session(
+        existing_rates=[mock_rate]
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    with (
+        patch.object(
+            seed_fx_rates,
+            "get_database_url",
+            return_value="postgresql+asyncpg://localhost/test",
+        ),
+        patch(
+            "common.pricing.seed_fx_rates.create_async_engine",
+            return_value=mock_engine2,
+        ),
+        patch("common.pricing.seed_fx_rates.async_sessionmaker", return_value=mock_sm2),
+    ):
+        await seed_fx_rates.seed_fx_rates("local")
+    assert (
+        mock_session2.execute.await_count == 2
+        and "Deleted existing rates" in capsys.readouterr().out
+    )
+
+    mock_engine3, mock_sm3, mock_session3 = _make_mock_session(
+        existing_rates=[mock_rate]
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    with (
+        patch.object(
+            seed_fx_rates,
+            "get_database_url",
+            return_value="postgresql+asyncpg://localhost/test",
+        ),
+        patch(
+            "common.pricing.seed_fx_rates.create_async_engine",
+            return_value=mock_engine3,
+        ),
+        patch("common.pricing.seed_fx_rates.async_sessionmaker", return_value=mock_sm3),
+    ):
+        await seed_fx_rates.seed_fx_rates("local")
+    mock_session3.commit.assert_not_awaited()
+    assert "Aborted" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        "sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "local"]
+    )
+    with (
+        patch(
+            "common.pricing.seed_fx_rates.seed_fx_rates",
+            new=MagicMock(return_value=object()),
+        ),
+        patch("common.pricing.seed_fx_rates.asyncio.run"),
+    ):
+        seed_fx_rates.main()
+    assert "Seeding FX rates for environment: local" in capsys.readouterr().out
+
+    with (
+        patch(
+            "common.pricing.seed_fx_rates.seed_fx_rates",
+            new=MagicMock(return_value=object()),
+        ) as mock_seed,
+        patch(
+            "common.pricing.seed_fx_rates.asyncio.run",
+            side_effect=RuntimeError("DB down"),
+        ),
+    ):
+        assert seed_fx_rates.main() == 1
+    mock_seed.assert_called_once_with("local")
+    assert "Error seeding FX rates" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        "sys.argv", ["common.pricing.seed_fx_rates.py", "--env", "staging"]
+    )
+    with (
+        patch(
+            "common.pricing.seed_fx_rates.seed_fx_rates",
+            new=MagicMock(return_value=object()),
+        ) as mock_seed2,
+        patch("common.pricing.seed_fx_rates.asyncio.run") as mock_run2,
+    ):
+        seed_fx_rates.main()
+    mock_seed2.assert_called_once_with("staging")
+    mock_run2.assert_called_once()
+
+
 def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     """A new AI flag must also be off for deterministic E2E users (finance_report#3454)."""
     from dataclasses import fields
@@ -506,6 +973,39 @@ def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
 
     assert set(AI_OFF_SETTINGS) == {f.name for f in fields(AiSettingsDefaults)}
     assert set(AI_OFF_SETTINGS.values()) == {False}
+
+
+def test_scenario_runner_pin_sends_every_ai_flag_off_and_checks_the_response() -> None:
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        AI_OFF_SETTINGS,
+        ScenarioBenchmarkRunner,
+    )
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    def _client(response: dict[str, Any]) -> Any:
+        class _Client:
+            def patch(self, url: str, **kw: Any) -> Any:
+                sent.append((url, kw["json"]))
+                return MagicMock(status_code=200, json=lambda: response)
+
+        return _Client()
+
+    runner = ScenarioBenchmarkRunner("http://api.test", enable_ai=False)
+    effective = {
+        "enable_ai_reconciliation": False,
+        "enable_ai_classification": False,
+        "auto_accept_ai_suggestions": False,
+        "auto_accept_ai_suggestions_active": False,
+    }
+    runner.pin_explicit_review_path(_client(effective))
+    assert sent == [("/api/users/me/settings", AI_OFF_SETTINGS)]
+
+    # The server keeps AI reconciliation on: the pin must fail, not pass quietly.
+    with pytest.raises(RuntimeError, match="Explicit review path not in effect"):
+        runner.pin_explicit_review_path(
+            _client({**effective, "enable_ai_reconciliation": True})
+        )
 
 
 def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -> None:
@@ -598,6 +1098,233 @@ def test_e2e_server_error_trap_captures_5xx_with_request_id() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP 429 in ai_provider_connectivity records sentinel and fast-fails heavy Z.AI checks."""
+    from common.testing import provider_gate, test_selection
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    artifacts_dir = tmp_path / "hooks"
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
+    monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(
+        return_value=MagicMock(
+            status_code=429, text="provider_rate_limited", headers={}
+        )
+    )
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        with pytest.raises(AssertionError, match="429"):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    gate = provider_gate.read_provider_rate_limit()
+    assert (
+        gate is not None
+        and gate["status_code"] == 429
+        and gate["error_code"] == "provider_rate_limited"
+    )
+
+    # test_selection fast-fails LLM corpora (canary, audit_replay) with JUnit XML, but not deterministic core_e2e.
+    canary_junit = artifacts_dir / "staging_ai_ocr_canary.junit.xml"
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "canary", "--run"],
+            runner=lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("should fast-fail")
+            ),
+        )
+        == 1
+    )
+    assert "provider_rate_limited" in canary_junit.read_text(encoding="utf-8")
+
+    called_stages: list[list[str]] = []
+    assert (
+        test_selection.main(
+            ["--stage", "core_e2e", "--run"],
+            runner=lambda argv, **_kw: (
+                called_stages.append(list(argv)),
+                SimpleNamespace(returncode=0),
+            )[1],
+        )
+        == 0
+    )
+    assert len(called_stages) == 1
+
+    # pdf_corpus_oracle fast-fails without running any live fixture.
+    oracle_report = tmp_path / "pdf_corpus_oracle.json"
+    oracle_summary = tmp_path / "pdf_corpus_oracle_summary.json"
+    monkeypatch.setattr(
+        oracle_mod,
+        "_execute_fixtures",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+    )
+    assert (
+        oracle_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--json-report",
+                str(oracle_report),
+                "--output-summary",
+                str(oracle_summary),
+            ]
+        )
+        == 1
+    )
+    oracle_sum = json.loads(oracle_summary.read_text(encoding="utf-8"))
+    assert oracle_sum["status"] == "FAIL"
+    assert oracle_sum["error_code_counts"] == {"provider_rate_limited": 1}
+    assert "429" in oracle_sum["fail_fast_reason"]
+
+    # run_financial_scenario_benchmark fast-fails without dispatching scenarios.
+    scen_report = tmp_path / "scen.json"
+    scen_summary = tmp_path / "scen_summary.json"
+    monkeypatch.setattr(
+        scen_mod,
+        "_dispatch_cases",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
+    )
+    assert (
+        scen_mod.main(
+            [
+                "--app-url",
+                "http://127.0.0.1:8000",
+                "--case",
+                "1,2",
+                "--json-report",
+                str(scen_report),
+                "--output-summary",
+                str(scen_summary),
+            ]
+        )
+        == 1
+    )
+    scen_sum = json.loads(scen_summary.read_text(encoding="utf-8"))
+    assert scen_sum["status"] == "FAIL"
+    assert scen_sum["error_code_counts"] == {"PROVIDER_RATE_LIMITED": 1}
+
+    # A subsequent healthy ai_provider_connectivity run clears the sentinel.
+    mock_client.post = AsyncMock(
+        return_value=MagicMock(
+            status_code=200,
+            text='event: meta\ndata: {"model_name": "gpt-test"}\n\nevent: delta\ndata: {"text": "ok"}\n\n',
+            headers={"X-Advisor-Metadata": json.dumps({"model": "gpt-test"})},
+        )
+    )
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+    assert provider_gate.read_provider_rate_limit() is None
+
+
+@pytest.mark.asyncio
+async def test_deterministic_worker_smoke_exercises_s3_db_and_extract_run_without_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify deterministic_worker_smoke uploads CSV, reads S3 doc, and polls extract rerun."""
+    from tests.e2e import test_deterministic_worker_smoke as worker_mod
+
+    calls: list[tuple[str, str]] = []
+    uploaded_bytes: list[bytes] = []
+    runs_polls = 0
+
+    class _FakeClient:
+        def __init__(self, **_kw: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def post(self, url: str, **kwargs: Any) -> Any:
+            calls.append(("POST", url))
+            if url.endswith("/api/statements"):
+                _, content, _ = kwargs["files"]["file"]
+                uploaded_bytes.append(content)
+                return MagicMock(
+                    status_code=202,
+                    text='{"id": "stmt-worker-1"}',
+                    json=lambda: {"id": "stmt-worker-1"},
+                )
+            if url.endswith("/api/statements/stmt-worker-1/runs"):
+                assert kwargs["json"] == {"kind": "extract"}
+                return MagicMock(
+                    status_code=202,
+                    text='{"id": "run-ext-2", "kind": "extract", "state": "requested"}',
+                    json=lambda: {
+                        "id": "run-ext-2",
+                        "kind": "extract",
+                        "state": "requested",
+                    },
+                )
+            raise AssertionError(f"Unexpected POST {url}")
+
+        async def get(self, url: str, **_kwargs: Any) -> Any:
+            nonlocal runs_polls
+            calls.append(("GET", url))
+            if url.endswith("/api/statements/stmt-worker-1"):
+                return MagicMock(
+                    status_code=200, text="{}", json=lambda: {"status": "parsed"}
+                )
+            if url.endswith("/api/statements/stmt-worker-1/document"):
+                return MagicMock(status_code=200, content=uploaded_bytes[0])
+            if url.endswith("/api/statements/stmt-worker-1/runs"):
+                runs_polls += 1
+                if runs_polls == 1:
+                    payload = {
+                        "items": [
+                            {
+                                "id": "run-init-1",
+                                "kind": "extract",
+                                "state": "succeeded",
+                            }
+                        ]
+                    }
+                elif runs_polls == 2:
+                    payload = {
+                        "items": [
+                            {"id": "run-ext-2", "kind": "extract", "state": "running"}
+                        ]
+                    }
+                else:
+                    payload = {
+                        "items": [
+                            {
+                                "id": "run-ext-2",
+                                "kind": "extract",
+                                "state": "succeeded",
+                                "error_code": None,
+                            }
+                        ]
+                    }
+                return MagicMock(status_code=200, text="{}", json=lambda p=payload: p)
+            raise AssertionError(f"Unexpected GET {url}")
+
+    monkeypatch.setattr(worker_mod.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(worker_mod.asyncio, "sleep", AsyncMock())
+    await worker_mod.test_staging_deterministic_prefect_worker_smoke(
+        {"Authorization": "Bearer tok-worker"}
+    )
+    assert any(method == "GET" and url.endswith("/document") for method, url in calls)
+    assert any(method == "POST" and url.endswith("/runs") for method, url in calls)
+    assert runs_polls == 3
+
+
 def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> None:
     """#3439: resolve_test_env maps ENVIRONMENT=prod|production to production and
     prod_readonly_smoke fails closed without optional_env bypass."""
@@ -659,3 +1386,14 @@ def test_critical_skip_gate_fails_closed_on_any_skipped_e2e() -> None:
     assert "tests/e2e/test_foo.py::test_bar" in critical_skip_failure_message(
         "tests/e2e/test_foo.py::test_bar"
     )
+
+
+def test_every_e2e_dependency_is_pinned() -> None:
+    lines = [
+        line.strip()
+        for line in (ROOT / "tests/e2e/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert lines and all("==" in line for line in lines), lines

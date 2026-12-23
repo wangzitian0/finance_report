@@ -109,6 +109,18 @@ async def test_upload_statement_duplicate(client: AsyncClient, monkeypatch, stor
     assert (await _post_upload(client, "statement.pdf", b"duplicate-statement")).status_code == status.HTTP_409_CONFLICT
 
 
+async def test_upload_rejects_cross_user_account_id(client: AsyncClient, db, monkeypatch):
+    other_user = await UserFactory.create_async(db)
+    other_account = await AccountFactory.create_async(db, user_id=other_user.id, name="Other User Cash")
+    await db.commit()
+    mock_storage = MagicMock()
+    monkeypatch.setattr("src.routers.statements.StorageService", MagicMock(return_value=mock_storage))
+
+    resp = await _post_upload(client, "statement.pdf", b"content", account_id=other_account.id)
+    assert resp.status_code == status.HTTP_404_NOT_FOUND and resp.json()["detail"] == "Account not found"
+    assert mock_storage.upload_bytes.call_count == 0
+
+
 async def test_upload_ocr_pipeline_source_and_audit_logs(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
     content = b"audit-log-input"
     mock_parse, mock_info = AsyncMock(return_value=None), MagicMock()

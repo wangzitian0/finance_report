@@ -122,6 +122,25 @@ class TestPurge:
             and await _user_exists(db, protected_id)
         )
 
+    async def test_dry_run_and_no_matching_accounts(self, db):
+        await UserFactory.create_async(db, email="real.only@gmail.com")
+        assert ((empty := await purge_test_accounts(db, apply=True)).matched, empty.purged, empty.blocked) == (
+            [],
+            [],
+            [],
+        )
+
+        victim_id = (await UserFactory.create_async(db, email="qa.dry-run@example.com")).id
+        await AccountFactory.create_async(db, user_id=victim_id, name="QA Cash")
+        await db.commit()
+        dry = await purge_test_accounts(db, apply=False)
+        assert (
+            not dry.applied
+            and "qa.dry-run@example.com" in dry.purged
+            and await _user_exists(db, victim_id)
+            and await _count_where(db, Account, Account.user_id == victim_id) == 1
+        )
+
 
 class TestStagingTenantRotation:
     async def test_selection_respects_disposable_prefixes_age_and_allowlist(self, db):

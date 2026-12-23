@@ -21,6 +21,10 @@ from common.testing import (
     test_inventory,
     uc_report,
 )
+import io  # noqa: E402
+import zipfile  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
+from common.testing import board_baseline  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -277,6 +281,62 @@ def test_strongest_proof_counts_only_what_runs_before_merge() -> None:
 
 
 # --- baseline download ------------------------------------------------------
+
+
+def _zip(members: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        for name, text in members.items():
+            bundle.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _fetch(artifacts: dict[int, list[dict]], archive: bytes = b""):
+    def fetch(path: str) -> bytes:
+        if "/workflows/ci.yml/runs?branch=main&event=push" in path:
+            runs = [
+                {
+                    "id": i,
+                    "head_sha": f"{i}abcdef0123456",
+                    "created_at": "2026-05-01T00:00:00Z",
+                }
+                for i in artifacts
+            ]
+            return json.dumps({"workflow_runs": runs}).encode()
+        if path.endswith("/zip"):
+            return archive
+        run_id = int(path.split("/runs/")[1].split("/")[0])
+        return json.dumps({"artifacts": artifacts[run_id]}).encode()
+
+    return fetch
+
+
+def _artifact(artifact_id: int, expired: bool = False) -> dict:
+    return {"id": artifact_id, "name": "test-board", "expired": expired}
+
+
+def test_baseline_is_the_newest_earlier_main_run_and_names_its_commit_and_age(
+    tmp_path: Path, capsys
+) -> None:
+    fetch = _fetch(
+        {
+            9: [_artifact(900)],
+            8: [],
+            7: [_artifact(700, expired=True)],
+            6: [_artifact(600)],
+        },
+        _zip({"uc_report.json": "{}", "../escape": "x"}),
+    )
+    out = tmp_path / "out"
+    argv = ["--repo", "o/r", "--out-dir", str(out), "--current-run", "9"]
+    assert board_baseline.main(argv, fetch, now=datetime(2026, 5, 13, tzinfo=UTC)) == 0
+    said = capsys.readouterr().out
+    assert (
+        "main at 6abcdef0, 12 days old (run 6 of 2026-05-01T00:00:00Z; uc_report.json)"
+        in said
+    )
+    assert [p.name for p in out.iterdir()] == ["uc_report.json"]
+    assert not (tmp_path / "escape").exists()
 
 
 # --- mutation sample --------------------------------------------------------

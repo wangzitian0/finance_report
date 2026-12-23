@@ -12,10 +12,73 @@ import httpx
 import pytest
 
 from tests.benchmarks.oracles import assert_triple_accounting_articulation
+import yaml  # noqa: E402
+from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
+from common.testing.matrix import CORE_E2E_MARKER  # noqa: E402
+from tests.tooling.hook_text import hook_text  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "apps" / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "apps" / "backend"))
+
+
+def test_core_e2e_marker_and_benchmark_manifest() -> None:
+    assert CORE_E2E_MARKER == "(smoke or e2e) and not llm"
+    manifest = RuntimeHooksManifest.from_file(REPO_ROOT / "runtime-hooks.manifest.json")
+    assert "common.testing.test_selection --stage core_e2e --run" in hook_text(
+        manifest, "staging.post"
+    )
+    assert "tests.benchmarks.run_financial_scenario_benchmark" in hook_text(
+        manifest, "scheduled_audit"
+    )
+    bench_manifest = yaml.safe_load(
+        (REPO_ROOT / "tests/fixtures/benchmarks/manifest.yaml").read_text()
+    )
+    assert bench_manifest["version"] == "2.2"
+    assert len(bench_manifest["fixtures"]) == 20
+
+
+def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> (
+    None
+):
+    """Merged from test_sse_chat_and_oracle_resilience: shared `/api/chat` SSE parsing."""
+    from common.testing.sse_chat import ParsedChatStream, parse_chat_sse_stream
+
+    body = (
+        'event: meta\ndata: {"session_id": "s-1", "model_name": "meta-model"}\n\n'
+        'event: delta\ndata: {"text": "Net worth "}\n\n'
+        'event: delta\ndata: {"text": "is SGD 8500.00."}\n\n'
+        "event: done\ndata: {}\n\n"
+    )
+    headers = {
+        "X-Advisor-Metadata": json.dumps(
+            {
+                "citations": [
+                    {"metric": "balance_sheet.total_equity", "value": "8500.00"}
+                ],
+                "actions": [],
+            }
+        ),
+        "X-Model-Name": "header-model",
+    }
+    parsed = parse_chat_sse_stream(body, headers)
+    assert isinstance(parsed, ParsedChatStream)
+    assert parsed.text == "Net worth is SGD 8500.00."
+    assert parsed.session_id == "s-1"
+    assert parsed.model_name == "header-model"
+    assert parsed.advisor_metadata == {
+        "citations": [{"metric": "balance_sheet.total_equity", "value": "8500.00"}],
+        "actions": [],
+    }
+
+    with pytest.raises(RuntimeError, match="AI service temporarily unavailable"):
+        parse_chat_sse_stream(
+            'event: meta\ndata: {"session_id": "s-2"}\n\n'
+            'event: error\ndata: {"error": "AI service temporarily unavailable."}\n\n'
+        )
+    plain = parse_chat_sse_stream("Plain text response", {"x-model-name": "m1"})
+    assert plain.text == "Plain text response"
+    assert plain.model_name == "m1"
 
 
 def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_statements(
@@ -1070,3 +1133,47 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
     )
     assert not ni_verdict.passed
     assert ni_verdict.recorded_delta >= Decimal("5200.00")
+
+
+def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -> None:
+    """_RetryingOracleClient retries transient socket disconnects on GET/DELETE with Connection: close."""
+    import tests.benchmarks.pdf_corpus_oracle as oracle_mod
+
+    monkeypatch.setattr(oracle_mod, "_ORACLE_RETRY_BACKOFFS", (0.0, 0.0))
+    get_headers: list[dict[str, Any]] = []
+    get_calls = 0
+
+    class _FakeInner:
+        headers = httpx.Headers({})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def get(self, url: str, **kwargs: Any) -> httpx.Response:
+            nonlocal get_calls
+            get_calls += 1
+            get_headers.append(dict(kwargs.get("headers") or {}))
+            if get_calls == 1:
+                raise httpx.RemoteProtocolError(
+                    "Server disconnected without sending a response."
+                )
+            return httpx.Response(200, json={"ok": True})
+
+        def delete(self, url: str, **kwargs: Any) -> httpx.Response:
+            if not kwargs.get("headers", {}).get("Connection"):
+                raise httpx.ReadError("reset")
+            return httpx.Response(204)
+
+        def post(self, url: str, **kwargs: Any) -> httpx.Response:
+            raise httpx.RemoteProtocolError("non-idempotent")
+
+    with oracle_mod._RetryingOracleClient(_FakeInner()) as client:  # type: ignore[arg-type]
+        resp = client.get("/api/statements/1")
+        assert resp.status_code == 200 and get_calls == 2
+        assert get_headers == [{}, {"Connection": "close"}]
+        assert client.delete("/api/statements/1").status_code == 204
+        with pytest.raises(httpx.RemoteProtocolError):
+            client.post("/api/statements")

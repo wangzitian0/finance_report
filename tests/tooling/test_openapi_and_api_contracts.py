@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 from common.platform import api_response_vectors as arv_impl
+from common.platform import generate_api_reference
 from common.platform import generate_openapi_spec as gen
+from common.testing import preflight
 
 
 def test_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
@@ -108,3 +110,18 @@ def test_api_response_vectors_committed_and_cli(
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != backend_root])
     importlib.reload(arv_impl)
     assert backend_root in sys.path
+
+
+def test_a_stale_or_missing_api_reference_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    gate = next(c for c in preflight.CHECKS if c.name == "api-reference")
+    assert any("--check" in command for command in gate.commands)
+    monkeypatch.setattr(generate_api_reference, "generate", lambda: "# API\n")
+    target = tmp_path / "api.md"
+    check = ["--output", str(target), "--check"]
+    assert generate_api_reference.main(check) == 1
+    target.write_text("# Old\n", encoding="utf-8")
+    assert generate_api_reference.main(check) == 1
+    target.write_text("# API\n", encoding="utf-8")
+    assert generate_api_reference.main(check) == 0

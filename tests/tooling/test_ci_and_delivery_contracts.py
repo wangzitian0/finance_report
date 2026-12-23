@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import re
+import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from textwrap import dedent
 from typing import Any
@@ -27,8 +29,18 @@ from common.meta.extension import migration_risk  # noqa: E402
 from common.testing import change_classifier as classifier  # noqa: E402
 from common.testing import preflight  # noqa: E402
 from common.testing.change_classifier import classify_changed_paths  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
+from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
+from tests.tooling.hook_text import hook_text  # noqa: E402
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+PYPROJECT = BACKEND / "pyproject.toml"
+
+
+def _lint_steps() -> list[dict]:
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    return workflow["jobs"]["lint"]["steps"]
 
 
 def _paths_read_by(files: list[Path], pattern: str) -> set[str]:
@@ -92,6 +104,223 @@ def _tooling_read_paths() -> set[str]:
 # ---------------------------------------------------------------------------
 # Preflight gates
 # ---------------------------------------------------------------------------
+
+
+def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
+    """"""
+    assert preflight.TIERS == ("static",)
+    assert {c.name for c in preflight.CHECKS} == {
+        "migration-risk",
+        "backend-format",
+        "env-manifests",
+        "openapi-spec",
+        "api-types",
+        "api-reference",
+        "toolchain-contract",
+        "lockfile-registry",
+        "runtime-hooks-manifest",
+        "frontend-static",
+    }
+    assert all(c.tier == "static" for c in preflight.CHECKS)
+
+    assert "toolchain-contract" in {
+        c.name
+        for c in preflight.select_checks([".github/workflows/ci.yml"], tier="static")
+    }
+    assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} == {
+        "backend-format",
+        "openapi-spec",
+        "api-reference",
+    }
+    assert "migration-risk" in {
+        c.name
+        for c in preflight.select_checks(["apps/backend/migrations/versions/0099_x.py"])
+    }
+    assert {
+        c.name for c in preflight.select_checks(["apps/backend/src/config.py"])
+    } >= {
+        "env-manifests",
+        "backend-format",
+    }
+    assert {c.name for c in preflight.select_checks([".env.example"])} == {
+        "env-manifests",
+    }
+    assert {
+        c.name for c in preflight.select_checks(["apps/frontend/src/app/layout.tsx"])
+    } == {
+        "frontend-static",
+    }
+    assert preflight.select_checks(["AGENTS.md"]) == []
+    assert {
+        c.name for c in preflight.select_checks(["apps/backend/tests/unit/test_x.py"])
+    } == {
+        "backend-format",
+    }
+    assert {
+        c.name for c in preflight.select_checks(["runtime-hooks.manifest.json"])
+    } == {
+        "env-manifests",
+        "runtime-hooks-manifest",
+    }
+    assert "migration-risk" in {
+        c.name
+        for c in preflight.select_checks(["common/meta/data/migration-risk.yaml"])
+    }
+    assert "backend-format" in {
+        c.name for c in preflight.select_checks(["apps/backend/pyproject.toml"])
+    }
+    assert "env-manifests" in {
+        c.name
+        for c in preflight.select_checks(["common/runtime/required-env.generated.json"])
+    }
+    assert "toolchain-contract" in {
+        c.name for c in preflight.select_checks([".nvmrc", ".npmrc"])
+    }
+    assert "frontend-static" in {
+        c.name
+        for c in preflight.select_checks(
+            [
+                "apps/frontend/src/app/layout.tsx",
+                "apps/frontend/next.config.mjs",
+                "apps/frontend/.eslintrc.json",
+            ]
+        )
+    }
+    assert {"openapi-spec", "api-types"} <= {
+        c.name for c in preflight.select_checks(["apps/frontend/openapi.json"])
+    }
+    assert "api-types" in {
+        c.name for c in preflight.select_checks(["common/platform/check_api_types.py"])
+    }
+    assert len(
+        preflight.select_checks(["common/testing/preflight.py"], tier="static")
+    ) == len(preflight.CHECKS)
+    assert preflight.select_checks(["Makefile"]) == []
+    assert preflight.select_checks([]) == []
+
+    changed = ["apps/backend/src/main.py", "apps/frontend/src/app/layout.tsx"]
+    assert preflight.select_checks(changed, tier="static") == preflight.select_checks(
+        changed, tier="full"
+    )
+    with pytest.raises(ValueError):
+        preflight.select_checks(["common/x.py"], tier="bogus")
+
+    optional_watch_paths = {".env", "package-lock.json"}
+    missing = [
+        f"{check.name}:{glob}"
+        for check in preflight.CHECKS
+        for glob in check.globs
+        if "*" not in glob
+        and "?" not in glob
+        and not glob.endswith("/")
+        and glob not in optional_watch_paths
+        and not (ROOT / glob).exists()
+    ]
+    assert missing == [], f"Broken literal watch path(s) in preflight.CHECKS: {missing}"
+
+
+def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
+    """"""
+    by_name = {c.name: c for c in preflight.CHECKS}
+    assert by_name["openapi-spec"].globs == (
+        *preflight.OPENAPI_INPUT_GLOBS,
+        "apps/frontend/openapi.json",
+        "common/platform/generate_openapi_spec.py",
+    )
+    assert by_name["backend-format"].cwd == "apps/backend"
+    assert by_name["frontend-static"].cwd == "apps/frontend"
+    assert by_name["frontend-static"].commands == (
+        ("npm", "run", "lint"),
+        ("npm", "run", "typecheck"),
+    )
+    api_types_cmds = [
+        c.name
+        for c in preflight.CHECKS
+        if any("check_api_types" in " ".join(cmd) for cmd in c.commands)
+    ]
+    assert api_types_cmds == ["api-types"]
+
+    ran_cmds: list[list[str]] = []
+    assert (
+        preflight.run(
+            [
+                "--changed",
+                "apps/backend/src/main.py",
+                "apps/frontend/src/app/layout.tsx",
+            ],
+            runner=lambda argv, _c: ran_cmds.append(list(argv)) or 0,
+        )
+        == 0
+    )
+    assert sum(1 for argv in ran_cmds if "check_api_types" in " ".join(argv)) == 0
+
+    api_ran_cmds: list[list[str]] = []
+    assert (
+        preflight.run(
+            ["--changed", "apps/frontend/openapi.json"],
+            runner=lambda argv, _c: api_ran_cmds.append(list(argv)) or 0,
+        )
+        == 0
+    )
+    assert sum(1 for argv in api_ran_cmds if "check_api_types" in " ".join(argv)) == 1
+
+    for check in preflight.CHECKS:
+        for command in check.commands:
+            if len(command) >= 3 and command[0] == preflight.PY and command[1] == "-m":
+                mod = command[2]
+                if mod.startswith(("common.", "tests.")):
+                    rel_mod = f"{mod.replace('.', '/')}.py"
+                    mod_path = ROOT / rel_mod
+                    assert mod_path.exists(), f"{check.name}: missing {mod_path}"
+
+    steps = _lint_steps()
+    names = [step.get("name", "") for step in steps]
+    matching = [
+        i
+        for i, step in enumerate(steps)
+        if "common.testing.preflight" in step.get("run", "")
+    ]
+    assert len(matching) == 1
+    lint_preflight_step = steps[matching[0]]
+    lint_run = str(lint_preflight_step["run"])
+    assert "--tier=static --ci" in lint_run and "--tier=static --all --ci" in lint_run
+    assert names.index("Set up backend environment") < matching[0]
+    assert names.index("Set up frontend environment") < matching[0]
+    assert "if" not in lint_preflight_step and not lint_preflight_step.get(
+        "continue-on-error"
+    )
+
+    referenced: set[str] = set()
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        referenced.update(
+            re.findall(
+                r"common\.testing\.preflight[^\n]*?--only[= ]([A-Za-z0-9_-]+)",
+                workflow.read_text(encoding="utf-8"),
+            )
+        )
+    assert referenced <= set(by_name), sorted(referenced - set(by_name))
+
+
+def test_testing_toolchain_3_backend_format_and_precommit_parity() -> None:
+    """"""
+    backend_format = next(c for c in preflight.CHECKS if c.name == "backend-format")
+    assert backend_format.commands == (
+        (preflight.PY, "-m", "ruff", "check", "src", "tests"),
+        (preflight.PY, "-m", "ruff", "format", "--check", "src", "tests"),
+    )
+    precommit = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    assert (
+        "uv run --project apps/backend python -m common.testing.preflight --gate env-manifests"
+        in precommit
+    )
+    assert "check_env_keys.py" not in precommit
+    assert "cd apps/backend && uv run --frozen ruff check src tests" in precommit
+    assert (
+        "cd apps/backend && uv run --frozen ruff format src tests --check" in precommit
+    )
+    assert "ruff-pre-commit" not in precommit
+    assert "validate_schemas.py" not in precommit
+    assert "mirrors-mypy" not in precommit
 
 
 def test_testing_preflight_3_run_list_cli_changed_files_and_only(
@@ -240,6 +469,93 @@ def test_testing_preflight_3_run_list_cli_changed_files_and_only(
     with pytest.raises(SystemExit) as bad_gate:
         preflight.run(["--gate", "no-such-gate"])
     assert bad_gate.value.code == 2
+
+
+def test_preflight_ci_logging_quiet_timeout_and_child_env(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pass_check = preflight.Check(
+        name="test-pass",
+        tier="static",
+        globs=("*.py",),
+        commands=(("echo", "ok"),),
+        why="pass",
+    )
+    res = preflight.run_checks([pass_check], runner=lambda _a, _c: 0, ci=True)
+    assert len(res) == 1 and res[0].ok
+    out = capsys.readouterr().out
+    assert (
+        "::group::Gate [static] test-pass" in out
+        and "::endgroup::" in out
+        and "::error::" not in out
+    )
+
+    fail_check = preflight.Check(
+        name="test-fail",
+        tier="static",
+        globs=("*.py",),
+        commands=(("echo", "fail"),),
+        why="fail why",
+    )
+    fres = preflight.run_checks([fail_check], runner=lambda _a, _c: 1, ci=True)
+    assert not fres[0].ok
+    fout = capsys.readouterr().out
+    assert "::error::Gate test-fail failed: fail why" in fout
+
+    assert (
+        preflight.run(
+            ["--tier=static", "--quiet", "--changed", "toolchain.toml"],
+            runner=lambda _a, _c: 0,
+        )
+        == 0
+    )
+    qout = capsys.readouterr().out
+    assert (
+        "preflight: all" in qout
+        and "preflight: running" not in qout
+        and "[ok]" not in qout
+    )
+
+    assert (
+        preflight.run(
+            ["--tier=static", "-q", "--changed", "toolchain.toml"],
+            runner=lambda _a, _c: 1,
+        )
+        == 1
+    )
+    assert "FAIL" in capsys.readouterr().out
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(
+                a[0], 0, stdout="clean\n", stderr=""
+            ),
+        )
+        assert preflight._default_quiet_runner(["echo"], cwd="/tmp") == 0
+        cap = capsys.readouterr()
+        assert cap.out == "" and cap.err == ""
+
+        mp.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(
+                a[0], 1, stdout="err line\n", stderr="warn\n"
+            ),
+        )
+        assert preflight._default_quiet_runner(["x"], cwd="/tmp") == 1
+        cap2 = capsys.readouterr()
+        assert "err line" in cap2.out and "warn" in cap2.err
+
+        def _timeout(*args, **_kw):
+            raise subprocess.TimeoutExpired(cmd=args[0], timeout=180)
+
+        mp.setattr(subprocess, "run", _timeout)
+        assert preflight._default_runner(["sleep", "9"], cwd="/tmp") == 124
+        assert "timed out after 180s" in capsys.readouterr().out
+        assert preflight._default_quiet_runner(["sleep", "9"], cwd="/tmp") == 124
+        assert "timed out after 180s" in capsys.readouterr().out
 
 
 def test_preflight_mutation_guard_pytest_changed_and_static_cache(
@@ -595,6 +911,147 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """"""
+    manifest = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")
+    audit_cmd = hook_text(manifest, "scheduled_audit")
+    for corpus in ("canary", "audit_replay"):
+        assert (
+            f"common.testing.test_selection --stage staging_ai_ocr --corpus {corpus} --run"
+            in audit_cmd
+        )
+    staging_cmd = hook_text(manifest, "staging.post")
+    assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
+    assert "staging_ai_ocr" not in staging_cmd
+    assert "test_ai_provider_connectivity.py" not in staging_cmd
+    assert "test_ai_provider_connectivity.py" in audit_cmd
+    assert "test_deterministic_worker_smoke.py" in staging_cmd
+    assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
+
+    core_selection = set(matrix.core_e2e_selection())
+    # Preview checks the deploy only: CI ran the journeys against the images (#3479).
+    preview_cmd = hook_text(manifest, "preview.post")
+    assert "common.testing.test_selection" not in preview_cmd
+    assert "test_deterministic_worker_smoke.py" not in preview_cmd
+    assert core_selection.isdisjoint(
+        {
+            "tests/e2e/test_market_data_price_paths.py",
+            "tests/e2e/test_production_readonly_smoke.py",
+        }
+    )
+
+    replay_files = set(matrix.audit_replay_files())
+    deterministic_journeys = {
+        "tests/e2e/test_transfer_processing_journey.py",
+        "tests/e2e/test_opening_balance_browser_journey.py",
+        "tests/e2e/test_sparse_then_fill_journey.py",
+        "tests/e2e/test_confidence_metrics_journey.py",
+    }
+    assert deterministic_journeys <= core_selection
+    assert core_selection.isdisjoint(replay_files)
+
+    canary = set(matrix.canary_files())
+    assert list(matrix.canary_files()) == matrix.CANARY_FILES
+    assert canary & replay_files == set()
+    assert canary | replay_files == set(matrix.gate_files())
+    heavy_audit_journeys = (
+        "tests/e2e/test_assistant_chat_journey.py",
+        "tests/e2e/test_gxs_browser_journey.py",
+        "tests/e2e/test_four_asset_net_worth_golden_path.py",
+    )
+    assert all(h in replay_files and h not in canary for h in heavy_audit_journeys)
+    assert matrix.AUDIT_REPLAY_OVERLAP_FILES.isdisjoint(replay_files)
+
+    with pytest.raises(SystemExit, match="Unknown corpus"):
+        matrix.corpus_files("unknown")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            matrix,
+            "E2E_ROWS",
+            (
+                SimpleNamespace(
+                    file="tests/e2e/test_gxs_browser_journey.py",
+                    needs=(matrix.NEEDS_LLM_PROVIDER,),
+                ),
+                SimpleNamespace(
+                    file="tests/e2e/test_ai_provider_connectivity.py",
+                    needs=(matrix.NEEDS_LLM_PROVIDER,),
+                ),
+                SimpleNamespace(file="tests/e2e/test_not_llm.py", needs=()),
+            ),
+        )
+        assert matrix.gate_files() == [
+            "tests/e2e/test_gxs_browser_journey.py",
+        ]
+        with pytest.raises(
+            SystemExit, match="Canary files are not in the derived AI/OCR corpus"
+        ):
+            matrix.canary_files()
+
+    new_heavy = "tests/e2e/test_hypothetical_new_heavy_proof.py"
+    with monkeypatch.context() as mp:
+        original_gate_files = matrix.gate_files
+        mp.setattr(
+            matrix,
+            "gate_files",
+            lambda: sorted(set(original_gate_files()) | {new_heavy}),
+        )
+        assert new_heavy in set(matrix.audit_replay_files())
+        assert new_heavy not in set(matrix.canary_files())
+
+    calls: list[list[str]] = []
+
+    def _fake_run(argv: list[str], **_kw):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0)
+
+    artifacts_dir = tmp_path / "hook_artifacts"
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "audit_replay", "--run"],
+            runner=_fake_run,
+        )
+        == 0
+    )
+    assert (
+        f"--junitxml={artifacts_dir / 'staging_ai_ocr_audit_replay.junit.xml'}"
+        in calls[-1]
+    )
+    assert artifacts_dir.is_dir()
+
+    explicit = tmp_path / "custom" / "result.xml"
+    assert (
+        test_selection.main(
+            ["--stage", "core_e2e", "--run", "--junit-path", str(explicit)],
+            runner=_fake_run,
+        )
+        == 0
+    )
+    assert f"--junitxml={explicit}" in calls[-1] and explicit.parent.is_dir()
+
+    monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run
+        )
+        == 0
+    )
+    assert not any(arg.startswith("--junitxml=") for arg in calls[-1])
+
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "all", "--run"], runner=_fake_run
+        )
+        == 0
+    )
+    assert f"--junitxml={artifacts_dir / 'staging_ai_ocr.junit.xml'}" in calls[-1]
+
+
 # ---------------------------------------------------------------------------
 # Migration risk and CI
 # ---------------------------------------------------------------------------
@@ -754,6 +1211,109 @@ def test_migration_risk_contract_classification_and_ci(
     assert "Status: fail" in capsys.readouterr().err
 
 
+def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
+    """Verify ruff format configuration and preflight backend-format gate."""
+    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    fmt_cfg = pyproject.get("tool", {}).get("ruff", {}).get("format", {})
+    excluded = fmt_cfg.get("exclude", [])
+    assert "src/**" not in excluded and "tests/**" not in excluded
+    lint_ignore = (
+        pyproject.get("tool", {}).get("ruff", {}).get("lint", {}).get("ignore", [])
+    )
+    assert "E401" not in lint_ignore and "E702" not in lint_ignore
+    assert any(c.name == "backend-format" for c in preflight.CHECKS)
+
+
+def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
+    """#3404/#3408: GHCR :buildcache, written on main and dispatch, read by non-fork PRs."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert "backend-coverage-gate" not in workflow["jobs"]
+    assert "backend-coverage-gate" not in workflow["jobs"]["finish"]["needs"]
+    job = workflow["jobs"]["browser-e2e-smoke"]
+
+    login_step = next(
+        s for s in job["steps"] if s.get("name") == "Log in to Container registry"
+    )
+    login_if = str(login_step["if"])
+    assert (
+        "github.event.pull_request.head.repo.full_name == github.repository" in login_if
+    )
+    assert "github.event_name != 'pull_request'" in login_if
+
+    env = next(
+        s for s in job["steps"] if "image_stack.sh start" in str(s.get("run", ""))
+    )["env"]
+    assert env["CACHE_READ"] == f"${{{{ {login_if} }}}}"
+    # The cache is written by its own job: this one runs the change's code on the
+    # runner, so it holds no registry write token.
+    assert "CACHE_WRITE" not in env
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    cache = workflow["jobs"]["image-cache"]
+    assert cache["if"] == "needs.changes.outputs.publish_images == 'true'"
+    assert cache["permissions"] == {"contents": "read", "packages": "write"}
+    assert any("image_stack.sh cache" in str(s.get("run", "")) for s in cache["steps"])
+    # Its failure must not turn the run of a verified commit red.
+    assert cache["continue-on-error"] is True
+    writers = {
+        name
+        for name, each in workflow["jobs"].items()
+        if (each.get("permissions") or {}).get("packages") == "write"
+    }
+    assert writers == {"publish-images", "image-cache"}
+
+    for path in (
+        *classifier.IMAGE_BUILD_EXACT,
+        *(f"{p}entrypoint.sh" for p in classifier.IMAGE_BUILD_PREFIXES),
+    ):
+        res = classify_changed_paths([path])
+        if path.startswith("apps/backend/"):
+            assert res.backend_required is True and res.frontend_changed is False, path
+        elif path.startswith("apps/frontend/"):
+            assert res.frontend_changed is True and res.backend_required is False, path
+
+
+def test_frontend_env_action_and_check_api_types_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """check_api_types fails closed when pinned openapi-typescript binary is missing."""
+    from common.platform import check_api_types
+
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    for job_name in (
+        "lint",
+        "frontend-vitest",
+    ):
+        job_steps = workflow["jobs"][job_name]["steps"]
+        setup_steps = [
+            s
+            for s in job_steps
+            if isinstance(s, dict)
+            and s.get("uses") == "./.github/actions/setup-frontend-env"
+        ]
+        assert len(setup_steps) == 1, f"{job_name} must use setup-frontend-env once"
+        if job_name == "lint":
+            assert setup_steps[0].get("if") == (
+                "needs.changes.outputs.frontend_changed == 'true' "
+                "|| needs.changes.outputs.openapi_inputs_changed == 'true' "
+                "|| github.event_name != 'pull_request'"
+            )
+
+    assert "frontend-vitest" in ci_lanes.plan_lanes(
+        classify_changed_paths(["docs/x.md", "apps/frontend/src/lib/api.ts"]),
+        event_name="pull_request",
+        ref="refs/pull/1/merge",
+    )
+
+    with pytest.raises(FileNotFoundError, match="npm --prefix apps/frontend ci"):
+        check_api_types._openapi_typescript_cmd(
+            tmp_path, tmp_path / "openapi.json", tmp_path / "out.ts"
+        )
+
+    monkeypatch.setattr(check_api_types, "FRONTEND_DIR", tmp_path)
+    assert check_api_types.main() == 1
+    assert "Missing pinned openapi-typescript binary" in capsys.readouterr().err
+
+
 def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     """install-infra2-sdk caches the wheel on common/runtime/sdk_pin.py output and enforces sha256sum."""
     action_text = (ROOT / ".github/actions/install-infra2-sdk/action.yml").read_text(
@@ -768,6 +1328,31 @@ def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     install_step = next(s for s in steps if "pip install" in str(s.get("run", "")))
     install_run = str(install_step["run"])
     assert install_run.index("sha256sum --check") < install_run.index("pip install")
+
+
+def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
+    """docs.yml builds on main docs/board/workflow changes, 4h schedule, and dispatch with backend env."""
+    raw = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+    docs = yaml.safe_load(raw)
+    on_cfg = docs.get("on", docs.get(True))
+    assert "workflow_run" not in on_cfg
+    assert on_cfg["push"]["branches"] == ["main"]
+    assert on_cfg["push"]["paths"] == [
+        "docs/**",
+        "mkdocs.yml",
+        "tests/fixtures/benchmarks/ratchet_policy.json",
+        "runtime-hooks.manifest.json",
+        ".github/workflows/docs.yml",
+    ]
+    assert "schedule" not in on_cfg
+    assert "INFRA2_PAT" not in raw and "--infra2-repo" not in raw
+    assert "workflow_dispatch" in on_cfg
+    assert "if" not in docs["jobs"]["build"]
+    assert any(
+        s.get("uses") == "./.github/actions/setup-backend-env"
+        for s in docs["jobs"]["build"]["steps"]
+        if isinstance(s, dict)
+    )
 
 
 def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
@@ -977,3 +1562,89 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
         if isinstance(s, dict)
     )
     assert "--ignore=tests/schema_migrations" in backend_run
+
+
+def _pytest_arguments(job: str, root_argument: str) -> list[str]:
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    script = "\n".join(
+        str(step.get("run", "")) for step in workflow["jobs"][job]["steps"]
+    ).replace("\\\n", " ")
+    [command] = [
+        line for line in script.splitlines() if f"pytest {root_argument} " in line
+    ]
+    words = shlex.split(command)
+    return words[words.index("pytest") + 1 :]
+
+
+def test_every_backend_test_is_selected_by_a_ci_job() -> None:
+    """A test no job selects passes by not running: pin the two commands and the marks."""
+    assert _pytest_arguments("backend", "tests") == [
+        "tests",
+        "-n",
+        "auto",
+        "-v",
+        "-m",
+        "not e2e and not integration",
+        "--ignore=tests/integration",
+        "--ignore=tests/schema_migrations",
+        "${COV_ARGS[@]}",
+        "--dist",
+        "load",
+        "--junit-xml=test-results/backend.xml",
+    ]
+    assert _pytest_arguments("backend-integration", "tests/integration") == [
+        "tests/integration",
+        "-n",
+        "auto",
+        "-v",
+        "--override-ini",
+        "addopts=",
+        "-m",
+        "integration",
+        "${COV_ARGS[@]}",
+        "--dist",
+        "load",
+        "--junit-xml=test-results/backend-integration.xml",
+    ]
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "PYTEST_ADDOPTS" not in workflow_text
+    for added in re.findall(r"COV_ARGS=\(([^)]*)\)", workflow_text):
+        assert all(
+            word == "--no-cov" or word.startswith("--cov") for word in added.split()
+        ), added
+    pytest_options = tomllib.loads(
+        (BACKEND / "pyproject.toml").read_text(encoding="utf-8")
+    )["tool"]["pytest"]["ini_options"]
+    assert pytest_options["addopts"] == [
+        "-v",
+        "-ra",
+        "-m",
+        "not e2e and not integration",
+    ]
+    assert pytest_options["testpaths"] == ["tests"]
+    assert pytest_options["python_files"] == ["test_*.py"]
+    for conftest in (BACKEND / "tests").rglob("conftest.py"):
+        text = conftest.read_text(encoding="utf-8")
+        assert "collect_ignore" not in text and "pytest_ignore_collect" not in text
+
+    runs_nowhere = []
+    for path in sorted((BACKEND / "tests").rglob("test_*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        journey = path.is_relative_to(BACKEND / "tests" / "integration")
+        nodes, _ = test_inventory.scan_source(
+            relative, path.read_text(encoding="utf-8")
+        )
+        runs_nowhere += [
+            f"{relative}::{node.name}"
+            for node in nodes
+            if ("integration" in node.markers) is not journey or "e2e" in node.markers
+        ]
+    assert runs_nowhere == []
+
+
+def test_the_money_journey_runs_before_merge() -> None:
+    """The multi-month money journey must fail a pull request, not first a deploy."""
+    selected = matrix.ci_browser_smoke_selection()
+    assert "tests/e2e/test_sparse_then_fill_journey.py" in selected
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in selected
+    assert "tests/e2e/test_production_readonly_smoke.py" not in selected
