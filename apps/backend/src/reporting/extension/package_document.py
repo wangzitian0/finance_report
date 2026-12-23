@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -240,6 +241,7 @@ def _package_notes(
     *,
     balance_sheet: BalanceSheetResponse,
     include_restricted: bool,
+    untyped_holdings: Sequence[str] = (),
 ) -> PersonalReportPackageNotesResponse:
     any_score_note = (
         "At the time of this package the system accepts AI suggestions at any score for this user. "
@@ -283,6 +285,8 @@ def _package_notes(
             ),
         }
     )
+    if untyped_holdings:
+        notes.append(_untyped_holdings_note(untyped_holdings))
     return PersonalReportPackageNotesResponse.model_validate({**PERSONAL_REPORT_PACKAGE_NOTES, "notes": notes})
 
 
@@ -473,40 +477,42 @@ def _policy_blockers(policy: Any) -> list[PersonalReportPackageReadinessBlocker]
 _NAMED_IN_BLOCKER = 10
 
 
-def _named(names: list[str]) -> str:
+def _named(names: Sequence[str]) -> str:
     """List up to ten names, then count the rest."""
     rest = len(names) - _NAMED_IN_BLOCKER
     return ", ".join(names[:_NAMED_IN_BLOCKER]) + (f" and {rest} more" if rest > 0 else "")
 
 
-def _classification_blockers(
-    unclassified_accounts: list[str], untyped_holdings: list[str]
-) -> list[PersonalReportPackageReadinessBlocker]:
+def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalReportPackageReadinessBlocker]:
     """What a person still has to classify before every amount is on its right line."""
-    blockers = []
-    if unclassified_accounts:
-        blockers.append(
-            _blocker(
-                "account_nature_unclassified",
-                "Set the nature of these accounts so the report puts them on the right lines: "
-                f"{_named(unclassified_accounts)}.",
-                label="Unclassified accounts",
-                count=len(unclassified_accounts),
-                href="/settings?tab=accounts",
-            )
+    if not unclassified_accounts:
+        return []
+    return [
+        _blocker(
+            "account_nature_unclassified",
+            "Set the nature of these accounts so the report puts them on the right lines: "
+            f"{_named(unclassified_accounts)}.",
+            label="Unclassified accounts",
+            count=len(unclassified_accounts),
+            href="/settings?tab=accounts",
         )
-    if untyped_holdings:
-        blockers.append(
-            _blocker(
-                "position_asset_type_missing",
-                "No statement states the asset type of these holdings, so they stay on the securities line: "
-                f"{_named(untyped_holdings)}.",
-                label="Holdings without an asset type",
-                count=len(untyped_holdings),
-                href="/portfolio",
-            )
-        )
-    return blockers
+    ]
+
+
+def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
+    """Say which holdings have no asset type. It never blocks: the app cannot state the type of a holding."""
+    return {
+        "note_id": "holding-asset-type-unknown",
+        "label": "Holdings Of Unknown Asset Type",
+        "owner_domain": "portfolio",
+        "basis": "statement_position_asset_type",
+        "source_state": "asset_type_not_stated",
+        "applies_to_sections": ["balance_sheet"],
+        "disclosure": (
+            "No statement states the asset type of these holdings, so they are on the securities line: "
+            f"{_named(identifiers)}."
+        ),
+    }
 
 
 _FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
@@ -728,6 +734,8 @@ class _PackageEvaluation:
     sections: PersonalReportPackageSections
     input_manifest: list[PersonalReportPackageTraceManifestEntry]
     readiness: PersonalReportPackageReadinessResponse
+    #: Holdings on the balance sheet whose asset type no statement states. The notes name them.
+    untyped_holdings: list[str]
 
 
 class PackageAssembler:
@@ -763,7 +771,10 @@ class PackageAssembler:
         sections = ev.sections
         sections.traceability_appendix = await _traceability_appendix(ev.contributions)
         sections.notes = _package_notes(
-            sdp, balance_sheet=sections.balance_sheet, include_restricted=include_restricted
+            sdp,
+            balance_sheet=sections.balance_sheet,
+            include_restricted=include_restricted,
+            untyped_holdings=ev.untyped_holdings,
         )
         context = PersonalReportPackageContext(
             framework_id=framework_id,
@@ -993,9 +1004,7 @@ class PackageAssembler:
                 as_of_date=as_of_date,
                 placing_categories=PLACING_CATEGORIES,
             )
-            classification_blockers = _classification_blockers(
-                [account.name for account in unclassified], sorted(untyped_holdings)
-            )
+            classification_blockers = _classification_blockers([account.name for account in unclassified])
             readiness = self._readiness(
                 policy=policy,
                 coverage=coverage,
@@ -1020,6 +1029,7 @@ class PackageAssembler:
                 sections=sections,
                 input_manifest=input_manifest,
                 readiness=readiness,
+                untyped_holdings=sorted(untyped_holdings),
             )
 
     async def _emit_package_decision(

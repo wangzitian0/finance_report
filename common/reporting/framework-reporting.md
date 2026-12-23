@@ -41,5 +41,5 @@ The matrix above still fills the policy metadata of a frozen package (decisions,
 ## AI Boundary, Readiness Blockers & L1 Registry
 
 - AI suggestions enter trusted output only as structured fields (`source anchor`, `confidence tier`, `review state`, `policy field name`, `accepted value`); reporting `must never calculate trusted monetary totals from free-form AI text`.
-- `Framework-aware report readiness must block trusted output` on `unsupported_framework`, `missing_framework_policy_result`, `unsupported_policy_domain`, `framework_policy_missing_dimensions`, `framework_ai_suggestion_unreviewed`, `missing_valuation_basis`, `stale_market_data` (> 90 days), `account_nature_unclassified`, or `position_asset_type_missing`.
+- `Framework-aware report readiness must block trusted output` on `unsupported_framework`, `missing_framework_policy_result`, `unsupported_policy_domain`, `framework_policy_missing_dimensions`, `framework_ai_suggestion_unreviewed`, `missing_valuation_basis`, `stale_market_data` (> 90 days), or `account_nature_unclassified`.
 - Central L1 registry (`common/reporting/readme.md`) maps L2 categories deterministically to statement lines (`GET /api/reports/package`).
