@@ -148,9 +148,13 @@ from src.reconciliation.extension.correction_service import (
     lookup_exact_correction_priors,
     record_correction,
 )
+from src.reconciliation.base.category_table import CATEGORY_TABLE, CategoryDefinition
 from src.reconciliation.extension.prompts.classification import (
     CLASSIFICATION_PROMPT_TEMPLATE_VERSION,
+    OWN_ACCOUNT_LIMIT,
+    OwnAccountLine,
     StatementClassificationContext,
+    own_account_data,
 )
 from src.reconciliation.extension.transaction_classification import (
     CLASSIFICATION_PARALLEL_BATCHES,
@@ -180,6 +184,7 @@ from src.reconciliation.extension.transaction_classification import (
     promote_drafts_for_auto_accept,
     propose_categories,
     record_classification_feedback,
+    rendered_category_table,
     settle_drafts,
     settle_drafts_after_posting,
     summarize_outcomes,
@@ -196,7 +201,13 @@ __all__ = [
     "BatchMatchDecisionResult",
     "CLASSIFICATION_PARALLEL_BATCHES",
     "CLASSIFICATION_PHASE_DEADLINE_SECONDS",
+    "CATEGORY_TABLE",
     "CLASSIFICATION_PROMPT_TEMPLATE_VERSION",
+    "CategoryDefinition",
+    "OWN_ACCOUNT_LIMIT",
+    "OwnAccountLine",
+    "own_account_data",
+    "rendered_category_table",
     "CategoryProposal",
     "CheckResolutionAction",
     "CheckStatus",

@@ -28,6 +28,8 @@ export const TRANSACTION_CATEGORIES = [
   { value: "EDUCATION", label: "Education", direction: "OUT" },
   { value: "INSURANCE", label: "Insurance", direction: "OUT" },
   { value: "FEES", label: "Fees", direction: "OUT" },
+  { value: "INTEREST_EXPENSE", label: "Interest Expense", direction: "OUT" },
+  { value: "INCOME_TAX", label: "Income Tax", direction: "OUT" },
   { value: "OTHER_EXPENSE", label: "Other Expense", direction: "OUT" },
   // Balance-sheet / non-P&L (NEUTRAL — fits both IN and OUT)
   { value: "TRANSFER", label: "Transfer", direction: "NEUTRAL" },

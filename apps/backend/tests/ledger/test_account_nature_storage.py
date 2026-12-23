@@ -265,6 +265,8 @@ async def test_category_accounts_take_the_nature_of_their_category(db: AsyncSess
         "Expense - Education": "operating_expense",
         "Expense - Insurance": "operating_expense",
         "Expense - Fees": "operating_expense",
+        "Expense - Interest": "interest_expense",
+        "Expense - Income Tax": "operating_expense",
         "Expense - Other": "operating_expense",
         "Loans Payable (SGD)": "loan",
         "Investments (SGD)": "listed_security",
