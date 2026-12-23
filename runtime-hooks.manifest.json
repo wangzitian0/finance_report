@@ -111,7 +111,7 @@
       ],
       "writes": true,
       "accepts_scale": false,
-      "timeout_seconds": 240,
+      "timeout_seconds": 180,
       "optional_env": [
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"
