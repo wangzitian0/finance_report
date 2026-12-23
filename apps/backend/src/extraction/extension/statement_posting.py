@@ -97,6 +97,7 @@ class StatementPostingDependencies:
     """Cross-domain ports wired by composition to hand off approved statement facts."""
 
     transfer_exclusions: TransferExclusionsProvider
+    void_released_txn_ids: TransferExclusionsProvider
     fx_rate_provider: ExchangeRateLookup
     fx_rate_error: type[Exception]
     trace_emitter_factory: TraceEmitterFactory
@@ -110,6 +111,7 @@ class StatementPostingDependencies:
     def __post_init__(self) -> None:
         for name in (
             "transfer_exclusions",
+            "void_released_txn_ids",
             "fx_rate_provider",
             "fx_rate_error",
             "trace_emitter_factory",
@@ -1322,6 +1324,10 @@ async def try_auto_approve_high_confidence_statement(
             else:
                 approved, transactions = await approve_statement_with_transactions(
                     db, statement_id, user_id, ignore_run_id=ignore_run_id
+                )
+            if await dependencies.void_released_txn_ids(db, [txn.id for txn in transactions]):
+                raise ValueError(
+                    "Not approved automatically: a transaction of this statement was voided. Review and approve it."
                 )
             outcome = await auto_create_posted_entries_for_statement(
                 db, approved, user_id, dependencies=dependencies, transactions=transactions

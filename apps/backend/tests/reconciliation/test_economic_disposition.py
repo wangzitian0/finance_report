@@ -89,6 +89,7 @@ async def test_reconciliation_economic_disposition_7_processing_uses_typed_ledge
     events: list[str] = []
     repo = SimpleNamespace(
         claim_transaction=AsyncMock(side_effect=lambda _i: events.append("claim")),
+        was_released_by_void=AsyncMock(return_value=False),
         add_match=AsyncMock(side_effect=lambda _m: events.append("disposition")),
     )
     monkeypatch.setattr(transfer_detection, "detect_transfer_pattern", lambda _d: True)

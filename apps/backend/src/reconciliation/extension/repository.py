@@ -21,7 +21,7 @@ from src.ledger import (
     list_unreconciled_journal_candidates,
     posted_statement_source_ids_subquery,
 )
-from src.reconciliation.base.repository import ReconciliationRepository
+from src.reconciliation.base.repository import RELEASED_BY_VOID, ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,
@@ -33,6 +33,17 @@ from src.reconciliation.orm.reconciliation import (
 def posted_statement_source_ids(user_id: UUID) -> Select:
     """Select statement transaction IDs that already have a live statement-posted journal entry."""
     return posted_statement_source_ids_subquery(user_id, source_types=STATEMENT_SOURCE_TYPES)
+
+
+async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> set[UUID]:
+    """The rows that a user's void released. No automatic step posts them: only a person's decision does."""
+    rows = await db.scalars(
+        select(ReconciliationMatch.atomic_txn_id).where(
+            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+            ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+        )
+    )
+    return set(rows)
 
 
 class SqlReconciliationRepository(ReconciliationRepository):
@@ -95,6 +106,9 @@ class SqlReconciliationRepository(ReconciliationRepository):
             )
         )
         return result.scalar_one_or_none()
+
+    async def was_released_by_void(self, txn_id: UUID) -> bool:
+        return bool(await void_released_txn_ids(self._db, [txn_id]))
 
     async def _lock_transaction(self, txn_id: UUID) -> None:
         """Lock the immutable source row. A second request waits until the first request ends.

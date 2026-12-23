@@ -4,9 +4,9 @@ Journal entries are the core of double-entry bookkeeping. Every financial transa
 Every journal entry consists of: - **Header**: Date, memo, status - **Lines**: Individual debit/credit entries (minimum 2)
 ```mermaid flowchart LR  JE[Journal Entry<br/>Date: 2026-01-10<br/>Memo: January Salary]  JE --> L1[Line 1<br/>Debit: Checking $5,000]  JE --> L2[Line 2<br/>Credit: Salary $5,000] ``` !!! important "Balance Rule" Total debits must equal total credits. The system will reject unbalanced entries.
 ## Entry Lifecycle
-```mermaid stateDiagram-v2  [*] --> draft: Create  draft --> posted: Post  draft --> draft: Edit  posted --> void: Void (with reason)  void --> [*] ``` | Status | Description | Editable |
+```mermaid stateDiagram-v2  [*] --> draft: Create  draft --> posted: Post  draft --> draft: Edit  posted --> reconciled: Match accepted  posted --> void: Void (with reason)  reconciled --> void: Void (with reason)  void --> [*] ``` | Status | Description | Editable |
 |--------|-------------|----------|
-| **Draft** | Work in progress | ✅ Yes | | **Posted** | Finalized, affects balances | ❌ No | | **Void** | Cancelled with reversal | ❌ No |
+| **Draft** | Work in progress | ✅ Yes | | **Posted** | Finalized, affects balances | ❌ No | | **Reconciled** | Posted and matched to a bank transaction | ❌ No | | **Void** | Cancelled with reversal | ❌ No |
 ## Creating Entries
 ### Via Web Interface
 1. Go to **Journal** → **New Entry** 2. Enter date and memo 3. Add lines: - Select account - Choose Debit or Credit - Enter amount 4. Click **Save as Draft** or **Post**
@@ -43,7 +43,7 @@ Sometimes a single transaction affects more than two accounts:
 Draft entries don't affect account balances. To finalize:
 ```bash curl -X POST https://report.zitian.party/api/journal-entries/{id}/postings ``` !!! warning "Posted entries cannot be edited" Once posted, an entry is permanent. To correct, you must void it and create a new entry.
 ## Voiding Entries
-To cancel a posted entry:
+To cancel a posted or reconciled entry (voiding a reconciled entry also returns any bank transaction matched to it to unmatched):
 ```bash curl -X POST https://report.zitian.party/api/journal-entries/{id}/voidings \  -H "Content-Type: application/json" \  -d '{"reason": "Duplicate entry"}' ``` This creates a **reversal entry** that cancels out the original: Original entry: | Account | Debit | Credit |
 |---------|-------|--------|
 | Groceries | $150 | | | Checking | | $150 | Reversal entry (auto-created): | Account | Debit | Credit |
@@ -56,7 +56,7 @@ Entries can be created from different sources: | Source | Description |
 ## Entry Properties
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `entry_date` | date | ✅ | Transaction date | | `memo` | string | ❌ | Description | | `status` | enum | ✅ | draft, posted, void | | `source_type` | enum | ✅ | manual, import, system, reconciliation | | `lines` | array | ✅ | Journal lines (min 2) |
+| `entry_date` | date | ✅ | Transaction date | | `memo` | string | ❌ | Description | | `status` | enum | ✅ | draft, posted, reconciled, void | | `source_type` | enum | ✅ | manual, import, system, reconciliation | | `lines` | array | ✅ | Journal lines (min 2) |
 ### Line Properties
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|

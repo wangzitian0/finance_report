@@ -153,12 +153,17 @@ class JournalEntry(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         return Currency.of(self.base_currency or fallback or settings.base_currency).code
 
 
+def not_void_reversal_filter(entry_cls: Any = JournalEntry) -> ColumnElement[bool]:
+    """SQLAlchemy filter excluding the entries that reverse a voided entry."""
+    voided_entry = aliased(JournalEntry)
+    return ~exists(select(voided_entry.id).where(voided_entry.void_reversal_entry_id == entry_cls.id))
+
+
 def active_journal_entry_filter(entry_cls: Any = JournalEntry) -> ColumnElement[bool]:
     """SQLAlchemy filter matching posted/reconciled entries excluding void-reversal pairs."""
-    voided_entry = aliased(JournalEntry)
     return and_(
         entry_cls.status.in_((JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)),
-        ~exists(select(voided_entry.id).where(voided_entry.void_reversal_entry_id == entry_cls.id)),
+        not_void_reversal_filter(entry_cls),
     )
 
 
