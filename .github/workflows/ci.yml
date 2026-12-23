@@ -252,11 +252,32 @@ jobs:
           overwrite: true
           retention-days: 14
   backend:
-    name: Backend Tests
+    name: Backend Tests (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
     if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'backend')
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two jobs, split by directory: under coverage on `main`, one job was the
+        # longest in the pipeline. `rest` ignores what `ingest` names, so a new
+        # directory runs there without an edit.
+        include:
+          - group: ingest
+            select: >-
+              tests/extraction tests/api tests/ai tests/llm tests/identity tests/audit
+          - group: rest
+            select: >-
+              tests
+              --ignore=tests/integration
+              --ignore=tests/schema_migrations
+              --ignore=tests/extraction
+              --ignore=tests/api
+              --ignore=tests/ai
+              --ignore=tests/llm
+              --ignore=tests/identity
+              --ignore=tests/audit
     services:
       postgres:
         image: postgres:16.16-alpine
@@ -295,23 +316,21 @@ jobs:
           mkdir -p test-results
           COV_ARGS=(--no-cov)
           if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
-            export COVERAGE_FILE="cov-data-backend"
+            export COVERAGE_FILE="cov-data-backend-${{ matrix.group }}"
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
-          uv run --no-sync pytest tests -n auto -v \
+          uv run --no-sync pytest ${{ matrix.select }} -n auto -v \
             -m "not e2e and not integration" \
-            --ignore=tests/integration \
-            --ignore=tests/schema_migrations \
             "${COV_ARGS[@]}" \
             --dist load \
-            --junit-xml=test-results/backend.xml
+            --junit-xml=test-results/backend-${{ matrix.group }}.xml
 
       - name: Upload coverage artifact
         if: ${{ always() && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-backend
-          path: apps/backend/cov-data-backend*
+          name: coverage-backend-${{ matrix.group }}
+          path: apps/backend/cov-data-backend-${{ matrix.group }}*
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -320,9 +339,9 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: backend-test-context
+          name: backend-${{ matrix.group }}-test-context
           path: |
-            apps/backend/test-results/backend.xml
+            apps/backend/test-results/backend-${{ matrix.group }}.xml
           overwrite: true
           retention-days: 14
 
