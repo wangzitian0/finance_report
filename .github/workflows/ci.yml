@@ -539,15 +539,21 @@ jobs:
         shell: bash
         run: |
           out="$RUNNER_TEMP/test-board"
+          failed=0
           for tool in uc_report false_green classification_report; do
             previous=()
             if [ -f "$RUNNER_TEMP/test-board-main/$tool.json" ]; then
               previous=(--previous "$RUNNER_TEMP/test-board-main/$tool.json")
             fi
             apps/backend/.venv/bin/python -m "common.testing.$tool" \
-              --json "$out/$tool.json" --markdown "$out/$tool.md" "${previous[@]}"
-            tee -a "$GITHUB_STEP_SUMMARY" < "$out/$tool.md"
+              --json "$out/$tool.json" --markdown "$out/$tool.md" "${previous[@]}" || failed=1
+            # The full report goes to the log and the artifact; the run page shows one page.
+            cat "$out/$tool.md" || true
           done
+          apps/backend/.venv/bin/python -m common.testing.board_page \
+            --reports "$out" --markdown "$out/board.md" --previous "$RUNNER_TEMP/test-board-main" || failed=1
+          tee -a "$GITHUB_STEP_SUMMARY" < "$out/board.md"
+          exit "$failed"
 
       - name: Upload the test board
         id: board_upload

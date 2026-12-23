@@ -13,6 +13,10 @@ that. It only counts the claims of the static inventory (``test_inventory``).
 - *Strongest pre-merge proof*: the highest layer of a proof that a ``ci/`` stage
   runs, ranked ``unit < api < integration < browser``; ``none`` otherwise.
 - *Post-merge only*: layers of proofs that run only after merge.
+- *Journey*: a claim at the ``integration`` or ``browser`` layer, which works
+  through the product and checks the books it left. A case is ``red`` when a
+  journey that runs before merge is marked ``xfail``: the product is wrong there
+  today. Otherwise ``green`` when a journey is a pre-merge proof, else ``none``.
 
 A claim with an unknown id or on a tooling test is not counted and is listed
 under *Problems*, with the problems of the scan. The exit code is non-zero only
@@ -42,6 +46,7 @@ LEVELS = ("core", "edge")
 # Weakest first. Tooling tests are not product proof and are refused.
 PROOF_LAYERS = ("unit", "api", "integration", "browser")
 NONE = "none"
+JOURNEY_LAYERS = ("integration", "browser")
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,19 @@ def _strongest(nodes: Sequence[TestNode]) -> str:
     return PROOF_LAYERS[max(layers)] if layers else NONE
 
 
+def _journey(marked: Sequence[TestNode]) -> tuple[str, list[dict[str, str]]]:
+    """``(red, green or none, the journeys that show the product is wrong)`` of one case."""
+    journeys = [n for n in marked if n.layer in JOURNEY_LAYERS]
+    wrong = [
+        {"test": n.node_id, "reason": n.xfail_reason}
+        for n in sorted(journeys, key=lambda n: n.node_id)
+        if "xfail" in n.skips and any(stage.startswith(test_inventory.PRE_MERGE_PREFIX) for stage in n.stages)
+    ]
+    if wrong:
+        return "red", wrong
+    return ("green" if any(n.pre_merge for n in journeys) else NONE), []
+
+
 def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode], problems: Sequence[str] = ()) -> dict[str, Any]:
     problems = list(problems)
     known = {case.id for case in cases}
@@ -97,7 +115,10 @@ def build_report(cases: Sequence[UserCase], nodes: Sequence[TestNode], problems:
     use_cases: dict[str, Any] = {}
     for case in cases:
         marked = claims[case.id]
+        journey, known_wrong = _journey(marked)
         use_cases[case.id] = {
+            "journey": journey,
+            "known_wrong": known_wrong,
             "title": case.title,
             "level": case.level,
             "domain": case.domain,

@@ -61,7 +61,7 @@ _HTTP_NAMES = frozenset({"AsyncClient", "TestClient", "ASGITransport"})
 _BROWSER_ARGS = frozenset({"page", "authenticated_page", "authenticated_page_unique", "browser", "context"})
 _BROWSER_NAMES = frozenset({"async_playwright", "sync_playwright"})
 _SKIP_CALLS = frozenset({"pytest.skip", "pytest.xfail", "pytest.importorskip"})
-_SKIP_MARKS = ("skipif", "xfail")
+_SKIP_MARKS = ("skip", "skipif", "xfail")
 
 # Commands ci.yml must hold for the matching ``ci/`` stage to exist.
 CI_STAGE_ANCHORS: Mapping[str, tuple[str, ...]] = {
@@ -88,6 +88,7 @@ class TestNode:
     uc_ids: tuple[str, ...]
     stages: tuple[str, ...] = ()
     skips: tuple[str, ...] = ()  # why a selected run may prove nothing
+    xfail_reason: str = ""
 
     @property
     def node_id(self) -> str:
@@ -168,6 +169,8 @@ class _Marks:
                 continue
             name, call = found
             names.add(name)
+            if name in _SKIP_MARKS:
+                self.consumed.add(id(call.func if call else expression))
             if name == "uc":
                 ucs.extend(self._uc_args(call, expression.lineno))
                 self.consumed.add(id(call.func if call else expression))
@@ -190,6 +193,17 @@ class _Marks:
 
     def check_all_consumed(self, tree: ast.Module) -> None:
         for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in _SKIP_MARKS
+                and ast.unparse(node) == f"pytest.mark.{node.attr}"
+                and id(node) not in self.consumed
+            ):
+                self.problems.append(
+                    f"{self.path}:{node.lineno}: {node.attr} mark in a position the scan does not read "
+                    "(use a decorator on the test, or pytestmark); the test counts as a proof, "
+                    "so a wrong journey may show as green"
+                )
             if (
                 isinstance(node, ast.Attribute)
                 and node.attr == "uc"
@@ -218,6 +232,17 @@ def _args_of(func: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
 
 def _is_fixture(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any("fixture" in ast.unparse(d) for d in func.decorator_list)
+
+
+def _xfail_reason(decorators: Sequence[ast.expr]) -> str:
+    """The literal ``reason`` of an ``xfail`` decorator, or nothing."""
+    for expression in decorators:
+        found = _mark_of(expression)
+        if found and found[0] == "xfail" and found[1]:
+            for keyword in found[1].keywords:
+                if keyword.arg == "reason" and isinstance(keyword.value, ast.Constant):
+                    return str(keyword.value.value)
+    return ""
 
 
 def _calls_skip(node: ast.AST) -> bool:
@@ -342,6 +367,7 @@ def scan_source(
                 markers=frozenset(names),
                 uc_ids=tuple(sorted(set(ucs))),
                 skips=tuple(why),
+                xfail_reason=_xfail_reason(func.decorator_list),
             )
         )
     marks.check_all_consumed(tree)
