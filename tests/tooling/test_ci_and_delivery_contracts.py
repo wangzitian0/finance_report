@@ -228,6 +228,25 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert missing == [], f"Broken literal watch path(s) in preflight.CHECKS: {missing}"
 
 
+def test_preflight_run_with_an_injected_runner_ignores_the_real_working_tree(
+    monkeypatch,
+):
+    """Another test may write in the repository while a fake gate runs."""
+    states = iter(range(100))
+    monkeypatch.setattr(
+        preflight,
+        "_working_tree_snapshot",
+        lambda _root: {"__porcelain__": str(next(states))},
+    )
+    assert (
+        preflight.run(
+            ["--changed", "apps/frontend/openapi.json"],
+            runner=lambda _argv, _cwd: 0,
+        )
+        == 0
+    )
+
+
 def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     """"""
     by_name = {c.name: c for c in preflight.CHECKS}
