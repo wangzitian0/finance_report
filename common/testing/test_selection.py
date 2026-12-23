@@ -49,13 +49,16 @@ def run_pytest(
     *,
     junit_path: Path | None = None,
     workers: int = 1,
+    split_file: bool = False,
+    options: Sequence[str] = (),
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
     """Run ``python -m pytest`` in the repository root; return its exit code.
 
     Child env inherits parent env plus forced ``STRICT_E2E_GATES=1``: without
     it a rejected AI/OCR statement is a skip (#2914). ``workers > 1`` runs
-    the nodes in that many pytest-xdist processes (#3241).
+    the nodes in that many pytest-xdist processes (#3241); one node is split
+    only with ``split_file``. ``options`` are passed to pytest as they are.
     """
     flags = [
         "-v",
@@ -71,8 +74,9 @@ def run_pytest(
         "-p",
         "common.testing.test_timing",
     ]
-    if workers > 1 and len(nodes) > 1:
+    if workers > 1 and (len(nodes) > 1 or split_file):
         flags.extend(("--numprocesses", str(workers), "--maxschedchunk=1"))
+    flags.extend(options)
     if junit_path is not None:
         resolved_junit = (
             junit_path if junit_path.is_absolute() else ROOT_DIR / junit_path
@@ -185,6 +189,8 @@ def main(
             marker,
             junit_path=junit_path,
             workers=matrix.stage_parallelism(args.stage),
+            split_file=args.stage in matrix.SPLIT_FILE_STAGES,
+            options=matrix.stage_pytest_options(args.stage),
             runner=runner,
         )
 

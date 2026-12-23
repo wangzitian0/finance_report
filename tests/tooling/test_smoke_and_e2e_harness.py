@@ -34,6 +34,7 @@ from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
     verify_routes_and_auth_contract,
 )
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import shlex  # noqa: E402
 from decimal import Decimal  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
@@ -1810,3 +1811,266 @@ def test_every_e2e_dependency_is_pinned() -> None:
         if line.strip() and not line.strip().startswith("#")
     ]
     assert lines and all("==" in line for line in lines), lines
+
+
+def _session_health(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str]
+) -> tuple[SimpleNamespace, object]:
+    """A pytest session whose target answers ``statuses`` to the health reads, in order."""
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+
+    answers = iter(statuses)
+
+    class _Resp(BytesIO):
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(*_a: object, **_kw: object) -> _Resp:
+        return _Resp(
+            json.dumps({"status": next(answers), "git_sha": "v0.3.14"}).encode()
+        )
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
+    monkeypatch.setattr(jh, "assert_pinned_deployment", lambda *_a, **_kw: None)
+    monkeypatch.setattr(jh, "resolve_expected_commit", lambda *_a, **_kw: None)
+
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _name: None)
+        )
+    )
+    return session, answers
+
+
+@pytest.mark.parametrize(
+    ("statuses", "passes"),
+    [
+        (["degraded", "healthy"], True),
+        (["degraded", "degraded", "degraded"], False),
+    ],
+    ids=["one-probe-timeout", "stays-degraded"],
+)
+def test_verify_session_target_reads_a_degraded_health_answer_again(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str], passes: bool
+) -> None:
+    session, answers = _session_health(monkeypatch, statuses)
+    sleeps: list[float] = []
+    expectation = (
+        contextlib.nullcontext()
+        if passes
+        else pytest.raises(pytest.exit.Exception, match="status=degraded")
+    )
+    from tests.e2e import _journey_helpers as jh
+
+    with expectation:
+        jh.verify_session_target(
+            session,
+            app_url="https://preview.example.invalid",
+            expected_sha="v0.3.14",
+            sleep_fn=sleeps.append,
+            reread_degraded=True,
+        )
+
+    # Each wait outlives the 5 s for which the app serves one health answer again.
+    assert sleeps == [6.0] * (len(statuses) - 1)
+    assert next(answers, None) is None
+
+
+def _surface_answers(answers: list[object]) -> httpx.MockTransport:
+    """Health answers in order (a status, or an exception to raise), and a CORS preflight."""
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "OPTIONS":
+            return httpx.Response(200, headers={"access-control-allow-origin": "*"})
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        ok = {"ok": True}
+        return httpx.Response(
+            200,
+            json={
+                "status": answer,
+                "checks": {"database": ok, "object_storage": ok},
+            },
+        )
+
+    return httpx.MockTransport(_handle)
+
+
+@pytest.mark.parametrize(
+    ("answers", "failure"),
+    [
+        (["degraded", "healthy"], None),
+        ([httpx.ReadTimeout("probe"), "healthy"], None),
+        (["degraded", "degraded", "degraded"], (AssertionError, "status=degraded")),
+        ([httpx.ReadTimeout("probe")] * 3, (httpx.ReadTimeout, "probe")),
+    ],
+    ids=["one-degraded", "one-timeout", "stays-degraded", "stays-silent"],
+)
+def test_surface_smoke_reads_a_degraded_health_answer_again(
+    answers: list[object], failure: tuple[type[Exception], str] | None
+) -> None:
+    reads = len(answers)
+    pending = list(answers)
+    sleeps: list[float] = []
+
+    async def _sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    async def _verify() -> None:
+        async with httpx.AsyncClient(transport=_surface_answers(pending)) as client:
+            await verify_health_dependencies_and_cors(
+                client,
+                "https://preview.example.invalid",
+                environment="preview",
+                sleep=_sleep,
+                reread_degraded=True,
+            )
+
+    expectation = (
+        contextlib.nullcontext()
+        if failure is None
+        else pytest.raises(failure[0], match=failure[1])
+    )
+    with expectation:
+        asyncio.run(_verify())
+
+    assert sleeps == [6.0] * (reads - 1)
+    assert pending == []
+
+
+def test_gates_need_the_one_session_health_read_healthy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the wiring option, a degraded answer fails at once, as before."""
+    from tests.e2e import _journey_helpers as jh
+
+    session, answers = _session_health(monkeypatch, ["degraded", "healthy"])
+    sleeps: list[float] = []
+
+    with pytest.raises(pytest.exit.Exception, match="status=degraded"):
+        jh.verify_session_target(
+            session,
+            app_url="https://report.example.invalid",
+            expected_sha="v0.3.14",
+            sleep_fn=sleeps.append,
+        )
+
+    assert sleeps == []
+    assert list(answers) == ["healthy"]
+
+
+@pytest.mark.parametrize(
+    ("first", "failure"),
+    [
+        ("degraded", (AssertionError, "status=degraded")),
+        (httpx.ReadTimeout("probe"), (httpx.ReadTimeout, "probe")),
+    ],
+    ids=["degraded", "silent"],
+)
+def test_gates_need_the_one_surface_smoke_health_read_healthy(
+    first: object, failure: tuple[type[Exception], str]
+) -> None:
+    pending: list[object] = [first, "healthy"]
+
+    async def _verify() -> None:
+        async with httpx.AsyncClient(transport=_surface_answers(pending)) as client:
+            await verify_health_dependencies_and_cors(
+                client, "https://report.example.invalid", environment="production"
+            )
+
+    with pytest.raises(failure[0], match=failure[1]):
+        asyncio.run(_verify())
+
+    assert pending == ["healthy"]
+
+
+def test_only_the_preview_wiring_check_asks_to_read_health_again() -> None:
+    from common.testing import matrix, test_selection
+
+    asked = set()
+    for stage in matrix.SELECTIONS:
+        calls: list[list[str]] = []
+        assert (
+            test_selection.main(
+                ["--stage", stage, "--run"],
+                runner=lambda argv, **_kw: (
+                    calls.append(list(argv)) or SimpleNamespace(returncode=0)
+                ),
+            )
+            == 0
+        )
+        if matrix.REREAD_HEALTH_OPTION in calls[-1]:
+            asked.add(stage)
+    assert asked == {"preview_wiring"}
+
+    manifest = json.loads((ROOT / "runtime-hooks.manifest.json").read_text())
+    assert not [
+        check["id"]
+        for check in manifest["checks"]
+        if matrix.REREAD_HEALTH_OPTION in " ".join(check["argv"])
+    ]
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["gate", "preview-wiring"])
+def test_the_health_option_reaches_the_session_check_and_the_surface_smoke(
+    monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    from common.testing import matrix
+    from tests.e2e import conftest as e2e_conftest
+    from tests.e2e import test_runtime_surface_smoke as smoke
+
+    config = SimpleNamespace(
+        getoption=lambda name: {matrix.REREAD_HEALTH_OPTION: asked}[name]
+    )
+    seen: list[bool] = []
+    monkeypatch.setattr(e2e_conftest, "is_strict_or_ci", lambda: True)
+    monkeypatch.setattr(e2e_conftest.TestConfig, "TEST_ENV", "preview")
+    monkeypatch.setattr(
+        e2e_conftest,
+        "verify_session_target",
+        lambda *_a, **kw: seen.append(kw["reread_degraded"]),
+    )
+
+    async def _surface(*_a: object, **kw: object) -> None:
+        seen.append(kw["reread_degraded"])
+
+    monkeypatch.setattr(smoke, "verify_health_dependencies_and_cors", _surface)
+
+    e2e_conftest.pytest_sessionstart(SimpleNamespace(config=config))
+    request = SimpleNamespace(config=config)
+    asyncio.run(smoke.test_runtime_surface_health_dependencies_and_cors(request))
+
+    assert seen == [asked, asked]
+
+
+def test_pytest_accepts_the_health_option_on_the_surface_smoke() -> None:
+    from common.testing import matrix
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/e2e/test_runtime_surface_smoke.py",
+            matrix.REREAD_HEALTH_OPTION,
+            "--collect-only",
+            "-q",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=ROOT,
+        # The option is under test, not the target: CI's strict session check would
+        # need a deployment to read. ``local`` turns it off, with or without CI.
+        env={**os.environ, "CI": "true", "TEST_ENV": "local"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

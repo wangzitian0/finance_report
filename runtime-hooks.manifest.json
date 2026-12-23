@@ -73,6 +73,28 @@
       ]
     },
     {
+      "id": "preview_wiring",
+      "argv": [
+        "python",
+        "-m",
+        "common.testing.test_selection",
+        "--stage",
+        "preview_wiring",
+        "--run"
+      ],
+      "needs": [
+        "code",
+        "running_service"
+      ],
+      "writes": false,
+      "accepts_scale": false,
+      "timeout_seconds": 60,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "cells": [
+        "preview.post"
+      ]
+    },
+    {
       "id": "prod_readonly_smoke",
       "argv": [
         "env",
