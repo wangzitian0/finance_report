@@ -48,6 +48,7 @@ async def _unmatched_ids(client: AsyncClient) -> set[str]:
     return {item["id"] for item in response.json()["items"]}
 
 
+@pytest.mark.uc("UC-26")
 async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unmatched(
     client: AsyncClient, db, test_user, monkeypatch
 ):

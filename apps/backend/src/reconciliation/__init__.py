@@ -119,6 +119,7 @@ from src.reconciliation.extension.review_queue import (
     reject_match,
     release_transaction_dispositions,
     supersede_transaction_transfer_legs,
+    void_entry_releasing_dispositions,
 )
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
@@ -334,6 +335,7 @@ __all__ = [
     "submit_reviewed_disposition",
     "supersede_transaction_transfer_legs",
     "sync_reconciliation_matches_journal_entry_links_batch",
+    "void_entry_releasing_dispositions",
     "list_unmatched_transactions",
     "weighted_total",
     "write_answers",

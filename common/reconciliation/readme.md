@@ -43,6 +43,7 @@ Amount matching compares `AtomicTransaction.currency` against the same-currency 
 
 - Lifecycle: `PENDING_REVIEW -> ACCEPTED / AUTO_ACCEPTED / REJECTED -> SUPERSEDED` (`superseded_by_id` + `version`).
 - Rejected suggestions remain historical audit records (`claimed` only by active `PENDING_REVIEW`/`ACCEPTED`/`AUTO_ACCEPTED` rows); transactions reappear in `/reconciliation/unmatched` for manual `POST /reconciliation/unmatched/{txn_id}/reviewed-dispositions` adjudication (`ReviewedDispositionCommand`).
+- <a id="void-release"></a>**A user's void releases the matches**: the journal Void (`void_entry_releasing_dispositions`) accepts a `posted` or `reconciled` entry, supersedes every live match whose `journal_entry_ids` hold it (their transactions return to unmatched), and voids a linked FX settlement. The other entries of a released match keep their status: a `reconciled` sibling can be voided but not matched again (the database guard allows no `reconciled -> posted`).
 - Transfer legs (`post_named_transfer_legs`) post through `1199` Processing in effective `base_currency` only, storing the AI/user score (`100` when user-confirmed).
 
 ### Design constraints

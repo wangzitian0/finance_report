@@ -65,7 +65,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 1. Validate balance (`<= 0.01` in base currency) and tenant ownership before writing `JournalEntry` + `JournalLine`.
 2. Require active non-system accounts on manual posts and explicit valid `fx_rate` for foreign-currency lines.
-3. Void `posted` entries by creating an opposing reversal entry in the original historical base currency and transitioning the original status to `void`.
+3. Void `posted` or `reconciled` entries by creating an opposing reversal entry in the original historical base currency and transitioning the original status to `void`. A user's void (`POST /journal-entries/{entry_id}/voidings`) enters through `reconciliation` (`void_entry_releasing_dispositions`), which releases the matches that use the entry ([rule](../reconciliation/readme.md#void-release)).
 
 ## Processing Virtual Account (`1199`)
 

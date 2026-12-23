@@ -308,6 +308,43 @@ async def release_transaction_dispositions(
     return len(matches)
 
 
+async def void_entry_releasing_dispositions(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    entry_id: UUID,
+    reason: str,
+    base_currency: str | None = None,
+) -> tuple[JournalEntryLike, int]:
+    """Void one posted or reconciled entry that the user chose, with what rests on it.
+
+    Every live match that uses the entry is superseded, so no match keeps a claim on a void entry. A linked
+    FX settlement is voided too. The other entries of a released match keep their status.
+    Return the reversal entry and the number of released matches.
+    """
+    from src.ledger import void_journal_entry, void_linked_fx_settlement_entries
+
+    transaction_ids = await db.scalars(
+        select(ReconciliationMatch.atomic_txn_id).where(
+            ReconciliationMatch.journal_entry_ids.contains([str(entry_id)]),
+            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+            ReconciliationMatch.superseded_by_id.is_(None),
+        )
+    )
+    # Matches are locked before the entry and its accounts (posting lock order). A refused void raises
+    # below, and the request transaction rolls the release back.
+    released = await release_transaction_dispositions(
+        db, user_id=user_id, transaction_ids=transaction_ids.all(), reason=reason
+    )
+    reversal = await void_journal_entry(
+        db, entry_id, reason=reason, user_id=user_id, allow_reconciled=True, base_currency=base_currency
+    )
+    await void_linked_fx_settlement_entries(
+        db, user_id=user_id, voided_entry_ids=[entry_id], reason=reason, base_currency=base_currency
+    )
+    return reversal, released
+
+
 @dataclass(frozen=True, slots=True)
 class BatchMatchDecisionResult:
     """Result counts for a batch reconciliation match decision."""

@@ -87,6 +87,9 @@ export default function JournalPage() {
     }
   });
 
+  // Voiding a reconciled entry also releases the match the user accepted, so the dialog says so.
+  const voidsReconciled = entries.find((entry) => entry.id === voidDialog.id)?.status === "reconciled";
+
   return (
     <div className="p-6">
       <div className="mb-4"><AuditBackLink /></div>
@@ -200,7 +203,7 @@ export default function JournalPage() {
         onCancel={voidDialog.cancel}
         onConfirm={(reason) => voidDialog.confirm(reason!)}
         title="Void Journal Entry"
-        message="Are you sure you want to void this journal entry? A reversal entry will be created automatically."
+        message={`Are you sure you want to void this journal entry? A reversal entry will be created automatically.${voidsReconciled ? " This entry is reconciled, so any bank transaction matched to it will go back to unmatched." : ""}`}
         confirmLabel="Void Entry"
         confirmVariant="danger"
         input={{ label: "Void Reason", placeholder: "Enter reason for voiding this entry...", required: true }}
