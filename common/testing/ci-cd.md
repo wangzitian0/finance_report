@@ -46,6 +46,8 @@ A document flow is red when the flow does not work: the statement is rejected, i
 
 Each nightly run leaves its test users on Staging, with their statements, files and books: the API has no call that deletes them.
 
+Only `preview_wiring` reads a failed health answer again (one dependency probe that timed out makes it `degraded`). Every other check needs its one health read healthy.
+
 ### Env x Stage Contract
 
 `ci-cd` separates environment taxonomy, pipeline stages, and GitHub Actions jobs; not every environment runs every pipeline stage.

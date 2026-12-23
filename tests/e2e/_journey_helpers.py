@@ -86,8 +86,8 @@ def api_url(path: str, base_url: str = APP_URL) -> str:
 
 #: Reads of the target health before it counts as down.
 HEALTH_ATTEMPTS = 3
-#: The wait before a ``degraded`` answer is read again. It outlives the 5 s for which the app
-#: serves one health answer again (``init_service(cache_seconds=...)``).
+#: The wait before the Preview wiring check reads a ``degraded`` answer again. It outlives the
+#: 5 s for which the app serves one health answer again (``init_service(cache_seconds=...)``).
 HEALTH_RECHECK_SECONDS = 6.0
 
 
@@ -104,6 +104,7 @@ def verify_session_target(
     app_url: str,
     expected_sha: str | None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    reread_degraded: bool = False,
 ) -> None:
     if not expected_sha:
         pytest.exit(
@@ -126,15 +127,15 @@ def verify_session_target(
                 headers = getattr(resp, "headers", None)
                 cf_ray = headers.get("cf-ray") if headers is not None else None
             last_exc = None
+            # The wiring check reads again: one probe that timed out inside the app gives
+            # ``degraded``. Every gate needs this one read to be healthy.
+            if not reread_degraded or last_try or _health_payload_ok(payload):
+                break
+            sleep_fn(HEALTH_RECHECK_SECONDS)
         except Exception as exc:
             last_exc = exc
             if not last_try:
                 sleep_fn(float(attempt + 1))
-            continue
-        # One probe that timed out inside the app gives ``degraded``: read it again.
-        if _health_payload_ok(payload) or last_try:
-            break
-        sleep_fn(HEALTH_RECHECK_SECONDS)
     if last_exc is not None or payload is None:
         pytest.exit(
             f"Fatal: Target health check failed at {health_url}: {last_exc}",

@@ -415,6 +415,20 @@ def stage_parallelism(stage: str) -> int:
     return STAGE_PARALLELISM.get(stage, 1)
 
 
+#: Stages whose workers share the parametrized cases of one file. Any other stage needs two
+#: selected nodes before it runs in more than one process.
+SPLIT_FILE_STAGES: frozenset[str] = frozenset({STAGING_DOCUMENT_FLOWS_STAGE})
+
+#: The pytest option with which the E2E checks read an unhealthy health answer again. Only
+#: the Preview wiring check passes it; every gate needs its single health read healthy.
+REREAD_HEALTH_OPTION = "--reread-degraded-health"
+
+
+def stage_pytest_options(stage: str) -> tuple[str, ...]:
+    """Return the pytest options that only ``stage`` passes."""
+    return (REREAD_HEALTH_OPTION,) if stage == PREVIEW_WIRING_STAGE else ()
+
+
 def core_e2e_selection() -> tuple[str, ...]:
     """Derive the non-LLM E2E set of Staging and of the CI image journeys from E2E_ROWS."""
     return tuple(row.file for row in E2E_ROWS if row.core_e2e)

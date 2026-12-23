@@ -216,15 +216,9 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
             "no_cors", _healthy_payload(sha), include_cors_header=False
         )
 
-        async def _no_wait(_seconds: float) -> None:
-            return None
-
         async with httpx.AsyncClient(timeout=10.0) as client:
             await verify_health_dependencies_and_cors(
-                client,
-                prod_url,
-                environment="production",
-                sleep=_no_wait,
+                client, prod_url, environment="production"
             )
             await verify_routes_and_auth_contract(
                 client, prod_url, environment="production"
@@ -240,10 +234,7 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
             assert set(SURFACE_SSR_ROUTES) <= visited_gets
 
             await verify_health_dependencies_and_cors(
-                client,
-                stg_url,
-                environment="staging",
-                sleep=_no_wait,
+                client, stg_url, environment="staging"
             )
             await verify_routes_and_auth_contract(
                 client, stg_url, environment="staging"
@@ -252,38 +243,23 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
 
             with pytest.raises(AssertionError, match="market_data"):
                 await verify_health_dependencies_and_cors(
-                    client,
-                    no_md_url,
-                    environment="staging",
-                    sleep=_no_wait,
+                    client, no_md_url, environment="staging"
                 )
             with pytest.raises(AssertionError, match="llm"):
                 await verify_health_dependencies_and_cors(
-                    client,
-                    bad_dep_url,
-                    environment="production",
-                    sleep=_no_wait,
+                    client, bad_dep_url, environment="production"
                 )
             with pytest.raises(AssertionError, match="database"):
                 await verify_health_dependencies_and_cors(
-                    client,
-                    missing_db_url,
-                    environment="production",
-                    sleep=_no_wait,
+                    client, missing_db_url, environment="production"
                 )
             with pytest.raises(AssertionError, match="degraded"):
                 await verify_health_dependencies_and_cors(
-                    client,
-                    degraded_url,
-                    environment="production",
-                    sleep=_no_wait,
+                    client, degraded_url, environment="production"
                 )
             with pytest.raises(AssertionError, match="Access-Control-Allow-Origin"):
                 await verify_health_dependencies_and_cors(
-                    client,
-                    no_cors_url,
-                    environment="production",
-                    sleep=_no_wait,
+                    client, no_cors_url, environment="production"
                 )
             with pytest.raises(AssertionError, match="/api/statements"):
                 await verify_routes_and_auth_contract(
@@ -1837,22 +1813,14 @@ def test_every_e2e_dependency_is_pinned() -> None:
     assert lines and all("==" in line for line in lines), lines
 
 
-@pytest.mark.parametrize(
-    ("statuses", "passes"),
-    [
-        (["degraded", "healthy"], True),
-        (["degraded", "degraded", "degraded"], False),
-    ],
-    ids=["one-probe-timeout", "stays-degraded"],
-)
-def test_verify_session_target_reads_a_degraded_health_answer_again(
-    monkeypatch: pytest.MonkeyPatch, statuses: list[str], passes: bool
-) -> None:
+def _session_health(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str]
+) -> tuple[SimpleNamespace, object]:
+    """A pytest session whose target answers ``statuses`` to the health reads, in order."""
     from io import BytesIO
     from tests.e2e import _journey_helpers as jh
 
     answers = iter(statuses)
-    sleeps: list[float] = []
 
     class _Resp(BytesIO):
         def __enter__(self) -> _Resp:
@@ -1876,17 +1844,36 @@ def test_verify_session_target_reads_a_degraded_health_answer_again(
             pluginmanager=SimpleNamespace(get_plugin=lambda _name: None)
         )
     )
+    return session, answers
+
+
+@pytest.mark.parametrize(
+    ("statuses", "passes"),
+    [
+        (["degraded", "healthy"], True),
+        (["degraded", "degraded", "degraded"], False),
+    ],
+    ids=["one-probe-timeout", "stays-degraded"],
+)
+def test_verify_session_target_reads_a_degraded_health_answer_again(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str], passes: bool
+) -> None:
+    session, answers = _session_health(monkeypatch, statuses)
+    sleeps: list[float] = []
     expectation = (
         contextlib.nullcontext()
         if passes
         else pytest.raises(pytest.exit.Exception, match="status=degraded")
     )
+    from tests.e2e import _journey_helpers as jh
+
     with expectation:
         jh.verify_session_target(
             session,
             app_url="https://preview.example.invalid",
             expected_sha="v0.3.14",
             sleep_fn=sleeps.append,
+            reread_degraded=True,
         )
 
     # Each wait outlives the 5 s for which the app serves one health answer again.
@@ -1942,6 +1929,7 @@ def test_surface_smoke_reads_a_degraded_health_answer_again(
                 "https://preview.example.invalid",
                 environment="preview",
                 sleep=_sleep,
+                reread_degraded=True,
             )
 
     expectation = (
@@ -1954,3 +1942,132 @@ def test_surface_smoke_reads_a_degraded_health_answer_again(
 
     assert sleeps == [6.0] * (reads - 1)
     assert pending == []
+
+
+def test_gates_need_the_one_session_health_read_healthy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the wiring option, a degraded answer fails at once, as before."""
+    from tests.e2e import _journey_helpers as jh
+
+    session, answers = _session_health(monkeypatch, ["degraded", "healthy"])
+    sleeps: list[float] = []
+
+    with pytest.raises(pytest.exit.Exception, match="status=degraded"):
+        jh.verify_session_target(
+            session,
+            app_url="https://report.example.invalid",
+            expected_sha="v0.3.14",
+            sleep_fn=sleeps.append,
+        )
+
+    assert sleeps == []
+    assert list(answers) == ["healthy"]
+
+
+@pytest.mark.parametrize(
+    ("first", "failure"),
+    [
+        ("degraded", (AssertionError, "status=degraded")),
+        (httpx.ReadTimeout("probe"), (httpx.ReadTimeout, "probe")),
+    ],
+    ids=["degraded", "silent"],
+)
+def test_gates_need_the_one_surface_smoke_health_read_healthy(
+    first: object, failure: tuple[type[Exception], str]
+) -> None:
+    pending: list[object] = [first, "healthy"]
+
+    async def _verify() -> None:
+        async with httpx.AsyncClient(transport=_surface_answers(pending)) as client:
+            await verify_health_dependencies_and_cors(
+                client, "https://report.example.invalid", environment="production"
+            )
+
+    with pytest.raises(failure[0], match=failure[1]):
+        asyncio.run(_verify())
+
+    assert pending == ["healthy"]
+
+
+def test_only_the_preview_wiring_check_asks_to_read_health_again() -> None:
+    from common.testing import matrix, test_selection
+
+    asked = set()
+    for stage in matrix.SELECTIONS:
+        calls: list[list[str]] = []
+        assert (
+            test_selection.main(
+                ["--stage", stage, "--run"],
+                runner=lambda argv, **_kw: (
+                    calls.append(list(argv)) or SimpleNamespace(returncode=0)
+                ),
+            )
+            == 0
+        )
+        if matrix.REREAD_HEALTH_OPTION in calls[-1]:
+            asked.add(stage)
+    assert asked == {"preview_wiring"}
+
+    manifest = json.loads((ROOT / "runtime-hooks.manifest.json").read_text())
+    assert not [
+        check["id"]
+        for check in manifest["checks"]
+        if matrix.REREAD_HEALTH_OPTION in " ".join(check["argv"])
+    ]
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["gate", "preview-wiring"])
+def test_the_health_option_reaches_the_session_check_and_the_surface_smoke(
+    monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    from common.testing import matrix
+    from tests.e2e import conftest as e2e_conftest
+    from tests.e2e import test_runtime_surface_smoke as smoke
+
+    config = SimpleNamespace(
+        getoption=lambda name: {matrix.REREAD_HEALTH_OPTION: asked}[name]
+    )
+    seen: list[bool] = []
+    monkeypatch.setattr(e2e_conftest, "is_strict_or_ci", lambda: True)
+    monkeypatch.setattr(e2e_conftest.TestConfig, "TEST_ENV", "preview")
+    monkeypatch.setattr(
+        e2e_conftest,
+        "verify_session_target",
+        lambda *_a, **kw: seen.append(kw["reread_degraded"]),
+    )
+
+    async def _surface(*_a: object, **kw: object) -> None:
+        seen.append(kw["reread_degraded"])
+
+    monkeypatch.setattr(smoke, "verify_health_dependencies_and_cors", _surface)
+
+    e2e_conftest.pytest_sessionstart(SimpleNamespace(config=config))
+    request = SimpleNamespace(config=config)
+    asyncio.run(smoke.test_runtime_surface_health_dependencies_and_cors(request))
+
+    assert seen == [asked, asked]
+
+
+def test_pytest_accepts_the_health_option_on_the_surface_smoke() -> None:
+    from common.testing import matrix
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/e2e/test_runtime_surface_smoke.py",
+            matrix.REREAD_HEALTH_OPTION,
+            "--collect-only",
+            "-q",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

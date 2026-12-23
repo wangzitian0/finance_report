@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 import pytest
 
+from common.testing import matrix
 from tests.e2e._journey_helpers import (
     HEALTH_ATTEMPTS,
     HEALTH_RECHECK_SECONDS,
@@ -69,21 +70,23 @@ async def verify_health_dependencies_and_cors(
     *,
     environment: str,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    reread_degraded: bool = False,
 ) -> None:
     """Verify nested /api/health dependencies (including staging market_data) and CORS preflight.
 
-    A health answer that fails is read again, as ``verify_session_target`` does: one probe
-    that timed out must not fail a deploy. A health that stays failed fails the check.
+    A gate reads health once. With ``reread_degraded`` (the Preview wiring check), an answer
+    that fails is read again, as ``verify_session_target`` does.
     """
     base = app_url.rstrip("/")
-    for attempt in range(HEALTH_ATTEMPTS):
+    attempts = HEALTH_ATTEMPTS if reread_degraded else 1
+    for attempt in range(attempts):
         try:
             _assert_healthy_dependencies(
                 await client.get(f"{base}/api/health"), environment=environment
             )
             break
         except (AssertionError, httpx.TransportError):
-            if attempt == HEALTH_ATTEMPTS - 1:
+            if attempt == attempts - 1:
                 raise
             await sleep(HEALTH_RECHECK_SECONDS)
 
@@ -145,13 +148,18 @@ async def verify_routes_and_auth_contract(
 @pytest.mark.no_ledger_journey(
     reason="Reads health and CORS headers without signing in", no_user=True
 )
-async def test_runtime_surface_health_dependencies_and_cors() -> None:
+async def test_runtime_surface_health_dependencies_and_cors(
+    request: pytest.FixtureRequest,
+) -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
     async with httpx.AsyncClient(
         verify=e2e_tls_verify(app_url), timeout=15.0
     ) as client:
         await verify_health_dependencies_and_cors(
-            client, app_url, environment=TestConfig.TEST_ENV
+            client,
+            app_url,
+            environment=TestConfig.TEST_ENV,
+            reread_degraded=request.config.getoption(matrix.REREAD_HEALTH_OPTION),
         )
 
 

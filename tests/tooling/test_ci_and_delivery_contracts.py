@@ -1103,6 +1103,88 @@ def test_deployed_model_selections_cover_every_upload_path() -> None:
     assert flows_file not in matrix.ci_browser_smoke_selection()
 
 
+def _selection_argv(*args: str) -> list[str]:
+    """The pytest argv that ``test_selection --run`` would execute for ``args``."""
+    calls: list[list[str]] = []
+    assert (
+        test_selection.main(
+            [*args, "--run"],
+            runner=lambda argv, **_kw: (
+                calls.append(list(argv)) or SimpleNamespace(returncode=0)
+            ),
+        )
+        == 0
+    )
+    (argv,) = calls
+    return argv
+
+
+def test_document_flows_run_their_cases_side_by_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file, five cases: in one process a slow parse would pass the step's limit."""
+    monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
+
+    assert _selection_argv("--stage", "staging_document_flows") == [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/e2e/test_document_type_flows.py",
+        "-v",
+        "--tb=short",
+        "-o",
+        "addopts=",
+        "-o",
+        "asyncio_default_fixture_loop_scope=session",
+        "-o",
+        "asyncio_default_test_loop_scope=session",
+        "-m",
+        "e2e or smoke",
+        "-p",
+        "common.testing.test_timing",
+        "--numprocesses",
+        "5",
+        "--maxschedchunk=1",
+    ]
+
+
+def test_other_selections_keep_their_process_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file runs in one process unless its stage says that its cases are split."""
+    monkeypatch.setattr(test_selection, "read_provider_rate_limit", lambda: None)
+    selections = {
+        "preview_wiring": ("--stage", "preview_wiring"),
+        "preview_real_model": ("--stage", "preview_real_model"),
+        "core_e2e": ("--stage", "core_e2e"),
+        "ci_browser_smoke": ("--stage", "ci_browser_smoke"),
+        "staging_ai_ocr": ("--stage", "staging_ai_ocr"),
+        "canary": ("--stage", "staging_ai_ocr", "--corpus", "canary"),
+        "audit_replay": ("--stage", "staging_ai_ocr", "--corpus", "audit_replay"),
+        "sparse_soak": ("--stage", "sparse_soak"),
+    }
+
+    processes = {}
+    for name, args in selections.items():
+        argv = _selection_argv(*args)
+        processes[name] = (
+            int(argv[argv.index("--numprocesses") + 1])
+            if "--numprocesses" in argv
+            else 1
+        )
+
+    assert processes == {
+        "preview_wiring": 1,
+        "preview_real_model": 2,
+        "core_e2e": 4,
+        "ci_browser_smoke": 4,
+        "staging_ai_ocr": 2,
+        "canary": 1,
+        "audit_replay": 2,
+        "sparse_soak": 1,
+    }
+
+
 def test_twelve_month_soak_runs_on_a_schedule_and_gates_nothing() -> None:
     """The 12-month window left the gate (#3479); a scheduled job runs it (#3488)."""
     soak_file = "tests/e2e/test_sparse_then_fill_soak.py"
