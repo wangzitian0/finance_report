@@ -22,6 +22,7 @@ import yaml
 from common.testing import (
     board_baseline,
     board_io,
+    board_page,
     false_green,
     mutation_probe,
     mutation_report,
@@ -455,6 +456,171 @@ def test_delta_shows_what_changed_and_says_when_there_is_no_baseline(
         board_io.load_previous(tmp_path / "absent.json", uc_report.SCHEMA_VERSION)
 
 
+# --- the one page ------------------------------------------------------------
+
+_JOURNEYS = """
+    import pytest
+
+    pytestmark = pytest.mark.integration
+
+    @pytest.mark.uc("UC-01")
+    async def test_books_are_right(client):
+        pass
+
+    @pytest.mark.uc("UC-02")
+    async def test_books_are_right_one_way(client):
+        pass
+
+    @pytest.mark.uc("UC-02")
+    @pytest.mark.xfail(strict=True, reason="ends at 85.00, the balance is 55.00")
+    async def test_books_are_wrong_another_way(client):
+        pass
+
+    @pytest.mark.uc("UC-04")
+    @pytest.mark.skipif(True, reason="no service")
+    async def test_may_not_run(client):
+        pass
+"""
+
+
+def _journey_report(tmp_path: Path) -> dict:
+    root = _board_repo(
+        tmp_path / "repo",
+        {
+            "apps/backend/tests/integration/test_journeys.py": _JOURNEYS,
+            "apps/backend/tests/test_claims.py": """
+                import pytest
+
+                @pytest.mark.uc("UC-03")
+                def test_a_unit_claim():
+                    pass
+            """,
+        },
+        "UC-01",
+        "UC-02",
+        "UC-03",
+        "UC-04",
+    )
+    return _report(uc_report, root)
+
+
+def test_a_case_is_green_only_through_a_journey_and_red_when_one_shows_wrong_books(
+    tmp_path: Path,
+) -> None:
+    rows = _journey_report(tmp_path)["use_cases"]
+
+    assert {case: row["journey"] for case, row in rows.items()} == {
+        "UC-01": "green",
+        "UC-02": "red",
+        "UC-03": "none",  # a unit claim is not a journey
+        "UC-04": "none",  # a journey that may skip shows nothing
+    }
+    assert rows["UC-02"]["known_wrong"] == [
+        {
+            "test": "apps/backend/tests/integration/test_journeys.py::test_books_are_wrong_another_way",
+            "reason": "ends at 85.00, the balance is 55.00",
+        }
+    ]
+
+
+def _false_green(broken: int) -> dict:
+    return {
+        "counters": {"journeys_with_a_broken_invariant": {"count": broken}},
+        "problems": [],
+    }
+
+
+_CLASSIFIED = {
+    "range": {"lowest": 109, "highest": 110, "recordings": 3},
+    "score": {"total": 111},
+}
+
+
+def test_the_page_says_what_is_wrong_what_changed_and_what_has_no_journey(
+    tmp_path: Path,
+) -> None:
+    now = _journey_report(tmp_path)
+    before = json.loads(json.dumps(now))
+    before["use_cases"]["UC-02"]["journey"] = "none"
+
+    page = board_page.render(
+        {
+            "uc_report": now,
+            "false_green": _false_green(6),
+            "classification_report": _CLASSIFIED,
+        },
+        {"uc_report": before, "false_green": _false_green(7)},
+    )
+
+    assert "1 green, 1 red, 2 without a journey (of 4 user cases)" in page
+    assert "| UC-02 | Case UC-02 | ends at 85.00, the balance is 55.00 |" in page
+    assert "UC-02: none -> red" in page
+    assert "Journeys that end with a declared broken books check: 6 (-1)" in page
+    assert "Classification: 109 to 110 of 111" in page
+    assert "UC-03, UC-04" in page
+
+
+def test_the_page_never_passes_off_a_missing_report_or_baseline_as_no_change(
+    tmp_path: Path,
+) -> None:
+    now = _journey_report(tmp_path)
+    older = json.loads(json.dumps(now))
+    for row in older["use_cases"].values():
+        del row["journey"]
+
+    first = board_page.render({"uc_report": now}, {"uc_report": older})
+    empty = board_page.render({}, {})
+
+    assert "no baseline" in first and "->" not in first
+    assert "Classification: not available" in first
+    assert "broken books check: not available" in first
+    assert "Journeys: not available" in empty
+
+
+def test_the_page_tool_reads_the_report_folders(tmp_path: Path) -> None:
+    now = _journey_report(tmp_path)
+    reports = tmp_path / "reports"
+    _write(reports, {"uc_report.json": json.dumps(now), "false_green.json": "not json"})
+    page_file = tmp_path / "board.md"
+
+    code = board_page.main(["--reports", str(reports), "--markdown", str(page_file)])
+
+    assert code == 1
+    assert "1 green, 1 red" in page_file.read_text()
+    assert "broken books check: not available" in page_file.read_text()
+
+
+_SKIPPED = """
+import pytest
+
+@pytest.mark.skip(reason="later")
+def test_a():
+    pass
+"""
+
+
+def test_a_skipped_test_is_no_proof() -> None:
+    [node], [] = test_inventory.scan_source(
+        "apps/backend/tests/test_x.py", _SKIPPED
+    )
+    assert node.skips == ("skip",)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def _wrong():\n    return pytest.mark.xfail(strict=True)\n\n@_wrong()\ndef test_a():\n    pass\n",
+        '@pytest.mark.parametrize("n", [pytest.param(1, marks=pytest.mark.xfail)])\ndef test_a(n):\n    pass\n',
+    ],
+    ids=["built-by-a-helper", "on-a-parameter"],
+)
+def test_a_mark_the_scan_can_not_see_is_listed(source: str) -> None:
+    _, [problem] = test_inventory.scan_source(
+        "apps/backend/tests/integration/test_x.py", "import pytest\n" + source
+    )
+    assert "may show as green" in problem
+
+
 # --- false-green counters ---------------------------------------------------
 
 
@@ -704,20 +870,34 @@ def _run_step(name: str, cwd: Path, python: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_each_report_reaches_the_log_and_the_summary(tmp_path: Path) -> None:
-    # The stub is called as `python -m TOOL --json J --markdown M [--previous P]`.
-    stub = 'mkdir -p "$(dirname "$6")"; echo "# $2 ${@:7}" > "$6"'
+# Each tool of the step is `python -m TOOL <two options> --markdown M [--previous P]`.
+_BOARD_STUB = 'mkdir -p "$(dirname "$6")"; echo "# $2 ${@:7}" > "$6"'
+
+
+def test_the_summary_holds_one_page_and_the_full_reports_go_to_the_log(
+    tmp_path: Path,
+) -> None:
     _write(tmp_path, {"test-board-main/false_green.json": "{}"})
-    done = _run_step("Report the test board", tmp_path, stub)
+    done = _run_step("Report the test board", tmp_path, _BOARD_STUB)
     assert done.returncode == 0, done.stderr
+
     summary = (tmp_path / "summary.md").read_text()
-    for text in (done.stdout, summary):
-        assert "# common.testing.uc_report \n" in text
-        assert (
-            f"# common.testing.false_green --previous {tmp_path}/test-board-main/false_green.json"
-            in text
-        )
-        assert "# common.testing.classification_report \n" in text
+    previous = f"{tmp_path}/test-board-main"
+    assert summary == f"# common.testing.board_page --previous {previous}\n"
+    assert "# common.testing.uc_report \n" in done.stdout
+    assert f"false_green --previous {previous}/false_green.json" in done.stdout
+    assert "# common.testing.classification_report \n" in done.stdout
+
+
+def test_a_failed_report_still_leaves_the_page_and_fails_the_step(
+    tmp_path: Path,
+) -> None:
+    fail = 'if [ "$2" = common.testing.false_green ]; then exit 1; fi'
+    done = _run_step("Report the test board", tmp_path, f"{fail}; {_BOARD_STUB}")
+
+    assert done.returncode != 0
+    summary = (tmp_path / "summary.md").read_text()
+    assert summary.startswith("# common.testing.board_page")
 
 
 def test_the_baseline_step_shows_its_line_and_still_fails_when_the_tool_does(
