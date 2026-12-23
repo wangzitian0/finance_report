@@ -1899,6 +1899,7 @@ def test_every_backend_test_is_selected_by_a_ci_job() -> None:
     ]
     assert pytest_options["testpaths"] == ["tests"]
     assert pytest_options["python_files"] == ["test_*.py"]
+    assert pytest_options.get("norecursedirs") is None
     for conftest in (BACKEND / "tests").rglob("conftest.py"):
         text = conftest.read_text(encoding="utf-8")
         assert "collect_ignore" not in text and "pytest_ignore_collect" not in text
@@ -1916,6 +1917,40 @@ def test_every_backend_test_is_selected_by_a_ci_job() -> None:
             if ("integration" in node.markers) is not journey or "e2e" in node.markers
         ]
     assert runs_nowhere == []
+
+
+def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
+    tmp_path: Path,
+) -> None:
+    """An early ``exit 0`` or a swallowed status turns the job green with nothing tested."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    [script] = [
+        str(step["run"])
+        for step in workflow["jobs"]["backend"]["steps"]
+        if "pytest" in str(step.get("run", ""))
+    ]
+    calls = tmp_path / "uv-calls"
+    fake_uv = tmp_path / "bin" / "uv"
+    fake_uv.parent.mkdir()
+    fake_uv.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8")
+    fake_uv.chmod(0o755)
+    (tmp_path / "apps" / "backend").mkdir(parents=True)
+
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=tmp_path,
+        env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 3, result.stderr
+    assert calls.read_text(encoding="utf-8").startswith("run --no-sync pytest tests ")
+
+
+def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:
+    selected = preflight.select_checks(["apps/frontend/package-lock.json"])
+    assert any(check.name == "frontend-static" for check in selected)
 
 
 def test_the_money_journey_runs_before_merge() -> None:
