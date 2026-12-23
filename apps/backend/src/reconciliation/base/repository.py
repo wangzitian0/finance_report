@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Any, Protocol
 from uuid import UUID
@@ -22,7 +23,12 @@ class ReconciliationRepository(Protocol):
         user_id: UUID,
         start_date: date,
         end_date: date,
+        source_types: Sequence[Any] | None = None,
     ) -> list[Any]: ...
+
+    async def transactions_with_a_match(self, txn_ids: Sequence[UUID]) -> set[UUID]:
+        """Return the rows that already have a current match, a rejected one included."""
+        ...
 
     async def get_active_match(self, txn_id: UUID) -> Any | None: ...
 

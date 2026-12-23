@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal, overload
 from uuid import UUID
@@ -146,8 +147,12 @@ async def resolve_custody_accounts_for_transactions(
     *,
     user_id: UUID,
     create_if_missing: bool = False,
+    older_than_statement: bool = False,
 ) -> dict[UUID, AccountLike]:
-    """Batch-resolve custody accounts (including multi-currency sub-buckets) for transactions (#3395)."""
+    """Batch-resolve custody accounts (including multi-currency sub-buckets) for transactions (#3395).
+
+    ``older_than_statement`` keeps only accounts that were in the books when the row's statement arrived.
+    """
     if not atomic_txns:
         return {}
 
@@ -199,11 +204,14 @@ async def resolve_custody_accounts_for_transactions(
     account_id_by_hash = {s.file_hash: s.account_id for s in summaries if s.account_id is not None}
 
     primary_id_by_txn: dict[UUID, UUID] = {}
+    arrived_by_txn: dict[UUID, datetime] = {}
     for txn in atomic_txns:
         for doc_id in bank_doc_ids_by_txn[txn.id]:
-            account_id = account_id_by_hash.get(hash_by_doc_id.get(doc_id))
+            file_hash = hash_by_doc_id.get(doc_id)
+            account_id = account_id_by_hash.get(file_hash)
             if account_id is not None:
                 primary_id_by_txn[txn.id] = account_id
+                arrived_by_txn[txn.id] = summary_by_hash[file_hash].created_at
                 break
 
     if not primary_id_by_txn:
@@ -261,6 +269,12 @@ async def resolve_custody_accounts_for_transactions(
                 continue
         resolved[txn.id] = primary
 
+    if older_than_statement:
+        return {
+            txn_id: account
+            for txn_id, account in resolved.items()
+            if account.created_at is None or account.created_at <= arrived_by_txn[txn_id]
+        }
     return resolved
 
 

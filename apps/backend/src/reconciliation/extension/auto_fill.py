@@ -67,6 +67,7 @@ from src.reconciliation.extension.disposition_orchestrator import (
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
+from src.reconciliation.extension.matching import match_rows_with_hand_entries
 from src.reconciliation.extension.repository import posted_statement_source_ids
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
@@ -353,6 +354,15 @@ async def auto_fill_default_statement_dispositions(
     unmatched_txns = [locked_txns[txn.id] for txn in unmatched_txns if txn.id in locked_txns]
     if not unmatched_txns:
         return 0
+    base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
+    # Before a row is filled, look for it among the entries the person typed in (the rows are locked by now).
+    matched = await match_rows_with_hand_entries(
+        db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
+    )
+    found = {match.atomic_txn_id for match in matched}
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found]
+    if not unmatched_txns:
+        return 0
     txn_ids = [txn.id for txn in unmatched_txns]
 
     # Global #3055 lock order step 3: active ReconciliationMatch rows.
@@ -379,7 +389,6 @@ async def auto_fill_default_statement_dispositions(
         mode=DispositionMode(settings.statement_disposition_mode),
         policy=await statement_disposition_policy_for_user(db, user_id),
     )
-    base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
 
     candidate_account_ids = {s.account_id for s in suggestions.values() if s.account_id is not None}
     suggested_accounts = await list_accounts_by_ids(db, user_id=user_id, account_ids=candidate_account_ids)

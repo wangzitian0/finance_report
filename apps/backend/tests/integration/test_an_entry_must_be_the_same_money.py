@@ -187,11 +187,15 @@ async def test_approval_waits_while_a_hand_recorded_entry_may_be_the_row(
     assert (await _balances(client))["DBS Savings"] == Decimal(dbs_after)
 
 
-async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(client: AsyncClient) -> None:
-    """The statement names no account when it is matched; the held approval then creates one."""
+@pytest.mark.parametrize("matching_ran", [True, False], ids=["after a matching run", "approval alone"])
+async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(
+    client: AsyncClient, matching_ran: bool
+) -> None:
+    """The statement names no account when it is uploaded; the held approval then creates one."""
     books = await _books(client)
     await _manual_entry(client, books, PAID_FROM_DBS, memo="May rent")
-    statement = await _run_matching_for_one_row(client, None, "1000.00", "")
+    upload = _run_matching_for_one_row if matching_ran else _upload_one_row
+    statement = await upload(client, None, "1000.00", "")
 
     held = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
 
@@ -206,12 +210,11 @@ async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_ac
 
 
 @pytest.mark.parametrize("categories", ["chosen by the user", "filled by default"])
-async def test_approval_alone_does_not_book_a_hand_recorded_payment_again(
-    client: AsyncClient, categories: str
-) -> None:
+async def test_approval_alone_does_not_book_a_hand_recorded_payment_again(client: AsyncClient, categories: str) -> None:
     """Nobody ran matching. The two ways an approval posts rows must both look at the books first."""
     books = await _books(client)
-    await _manual_entry(client, books, PAID_FROM_DBS, memo="May rent")
+    # The memo reads like the bank's own line, so the match is certain enough to need no decision.
+    await _manual_entry(client, books, PAID_FROM_DBS)
     statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
 
     if categories == "chosen by the user":

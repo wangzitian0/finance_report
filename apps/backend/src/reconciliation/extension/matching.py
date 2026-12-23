@@ -45,7 +45,7 @@ from src.reconciliation.extension.candidate_policy import (
 )
 from src.reconciliation.extension.config import load_reconciliation_config
 from src.reconciliation.extension.entry_reads import is_entry_balanced, settling_entries
-from src.reconciliation.extension.repository import SqlReconciliationRepository
+from src.reconciliation.extension.repository import HAND_RECORDED, SqlReconciliationRepository
 from src.reconciliation.extension.scoring import extract_merchant_tokens, score_description, score_pattern
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.reconciliation import (
@@ -366,13 +366,128 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
 async def statement_account_ids(
     db: AsyncSession, transactions: Sequence[AtomicTransactionView], *, user_id: UUID
 ) -> dict[UUID, UUID]:
-    """The account of each row's statement, where that account holds the row's currency."""
-    accounts = await resolve_custody_accounts_for_transactions(db, transactions, user_id=user_id)
+    """The account of each row's statement, where that account can tell the row's money apart from other money.
+
+    It holds the row's currency, and it was in the books when the statement arrived. An account that was made later,
+    by the approval itself for one, is not where the person's own entries went, so it says nothing about them.
+    """
+    accounts = await resolve_custody_accounts_for_transactions(
+        db, transactions, user_id=user_id, older_than_statement=True
+    )
     return {
         txn.id: account.id
         for txn in transactions
         if (account := accounts.get(txn.id)) is not None and account.currency.upper() == txn.currency.upper()
     }
+
+
+def _candidates_by_date(
+    candidates: Sequence[JournalEntryLike], config: ReconciliationConfig
+) -> Callable[[date], list[JournalEntryLike]]:
+    window = timedelta(days=config.date_days)
+    return lambda day: [entry for entry in candidates if day - window <= entry.entry_date <= day + window]
+
+
+def _pattern_scores(
+    db: AsyncSession, config: ReconciliationConfig, user_id: UUID
+) -> Callable[[AtomicTransactionView], Awaitable[float]]:
+    """Cache pattern scores by merchant to avoid repeated DB hits for similar rows."""
+    cache: dict[str, float] = {}
+
+    async def get_cached_pattern_score(txn: AtomicTransactionView) -> float:
+        tokens = extract_merchant_tokens(txn.description)
+        if not tokens:
+            return 0.0
+        token = tokens[0]
+        if token not in cache:
+            cache[token] = await score_pattern(db, txn, config, user_id=user_id)
+        return cache[token]
+
+    return get_cached_pattern_score
+
+
+async def match_rows_with_hand_entries(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transactions: Sequence[AtomicTransactionView],
+    currency: str,
+    repository: ReconciliationRepository | None = None,
+) -> list[ReconciliationMatch]:
+    """Look for rows that are about to be posted among the entries the person typed in.
+
+    The system posts a statement row only after this. It is the matching run's own comparison, limited to these rows
+    and hand-recorded entries, with no model call: an auto-accepted match covers its row, and a suggestion holds the
+    approval. A row that has a match already, a rejected one too, has had its answer.
+    """
+    if not transactions:
+        return []
+    repo = repository if repository is not None else SqlReconciliationRepository(db)
+    config = replace(load_reconciliation_config(), enable_ai_reconciliation=False)
+    window = timedelta(days=config.date_days)
+    dates = [txn.txn_date for txn in transactions]
+    bounds = {"user_id": user_id, "start_date": min(dates) - window, "end_date": max(dates) + window}
+    if not await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED):
+        return []
+    # A match claims its entry. Take the matching run's lock, then read again, so two claims cannot cross.
+    await _acquire_matching_run_lock(db, user_id=user_id)
+    entries = await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED)
+    answered = await repo.transactions_with_a_match([txn.id for txn in transactions])
+    rows = [txn for txn in transactions if txn.id not in answered]
+    if not rows:
+        return []
+
+    context = MatchingContext(
+        config=config,
+        base_currency=currency,
+        entries_by_id={str(entry.id): entry for entry in entries},
+        get_candidates_for_date=_candidates_by_date(entries, config),
+        get_cached_pattern_score=_pattern_scores(db, config, user_id),
+        account_ids=await statement_account_ids(db, rows, user_id=user_id),
+    )
+    matches = await _match_against_books(db, rows, set(), context, repo, user_id)
+    await db.flush()
+    await sync_reconciliation_matches_journal_entry_links_batch(
+        db, matches, user_id=user_id, known_candidates=context.entries_by_id
+    )
+    for match in matches:
+        record_reconciliation_match_outcome(outcome=match.status.value)
+    if matches:
+        logger.info(
+            "Rows matched to hand-recorded entries before posting",
+            user_id=str(user_id),
+            rows=len(rows),
+            matched=len(matches),
+            covered=sum(match.status is ReconciliationStatus.AUTO_ACCEPTED for match in matches),
+        )
+    return matches
+
+
+async def _match_against_books(
+    db: AsyncSession,
+    transactions: list[AtomicTransactionView],
+    matched_txn_ids: set[UUID],
+    context: MatchingContext,
+    repository: ReconciliationRepository,
+    user_id: UUID,
+) -> list[ReconciliationMatch]:
+    """Match rows to entries that are in the books: rows that sum to one entry first, then row by row."""
+    # Imported here so phase modules can import this module's typed helpers without a cycle.
+    from src.reconciliation.extension.phases import run_many_to_one_phase, run_normal_matching_phase
+
+    matches: list[ReconciliationMatch] = []
+    for run_phase in (run_many_to_one_phase, run_normal_matching_phase):
+        matches.extend(
+            await run_phase(
+                db,
+                transactions=transactions,
+                matched_txn_ids=matched_txn_ids,
+                context=context,
+                repository=repository,
+                user_id=user_id,
+            )
+        )
+    return matches
 
 
 def _mark_auto_accepted_entry_reconciled(entry: Any) -> None:
@@ -419,27 +534,10 @@ async def execute_matching(
     )
     entries_by_id = {str(entry.id): entry for entry in all_candidates}
 
-    def get_candidates_for_date(txn_date: date) -> list[JournalEntryLike]:
-        d_start = txn_date - timedelta(days=config.date_days)
-        d_end = txn_date + timedelta(days=config.date_days)
-        return [c for c in all_candidates if d_start <= c.entry_date <= d_end]
-
     matches: list[ReconciliationMatch] = []
     matched_txn_ids: set[UUID] = set()
 
-    # Optimization: Cache pattern scores to avoid repeated DB hits for similar merchants
-    pattern_score_cache: dict[str, float] = {}
-
-    async def get_cached_pattern_score(txn: AtomicTransactionView) -> float:
-        tokens = extract_merchant_tokens(txn.description)
-        if not tokens:
-            return 0.0
-        token = tokens[0]
-        if token in pattern_score_cache:
-            return pattern_score_cache[token]
-        score = await score_pattern(db, txn, config, user_id=user_id)
-        pattern_score_cache[token] = score
-        return score
+    get_cached_pattern_score = _pattern_scores(db, config, user_id)
 
     account_ids = await statement_account_ids(db, transactions, user_id=user_id)
     semantic_scores: dict[str, int | None] | None = None
@@ -449,7 +547,7 @@ async def execute_matching(
             transactions=transactions,
             config=config,
             base_currency=currency,
-            get_candidates_for_date=get_candidates_for_date,
+            get_candidates_for_date=_candidates_by_date(all_candidates, config),
             history_scores=history_scores,
             account_ids=account_ids,
         )
@@ -488,43 +586,17 @@ async def execute_matching(
         config=config,
         base_currency=currency,
         entries_by_id=entries_by_id,
-        get_candidates_for_date=get_candidates_for_date,
+        get_candidates_for_date=_candidates_by_date(all_candidates, config),
         get_cached_pattern_score=get_cached_pattern_score,
         semantic_scores=semantic_scores,
         account_ids=account_ids,
     )
 
-    # Imported after this module's helpers are defined so phase modules can
-    # import the shared typed helpers without a module-initialization cycle.
-    from src.reconciliation.extension.phases import (
-        run_many_to_one_phase,
-        run_normal_matching_phase,
-        run_transfer_detection_phase,
-    )
+    from src.reconciliation.extension.phases import run_transfer_detection_phase
 
     # Journal evidence is authoritative; keyword-based transfer detection is
     # only a fallback for transactions left without a disposition.
-    matches.extend(
-        await run_many_to_one_phase(
-            db,
-            transactions=transactions,
-            matched_txn_ids=matched_txn_ids,
-            context=context,
-            repository=repo,
-            user_id=user_id,
-        )
-    )
-
-    matches.extend(
-        await run_normal_matching_phase(
-            db,
-            transactions=transactions,
-            matched_txn_ids=matched_txn_ids,
-            context=context,
-            repository=repo,
-            user_id=user_id,
-        )
-    )
+    matches.extend(await _match_against_books(db, transactions, matched_txn_ids, context, repo, user_id))
 
     matches.extend(
         await run_transfer_detection_phase(

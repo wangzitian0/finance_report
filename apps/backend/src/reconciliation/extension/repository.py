@@ -48,6 +48,10 @@ async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> se
     return set(rows)
 
 
+# The entries a person typed in: nothing ties one to a statement row, so it can be that row.
+HAND_RECORDED = (JournalEntrySourceType.MANUAL,)
+
+
 async def rows_awaiting_a_match_decision(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
     """The rows that a hand-recorded entry may already hold: a suggestion that no person has answered.
 
@@ -69,9 +73,7 @@ async def rows_awaiting_a_match_decision(db: AsyncSession, user_id: UUID, txn_id
         db, user_id=user_id, entry_ids={entry_id for _txn_id, entry_id in suggested}
     )
     by_hand = {
-        entry.id
-        for entry in entries
-        if entry.source_type == JournalEntrySourceType.MANUAL and entry.status != JournalEntryStatus.VOID
+        entry.id for entry in entries if entry.source_type in HAND_RECORDED and entry.status != JournalEntryStatus.VOID
     }
     return {txn_id for txn_id, entry_id in suggested if entry_id in by_hand}
 
@@ -109,6 +111,7 @@ class SqlReconciliationRepository(ReconciliationRepository):
         user_id: UUID,
         start_date: date,
         end_date: date,
+        source_types: Sequence[JournalEntrySourceType] | None = None,
     ) -> list[JournalEntryLike]:
         claimed_journal_entries = (
             select(ReconciliationMatchJournalEntry.journal_entry_id)
@@ -125,7 +128,18 @@ class SqlReconciliationRepository(ReconciliationRepository):
             start_date=start_date,
             end_date=end_date,
             exclude_entry_ids_query=claimed_journal_entries,
+            source_types=source_types,
         )
+
+    async def transactions_with_a_match(self, txn_ids: Sequence[UUID]) -> set[UUID]:
+        result = await self._db.execute(
+            select(ReconciliationMatch.atomic_txn_id).where(
+                ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+                ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+                ReconciliationMatch.superseded_by_id.is_(None),
+            )
+        )
+        return {txn_id for txn_id in result.scalars().all() if txn_id is not None}
 
     async def get_active_match(self, txn_id: UUID) -> ReconciliationMatch | None:
         result = await self._db.execute(

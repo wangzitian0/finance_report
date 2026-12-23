@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID
@@ -77,6 +77,7 @@ class AccountView:
     parent_id: UUID | None = None
     description: str | None = None
     nature: AccountNature | None = None
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -93,6 +93,7 @@ from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.base.transfer_fx_verifier import verify_split_conservation
 from src.reconciliation.extension.matching import (
     accepted_transfer_txn_ids,
+    match_rows_with_hand_entries,
     sync_reconciliation_matches_journal_entry_links_batch,
 )
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
@@ -790,12 +791,10 @@ async def orchestrate_statement_disposition(
         )
 
     exclusions_fn = transfer_exclusions or accepted_transfer_txn_ids
-    transfer_txn_ids = await exclusions_fn(db, txn_ids)
     txns_to_post = [txn for txn in transactions if txn.id not in existing_entry_txn_ids]
     if not txns_to_post:
         clear_statement_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-    awaiting_decision = await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in txns_to_post])
 
     if (
         preloaded_bank_account is None
@@ -806,6 +805,11 @@ async def orchestrate_statement_disposition(
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
 
     resolved_base_currency = require_base_currency(base_currency)
+    # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
+    # An accepted match covers its row; a suggestion holds the approval below.
+    await match_rows_with_hand_entries(db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency)
+    transfer_txn_ids = await exclusions_fn(db, txn_ids)
+    awaiting_decision = await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in txns_to_post])
     policy = await statement_disposition_policy_for_user(db, user_id)
     policy_snapshot = current_statement_disposition_policy_snapshot(mode=disposition_mode, policy=policy)
     include_drafts = policy.version == AUTO_ACCEPT_POLICY_VERSION
