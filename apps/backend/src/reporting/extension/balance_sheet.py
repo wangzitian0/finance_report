@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance
-from src.ledger import AccountType, RevaluationError, calculate_unrealized_fx_gains
+from src.ledger import AccountNature, AccountType, RevaluationError, calculate_unrealized_fx_gains
 from src.observability import ErrorIds, get_logger
 from src.platform import ServiceUnavailableError, require_base_currency
 from src.pricing import FxWarning, PricingError, build_manual_valuation_lines, get_exchange_rate
@@ -158,14 +158,20 @@ async def generate_balance_sheet(
     base_currency: str | None = None,
     include_restricted: bool = DEFAULT_INCLUDE_RESTRICTED,
     include_trust_signals: bool = True,
+    account_natures: dict[UUID, AccountNature | None] | None = None,
 ) -> dict[str, object]:
-    """Generate balance sheet report as of a given date."""
+    """Generate balance sheet report as of a given date.
+
+    ``account_natures`` collects the nature of each account on the sheet, which the framework statement needs.
+    """
     base_curr = require_base_currency(base_currency or currency)
     target_currency = _normalize_currency(currency or base_curr)
     fx_warnings: list[FxWarning] = []
     portfolio_warnings: list[FxWarning] = []
     account_types = (AccountType.ASSET, AccountType.LIABILITY, AccountType.EQUITY)
     accounts = await _load_accounts(db, user_id, account_types)
+    if account_natures is not None:
+        account_natures.update((account.id, account.nature) for account in accounts)
     included_ledger_currencies: set[str] = set()
     native_balances: dict[UUID, Decimal] = {}
 

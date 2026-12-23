@@ -175,8 +175,22 @@ class ReportCoverageResponse(BaseModel):
     latest_statement_end: date | None = None
 
 
+class ReportingStandardResponse(BaseModel):
+    """The standard that the caller's reports follow."""
+
+    reporting_standard: PersonalReportingFrameworkId
+
+
+class ReportingStandardUpdate(BaseModel):
+    """Choose the standard that the caller's reports follow."""
+
+    reporting_standard: PersonalReportingFrameworkId
+
+
 class PersonalReportPackageGenerateRequest(BaseModel):
-    framework_id: PersonalReportingFrameworkId = PersonalReportingFrameworkId.US_GAAP_LIKE
+    framework_id: PersonalReportingFrameworkId | None = Field(
+        default=None, description="Omit to use the reporting standard of the user settings."
+    )
     start_date: date | None = None
     end_date: date | None = None
     as_of_date: date | None = None

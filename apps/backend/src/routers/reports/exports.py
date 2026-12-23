@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
@@ -42,13 +42,13 @@ async def export_report(
     end_date: date | None = Query(default=None),
     currency: str | None = Query(default=None, min_length=3, max_length=3),
     include_restricted: bool = Query(default=DEFAULT_INCLUDE_RESTRICTED),
-    framework_id: PersonalReportingFrameworkId | None = Query(default=None),
+    framework_id: Annotated[PersonalReportingFrameworkId | None, Query()] = None,
     *,
     ctx: ReadCtx,
 ) -> StreamingResponse:
     """Export reports in CSV format."""
     db, user_id = ctx.db, ctx.user_id
-    _ = (format, framework_id)
+    _ = format
     base_currency = await ctx.get_base_currency()
     target_currency = currency or base_currency
     if report_type == ExportReportType.BALANCE_SHEET:
@@ -93,6 +93,7 @@ async def export_report(
                 end_date=end_date,
                 currency=target_currency,
                 cash_account_ids=custody_ids,
+                framework_id=framework_id,
             ),
         )
         csv_text, filename = render_cash_flow_csv(cf), f"cash-flow-{start_date}-to-{end_date}.csv"

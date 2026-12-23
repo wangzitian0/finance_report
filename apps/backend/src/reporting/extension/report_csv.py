@@ -150,5 +150,8 @@ def render_cash_flow_csv(cf: dict[str, Any] | BaseModel) -> str:
         )
     writer.writerow(["Ending Cash", "", _csv_val(summary, "ending_cash"), currency, ""])
     if _csv_val(cf, "proof_state") == "unproven":
-        writer.writerow(["Verification", "", "", "", "unproven: " + ", ".join(str(r) for r in proof_reasons)])
+        verification = "unproven: " + ", ".join(str(r) for r in proof_reasons)
+        if unconfirmed := _csv_val(cf, "unconfirmed_cash_accounts"):
+            verification += "; accounts without a nature: " + ", ".join(str(name) for name in unconfirmed)
+        writer.writerow(["Verification", "", "", "", verification])
     return output.getvalue()

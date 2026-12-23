@@ -293,7 +293,12 @@ def _custody_account_code(account_type: AccountType) -> str:
 
 
 def custody_account_nature(account_type: AccountType) -> AccountNature:
-    """What a statement's own account holds: debt on a credit card, or money."""
+    """What a statement's own account holds: debt on a credit card, or money.
+
+    Which of the two a statement gets is a heuristic (``is_credit_card_statement``). Callers therefore pass it as
+    ``guessed``: it keeps them off an account that a person classified otherwise, and a new account only takes it
+    as a suggestion until a person confirms it (#3508).
+    """
     return AccountNature.CREDIT_CARD if account_type is AccountType.LIABILITY else AccountNature.CASH
 
 
@@ -355,6 +360,7 @@ async def get_or_create_custody_account(
         currency=currency,
         code=_custody_account_code(account_type),
         nature=custody_account_nature(account_type),
+        guessed=True,
         description=description,
         exclude_codes=(*sorted(NON_CASH_ASSET_CODES), PROCESSING_ACCOUNT_CODE),
     )
@@ -566,6 +572,7 @@ async def resolve_bank_custody(
                     code=_custody_account_code(account_type),
                 ),
                 nature=custody_account_nature(account_type),
+                guessed=True,
             )
     binding = BankCustodyBinding(
         user_id=user_id, institution=institution, account_last4=account_last4, currency=currency, account_id=account.id

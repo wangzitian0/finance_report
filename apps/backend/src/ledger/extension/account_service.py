@@ -79,7 +79,7 @@ async def opening_balance_currencies(
 
 def _with_suggestion(account: Account) -> Account:
     """Give a new account that nobody has classified the suggestion of code. It stays unclassified."""
-    if account.nature is None:
+    if account.nature is None and account.suggested_nature is None:
         account.suggested_nature = suggest_account_nature(
             account_type=account.type, name=account.name, code=account.code
         )
@@ -111,9 +111,13 @@ def _require_settable_nature(nature: AccountNature | None, account_type: Account
 
 
 async def create_account(
-    db: AsyncSession, user_id: UUID, account_data: AccountCreate, *, nature: AccountNature | None
+    db: AsyncSession, user_id: UUID, account_data: AccountCreate, *, nature: AccountNature | None, guessed: bool = False
 ) -> Account:
-    """Create an account. The caller states the nature: what a person confirmed, what code knows, or ``None``."""
+    """Create an account. The caller states the nature: what a person confirmed, what code knows, or ``None``.
+
+    ``guessed`` says that code only guessed ``nature``: the account takes it as a suggestion that waits for a
+    person, and stays unclassified.
+    """
     _require_settable_nature(nature, account_data.type)
     if account_data.parent_id is not None:
         await get_account(db, user_id, account_data.parent_id)
@@ -125,7 +129,8 @@ async def create_account(
         currency=account_data.currency,
         parent_id=account_data.parent_id,
         description=account_data.description,
-        nature=nature,
+        nature=None if guessed else nature,
+        suggested_nature=nature if guessed else None,
     )
     db.add(_with_suggestion(account))
     await db.flush()
@@ -392,11 +397,13 @@ async def get_or_create_default_account(
     name: str | None = None,
     code: str | None = None,
     duplicate_logger: Any = None,
+    guessed: bool = False,
 ) -> Account:
     """Resolve or create an active default account scoped by user, type, currency, and name/code.
 
     ``nature`` is what the caller is about to post. The lookup skips an account whose confirmed nature conflicts
-    with it, and a new account takes it. An account that the lookup finds keeps its own.
+    with it, and a new account takes it: as its nature, or only as a suggestion when the caller ``guessed`` it.
+    An account that the lookup finds keeps its own.
     """
     resolved_currency = Currency.of(currency).code
     resolved_name = name or general_account_name(account_type, resolved_currency)
@@ -406,7 +413,7 @@ async def get_or_create_default_account(
             resolved_code = prefix_and_code[1]
 
     cache = db.info.setdefault("_default_account_cache", {})
-    cache_key = (user_id, resolved_name, account_type, resolved_currency, resolved_code, nature)
+    cache_key = (user_id, resolved_name, account_type, resolved_currency, resolved_code, nature, guessed)
     if cache_key in cache:
         return cache[cache_key]
 
@@ -432,7 +439,8 @@ async def get_or_create_default_account(
             code=resolved_code,
             type=account_type,
             currency=resolved_currency,
-            nature=nature,
+            nature=None if guessed else nature,
+            suggested_nature=nature if guessed else None,
         ),
     )
     cache[cache_key] = account
@@ -653,11 +661,13 @@ async def get_or_create_named_account(
     only_codes: Sequence[str] = (),
     exclude_codes: Sequence[str] = (),
     fallback_types: Sequence[AccountType] = (),
+    guessed: bool = False,
 ) -> Account:
     """Resolve an account by ``name`` or ``alias_names`` (see ``find_named_account``), or create it as ``name``.
 
     ``nature`` is what the caller is about to post. The lookup skips an account whose confirmed nature conflicts
-    with it, and a new account takes it. An account that the lookup finds keeps its own.
+    with it, and a new account takes it: as its nature, or only as a suggestion when the caller ``guessed`` it.
+    An account that the lookup finds keeps its own.
     """
     resolved_currency = Currency.of(currency).code
 
@@ -689,7 +699,8 @@ async def get_or_create_named_account(
             code=code,
             description=description,
             is_active=True,
-            nature=nature,
+            nature=None if guessed else nature,
+            suggested_nature=nature if guessed else None,
         ),
     )
 

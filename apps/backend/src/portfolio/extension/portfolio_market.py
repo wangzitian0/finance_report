@@ -203,8 +203,12 @@ async def portfolio_basis_for_positions(
                 "market_value": Decimal("0"),
                 "cost_basis": Decimal("0"),
                 "source_currencies": set(),
+                # (identifier, asset type or None, market value, cost basis) of each holding, to present by type.
+                "holdings": [],
             },
         )
+        asset_type = item.snapshot.asset_type if item.snapshot else None
+        basis["holdings"].append((position.asset_identifier, asset_type, market_value.amount, cost_basis.amount))
         basis["market_value"] = Decimal(str(basis["market_value"])) + market_value.amount
         basis["cost_basis"] = Decimal(str(basis["cost_basis"])) + cost_basis.amount
         basis["source_currencies"].add(source_currency)

@@ -5,6 +5,7 @@ import { Download, FileJson, Network, Printer, Save, X } from "lucide-react";
 import { ManifestEntries, PolicyDecisions, TraceabilityLineEvidence } from "@/components/reports/package/evidence";
 import { SkeletonBlock } from "@/components/ui";
 import { ExcludedHoldingsNote } from "@/components/reports/AccountLineageDrawer";
+import { UnconfirmedCashAccounts } from "@/components/reports/UnconfirmedCashAccounts";
 import { formatCurrencyLocale, subtractAmounts } from "@/lib/audit/money";
 import { nodeDisplayTitle, nodeLabel, nodeSourceHref } from "@/lib/reporting/lineage";
 import type {
@@ -547,6 +548,7 @@ export function PackageSectionCards({
             Records start after the selected period begins. Beginning cash is only the known amount; full-period cash flow is not yet verified.
           </p>
         )}
+        <UnconfirmedCashAccounts names={cf.unconfirmed_cash_accounts} />
       </section>
       <section id={sectionAnchorId("investment_performance")} className="card p-5">
         <h2 className="font-semibold">Investment Performance</h2>

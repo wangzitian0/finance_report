@@ -272,6 +272,7 @@ async def get_or_create_account(
     currency: str,
     user_id: UUID,
     nature: AccountNature | None,
+    guessed: bool = False,
 ) -> AccountLike:
     """Fetch or create an active default account, reusing the oldest on legacy duplicates."""
     return await account_service.get_or_create_default_account(
@@ -281,6 +282,7 @@ async def get_or_create_account(
         currency=currency,
         name=name,
         nature=nature,
+        guessed=guessed,
         duplicate_logger=logger,
     )
 
@@ -354,6 +356,7 @@ async def resolve_secondary_currency_custody_account(
         currency=currency,
         user_id=user_id,
         nature=custody_account_nature(account_type),
+        guessed=True,
     )
 
 

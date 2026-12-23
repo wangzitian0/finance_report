@@ -22,6 +22,14 @@ def _default_list() -> Any:
     return Field(default_factory=lambda: [])
 
 
+def _unconfirmed_cash_accounts() -> Any:
+    return Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Accounts without a nature, when no statement binds a cash account.",
+    )
+
+
 class CashFlowItem(BaseModel):
     category: str
     subcategory: str
@@ -81,6 +89,7 @@ class CashFlowResponse(BaseModel):
     event_lineage: list[CashFlowEventLineage] = _default_list()
     proof_state: Literal["proven", "unproven"]
     proof_reasons: list[str]
+    unconfirmed_cash_accounts: list[str] = _unconfirmed_cash_accounts()
 
 
 class CashFlowLine(CashFlowItem):
@@ -110,6 +119,7 @@ class CashFlowPreview(BaseModel):
     lineage_summary: CashFlowLineageSummary
     proof_state: Literal["proven", "unproven"]
     proof_reasons: list[str]
+    unconfirmed_cash_accounts: list[str] = _unconfirmed_cash_accounts()
 
 
 class CashFlowLineEvent(CashFlowEventLineage):

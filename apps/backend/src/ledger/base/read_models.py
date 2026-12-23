@@ -28,6 +28,7 @@ class AccountLike(Protocol):
     is_system: bool
     code: str | None
     parent_id: UUID | None
+    nature: AccountNature | None
 
 
 class JournalLineLike(Protocol):

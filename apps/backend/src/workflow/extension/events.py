@@ -198,6 +198,7 @@ _DOMAIN_STAMP_SQL = text(
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(created_at)::text, '') FROM fx_rates), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(created_at)::text, '') FROM stock_prices), '')
         || '|' || coalesce((SELECT coalesce(base_currency, '') FROM users WHERE id = :user_id), '')
+        || '|' || coalesce((SELECT coalesce(reporting_standard, '') FROM users WHERE id = :user_id), '')
         || '|' || coalesce((SELECT coalesce(value, '') FROM app_config WHERE key = 'base_currency' LIMIT 1), '')
     """
 )

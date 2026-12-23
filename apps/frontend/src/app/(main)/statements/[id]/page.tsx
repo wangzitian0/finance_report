@@ -389,7 +389,8 @@ export default function StatementDetailPage() {
   const createCustodyAccountMutation = useMutation({
     mutationFn: (name: string) =>
       apiOperation("create_account_accounts_post", {
-        body: { name, ...(isCreditCardStatement ? { type: "LIABILITY", nature: "credit_card" } : { type: "ASSET", nature: "cash" }), currency: envelopeDraft.currency },
+        // Card or bank is a guess from the statement, so no nature is stated: a person confirms it (#3508).
+        body: { name, type: isCreditCardStatement ? "LIABILITY" : "ASSET", currency: envelopeDraft.currency },
       }),
     onSuccess: async (account) => {
       await queryClient.invalidateQueries({ queryKey: ["statement-review-custody-accounts", statementId] });

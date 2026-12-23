@@ -134,7 +134,7 @@ STRING_KEEP_COLUMNS: frozenset[str] = _expand(
         ),
         "transaction_classification": "status",
         "uploaded_documents": "document_type status",
-        "users": "base_currency",
+        "users": "base_currency reporting_standard",
         "workflow_events": "action_href family report_impact severity source_type status",
         "workflow_sessions": "report_href status",
         "workflow_sync_states": "source_fingerprint",

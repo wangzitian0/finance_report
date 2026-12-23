@@ -50,6 +50,8 @@ class User(Base, UUIDMixin, TimestampMixin):
     ai_settings: Mapped[dict[str, bool]] = mapped_column(JSONB, nullable=False, default=dict)
     # The user's own base reporting currency. NULL means the operator default (#2539).
     base_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # The reporting standard that the user chose (reporting owns the vocabulary). NULL means none (#3508).
+    reporting_standard: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, server_default=text("false"), index=True
     )

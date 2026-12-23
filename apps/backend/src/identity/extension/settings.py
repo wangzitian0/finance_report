@@ -58,6 +58,20 @@ async def set_base_currency(db: AsyncSession, code: str, *, user_id: UUID) -> st
     return normalized
 
 
+async def get_user_reporting_standard(db: AsyncSession, *, user_id: UUID) -> str | None:
+    """Return the reporting standard that the user chose, else None."""
+    return await _scalar_str(db, select(User.reporting_standard).where(User.id == user_id))
+
+
+async def set_user_reporting_standard(db: AsyncSession, standard: str, *, user_id: UUID) -> None:
+    """Persist the user's reporting standard. The caller validates the value and owns the commit."""
+    user = await db.get(User, user_id)
+    if user is None:
+        raise ResourceNotFoundError("User not found")
+    user.reporting_standard = standard
+    await db.flush()
+
+
 async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, bool]:
     """Return raw AI setting overrides for ``user_id`` or raise ResourceNotFoundError."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()

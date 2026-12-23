@@ -624,6 +624,7 @@ async def create_account(
     *,
     account_type: str = "ASSET",
     currency: str = "SGD",
+    nature: str | None = None,
     base_url: str = APP_URL,
 ) -> str:
     return str(
@@ -631,7 +632,8 @@ async def create_account(
             await post_json(
                 client,
                 "/accounts",
-                json={"name": name, "type": account_type, "currency": currency},
+                json={"name": name, "type": account_type, "currency": currency}
+                | ({"nature": nature} if nature else {}),
                 expected_status=(201,),
                 base_url=base_url,
                 label=f"account {name}",
