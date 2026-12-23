@@ -56,11 +56,8 @@ async def _add_entry(
     return e
 
 
-async def _add_stmt_txn(db: AsyncSession, uid, desc: str, amt: Decimal, direction: str):
-    custody, doc = (
-        await AccountFactory.create_async(db, user_id=uid, name=f"C {uuid4()}"),
-        await UploadedDocumentFactory.create_async(db, user_id=uid),
-    )
+async def _add_stmt_txn(db: AsyncSession, uid, desc: str, amt: Decimal, direction: str, custody):
+    doc = await UploadedDocumentFactory.create_async(db, user_id=uid)
     await StatementSummaryFactory.create_async(
         db,
         user_id=uid,
@@ -103,7 +100,7 @@ async def test_source_type_stamped_on_create_and_auto_match(client: AsyncClient,
     uid = (await UserFactory.create_async(db)).id
     b2, i2, e2 = await _add_accounts(db, uid)
     entry = await _add_entry(db, uid, b2, i2, Decimal("100.00"), "Salary Payment", JournalEntrySourceType.AUTO_PARSED)
-    await _add_stmt_txn(db, uid, "Salary Payment", Decimal("100.00"), "IN")
+    await _add_stmt_txn(db, uid, "Salary Payment", Decimal("100.00"), "IN", b2)
     matches = await execute_matching(db, user_id=uid, currency="SGD")
     assert (
         len(matches) == 1
@@ -113,7 +110,7 @@ async def test_source_type_stamped_on_create_and_auto_match(client: AsyncClient,
 
     await _add_entry(db, uid, e2, b2, Decimal("12.00"), "Coffee Shop", JournalEntrySourceType.AUTO_PARSED)
     manual = await _add_entry(db, uid, e2, b2, Decimal("12.00"), "Coffee Shop", JournalEntrySourceType.MANUAL)
-    await _add_stmt_txn(db, uid, "Coffee Shop", Decimal("12.00"), "OUT")
+    await _add_stmt_txn(db, uid, "Coffee Shop", Decimal("12.00"), "OUT", b2)
     m2 = await execute_matching(db, user_id=uid, currency="SGD")
     assert (
         len(m2) == 1

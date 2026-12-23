@@ -10,6 +10,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import combinations
+from uuid import UUID
 
 from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntryLike, JournalEntryStatus, fit_journal_memo
@@ -20,6 +21,7 @@ from src.reconciliation.extension.entry_reads import (
     entry_bank_side_amount,
     entry_total_amount,
     is_entry_balanced,
+    settling_entries,
 )
 from src.reconciliation.extension.scoring import (
     extract_merchant_tokens,
@@ -84,8 +86,9 @@ def prune_candidates(
 
 def build_many_to_one_groups(
     transactions: Iterable[AtomicTransactionView],
+    account_ids: Mapping[UUID, UUID] | None = None,
 ) -> list[list[AtomicTransactionView]]:
-    """Group transactions that look like batch payments."""
+    """Group transactions that look like batch payments from one account."""
     groups: dict[str, list[AtomicTransactionView]] = {}
     keywords = {"batch", "bulk", "settlement", "aggregate"}
     for txn in transactions:
@@ -94,7 +97,8 @@ def build_many_to_one_groups(
             continue
         if not any(keyword in key for keyword in keywords):
             continue
-        group_key = f"{key}:{txn.txn_date.isoformat()}:{txn.direction}:{txn.currency}"
+        account_id = account_ids.get(txn.id) if account_ids else None
+        group_key = f"{key}:{txn.txn_date.isoformat()}:{txn.direction}:{txn.currency}:{account_id}"
         groups.setdefault(group_key, []).append(txn)
     return [group for group in groups.values() if len(group) > 1]
 
@@ -141,11 +145,17 @@ def _score_rule_candidate(
     is_group: bool,
     history_score: float,
     total_amount: Decimal | None = None,
+    account_id: UUID | None = None,
 ) -> MatchCandidate:
     """Score loaded evidence without performing history or provider I/O."""
     if total_amount is None:
         total_amount = sum(
-            (entry_bank_side_amount(entry, transaction.direction, currency=transaction.currency) for entry in entries),
+            (
+                entry_bank_side_amount(
+                    entry, transaction.direction, currency=transaction.currency, account_id=account_id
+                )
+                for entry in entries
+            ),
             Decimal("0.00"),
         )
     txn_description = (
@@ -177,6 +187,7 @@ def _normal_entry_combinations(
     config: ReconciliationConfig,
     *,
     base_currency: str,
+    account_id: UUID | None = None,
 ) -> Iterator[list[JournalEntryLike]]:
     """Enumerate balanced singles and amount-eligible pairs/triples once."""
     balanced = [entry for entry in candidates if is_entry_balanced(entry, base_currency=base_currency)]
@@ -187,7 +198,9 @@ def _normal_entry_combinations(
         return
 
     amount_by_id = {
-        entry.id: entry_bank_side_amount(entry, transaction.direction, currency=transaction.currency)
+        entry.id: entry_bank_side_amount(
+            entry, transaction.direction, currency=transaction.currency, account_id=account_id
+        )
         for entry in balanced
     }
 
@@ -231,7 +244,12 @@ def _find_many_to_one_candidates(
         amount = sum((txn.amount for txn in group), Decimal("0.00"))
         txn_date = max(txn.txn_date for txn in group)
         candidates = prune_candidates(
-            _date_candidates(atomic_txns, txn_date, config),
+            settling_entries(
+                _date_candidates(atomic_txns, txn_date, config),
+                transaction.direction,
+                currency=transaction.currency,
+                account_id=None,
+            ),
             txn_date=txn_date,
             target_amount=amount,
             currency=transaction.currency,
@@ -278,7 +296,7 @@ def _find_normal_candidates(
             and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
         ]
         candidates = prune_candidates(
-            available_entries,
+            settling_entries(available_entries, transaction.direction, currency=transaction.currency, account_id=None),
             txn_date=transaction.txn_date,
             target_amount=transaction.amount,
             currency=transaction.currency,

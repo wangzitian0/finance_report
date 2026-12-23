@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any, cast
+from uuid import UUID
 
 from src.audit import source_type_rank
 from src.audit.money import Currency, Money
@@ -55,30 +56,52 @@ def entry_total_amount(entry: JournalEntryLike, *, currency: str) -> Decimal:
 
 def entry_bank_side_amount(
     entry: JournalEntryLike,
-    transaction_direction: str | None,
+    transaction_direction: str,
     *,
     currency: str,
+    account_id: UUID | None = None,
 ) -> Decimal:
-    """Return the bank/cash-side amount that should match a statement transaction."""
+    """What the entry moves on the statement's account, the way the row moves it.
+
+    Money in is a debit of that account and money out is a credit, for a bank account and for a card. Zero means the
+    entry is not the row's money: it moves the account the other way, or it does not touch it. ``account_id`` is
+    unknown while the statement has no account yet; then each asset or liability account of the entry is tried.
+    """
     lines = getattr(entry, "lines", None)
     if lines is None:
         amount = getattr(entry, "amount", None)
         return amount if isinstance(amount, Decimal) else Decimal("0.00")
     if not transaction_direction:
         return entry_total_amount(entry, currency=currency)
-    direction = transaction_direction.upper()
-    bank_line_direction = Direction.DEBIT if direction == "IN" else Direction.CREDIT
-    bank_lines = [
-        line.money
-        for line in lines
-        if line.direction == bank_line_direction
-        and line.account
-        and line.account.type == AccountType.ASSET
-        and line.money.currency == Currency.of(currency)
+    grows = Direction.DEBIT if transaction_direction.upper() == "IN" else Direction.CREDIT
+    target = Currency.of(currency)
+    moved: dict[UUID, Decimal] = {}
+    for line in lines:
+        if line.money.currency != target:
+            continue
+        if account_id is not None:
+            if line.account_id != account_id:
+                continue
+        elif line.account is None or line.account.type not in (AccountType.ASSET, AccountType.LIABILITY):
+            continue
+        signed = line.money.amount if line.direction == grows else -line.money.amount
+        moved[line.account_id] = moved.get(line.account_id, Decimal("0.00")) + signed
+    return max((value for value in moved.values() if value > 0), default=Decimal("0.00"))
+
+
+def settling_entries(
+    entries: Sequence[JournalEntryLike],
+    transaction_direction: str,
+    *,
+    currency: str,
+    account_id: UUID | None,
+) -> list[JournalEntryLike]:
+    """The entries that can be a row's money: they move its account the way the row does."""
+    return [
+        entry
+        for entry in entries
+        if entry_bank_side_amount(entry, transaction_direction, currency=currency, account_id=account_id) > 0
     ]
-    if bank_lines:
-        return Money.sum(bank_lines, currency=currency).amount
-    return entry_total_amount(entry, currency=currency)
 
 
 def is_entry_balanced(entry: JournalEntryLike, *, base_currency: str) -> bool:

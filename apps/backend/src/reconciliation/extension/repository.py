@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import STATEMENT_SOURCE_TYPES
+from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction import (
     AtomicTransactionView,
     list_effective_atomic_transactions,
@@ -18,6 +18,8 @@ from src.extraction import (
 )
 from src.ledger import (
     JournalEntryLike,
+    JournalEntryStatus,
+    list_owned_journal_entries_by_ids,
     list_unreconciled_journal_candidates,
     posted_statement_source_ids_subquery,
 )
@@ -44,6 +46,34 @@ async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> se
         )
     )
     return set(rows)
+
+
+async def rows_awaiting_a_match_decision(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
+    """The rows that a hand-recorded entry may already hold: a suggestion that no person has answered.
+
+    Posting such a row books the money a second time if the two are one. A person decides first: accept or reject the
+    suggestion, or void the entry.
+    """
+    suggested = (
+        await db.execute(
+            select(ReconciliationMatch.atomic_txn_id, ReconciliationMatchJournalEntry.journal_entry_id)
+            .join(ReconciliationMatchJournalEntry, ReconciliationMatchJournalEntry.match_id == ReconciliationMatch.id)
+            .where(
+                ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+                ReconciliationMatch.status == ReconciliationStatus.PENDING_REVIEW,
+                ReconciliationMatch.superseded_by_id.is_(None),
+            )
+        )
+    ).all()
+    entries = await list_owned_journal_entries_by_ids(
+        db, user_id=user_id, entry_ids={entry_id for _txn_id, entry_id in suggested}
+    )
+    by_hand = {
+        entry.id
+        for entry in entries
+        if entry.source_type == JournalEntrySourceType.MANUAL and entry.status != JournalEntryStatus.VOID
+    }
+    return {txn_id for txn_id, entry_id in suggested if entry_id in by_hand}
 
 
 class SqlReconciliationRepository(ReconciliationRepository):

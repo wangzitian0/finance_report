@@ -16,6 +16,7 @@ import { BankStatement, BrokerageImportResponse, StatementRunHints, StatementRun
 import { PARSING_POLL_MS, canImportBrokerageStatement, currencyCodeOrDash } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";
 import { invalidateLedgerDerivedQueries, invalidatePortfolioQueries } from "@/lib/queryClient";
+import { APP_ROUTES } from "@/components/navigation";
 import { INVALID_HINTS_MESSAGE, ParsingAttempts, RunAgainPanel, activeRunConflictMessage, isRunActive, noteProblem, normalizeNote } from "@/components/statements/StatementRuns";
 import {
   PdfPreviewPane,
@@ -77,6 +78,9 @@ export default function StatementDetailPage() {
   const activeRequestRef = useRef<{ controller: AbortController; requestId: number } | null>(null);
   const approvedNow = approvedEntries !== null && statement?.status === "approved";
   const isParsed = statement?.status === "parsed";
+  // The backend holds an approval while a hand-typed journal entry may already be one of the rows.
+  const awaitsMatchDecision = Boolean(statement?.validation_error?.includes("match_pending"));
+  const awaitsOnlyMatchDecision = statement?.validation_error === "Economic review required: match_pending";
 
   const updatePolling = useCallback((enabled: boolean) => {
     pollingRef.current = enabled;
@@ -338,7 +342,12 @@ export default function StatementDetailPage() {
       if (err instanceof ApiError && err.status === 409 && err.errorId === "economic_disposition_required") {
         setEconomicReviewRequired(true);
         setApproveDialogOpen(false);
-        showToast("Economic classification needs review before entries can be posted.", "error");
+        showToast(
+          err.message.includes("match_pending")
+            ? "A suggested match needs your decision before entries can be posted."
+            : "Economic classification needs review before entries can be posted.",
+          "error",
+        );
         void refetchReview();
         return;
       }
@@ -647,7 +656,16 @@ export default function StatementDetailPage() {
           <ReviewActionBar onApprove={() => setApproveDialogOpen(true)} onReject={() => setRejectDialogOpen(true)} actionLoading={approveMutation.isPending || rejectMutation.isPending} balanceValid={balanceValid} statementStatus={statement.status} approvalBlockedReason={approvalBlockedReason} onResolveConflicts={hasUnresolvedConflicts ? () => setConflictDialogOpen(true) : undefined} onReparse={() => void runAgain("extract", { keywords: [], note: null })} reparsePending={runAgainMutation.isPending} />
         </div>
       )}
-      {(economicReviewRequired || hasUnclassifiedPendingTxns || (statement.issue_codes ?? []).includes("ECONOMIC_DISPOSITION_REQUIRED")) && isParsed && (
+      {awaitsMatchDecision && isParsed && (
+        <section className="mb-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-4">
+          <h2 className="font-semibold text-[var(--foreground)]">A suggested match needs your decision</h2>
+          <p className="mt-1 text-sm text-muted">A journal entry that you typed in may be the same payment as a row of this statement, so nothing was posted. Accept or reject the suggestion, or void your entry, then approve again.</p>
+          <div className="mt-3">
+            <Link href={APP_ROUTES.RECONCILIATION_MATCHES} className="btn-primary inline-flex">Review suggested matches</Link>
+          </div>
+        </section>
+      )}
+      {(economicReviewRequired || hasUnclassifiedPendingTxns || (statement.issue_codes ?? []).includes("ECONOMIC_DISPOSITION_REQUIRED")) && !awaitsOnlyMatchDecision && isParsed && (
         <section className="mb-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-4">
           <h2 className="font-semibold text-[var(--foreground)]">Transaction classifications need review</h2>
           <p className="mt-1 text-sm text-muted">These transactions need your confirmation before they can be posted into the journal. Auto-fill accepts the AI suggestion for each row and uses a general category for rows without one. A transfer or a card repayment is posted to the Processing account until the other side of the movement arrives. A loan payment goes to Loans Payable and a trade to Investments. A row in a foreign currency stays here for you. You can also review every row manually.</p>

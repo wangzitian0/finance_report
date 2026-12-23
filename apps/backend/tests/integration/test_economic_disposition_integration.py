@@ -251,12 +251,14 @@ async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_t
         Account(user_id=uid, name="SGD cash", code="1001", type=AccountType.ASSET, currency="SGD"),
         Account(user_id=uid, name="USD cash", code="1002", type=AccountType.ASSET, currency="USD"),
     )
+    fees = Account(user_id=uid, name="Fees", code="5001", type=AccountType.EXPENSE, currency="SGD")
+    travel = Account(user_id=uid, name="Travel", code="5002", type=AccountType.EXPENSE, currency="USD")
     mixed = _journal(uid, "mixed")
     mixed.lines = [
         JournalLine(account=sgd, direction=Direction.CREDIT, amount=Decimal("100"), currency="SGD"),
         JournalLine(account=usd, direction=Direction.CREDIT, amount=Decimal("900"), currency="USD"),
-        JournalLine(account=sgd, direction=Direction.DEBIT, amount=Decimal("100"), currency="SGD"),
-        JournalLine(account=usd, direction=Direction.DEBIT, amount=Decimal("900"), currency="USD"),
+        JournalLine(account=fees, direction=Direction.DEBIT, amount=Decimal("100"), currency="SGD"),
+        JournalLine(account=travel, direction=Direction.DEBIT, amount=Decimal("900"), currency="USD"),
     ]
     assert entry_bank_side_amount(mixed, "OUT", currency="SGD") == Decimal("100") and entry_total_amount(
         mixed, currency="USD"

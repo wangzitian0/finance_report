@@ -119,6 +119,9 @@ async def _seed_scenario(
     ]
     db.add_all(txns)
     acc = await AccountFactory.create_async(db, user_id=uid)
+    other = credit_account or await AccountFactory.create_async(db, user_id=uid, name="Counter")
+    # Money out credits the row's account and money in debits it; the other line is on a second account.
+    debit, credit = (acc, other) if direction == "IN" else (other, acc)
     entries = []
     for amt, memo in pair_specs or []:
         e = JournalEntry(
@@ -127,10 +130,8 @@ async def _seed_scenario(
             memo=memo,
             status=JournalEntryStatus.POSTED,
             lines=[
-                JournalLine(account_id=acc.id, amount=Decimal(str(amt)), direction=Direction.DEBIT),
-                JournalLine(
-                    account_id=(credit_account or acc).id, amount=Decimal(str(amt)), direction=Direction.CREDIT
-                ),
+                JournalLine(account_id=debit.id, amount=Decimal(str(amt)), direction=Direction.DEBIT),
+                JournalLine(account_id=credit.id, amount=Decimal(str(amt)), direction=Direction.CREDIT),
             ],
         )
         db.add(e)
@@ -733,7 +734,13 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
             direction=TransactionDirection.OUT,
         ),
         await create_valid_posted_entry(
-            db, uid, entry_date=date(2024, 8, 10), memo="candidate", amount=Decimal("30.00")
+            db,
+            uid,
+            entry_date=date(2024, 8, 10),
+            memo="candidate",
+            amount=Decimal("30.00"),
+            debit_account_type=AccountType.EXPENSE,
+            credit_account_type=AccountType.ASSET,
         ),
     )
     db.add(txn_m2o)
@@ -760,7 +767,13 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         direction=TransactionDirection.OUT,
     )
     entry_norm = await create_valid_posted_entry(
-        db, uid_norm, entry_date=date(2024, 9, 1), memo="candidate", amount=Decimal("50.00")
+        db,
+        uid_norm,
+        entry_date=date(2024, 9, 1),
+        memo="candidate",
+        amount=Decimal("50.00"),
+        debit_account_type=AccountType.EXPENSE,
+        credit_account_type=AccountType.ASSET,
     )
     db.add(txn_norm)
     await db.flush()
@@ -941,13 +954,17 @@ def test_normal_entry_combinations_parity_and_precomputation() -> None:
         description="Test Txn",
     )
 
+    bank = Account(id=uuid4(), type=AccountType.ASSET)
+    spend = Account(id=uuid4(), type=AccountType.EXPENSE)
+
     def _e(amt: Decimal, bal: bool = True) -> JournalEntry:
         eid = uuid4()
         lines = [
             JournalLine(
                 id=uuid4(),
                 journal_entry_id=eid,
-                account_id=uuid4(),
+                account_id=spend.id,
+                account=spend,
                 direction=Direction.DEBIT,
                 amount=amt,
                 currency="SGD",
@@ -957,7 +974,8 @@ def test_normal_entry_combinations_parity_and_precomputation() -> None:
                 JournalLine(
                     id=uuid4(),
                     journal_entry_id=eid,
-                    account_id=uuid4(),
+                    account_id=bank.id,
+                    account=bank,
                     direction=Direction.CREDIT,
                     amount=amt,
                     currency="SGD",

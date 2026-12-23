@@ -12,7 +12,7 @@ from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntryStatus, JournalEntryView, mark_journal_entries_reconciled_by_ids
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import build_many_to_one_groups, prune_candidates
-from src.reconciliation.extension.entry_reads import _candidate_is_better, is_entry_balanced
+from src.reconciliation.extension.entry_reads import _candidate_is_better, is_entry_balanced, settling_entries
 from src.reconciliation.extension.matching import (
     MatchingContext,
     _mark_auto_accepted_entry_reconciled,
@@ -33,7 +33,7 @@ async def run_many_to_one_phase(
 ) -> list[ReconciliationMatch]:
     """Run many-to-one grouping and candidate scoring."""
     created_matches: list[ReconciliationMatch] = []
-    groups = build_many_to_one_groups(transactions)
+    groups = build_many_to_one_groups(transactions, context.account_ids)
     for group in groups:
         if all(txn.id in matched_txn_ids for txn in group):
             continue
@@ -45,6 +45,8 @@ async def run_many_to_one_phase(
             if str(entry.id) not in context.consumed_entry_ids
             and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
         ]
+        account_id = context.account_ids.get(group[0].id)
+        candidates = settling_entries(candidates, group[0].direction, currency=group[0].currency, account_id=account_id)
         if not candidates:
             continue
         candidates = prune_candidates(
@@ -71,6 +73,7 @@ async def run_many_to_one_phase(
                 group_amount=group_total,
                 history_score=history_score,
                 semantic_scores=context.semantic_scores,
+                account_id=account_id,
             )
             candidate.breakdown["group_total"] = str(group_total)
             if candidate.score >= context.config.pending_review and _candidate_is_better(

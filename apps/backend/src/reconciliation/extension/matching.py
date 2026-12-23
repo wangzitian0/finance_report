@@ -15,7 +15,12 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction import AtomicTransactionView, get_atomic_transaction_user_ids, reconciliation_enabled
+from src.extraction import (
+    AtomicTransactionView,
+    get_atomic_transaction_user_ids,
+    reconciliation_enabled,
+    resolve_custody_accounts_for_transactions,
+)
 from src.ledger import (
     JournalEntryLike,
     JournalEntryStatus,
@@ -39,7 +44,7 @@ from src.reconciliation.extension.candidate_policy import (
     prune_candidates,
 )
 from src.reconciliation.extension.config import load_reconciliation_config
-from src.reconciliation.extension.entry_reads import is_entry_balanced
+from src.reconciliation.extension.entry_reads import is_entry_balanced, settling_entries
 from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reconciliation.extension.scoring import extract_merchant_tokens, score_description, score_pattern
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
@@ -63,6 +68,8 @@ class MatchingContext:
     get_cached_pattern_score: Callable[[AtomicTransactionView], Awaitable[float]]
     semantic_scores: Mapping[str, int | None] | None = None
     consumed_entry_ids: set[str] = field(default_factory=set)
+    # The account of each row's statement; a row is absent while its statement has no account.
+    account_ids: Mapping[UUID, UUID] = field(default_factory=dict)
 
 
 async def _acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None:
@@ -116,6 +123,7 @@ async def _calculate_candidate_score(
     is_group: bool,
     history_score: float | None,
     semantic_scores: Mapping[str, int | None] | None = None,
+    account_id: UUID | None = None,
 ) -> MatchCandidate:
     """Calculate the common score after the public mode selected semantics."""
     if history_score is None:
@@ -127,6 +135,7 @@ async def _calculate_candidate_score(
         amount=amount,
         is_group=is_group,
         history_score=history_score,
+        account_id=account_id,
     )
     total = candidate.score
     scores = candidate.breakdown
@@ -165,6 +174,7 @@ async def score_single(
     *,
     history_score: float | None = None,
     semantic_scores: Mapping[str, int | None] | None = None,
+    account_id: UUID | None = None,
 ) -> MatchCandidate:
     """Score a normal single- or multi-entry candidate against one transaction."""
     return await _calculate_candidate_score(
@@ -177,6 +187,7 @@ async def score_single(
         is_group=False,
         history_score=history_score,
         semantic_scores=semantic_scores,
+        account_id=account_id,
     )
 
 
@@ -190,6 +201,7 @@ async def score_group(
     group_amount: Decimal,
     history_score: float | None = None,
     semantic_scores: Mapping[str, int | None] | None = None,
+    account_id: UUID | None = None,
 ) -> MatchCandidate:
     """Score a many-transactions-to-one-entry candidate with its group total."""
     return await _calculate_candidate_score(
@@ -202,6 +214,7 @@ async def score_group(
         is_group=True,
         history_score=history_score,
         semantic_scores=semantic_scores,
+        account_id=account_id,
     )
 
 
@@ -212,6 +225,7 @@ def _collect_ambiguous_semantic_prompts(
     base_currency: str,
     get_candidates_for_date: Callable[[date], list[JournalEntryLike]],
     history_scores: Mapping[UUID, float],
+    account_ids: Mapping[UUID, UUID] | None = None,
 ) -> list[str]:
     """Collect unique semantic prompts for candidates scoring in the 60-84 hybrid range."""
     prompts: list[str] = []
@@ -232,10 +246,17 @@ def _collect_ambiguous_semantic_prompts(
             seen.add(prompt)
             prompts.append(prompt)
 
-    for group in build_many_to_one_groups(transactions):
+    account_ids = account_ids or {}
+    for group in build_many_to_one_groups(transactions, account_ids):
         group_total = sum((txn.amount for txn in group), Decimal("0.00"))
         group_date = max(txn.txn_date for txn in group)
-        candidates = get_candidates_for_date(group_date)
+        account_id = account_ids.get(group[0].id)
+        candidates = settling_entries(
+            get_candidates_for_date(group_date),
+            group[0].direction,
+            currency=group[0].currency,
+            account_id=account_id,
+        )
         if not candidates:
             continue
         candidates = prune_candidates(
@@ -255,6 +276,7 @@ def _collect_ambiguous_semantic_prompts(
                 amount=group_total,
                 is_group=True,
                 history_score=history_score,
+                account_id=account_id,
             )
             _record_if_ambiguous(group[0], [entry], candidate)
 
@@ -264,8 +286,9 @@ def _collect_ambiguous_semantic_prompts(
             for entry in get_candidates_for_date(txn.txn_date)
             if getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
         ]
+        account_id = account_ids.get(txn.id)
         candidates = prune_candidates(
-            available_entries,
+            settling_entries(available_entries, txn.direction, currency=txn.currency, account_id=account_id),
             txn_date=txn.txn_date,
             target_amount=txn.amount,
             currency=txn.currency,
@@ -278,6 +301,7 @@ def _collect_ambiguous_semantic_prompts(
             candidates,
             config,
             base_currency=base_currency,
+            account_id=account_id,
         ):
             candidate = _score_rule_candidate(
                 txn,
@@ -286,6 +310,7 @@ def _collect_ambiguous_semantic_prompts(
                 amount=txn.amount,
                 is_group=False,
                 history_score=history_score,
+                account_id=account_id,
             )
             _record_if_ambiguous(txn, entries, candidate)
 
@@ -336,6 +361,18 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
         )
     )
     return {match.atomic_txn_id for match in result.scalars().all() if match.journal_entry_ids}
+
+
+async def statement_account_ids(
+    db: AsyncSession, transactions: Sequence[AtomicTransactionView], *, user_id: UUID
+) -> dict[UUID, UUID]:
+    """The account of each row's statement, where that account holds the row's currency."""
+    accounts = await resolve_custody_accounts_for_transactions(db, transactions, user_id=user_id)
+    return {
+        txn.id: account.id
+        for txn in transactions
+        if (account := accounts.get(txn.id)) is not None and account.currency.upper() == txn.currency.upper()
+    }
 
 
 def _mark_auto_accepted_entry_reconciled(entry: Any) -> None:
@@ -404,6 +441,7 @@ async def execute_matching(
         pattern_score_cache[token] = score
         return score
 
+    account_ids = await statement_account_ids(db, transactions, user_id=user_id)
     semantic_scores: dict[str, int | None] | None = None
     if config.enable_ai_reconciliation:
         history_scores = {txn.id: await get_cached_pattern_score(txn) for txn in transactions}
@@ -413,6 +451,7 @@ async def execute_matching(
             base_currency=currency,
             get_candidates_for_date=get_candidates_for_date,
             history_scores=history_scores,
+            account_ids=account_ids,
         )
         if prompts:
             if (
@@ -439,6 +478,7 @@ async def execute_matching(
                     end_date=max_date,
                 )
                 entries_by_id = {str(entry.id): entry for entry in all_candidates}
+                account_ids = await statement_account_ids(db, transactions, user_id=user_id)
             else:
                 semantic_scores = await _resolve_semantic_scores(prompts)
         else:
@@ -451,6 +491,7 @@ async def execute_matching(
         get_candidates_for_date=get_candidates_for_date,
         get_cached_pattern_score=get_cached_pattern_score,
         semantic_scores=semantic_scores,
+        account_ids=account_ids,
     )
 
     # Imported after this module's helpers are defined so phase modules can
