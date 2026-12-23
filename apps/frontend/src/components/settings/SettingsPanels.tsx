@@ -16,6 +16,7 @@ import { Pencil, Plus, Scale, Trash2 } from "lucide-react";
 import AccountFormModal, { AccountDetailsSidebar } from "@/components/accounts/AccountFormModal";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import OpeningBalanceModal from "@/components/accounts/OpeningBalanceModal";
+import UnclassifiedAccounts from "@/components/accounts/UnclassifiedAccounts";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import { Alert, Badge, Button, EmptyState, IconButton, LoadingState, PageHeader } from "@/components/ui";
 import { formatCurrencyLocale } from "@/lib/audit/money";
@@ -272,6 +273,8 @@ export function AccountsPanel() {
         </Alert>
       )}
 
+      {accounts.length > 0 && <UnclassifiedAccounts />}
+
       <FilterTabs
         options={ACCOUNT_TYPES}
         value={activeFilter}
@@ -319,6 +322,7 @@ export function AccountsPanel() {
                         <span className="break-words font-medium">{account.name}</span>
                         {account.code && <span className="text-xs text-muted font-mono">{formatAccountCodeBadge(account.code)}</span>}
                         {!account.is_active && <Badge variant="muted">Inactive</Badge>}
+                        {!account.nature && <Badge variant="warning">Unclassified</Badge>}
                       </div>
                       {account.description && <p className="break-words text-xs text-muted sm:truncate">{account.description}</p>}
                     </div>

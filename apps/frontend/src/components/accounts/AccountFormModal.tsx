@@ -6,7 +6,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
+import NatureSelect from "@/components/accounts/NatureSelect";
 import { DetailDialog, Sheet } from "@/components/ui/Overlay";
+import { type AccountNature, preselectedNature, systemNatureLabel } from "@/lib/accountNature";
 import { apiOperation } from "@/lib/api";
 import { formatCurrencyLocale } from "@/lib/audit/money";
 import { Account } from "@/lib/types";
@@ -28,12 +30,14 @@ const createAccountSchema = z.object({
   type: z.enum(ACCOUNT_TYPES),
   currency: z.enum(CURRENCIES),
   description: z.string().trim().optional(),
+  nature: z.string(),
 });
 
 const editAccountSchema = z.object({
   name: z.string().min(1, "Account name is required").trim(),
   code: z.string().trim().optional(),
   is_active: z.boolean(),
+  nature: z.string(),
 });
 
 type CreateAccountForm = z.infer<typeof createAccountSchema>;
@@ -50,19 +54,33 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
 
   const createForm = useForm<CreateAccountForm>({
     resolver: zodResolver(createAccountSchema),
-    defaultValues: { name: "", code: "", type: initialType, currency: "SGD", description: "" },
+    defaultValues: { name: "", code: "", type: initialType, currency: "SGD", description: "", nature: "" },
   });
+  const createType = createForm.watch("type");
+  const systemNature = systemNatureLabel(editAccount?.nature);
 
   const editForm = useForm<EditAccountForm>({
     resolver: zodResolver(editAccountSchema),
-    defaultValues: { name: editAccount?.name ?? "", code: editAccount?.code ?? "", is_active: editAccount?.is_active ?? true },
+    defaultValues: {
+      name: editAccount?.name ?? "",
+      code: editAccount?.code ?? "",
+      is_active: editAccount?.is_active ?? true,
+      nature: editAccount ? preselectedNature(editAccount) : "",
+    },
   });
 
   const handleCreateSubmit = async (data: CreateAccountForm) => {
     setError(null);
     try {
       const account = await apiOperation("create_account_accounts_post", {
-        body: { name: data.name, code: data.code || null, type: data.type, currency: data.currency, description: data.description || null },
+        body: {
+          name: data.name,
+          code: data.code || null,
+          type: data.type,
+          currency: data.currency,
+          description: data.description || null,
+          ...(data.nature ? { nature: data.nature as AccountNature } : {}),
+        },
       });
       onSuccess(account);
       onClose();
@@ -74,10 +92,13 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
   const handleEditSubmit = async (data: EditAccountForm) => {
     if (!editAccount) return;
     setError(null);
+    // Send the nature only when this save changes it. A system nature has no control here.
+    const nature = (data.nature || null) as AccountNature | null;
+    const natureChanged = !systemNature && nature !== (editAccount.nature ?? null);
     try {
       const account = await apiOperation("update_account_accounts__account_id__put", {
         path: { account_id: editAccount.id },
-        body: { name: data.name, code: data.code || null, is_active: data.is_active },
+        body: { name: data.name, code: data.code || null, is_active: data.is_active, ...(natureChanged ? { nature } : {}) },
       });
       onSuccess(account);
       onClose();
@@ -100,6 +121,21 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
             <input type="text" {...editForm.register("code")} placeholder="e.g., 1000" className="input" />
             {editForm.formState.errors.code && <p className="text-sm text-[var(--error)] mt-1">{editForm.formState.errors.code.message}</p>}
           </div>
+          {systemNature ? (
+            <div>
+              <p className="text-sm font-medium mb-1.5">What is this account?</p>
+              <p className="text-sm text-muted">{systemNature}</p>
+              <p className="text-xs text-muted">Set by the system.</p>
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="edit-account-nature" className="block text-sm font-medium mb-1.5">What is this account?</label>
+              <NatureSelect id="edit-account-nature" accountType={editAccount.type} {...editForm.register("nature")} />
+              {!editAccount.nature && preselectedNature(editAccount) && (
+                <p className="text-xs text-muted mt-1">Suggested. Saving confirms it.</p>
+              )}
+            </div>
+          )}
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" {...editForm.register("is_active")} className="w-4 h-4 rounded border-[var(--border)] bg-[var(--background)] text-[var(--accent)] focus:ring-[var(--accent)]" />
             <span className="text-sm">Active</span>
@@ -127,7 +163,11 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="new-account-type" className="block text-sm font-medium mb-1.5">Type *</label>
-              <select id="new-account-type" {...createForm.register("type")} className="input">
+              <select
+                id="new-account-type"
+                {...createForm.register("type", { onChange: () => createForm.setValue("nature", "") })}
+                className="input"
+              >
                 {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
               {createForm.formState.errors.type && <p className="text-sm text-[var(--error)] mt-1">{createForm.formState.errors.type.message}</p>}
@@ -139,6 +179,11 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
               </select>
               {createForm.formState.errors.currency && <p className="text-sm text-[var(--error)] mt-1">{createForm.formState.errors.currency.message}</p>}
             </div>
+          </div>
+          <div>
+            <label htmlFor="new-account-nature" className="block text-sm font-medium mb-1.5">What is this account?</label>
+            <NatureSelect id="new-account-nature" accountType={createType} {...createForm.register("nature")} />
+            <p className="text-xs text-muted mt-1">You can leave this for later.</p>
           </div>
           <div>
             <label className="block text-sm font-medium mb-1.5">Description</label>
