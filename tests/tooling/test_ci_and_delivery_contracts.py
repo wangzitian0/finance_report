@@ -1194,6 +1194,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
         )
     staging_cmd = hook_text(manifest, "staging.post")
     assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
+    assert "--stage staging_document_flows --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
     assert "test_ai_provider_connectivity.py" not in staging_cmd
     assert "test_ai_provider_connectivity.py" in audit_cmd

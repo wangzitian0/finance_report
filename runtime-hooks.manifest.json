@@ -205,6 +205,35 @@
       ]
     },
     {
+      "id": "staging_document_flows",
+      "argv": [
+        "python",
+        "-m",
+        "common.testing.test_selection",
+        "--stage",
+        "staging_document_flows",
+        "--run"
+      ],
+      "needs": [
+        "code",
+        "running_service",
+        "real_llm",
+        "staging_data",
+        "real_provider"
+      ],
+      "writes": true,
+      "accepts_scale": false,
+      "timeout_seconds": 450,
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "optional_env": [
+        "TEST_USER_EMAIL",
+        "TEST_USER_PASSWORD"
+      ],
+      "cells": [
+        "staging.post"
+      ]
+    },
+    {
       "id": "ai_provider_connectivity",
       "argv": [
         "sh",
