@@ -1,4 +1,4 @@
-"""User-case journeys through the public API (UC-07, 16, 22, 29, 35, 44, 50, and journeys without a mark).
+"""User-case journeys through the public API (UC-07, 16, 22, 25, 29, 35, 44, 50, and journeys without a mark).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
 which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
@@ -715,10 +715,9 @@ async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_call
 async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_and_interest_as_expense(
     client: AsyncClient,
 ) -> None:
-    """Two instalments of the same amount: the principal share grows as the interest share falls.
+    """Two instalments of the same amount, each typed by hand before the bank statement arrives.
 
-    The borrower enters each split from the lender's schedule. No UC-25 mark: the product computes no amortization
-    schedule, so only the booking of a given split is proven.
+    The statement rows are then matched to the typed entries. The split of an imported row is the UC-25 journey below.
     """
     bank = await _account(client, "DBS Savings", "ASSET")
     loan = await _account(client, "HDB Loan", "LIABILITY")
@@ -771,6 +770,112 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
 
     # The opening balances and the two instalments.
     assert (await _get(client, "/journal-entries"))["total"] == 3
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["HDB Loan"], balances["Loan Interest"]) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+        Decimal("1596.80"),
+    )
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "800.00", "-800.00")
+    assert _totals(await _income(client, "2026-06-01", "2026-06-30")) == _money("0.00", "796.80", "-796.80")
+    # Cash flow by section: operating (interest), investing, financing (principal).
+    assert await _cash_sections(client, "2026-05-01", "2026-05-31") == _money("-800.00", "0.00", "-1200.00")
+    assert await _cash_sections(client, "2026-06-01", "2026-06-30") == _money("-796.80", "0.00", "-1203.20")
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-06-30")
+    assert (Decimal(sheet["total_assets"]), Decimal(sheet["total_liabilities"])) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+    )
+
+
+@pytest.mark.uc("UC-25")
+async def test_imported_mortgage_instalment_is_split_into_principal_and_interest_in_one_entry(
+    client: AsyncClient,
+) -> None:
+    """The bank shows one amount for each instalment. The reviewer splits the row as the lender's letter states it.
+
+    The loan takes the principal, the expense takes the interest, and the bank pays once. A wrong split is voided and
+    entered again. The product computes no amortization schedule: the reviewer types both shares.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    loan = await _account(client, "HDB Loan", "LIABILITY")
+    interest = await _account(client, "Loan Interest", "EXPENSE")
+    opened = await client.post(
+        "/accounts/opening-balances",
+        json={"entry_date": "2026-04-30", "balances": {bank: "10000.00", loan: "300000.00"}},
+    )
+    assert opened.status_code == 201, opened.text
+    rows = [
+        ("2026-05-05", "HDB LOAN INSTALMENT MAY", "2000.00", ""),
+        ("2026-06-05", "HDB LOAN INSTALMENT JUN", "2000.00", ""),
+    ]
+    statement = await _upload(
+        client,
+        "loan.csv",
+        _bank_csv("2026-05-01", "2026-06-30", "10000.00", "6000.00", rows),
+        "DBS",
+        account_id=bank,
+    )
+    ids = await _open_rows(client, statement, 2)
+
+    def split(principal: str, interest_part: str) -> dict[str, Any]:
+        return {
+            "rationale": "Lender's repayment letter",
+            "legs": [
+                {"account_id": loan, "intent": "loan_principal", "amount": principal},
+                {
+                    "account_id": interest,
+                    "intent": "loan_interest",
+                    "amount": interest_part,
+                    "category": "INTEREST_EXPENSE",
+                },
+            ],
+        }
+
+    async def post(row: str, body: dict[str, Any]) -> httpx.Response:
+        return await client.post(f"/reconciliation/unmatched/{row}/reviewed-dispositions", json=body)
+
+    may = ids["HDB LOAN INSTALMENT MAY"]
+    # One cent short of the row: nothing is booked.
+    short = await post(may, split("1200.00", "799.99"))
+    assert short.status_code == 400, short.text
+    assert short.json()["detail"] == "Split amounts add up to 1999.99, not the transaction amount 2000.00"
+    assert (await _get(client, "/journal-entries"))["total"] == 1
+
+    posted = await post(may, split("1200.00", "800.00"))
+    assert posted.status_code == 200, posted.text
+    assert Decimal(posted.json()["total_amount"]) == Decimal("2000.00")
+    # The same request again answers with the same entry.
+    again = await post(may, split("1200.00", "800.00"))
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == posted.json()["id"]
+    entry = await _get(client, f"/journal-entries/{posted.json()['id']}")
+    assert sorted(
+        (line["account_id"], line["direction"], Decimal(line["amount"])) for line in entry["lines"]
+    ) == sorted(
+        [
+            (bank, "CREDIT", Decimal("2000.00")),
+            (loan, "DEBIT", Decimal("1200.00")),
+            (interest, "DEBIT", Decimal("800.00")),
+        ]
+    )
+
+    # June is typed wrong, voided and typed again.
+    june = ids["HDB LOAN INSTALMENT JUN"]
+    wrong = await post(june, split("1302.30", "697.70"))
+    assert wrong.status_code == 200, wrong.text
+    voided = await client.post(f"/journal-entries/{wrong.json()['id']}/voidings", json={"reason": "Typed wrong"})
+    assert voided.status_code == 200, voided.text
+    assert list(await _open_rows(client, statement, 1)) == ["HDB LOAN INSTALMENT JUN"]
+    corrected = await post(june, split("1203.20", "796.80"))
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["id"] != wrong.json()["id"]
+    approved = await _approve(client, statement)
+    assert approved.status_code == 200, approved.text
+
+    # The opening balances, the two instalments, and the voided entry with its reversal. Approval added nothing.
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert sorted(entry["status"] for entry in entries) == ["posted"] * 4 + ["void"]
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["HDB Loan"], balances["Loan Interest"]) == (
         Decimal("6000.00"),

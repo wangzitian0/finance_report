@@ -28,7 +28,11 @@ from src.reconciliation.base.prompts import (
     build_reconciliation_prompt,
 )
 from src.reconciliation.base.repository import ReconciliationRepository
-from src.reconciliation.base.reviewed_disposition import ReviewedDispositionCommand
+from src.reconciliation.base.reviewed_disposition import (
+    ReviewedDispositionCommand,
+    ReviewedDispositionLeg,
+    ReviewedSplitCommand,
+)
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
 from src.reconciliation.base.types import FxConversionFact, ReconciliationStatus
 
@@ -53,6 +57,8 @@ __all__ = [
     "ReconciliationRepository",
     "ReconciliationStatus",
     "ReviewedDispositionCommand",
+    "ReviewedDispositionLeg",
+    "ReviewedSplitCommand",
     "RuleType",
     "UnresolvedConsistencyChecksError",
     "build_reconciliation_prompt",

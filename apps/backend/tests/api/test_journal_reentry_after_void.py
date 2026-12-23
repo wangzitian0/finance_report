@@ -466,3 +466,41 @@ async def test_a_repeated_approval_posts_no_voided_row(client: AsyncClient, db, 
 
     assert await _live_entries(db, JournalEntry.source_id == txn_id) == []
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
+
+
+@pytest.mark.parametrize("second_account", ["Dining", "Travel"], ids=["same-answer", "corrected-answer"])
+async def test_a_row_confirmed_in_review_can_be_confirmed_again_after_a_void(
+    client: AsyncClient, db, test_user, second_account
+):
+    bank = await create_statement_account(db, test_user.id, "Confirm Bank")
+    accounts = {
+        name: Account(user_id=test_user.id, name=name, type=AccountType.EXPENSE, currency="SGD")
+        for name in ("Dining", "Travel")
+    }
+    db.add_all(accounts.values())
+    bank_id, user_id = bank.id, test_user.id
+    await db.flush()
+    ids = {name: str(account.id) for name, account in accounts.items()}
+    _statement_id, txn_id = await _statement(
+        db, user_id, bank_id, "hash_confirm_again", 1, "100.00", "70.00", "Unlabeled movement", "30.00"
+    )
+
+    async def _confirm(account: str) -> str:
+        response = await client.post(
+            f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+            json={"intent": "expense", "counter_account_id": ids[account], "category": account, "rationale": "Receipt"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    first = await _confirm("Dining")
+    await _void(client, first)
+    await db.rollback()
+
+    second = await _confirm(second_account)
+
+    assert second != first
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-30.00")
+    live = await _live_entries(db, JournalEntry.source_id == txn_id)
+    assert [str(entry_id) for entry_id, _decision in live] == [second]

@@ -10,6 +10,8 @@ from src.deps import Ctx, Pagination, ReadCtx
 from src.observability import log_financial_mutation
 from src.reconciliation import (
     ReviewedDispositionCommand,
+    ReviewedDispositionLeg,
+    ReviewedSplitCommand,
     apply_reconciliation_adjustment,
     build_entry_summary,
     detect_anomalies,
@@ -65,16 +67,30 @@ async def submit_unmatched_reviewed_disposition(
 ) -> JournalEntrySummary:
     """Post one unmatched source transaction from explicit reviewed economic meaning."""
     db, user_id = ctx.db, ctx.user_id
-    entry = await submit_reviewed_disposition(
-        db,
-        transaction_id=txn_id,
-        user_id=user_id,
-        command=ReviewedDispositionCommand(
+    command: ReviewedDispositionCommand | ReviewedSplitCommand
+    if payload.legs is not None:
+        command = ReviewedSplitCommand(
+            legs=tuple(
+                ReviewedDispositionLeg(
+                    account_id=leg.account_id, intent=leg.intent, amount=leg.amount, category=leg.category
+                )
+                for leg in payload.legs
+            ),
+            rationale=payload.rationale,
+        )
+    else:
+        assert payload.intent is not None and payload.counter_account_id is not None  # the request model
+        command = ReviewedDispositionCommand(
             intent=payload.intent,
             counter_account_id=payload.counter_account_id,
             category=payload.category,
             rationale=payload.rationale,
-        ),
+        )
+    entry = await submit_reviewed_disposition(
+        db,
+        transaction_id=txn_id,
+        user_id=user_id,
+        command=command,
         dependencies=compose_reviewed_disposition_dependencies(db),
         base_currency=await ctx.get_base_currency(),
     )

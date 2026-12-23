@@ -10,7 +10,13 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, TraceEmitter, TraceRecord
-from src.extraction.base.disposition import DispositionDecision, DispositionStatus, intent_matches_counter_account
+from src.extraction.base.disposition import (
+    DispositionDecision,
+    DispositionLeg,
+    DispositionStatus,
+    SplitDispositionCommand,
+    intent_matches_counter_account,
+)
 from src.extraction.base.source_vocabulary import DocumentType, TransactionDirection
 from src.extraction.extension.source_document_links import (
     filter_source_links_by_doc_type,
@@ -381,6 +387,7 @@ async def _plan_entry_command(
     fx_rate_error: type[Exception] | None = None,
     disposition: DispositionDecision | None = None,
     counter_account: AccountLike | None = None,
+    split_accounts: Sequence[AccountLike] = (),
 ) -> PlannedEntryCommand:
     if txn.user_id != user_id:
         raise ValidationFailedError("Transaction does not belong to user")
@@ -443,51 +450,56 @@ async def _plan_entry_command(
         or disposition.transaction_id != txn.id
     ):
         raise ValidationFailedError("Authoritative economic disposition is required before statement posting")
-    if counter_account is None or counter_account.id != disposition.command.counter_account_id:
-        raise ValidationFailedError("Disposition counter-account context is missing or mismatched")
-    if counter_account.user_id != user_id or not counter_account.is_active:
-        raise ValidationFailedError("Disposition counter-account must be an active account owned by the user")
-    if counter_account.currency != currency:
-        raise ValidationFailedError("Disposition counter-account currency must match the transaction currency")
-    if counter_account.code == PROCESSING_ACCOUNT_CODE:
-        raise ValidationFailedError(
-            f"Statement posting cannot use Processing account ({PROCESSING_ACCOUNT_CODE}) as counter account; "
-            "external transactions must stage via AtomicTransaction"
-        )
-    if not intent_matches_counter_account(disposition.intent, counter_account.type.value):
-        raise ValidationFailedError("Disposition intent is incompatible with the counter-account type")
+    command = disposition.command
+    # The counter side of the entry: one leg with the whole amount, or the legs of a split.
+    legs = (
+        command.legs
+        if isinstance(command, SplitDispositionCommand)
+        else (DispositionLeg(command.counter_account_id, disposition.intent, disposition.category, txn.amount),)
+    )
+    accounts = {account.id: account for account in (counter_account, *split_accounts) if account is not None}
+    for leg in legs:
+        account = accounts.get(leg.counter_account_id)
+        if account is None:
+            raise ValidationFailedError("Disposition counter-account context is missing or mismatched")
+        if account.user_id != user_id or not account.is_active:
+            raise ValidationFailedError("Disposition counter-account must be an active account owned by the user")
+        if account.currency != currency:
+            raise ValidationFailedError("Disposition counter-account currency must match the transaction currency")
+        if account.code == PROCESSING_ACCOUNT_CODE:
+            raise ValidationFailedError(
+                f"Statement posting cannot use Processing account ({PROCESSING_ACCOUNT_CODE}) as counter account; "
+                "external transactions must stage via AtomicTransaction"
+            )
+        # A line back on the statement's account would leave the entry moving less money than the row.
+        if account.id == bank_account.id:
+            raise ValidationFailedError("A transaction cannot be posted against the statement's own account")
+        if not intent_matches_counter_account(leg.intent, account.type.value):
+            raise ValidationFailedError("Disposition intent is incompatible with the counter-account type")
 
-    if txn.direction == TransactionDirection.IN:
-        if disposition.command.debit_role != "custody" or disposition.command.credit_role != "counter":
-            raise ValidationFailedError("Disposition command conflicts with incoming transaction flow")
-        debit_account, credit_account = bank_account, counter_account
-    else:
-        if disposition.command.debit_role != "counter" or disposition.command.credit_role != "custody":
-            raise ValidationFailedError("Disposition command conflicts with outgoing transaction flow")
-        debit_account, credit_account = counter_account, bank_account
+    incoming = txn.direction == TransactionDirection.IN
+    if (command.debit_role, command.credit_role) != (("custody", "counter") if incoming else ("counter", "custody")):
+        flow = "incoming" if incoming else "outgoing"
+        raise ValidationFailedError(f"Disposition command conflicts with {flow} transaction flow")
 
-    lines_data = [
-        {
-            "account_id": debit_account.id,
-            "direction": Direction.DEBIT,
-            "amount": txn.amount,
+    def _line(account_id: UUID, direction: Direction, amount: Decimal, category: str | None = None) -> dict:
+        line = {
+            "account_id": account_id,
+            "direction": direction,
+            "amount": amount,
             "currency": currency,
             "fx_rate": line_fx_rate,
             "event_type": "bank_txn",
-        },
-        {
-            "account_id": credit_account.id,
-            "direction": Direction.CREDIT,
-            "amount": txn.amount,
-            "currency": currency,
-            "fx_rate": line_fx_rate,
-            "event_type": "bank_txn",
-        },
-    ]
-    if disposition.category:
-        for line in lines_data:
-            if line["account_id"] == counter_account.id:
-                line["tags"] = {"economic_category": disposition.category}
+        }
+        if category:
+            line["tags"] = {"economic_category": category}
+        return line
+
+    bank_line = _line(bank_account.id, Direction.DEBIT if incoming else Direction.CREDIT, txn.amount)
+    counter_direction = Direction.CREDIT if incoming else Direction.DEBIT
+    counter_lines = [_line(leg.counter_account_id, counter_direction, leg.amount, leg.category) for leg in legs]
+    # Debits first.
+    lines_data = [bank_line, *counter_lines] if incoming else [*counter_lines, bank_line]
     return PlannedEntryCommand(
         txn=txn,
         lines_data=lines_data,
@@ -539,6 +551,7 @@ async def _create_entry_from_txn(
     source_decision: TraceRecord | None = None,
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
+    split_accounts: Sequence[AccountLike] = (),
 ) -> JournalEntryLike:
     plan = await _plan_entry_command(
         db,
@@ -553,6 +566,7 @@ async def _create_entry_from_txn(
         fx_rate_error=fx_rate_error,
         disposition=disposition,
         counter_account=counter_account,
+        split_accounts=split_accounts,
     )
     try:
         if source_decision is None or trace_emitter is None:
@@ -598,6 +612,7 @@ async def create_entry_from_txn(
     source_decision: TraceRecord | None = None,
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
+    split_accounts: Sequence[AccountLike] = (),
 ) -> JournalEntryLike:
     async def _run() -> JournalEntryLike:
         return await _create_entry_from_txn(
@@ -616,6 +631,7 @@ async def create_entry_from_txn(
             source_decision=source_decision,
             trace_emitter=trace_emitter,
             record_evidence=record_evidence,
+            split_accounts=split_accounts,
         )
 
     if auto_post:

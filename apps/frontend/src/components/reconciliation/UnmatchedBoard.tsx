@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import AccountFormModal from "@/components/accounts/AccountFormModal";
+import SplitPartsFields, { emptyPart, isSplitComplete, type SplitPart } from "@/components/reconciliation/SplitPartsFields";
 import { apiOperation } from "@/lib/api";
 import { formatCurrencyLocale } from "@/lib/audit/money";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
@@ -21,6 +22,8 @@ type ReviewedDispositionDraft = {
   counterAccountId: string;
   category: string;
   rationale: string;
+  // Set when the row is divided over several accounts; the single-account fields above are then unused.
+  parts: SplitPart[] | null;
 };
 
 const FLAGGED_STORAGE_KEY = "finance-unmatched-flagged";
@@ -37,6 +40,9 @@ const INTENT_OPTIONS: ReadonlyArray<{ value: EconomicIntent; label: string }> = 
   { value: "transfer", label: "Internal transfer" },
   { value: "unknown", label: "Unknown - needs review" },
 ];
+
+// A transfer is paired, not posted, and an unknown type is not a decision.
+const PART_INTENT_OPTIONS = INTENT_OPTIONS.filter((option) => !["transfer", "unknown"].includes(option.value));
 
 export function compatibleAccountTypes(intent: EconomicIntent): Account["type"][] {
   switch (intent) {
@@ -153,7 +159,7 @@ export default function UnmatchedBoard() {
     setDraft((current) =>
       current?.transactionId === selected.id
         ? current
-        : { transactionId: selected.id, intent: "unknown", counterAccountId: "", category: "", rationale: "" },
+        : { transactionId: selected.id, intent: "unknown", counterAccountId: "", category: "", rationale: "", parts: null },
     );
     setPostedEntry(null);
   }, [selected]);
@@ -163,6 +169,12 @@ export default function UnmatchedBoard() {
   const updateDraft = (changes: Partial<Omit<ReviewedDispositionDraft, "transactionId">>) => {
     setDraft((current) => (current && selected && current.transactionId === selected.id ? { ...current, ...changes } : current));
   };
+
+  const currencyAccounts = useMemo(() => {
+    if (!selected) return [];
+    const currency = selected.currency || "SGD";
+    return accounts.filter((a) => a.is_active && a.currency === currency);
+  }, [accounts, selected]);
 
   const candidateAccounts = useMemo(() => {
     if (!selected) return [];
@@ -187,16 +199,27 @@ export default function UnmatchedBoard() {
   };
 
   const submitReviewedDisposition = async () => {
-    if (!selected || !activeDraft || !isReviewedDispositionComplete(activeDraft.intent, activeDraft.counterAccountId, activeDraft.category, activeDraft.rationale)) return;
+    if (!selected || !activeDraft || !canSubmit) return;
     const postedId = selected.id;
     setPosting(true);
     try {
-      const payload: ReviewedDispositionPayload = {
-        intent: activeDraft.intent,
-        counter_account_id: activeDraft.counterAccountId,
-        rationale: activeDraft.rationale.trim(),
-        ...(needsCategory(activeDraft.intent) ? { category: activeDraft.category.trim() } : {}),
-      };
+      const rationale = activeDraft.rationale.trim();
+      const payload: ReviewedDispositionPayload = activeDraft.parts
+        ? {
+            rationale,
+            legs: activeDraft.parts.map((part) => ({
+              account_id: part.accountId,
+              intent: part.intent,
+              amount: part.amount.trim(),
+              ...(needsCategory(part.intent) ? { category: part.category.trim() } : {}),
+            })),
+          }
+        : {
+            intent: activeDraft.intent,
+            counter_account_id: activeDraft.counterAccountId,
+            rationale,
+            ...(needsCategory(activeDraft.intent) ? { category: activeDraft.category.trim() } : {}),
+          };
       const entry = await apiOperation(
         "submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post",
         { path: { txn_id: postedId }, body: payload },
@@ -221,7 +244,12 @@ export default function UnmatchedBoard() {
       `Help me interpret this transaction: ${description} on ${txn_date}, amount ${amount} (${direction === "IN" ? "inflow" : "outflow"}). Why might it be unmatched?`,
     );
   }, [selected]);
-  const canSubmit = activeDraft !== null && isReviewedDispositionComplete(activeDraft.intent, activeDraft.counterAccountId, activeDraft.category, activeDraft.rationale);
+  const canSubmit =
+    selected !== null &&
+    activeDraft !== null &&
+    (activeDraft.parts
+      ? isSplitComplete(activeDraft.parts, String(selected.amount), activeDraft.rationale, needsCategory)
+      : isReviewedDispositionComplete(activeDraft.intent, activeDraft.counterAccountId, activeDraft.category, activeDraft.rationale));
 
   return (
     <div className="min-w-0">
@@ -289,79 +317,108 @@ export default function UnmatchedBoard() {
                 {selected.reference && <p className="text-xs text-muted truncate">Ref: {selected.reference}</p>}
               </div>
 
-              <label className="block text-sm font-medium min-w-0">
-                Transaction type
-                <select
-                  className="input mt-1 w-full"
-                  value={activeDraft.intent}
-                  onChange={(e) => updateDraft({ intent: e.target.value as EconomicIntent, counterAccountId: "" })}
-                >
-                  {INTENT_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </label>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => updateDraft({ parts: activeDraft.parts ? null : [emptyPart(), emptyPart()] })}
+              >
+                {activeDraft.parts ? "Use one account" : "Split into parts"}
+              </button>
 
-              {activeDraft.intent === "transfer" ? (
-                <div className="rounded-md border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-3 text-sm">
-                  Internal transfers must be paired in the reconciliation workbench; they cannot be posted as income or expense.
-                </div>
-              ) : activeDraft.intent === "unknown" ? (
-                <div className="rounded-md border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-3 text-sm">
-                  Unknown transaction type must be resolved from source evidence before it can be posted.
-                </div>
+              {activeDraft.parts ? (
+                <SplitPartsFields
+                  parts={activeDraft.parts}
+                  total={String(selected.amount)}
+                  currency={selected.currency || "SGD"}
+                  accounts={currencyAccounts}
+                  intentOptions={PART_INTENT_OPTIONS}
+                  compatibleTypes={compatibleAccountTypes}
+                  needsCategory={needsCategory}
+                  onChange={(parts) => updateDraft({ parts })}
+                  onCreateAccount={setAccountCreationType}
+                />
               ) : (
                 <>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                      <label htmlFor="counter-account-select" className="block text-sm font-medium">Counter account</label>
-                      <button
-                        type="button"
-                        className="text-xs text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
-                        onClick={() => setAccountCreationType(compatibleAccountTypes(activeDraft.intent)[0] || "EXPENSE")}
-                      >
-                        + Create counter account
-                      </button>
-                    </div>
+                  <label className="block text-sm font-medium min-w-0">
+                    Transaction type
                     <select
-                      id="counter-account-select"
-                      aria-label="Counter account"
                       className="input mt-1 w-full"
-                      value={activeDraft.counterAccountId}
-                      onChange={(e) => updateDraft({ counterAccountId: e.target.value })}
+                      value={activeDraft.intent}
+                      onChange={(e) => updateDraft({ intent: e.target.value as EconomicIntent, counterAccountId: "" })}
                     >
-                      <option value="">Choose a compatible account</option>
-                      {candidateAccounts.map((account) => (
-                        <option key={account.id} value={account.id}>{account.name} · {account.type}</option>
+                      {INTENT_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
-                  </div>
-                  {candidateAccounts.length === 0 && (
-                    <div>
-                      <p className="text-xs text-muted">
-                        Create an active {compatibleAccountTypes(activeDraft.intent).join("/")} account in {selected.currency || "SGD"}, then select it here. Your review draft will be kept.
-                      </p>
-                      <button
-                        type="button"
-                        className="btn-secondary mt-2"
-                        onClick={() => setAccountCreationType(compatibleAccountTypes(activeDraft.intent)[0])}
-                      >
-                        Create counter account
-                      </button>
+                  </label>
+
+                  {activeDraft.intent === "transfer" ? (
+                    <div className="rounded-md border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-3 text-sm">
+                      Internal transfers must be paired in the reconciliation workbench; they cannot be posted as income or expense.
                     </div>
+                  ) : activeDraft.intent === "unknown" ? (
+                    <div className="rounded-md border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-3 text-sm">
+                      Unknown transaction type must be resolved from source evidence before it can be posted.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                          <label htmlFor="counter-account-select" className="block text-sm font-medium">Counter account</label>
+                          <button
+                            type="button"
+                            className="text-xs text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
+                            onClick={() => setAccountCreationType(compatibleAccountTypes(activeDraft.intent)[0] || "EXPENSE")}
+                          >
+                            + Create counter account
+                          </button>
+                        </div>
+                        <select
+                          id="counter-account-select"
+                          aria-label="Counter account"
+                          className="input mt-1 w-full"
+                          value={activeDraft.counterAccountId}
+                          onChange={(e) => updateDraft({ counterAccountId: e.target.value })}
+                        >
+                          <option value="">Choose a compatible account</option>
+                          {candidateAccounts.map((account) => (
+                            <option key={account.id} value={account.id}>{account.name} · {account.type}</option>
+                          ))}
+                        </select>
+                      </div>
+                      {candidateAccounts.length === 0 && (
+                        <div>
+                          <p className="text-xs text-muted">
+                            Create an active {compatibleAccountTypes(activeDraft.intent).join("/")} account in {selected.currency || "SGD"}, then select it here. Your review draft will be kept.
+                          </p>
+                          <button
+                            type="button"
+                            className="btn-secondary mt-2"
+                            onClick={() => setAccountCreationType(compatibleAccountTypes(activeDraft.intent)[0])}
+                          >
+                            Create counter account
+                          </button>
+                        </div>
+                      )}
+                      {needsCategory(activeDraft.intent) && (
+                        <label className="block text-sm font-medium">
+                          Report category
+                          <input
+                            className="input mt-1 w-full"
+                            value={activeDraft.category}
+                            onChange={(e) => updateDraft({ category: e.target.value })}
+                            maxLength={100}
+                            placeholder="For example, DINING or SALARY"
+                          />
+                        </label>
+                      )}
+                    </>
                   )}
-                  {needsCategory(activeDraft.intent) && (
-                    <label className="block text-sm font-medium">
-                      Report category
-                      <input
-                        className="input mt-1 w-full"
-                        value={activeDraft.category}
-                        onChange={(e) => updateDraft({ category: e.target.value })}
-                        maxLength={100}
-                        placeholder="For example, DINING or SALARY"
-                      />
-                    </label>
-                  )}
+                </>
+              )}
+
+              {(activeDraft.parts || !["transfer", "unknown"].includes(activeDraft.intent)) && (
+                <>
                   <label className="block text-sm font-medium">
                     Review rationale
                     <textarea
