@@ -34,6 +34,7 @@ from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
     verify_routes_and_auth_contract,
 )
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import shlex  # noqa: E402
 from decimal import Decimal  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
@@ -215,9 +216,15 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
             "no_cors", _healthy_payload(sha), include_cors_header=False
         )
 
+        async def _no_wait(_seconds: float) -> None:
+            return None
+
         async with httpx.AsyncClient(timeout=10.0) as client:
             await verify_health_dependencies_and_cors(
-                client, prod_url, environment="production"
+                client,
+                prod_url,
+                environment="production",
+                sleep=_no_wait,
             )
             await verify_routes_and_auth_contract(
                 client, prod_url, environment="production"
@@ -233,7 +240,10 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
             assert set(SURFACE_SSR_ROUTES) <= visited_gets
 
             await verify_health_dependencies_and_cors(
-                client, stg_url, environment="staging"
+                client,
+                stg_url,
+                environment="staging",
+                sleep=_no_wait,
             )
             await verify_routes_and_auth_contract(
                 client, stg_url, environment="staging"
@@ -242,23 +252,38 @@ async def test_runtime_surface_smoke_dependencies_cors_routes_and_failure_gates(
 
             with pytest.raises(AssertionError, match="market_data"):
                 await verify_health_dependencies_and_cors(
-                    client, no_md_url, environment="staging"
+                    client,
+                    no_md_url,
+                    environment="staging",
+                    sleep=_no_wait,
                 )
             with pytest.raises(AssertionError, match="llm"):
                 await verify_health_dependencies_and_cors(
-                    client, bad_dep_url, environment="production"
+                    client,
+                    bad_dep_url,
+                    environment="production",
+                    sleep=_no_wait,
                 )
             with pytest.raises(AssertionError, match="database"):
                 await verify_health_dependencies_and_cors(
-                    client, missing_db_url, environment="production"
+                    client,
+                    missing_db_url,
+                    environment="production",
+                    sleep=_no_wait,
                 )
             with pytest.raises(AssertionError, match="degraded"):
                 await verify_health_dependencies_and_cors(
-                    client, degraded_url, environment="production"
+                    client,
+                    degraded_url,
+                    environment="production",
+                    sleep=_no_wait,
                 )
             with pytest.raises(AssertionError, match="Access-Control-Allow-Origin"):
                 await verify_health_dependencies_and_cors(
-                    client, no_cors_url, environment="production"
+                    client,
+                    no_cors_url,
+                    environment="production",
+                    sleep=_no_wait,
                 )
             with pytest.raises(AssertionError, match="/api/statements"):
                 await verify_routes_and_auth_contract(
@@ -1810,3 +1835,122 @@ def test_every_e2e_dependency_is_pinned() -> None:
         if line.strip() and not line.strip().startswith("#")
     ]
     assert lines and all("==" in line for line in lines), lines
+
+
+@pytest.mark.parametrize(
+    ("statuses", "passes"),
+    [
+        (["degraded", "healthy"], True),
+        (["degraded", "degraded", "degraded"], False),
+    ],
+    ids=["one-probe-timeout", "stays-degraded"],
+)
+def test_verify_session_target_reads_a_degraded_health_answer_again(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str], passes: bool
+) -> None:
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+
+    answers = iter(statuses)
+    sleeps: list[float] = []
+
+    class _Resp(BytesIO):
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(*_a: object, **_kw: object) -> _Resp:
+        return _Resp(
+            json.dumps({"status": next(answers), "git_sha": "v0.3.14"}).encode()
+        )
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
+    monkeypatch.setattr(jh, "assert_pinned_deployment", lambda *_a, **_kw: None)
+    monkeypatch.setattr(jh, "resolve_expected_commit", lambda *_a, **_kw: None)
+
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _name: None)
+        )
+    )
+    expectation = (
+        contextlib.nullcontext()
+        if passes
+        else pytest.raises(pytest.exit.Exception, match="status=degraded")
+    )
+    with expectation:
+        jh.verify_session_target(
+            session,
+            app_url="https://preview.example.invalid",
+            expected_sha="v0.3.14",
+            sleep_fn=sleeps.append,
+        )
+
+    # Each wait outlives the 5 s for which the app serves one health answer again.
+    assert sleeps == [6.0] * (len(statuses) - 1)
+    assert next(answers, None) is None
+
+
+def _surface_answers(answers: list[object]) -> httpx.MockTransport:
+    """Health answers in order (a status, or an exception to raise), and a CORS preflight."""
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "OPTIONS":
+            return httpx.Response(200, headers={"access-control-allow-origin": "*"})
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        ok = {"ok": True}
+        return httpx.Response(
+            200,
+            json={
+                "status": answer,
+                "checks": {"database": ok, "object_storage": ok},
+            },
+        )
+
+    return httpx.MockTransport(_handle)
+
+
+@pytest.mark.parametrize(
+    ("answers", "failure"),
+    [
+        (["degraded", "healthy"], None),
+        ([httpx.ReadTimeout("probe"), "healthy"], None),
+        (["degraded", "degraded", "degraded"], (AssertionError, "status=degraded")),
+        ([httpx.ReadTimeout("probe")] * 3, (httpx.ReadTimeout, "probe")),
+    ],
+    ids=["one-degraded", "one-timeout", "stays-degraded", "stays-silent"],
+)
+def test_surface_smoke_reads_a_degraded_health_answer_again(
+    answers: list[object], failure: tuple[type[Exception], str] | None
+) -> None:
+    reads = len(answers)
+    pending = list(answers)
+    sleeps: list[float] = []
+
+    async def _sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    async def _verify() -> None:
+        async with httpx.AsyncClient(transport=_surface_answers(pending)) as client:
+            await verify_health_dependencies_and_cors(
+                client,
+                "https://preview.example.invalid",
+                environment="preview",
+                sleep=_sleep,
+            )
+
+    expectation = (
+        contextlib.nullcontext()
+        if failure is None
+        else pytest.raises(failure[0], match=failure[1])
+    )
+    with expectation:
+        asyncio.run(_verify())
+
+    assert sleeps == [6.0] * (reads - 1)
+    assert pending == []

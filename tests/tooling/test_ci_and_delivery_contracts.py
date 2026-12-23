@@ -1068,7 +1068,7 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 
 
 def test_deployed_model_selections_cover_every_upload_path() -> None:
-    """Preview and Staging run real-model document flows that no audit corpus repeats."""
+    """The model selections cover every upload path, and no audit corpus repeats them."""
     flows_file = "tests/e2e/test_document_type_flows.py"
     surface_file = "tests/e2e/test_runtime_surface_smoke.py"
     assert {

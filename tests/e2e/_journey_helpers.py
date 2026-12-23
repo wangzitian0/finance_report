@@ -84,6 +84,20 @@ def api_url(path: str, base_url: str = APP_URL) -> str:
     return f"{base_url.rstrip('/')}/api{path}"
 
 
+#: Reads of the target health before it counts as down.
+HEALTH_ATTEMPTS = 3
+#: The wait before a ``degraded`` answer is read again. It outlives the 5 s for which the app
+#: serves one health answer again (``init_service(cache_seconds=...)``).
+HEALTH_RECHECK_SECONDS = 6.0
+
+
+def _health_payload_ok(payload: dict[str, Any]) -> bool:
+    status = str(payload.get("status") or "").strip().lower()
+    return payload.get("ok") is not False and (
+        payload.get("ok") is True or status in {"healthy", "ready", "alive", "ok", "pass"}
+    )
+
+
 def verify_session_target(
     session: Any,
     *,
@@ -103,7 +117,8 @@ def verify_session_target(
     last_exc: Exception | None = None
     payload: dict[str, Any] | None = None
     cf_ray: str | None = None
-    for attempt in range(3):
+    for attempt in range(HEALTH_ATTEMPTS):
+        last_try = attempt == HEALTH_ATTEMPTS - 1
         try:
             with urllib.request.urlopen(req, timeout=15.0, context=ctx) as resp:
                 raw_payload = json.loads(resp.read().decode("utf-8"))
@@ -111,21 +126,22 @@ def verify_session_target(
                 headers = getattr(resp, "headers", None)
                 cf_ray = headers.get("cf-ray") if headers is not None else None
             last_exc = None
-            break
         except Exception as exc:
             last_exc = exc
-            if attempt < 2:
+            if not last_try:
                 sleep_fn(float(attempt + 1))
+            continue
+        # One probe that timed out inside the app gives ``degraded``: read it again.
+        if _health_payload_ok(payload) or last_try:
+            break
+        sleep_fn(HEALTH_RECHECK_SECONDS)
     if last_exc is not None or payload is None:
         pytest.exit(
             f"Fatal: Target health check failed at {health_url}: {last_exc}",
             returncode=1,
         )
     status_val = str(payload.get("status") or "").strip().lower()
-    if payload.get("ok") is False or not (
-        payload.get("ok") is True
-        or status_val in {"healthy", "ready", "alive", "ok", "pass"}
-    ):
+    if not _health_payload_ok(payload):
         pytest.exit(
             f"Fatal: Unhealthy target environment at {health_url}: status={status_val or 'missing'} ok={payload.get('ok')!r}",
             returncode=1,

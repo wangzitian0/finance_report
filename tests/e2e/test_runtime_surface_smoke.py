@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import httpx
 import pytest
 
-from tests.e2e._journey_helpers import e2e_tls_verify
+from tests.e2e._journey_helpers import (
+    HEALTH_ATTEMPTS,
+    HEALTH_RECHECK_SECONDS,
+    e2e_tls_verify,
+)
 from tests.e2e.conftest import TestConfig
 
 SURFACE_SSR_ROUTES: tuple[str, ...] = (
@@ -30,15 +35,9 @@ def _is_non_prod_environment(environment: str) -> bool:
     return environment.strip().lower() not in {"", "prod", "production"}
 
 
-async def verify_health_dependencies_and_cors(
-    client: httpx.AsyncClient,
-    app_url: str,
-    *,
-    environment: str,
+def _assert_healthy_dependencies(
+    health_resp: httpx.Response, *, environment: str
 ) -> None:
-    """Verify nested /api/health dependencies (including staging market_data) and CORS preflight."""
-    base = app_url.rstrip("/")
-    health_resp = await client.get(f"{base}/api/health")
     assert health_resp.status_code == 200, (
         f"/api/health returned {health_resp.status_code}: {health_resp.text[:300]}"
     )
@@ -62,6 +61,31 @@ async def verify_health_dependencies_and_cors(
         advisory_map = advisory if isinstance(advisory, dict) else {}
         md = checks.get("market_data") or advisory_map.get("market_data")
         assert _entry_ok(md), f"staging market_data check not present or failed: {md!r}"
+
+
+async def verify_health_dependencies_and_cors(
+    client: httpx.AsyncClient,
+    app_url: str,
+    *,
+    environment: str,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Verify nested /api/health dependencies (including staging market_data) and CORS preflight.
+
+    A health answer that fails is read again, as ``verify_session_target`` does: one probe
+    that timed out must not fail a deploy. A health that stays failed fails the check.
+    """
+    base = app_url.rstrip("/")
+    for attempt in range(HEALTH_ATTEMPTS):
+        try:
+            _assert_healthy_dependencies(
+                await client.get(f"{base}/api/health"), environment=environment
+            )
+            break
+        except (AssertionError, httpx.TransportError):
+            if attempt == HEALTH_ATTEMPTS - 1:
+                raise
+            await sleep(HEALTH_RECHECK_SECONDS)
 
     cors_resp = await client.options(
         f"{base}/api/health",

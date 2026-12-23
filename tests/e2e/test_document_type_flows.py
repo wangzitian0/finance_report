@@ -1,7 +1,7 @@
 """One document of each upload path through the whole flow, on the real model.
 
-Staging runs all of them and blocks on a failure; Preview runs the photo alone and
-only reports. A flow fails when a step of the product fails: the upload, the parse,
+The ``staging_document_flows`` selection runs all of them. No delivery cell runs that
+selection yet: ``staging.post`` has no time left for it. A flow fails when a step of the product fails: the upload, the parse,
 the review and posting, the brokerage import or the reports. It does not compare what
 the model read with the fixture. The scheduled audit does that.
 """
@@ -34,7 +34,7 @@ from tests.e2e.conftest import TestConfig
 from tests.e2e.document_type_cases import CSV_STATEMENT, DOCUMENT_CASES, DocumentCase
 
 ROOT = Path(__file__).resolve().parents[2]
-# Below the 450 s of the Staging check, so a slow parse fails here and names its state.
+# Below the 450 s meant for a Staging check, so a slow parse fails here and names its state.
 PARSE_WAIT_MS = 390_000
 # The meaning of a synthetic row is its direction: a real model can word a row
 # differently, so no disposition is keyed to a fixture description.
