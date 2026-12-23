@@ -624,7 +624,7 @@ export async function unmErrCoexistFlows(api: ApiMock, ui: React.ReactElement) {
 }
 export async function unmMultiScopedFlows(api: ApiMock, ui: React.ReactElement, nav: { searchParams: URLSearchParams }) {
   mockApiSeq(api, ...unmSeq.multi); const v0 = ren(ui); await fRole("heading", "Unmatched Transactions");
-  clk(/Salary/); valIs(await fLbl(UNM.tt), "unknown"); chg(UNM.tt, "income"); inDoc(await fRole("option", /Income - Salary/)); noRole("option", /Expense - Dining/);
+  fireEvent.click(await fBtn(/Salary/)); valIs(await fLbl(UNM.tt), "unknown"); chg(UNM.tt, "income"); inDoc(await fRole("option", /Income - Salary/)); noRole("option", /Expense - Dining/);
   clk(/Card payment/); chg(UNM.tt, "transfer"); has([UNM.xferMsg]); noBtn(UNM.postBtn); chg(UNM.tt, "unknown"); has([UNM.unkMsg]);
   await unmFill("expense", UNM.exp.id); clk(UNM.postBtn); await wCall(api, OP.UNM_POST, { path: { txn_id: "u1" }, body: UNM.postBody });
   txtIs((await fTxt("je1")).parentElement!, "Posted reviewed entry je1"); noBtn(/Create Entry/i); v0.unmount();
