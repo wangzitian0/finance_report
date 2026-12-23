@@ -495,21 +495,17 @@ def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
     }
 
 
-async def _positions_without_asset_type(
-    db: AsyncSession, *, user_id: UUID, as_of_date: date, on_sheet: set[str]
-) -> list[str]:
-    """The holdings that no statement gives an asset type.
+async def _positions_without_asset_type(db: AsyncSession, *, user_id: UUID, as_of_date: date) -> list[str]:
+    """Every position whose newest statement snapshot on the as-of date states no asset type.
 
-    Those on the balance sheet, and every position whose newest statement snapshot on the as-of date states
-    none, also where the portfolio does not hold it yet.
+    Also where the portfolio does not hold it yet. A holding that only a trade records is not listed:
+    nothing in the app can state its type, so it gets a note and never blocks.
     """
     newest: dict[str, str | None] = {}
     for position in await list_atomic_positions_for_user(db, user_id, as_of_date=as_of_date):
         key = position.asset_identifier.strip().upper()
         newest.setdefault(key, None if position.asset_type else position.asset_identifier)
-    untyped = {key: identifier for key, identifier in newest.items() if identifier is not None}
-    untyped.update({identifier.strip().upper(): identifier for identifier in on_sheet})
-    return sorted(untyped.values())
+    return sorted(identifier for identifier in newest.values() if identifier is not None)
 
 
 def _asset_type_blockers(identifiers: Sequence[str]) -> list[PersonalReportPackageReadinessBlocker]:
@@ -1006,9 +1002,7 @@ class PackageAssembler:
             )
             classification_blockers = _classification_blockers([account.name for account in unclassified])
             asset_type_blockers = _asset_type_blockers(
-                await _positions_without_asset_type(
-                    db, user_id=user_id, as_of_date=as_of_date, on_sheet=untyped_holdings
-                )
+                await _positions_without_asset_type(db, user_id=user_id, as_of_date=as_of_date)
             )
             readiness = self._readiness(
                 coverage=coverage,
