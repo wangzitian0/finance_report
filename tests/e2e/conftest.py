@@ -99,6 +99,14 @@ def is_strict_or_ci() -> bool:
     return _strict_e2e_gates_enabled() or os.getenv("CI") == "true"
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        matrix.REREAD_HEALTH_OPTION,
+        action="store_true",
+        help="Read an unhealthy health answer again (the Preview wiring check only).",
+    )
+
+
 def pytest_sessionstart(session) -> None:
     if getattr(session.config, "workerinput", None) is not None:
         return
@@ -107,6 +115,7 @@ def pytest_sessionstart(session) -> None:
             session,
             app_url=TestConfig.APP_URL,
             expected_sha=TestConfig.EXPECTED_VERSION,
+            reread_degraded=session.config.getoption(matrix.REREAD_HEALTH_OPTION),
         )
 
 

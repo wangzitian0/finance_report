@@ -33,8 +33,14 @@ from types import SimpleNamespace  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
 from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
+from tests.e2e.deployment_pin import (  # noqa: E402
+    assert_pinned_deployment,
+    resolve_expected_commit,
+)
+from tests.e2e.document_type_cases import DOCUMENT_CASES  # noqa: E402
 import ast  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 import shutil  # noqa: E402
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -1061,6 +1067,228 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_deployed_model_selections_cover_every_upload_path() -> None:
+    """The model selections cover every upload path, and no audit corpus repeats them."""
+    flows_file = "tests/e2e/test_document_type_flows.py"
+    surface_file = "tests/e2e/test_runtime_surface_smoke.py"
+    assert {
+        case.case_id: case.filename.rsplit(".", 1)[1] for case in DOCUMENT_CASES
+    } == {
+        "bank_statement_pdf": "pdf",
+        "credit_card_pdf": "pdf",
+        "brokerage_pdf": "pdf",
+        "csv_export": "csv",
+        "photo_image": "png",
+    }
+    for case in DOCUMENT_CASES:
+        assert case.source is None or (ROOT / case.source).is_file(), case
+
+    # core_e2e runs the surface smoke on Staging, so the flows do not repeat it.
+    assert surface_file in matrix.core_e2e_selection()
+    assert matrix.stage_selection("staging_document_flows") == (
+        (flows_file,),
+        "e2e or smoke",
+    )
+    assert matrix.stage_parallelism("staging_document_flows") == len(DOCUMENT_CASES)
+    assert matrix.stage_selection("preview_wiring") == ((surface_file,), "e2e or smoke")
+    assert matrix.stage_selection("preview_real_model") == (
+        (
+            "tests/e2e/test_ai_provider_connectivity.py",
+            f"{flows_file}::test_document_type_flow[photo_image]",
+        ),
+        "e2e or smoke",
+    )
+    assert flows_file not in matrix.gate_files()
+    assert flows_file not in matrix.core_e2e_selection()
+    assert flows_file not in matrix.ci_browser_smoke_selection()
+
+
+def _selection_argv(*args: str) -> list[str]:
+    """The pytest argv that ``test_selection --run`` would execute for ``args``."""
+    calls: list[list[str]] = []
+    assert (
+        test_selection.main(
+            [*args, "--run"],
+            runner=lambda argv, **_kw: (
+                calls.append(list(argv)) or SimpleNamespace(returncode=0)
+            ),
+        )
+        == 0
+    )
+    (argv,) = calls
+    return argv
+
+
+def test_document_flows_run_their_cases_side_by_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file, five cases: in one process a slow parse would pass the step's limit."""
+    monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
+
+    assert _selection_argv("--stage", "staging_document_flows") == [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/e2e/test_document_type_flows.py",
+        "-v",
+        "--tb=short",
+        "-o",
+        "addopts=",
+        "-o",
+        "asyncio_default_fixture_loop_scope=session",
+        "-o",
+        "asyncio_default_test_loop_scope=session",
+        "-m",
+        "e2e or smoke",
+        "-p",
+        "common.testing.test_timing",
+        "--numprocesses",
+        "5",
+        "--maxschedchunk=1",
+    ]
+
+
+def test_other_selections_keep_their_process_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file runs in one process unless its stage says that its cases are split."""
+    monkeypatch.setattr(test_selection, "read_provider_rate_limit", lambda: None)
+    selections = {
+        "preview_wiring": ("--stage", "preview_wiring"),
+        "preview_real_model": ("--stage", "preview_real_model"),
+        "core_e2e": ("--stage", "core_e2e"),
+        "ci_browser_smoke": ("--stage", "ci_browser_smoke"),
+        "staging_ai_ocr": ("--stage", "staging_ai_ocr"),
+        "canary": ("--stage", "staging_ai_ocr", "--corpus", "canary"),
+        "audit_replay": ("--stage", "staging_ai_ocr", "--corpus", "audit_replay"),
+        "sparse_soak": ("--stage", "sparse_soak"),
+    }
+
+    processes = {}
+    for name, args in selections.items():
+        argv = _selection_argv(*args)
+        processes[name] = (
+            int(argv[argv.index("--numprocesses") + 1])
+            if "--numprocesses" in argv
+            else 1
+        )
+
+    assert processes == {
+        "preview_wiring": 1,
+        "preview_real_model": 2,
+        "core_e2e": 4,
+        "ci_browser_smoke": 4,
+        "staging_ai_ocr": 2,
+        "canary": 1,
+        "audit_replay": 2,
+        "sparse_soak": 1,
+    }
+
+
+def test_twelve_month_soak_runs_on_a_schedule_and_gates_nothing() -> None:
+    """The 12-month window left the gate (#3479); a scheduled job runs it (#3488)."""
+    soak_file = "tests/e2e/test_sparse_then_fill_soak.py"
+    assert matrix.stage_selection("sparse_soak") == ((soak_file,), "e2e or smoke")
+    assert soak_file not in matrix.core_e2e_selection()
+    assert soak_file not in matrix.ci_browser_smoke_selection()
+    assert soak_file not in matrix.gate_files()
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    triggers = workflow[True]  # PyYAML reads the `on:` key as True
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    steps = workflow["jobs"]["soak"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    assert sum("--stage sparse_soak" in run and "--run" in run for run in runs) == 1
+    assert not any(step.get("continue-on-error") for step in steps)
+
+
+def test_nightly_job_runs_the_document_flows_beside_the_soak() -> None:
+    """A signal, not a gate, and each of the two reports even when the other is red."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["soak"]["steps"]
+    [soak] = [s for s in steps if "--stage sparse_soak" in str(s.get("run", ""))]
+    [flows] = [
+        s for s in steps if "--stage staging_document_flows" in str(s.get("run", ""))
+    ]
+    [browser] = [
+        s for s in steps if str(s.get("uses", "")).endswith("/install-playwright")
+    ]
+
+    assert "--run" in flows["run"]
+    assert flows["if"] == (
+        "${{ !cancelled() && steps.%s.outcome == 'success' }}" % browser["id"]
+    )
+    assert not flows.get("continue-on-error")
+    # Neither step can use up the time of the other.
+    assert (
+        soak["timeout-minutes"] + flows["timeout-minutes"]
+        < workflow["jobs"]["soak"]["timeout-minutes"]
+    )
+
+
+def test_twelve_month_soak_pins_the_release_that_staging_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release deploy reports its tag as version and its commit as git_sha."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    [script] = [
+        step["run"]
+        for step in workflow["jobs"]["soak"]["steps"]
+        if "/api/health" in str(step.get("run", ""))
+    ]
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "--quiet")
+    git("commit", "--quiet", "--allow-empty", "-m", "released")
+    released = git("rev-parse", "HEAD")
+    git("tag", "v9.9.9")
+    git("commit", "--quiet", "--allow-empty", "-m", "not released")
+
+    health = {"git_sha": released, "version": "v9.9.9"}
+    fake_curl = tmp_path / "bin" / "curl"
+    fake_curl.parent.mkdir()
+    fake_curl.write_text(f"#!/bin/sh\necho '{json.dumps(health)}'\n")
+    fake_curl.chmod(0o755)
+    github_env = tmp_path / "github_env"
+    subprocess.run(
+        ["bash", "-c", script],
+        cwd=repo,
+        check=True,
+        env={
+            "PATH": f"{fake_curl.parent}:{os.environ['PATH']}",
+            "APP_URL": "https://staging.example.invalid",
+            "GITHUB_ENV": str(github_env),
+        },
+    )
+
+    assert git("rev-parse", "HEAD") == released
+    exported = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+    for name in ("COMMIT_REF", "GITHUB_SHA", "HOOK_CELL", "HOOK_SLOT"):
+        monkeypatch.delenv(name, raising=False)
+    target = exported["APP_VERSION_REF"]
+    assert_pinned_deployment(health, target, resolve_expected_commit(target, repo))
+
+
 def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1081,9 +1309,10 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
 
     core_selection = set(matrix.core_e2e_selection())
-    # Preview checks the deploy only: CI ran the journeys against the images (#3479).
+    # Preview does not repeat the journeys that CI ran against the images (#3479).
     preview_cmd = hook_text(manifest, "preview.post")
-    assert "common.testing.test_selection" not in preview_cmd
+    assert "--stage preview_wiring --run" in preview_cmd
+    assert "--stage core_e2e" not in preview_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {
