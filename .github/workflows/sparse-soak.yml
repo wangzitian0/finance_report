@@ -3,7 +3,8 @@ name: Staging Nightly
 # Two signals against Staging, neither a required check nor a gate: a red run is
 # the alert. It needs no secret.
 # - The 12-month sparse-then-fill journey (#3488). The gate runs the four-month
-#   window (#3479); this holds the report totals over a full year.
+#   window (#3479); this holds the report totals over a full year. It calls no
+#   model: its user has every AI setting off, and code parses its CSV files.
 # - One document of each upload path through the real model to approval and
 #   reports (tests/e2e/document_type_cases.py).
 #
@@ -13,11 +14,11 @@ name: Staging Nightly
 # Each run leaves on Staging six new users: one e2e-unique-<hex> with twelve
 # statements, and five e2e-flow-<type>-<hex> with one statement each
 # (@test.example.com), with their files, accounts, books and the brokerage
-# holdings. It reads the documents with the real model, on the Staging key. Nothing
-# in the run removes the data: the API has no call that does (deleting a statement
-# only retires it). The operator script apps/backend/scripts/purge_test_accounts.py
-# removes such a user only with --rotate-append-only, since posted entries are
-# immutable; nothing schedules it.
+# holdings. Only the five document flows call the real model, on the Staging key.
+# Nothing in the run removes the data: the API has no call that does (deleting a
+# statement only retires it). The operator script
+# apps/backend/scripts/purge_test_accounts.py removes such a user only with
+# --rotate-append-only, since posted entries are immutable; nothing schedules it.
 on:
   schedule:
     - cron: '43 20 * * *'

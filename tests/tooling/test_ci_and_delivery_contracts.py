@@ -1089,7 +1089,7 @@ def test_deployed_model_selections_cover_every_upload_path() -> None:
         (flows_file,),
         "e2e or smoke",
     )
-    assert matrix.stage_parallelism("staging_document_flows") == len(DOCUMENT_CASES)
+    assert matrix.stage_parallelism("staging_document_flows") == 2
     assert matrix.stage_selection("preview_wiring") == ((surface_file,), "e2e or smoke")
     assert matrix.stage_selection("preview_real_model") == (
         (
@@ -1122,7 +1122,7 @@ def _selection_argv(*args: str) -> list[str]:
 def test_document_flows_run_their_cases_side_by_side(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One file, five cases: in one process a slow parse would pass the step's limit."""
+    """One file, five cases, two at a time: five drew HTTP 429 from the provider."""
     monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
 
     assert _selection_argv("--stage", "staging_document_flows") == [
@@ -1143,7 +1143,7 @@ def test_document_flows_run_their_cases_side_by_side(
         "-p",
         "common.testing.test_timing",
         "--numprocesses",
-        "5",
+        "2",
         "--maxschedchunk=1",
     ]
 
