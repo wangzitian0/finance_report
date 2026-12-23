@@ -111,7 +111,7 @@ from src.ledger.extension.reporting_reads import (
     list_cash_eligible_asset_account_ids,
     list_cash_event_rows,
     list_foreign_currency_translation_lines,
-    list_line_categories,
+    list_unclassified_accounts_that_move_money,
     list_unclassified_accounts_with_activity,
     list_user_accounts,
 )
@@ -151,7 +151,7 @@ __all__ = [
     "list_cash_event_rows",
     "list_foreign_currency_translation_lines",
     "list_opening_positions",
-    "list_line_categories",
+    "list_unclassified_accounts_that_move_money",
     "list_unclassified_accounts_with_activity",
     "list_user_accounts",
     "mark_journal_entries_reconciled_by_ids",

@@ -43,8 +43,7 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
-    list_line_categories,
-    list_unclassified_accounts_with_activity,
+    list_unclassified_accounts_that_move_money,
     list_journal_contributions,
 )
 from src.portfolio import build_investment_performance_report_schedule
@@ -77,7 +76,7 @@ from src.reporting.extension._core import (
     _quantize_money,
 )
 from src.reporting.extension.annualized_income import generate_annualized_income_schedule
-from src.reporting.extension.category_nature import category_nature
+from src.reporting.extension.category_nature import PLACING_CATEGORIES
 from src.reporting.extension.cash_flow import (
     CashCoverage,
     _has_unbacked_asset_cash_lines,
@@ -478,36 +477,6 @@ def _named(names: list[str]) -> str:
     """List up to ten names, then count the rest."""
     rest = len(names) - _NAMED_IN_BLOCKER
     return ", ".join(names[:_NAMED_IN_BLOCKER]) + (f" and {rest} more" if rest > 0 else "")
-
-
-async def _accounts_whose_nature_moves_money(
-    db: AsyncSession, user_id: UUID, *, start_date: date, end_date: date, as_of_date: date
-) -> list[str]:
-    """The names of the unclassified accounts whose missing nature changes where an amount lands.
-
-    Every balance-sheet account that holds money is one: its nature decides its line, whether it is cash and the
-    activity of the cash that moves against it. An equity account is not: owner capital is all a person can make
-    of it. An income or expense account is one only when a line of the period has no category, because the
-    category places the line and its cash.
-    """
-    accounts = await list_unclassified_accounts_with_activity(db, user_id, as_of_date=as_of_date)
-    by_id = {account.id: account for account in accounts}
-    uncategorized = {
-        account_id
-        for account_id, category in await list_line_categories(
-            db,
-            user_id,
-            account_ids=[a.id for a in accounts if a.type in (AccountType.INCOME, AccountType.EXPENSE)],
-            start_date=start_date,
-            end_date=end_date,
-        )
-        if category_nature(category, by_id[account_id].type) is None
-    }
-    return [
-        account.name
-        for account in accounts
-        if account.type in (AccountType.ASSET, AccountType.LIABILITY) or account.id in uncategorized
-    ]
 
 
 def _classification_blockers(
@@ -1016,11 +985,16 @@ class PackageAssembler:
                 else None
             )
             has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
+            unclassified = await list_unclassified_accounts_that_move_money(
+                db,
+                user_id,
+                start_date=start_date,
+                end_date=end_date,
+                as_of_date=as_of_date,
+                placing_categories=PLACING_CATEGORIES,
+            )
             classification_blockers = _classification_blockers(
-                await _accounts_whose_nature_moves_money(
-                    db, user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
-                ),
-                sorted(untyped_holdings),
+                [account.name for account in unclassified], sorted(untyped_holdings)
             )
             readiness = self._readiness(
                 policy=policy,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
@@ -42,7 +42,7 @@ async def export_report(
     end_date: date | None = Query(default=None),
     currency: str | None = Query(default=None, min_length=3, max_length=3),
     include_restricted: bool = Query(default=DEFAULT_INCLUDE_RESTRICTED),
-    framework_id: PersonalReportingFrameworkId | None = Query(default=None),
+    framework_id: Annotated[PersonalReportingFrameworkId | None, Query()] = None,
     *,
     ctx: ReadCtx,
 ) -> StreamingResponse:
