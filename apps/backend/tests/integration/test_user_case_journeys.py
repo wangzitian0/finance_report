@@ -1,4 +1,4 @@
-"""User-case journeys through the public API (UC-07, 16, 22, 25, 29, 35, 44, 50, and journeys without a mark).
+"""User-case journeys through the public API (UC-07, 16, 22, 25, 29, 35, 44, 49, 50, and journeys without a mark).
 
 Every expected amount is worked out by hand from the rows and entries the journey sends in. The files are CSV exports,
 which the product reads without a model; the one column-mapping journey uses the shared fake model. The books are
@@ -978,6 +978,84 @@ async def test_imported_mortgage_instalment_is_split_into_principal_and_interest
         Decimal("6000.00"),
         Decimal("297596.80"),
     )
+
+
+@pytest.mark.uc("UC-49")
+async def test_a_dearer_or_doubled_subscription_charge_is_flagged_and_other_repeated_spending_is_not(
+    client: AsyncClient,
+) -> None:
+    """Three monthly charges make a subscription. April charges more, and charges twice.
+
+    A cleaner paid each fortnight and a supermarket visited monthly with another total each time are not subscriptions.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    cleaner_days = ["01-02", "01-16", "01-30", "02-13", "02-27", "03-13", "03-27", "04-10"]
+    # 1000.00 - 3 x 15.98 - (80.00 + 95.00 + 70.00) - 7 x 40.00 = 427.06
+    first_quarter = [
+        ("2026-01-05", "NETFLIX.COM 0105", "15.98", ""),
+        ("2026-02-05", "NETFLIX.COM 0205", "15.98", ""),
+        ("2026-03-05", "NETFLIX.COM 0305", "15.98", ""),
+        ("2026-01-08", "SUPERMARKET", "80.00", ""),
+        ("2026-02-08", "SUPERMARKET", "95.00", ""),
+        ("2026-03-08", "SUPERMARKET", "70.00", ""),
+        *[(f"2026-{day}", "SPARKLE CLEANERS", "40.00", "") for day in cleaner_days[:7]],
+    ]
+    # 427.06 - 2 x 25.98 - 120.00 - 40.00 - 25.98 = 189.12
+    april_and_may = [
+        ("2026-04-05", "NETFLIX.COM 0405", "25.98", ""),
+        ("2026-04-06", "NETFLIX.COM 0406", "25.98", ""),
+        ("2026-04-08", "SUPERMARKET", "120.00", ""),
+        ("2026-04-10", "SPARKLE CLEANERS", "40.00", ""),
+        ("2026-05-05", "NETFLIX.COM 0505", "25.98", ""),
+    ]
+    quarter = await _upload(
+        client,
+        "q1.csv",
+        _bank_csv("2026-01-01", "2026-03-31", "1000.00", "427.06", first_quarter),
+        "DBS",
+        account_id=bank,
+    )
+    # The first quarter is in the books. April and May are still in review.
+    approved = await _approve(client, quarter, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    recent = await _upload(
+        client,
+        "april.csv",
+        _bank_csv("2026-04-01", "2026-05-31", "427.06", "189.12", april_and_may),
+        "DBS",
+        account_id=bank,
+    )
+    rows = (await _get(client, f"/reconciliation/unmatched?statement_id={recent}"))["items"]
+    assert len(rows) == 5
+
+    signals = {}
+    for row in rows:
+        found = await _get(client, f"/reconciliation/transactions/{row['id']}/anomalies")
+        signals[row["txn_date"]] = [(item["anomaly_type"], item["message"]) for item in found]
+    higher = "Recurring charge is higher than before: 25.98 SGD, at most 15.98 SGD in the last three months."
+    twice = "Second charge in one month for a recurring charge; the other was on 2026-04-05."
+    assert signals == {
+        "2026-04-05": [("RECURRING_PRICE_INCREASE", higher)],
+        "2026-04-06": [("RECURRING_SECOND_CHARGE", twice)],
+        "2026-04-08": [],
+        "2026-04-10": [],
+        # The new price is the usual one a month later.
+        "2026-05-05": [],
+    }
+
+    # The same two charges, and no other recurring one, reach the review queue.
+    run = await client.post("/reconciliation/consistency-checks/runs", json={"statement_id": recent})
+    assert run.status_code == 200, run.text
+    checks = (await _get(client, "/reconciliation/consistency-checks?check_type=anomaly&limit=200"))["items"]
+    recurring = sorted(
+        (check["details"]["date"], check["details"]["anomaly_type"], check["severity"], check["details"]["message"])
+        for check in checks
+        if check["details"]["anomaly_type"].startswith("RECURRING_")
+    )
+    assert recurring == [
+        ("2026-04-05", "RECURRING_PRICE_INCREASE", "medium", higher),
+        ("2026-04-06", "RECURRING_SECOND_CHARGE", "medium", twice),
+    ]
 
 
 def _document(text: str, kind: str) -> bytes:

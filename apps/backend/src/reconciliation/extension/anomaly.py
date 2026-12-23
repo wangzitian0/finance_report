@@ -10,10 +10,13 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import (
+    AtomicOutflow,
     AtomicTransactionAnomalyMetrics,
     AtomicTransactionView,
+    TransactionDirection,
     get_atomic_transaction_anomaly_metrics,
 )
+from src.reconciliation.base.recurring import HISTORY_DAYS, Charge, payee_key, recurring_departure
 from src.reconciliation.extension.scoring import extract_merchant_tokens
 
 
@@ -75,6 +78,13 @@ def build_anomaly_metrics_batch(
         (ccy, tok): [d for d, desc_cf in by_ccy[ccy] if tok in desc_cf] for ccy, tok in needed_ccy_tokens
     }
 
+    outflows_by_payee: dict[tuple[str, str], list[AtomicOutflow]] = {}
+    for txn in transactions:
+        if _direction_key(txn.direction) == TransactionDirection.OUT.value and (key := payee_key(txn.description)):
+            outflows_by_payee.setdefault((txn.currency, key), []).append(
+                AtomicOutflow(txn.id, txn.txn_date, txn.amount, txn.description)
+            )
+
     result: dict[UUID, AtomicTransactionAnomalyMetrics] = {}
     for txn in transactions:
         tok = token_by_id[txn.id]
@@ -90,6 +100,7 @@ def build_anomaly_metrics_batch(
             avg_amount=avg_by_id[txn.id],
             same_day_desc_count=daily_count,
             recent_desc_count=history_count,
+            prior_outflows=tuple(outflows_by_payee.get((txn.currency, payee_key(txn.description)), ())),
         )
     return result
 
@@ -121,6 +132,7 @@ async def detect_anomalies(
             currency=txn.currency,
             direction=txn.direction,
             description_pattern=pattern,
+            outflows_since=txn.txn_date - timedelta(days=HISTORY_DAYS),
         )
     avg_amount = metrics.avg_amount if metrics.avg_amount is not None else Decimal("0")
 
@@ -160,4 +172,43 @@ async def detect_anomalies(
             )
         )
 
+    anomalies.extend(_recurring_anomalies(txn, metrics.prior_outflows))
+
     return anomalies[offset : offset + limit] if limit is not None else anomalies
+
+
+def _recurring_anomalies(txn: AtomicTransactionView, outflows: Sequence[AtomicOutflow]) -> list[AnomalyResult]:
+    """Flag a dearer or a further charge of a payee that is paid monthly."""
+    key = payee_key(txn.description)
+    if _direction_key(txn.direction) != TransactionDirection.OUT.value or not key:
+        return []
+    departure = recurring_departure(
+        Charge(txn.id, txn.txn_date, txn.amount),
+        (Charge(other.id, other.txn_date, other.amount) for other in outflows if payee_key(other.description) == key),
+    )
+    if departure is None:
+        return []
+    anomalies = []
+    if departure.usual_amount is not None:
+        anomalies.append(
+            AnomalyResult(
+                anomaly_type="RECURRING_PRICE_INCREASE",
+                severity="medium",
+                message=(
+                    f"Recurring charge is higher than before: {txn.amount:.2f} {txn.currency}, "
+                    f"at most {departure.usual_amount:.2f} {txn.currency} in the last three months."
+                ),
+            )
+        )
+    if departure.same_month_date is not None:
+        anomalies.append(
+            AnomalyResult(
+                anomaly_type="RECURRING_SECOND_CHARGE",
+                severity="medium",
+                message=(
+                    "Second charge in one month for a recurring charge; "
+                    f"the other was on {departure.same_month_date.isoformat()}."
+                ),
+            )
+        )
+    return anomalies
