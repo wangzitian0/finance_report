@@ -49,14 +49,26 @@ async def _manual_entry(
     return draft.json()["id"]
 
 
-async def _run_matching_for_one_row(client: AsyncClient, account: str | None, out: str, into: str) -> str:
+async def _upload_one_row(client: AsyncClient, account: str | None, out: str, into: str) -> str:
     closing = str(Decimal("5000.00") - Decimal(out or "0") + Decimal(into or "0"))
     export = _bank_csv("2026-05-01", "2026-05-31", "5000.00", closing, [("2026-05-08", MEMO, out, into)])
     form = {"account_id": account} if account else {}
-    statement = await _upload(client, "may.csv", export, "DBS", **form)
+    return await _upload(client, "may.csv", export, "DBS", **form)
+
+
+async def _run_matching_for_one_row(client: AsyncClient, account: str | None, out: str, into: str) -> str:
+    statement = await _upload_one_row(client, account, out, into)
     run = await client.post("/reconciliation/runs", json={"statement_id": statement})
     assert run.status_code == 200, run.text
     return statement
+
+
+async def _categorise(client: AsyncClient, statement: str) -> None:
+    for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]:
+        corrected = await client.post(
+            "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "DINING"}
+        )
+        assert corrected.status_code == 201, corrected.text
 
 
 async def _entry_statuses(client: AsyncClient) -> list[str]:
@@ -134,6 +146,7 @@ async def test_money_out_and_money_in_do_not_add_up_to_a_payment(client: AsyncCl
     assert await _entry_statuses(client) == ["posted", "posted"]
 
 
+@pytest.mark.parametrize("matching_ran", [True, False], ids=["after a matching run", "approval alone"])
 @pytest.mark.parametrize(
     "decision,dbs_after",
     [
@@ -144,16 +157,13 @@ async def test_money_out_and_money_in_do_not_add_up_to_a_payment(client: AsyncCl
     ],
 )
 async def test_approval_waits_while_a_hand_recorded_entry_may_be_the_row(
-    client: AsyncClient, decision: str, dbs_after: str
+    client: AsyncClient, decision: str, dbs_after: str, matching_ran: bool
 ) -> None:
     books = await _books(client)
     entry_id = await _manual_entry(client, books, [("DEBIT", "rent", "900.00"), ("CREDIT", "dbs", "900.00")])
-    statement = await _run_matching_for_one_row(client, books["dbs"], "1000.00", "")
-    for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]:
-        corrected = await client.post(
-            "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "DINING"}
-        )
-        assert corrected.status_code == 201, corrected.text
+    upload = _run_matching_for_one_row if matching_ran else _upload_one_row
+    statement = await upload(client, books["dbs"], "1000.00", "")
+    await _categorise(client, statement)
 
     held = await _approve(client, statement)
 
@@ -193,3 +203,37 @@ async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_ac
     approved = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
     assert approved.status_code == 200, approved.text
     assert await _entry_statuses(client) == ["posted", "reconciled"]  # the opening balance and the rent, once
+
+
+@pytest.mark.parametrize("categories", ["chosen by the user", "filled by default"])
+async def test_approval_alone_does_not_book_a_hand_recorded_payment_again(
+    client: AsyncClient, categories: str
+) -> None:
+    """Nobody ran matching. The two ways an approval posts rows must both look at the books first."""
+    books = await _books(client)
+    await _manual_entry(client, books, PAID_FROM_DBS, memo="May rent")
+    statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
+
+    if categories == "chosen by the user":
+        await _categorise(client, statement)
+        approved = await _approve(client, statement)
+    else:
+        approved = await _approve(client, statement, auto_fill_default_categories=True)
+
+    assert approved.status_code == 200, approved.text
+    # 5000.00 opening less the 1000.00 rent, once.
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Office Rent"]) == (Decimal("4000.00"), Decimal("1000.00"))
+    assert await _entry_statuses(client) == ["posted", "reconciled"]
+
+
+async def test_approval_alone_still_books_a_row_paid_from_another_account(client: AsyncClient) -> None:
+    books = await _books(client)
+    await _manual_entry(client, books, PAID_FROM_OCBC, memo="May rent")
+    statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
+
+    approved = await _approve(client, statement, auto_fill_default_categories=True)
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("-1000.00"))
