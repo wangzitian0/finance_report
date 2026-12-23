@@ -189,6 +189,15 @@ def test_the_verdict_runs_on_the_standard_library_alone(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_a_tooling_only_merge_to_main_can_go_green() -> None:
+    """Run 50440863143 (3f9392a) failed only at ``finish``: smoke was required, never built."""
+    paths = ["common/testing/lockfile_registry.py", "tests/tooling/test_x.py"]
+    planned = _plan(paths, MAIN)
+    assert "browser-e2e-smoke" in planned
+    assert ci_lanes.verdict(_needs(planned)) == []
+    assert _plan(paths, PR) == ("tooling",)
+
+
 def test_documentation_changes_still_run_the_tooling_contracts() -> None:
     """``AGENTS.md`` carries the production reservation pin; its own PR must run it."""
     for path in ("AGENTS.md", "README.md", "docs/hooks.py"):

@@ -40,6 +40,7 @@ from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
 from _pytest.outcomes import Failed  # noqa: E402
 from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
 from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
+from tests.e2e import pdf_fixture_paths  # noqa: E402
 
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
 
@@ -553,6 +554,65 @@ def test_version_check_pin_matches_tag_or_short_sha(
     assert expected_version_from_env() == "v0.2.94"
 
 
+def test_pytest_sessionstart_skips_verify_on_xdist_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.e2e import conftest as e2e_conftest
+
+    calls: list[str] = []
+    monkeypatch.setattr(e2e_conftest, "is_strict_or_ci", lambda: True)
+    monkeypatch.setattr(e2e_conftest.TestConfig, "TEST_ENV", "staging")
+    monkeypatch.setattr(
+        e2e_conftest,
+        "verify_session_target",
+        lambda *_a, **_kw: calls.append("called"),
+    )
+    e2e_conftest.pytest_sessionstart(
+        SimpleNamespace(config=SimpleNamespace(workerinput={"workerid": "gw0"}))
+    )
+    assert calls == []
+
+
+def test_verify_session_target_retries_transient_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+
+    attempts = 0
+    sleeps: list[float] = []
+
+    class _Resp(BytesIO):
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(*_a: object, **_kw: object) -> _Resp:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise TimeoutError("The read operation timed out")
+        return _Resp(b'{"status": "healthy", "git_sha": "v0.3.14"}')
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(jh, "report_path_quality", lambda *_a, **_kw: None)
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(get_plugin=lambda _n: None)
+        )
+    )
+    jh.verify_session_target(
+        session,
+        app_url="https://report-staging.example",
+        expected_sha="v0.3.14",
+        sleep_fn=sleeps.append,
+    )
+    assert attempts == 3
+    assert sleeps == [1.0, 2.0]
+
+
 def test_verify_session_target_prefix_sha_and_rejects_unknown_or_unhealthy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -964,6 +1024,156 @@ async def test_seed_fx_rates_urls_seeding_and_cli(
     mock_run2.assert_called_once()
 
 
+def test_pdf_fixture_generator_runs_module_from_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invoke the PDF fixture generator as a module from REPO_ROOT."""
+    monkeypatch.setenv("STRICT_E2E_GATES", "1")
+    monkeypatch.chdir(tmp_path)
+    pdf_fixture_paths._run_generator("moomoo", "--output", str(tmp_path))
+    pdfs = list((tmp_path / "moomoo").glob("test_moomoo_*.pdf"))
+    assert len(pdfs) == 1
+    assert pdfs[0].stat().st_size > 0
+
+
+def test_e2e_browser_fixture_is_session_scoped() -> None:
+    """E2E browser fixture reuses one Chromium process per session/worker."""
+    from common.testing import test_selection
+
+    calls: list[list[str]] = []
+    test_selection.run_pytest(
+        ["tests/e2e/test_auth_flows.py"],
+        "e2e",
+        runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
+    )
+    assert "asyncio_default_fixture_loop_scope=session" in calls[-1]
+    assert "asyncio_default_test_loop_scope=session" in calls[-1]
+
+
+def test_run_pytest_prints_the_seconds_of_every_finished_test(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A gate that times out shows which tests used the time (#3479): one line per finished test, not a total only."""
+    from common.testing import test_selection, test_timing
+
+    calls: list[list[str]] = []
+    test_selection.run_pytest(
+        ["tests/e2e/test_auth_flows.py"],
+        "e2e",
+        runner=lambda argv, **_kw: calls.append(argv) or SimpleNamespace(returncode=0),
+    )
+    assert calls[-1][calls[-1].index("-p") + 1] == "common.testing.test_timing"
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="call",
+            duration=12.34,
+            outcome="passed",
+        )
+    )
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="setup",
+            duration=1.0,
+            outcome="passed",
+        )
+    )
+    test_timing.pytest_runtest_logreport(
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="teardown",
+            duration=7.0,
+            outcome="passed",
+        )
+    )
+    out = capsys.readouterr().out.splitlines()
+    # One short line per test: the call seconds. A setup or teardown that took 5 s or more has its own line; a fast one has none.
+    assert out == [
+        "[test-time] a_journey::x_tie_out call 12.3s passed",
+        "[test-time] a_journey::x_tie_out teardown 7.0s passed",
+    ]
+    # The gate keeps the last 2000 characters of a timed-out log: the 21 core tests must fit in them.
+    assert 21 * len(out[0]) < 1500
+
+
+def test_the_running_tests_are_named_while_they_run() -> None:
+    """A timed-out gate names the tests that were still running, and for how long (#3479)."""
+    from common.testing import test_timing
+
+    tracker = test_timing.RunningTests()
+    tracker.start(
+        "tests/e2e/test_confidence_metrics_journey.py::test_confidence", now=100.0
+    )
+    tracker.start(
+        "tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements", now=110.0
+    )
+    tracker.finish("tests/e2e/test_confidence_metrics_journey.py::test_confidence")
+    assert (
+        tracker.summary(now=400.0)
+        == "[test-running] sparse_then_fill_journey::sparse_statements 290s"
+    )
+    tracker.finish("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements")
+    assert tracker.summary(now=410.0) == "[test-running] none"
+
+
+@pytest.mark.asyncio
+async def test_ai_provider_connectivity_uses_direct_http_without_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AI provider probe registers and retires an ephemeral user via HTTP without Playwright."""
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    released: list[object] = []
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
+
+    def _fake_release(state: object) -> None:
+        released.append(state)
+
+    monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", _fake_release)
+
+    fake_resp = MagicMock(
+        status_code=200,
+        text=(
+            'event: meta\ndata: {"model_name": "any-live-model"}\n\n'
+            'event: delta\ndata: {"text": "Yes, I can answer finance questions."}\n\n'
+        ),
+        headers={"X-Advisor-Metadata": json.dumps({"model": "any-live-model"})},
+    )
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(return_value=fake_resp)
+
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    mock_client.post.assert_awaited_once()
+    assert (
+        mock_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-1"
+    )
+    assert released == [fake_state]
+
+    empty_model_resp = MagicMock(
+        status_code=200,
+        text='event: delta\ndata: {"text": "Yes."}\n\n',
+        headers={},
+    )
+    mock_empty_client = AsyncMock()
+    mock_empty_client.__aenter__ = AsyncMock(return_value=mock_empty_client)
+    mock_empty_client.__aexit__ = AsyncMock(return_value=False)
+    mock_empty_client.post = AsyncMock(return_value=empty_model_resp)
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_empty_client):
+        with pytest.raises(AssertionError, match="non-empty model_name"):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+
 def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     """A new AI flag must also be off for deterministic E2E users (finance_report#3454)."""
     from dataclasses import fields
@@ -1053,6 +1263,169 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
     assert unreclaimable == [], (
         f"Generated test emails will not be reclaimed by account_purge.py: {unreclaimable}"
     )
+
+
+@pytest.mark.asyncio
+async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+    from tests.e2e import _journey_helpers as jh
+    from tests.e2e import conftest as e2e_conftest
+    from tests.e2e import path_quality
+
+    # 1. path_quality takes 1 sample (not 6) and verify_session_target reuses cf-ray / /api/health.
+    assert path_quality.SAMPLE_COUNT == 1
+    seen_urls: list[str] = []
+
+    class _HdrResp(BytesIO):
+        def __init__(self, body: bytes, cf_ray: str | None) -> None:
+            super().__init__(body)
+            self.headers = {"cf-ray": cf_ray} if cf_ray is not None else {}
+
+        def __enter__(self) -> _HdrResp:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, **_kw: object) -> _HdrResp:
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        seen_urls.append(url)
+        if url.endswith("/api/health"):
+            return _HdrResp(b'{"status": "healthy", "git_sha": "v0.3.19"}', "abc-SIN")
+        return _HdrResp(b'{"status": "alive"}', None)
+
+    lines: list[str] = []
+    session = SimpleNamespace(
+        config=SimpleNamespace(
+            pluginmanager=SimpleNamespace(
+                get_plugin=lambda _n: SimpleNamespace(write_line=lines.append)
+            )
+        )
+    )
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen)
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
+    assert seen_urls == ["https://report-staging.example/api/health"]
+    assert any("edge location SIN" in line for line in lines)
+
+    seen_urls.clear()
+
+    def _fake_urlopen_no_cf_ray(req: Any, **_kw: object) -> _HdrResp:
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        seen_urls.append(url)
+        if url.endswith("/api/health"):
+            return _HdrResp(b'{"status": "healthy", "git_sha": "v0.3.19"}', None)
+        return _HdrResp(b'{"status": "alive"}', "xyz-LAX")
+
+    monkeypatch.setattr(jh.urllib.request, "urlopen", _fake_urlopen_no_cf_ray)
+    jh.verify_session_target(
+        session, app_url="https://report-staging.example", expected_sha="v0.3.19"
+    )
+    assert seen_urls == [
+        "https://report-staging.example/api/health",
+        "https://report-staging.example/api/health",
+    ]
+
+    # 3. register_e2e_user turns every AI flag off when disable_auto_accept=True unless AI is kept explicitly.
+    patch_calls: list[dict[str, Any]] = []
+
+    class _FakeClient:
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *_a: object) -> bool:
+            return False
+
+        async def post(self, _url: str, *, json: dict[str, Any]) -> Any:
+            _ = json
+            return MagicMock(
+                status_code=201,
+                json=lambda: {"id": "user-1", "access_token": "tok-1"},
+            )
+
+        async def patch(
+            self, _url: str, *, json: dict[str, Any], headers: dict[str, str]
+        ) -> Any:
+            _ = headers
+            patch_calls.append(json)
+            return MagicMock(status_code=200)
+
+    monkeypatch.setattr(jh.httpx, "AsyncClient", lambda **_kw: _FakeClient())
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-core", disable_auto_accept=True
+    )
+    await jh.register_e2e_user(
+        "https://app.example",
+        "e2e-llm",
+        disable_auto_accept=True,
+        disable_ai_classification=False,
+    )
+    await jh.register_e2e_user(
+        "https://app.example", "e2e-default", disable_auto_accept=False
+    )
+    assert patch_calls == [
+        {
+            "auto_accept_ai_suggestions": False,
+            "enable_ai_classification": False,
+            "enable_ai_reconciliation": False,
+        },
+        {"auto_accept_ai_suggestions": False},
+    ]
+
+    # Verify authenticated_page_unique keeps AI enabled for @pytest.mark.llm and off for non-llm core journeys.
+    recorded_reg: list[dict[str, Any]] = []
+
+    async def _fake_reg(base_url: str, prefix: str, **kw: Any) -> Any:
+        recorded_reg.append({"base_url": base_url, "prefix": prefix, **kw})
+        return SimpleNamespace(user_id="u", email="e@example.com", access_token="t")
+
+    monkeypatch.setattr(e2e_conftest, "register_e2e_user", _fake_reg)
+    monkeypatch.setattr(
+        e2e_conftest,
+        "open_authenticated_page",
+        AsyncMock(return_value=MagicMock(close=AsyncMock())),
+    )
+    monkeypatch.setattr(e2e_conftest, "_teardown_page", AsyncMock())
+
+    for markers, expected in (
+        ({}, {"disable_auto_accept": True, "disable_ai_classification": True}),
+        ({"llm"}, {"disable_auto_accept": True, "disable_ai_classification": False}),
+        (
+            {"llm", "product_defaults"},
+            {"disable_auto_accept": False, "disable_ai_classification": False},
+        ),
+    ):
+        req = SimpleNamespace(
+            node=SimpleNamespace(
+                get_closest_marker=lambda name, m=markers: (
+                    object() if name in m else None
+                )
+            )
+        )
+        gen = e2e_conftest.authenticated_page_unique.__wrapped__(MagicMock(), req)
+        await anext(gen)
+        with pytest.raises(StopAsyncIteration):
+            await anext(gen)
+        assert (
+            recorded_reg[-1]["disable_auto_accept"] is expected["disable_auto_accept"]
+        )
+        assert (
+            recorded_reg[-1]["disable_ai_classification"]
+            is expected["disable_ai_classification"]
+        )
+
+    # 4. tests/e2e/requirements.txt pins all declared dependencies.
+    req_lines = [
+        line.strip()
+        for line in (ROOT / "tests/e2e/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert req_lines and all("==" in line for line in req_lines), req_lines
 
 
 def test_e2e_server_error_trap_captures_5xx_with_request_id() -> None:
@@ -1228,6 +1601,46 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
         await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
     assert provider_gate.read_provider_rate_limit() is None
+
+
+@pytest.mark.asyncio
+async def test_ai_provider_connectivity_records_timeout_sentinel_on_read_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """httpx.ReadTimeout during ai_provider_connectivity writes a provider_timeout sentinel."""
+    import httpx
+
+    from common.testing import provider_gate
+    from tests.e2e import test_ai_provider_connectivity as probe_mod
+    from tests.e2e.conftest import TestConfig
+
+    artifacts_dir = tmp_path / "hooks"
+    monkeypatch.setenv("HOOK_ARTIFACTS_DIR", str(artifacts_dir))
+
+    fake_state = SimpleNamespace(
+        email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
+    )
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
+    monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(
+        side_effect=httpx.ReadTimeout("timed out waiting for first byte")
+    )
+
+    with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
+        with pytest.raises(httpx.ReadTimeout):
+            await probe_mod.test_staging_ai_provider_chat_connectivity(TestConfig())
+
+    gate = provider_gate.read_provider_rate_limit()
+    assert gate is not None
+    assert gate["error_code"] == provider_gate.TIMEOUT_ERROR_CODE
+    assert gate["status_code"] == 504
+    assert "ReadTimeout" in gate["detail"]
 
 
 @pytest.mark.asyncio

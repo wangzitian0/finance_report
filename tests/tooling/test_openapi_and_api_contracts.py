@@ -11,9 +11,7 @@ from pathlib import Path
 import pytest
 
 from common.platform import api_response_vectors as arv_impl
-from common.platform import generate_api_reference
 from common.platform import generate_openapi_spec as gen
-from common.testing import preflight
 from sqlalchemy import (
     CheckConstraint,
     Column,
@@ -26,6 +24,10 @@ from sqlalchemy import (
 )  # noqa: E402
 from common.meta.extension import generate_db_schema_reference as gdsr  # noqa: E402
 from common.platform import generate_api_reference as gar  # noqa: E402
+from types import ModuleType, SimpleNamespace  # noqa: E402
+from common.runtime.dev.compact_api_types import compact_api_types, main as compact_main  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
@@ -41,6 +43,20 @@ def test_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
     assert rendered.endswith("\n")
     assert '"ErrorResponse"' in rendered
     assert gen.render(fake) == gen.render(dict(reversed(list(fake.items()))))
+
+
+def test_load_openapi_imports_backend_app(monkeypatch, tmp_path: Path) -> None:
+    """"""
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    fake_main = ModuleType("src.main")
+    fake_main.app = SimpleNamespace(openapi=lambda: {"paths": {}})  # type: ignore[attr-defined]
+    monkeypatch.setattr(gen, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setitem(sys.modules, "src", ModuleType("src"))
+    monkeypatch.setitem(sys.modules, "src.main", fake_main)
+    while str(tmp_path) in sys.path:
+        sys.path.remove(str(tmp_path))
+    assert gen.load_openapi() == {"paths": {}}
+    assert str(tmp_path) in sys.path
 
 
 def test_openapi_staleness_gate_and_json_pointer_diff(
@@ -93,6 +109,180 @@ def test_openapi_staleness_gate_and_json_pointer_diff(
     assert "committed openapi.json is stale" in err
     assert "/paths/~1items~142/get/description" in err
     assert len(err) < 1000
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "responses: {\n  headers: {\n    [name: string]: unknown;\n  };\n};\n",
+            "responses: {\n  headers: { [name: string]: unknown; };\n};\n",
+        ),
+        (
+            "parameters: {\n  query?: never;\n  header?: never;\n  path?: never;\n  cookie?: never;\n};\n",
+            "parameters: { query?: never; header?: never; path?: never; cookie?: never; };\n",
+        ),
+        (
+            '200: {\n  headers: {\n    [name: string]: unknown;\n  };\n  content: {\n    "application/json": components["schemas"]["Item"];\n  };\n};\n',
+            '200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["Item"]; }; };\n',
+        ),
+        (
+            '204: {\n  content: {\n    "application/json": unknown;\n  };\n};\n',
+            '204: { content: { "application/json": unknown; }; };\n',
+        ),
+        (
+            "404: {\n  headers: {\n    [name: string]: unknown;\n  };\n  content?: never;\n};\n",
+            "404: { headers: { [name: string]: unknown; }; content?: never; };\n",
+        ),
+        (
+            "operations: {\n  get?: never;\n  post?: never;\n  put?: never;\n}\n",
+            "operations: {\n  get?: never; post?: never; put?: never;\n}\n",
+        ),
+        (
+            "parameters: {\n  header?: never;\n  path?: never;\n  cookie?: never;\n}\n",
+            "parameters: {\n  header?: never; path?: never; cookie?: never;\n}\n",
+        ),
+    ],
+)
+def test_compact_api_types_patterns(raw: str, expected: str) -> None:
+    """"""
+    assert compact_api_types(raw) == expected
+
+
+def test_compact_api_types_repo_file_idempotent_and_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """"""
+    api_types_path = ROOT / "apps/frontend/src/lib/api-types.ts"
+    assert api_types_path.is_file(), (
+        f"Missing generated API types file: {api_types_path}"
+    )
+    content = api_types_path.read_text(encoding="utf-8")
+    assert compact_api_types(content) == content
+
+    assert compact_main([]) == 1
+    assert capsys.readouterr().err.startswith("Usage: compact_api_types.py")
+
+    missing = tmp_path / "nonexistent.ts"
+    assert compact_main([str(missing)]) == 1
+    assert capsys.readouterr().err == f"Error: {missing} does not exist\n"
+
+    target = tmp_path / "test.ts"
+    target.write_text(
+        "parameters: {\n  query?: never;\n  header?: never;\n  path?: never;\n  cookie?: never;\n};\n",
+        encoding="utf-8",
+    )
+    assert compact_main([str(target)]) == 0
+    assert (
+        target.read_text(encoding="utf-8")
+        == "parameters: { query?: never; header?: never; path?: never; cookie?: never; };\n"
+    )
+    assert capsys.readouterr().out.startswith("Compacted ")
+
+
+def test_compact_full_openapi_generic_aliases() -> None:
+    """"""
+    sample = """/** doc */
+export interface paths {
+    "/items": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        /** Get items */
+        get: operations["list_items"];
+        post: operations["create_item"];
+        put?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/items/{id}": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never; };
+        delete: operations["delete_item"];
+        get: operations["get_item"];
+    };
+}
+export interface components {
+    schemas: {
+        ListResponse_Item_: { items: components["schemas"]["Item"][]; total: number; };
+    };
+}
+export interface operations {
+    list_items: {
+        parameters: { query?: { limit?: number }; header?: never; path?: never; cookie?: never; };
+        requestBody?: never;
+        responses: {
+            200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ListResponse_Item_"]; }; };
+            400: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            401: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            403: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            404: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            409: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            422: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; };
+            429: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            500: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+        };
+    };
+    create_item: {
+        parameters: { query: { strict: boolean }; header?: never; path?: never; cookie?: never; };
+        requestBody: { content: { "application/json": components["schemas"]["ItemCreate"]; }; };
+        responses: {
+            201: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["Item"]; }; };
+            400: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            401: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            403: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            404: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            409: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            422: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; };
+            429: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            500: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+        };
+    };
+    get_item: {
+        parameters: { query?: { full?: boolean }; header?: never; path: { id: string }; cookie?: never; };
+        requestBody?: never;
+        responses: {
+            200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["Item"]; }; };
+            400: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            401: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            403: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            404: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            409: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            429: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            500: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+        };
+    };
+    delete_item: {
+        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never; };
+        requestBody?: { content: { "application/json": components["schemas"]["DeleteBody"]; }; };
+        responses: {
+            204: { headers: { [name: string]: unknown; }; content?: never; };
+            400: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            401: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            403: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            404: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            409: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            422: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["HTTPValidationError"]; }; };
+            429: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+            500: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["ErrorResponse"]; }; };
+        };
+    };
+}
+"""
+    compacted = compact_api_types(sample)
+    assert (
+        '"/items": _P<{ get: _O["list_items"]; post: _O["create_item"] }>;' in compacted
+    )
+    assert 'ListResponse_Item_: _LR<_S["Item"]>;' in compacted
+    assert (
+        'list_items: _Op<_S["ListResponse_Item_"], _QP<{ limit?: number }>>;'
+        in compacted
+    )
+    assert (
+        'create_item: _Op<_S["Item"], _QPR<{ strict: boolean }>, _S["ItemCreate"], 201>;'
+        in compacted
+    )
+    assert (
+        'get_item: _OpN<_S["Item"], _PQP<{ id: string }, { full?: boolean }>>;'
+        in compacted
+    )
+    assert "responses: _R204;" in compacted
+    assert compact_api_types(compacted) == compacted
 
 
 def test_api_reference_render_and_cli(
@@ -344,18 +534,3 @@ def test_api_response_vectors_committed_and_cli(
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != backend_root])
     importlib.reload(arv_impl)
     assert backend_root in sys.path
-
-
-def test_a_stale_or_missing_api_reference_fails_the_check(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    gate = next(c for c in preflight.CHECKS if c.name == "api-reference")
-    assert any("--check" in command for command in gate.commands)
-    monkeypatch.setattr(generate_api_reference, "generate", lambda: "# API\n")
-    target = tmp_path / "api.md"
-    check = ["--output", str(target), "--check"]
-    assert generate_api_reference.main(check) == 1
-    target.write_text("# Old\n", encoding="utf-8")
-    assert generate_api_reference.main(check) == 1
-    target.write_text("# API\n", encoding="utf-8")
-    assert generate_api_reference.main(check) == 0

@@ -24,6 +24,7 @@ import shutil  # noqa: E402
 import yaml  # noqa: E402
 from common.runtime import check_toolchain_contract as toolchain_contract  # noqa: E402
 from common.testing import lockfile_registry  # noqa: E402
+import tomllib  # noqa: E402
 
 HOOKS_PATH = ROOT / "runtime-hooks.manifest.json"
 
@@ -391,6 +392,32 @@ def test_minio_image_drift_fails_in_each_environment(
     assert toolchain_contract.run_contract(tmp_path) == 1
 
 
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_minio_image_formatting_variants_are_accepted(
+    tmp_path: Path, quote: str
+) -> None:
+    """"""
+    _copy_contract_inputs(tmp_path)
+    image = toolchain_contract.load_toolchain(tmp_path)["images"]["minio"]
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text(
+        compose.read_text(encoding="utf-8").replace(
+            f"image: {image}", f"image:  {quote}{image}{quote}  # same immutable image"
+        ),
+        encoding="utf-8",
+    )
+    assert toolchain_contract.run_contract(tmp_path) == 0
+
+    action_dir = tmp_path / f"act_{len(quote)}"
+    _copy_contract_inputs(action_dir)
+    action = action_dir / ".github/actions/setup-minio/action.yml"
+    action.write_text(
+        action.read_text(encoding="utf-8").replace(image, f"{quote}{image}{quote}"),
+        encoding="utf-8",
+    )
+    assert toolchain_contract.run_contract(action_dir) == 0
+
+
 def test_testing_preflight_1_lockfile_registry_and_preflight_wiring(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -540,6 +567,92 @@ def test_runtime_sdk_pin_1_agreement_stdlib_cli_and_errors(
         sdk_pin.main([])
 
 
+@pytest.mark.parametrize(
+    ("filename", "content", "field"),
+    [
+        ("pyproject.toml", "", "project"),
+        ("pyproject.toml", '[project]\ndependencies = "invalid"\n', "dependencies"),
+        ("pyproject.toml", "[project]\ndependencies = [42]\n", "dependencies"),
+        ("uv.lock", "", "package"),
+        ("uv.lock", 'package = "invalid"\n', "package"),
+        ("uv.lock", "package = [42]\n", "package"),
+        ("uv.lock", '[[package]]\nversion = "1.5.1"\n', "package"),
+    ],
+)
+def test_sdk_pin_reports_malformed_field(
+    tmp_path: Path, filename: str, content: str, field: str
+) -> None:
+    """"""
+    backend = tmp_path / "apps/backend"
+    backend.mkdir(parents=True)
+    for name in ("pyproject.toml", "uv.lock"):
+        (backend / name).write_text(
+            (ROOT / "apps/backend" / name).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    (backend / filename).write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match=f"{filename}.*{field}"):
+        read_sdk_pin(tmp_path)
+
+
+def test_background_jobs_dependencies_and_cli() -> None:
+    import src.main as main_module
+    from src.observability import telemetry_metrics
+    from src.runtime import BACKGROUND_JOBS
+
+    job_names = [job.name for job in BACKGROUND_JOBS]
+    cli_names = [job.cli_name for job in BACKGROUND_JOBS]
+    assert len(job_names) == len(set(job_names)) >= 4
+    assert len(cli_names) == len(set(cli_names))
+    in_process_names = {
+        job.name for job in BACKGROUND_JOBS if job.scheduler == "in_process"
+    }
+    prefect_names = {job.name for job in BACKGROUND_JOBS if job.scheduler == "prefect"}
+    assert in_process_names == {"outbox_relay"}
+    assert prefect_names == {
+        "parsing_supervisor",
+        "market_data_scheduler",
+        "storage_sweep",
+    }
+    assert set(main_module.BACKGROUND_JOB_LOOPS) == in_process_names
+    assert set(main_module.BACKGROUND_JOB_ONCE) == set(job_names)
+
+    registered_metrics = {
+        *(name for _k, name, _d in telemetry_metrics._COUNTER_SPECS),
+        *(name for _k, name, _d in telemetry_metrics._HISTOGRAM_SPECS),
+    }
+    for job in BACKGROUND_JOBS:
+        assert job.failure_metric in registered_metrics
+
+    pyproject = tomllib.loads(
+        (BACKEND_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert "main.py" not in pyproject["tool"]["coverage"]["run"]["omit"]
+
+    ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert (
+        "--cov=apps/backend/src"
+        not in ci_workflow.split("Run tooling suite", 1)[1].split("finish:", 1)[0]
+    )
+
+    py_bin = str(BACKEND_DIR / ".venv/bin/python")
+    proc = subprocess.run(
+        [py_bin, "-m", "common.runtime.dev.cli", "job", "--list"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for job in BACKGROUND_JOBS:
+        assert job.cli_name in proc.stdout and job.concurrency in proc.stdout
+    bad_proc = subprocess.run(
+        [py_bin, "-m", "common.runtime.dev.cli", "job", "--run-once", "missing-job"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_proc.returncode != 0
+
+
 def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     tmp_path: Path,
 ) -> None:
@@ -684,28 +797,3 @@ def test_backend_image_exports_manifest_and_entrypoints_assert_env() -> None:
 
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "ENVIRONMENT: ${ENVIRONMENT:-development}" in compose
-
-
-def test_every_background_job_has_a_runner_and_a_failure_metric() -> None:
-    """A job without a loop or an entry point stops running without an error."""
-    import src.main as main_module
-    from src.observability import telemetry_metrics
-    from src.runtime import BACKGROUND_JOBS
-
-    by_scheduler: dict[str, set[str]] = {}
-    for job in BACKGROUND_JOBS:
-        by_scheduler.setdefault(job.scheduler, set()).add(job.name)
-    assert by_scheduler == {
-        "in_process": {"outbox_relay"},
-        "prefect": {"parsing_supervisor", "market_data_scheduler", "storage_sweep"},
-    }
-    assert set(main_module.BACKGROUND_JOB_LOOPS) == by_scheduler["in_process"]
-    assert set(main_module.BACKGROUND_JOB_ONCE) == {j.name for j in BACKGROUND_JOBS}
-    registered = {
-        name
-        for _kind, name, _description in (
-            *telemetry_metrics._COUNTER_SPECS,
-            *telemetry_metrics._HISTOGRAM_SPECS,
-        )
-    }
-    assert {job.failure_metric for job in BACKGROUND_JOBS} <= registered

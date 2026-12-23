@@ -16,6 +16,14 @@ import yaml  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
 from common.testing.matrix import CORE_E2E_MARKER  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
+import csv  # noqa: E402
+import io  # noqa: E402
+from unittest.mock import MagicMock  # noqa: E402
+from tests.benchmarks.benchmark_summary import extract_summary_data  # noqa: E402
+from tests.benchmarks.cases import case_3  # noqa: E402
+from tests.benchmarks.statement_generators import (
+    generate_credit_card_repayment_bank_csv,
+)  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "apps" / "backend") not in sys.path:
@@ -36,6 +44,119 @@ def test_core_e2e_marker_and_benchmark_manifest() -> None:
     )
     assert bench_manifest["version"] == "2.2"
     assert len(bench_manifest["fixtures"]) == 20
+
+
+def test_benchmark_generators_oracle_and_case_3_smoke() -> None:
+    csv_bytes = generate_credit_card_repayment_bank_csv(
+        opening_balance=Decimal("10000.00")
+    )
+    rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
+    assert len(rows) == 1 and Decimal(rows[0]["Statement Closing Balance"]) == Decimal(
+        "8800.00"
+    )
+
+    valid_bs = {
+        "total_assets": "24200.00",
+        "total_liabilities": "0.00",
+        "total_equity": "15450.75",
+        "net_income": "8749.25",
+        "unrealized_fx_gain_loss": "0.00",
+        "cta_adjustment": "0.00",
+        "net_worth_adjustment_gain_loss": "0.00",
+        "equation_delta": "0.00",
+        "is_balanced": True,
+    }
+    assert_triple_accounting_articulation(valid_bs, {"net_income": "8749.25"})
+    with pytest.raises(AssertionError, match="Balance Sheet not balanced"):
+        assert_triple_accounting_articulation(
+            {**valid_bs, "is_balanced": False}, {"net_income": "8749.25"}
+        )
+
+    runner = MagicMock()
+    runner.create_ephemeral_client.return_value = (MagicMock(), "c3@test.example", {})
+    runner.create_account.side_effect = [
+        {"id": "cc-1"},
+        {"id": "exp-1"},
+        {"id": "rnd-1"},
+    ]
+    runner.upload_statement.return_value = "stmt-cc"
+    runner.wait_for_statement_parsed.return_value = {
+        "opening_balance": "10000.00",
+        "closing_balance": "8800.00",
+    }
+    runner.get_balance_sheet.side_effect = [
+        {
+            "total_assets": "8800.00",
+            "total_liabilities": "0.00",
+            "total_equity": "10000.00",
+            "net_income": "-1200.00",
+            "equation_delta": "0.00",
+            "is_balanced": True,
+        },
+        {
+            "total_assets": "8800.02",
+            "total_liabilities": "0.00",
+            "total_equity": "10000.00",
+            "net_income": "-1199.98",
+            "equation_delta": "0.00",
+            "is_balanced": True,
+        },
+    ]
+    runner.get_income_statement.return_value = {
+        "total_income": "0.00",
+        "total_expenses": "1200.00",
+        "net_income": "-1200.00",
+    }
+    runner.run_reconciliation.return_value = {"matches_created": 1}
+    runner.accept_reconciliation_matches.return_value = 1
+    runner.post_reconciliation_adjustment.return_value = {
+        "difference": "0.02",
+        "journal_entry_id": "je-adj-1",
+    }
+
+    res = case_3.execute_case_3(runner)
+    assert res.status == "PASS"
+    summary = extract_summary_data(
+        {
+            "summary": {"total": 1, "passed": 1, "failed": 0, "success": True},
+            "results": [
+                {"case_id": "case_3", "status": "PASS", "details": res.details}
+            ],
+        }
+    )
+    assert summary["cases_passed"] == 1
+    assert summary["case_verdicts"] == {"3": "PASS"}
+    assert summary["uc_coverage"].endswith("/29")
+
+    skipped_summary = extract_summary_data(
+        {
+            "summary": {
+                "total": 2,
+                "passed": 1,
+                "skipped": 1,
+                "failed": 0,
+                "success": True,
+            },
+            "results": [
+                {"case_id": "case_1", "status": "PASS", "details": {}},
+                {"case_id": "case_2", "status": "SKIPPED", "details": {}},
+            ],
+        }
+    )
+    assert skipped_summary["case_verdicts"] == {"1": "PASS", "2": "SKIPPED"}
+    from tests.benchmarks.benchmark_summary import NOT_RUN, _verdict
+
+    assert _verdict([{"status": "SKIPPED"}]) == "SKIPPED"
+    assert _verdict([None]) == NOT_RUN
+    assert _verdict([]) == NOT_RUN
+    from tests.benchmarks.case_types import (
+        DOMAIN_TO_CASES,
+        UC_TO_CASES,
+        get_case_to_ucs,
+    )
+
+    assert "extraction" in DOMAIN_TO_CASES and "UC-50" in UC_TO_CASES
+    assert "UC-50" in get_case_to_ucs().get("case_1", set())
 
 
 def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> (
@@ -404,6 +525,99 @@ def test_scenario_dispatch_runs_in_sequence_on_the_given_runner_by_default(
     assert scen_mod._parse_args(["--max-workers", "2"]).max_workers == 2
     with pytest.raises(SystemExit):
         scen_mod._parse_args(["--max-workers", "0"])
+
+
+def test_brokerage_pdf_fixtures_contain_holdings_table() -> None:
+    import fitz
+
+    generated_dir = REPO_ROOT / "tests/fixtures/pdf/generated"
+    for stem in ("futu_statement_fixture", "moomoo_statement_fixture"):
+        pdf_path = generated_dir / f"{stem}.pdf"
+        expected_path = generated_dir / f"{stem}_expected.json"
+        with fitz.open(pdf_path) as doc:
+            full_text = "\n".join(page.get_text("text") for page in doc)
+        assert "Holdings / Positions" in full_text, (
+            f"{pdf_path.name} missing Holdings / Positions table"
+        )
+        expected = json.loads(expected_path.read_text(encoding="utf-8"))
+        assert expected.get("positions"), (
+            f"{expected_path.name} missing non-empty positions"
+        )
+
+
+def test_bench_sdk_version_mismatch_and_unknown_tag_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.benchmarks.run_financial_scenario_benchmark import _check_sdk_version
+    from tests.e2e.deployment_pin import assert_pinned_deployment
+
+    monkeypatch.setattr(
+        "tests.benchmarks.run_financial_scenario_benchmark.read_sdk_pin",
+        lambda _r: (
+            "https://x/infra2_sdk-4.0.0-py3-none-any.whl",
+            "0" * 64,
+            "infra2_sdk-4.0.0-py3-none-any.whl",
+        ),
+    )
+    monkeypatch.setattr("importlib.metadata.version", lambda _pkg: "3.8.0")
+    warning = _check_sdk_version()
+    assert (
+        warning is not None
+        and "4.0.0" in warning
+        and "3.8.0" in warning
+        and "4.0.0" in capsys.readouterr().err
+    )
+
+    with pytest.raises(AssertionError, match=r"unknown to local git.*COMMIT_REF"):
+        assert_pinned_deployment(
+            {"version": "024cc16", "git_sha": "024cc16"}, "v0.2.50", None
+        )
+
+
+def _approval_api(
+    digest: str | None, approvals: list[dict], *, approve_status: int = 200
+) -> httpx.Client:
+    """Return a client for a fake API that records each approval body (#3025)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/review"):
+            return httpx.Response(200, json={"source_result_digest": digest})
+        if request.url.path.endswith("/approvals"):
+            approvals.append(json.loads(request.content))
+            return httpx.Response(
+                approve_status,
+                json={"status": "approved", "detail": "balance mismatch"},
+            )
+        return httpx.Response(200, json={"status": "parsed"})
+
+    return httpx.Client(
+        base_url="http://api.test", transport=httpx.MockTransport(handler)
+    )
+
+
+def test_benchmark_approvals_name_the_reviewed_extraction_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.benchmarks import run_financial_scenario_benchmark as runner_module
+
+    monkeypatch.setattr(
+        runner_module, "wait_for_statement_runs_sync", lambda *_args: None
+    )
+    runner = runner_module.ScenarioBenchmarkRunner("http://api.test")
+    digest = "a" * 64
+    sent: list[dict] = []
+    runner.approve_statement(_approval_api(digest, sent), "stmt-1")
+    runner.assert_approval_blocked_by_balance_mismatch(
+        _approval_api(digest, sent, approve_status=400), "stmt-2"
+    )
+    assert sent == [
+        {"create_account_if_missing": True, "expected_source_result_digest": digest},
+        {"expected_source_result_digest": digest},
+    ]
+
+    sent_without_result: list[dict] = []
+    runner.approve_statement(_approval_api(None, sent_without_result), "stmt-3")
+    assert sent_without_result == [{"create_account_if_missing": True}]
 
 
 def test_benchmark_block_check_rejects_a_missing_digest_refusal() -> None:
@@ -806,6 +1020,37 @@ def test_benchmark_enables_ai_by_default_and_oracle_never_backfills_spec() -> No
     assert envelope["period_start"] is None
     assert envelope["period_end"] is None
     assert envelope["account_id"] == "acc-1"
+
+
+def test_query_ai_advisor_parses_sse_delta_text_frames() -> None:
+    """UC-50 benchmark helper extracts `data: {\"text\": ...}` SSE chunks across meta/done frames."""
+    from types import SimpleNamespace
+
+    import httpx
+
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        ScenarioBenchmarkRunner,
+    )
+
+    sse_body = (
+        'event: meta\ndata: {"session_id": "s-1", "model_name": "glm-5.3-flash"}\n\n'
+        'event: delta\ndata: {"text": "Net worth is "}\n\n'
+        'event: delta\ndata: {"text": "SGD 24,200.00."}\n\n'
+        "event: done\ndata: {}\n\n"
+    )
+    fake_resp = httpx.Response(
+        200,
+        text=sse_body,
+        headers={"X-Session-Id": "s-1", "X-Model-Name": "glm-5.3-flash"},
+    )
+    fake_client = SimpleNamespace(post=lambda *_a, **_kw: fake_resp)
+    reply = ScenarioBenchmarkRunner("http://api.test").query_ai_advisor(
+        fake_client,  # type: ignore[arg-type]
+        "What is my net worth?",
+    )
+    assert reply["reply_text"] == "Net worth is SGD 24,200.00."
+    assert reply["session_id"] == "s-1"
+    assert reply["model_name"] == "glm-5.3-flash"
 
 
 def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
@@ -1395,6 +1640,85 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
     )
     assert not ni_verdict.passed
     assert ni_verdict.recorded_delta >= Decimal("5200.00")
+
+
+async def test_wait_for_auto_approved_statement_handles_atomic_transition_race() -> (
+    None
+):
+    """A statement transitioning parsed -> approved while classify ends triggers a re-check instead of false failure."""
+    import asyncio
+    from dataclasses import dataclass
+
+    import pytest
+
+    from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+
+    @dataclass
+    class _FakeResp:
+        status_code: int
+        _payload: dict
+
+        def json(self) -> dict:
+            return self._payload
+
+        @property
+        def text(self) -> str:
+            return str(self._payload)
+
+    class _RaceClient:
+        def __init__(self, statuses: list[str]) -> None:
+            self._statuses = list(statuses)
+
+        async def get(self, url: str) -> _FakeResp:
+            if url.endswith("/runs"):
+                return _FakeResp(
+                    200,
+                    {
+                        "items": [
+                            {"id": "run-1", "kind": "classify", "state": "succeeded"}
+                        ]
+                    },
+                )
+            next_status = self._statuses.pop(0)
+            return _FakeResp(
+                200,
+                {
+                    "id": "stmt-1",
+                    "status": next_status,
+                    "confidence_score": 98,
+                    "balance_validated": True,
+                    "validation_error": None,
+                },
+            )
+
+    async def _fetch_entries(_stmt: dict) -> tuple[bool, list[dict]]:
+        return True, [{"id": "je-1"}]
+
+    # Race case: first GET sees parsed before commit, recheck sees approved, next poll succeeds.
+    race_client = _RaceClient(["parsed", "approved", "approved"])
+    stmt, entries = await wait_for_auto_approved_statement(
+        race_client,  # type: ignore[arg-type]
+        api_url=lambda p: f"/api{p}",
+        statement_id="stmt-1",
+        timeout_ms=5000,
+        poll_seconds=0.0,
+        fetch_entries=_fetch_entries,
+    )
+    assert stmt["status"] == "approved"
+    assert len(entries) == 1
+
+    # Genuine non-auto-approve case: recheck still sees parsed -> fails deterministically.
+    stuck_client = _RaceClient(["parsed", "parsed"])
+    with pytest.raises(pytest.fail.Exception, match="status=parsed"):
+        await wait_for_auto_approved_statement(
+            stuck_client,  # type: ignore[arg-type]
+            api_url=lambda p: f"/api{p}",
+            statement_id="stmt-2",
+            timeout_ms=5000,
+            poll_seconds=0.0,
+            fetch_entries=_fetch_entries,
+        )
+    await asyncio.sleep(0)
 
 
 def test_scenario_heartbeat_emits_lines_and_stops(capsys) -> None:

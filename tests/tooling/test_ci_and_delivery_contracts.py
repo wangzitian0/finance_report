@@ -33,6 +33,9 @@ from types import SimpleNamespace  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
 from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
+import ast  # noqa: E402
+import json  # noqa: E402
+import shutil  # noqa: E402
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = BACKEND / "pyproject.toml"
@@ -677,6 +680,153 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
 # ---------------------------------------------------------------------------
 
 
+def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    light = classify_changed_paths(
+        ["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"]
+    )
+    assert (light.heavy_required, light.heavy_files, light.reason) == (
+        False,
+        (),
+        "lightweight-docs-or-docs-workflow-only",
+    )
+    assert (
+        light.image_build_required,
+        light.image_build_files,
+        light.frontend_changed,
+    ) == (False, (), False)
+
+    src_only = classify_changed_paths(
+        ["apps/backend/src/main.py", "apps/frontend/src/app/page.tsx"]
+    )
+    assert (
+        src_only.heavy_required is True
+        and src_only.image_build_required is True
+        and src_only.image_build_files
+        == ("apps/backend/src/main.py", "apps/frontend/src/app/page.tsx")
+        and src_only.frontend_changed is True
+        and src_only.backend_required is True
+    )
+
+    for path in (
+        "apps/backend/.dockerignore",
+        "apps/backend/Dockerfile",
+        "apps/backend/uv.lock",
+        "apps/backend/pyproject.toml",
+        "apps/frontend/.dockerignore",
+        "apps/frontend/Dockerfile",
+        "apps/frontend/package-lock.json",
+        "apps/frontend/tsconfig.json",
+        "apps/backend/scripts/entrypoint.sh",
+    ):
+        res = classify_changed_paths([path])
+        assert res.image_build_required is True and res.image_build_files == (path,), (
+            path
+        )
+
+    empty = classify_changed_paths([])
+    assert (
+        empty.heavy_required,
+        empty.reason,
+        empty.image_build_required,
+        empty.frontend_changed,
+    ) == (
+        True,
+        "no-changed-files-detected",
+        True,
+        True,
+    )
+    assert classify_changed_paths([".github/workflows/ci.yml"]).heavy_required is True
+    assert (
+        classify_changed_paths(["runtime-hooks.manifest.json"]).heavy_required is True
+    )
+    assert (
+        classify_changed_paths([".github/workflows/docs.yml"]).heavy_required is False
+    )
+    assert classify_changed_paths(["apps/backend/README.md"]).heavy_required is True
+
+    out_path = tmp_path / "github-output.txt"
+    sum_path = tmp_path / "github-summary.md"
+    mixed = classify_changed_paths(
+        ["docs/ssot/README.md", "common/testing/change_classifier.py"]
+    )
+    classifier.write_github_outputs(mixed, out_path)
+    classifier.write_github_summary(mixed, sum_path)
+    out_map = dict(
+        line.split("=", maxsplit=1)
+        for line in out_path.read_text(encoding="utf-8").splitlines()
+    )
+    assert set(out_map) == {
+        "lanes",
+        "heavy_required",
+        "image_build_required",
+        "reason",
+        "frontend_changed",
+        "vitest_required",
+        "backend_required",
+        "tooling_required",
+        "openapi_inputs_changed",
+        "e2e_smoke_required",
+        "publish_images",
+    }
+    assert out_map["heavy_required"] == "true" and out_map["frontend_changed"] == "true"
+    assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
+
+    changed_file = tmp_path / "changed.txt"
+    changed_file.write_text(
+        "docs/ssot/README.md\n.github/workflows/docs.yml\n", encoding="utf-8"
+    )
+    gh_out2 = tmp_path / "out2.txt"
+    gh_sum2 = tmp_path / "sum2.md"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ci_change_classifier.py",
+            "--changed-files",
+            str(changed_file),
+            "--github-output",
+            str(gh_out2),
+            "--github-summary",
+            str(gh_sum2),
+        ],
+    )
+    assert classifier.main() == 0
+    stdout = capsys.readouterr().out
+    assert "heavy_required=false" in stdout and "changed_files=2" in stdout
+    assert "heavy_required=false" in gh_out2.read_text(encoding="utf-8")
+    assert "Changed files: `2`" in gh_sum2.read_text(encoding="utf-8")
+
+    for exact_set in (classifier.IMAGE_BUILD_EXACT, classifier.CI_DEFINITION_PATHS):
+        for path_str in exact_set:
+            assert (ROOT / path_str).exists(), (
+                f"Exact classifier path missing: {path_str}"
+            )
+    for prefix_tuple in (
+        matrix.CI_LIGHTWEIGHT_PREFIXES,
+        classifier.IMAGE_BUILD_PREFIXES,
+    ):
+        for prefix in prefix_tuple:
+            clean_prefix = prefix.rstrip("/")
+            assert (ROOT / clean_prefix).exists(), (
+                f"Classifier prefix missing: {prefix}"
+            )
+
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    gates_step = next(
+        s for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "gates"
+    )
+    assert "steps.classify.outputs.heavy_required" in str(
+        gates_step["env"]["HEAVY_REQUIRED"]
+    )
+    assert "steps.classify.outputs.reason" in str(gates_step["env"]["REASON"])
+    assert (
+        workflow["jobs"]["changes"]["outputs"]["openapi_inputs_changed"]
+        == "${{ steps.classify.outputs.openapi_inputs_changed }}"
+    )
+
+
 def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
     """"""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
@@ -1052,6 +1202,63 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert f"--junitxml={artifacts_dir / 'staging_ai_ocr.junit.xml'}" in calls[-1]
 
 
+def test_core_e2e_stage_runs_in_xdist_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3241: core_e2e runs in parallel across preview and staging."""
+    monkeypatch.delenv("HOOK_ARTIFACTS_DIR", raising=False)
+    calls: list[list[str]] = []
+
+    def _fake_run(argv: list[str], **_kw):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0)
+
+    workers_flag = "--numprocesses"
+    assert (
+        test_selection.main(
+            ["--stage", matrix.CORE_E2E_STAGE, "--run"], runner=_fake_run
+        )
+        == 0
+    )
+    argv = calls[-1]
+    assert argv[argv.index(workers_flag) + 1] == str(matrix.CORE_E2E_PARALLELISM)
+    assert "--maxschedchunk=1" in argv
+    assert matrix.CORE_E2E_PARALLELISM == 4
+    assert "--maxschedchunk=1" in argv
+    nodes = tuple(argv[argv.index("pytest") + 1 : argv.index("-v")])
+    assert nodes == matrix.core_e2e_selection()
+
+    collected_items: list[str] = []
+    for rel_path in nodes:
+        tree = ast.parse((ROOT / rel_path).read_text(encoding="utf-8"))
+        collected_items.extend(
+            rel_path
+            for stmt in tree.body
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name.startswith("test_")
+        )
+    sparse_idx = collected_items.index("tests/e2e/test_sparse_then_fill_journey.py")
+    assert sparse_idx < matrix.CORE_E2E_PARALLELISM * 2
+
+    ci_smoke_nodes = set(matrix.ci_browser_smoke_selection())
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in ci_smoke_nodes
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" not in set(nodes)
+    # The multi-month money journey must run before merge, not first in Preview.
+    assert "tests/e2e/test_sparse_then_fill_journey.py" in ci_smoke_nodes
+    # The read-only production smoke duplicates other specs; no PR stage selects it.
+    assert "tests/e2e/test_production_readonly_smoke.py" not in ci_smoke_nodes
+
+    assert (
+        test_selection.main(
+            ["--stage", "staging_ai_ocr", "--corpus", "canary", "--run"],
+            runner=_fake_run,
+        )
+        == 0
+    )
+    assert workers_flag not in calls[-1]
+    assert "--maxschedchunk=1" not in calls[-1]
+
+
 # ---------------------------------------------------------------------------
 # Migration risk and CI
 # ---------------------------------------------------------------------------
@@ -1211,6 +1418,53 @@ def test_migration_risk_contract_classification_and_ci(
     assert "Status: fail" in capsys.readouterr().err
 
 
+def test_ci_compose_addopts_and_corpus_contracts() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = compose.get("services") or {}
+    assert "postgres" in services and services["postgres"]["image"].startswith(
+        "postgres:16."
+    )
+    assert (
+        services["backend"]["environment"]["S3_ENDPOINT"]
+        == "${S3_ENDPOINT:-http://minio:9000}"
+    )
+    assert "$$(seq 1 10)" in services["minio-init"]["entrypoint"]
+
+    if (ROOT / ".github/workflows").exists():
+        actionlint = shutil.which("actionlint")
+        assert actionlint is not None, (
+            "actionlint must be installed on PATH in CI and local tooling runs"
+        )
+        al_res = subprocess.run(
+            [actionlint, "-color"], cwd=ROOT, capture_output=True, text=True
+        )
+        assert al_res.returncode == 0, (
+            f"GitHub Actions Lint Failed:\n{al_res.stdout}\n{al_res.stderr}"
+        )
+
+    addopts = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pytest"][
+        "ini_options"
+    ]["addopts"]
+    joined = " ".join(addopts)
+    assert (
+        "-n" not in addopts
+        and "--cov=src" not in joined
+        and "--cov-branch" not in addopts
+        and "--cov-fail-under" not in joined
+    )
+
+    corpus_file = (
+        ROOT / "apps/backend/tests/integration/test_statement_corpus_journeys.py"
+    )
+    assert corpus_file.is_file()
+    assert (
+        matrix.classify_stage(
+            "apps/backend/tests/integration/test_statement_corpus_journeys.py"
+        )
+        in matrix.PR_EVIDENCE_STAGES
+    )
+
+
 def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     """Verify ruff format configuration and preflight backend-format gate."""
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
@@ -1222,6 +1476,28 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     )
     assert "E401" not in lint_ignore and "E702" not in lint_ignore
     assert any(c.name == "backend-format" for c in preflight.CHECKS)
+
+
+def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
+    """Lightweight main pushes must fail closed when the image verification fails."""
+    planned = ci_lanes.plan_lanes(
+        classify_changed_paths(["docs/x.md"]),
+        event_name="push",
+        ref="refs/heads/main",
+    )
+    assert "browser-e2e-smoke" in planned
+    needs = {
+        job: {"result": "success" if job in planned else "skipped"}
+        for job in ci_lanes.LANES
+    }
+    needs["lint"] = {"result": "success"}
+    needs["changes"] = {
+        "result": "success",
+        "outputs": {"lanes": json.dumps(planned)},
+    }
+    assert ci_lanes.verdict(needs) == []
+    needs["browser-e2e-smoke"] = {"result": "failure"}
+    assert ci_lanes.verdict(needs) != []
 
 
 def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:

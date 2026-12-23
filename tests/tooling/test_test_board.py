@@ -6,25 +6,28 @@ board, which does not gate.
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
 import textwrap
+import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from common.testing import (
+    board_baseline,
+    board_io,
+    false_green,
     mutation_probe,
     mutation_report,
     test_inventory,
     uc_report,
 )
-import io  # noqa: E402
-import zipfile  # noqa: E402
-from datetime import UTC, datetime  # noqa: E402
-from common.testing import board_baseline  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -134,6 +137,23 @@ def test_scan_reads_layers_and_user_case_claims() -> None:
     assert [n.layer for n in e2e] == ["browser", "api"]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pytest\nCASE = 'UC-01'\n@pytest.mark.uc(CASE)\ndef test_a():\n    pass\n",
+        "import pytest\n@pytest.mark.uc\ndef test_a():\n    pass\n",
+        "import pytest\n@pytest.mark.parametrize('x', [pytest.param(1, marks=pytest.mark.uc('UC-01'))])\n"
+        "def test_a(x):\n    pass\n",
+    ],
+    ids=["not-a-literal", "no-id", "on-a-parameter"],
+)
+def test_a_claim_the_scan_can_not_read_is_listed_and_not_counted(source: str) -> None:
+    [node], [problem] = test_inventory.scan_source(
+        "apps/backend/tests/test_x.py", source
+    )
+    assert node.uc_ids == () and "not counted" in problem
+
+
 def test_a_test_that_may_skip_or_is_expected_to_fail_is_no_proof(
     tmp_path: Path,
 ) -> None:
@@ -234,6 +254,123 @@ def test_a_disabled_job_or_step_proves_nothing(tmp_path: Path, workflow: str) ->
     )
 
 
+def test_a_problem_on_the_board_is_a_warning_in_ci(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    source = """
+    import pytest
+
+    @pytest.mark.uc("UC-99")
+    def test_x():
+        pass
+    """
+    root = _board_repo(
+        tmp_path / "repo", {"apps/backend/tests/test_x.py": source}, "UC-01"
+    )
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    argv = ["--root", str(root), "--markdown", str(tmp_path / "board.md")]
+    assert uc_report.main(argv) == 0
+    assert "::warning::the test board lists 1 problem" in capsys.readouterr().out
+
+
+def test_an_annotated_pytestmark_is_read(tmp_path: Path) -> None:
+    source = """
+    import pytest
+
+    pytestmark: list = [pytest.mark.skip, pytest.mark.uc("UC-01")]
+
+    def test_x():
+        pass
+    """
+    [node], problems = test_inventory.scan_source(
+        "apps/backend/tests/test_x.py", textwrap.dedent(source)
+    )
+    assert problems == [] and node.uc_ids == ("UC-01",) and "skip" in node.markers
+
+
+@pytest.mark.parametrize(
+    ("step", "proof"),
+    [
+        ('pytest tests/integration -m "integration"', "integration"),
+        ('# pytest tests/integration -m "integration"', "none"),
+        ('true  # pytest tests/integration -m "integration"', "none"),
+        ("echo 'pytest tests/integration -m \"integration\"'", "none"),
+        ("cat <<'EOF'\npytest tests/integration -m \"integration\"\nEOF", "none"),
+    ],
+    ids=["run", "comment-line", "trailing-comment", "echo", "here-document"],
+)
+def test_a_ci_command_that_is_not_executed_proves_nothing(
+    tmp_path: Path, step: str, proof: str
+) -> None:
+    root = _board_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": _workflow(
+                _COMMANDS.replace('pytest tests/integration -m "integration"', step)
+            ),
+            "apps/backend/tests/integration/test_flow.py": """
+                import pytest
+
+                @pytest.mark.integration
+                @pytest.mark.uc("UC-01")
+                def test_flow():
+                    pass
+                """,
+        },
+        "UC-01",
+    )
+    report = _report(uc_report, root)
+    assert report["use_cases"]["UC-01"]["strongest_pre_merge"] == proof
+    assert any("ci/backend-integration" in p for p in report["problems"]) is (
+        proof == "none"
+    )
+
+
+def test_facts_that_make_the_board_wrong_are_listed_and_do_not_fail_it(
+    tmp_path: Path,
+) -> None:
+    root = _board_repo(
+        tmp_path / "repo",
+        {
+            "apps/backend/tests/test_claims.py": """
+                import pytest
+
+                @pytest.mark.uc("UC-77")
+                def test_unknown():
+                    pass
+                """,
+            "apps/backend/tests/test_broken.py": "def test_broken(:\n",
+            "tests/tooling/test_tool.py": """
+                import pytest
+
+                @pytest.mark.uc("UC-01")
+                def test_tool():
+                    pass
+                """,
+            "libs/test_elsewhere.py": "def test_elsewhere():\n    pass\n",
+            "libs/test_helpers.py": "class TestNode:\n    pass\n",
+        },
+        "UC-01",
+        "UC-51",
+    )
+    report = _report(uc_report, root)
+    expected = (
+        "unknown user case id 'UC-77'",
+        "does not exercise the product",
+        "apps/backend/tests/test_broken.py: not parsed",
+        "libs/test_elsewhere.py: test file outside the scanned roots",
+    )
+    assert len(report["problems"]) == len(expected)
+    for text in expected:
+        assert any(text in problem for problem in report["problems"]), text
+        assert text in report["markdown"]
+    assert report["summary"]["uncovered_pre_merge"] == ["UC-01", "UC-51"]
+    shapes = _report(false_green, root)
+    # The two claim problems belong to the user-case report alone.
+    assert shapes["problems"] == [p for p in report["problems"] if "claim" not in p]
+    assert "a count that fell may be a file that was not read" in shapes["markdown"]
+
+
 def _case(uc_id: str, level: str = "core") -> uc_report.UserCase:
     return uc_report.UserCase(uc_id, f"Case {uc_id}", level, "ledger")
 
@@ -274,10 +411,319 @@ def test_strongest_proof_counts_only_what_runs_before_merge() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "{id: UC-01, title: a, level: core}",
+        "{id: UC-01, title: a, level: main, domain: ledger}",
+        "{id: UC-1, title: a, level: core, domain: ledger}",
+        "{id: UC-01, title: a, level: core, domain: ledger}\n- {id: UC-01, title: b, level: core, domain: ledger}",
+    ],
+    ids=["missing-field", "bad-level", "bad-id", "duplicate"],
+)
+def test_a_registry_no_report_can_be_made_from_fails_the_tool(
+    tmp_path: Path, entry: str
+) -> None:
+    root = _board_repo(
+        tmp_path / "repo", {uc_report.REGISTRY: f"user_cases:\n- {entry}\n"}
+    )
+    assert uc_report.main(["--root", str(root)]) == 1
+
+
+def test_delta_shows_what_changed_and_says_when_there_is_no_baseline(
+    tmp_path: Path,
+) -> None:
+    cases = [_case("UC-01")]
+    unit = _node("unit", ("UC-01",), ("ci/backend",))
+    before = uc_report.build_report(cases, [unit])
+    after = uc_report.build_report(
+        cases, [unit, _node("api", ("UC-01",), ("ci/backend",))], ["x: not parsed"]
+    )
+    text = uc_report.render_delta(after, before, "")
+    assert "UC-01 strongest pre-merge proof: unit -> api" in text
+    assert "api test functions: 1 (+1)" in text and "problems: 1 (+1)" in text
+
+    previous, note = board_io.load_previous(None, uc_report.SCHEMA_VERSION)
+    assert previous is None
+    assert "no baseline" in uc_report.render_delta(after, previous, note)
+
+    stale = tmp_path / "stale.json"
+    stale.write_text(json.dumps({**before, "schema_version": 0}), encoding="utf-8")
+    previous, note = board_io.load_previous(stale, uc_report.SCHEMA_VERSION)
+    assert previous is None and "no comparable baseline" in note
+    with pytest.raises(FileNotFoundError):
+        board_io.load_previous(tmp_path / "absent.json", uc_report.SCHEMA_VERSION)
+
+
 # --- false-green counters ---------------------------------------------------
 
 
+def _lines(path: str, source: str, counter: str) -> list[int]:
+    found = false_green.scan_source(path, textwrap.dedent(source))[counter]
+    return [int(place.rsplit(":", 1)[1]) for place in found]
+
+
+def test_the_board_counts_journeys_that_break_or_skip_the_books_check(
+    tmp_path: Path,
+) -> None:
+    source = """
+    import pytest
+
+    @pytest.mark.known_invariant_gap("x", reason="r")
+    def test_broken():
+        pass
+
+    @pytest.mark.no_ledger_journey(reason="r")
+    def test_outside():
+        pass
+
+    def test_checked():
+        pass
+
+    @pytest.mark.parametrize("posts", [pytest.param(False, marks=pytest.mark.no_ledger_journey(reason="r")), True])
+    def test_one_case_outside(posts):
+        pass
+    """
+    path = "apps/backend/tests/integration/test_flow.py"
+    counters = _report(false_green, _board_repo(tmp_path / "repo", {path: source}))[
+        "counters"
+    ]
+    assert counters["journeys_with_a_broken_invariant"]["locations"] == [
+        f"{path}::test_broken"
+    ]
+    outside = counters["integration_tests_without_the_books_check"]["locations"]
+    assert outside == [f"{path}:15", f"{path}::test_outside"]
+
+
+def test_counts_patches_of_product_code_only_in_journey_tests() -> None:
+    source = """
+        from unittest.mock import patch
+        from src.ledger import service
+        from src.config import settings
+        import helpers
+
+        def test_a(monkeypatch):
+            worker = service.Worker()
+            patch("src.ledger.post")
+            monkeypatch.setattr(settings, "flag", True)
+            monkeypatch.setattr(worker, "run", None)
+            patch.object(service, "post")
+            patch("httpx.get")
+            monkeypatch.setattr(helpers, "x", 1)
+        """
+    counter = "src_patches_in_journey_tests"
+    for path in (
+        "apps/backend/tests/integration/test_a.py",
+        "apps/backend/tests/ledger/test_a_journey.py",
+        "tests/e2e/test_a.py",
+    ):
+        assert _lines(path, source, counter) == [9, 10, 11, 12], path
+    assert _lines("apps/backend/tests/ledger/test_a.py", source, counter) == []
+
+
+def test_counts_assertions_that_an_untaken_if_skips() -> None:
+    source = """
+        async def test_a(x, page):
+            if x:
+                assert x
+            if x:
+                assert x
+            elif not x:
+                await expect(page).to_have_url("/")
+            if x:
+                assert x
+            else:
+                assert not x
+            assert x
+            if x:
+                for item in x:
+                    if item:
+                        assert item
+        """
+    assert _lines(
+        "tests/e2e/test_a.py", source, "assertions_under_if_without_else"
+    ) == [4, 6, 8, 17]
+
+
+def test_counts_a_status_accepted_from_a_set() -> None:
+    source = """
+        def test_a(resp, body, value):
+            assert resp.status_code in (200, 201)
+            assert body["status"] in {"parsed", "approved"}
+            assert resp.status_code == 200
+            assert resp.status_code in (200,)
+            assert value in (1, 2)
+            assert resp.status_code in ALLOWED
+        """
+    assert _lines("tests/e2e/test_a.py", source, "status_in_set_assertions") == [3, 4]
+
+
+def test_counts_all_over_a_collection_nothing_proves_non_empty() -> None:
+    source = """
+        def test_unproven(rows, items):
+            assert all(r.ok for r in rows)
+            assert len(items) >= 0 and all(items)
+
+        def test_zero_is_no_proof(rows):
+            assert len(rows) == 0
+            assert all(r.ok for r in rows)
+
+        def test_length(rows):
+            assert len(rows) == 2
+            assert all(r.ok for r in rows)
+
+        def test_truth_and_membership(rows, more, other):
+            assert rows and all(r.ok for r in rows)
+            assert "a" in more
+            assert all(more)
+            assert {r.kind for r in other} == {"x"}
+            assert all(r.ok for r in other)
+
+        def test_tuple(rows):
+            assert (200, len(rows), all(r.ok for r in rows)) == (200, 1, True)
+
+        def test_literal():
+            assert all(x for x in (1, 2))
+            assert all(n >= 0 for n in range(3))
+        """
+    assert _lines("tests/e2e/test_a.py", source, "all_without_size_assertion") == [
+        3,
+        4,
+        8,
+    ]
+
+
+def test_a_size_that_is_only_sometimes_asserted_proves_nothing() -> None:
+    source = """
+        def test_branch(rows, flag):
+            if flag:
+                assert len(rows) == 2
+                assert all(r.ok for r in rows)
+            assert all(r.done for r in rows)
+
+        def test_other_branch(rows, flag):
+            if flag:
+                assert rows
+            else:
+                assert all(rows)
+
+        def test_loop_and_handler(rows, more):
+            for row in rows:
+                assert len(more) == 1
+            try:
+                pass
+            except ValueError:
+                assert rows
+            assert all(more)
+            assert all(rows)
+
+        def test_either_or_neither(rows, more, flag):
+            assert flag or len(rows) == 1
+            assert not (len(more) == 1)
+            assert all(rows)
+            assert all(more)
+
+        def test_proof_around_the_branch(rows, flag):
+            assert rows
+            if flag:
+                assert all(rows)
+        """
+    assert _lines("tests/e2e/test_a.py", source, "all_without_size_assertion") == [
+        6,
+        12,
+        21,
+        22,
+        27,
+        28,
+    ]
+
+
+def test_lists_e2e_tests_that_no_stage_runs(tmp_path: Path) -> None:
+    nodes = [
+        test_inventory.TestNode(
+            "tests/e2e/test_a.py",
+            "test_run",
+            1,
+            "api",
+            frozenset(),
+            (),
+            ("preview.post",),
+        ),
+        test_inventory.TestNode(
+            "tests/e2e/test_a.py", "test_orphan", 2, "api", frozenset(), ()
+        ),
+        test_inventory.TestNode(
+            "apps/backend/tests/test_b.py", "test_b", 1, "unit", frozenset(), ()
+        ),
+    ]
+    report = false_green.build_report(tmp_path, nodes)
+    assert report["counters"]["e2e_tests_no_stage_runs"] == {
+        "count": 1,
+        "locations": ["tests/e2e/test_a.py::test_orphan"],
+    }
+
+
 # --- CI steps ---------------------------------------------------------------
+
+
+def _ci_step(name: str) -> dict:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
+    [step] = [s for s in workflow["jobs"]["tooling"]["steps"] if s.get("name") == name]
+    return step
+
+
+def _run_step(name: str, cwd: Path, python: str) -> subprocess.CompletedProcess:
+    """Run a step's script as GitHub would, with ``python`` replaced by a stub."""
+    step = _ci_step(name)
+    assert step["timeout-minutes"] <= 5
+    shell = (
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
+        if step.get("shell") == "bash"
+        else ["bash", "-e"]
+    )
+    stub = cwd / "apps/backend/.venv/bin/python"
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    stub.write_text(f"#!/usr/bin/env bash\n{python}\n")
+    stub.chmod(0o755)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "RUNNER_TEMP": str(cwd),
+        "GITHUB_STEP_SUMMARY": str(cwd / "summary.md"),
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_RUN_ID": "1",
+    }
+    return subprocess.run(
+        [*shell, "-c", step["run"]], cwd=cwd, env=env, capture_output=True, text=True
+    )
+
+
+def test_each_report_reaches_the_log_and_the_summary(tmp_path: Path) -> None:
+    # The stub is called as `python -m TOOL --json J --markdown M [--previous P]`.
+    stub = 'mkdir -p "$(dirname "$6")"; echo "# $2 ${@:7}" > "$6"'
+    _write(tmp_path, {"test-board-main/false_green.json": "{}"})
+    done = _run_step("Report the test board", tmp_path, stub)
+    assert done.returncode == 0, done.stderr
+    summary = (tmp_path / "summary.md").read_text()
+    for text in (done.stdout, summary):
+        assert "# common.testing.uc_report \n" in text
+        assert (
+            f"# common.testing.false_green --previous {tmp_path}/test-board-main/false_green.json"
+            in text
+        )
+
+
+def test_the_baseline_step_shows_its_line_and_still_fails_when_the_tool_does(
+    tmp_path: Path,
+) -> None:
+    done = _run_step(
+        "Fetch the test board of main",
+        tmp_path,
+        "echo 'Test board baseline: main at abc'",
+    )
+    assert (
+        done.returncode == 0 and "main at abc" in (tmp_path / "summary.md").read_text()
+    )
+    assert _run_step("Fetch the test board of main", tmp_path, "exit 1").returncode != 0
 
 
 # --- baseline download ------------------------------------------------------
@@ -339,7 +785,103 @@ def test_baseline_is_the_newest_earlier_main_run_and_names_its_commit_and_age(
     assert not (tmp_path / "escape").exists()
 
 
+def test_no_baseline_is_said_and_a_failing_call_is_not_no_baseline(
+    tmp_path: Path, capsys
+) -> None:
+    out = tmp_path / "out"
+    assert (
+        board_baseline.main(["--repo", "o/r", "--out-dir", str(out)], _fetch({1: []}))
+        == 0
+    )
+    assert "no baseline" in capsys.readouterr().out and not out.exists()
+
+    def broken(path: str) -> bytes:
+        raise subprocess.CalledProcessError(1, ["gh", "api", path])
+
+    with pytest.raises(subprocess.CalledProcessError):
+        board_baseline.main(["--repo", "o/r", "--out-dir", str(out)], broken)
+
+
 # --- mutation sample --------------------------------------------------------
+
+_MODULE = """\
+def rule(a, b, flag):
+    logger.info("skipped", a > 1)
+    label = f"{a + 1}"
+    if not flag and a >= b:
+        return a - b, True, 3
+    return label
+"""
+
+
+def test_every_kind_of_site_is_found_and_applied_alone() -> None:
+    sites = mutation_report.sites_in("ledger", "src/ledger/rule.py", _MODULE)
+    assert [(s.line, s.kind, s.old) for s in sites] == [
+        (4, "and/or", "not flag and a >= b"),
+        (4, "drop not", "not flag"),
+        (4, "compare", "a >= b"),
+        (5, "arithmetic", "a - b"),
+        (5, "bool flip", "True"),
+        (5, "off by one", "3"),
+    ]
+    source = _MODULE.encode()
+    compare = sites[2]
+    assert mutation_report.apply(source, compare) == source.replace(
+        b"a >= b", b"(a > b)"
+    )
+
+
+def test_the_sample_depends_only_on_the_seed_and_the_domain() -> None:
+    body = "".join(f"def f{n}(a):\n    return a + {n}\n" for n in range(20))
+    sites = mutation_report.sites_in("ledger", "src/ledger/many.py", body)
+    source = {"src/ledger/many.py": body.encode()}
+
+    def draw(
+        seed: int, domain: str = "ledger", uncovered: tuple[int, str] | None = None
+    ) -> list[tuple[int, str]]:
+        picked = mutation_report.sample(
+            sites, 5, seed, domain, source, lambda s: (s.line, s.kind) != uncovered
+        )
+        return [(s.line, s.kind) for s in picked]
+
+    assert len(draw(1)) == 5
+    assert draw(1) == draw(1)
+    assert draw(1) != draw(2)
+    assert draw(1) != draw(1, "pricing")
+    # One site fewer in the coverage run moves no other site in or out of the sample.
+    first = draw(1)
+    unchosen = next((s.line, s.kind) for s in sites if (s.line, s.kind) not in first)
+    assert draw(1, uncovered=unchosen) == first
+    assert draw(1, uncovered=first[0])[:4] == first[1:]
+
+
+@pytest.mark.parametrize(
+    ("run", "outcome", "reason"),
+    [
+        ({"code": 0}, "survived", ""),
+        ({"code": 1, "failed": ["t::a"]}, "caught", ""),
+        (
+            {"code": 1, "errored": ["t::a"]},
+            "unscored",
+            "setup or teardown error in t::a",
+        ),
+        ({"code": 0, "errored": ["t::a"]}, "unscored", "setup or teardown"),
+        ({"code": 1}, "unscored", "no failed test"),
+        ({"code": 2}, "unscored", "exit 2"),
+        ({"code": None}, "unscored", "--mutant-timeout"),
+        ({"code": 1, "output": "+++++ Timeout +++++"}, "unscored", "per-test timeout"),
+        (
+            {"code": 1, "output": "E   ImportError: cannot"},
+            "unscored",
+            "ImportError: cannot",
+        ),
+    ],
+)
+def test_only_a_test_that_failed_in_its_body_is_a_catch(
+    run: dict, outcome: str, reason: str
+) -> None:
+    found, why = mutation_report.classify(mutation_report.Run(**run))
+    assert found == outcome and reason in why
 
 
 def test_the_probe_stops_a_run_that_imports_src_from_elsewhere(
@@ -447,6 +989,56 @@ def test_a_mutant_the_tests_check_is_caught_and_an_unchecked_one_survives(
     assert "Recorded baseline" in markdown and "2 of 4 sampled (50%)" in markdown
 
 
+def test_a_test_that_needs_the_state_of_another_catches_nothing(tmp_path: Path) -> None:
+    # Alone, the second test fails with and without a mutant: it never checks ``fee``.
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.rule import fee, over_limit
+
+        SEEN = []
+
+        def test_a_limit():
+            assert over_limit(10) is False
+            assert over_limit(11) is True
+            SEEN.append(True)
+
+        def test_b_needs_the_state_of_a():
+            fee(1)
+            assert SEEN
+        """,
+        {
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import fee
+
+                pytestmark = pytest.mark.integration
+                SEEN = []
+
+                def test_a_first():
+                    SEEN.append(True)
+
+                def test_b_needs_the_state_of_a():
+                    fee(1)
+                    assert SEEN
+                """,
+        },
+    )
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["total"] == {"caught": 2, "survived": 0, "unscored": 2, "scored": 2}
+    assert all("without the mutant" in item["reason"] for item in report["not_caught"])
+    journeys = {(m["line"], m["kind"]): m["journeys"] for m in report["mutants"]}
+    assert [journeys[5, k]["outcome"] for k in ("arithmetic", "off by one")] == [
+        "unscored",
+        "unscored",
+    ]
+    assert all(
+        "without the mutant" in journeys[5, k]["reason"]
+        for k in ("arithmetic", "off by one")
+    )
+
+
 def test_an_error_in_setup_or_teardown_is_not_a_catch(tmp_path: Path) -> None:
     code, out = _measure(
         tmp_path,
@@ -474,6 +1066,54 @@ def test_an_error_in_setup_or_teardown_is_not_a_catch(tmp_path: Path) -> None:
     )
 
 
+def test_a_module_that_imports_only_in_the_application_order_is_measured(
+    tmp_path: Path,
+) -> None:
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.first import over_limit
+
+        def test_limit():
+            assert over_limit(10) is False
+        """,
+        {
+            "apps/backend/src/main.py": "import src.ledger.second\n",
+            "apps/backend/src/ledger/first.py": """\
+                from src.ledger.second import helper
+
+                BASE = 10
+
+                def over_limit(amount):
+                    return amount > BASE
+                """,
+            "apps/backend/src/ledger/second.py": """\
+                def helper():
+                    return None
+
+                from src.ledger.first import BASE
+                """,
+            "apps/backend/src/ledger/rule.py": "",
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.first import over_limit
+
+                pytestmark = pytest.mark.integration
+
+                def test_journey():
+                    over_limit(50)
+                """,
+        },
+    )
+    assert code == 0
+    assert json.loads(out.read_text())["total"] == {
+        "caught": 1,
+        "survived": 0,
+        "unscored": 0,
+        "scored": 1,
+    }
+
+
 def test_a_suite_that_is_red_without_a_mutant_stops_the_measurement(
     tmp_path: Path, capsys
 ) -> None:
@@ -491,3 +1131,295 @@ def test_a_suite_that_is_red_without_a_mutant_stops_the_measurement(
     )
     assert code == 1 and not out.exists()
     assert "tests fail without any mutant" in capsys.readouterr().err
+
+
+def test_journey_catches_are_counted_beside_the_unit_catches(tmp_path: Path) -> None:
+    earlier = tmp_path / "earlier.json"
+    earlier.write_text(
+        json.dumps(
+            {"schema_version": 1, "seed": 7, "total": {"caught": 1, "scored": 3}}
+        )
+    )
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.rule import both, fee, over_limit, spare, tax
+
+        def test_limit():
+            assert over_limit(10) is False
+            assert over_limit(11) is True
+            assert both(False) is True
+
+        def test_the_rest_only_runs():
+            fee(1)
+            tax(2)
+            spare(9)
+        """,
+        {
+            "apps/backend/src/ledger/rule.py": """\
+                def over_limit(amount):
+                    return amount > 10
+
+                def fee(amount):
+                    return amount + 2
+
+                def tax(amount):
+                    return amount * 3
+
+                def both(flag):
+                    return not flag
+
+                def spare(amount):
+                    return amount - 5
+                """,
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import both, fee, over_limit, tax
+
+                pytestmark = pytest.mark.integration
+
+                def test_journey():
+                    over_limit(50)
+                    assert fee(1) == 3
+                    assert tax(2) == 6
+                    assert both(False) is True
+                """,
+        },
+        ("--previous", str(earlier)),
+    )
+    assert code == 0
+    report = json.loads(out.read_text())
+    # Nine sites: `>` `10` | `+` `2` | `*` `3` | `not` | `-` `5`. The unit tests see the limit and `not`;
+    # the journey sees fee, tax and `not`, runs the limit without seeing it, and never runs `spare`.
+    assert report["total"] == {"caught": 3, "survived": 6, "unscored": 0, "scored": 9}
+    row = {
+        "caught": 5,
+        "survived": 4,
+        "unscored": 0,
+        "scored": 9,
+        "either_caught": 7,
+        "either_scored": 9,
+        "only_journeys": 4,
+        "only_unit": 2,
+    }
+    assert report["journeys"]["total"] == row
+    assert report["journeys"]["domains"] == {"ledger": row}
+    spare = [m for m in report["mutants"] if m["line"] == 14]
+    assert [(m["journeys"]["outcome"], m["journeys"]["covering"]) for m in spare] == [
+        ("survived", 0)
+    ] * 2
+    markdown = (tmp_path / "report.md").read_text()
+    assert "| total | 5 | 9 | 0 | 7 | 9 | 4 | 2 |" in markdown
+    assert "| ledger | 5 | 9 | 0 | 7 | 9 | 4 | 2 |" in markdown
+    assert "Earlier run (seed 7): 1 of 3 (33%)." in markdown
+
+
+_STUB_CONFTEST = """\
+import pytest
+
+class _Session:
+    async def commit(self):
+        return None
+
+@pytest.fixture
+def db_engine():
+    return None
+
+@pytest.fixture
+def patch_database_connection():
+    return None
+
+@pytest.fixture
+def db():
+    return _Session()
+"""
+
+
+def test_a_failed_books_check_is_a_catch_but_no_other_setup_or_teardown_error(
+    tmp_path: Path,
+) -> None:
+    conftest = (ROOT / "apps/backend/tests/integration/conftest.py").read_text()
+    code, out = _measure(
+        tmp_path,
+        """\
+        from src.ledger.rule import books, drop, seed, sweep
+
+        def test_runs():
+            books(1), seed(1), sweep(1), drop(1)
+        """,
+        {
+            "apps/backend/pytest.ini": "[pytest]\nasyncio_mode = auto\n",
+            "apps/backend/src/ledger/rule.py": """\
+                def books(amount):
+                    return amount + 1
+
+                def seed(amount):
+                    return amount + 2
+
+                def sweep(amount):
+                    return amount + 3
+
+                def drop(amount):
+                    return amount + 4
+                """,
+            "apps/backend/tests/__init__.py": "",
+            "apps/backend/tests/conftest.py": _STUB_CONFTEST,
+            "apps/backend/tests/_support/__init__.py": "",
+            "apps/backend/tests/_support/journey_invariants.py": """\
+                BOOK: list = []
+
+                async def count_posted_entries(engine):
+                    return len(BOOK)
+
+                async def journey_violations(engine):
+                    if BOOK == ["lost"]:
+                        raise ConnectionError("the database went away")
+                    return [] if BOOK == [2] else [f"wrong_books: {BOOK}"]
+                """,
+            "apps/backend/tests/integration/__init__.py": "",
+            # The conftest of the real journeys, run as it is.
+            "apps/backend/tests/integration/conftest.py": conftest,
+            "apps/backend/tests/integration/test_journey.py": """\
+                import pytest
+                from src.ledger.rule import books, drop, seed, sweep
+                from tests._support.journey_invariants import BOOK
+
+                pytestmark = pytest.mark.integration
+
+                @pytest.fixture(autouse=True)
+                def fresh_book():
+                    BOOK.clear()
+
+                @pytest.fixture
+                def seeded():
+                    assert seed(1) == 3
+
+                @pytest.fixture
+                def swept():
+                    yield
+                    assert sweep(1) == 4
+
+                async def test_books():
+                    BOOK.append(books(1))
+
+                async def test_seeded(seeded):
+                    BOOK.append(2)
+
+                async def test_swept(swept):
+                    BOOK.append(2)
+
+                async def test_dropped():
+                    BOOK.append(2 if drop(1) == 5 else "lost")
+                """,
+        },
+    )
+    assert code == 0
+    report = json.loads(out.read_text())
+    outcomes = {
+        (m["line"], m["kind"]): m["journeys"]["outcome"] for m in report["mutants"]
+    }
+    assert outcomes == {
+        (2, "arithmetic"): "caught",  # only the books check, after the journey, sees it
+        (2, "off by one"): "caught",
+        (
+            5,
+            "arithmetic",
+        ): "unscored",  # setup fails; the books check then fails too, over an empty book
+        (5, "off by one"): "unscored",
+        (8, "arithmetic"): "unscored",  # a teardown error that is not the books check
+        (8, "off by one"): "unscored",
+        (
+            11,
+            "arithmetic",
+        ): "unscored",  # the books check itself breaks: that is no verdict
+        (11, "off by one"): "unscored",
+    }
+    assert report["total"] == {"caught": 0, "survived": 8, "unscored": 0, "scored": 8}
+
+
+def test_an_unscored_suite_is_in_no_only_column() -> None:
+    def verdict(domain: str, unit: str, journeys: str) -> mutation_report.Verdict:
+        site = mutation_report.Site(
+            domain, f"src/{domain}/a.py", "compare", 1, 0, 1, 1, "a > b", "(a >= b)"
+        )
+        return mutation_report.Verdict(
+            site, unit, 1, journeys=mutation_report.Judgement(journeys, 1)
+        )
+
+    pairs = [
+        ("caught", "caught"),
+        ("caught", "survived"),
+        ("survived", "caught"),
+        ("unscored", "caught"),
+        ("caught", "unscored"),
+        ("survived", "survived"),
+    ]
+    verdicts = [verdict("ledger", *pair) for pair in pairs]
+    verdicts += [
+        verdict("pricing", "survived", "caught"),
+        verdict("pricing", "unscored", "unscored"),
+    ]
+    facts = {"sites": 9, "covered_sites": 9, "sampled": 9}
+    report = mutation_report.build_report(
+        verdicts,
+        {"ledger": facts, "pricing": facts},
+        seed=1,
+        requested=9,
+        suite_tests=1,
+        flaky=[],
+        journey_tests=1,
+        journey_flaky=[],
+        seconds={"baseline": 1, "journey_baseline": 1, "total": 3},
+    )
+
+    def row(*values: int) -> dict[str, int]:
+        keys = (
+            "caught",
+            "survived",
+            "unscored",
+            "scored",
+            "either_caught",
+            "either_scored",
+            "only_journeys",
+        )
+        keys = (*keys, "only_unit")
+        return dict(zip(keys, values, strict=True))
+
+    assert report["journeys"]["domains"]["ledger"] == row(3, 2, 1, 5, 5, 6, 1, 1)
+    assert report["journeys"]["domains"]["pricing"] == row(1, 0, 1, 1, 1, 1, 1, 0)
+    assert report["journeys"]["total"] == row(4, 2, 2, 6, 6, 7, 2, 1)
+    assert report["total"] == {"caught": 3, "survived": 3, "unscored": 2, "scored": 6}
+
+
+def test_the_mutation_workflow_provides_the_services_of_the_integration_job() -> None:
+    def job(workflow: str, name: str) -> dict:
+        return yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())[
+            "jobs"
+        ][name]
+
+    def step_running(steps: list[dict], text: str) -> int:
+        return next(
+            index for index, step in enumerate(steps) if text in step.get("run", "")
+        )
+
+    ci, report = (
+        job("ci.yml", "backend-integration"),
+        job("mutation-report.yml", "mutation"),
+    )
+    assert report["services"] == ci["services"]
+    minio = [
+        step
+        for step in report["steps"]
+        if step.get("uses") == "./.github/actions/setup-minio"
+    ]
+    assert [step.get("with", {}).get("step", "start") for step in minio] == [
+        "start",
+        "wait",
+    ]
+    run = step_running(report["steps"], "common.testing.mutation_report")
+    assert report["steps"].index(minio[-1]) < run
+    needed = dict(
+        ci["steps"][step_running(ci["steps"], "pytest tests/integration")]["env"]
+    )
+    del needed["CI_EVENT_NAME"]
+    assert needed.items() <= report["steps"][run]["env"].items()
