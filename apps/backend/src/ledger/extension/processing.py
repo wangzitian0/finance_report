@@ -690,7 +690,7 @@ async def settle_fx_transfer_pair(
     in_entry_id: UUID,
     base_currency: str | None = None,
 ) -> JournalEntry | None:
-    """Clear base-currency FX variance on 1199 Processing into 4210 Realized FX Gain or 5310 Realized FX Loss."""
+    """Clear base-currency FX variance on 1199 Processing into 4320 Realized FX Gain or 5310 Realized FX Loss."""
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return None

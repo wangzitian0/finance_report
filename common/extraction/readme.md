@@ -83,6 +83,7 @@
 
 ## Credit Card Liability Custody
 
+- One custody account per source identity: a new account is named `<institution> ••<last4>`, and every lookup also accepts the older `<institution> *<last4>` (`custody_account_names`). All paths hold the identity lock (`bank-custody:`) while they resolve or create. A custody binding creates in the caller's transaction and adopts an unbound `AUTO-BANK` / `AUTO-CARD` account of these names, never one that a user typed. Statement paths without a binding use `get_or_create_custody_account`.
 - Credit card statements (`is_credit_card_statement` via PDF billing markers forwarded from `ExtractionService._looks_like_credit_card_pdf`, card metadata markers, or `opening_balance < 0` with `closing_balance <= 0`) bind `AUTO-CARD` `AccountType.LIABILITY` accounts instead of `AUTO-BANK` `ASSET` accounts.
 - `statement_balance_to_ledger_amount` negates statement debt balances into positive credit-normal `LIABILITY` ledger positions, and `resolve_cash_flow_custody_ids` returns `frozenset()` when approved statements exist only on non-cash `LIABILITY` / position-snapshot accounts (`None` only when zero custody/approved statements exist), while `list_active_custody_accounts` limits `/statements/coverage` to active `ASSET`/`LIABILITY` accounts and `_resolve_statement_summary` resolves both `BANK_STATEMENT` and `BROKERAGE_STATEMENT` custody links.
 

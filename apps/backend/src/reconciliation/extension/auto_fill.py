@@ -37,10 +37,8 @@ from src.extraction import (
     StatementSummaryView,
     StatementTransaction,
     TransactionDirection,
-    assign_statement_account,
     build_disposition_trace_records,
     create_entries_from_txns,
-    custody_account_type_for_statement,
     emit_disposition_trace_records,
     extraction_trace_policy_registry,
     get_active_run,
@@ -54,11 +52,9 @@ from src.extraction import (
 )
 from src.identity import get_effective_base_currency
 from src.ledger import (
-    PROCESSING_ACCOUNT_CODE,
     AccountLike,
     AccountType,
     account_service,
-    get_owned_account_or_none,
     ledger_trace_policy_registry,
     list_accounts_by_ids,
 )
@@ -73,6 +69,7 @@ from src.reconciliation.extension.disposition_orchestrator import (
 from src.reconciliation.extension.repository import posted_statement_source_ids
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
+    ensure_statement_cash_account,
 )
 from src.reconciliation.extension.transaction_classification import (
     ClassificationSuggestion,
@@ -290,46 +287,6 @@ class _PlannedAutoFillItem:
     execution_id: str
     statement_txn: StatementTransaction
     trace_bundle: tuple[TraceRecord, ...]
-
-
-async def _ensure_statement_custody_account_for_statement(
-    db: AsyncSession,
-    *,
-    statement: StatementSummaryView,
-    fallback_currency: str,
-    user_id: UUID,
-) -> AccountLike:
-    if statement.account_id is not None:
-        existing = await get_owned_account_or_none(
-            db, user_id=user_id, account_id=statement.account_id, for_key_share=True
-        )
-        if existing is not None:
-            return existing
-    currency = (statement.currency or fallback_currency or "SGD").strip().upper()
-    custody_account_type = custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=statement.opening_balance,
-        closing_balance=statement.closing_balance,
-    )
-    custody_code = "AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK"
-    institution = (statement.institution or "").strip() or "Statement Account"
-    account_name = (
-        f"{institution} *{statement.account_last4.strip()}"
-        if statement.account_last4 and statement.account_last4.strip()
-        else institution
-    )
-    bank_account = await account_service.get_or_create_named_account(
-        db,
-        user_id=user_id,
-        name=account_name,
-        account_type=custody_account_type,
-        currency=currency,
-        code=custody_code,
-        description=f"Created from reviewed disposition on statement {statement.id}",
-        exclude_codes=(PROCESSING_ACCOUNT_CODE,),
-    )
-    await assign_statement_account(db, statement, bank_account.id)
-    return bank_account
 
 
 async def _emit_batch_disposition_traces(
@@ -627,7 +584,7 @@ async def auto_fill_default_statement_dispositions(
     async with db.begin_nested():
         resolved_count = 0
         if new_items:
-            bank_account = await _ensure_statement_custody_account_for_statement(
+            bank_account = await ensure_statement_cash_account(
                 db,
                 statement=statement,
                 fallback_currency=new_items[0].txn.currency,

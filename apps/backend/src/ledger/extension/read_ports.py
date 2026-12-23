@@ -169,22 +169,6 @@ async def get_owned_account_or_raise(
     return _to_account_view(row)
 
 
-async def find_account_id_by_name(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    name: str,
-    account_type: AccountType,
-) -> UUID | None:
-    """Return the matching account ID by name and type, or None."""
-    stmt = select(Account.id).where(
-        Account.user_id == user_id,
-        Account.name == name,
-        Account.type == account_type,
-    )
-    return (await db.execute(stmt)).scalar_one_or_none()
-
-
 async def list_custody_accounts(db: AsyncSession, *, user_id: UUID) -> list[AccountView]:
     """Return active non-system asset/liability custody accounts ordered by name and ID."""
     stmt = (
@@ -862,7 +846,6 @@ __all__ = [
     "account_name_scalar_subquery",
     "active_asset_account_ids_subquery",
     "cash_custody_account_ids_subquery",
-    "find_account_id_by_name",
     "get_account_by_id",
     "get_journal_entry_by_id",
     "get_journal_line_and_entry_by_line_id",

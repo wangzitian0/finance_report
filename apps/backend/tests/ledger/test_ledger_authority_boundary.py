@@ -350,7 +350,7 @@ def test_balanced_posting_command_and_account_subtype_unit() -> None:
     assert derive_account_subtype(account_type=AccountType.ASSET, code="1199", is_system=True) == (
         AccountSubtype.PROCESSING_CLEARING
     )
-    assert derive_account_subtype(account_type=AccountType.INCOME, code="4210") == AccountSubtype.FX_GAIN
+    assert derive_account_subtype(account_type=AccountType.INCOME, code="4320") == AccountSubtype.FX_GAIN
     assert derive_account_subtype(account_type=AccountType.EXPENSE, code="5310") == AccountSubtype.FX_LOSS
     assert derive_account_subtype(account_type=AccountType.LIABILITY, code="2210") == AccountSubtype.LOAN_PAYABLE
 

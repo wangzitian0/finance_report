@@ -25,7 +25,14 @@ from src.portfolio.orm.portfolio import (
     ManagedPosition,
     PositionStatus,
 )
-from src.ledger import AccountLike, AccountType, account_service, list_account_names_by_ids
+from src.ledger import (
+    NON_CASH_ASSET_CODES,
+    AccountLike,
+    AccountType,
+    account_service,
+    list_account_names_by_ids,
+    list_user_accounts,
+)
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
 
@@ -63,6 +70,8 @@ class ReconcileResult:
     disposed: int = 0
     skipped: int = 0
     skipped_assets: list[str] = field(default_factory=list)
+    broker_account_ids: dict[str, UUID] = field(default_factory=dict)
+    """The account that holds the positions of each broker in this run."""
 
 
 class PositionService:
@@ -111,16 +120,13 @@ class PositionService:
                 )
 
             snapshot_currency = _resolve_snapshot_currency(snap.currency, asset_identifier=snap.asset_identifier)
-            account = await self._get_or_create_broker_account(db, user_id, broker_name, snapshot_currency.code)
-
-            pos_query = (
-                select(ManagedPosition)
-                .where(ManagedPosition.user_id == user_id)
-                .where(ManagedPosition.account_id == account.id)
-                .where(ManagedPosition.asset_identifier == snap.asset_identifier)
-            )
-            pos_res = await db.execute(pos_query)
-            position = pos_res.scalar_one_or_none()
+            position = await self._find_broker_position(db, user_id, broker_name, snap.asset_identifier)
+            if position is not None:
+                account_id = position.account_id
+            else:
+                account = await self._get_or_create_broker_account(db, user_id, broker_name, snapshot_currency.code)
+                account_id = account.id
+            result.broker_account_ids[broker_name] = account_id
             snapshot_quantity = Quantity(quantity, ASSET_QUANTITY_UNIT).quantize()
 
             if position:
@@ -167,7 +173,7 @@ class PositionService:
                     logger.info("Creating new managed position", asset=snap.asset_identifier)
                     position = ManagedPosition(
                         user_id=user_id,
-                        account_id=account.id,
+                        account_id=account_id,
                         asset_identifier=snap.asset_identifier,
                         quantity=quantity,
                         cost_basis=None,
@@ -194,10 +200,42 @@ class PositionService:
         )
         return result
 
+    async def _find_broker_position(
+        self, db: AsyncSession, user_id: UUID, broker_name: str, asset_identifier: str
+    ) -> ManagedPosition | None:
+        """Find the position of an asset that an account named after the broker already holds.
+
+        A position that an earlier import attached to a cash account is updated where it is. A second position
+        on the investment account would count the holding twice.
+        """
+        is_cash = {
+            account.id: (account.code or "").strip().upper() not in NON_CASH_ASSET_CODES
+            for account in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
+            if account.name == broker_name and account.is_active
+        }
+        if not is_cash:
+            return None
+        positions = (
+            await db.scalars(
+                select(ManagedPosition)
+                .where(
+                    ManagedPosition.user_id == user_id,
+                    ManagedPosition.asset_identifier == asset_identifier,
+                    ManagedPosition.account_id.in_(is_cash),
+                )
+                .order_by(ManagedPosition.created_at, ManagedPosition.id)
+            )
+        ).all()
+        # A position on an investment account comes first.
+        return min(positions, key=lambda position: is_cash[position.account_id], default=None)
+
     async def _get_or_create_broker_account(
         self, db: AsyncSession, user_id: UUID, broker_name: str, currency: str | None = None
     ) -> AccountLike:
-        """Find or create an asset account for the broker.
+        """Find or create an investment account for the broker.
+
+        Only an account with an investment code is reused. A bank account of the same name is cash, so the
+        broker gets its own account.
 
         A newly created account adopts the currency of the holding that triggered
         it (``currency``) rather than a hardcoded ``USD`` — a Hong Kong (HKD) or
@@ -214,6 +252,7 @@ class PositionService:
             currency=normalize_currency_code(currency) or "USD",
             code="AUTO-ASSET",
             match_currency=False,
+            only_codes=tuple(sorted(NON_CASH_ASSET_CODES)),
         )
 
     async def list_realized_lots(

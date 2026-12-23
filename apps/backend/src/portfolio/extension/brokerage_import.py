@@ -21,7 +21,6 @@ from src.extraction import (
     insert_atomic_position_if_absent,
     parse_brokerage_positions,
 )
-from src.ledger import AccountType, find_account_id_by_name
 
 BROKERAGE_SNAPSHOT_DATE_MISSING = "brokerage_snapshot_date_missing"
 BROKERAGE_POSITION_OUT_OF_RANGE = "brokerage_position_out_of_range"
@@ -37,6 +36,7 @@ class PositionReconcileOutcome(Protocol):
     updated: int
     disposed: int
     skipped: int
+    broker_account_ids: dict[str, UUID]
 
 
 @dataclass(frozen=True)
@@ -229,12 +229,7 @@ class BrokeragePositionImportService:
         brokers = {snapshot.broker for snapshot in snapshots}
         if reconcile_result is not None and len(brokers) == 1:
             (single_broker,) = brokers
-            account_id = await find_account_id_by_name(
-                db,
-                user_id=user_id,
-                name=single_broker,
-                account_type=AccountType.ASSET,
-            )
+            account_id = reconcile_result.broker_account_ids.get(single_broker)
 
         return BrokerageImportResult(
             broker=broker,

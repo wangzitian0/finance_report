@@ -18,6 +18,7 @@ from src.extraction import (
     DispositionStatus,
     IntentProposal,
     IntentProposalOrigin,
+    StatementSummaryView,
     StatementTransaction,
     assign_statement_account,
     build_disposition_trace_records,
@@ -25,16 +26,16 @@ from src.extraction import (
     custody_account_type_for_statement,
     emit_disposition_trace_records,
     find_statement_by_uploaded_doc_ids,
+    get_or_create_custody_account,
     list_atomic_txn_source_document_ids,
     lock_effective_atomic_transaction,
     lock_effective_transaction_statements,
 )
 from src.platform import ResourceNotFoundError
 from src.ledger import (
-    PROCESSING_ACCOUNT_CODE,
-    AccountType,
+    NON_CASH_ASSET_CODES,
+    AccountLike,
     JournalEntryLike,
-    account_service,
     get_owned_account_or_none,
     lock_anchored_non_void_entry_for_transaction,
     lock_legacy_unproven_source_entry,
@@ -73,6 +74,43 @@ def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
     )
 
 
+async def ensure_statement_cash_account(
+    db: AsyncSession,
+    *,
+    statement: StatementSummaryView,
+    fallback_currency: str,
+    user_id: UUID,
+) -> AccountLike:
+    """Return the cash account of a statement. Map one when it has none or names a securities account."""
+    institution = (statement.institution or "").strip() or "Statement Account"
+    if statement.account_id is not None:
+        existing = await get_owned_account_or_none(
+            db, user_id=user_id, account_id=statement.account_id, for_key_share=True
+        )
+        if existing is not None:
+            if (existing.code or "").strip().upper() not in NON_CASH_ASSET_CODES:
+                return existing
+            # A brokerage statement that is mapped to its securities account. Its cash goes to a cash account.
+            if not statement.account_last4:
+                institution = f"{institution} Cash"
+    custody_account_type = custody_account_type_for_statement(
+        institution=statement.institution,
+        opening_balance=statement.opening_balance,
+        closing_balance=statement.closing_balance,
+    )
+    bank_account = await get_or_create_custody_account(
+        db,
+        user_id=user_id,
+        institution=institution,
+        account_last4=statement.account_last4,
+        currency=(statement.currency or fallback_currency or "SGD").strip().upper(),
+        account_type=custody_account_type,
+        description=f"Created from reviewed disposition on statement {statement.id}",
+    )
+    await assign_statement_account(db, statement, bank_account.id)
+    return bank_account
+
+
 async def _ensure_statement_custody_account(
     db: AsyncSession,
     *,
@@ -81,33 +119,9 @@ async def _ensure_statement_custody_account(
 ) -> None:
     doc_ids = await list_atomic_txn_source_document_ids(db, txn)
     statement = await find_statement_by_uploaded_doc_ids(db, user_id, doc_ids)
-    if statement is None or statement.account_id is not None:
+    if statement is None:
         return
-
-    currency = (statement.currency or txn.currency or "SGD").strip().upper()
-    custody_account_type = custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=statement.opening_balance,
-        closing_balance=statement.closing_balance,
-    )
-    custody_code = "AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK"
-    institution = (statement.institution or "").strip() or "Statement Account"
-    account_name = (
-        f"{institution} *{statement.account_last4.strip()}"
-        if statement.account_last4 and statement.account_last4.strip()
-        else institution
-    )
-    bank_account = await account_service.get_or_create_named_account(
-        db,
-        user_id=user_id,
-        name=account_name,
-        account_type=custody_account_type,
-        currency=currency,
-        code=custody_code,
-        description=f"Created from reviewed disposition on statement {statement.id}",
-        exclude_codes=(PROCESSING_ACCOUNT_CODE,),
-    )
-    await assign_statement_account(db, statement, bank_account.id)
+    await ensure_statement_cash_account(db, statement=statement, fallback_currency=txn.currency, user_id=user_id)
 
 
 async def _find_existing_entry(

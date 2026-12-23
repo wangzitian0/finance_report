@@ -28,8 +28,10 @@ from src.extraction.base.types import (
 )
 from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
 from src.extraction.extension.custody_binding import (
+    custody_account_names,
     custody_account_type_for_statement,
     find_bound_bank_custody_account,
+    get_or_create_custody_account,
     is_bank_custody_source,
     resolve_bank_custody_account,
     statement_balance_to_ledger_amount,
@@ -352,11 +354,11 @@ async def resolve_statement_posting_account(
                 currency=currency,
             )
         if cash_account is None:
-            target_name = f"{inst} *{last4}" if last4 else f"{inst} Cash"
+            target_names = custody_account_names(inst, last4) if last4 else (f"{inst} Cash",)
             matching_accounts = [
                 acct
                 for acct in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
-                if acct.name == target_name
+                if acct.name in target_names
                 and acct.is_active
                 and acct.currency == currency
                 and not _is_non_cash_securities_account(acct)
@@ -459,26 +461,23 @@ async def create_statement_account_from_confirmation(
             "Statement currency required before creating an account. Confirm the source currency first.",
             error_id="missing_statement_currency",
         )
-    account_name = (statement.institution or "").strip()
-    if not account_name:
+    institution = (statement.institution or "").strip()
+    if not institution:
         # The creation of an account commits at once. No account gets an invented name (#3167).
         raise ValidationFailedError(
             "Statement institution required before creating an account. Confirm the institution of the statement first.",
             error_id="custody_account_required",
         )
-    if statement.account_last4:
-        account_name = f"{account_name} *{statement.account_last4.strip()}"
-    elif is_securities_account:
-        account_name = f"{account_name} Cash"
+    if is_securities_account and not statement.account_last4:
+        institution = f"{institution} Cash"
 
-    created = await account_service.get_or_create_named_account(
+    created = await get_or_create_custody_account(
         db,
         user_id=user_id,
-        name=account_name,
-        account_type=custody_account_type,
+        institution=institution,
+        account_last4=statement.account_last4,
         currency=currency,
-        code="AUTO-CARD" if custody_account_type is AccountType.LIABILITY else "AUTO-BANK",
-        exclude_codes=tuple(sorted(NON_CASH_ASSET_CODES)),
+        account_type=custody_account_type,
         description=f"Created from confirmed statement import {source_filename}",
     )
     statement.account_id = created.id
