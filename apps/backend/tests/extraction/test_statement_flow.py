@@ -88,3 +88,48 @@ async def test_csv_parse_with_force_prefect_dispatches_to_prefect(monkeypatch: p
         timeout=0,
     )
     assert any(event == "statement.parse.submitted_to_prefect" for event, _ in logger_info_calls)
+
+
+def test_register_prefect_deployment_registers_all_pool_flows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """register_prefect_deployment deploys 5 core flows everywhere and adds staging-db-hygiene in staging."""
+    import scripts.register_prefect_deployment as reg
+
+    monkeypatch.setattr(reg, "_ensure_work_pool_exists", AsyncMock())
+    registered: list[tuple[str, str, dict[str, object]]] = []
+
+    class _FakeFlow:
+        def from_source(self, *, source: str, entrypoint: str):
+            def _deploy(**kwargs):
+                registered.append((kwargs["name"], kwargs["work_pool_name"], kwargs))
+
+            return type("_Deployable", (), {"deploy": staticmethod(_deploy)})()
+
+    import src.statement_flow as sf
+
+    for attr in (
+        "parse_statement_flow",
+        "classify_statement_flow",
+        "market_data_sync_flow",
+        "storage_sweep_flow",
+        "parsing_supervisor_reap_flow",
+        "staging_db_hygiene_flow",
+    ):
+        monkeypatch.setattr(sf, attr, _FakeFlow())
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert reg.main() == 0
+    assert [name for name, _, _ in registered] == [
+        "parse-statement",
+        "classify-statement",
+        "market-data-sync",
+        "storage-sweep",
+        "parsing-supervisor-reap",
+    ]
+    assert all(pool == "finance-report" for _, pool, _ in registered)
+    reap_entry = next(kwargs for name, _, kwargs in registered if name == "parsing-supervisor-reap")
+    assert reap_entry["interval"] == 300
+
+    registered.clear()
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    assert reg.main() == 0
+    assert "staging-db-hygiene" in [name for name, _, _ in registered]

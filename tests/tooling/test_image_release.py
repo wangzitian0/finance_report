@@ -135,6 +135,21 @@ def test_the_journey_build_reads_the_registry_cache_and_never_writes_it(
         assert f"{component}.cache-to" not in bake
 
 
+def test_the_cache_command_writes_the_registry_cache_and_keeps_no_image(
+    tmp_path: Path,
+) -> None:
+    result, log = _stack(tmp_path, "cache")
+    assert result.returncode == 0, result.stdout + result.stderr
+    (bake,) = [line for line in log.splitlines() if "buildx bake" in line]
+    assert "--load" not in bake and "*.output=type=cacheonly" in bake
+    for component in ("backend", "frontend"):
+        ref = f"type=registry,ref=ghcr.io/o/finance_report-{component}:buildcache"
+        assert f"{component}.cache-from={ref}" in bake
+        assert f"{component}.cache-to={ref},mode=max" in bake
+    failed, _ = _stack(tmp_path, "cache", FAKE_BAKE_RC="1")
+    assert failed.returncode != 0
+
+
 # --- the compose override ---------------------------------------------------
 
 

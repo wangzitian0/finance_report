@@ -15,6 +15,22 @@ from tests._support.log_capture import current_log_context
 from tests.factories import UserFactory
 
 
+@pytest.mark.parametrize("login_email", ["loginuser@example.com", "LOGINUSER@EXAMPLE.COM"])
+async def test_login_success_exact_and_normalized_email(db: AsyncSession, public_client, login_email: str):
+    user = await UserFactory.create_async(
+        db, email="loginuser@example.com", hashed_password=hash_password("secretpassword")
+    )
+    await db.commit()
+    resp = await public_client.post("/auth/login", json={"email": login_email, "password": "secretpassword"})
+    data = resp.json()
+    assert resp.status_code == 200 and (data["email"], data["id"], data["token_type"]) == (
+        "loginuser@example.com",
+        str(user.id),
+        "bearer",
+    )
+    assert "access_token" in data and resp.cookies.get("finance_access_token")
+
+
 @pytest.mark.parametrize(
     ("email", "password", "seed_user"),
     [("wrongpass@example.com", "wrongpassword", True), ("ghost@example.com", "password123", False)],
@@ -72,6 +88,19 @@ async def test_browser_logout_expires_cookie(public_client):
     assert (await public_client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})).status_code == 200
     assert (await public_client.post("/auth/login", json=payload)).status_code == 200
     assert (await public_client.get("/auth/me")).status_code == 200
+
+
+async def test_soft_deleted_user_email_can_reregister(db: AsyncSession, public_client) -> None:
+    db.add(User(email="reclaim@example.com", hashed_password=hash_password("oldpassword123"), is_deleted=True))
+    await db.commit()
+    resp = await public_client.post(
+        "/auth/register", json={"email": "Reclaim@Example.com", "password": "newpassword123", "name": "Reclaimed"}
+    )
+    assert resp.status_code == 201 and resp.json()["email"] == "reclaim@example.com"
+    dup_resp = await public_client.post(
+        "/auth/register", json={"email": "reclaim@example.com", "password": "anotherpassword123"}
+    )
+    assert dup_resp.status_code == 400 and dup_resp.json()["detail"] == "Email already registered"
 
 
 def test_get_client_ip_uses_rightmost_forwarded_ip_and_shares_helper(monkeypatch) -> None:

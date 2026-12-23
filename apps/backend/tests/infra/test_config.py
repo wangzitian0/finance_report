@@ -47,6 +47,28 @@ def test_parse_helpers_and_to_llm_settings() -> None:
     )
 
 
+def test_env_aliases_and_closed_modes(monkeypatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("CORS_ORIGIN_REGEX", raising=False)
+    s = Settings(_env_file=None)
+    assert (s.environment, s.ai_base_url, s.cors_origin_regex) == (
+        "staging",
+        "https://api.z.ai/api/coding/paas/v4",
+        "^$",
+    )
+    assert "https://report.zitian.party" not in s.cors_origins
+
+    monkeypatch.setenv("CORS_ORIGIN_REGEX", r"^https://.*\.example\.com$")
+    assert Settings(_env_file=None).cors_origin_regex == r"^https://.*\.example\.com$"
+
+    monkeypatch.setenv("STATEMENT_DISPOSITION_MODE", "observe")
+    assert Settings(_env_file=None).statement_disposition_mode == "observe"
+    monkeypatch.setenv("STATEMENT_DISPOSITION_MODE", "unsafe-default")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
 def test_explicit_empty_cors_rate_limits_and_thresholds(monkeypatch) -> None:
     from pydantic.fields import FieldInfo
 

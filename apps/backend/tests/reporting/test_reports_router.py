@@ -27,6 +27,33 @@ async def seeded_report_data(db: AsyncSession, test_user):
     return res
 
 
+async def test_net_worth_timeseries_endpoint_does_not_commit(
+    client, db_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_ts(db: AsyncSession, *_a, **_kw):
+        db.add(
+            StockPrice(
+                symbol="REPORT", price=Decimal("42.000000"), currency="USD", price_date=date(2026, 1, 31), source="test"
+            )
+        )
+        await db.flush()
+        return {"currency": "SGD", "granularity": "daily", "points": []}
+
+    monkeypatch.setattr(reports_router, "get_net_worth_timeseries", fake_ts)
+    resp = await client.get(
+        "/reports/net-worth/timeseries",
+        params={"from": "2026-01-01", "to": "2026-01-31", "granularity": "daily", "currency": "SGD"},
+    )
+    assert resp.status_code == 200 and resp.json()["points"] == []
+    async with async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)() as session:
+        assert (
+            await session.scalar(
+                select(StockPrice).where(StockPrice.symbol == "REPORT", StockPrice.price_date == date(2026, 1, 31))
+            )
+            is None
+        )
+
+
 async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data) -> None:
     resp_bs = await client.get(
         "/reports/exports", params={"report_type": "balance-sheet", "format": "csv", "currency": "SGD"}

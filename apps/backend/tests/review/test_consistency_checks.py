@@ -349,6 +349,42 @@ async def test_consistency_checks_guard_same_account_refund_and_adjacent_day_spe
     assert await detect_duplicates(db, uid, stmt_a.id) == []
 
 
+async def test_consistency_checks_strictly_partition_by_currency(db: AsyncSession, test_user) -> None:
+    for amount, direction, currency, txn_date, description in (
+        (Decimal("100.00"), TransactionDirection.OUT, "USD", date(2026, 3, 15), "Coffee shop"),
+        (Decimal("100.00"), TransactionDirection.OUT, "JPY", date(2026, 3, 15), "Coffee shop"),
+        (Decimal("50.00"), TransactionDirection.OUT, "USD", date(2026, 4, 20), "Subscription"),
+        (Decimal("50.00"), TransactionDirection.OUT, "SGD", date(2026, 4, 20), "Subscription"),
+    ):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=amount,
+            direction=direction,
+            currency=currency,
+            txn_date=txn_date,
+            description=description,
+        )
+    assert await detect_duplicates(db, test_user.id) == []
+
+    for amount, direction, currency, txn_date, description in (
+        (Decimal("100.00"), TransactionDirection.OUT, "USD", date(2026, 5, 10), "Payment out"),
+        (Decimal("100.00"), TransactionDirection.IN, "JPY", date(2026, 5, 10), "Deposit in"),
+        (Decimal("200.00"), TransactionDirection.OUT, "USD", date(2026, 6, 15), "Wire transfer"),
+        (Decimal("200.00"), TransactionDirection.IN, "EUR", date(2026, 6, 15), "Wire transfer"),
+    ):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=amount,
+            direction=direction,
+            currency=currency,
+            txn_date=txn_date,
+            description=description,
+        )
+    assert await detect_transfer_pairs(db, test_user.id) == []
+
+
 async def test_detect_anomalies_batch_o1_sql_query_count(db_engine) -> None:
     """#3395: detect_anomalies_batch executes constant O(1) SQL queries across 5 vs 25 txns."""
     sessions = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
