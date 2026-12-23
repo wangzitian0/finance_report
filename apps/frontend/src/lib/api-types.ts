@@ -165,6 +165,7 @@ export interface components {
       currency: string;
       description?: string | null;
       name: string;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
       type: _S["AccountType"];
     };
@@ -191,6 +192,7 @@ export interface components {
       start_date?: string | null;
       total: string;
     };
+    AccountNature: "cash" | "cash_in_transit" | "listed_security" | "fund" | "restricted_compensation" | "property" | "investment_property" | "retirement_and_insurance" | "receivable" | "other_asset" | "tax_receivable" | "credit_card" | "loan" | "mortgage" | "tax_payable" | "other_liability" | "opening_balance" | "unexplained_gap" | "owner_equity" | "operating_income" | "interest_income" | "dividend_income" | "investment_gain" | "fx_gain" | "operating_expense" | "interest_expense" | "investment_fee" | "withholding_tax" | "investment_loss" | "fx_loss";
     AccountResponse: {
       balance?: string | null;
       code?: string | null;
@@ -201,7 +203,9 @@ export interface components {
       is_active: boolean;
       is_system: boolean;
       name: string;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
+      suggested_nature?: _S["AccountNature"] | null;
       type: _S["AccountType"];
       updated_at: string;
       user_id: string;
@@ -212,6 +216,7 @@ export interface components {
       description?: string | null;
       is_active?: boolean | null;
       name?: string | null;
+      nature?: _S["AccountNature"] | null;
       parent_id?: string | null;
     };
     AdvisorSuggestion: {

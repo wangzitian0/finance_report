@@ -469,9 +469,11 @@ export function revMocks(api: ApiMock) {
       mockStmtApi(api, { stmt: REV.stmt, rev: () => (ok ? REV.confirmed : REV.missing), extra: (op) => (op === OP.ACCTS ? Promise.resolve(REV.cashAccts) : op === OP.CONFIRM ? ((ok = true), done(), Promise.resolve({ id: "review-1" })) : undefined) });
       return posted;
     },
-    inlineAcc: () => {
-      let created = false; const acc = { id: "acc-1", name: "DBS account", currency: "SGD" };
-      mockStmtApi(api, { stmt: REV.stmt, rev: REV.noEnvStmt, extra: (op) => (op === OP.ACCTS ? Promise.resolve({ items: created ? [acc] : [] }) : op === OP.ACCT_POST ? ((created = true), Promise.resolve(acc)) : undefined) });
+    inlineAcc: (institution?: string) => {
+      let created = false, body: unknown = null; const acc = { id: "acc-1", name: "DBS account", currency: "SGD" };
+      const of = (stmt: object) => (institution ? { ...stmt, institution } : stmt);
+      mockStmtApi(api, { stmt: of(REV.stmt), rev: of(REV.noEnvStmt), extra: (op, req) => (op === OP.ACCTS ? Promise.resolve({ items: created ? [acc] : [] }) : op === OP.ACCT_POST ? ((created = true), (body = req?.body), Promise.resolve(acc)) : undefined) });
+      return () => body;
     },
     cust2826: () => approveStub(api, REV.acct2826, 1, REV.existingAccts),
     nav: () => {

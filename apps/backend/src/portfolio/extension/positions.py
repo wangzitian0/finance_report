@@ -28,6 +28,7 @@ from src.portfolio.orm.portfolio import (
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
+    AccountNature,
     AccountType,
     account_service,
     list_account_names_by_ids,
@@ -251,6 +252,7 @@ class PositionService:
             account_type=AccountType.ASSET,
             currency=normalize_currency_code(currency) or "USD",
             code="AUTO-ASSET",
+            nature=AccountNature.LISTED_SECURITY,
             match_currency=False,
             only_codes=tuple(sorted(NON_CASH_ASSET_CODES)),
         )

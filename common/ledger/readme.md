@@ -9,7 +9,7 @@
 | Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/anchored_posting.py` |
 | Narrow-waist posting & reconciliation splits | `BalancedPostingCommand`, `submit_balanced_posting_command`, `apps/backend/src/ledger/splits.py` |
 | Processing & single-leg FX transfer settlement | `apps/backend/src/ledger/extension/processing.py` (`create_transfer_out_entry`, `create_transfer_in_entry`, `settle_fx_transfer_pair`) |
-| Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`AccountSubtype`, `general_account_name`, `derive_account_subtype`) |
+| Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`general_account_name`) |
 | Account nature vocabulary | `apps/backend/src/ledger/base/nature.py` (`AccountNature`, `ACCOUNT_TYPE_BY_NATURE`) |
 | Account, FX & equity resolution | `apps/backend/src/ledger/extension/account_service.py` (`get_or_create_default_account`, `get_or_create_fx_gain_loss_account`) |
 | ORM models | `apps/backend/src/ledger/orm/account.py`, `apps/backend/src/ledger/orm/journal.py` |
@@ -29,7 +29,27 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 <a id="account-nature"></a>
 ### Account Nature
 
-`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. Accounts do not store a nature yet (#3508).
+`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. No report reads a nature yet (#3508).
+
+- **Two columns** (`accounts.nature`, `accounts.suggested_nature`, both nullable): `nature` is confirmed, by a person or by the code that owns the account. `suggested_nature` is a guess that waits for a person. A check constraint on each column refuses a nature of another account type.
+- **Every constructor states it** (`apps/backend/tests/ledger/test_account_nature_storage.py`): each function that can create an account takes `nature` without a default, and `None` is an explicit statement. An account that a lookup finds keeps its own nature, and a child never takes the nature of its parent.
+- **What code states:**
+
+| Account | Nature |
+|---|---|
+| Processing (`1199`) | `cash_in_transit` |
+| Opening Balance Equity (`3199`), Unexplained Statement Gap Equity (`3198`) | `opening_balance`, `unexplained_gap` |
+| Valuation Adjustment Reserve | `owner_equity` |
+| Realized FX Gain, Realized FX Loss | `fx_gain`, `fx_loss` |
+| Brokerage Cash; Brokerage Investments and broker import accounts | `cash`; `listed_security` |
+| Realized Capital Gains, Dividend Income, Dividend Withholding Tax | `investment_gain`, `dividend_income`, `withholding_tax` |
+| A statement's own account (bank or card) | `cash`, `credit_card` |
+| Category accounts (`CATEGORY_NATURES`) | `interest_income`, `investment_gain`, else `operating_income` / `operating_expense`; `loan`, `listed_security` |
+| `BankRoundingDifference` | `operating_income` or `operating_expense` |
+| General fallback accounts, accounts that a person types | none |
+
+- **A person confirms** through `POST /api/accounts` and `PUT /api/accounts/{id}` (`nature`; an explicit `null` on update clears it). A nature of another type is a `400`. System accounts stay immutable. The statement review sends `cash` or `credit_card` for the account that it creates.
+- **Existing rows** (migration `0086_account_nature`): confirmed only for system accounts, the codes `AUTO-BANK`, `AUTO-CARD` and `AUTO-ASSET`, a typed code together with automation's own name (`2210`, `1310`, `1210`, `1120`, `4210`, `4310`, `5240`, `4320`, `5310`), and accounts of bank custody bindings. A name alone confirms nothing; the cash keyword rule of the cash-flow statement only fills `suggested_nature`.
 
 ### Multi-Currency Journal Balance & Immutability
 

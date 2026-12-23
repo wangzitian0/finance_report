@@ -53,6 +53,7 @@ from src.extraction import (
 from src.identity import get_effective_base_currency
 from src.ledger import (
     AccountLike,
+    AccountNature,
     AccountType,
     account_service,
     ledger_trace_policy_registry,
@@ -116,6 +117,7 @@ async def _get_or_create_default_counter_account(
     account_type: AccountType,
     currency: str,
     *,
+    nature: AccountNature | None,
     name: str | None = None,
     code: str | None = None,
 ) -> AccountLike:
@@ -126,6 +128,7 @@ async def _get_or_create_default_counter_account(
         currency=currency,
         name=name,
         code=code,
+        nature=nature,
     )
 
 
@@ -175,7 +178,7 @@ async def _balance_sheet_disposition_for(
     booking = balance_sheet_booking(suggestion.category, txn.direction, txn.currency)
     if booking is None:
         return None
-    intent, account_type, name = booking
+    intent, account_type, name, nature = booking
     if suggestion.booking == "investment_trade" and await has_matching_posted_investment_trade(
         db,
         user_id,
@@ -199,11 +202,13 @@ async def _balance_sheet_disposition_for(
             cache_key = (account_type, txn.currency, name)
             if cache_key not in accounts_cache:
                 accounts_cache[cache_key] = await _get_or_create_default_counter_account(
-                    db, user_id, account_type, txn.currency, name=name
+                    db, user_id, account_type, txn.currency, name=name, nature=nature
                 )
             account = accounts_cache[cache_key]
         else:
-            account = await _get_or_create_default_counter_account(db, user_id, account_type, txn.currency, name=name)
+            account = await _get_or_create_default_counter_account(
+                db, user_id, account_type, txn.currency, name=name, nature=nature
+            )
     return intent, account, suggestion.category, _suggestion_rationale(suggestion)
 
 
@@ -462,7 +467,7 @@ async def auto_fill_default_statement_dispositions(
             cache_key = (account_type, txn.currency, None)
             if cache_key not in accounts_cache:
                 accounts_cache[cache_key] = await _get_or_create_default_counter_account(
-                    db, user_id, account_type, txn.currency
+                    db, user_id, account_type, txn.currency, nature=None
                 )
             counter_account = accounts_cache[cache_key]
             accepted_id = (

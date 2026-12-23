@@ -36,7 +36,6 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
-    AccountSubtype,
     AccountType,
     AnchoredJournalCommand,
     BalancedPostingCommand,
@@ -46,7 +45,6 @@ from src.ledger import (
     JournalEntryAuthorityState,
     JournalEntryStatus,
     ValidationError,
-    derive_account_subtype,
     general_account_name,
     submit_anchored_journal_entry,
     submit_balanced_posting_command,
@@ -318,7 +316,7 @@ async def test_direct_database_bypass_interception(db, test_user) -> None:
 
 
 @pytest.mark.no_db
-def test_balanced_posting_command_and_account_subtype_unit() -> None:
+def test_balanced_posting_command_unit() -> None:
     cash_id, income_id = uuid4(), uuid4()
     cmd = BalancedPostingCommand.from_mappings(
         entry_date=date(2025, 6, 15),
@@ -347,12 +345,6 @@ def test_balanced_posting_command_and_account_subtype_unit() -> None:
         )
 
     assert general_account_name(AccountType.EXPENSE, "sgd") == "General Expense (SGD)"
-    assert derive_account_subtype(account_type=AccountType.ASSET, code="1199", is_system=True) == (
-        AccountSubtype.PROCESSING_CLEARING
-    )
-    assert derive_account_subtype(account_type=AccountType.INCOME, code="4320") == AccountSubtype.FX_GAIN
-    assert derive_account_subtype(account_type=AccountType.EXPENSE, code="5310") == AccountSubtype.FX_LOSS
-    assert derive_account_subtype(account_type=AccountType.LIABILITY, code="2210") == AccountSubtype.LOAN_PAYABLE
 
     from src.ledger.base.vocabulary import Direction as BaseDirection
     from src.ledger.orm.journal import Direction as OrmDirection

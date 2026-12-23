@@ -22,6 +22,7 @@ from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountCreate,
     AccountLike,
+    AccountNature,
     AccountType,
     account_service,
     cash_custody_account_ids_subquery,
@@ -291,6 +292,11 @@ def _custody_account_code(account_type: AccountType) -> str:
     return "AUTO-CARD" if account_type is AccountType.LIABILITY else "AUTO-BANK"
 
 
+def custody_account_nature(account_type: AccountType) -> AccountNature:
+    """What a statement's own account holds: debt on a credit card, or money."""
+    return AccountNature.CREDIT_CARD if account_type is AccountType.LIABILITY else AccountNature.CASH
+
+
 def custody_account_names(institution: str, account_last4: str | None) -> tuple[str, ...]:
     """Every name of the custody account of one source identity. The first one is the name of a new account.
 
@@ -348,6 +354,7 @@ async def get_or_create_custody_account(
         account_type=account_type,
         currency=currency,
         code=_custody_account_code(account_type),
+        nature=custody_account_nature(account_type),
         description=description,
         exclude_codes=(*sorted(NON_CASH_ASSET_CODES), PROCESSING_ACCOUNT_CODE),
     )
@@ -557,6 +564,7 @@ async def resolve_bank_custody(
                     currency=currency,
                     code=_custody_account_code(account_type),
                 ),
+                nature=custody_account_nature(account_type),
             )
     binding = BankCustodyBinding(
         user_id=user_id, institution=institution, account_last4=account_last4, currency=currency, account_id=account.id

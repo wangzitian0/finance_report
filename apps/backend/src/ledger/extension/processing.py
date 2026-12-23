@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money, to_money
 from src.ledger.base.memo import fit_journal_memo
+from src.ledger.base.nature import AccountNature
 from src.ledger.base.processing import (
     AUTO_PAIR_THRESHOLD,
     MAX_DATE_DIFF_DAYS,
@@ -101,6 +102,7 @@ async def get_or_create_processing_account(
             currency=currency,
             is_system=True,
             description=PROCESSING_ACCOUNT_DESCRIPTION,
+            nature=AccountNature.CASH_IN_TRANSIT,
         ),
     )
 

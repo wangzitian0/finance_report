@@ -51,7 +51,7 @@ async def test_concurrent_autofill_and_reviewed_disposition_share_counter_accoun
         t2 = await add_txn(
             setup, statement, txn_date=date(2025, 1, 11), description="Lunch", amount=Decimal("18.00"), direction="OUT"
         )
-        counter = await _get_or_create_default_counter_account(setup, user.id, AccountType.EXPENSE, "SGD")
+        counter = await _get_or_create_default_counter_account(setup, user.id, AccountType.EXPENSE, "SGD", nature=None)
         await setup.commit()
         user_id, statement_id, t1_id, t2_id, counter_id = user.id, statement.id, t1.id, t2.id, counter.id
 

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency
 from src.database import create_session_maker_from_db
+from src.ledger.base.nature import ACCOUNT_TYPE_BY_NATURE, AccountNature
 from src.ledger.base.validators import ValidationError
 from src.ledger.base.vocabulary import (
     DEFAULT_BALANCE_SHEET_PREFIX_CODES,
@@ -70,7 +71,19 @@ async def opening_balance_currencies(
     return currencies
 
 
-async def create_account(db: AsyncSession, user_id: UUID, account_data: AccountCreate) -> Account:
+def _require_nature_fits_type(nature: AccountNature | None, account_type: AccountType) -> None:
+    if nature is not None and ACCOUNT_TYPE_BY_NATURE[nature] is not account_type:
+        raise ValidationError(
+            f"Nature {nature.value} belongs to a {ACCOUNT_TYPE_BY_NATURE[nature].value} account; "
+            f"this account is {account_type.value}"
+        )
+
+
+async def create_account(
+    db: AsyncSession, user_id: UUID, account_data: AccountCreate, *, nature: AccountNature | None
+) -> Account:
+    """Create an account. The caller states the nature: what a person confirmed, what code knows, or ``None``."""
+    _require_nature_fits_type(nature, account_data.type)
     if account_data.parent_id is not None:
         await get_account(db, user_id, account_data.parent_id)
     account = Account(
@@ -81,6 +94,7 @@ async def create_account(db: AsyncSession, user_id: UUID, account_data: AccountC
         currency=account_data.currency,
         parent_id=account_data.parent_id,
         description=account_data.description,
+        nature=nature,
     )
     db.add(account)
     await db.flush()
@@ -160,6 +174,7 @@ async def _get_or_create_system_equity_account(
     name: str,
     code: str,
     description: str,
+    nature: AccountNature | None,
     match_currency: bool = True,
 ) -> Account:
     normalized_currency = Currency.of(currency).code
@@ -187,6 +202,7 @@ async def _get_or_create_system_equity_account(
             currency=normalized_currency,
             is_system=True,
             description=description,
+            nature=nature,
         ),
     )
 
@@ -207,6 +223,7 @@ async def get_or_create_opening_balance_equity_account(
         name="Opening Balance Equity",
         code=OPENING_BALANCE_EQUITY_CODE,
         description="System-managed equity account for year-start opening balance entries",
+        nature=AccountNature.OPENING_BALANCE,
         match_currency=match_currency,
     )
     if Currency.of(account.currency).code != normalized_currency:
@@ -229,6 +246,7 @@ async def get_or_create_unexplained_gap_equity_account(
         name="Unexplained Statement Gap Equity",
         code=UNEXPLAINED_GAP_EQUITY_CODE,
         description="System-managed equity account for cross-period statement balance gap calibration",
+        nature=AccountNature.UNEXPLAINED_GAP,
         match_currency=True,
     )
 
@@ -323,11 +341,15 @@ async def get_or_create_default_account(
     user_id: UUID,
     account_type: AccountType,
     currency: str,
+    nature: AccountNature | None,
     name: str | None = None,
     code: str | None = None,
     duplicate_logger: Any = None,
 ) -> Account:
-    """Resolve or create an active default account scoped by user, type, currency, and name/code."""
+    """Resolve or create an active default account scoped by user, type, currency, and name/code.
+
+    ``nature`` is for a new account only. An account that the lookup finds keeps its own.
+    """
     resolved_currency = Currency.of(currency).code
     resolved_name = name or general_account_name(account_type, resolved_currency)
     resolved_code = code
@@ -365,6 +387,7 @@ async def get_or_create_default_account(
             code=resolved_code,
             type=account_type,
             currency=resolved_currency,
+            nature=nature,
         ),
     )
     cache[cache_key] = account
@@ -390,6 +413,7 @@ async def get_or_create_fx_gain_loss_account(
             account_type=AccountType.INCOME,
             currency=base_currency,
             code=REALIZED_FX_GAIN_CODE,
+            nature=AccountNature.FX_GAIN,
         )
     return await get_or_create_default_account(
         db,
@@ -398,6 +422,7 @@ async def get_or_create_fx_gain_loss_account(
         currency=base_currency,
         name="Realized FX Loss",
         code=REALIZED_FX_LOSS_CODE,
+        nature=AccountNature.FX_LOSS,
     )
 
 
@@ -479,6 +504,7 @@ async def update_account(db: AsyncSession, user_id: UUID, account_id: UUID, acco
     update_data = account_data.model_dump(exclude_unset=True)
     if "parent_id" in update_data and update_data["parent_id"] is not None:
         await _validate_parent_hierarchy(db, user_id, account_id, update_data["parent_id"])
+    _require_nature_fits_type(update_data.get("nature"), account.type)
 
     for field, value in update_data.items():
         if hasattr(account, field):
@@ -569,6 +595,7 @@ async def get_or_create_named_account(
     name: str,
     account_type: AccountType,
     currency: str,
+    nature: AccountNature | None,
     code: str | None = None,
     description: str | None = None,
     match_currency: bool = True,
@@ -578,7 +605,10 @@ async def get_or_create_named_account(
     exclude_codes: Sequence[str] = (),
     fallback_types: Sequence[AccountType] = (),
 ) -> Account:
-    """Resolve an account by ``name`` or ``alias_names`` (see ``find_named_account``), or create it as ``name``."""
+    """Resolve an account by ``name`` or ``alias_names`` (see ``find_named_account``), or create it as ``name``.
+
+    ``nature`` is for a new account only. An account that the lookup finds keeps its own.
+    """
     resolved_currency = Currency.of(currency).code
 
     async def find(session: AsyncSession) -> Account | None:
@@ -607,6 +637,7 @@ async def get_or_create_named_account(
             code=code,
             description=description,
             is_active=True,
+            nature=nature,
         ),
     )
 

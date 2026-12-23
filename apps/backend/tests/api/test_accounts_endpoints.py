@@ -124,9 +124,10 @@ async def test_accounts_service_crud_and_not_found(db: AsyncSession, test_user) 
         db,
         uid,
         AccountCreate(name="Operating", type=AccountType.ASSET, currency="SGD", code="1001", description="Main"),
+        nature=None,
     )
     await account_service.create_account(
-        db, uid, AccountCreate(name="Card", type=AccountType.LIABILITY, currency="SGD")
+        db, uid, AccountCreate(name="Card", type=AccountType.LIABILITY, currency="SGD"), nature=None
     )
     fetched = await account_service.get_account(db, uid, acc1.id)
     assert fetched.id == acc1.id and fetched.code == "1001"

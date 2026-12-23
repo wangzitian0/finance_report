@@ -18,6 +18,7 @@ from src.extraction.extension.source_document_links import (
 )
 from src.extraction.extension.currency_resolution import CurrencyUnresolvedError
 from src.extraction.extension.custody_binding import (
+    custody_account_nature,
     find_bound_bank_custody_account,
     resolve_bank_custody_account,
 )
@@ -33,6 +34,7 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountLike,
+    AccountNature,
     AccountType,
     AnchoredJournalCommand,
     DecisionAnchor,
@@ -263,7 +265,13 @@ async def resolve_custody_accounts_for_transactions(
 
 
 async def get_or_create_account(
-    db: AsyncSession, *, name: str, account_type: AccountType, currency: str, user_id: UUID
+    db: AsyncSession,
+    *,
+    name: str,
+    account_type: AccountType,
+    currency: str,
+    user_id: UUID,
+    nature: AccountNature | None,
 ) -> AccountLike:
     """Fetch or create an active default account, reusing the oldest on legacy duplicates."""
     return await account_service.get_or_create_default_account(
@@ -272,6 +280,7 @@ async def get_or_create_account(
         account_type=account_type,
         currency=currency,
         name=name,
+        nature=nature,
         duplicate_logger=logger,
     )
 
@@ -343,6 +352,7 @@ async def resolve_secondary_currency_custody_account(
         account_type=account_type,
         currency=currency,
         user_id=user_id,
+        nature=custody_account_nature(account_type),
     )
 
 

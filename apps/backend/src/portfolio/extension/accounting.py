@@ -18,6 +18,7 @@ from src.audit.unit_price import UnitPrice
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.ledger import (
     AccountLike,
+    AccountNature,
     AccountType,
     Direction,
     Entry,
@@ -103,6 +104,7 @@ class InvestmentAccountingService:
                     account_type=AccountType.ASSET,
                     code=DEFAULT_SETTLEMENT_CASH_CODE,
                     name=f"Brokerage Cash ({ccy})",
+                    nature=AccountNature.CASH,
                     currency=ccy,
                 )
             ).id
@@ -131,6 +133,7 @@ class InvestmentAccountingService:
                         account_type=AccountType.ASSET,
                         code=DEFAULT_INVESTMENT_ASSET_CODE,
                         name=f"Brokerage Investments ({ccy})",
+                        nature=AccountNature.LISTED_SECURITY,
                         currency=ccy,
                     )
                 ).id
@@ -144,6 +147,7 @@ class InvestmentAccountingService:
                     account_type=AccountType.INCOME,
                     code=DEFAULT_REALIZED_PNL_CODE,
                     name=f"Realized Capital Gains ({ccy})",
+                    nature=AccountNature.INVESTMENT_GAIN,
                     currency=ccy,
                 )
             ).id
@@ -544,6 +548,7 @@ class InvestmentAccountingService:
                     account_type=AccountType.ASSET,
                     code=DEFAULT_SETTLEMENT_CASH_CODE,
                     name=f"Brokerage Cash ({ccy})",
+                    nature=AccountNature.CASH,
                     currency=ccy,
                 )
             ).id
@@ -557,6 +562,7 @@ class InvestmentAccountingService:
                     account_type=AccountType.INCOME,
                     code=DEFAULT_DIVIDEND_INCOME_CODE,
                     name=f"Dividend Income ({ccy})",
+                    nature=AccountNature.DIVIDEND_INCOME,
                     currency=ccy,
                 )
             ).id
@@ -571,6 +577,7 @@ class InvestmentAccountingService:
                     account_type=AccountType.EXPENSE,
                     code=DEFAULT_WITHHOLDING_TAX_CODE,
                     name=f"Dividend Withholding Tax ({ccy})",
+                    nature=AccountNature.WITHHOLDING_TAX,
                     currency=ccy,
                 )
             ).id
@@ -659,6 +666,7 @@ class InvestmentAccountingService:
         code: str,
         name: str,
         currency: str,
+        nature: AccountNature | None,
     ) -> AccountLike:
         return await account_service.get_or_create_default_account(
             db,
@@ -667,6 +675,7 @@ class InvestmentAccountingService:
             currency=currency,
             name=name,
             code=code,
+            nature=nature,
         )
 
     async def _get_account(

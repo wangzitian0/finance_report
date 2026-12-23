@@ -31,6 +31,7 @@ from src.audit import JournalEntrySourceType
 from src.audit.money import to_money
 from src.audit.money.currency import normalize_currency_code
 from src.ledger import (
+    AccountNature,
     AccountType,
     BalancedPostingCommand,
     account_service,
@@ -109,6 +110,7 @@ async def _post_manual_valuation_delta(
         user_id=user_id,
         name=VALUATION_RESERVE_ACCOUNT_NAME,
         account_type=AccountType.EQUITY,
+        nature=AccountNature.OWNER_EQUITY,
         currency=snapshot.currency,
         active_only=False,
     )
