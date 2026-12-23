@@ -23,13 +23,13 @@ One page on the run page of CI, and it answers one question: can a user trust wh
 
 **The page** (`python -m common.testing.board_page`) lists the user cases (`common/meta/data/user_cases.yaml`) by their journeys, that is by the `uc` claims at the `integration` or `browser` layer, which work through the product and check the books it left:
 
-- **red**: a journey that runs before merge is marked `xfail`. The product books wrongly there today, and the reason says what a user sees.
+- **red**: a journey that a CI stage runs declares that something is wrong there: `xfail`, or `known_invariant_gap` (its books check is declared broken). The page shows the mark's `reason`.
 - **green**: otherwise, a journey is a pre-merge proof.
 - **no journey yet**: unit and API claims do not make a case green.
 
 Beside them are two numbers: the journeys that end with a declared broken books check, and the classification accuracy. A missing report or baseline is said to be missing. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
 
-**How the page grows.** Found a wrong result: add its journey to `apps/backend/tests/integration/`, work the expected books out by hand, and mark it `@pytest.mark.xfail(strict=True, raises=..., reason="what a user sees")`. The case turns red. The fix removes the mark, and the case turns green. A case with no journey: write one. Write the mark on the test itself: the page reads the file and does not run it, so a mark that a helper builds is not seen.
+**How the page grows.** Found a wrong result: add its journey to `apps/backend/tests/integration/`, work the expected books out by hand, and mark it `@pytest.mark.xfail(strict=True, raises=..., reason="what a user sees")`. Name in `raises` what only the wrong result raises (`WrongBooks` in `test_core_journeys_books.py`), so that a broken step on the way still fails the run. The case turns red. The fix removes the mark, and the case turns green. A case with no journey: write one. Write the mark on the test itself: the page reads the file and does not run it, so a mark that a helper builds is not seen.
 
 A `uc` mark is a claim that the test asserts what the case title names. A test that may skip or is expected to fail is not counted as proof.
 

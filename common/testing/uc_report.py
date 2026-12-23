@@ -15,8 +15,9 @@ that. It only counts the claims of the static inventory (``test_inventory``).
 - *Post-merge only*: layers of proofs that run only after merge.
 - *Journey*: a claim at the ``integration`` or ``browser`` layer, which works
   through the product and checks the books it left. A case is ``red`` when a
-  journey that runs before merge is marked ``xfail``: the product is wrong there
-  today. Otherwise ``green`` when a journey is a pre-merge proof, else ``none``.
+  journey that a stage runs declares something wrong (``xfail`` or
+  ``known_invariant_gap``). Otherwise ``green`` when a journey is a pre-merge
+  proof, else ``none``.
 
 A claim with an unknown id or on a tooling test is not counted and is listed
 under *Problems*, with the problems of the scan. The exit code is non-zero only
@@ -86,9 +87,10 @@ def _journey(marked: Sequence[TestNode]) -> tuple[str, list[dict[str, str]]]:
     """``(red, green or none, the journeys that show the product is wrong)`` of one case."""
     journeys = [n for n in marked if n.layer in JOURNEY_LAYERS]
     wrong = [
-        {"test": n.node_id, "reason": n.xfail_reason}
+        {"test": n.node_id, "reason": reason}
         for n in sorted(journeys, key=lambda n: n.node_id)
-        if "xfail" in n.skips and any(stage.startswith(test_inventory.PRE_MERGE_PREFIX) for stage in n.stages)
+        if n.stages
+        for reason in n.declared_wrong
     ]
     if wrong:
         return "red", wrong

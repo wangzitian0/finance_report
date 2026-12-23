@@ -6,9 +6,10 @@ Usage::
 
 ``DIR`` holds the JSON of the three board tools (``board_baseline.MEMBERS``). The
 page leads with the user cases by their journeys (``uc_report``): red where a
-journey shows wrong books, green where one passes, and the cases that have no
-journey yet. A report that is missing is said to be missing, never left out.
-The full reports stay in the ``test-board`` artifact.
+journey declares something wrong, green where one is a proof, and the cases that
+have no journey yet. It reads the test files and runs nothing. A report that is
+missing or cannot be read is said so, and only its own part is lost. The full
+reports stay in the ``test-board`` artifact.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,15 +33,22 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+def _wrong(row: Mapping[str, Any]) -> list[str]:
+    return sorted(wrong["reason"] for wrong in row.get("known_wrong", []))
+
+
 def _changes(rows: Mapping[str, Any], previous: Mapping[str, Any] | None) -> list[str]:
     old = (previous or {}).get("use_cases", {})
     if not any("journey" in row for row in old.values()):
         return ["no baseline: `main` has no earlier journey status to compare with"]
-    changed = [
-        f"- {case}: {old.get(case, {}).get('journey', 'not listed')} -> {row['journey']}"
-        for case, row in rows.items()
-        if old.get(case, {}).get("journey") != row["journey"]
-    ]
+    changed = []
+    for case in sorted(old.keys() | rows.keys()):
+        before, after = old.get(case, {}), rows.get(case, {})
+        statuses = [row.get("journey", "not listed") for row in (before, after)]
+        if statuses[0] != statuses[1]:
+            changed.append(f"- {case}: {statuses[0]} -> {statuses[1]}")
+        elif _wrong(before) != _wrong(after):
+            changed.append(f"- {case}: still {statuses[1]}, what is wrong changed")
     return changed or ["none"]
 
 
@@ -55,11 +63,13 @@ def _journeys(report: Mapping[str, Any] | None, previous: Mapping[str, Any] | No
         f"**Journeys through the product: {len(by_status['green'])} green, {len(by_status['red'])} red, "
         f"{len(by_status['none'])} without a journey (of {len(rows)} user cases).**",
         "",
+        "Read from the test files, not from a run: a green case also needs CI to have passed.",
+        "",
         "## Red: a journey shows wrong books",
         "",
     ]
     if by_status["red"]:
-        lines += ["| UC | user case | what a user sees |", "|---|---|---|"]
+        lines += ["| UC | user case | what is wrong |", "|---|---|---|"]
         lines += [
             f"| {case} | {_cell(rows[case]['title'])} | {_cell(wrong['reason'] or wrong['test'])} |"
             for case in by_status["red"]
@@ -93,32 +103,43 @@ def _classification(report: Mapping[str, Any] | None) -> str:
     if not spread:
         return f"Classification: {UNAVAILABLE}"
     return (
-        f"Classification: {spread['lowest']} to {spread['highest']} of {report['score']['total']} "
+        f"Classification: {spread['lowest']} to {spread['highest']} of {report['labelled_rows']} "
         f"synthetic rows over {spread['recordings']} recordings"
     )
 
 
-def render(reports: Mapping[str, Any], previous: Mapping[str, Any]) -> str:
-    """The page from the three reports of this run and, where they exist, those of ``main``."""
+def _part(name: str, build: Callable[[], list[str]], failed: list[str]) -> list[str]:
+    """One part of the page. A report of an unexpected shape loses this part alone."""
+    try:
+        return build()
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        failed.append(f"board_page: {name}: {type(error).__name__}: {error}")
+        return [f"- {name}: {UNAVAILABLE}, its report could not be read"]
+
+
+def render(reports: Mapping[str, Any], previous: Mapping[str, Any], failed: list[str] | None = None) -> str:
+    """The page from the three reports of this run and, where they exist, those of ``main``.
+
+    ``failed`` collects the parts that could not be made.
+    """
+    failed = [] if failed is None else failed
     uc, shapes = reports.get("uc_report"), reports.get("false_green")
-    problems = [p for report in (uc, shapes) if report for p in report.get("problems", [])]
+
+    def problems() -> list[str]:
+        found = dict.fromkeys(p for report in (uc, shapes) if report for p in report.get("problems", []))
+        return ["", f"## Problems ({len(found)})", "", *(f"- {problem}" for problem in found)] if found else []
+
     lines = [
         "# Test board",
         "",
-        *_journeys(uc, previous.get("uc_report")),
+        *_part("Journeys", lambda: _journeys(uc, previous.get("uc_report")), failed),
         "",
         "## Beside the journeys",
         "",
-        f"- {_broken_books(shapes, previous.get('false_green'))}",
-        f"- {_classification(reports.get('classification_report'))}",
+        *_part("broken books check", lambda: [f"- {_broken_books(shapes, previous.get('false_green'))}"], failed),
+        *_part("Classification", lambda: [f"- {_classification(reports.get('classification_report'))}"], failed),
+        *_part("Problems", problems, failed),
     ]
-    if problems:
-        lines += [
-            "",
-            f"## Problems ({len(problems)})",
-            "",
-            *(f"- {problem}" for problem in problems),
-        ]
     return "\n".join(lines) + "\n"
 
 
@@ -145,13 +166,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     reports, unreadable = _load(args.reports)
     previous, unreadable_before = _load(args.previous)
-    page = render(reports, previous)
+    failed = [*unreadable, *unreadable_before]
+    page = render(reports, previous, failed)
     args.markdown.parent.mkdir(parents=True, exist_ok=True)
     args.markdown.write_text(page, encoding="utf-8")
     print(page)
-    for line in (*unreadable, *unreadable_before):
+    for line in failed:
         print(line, file=sys.stderr)
-    return 1 if unreadable or unreadable_before else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
