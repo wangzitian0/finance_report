@@ -21,6 +21,7 @@ class SourceDocumentProperties(_EvidenceProperties):
     document_type: str | None = None
     original_filename: str | None = None
     file_hash: str | None = None
+    statement_id: str | None = None
 
 
 class AtomicFactProperties(_EvidenceProperties):

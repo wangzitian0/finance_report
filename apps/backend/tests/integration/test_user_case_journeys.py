@@ -495,6 +495,92 @@ async def test_one_batch_decision_clears_the_review_queue_without_booking_anythi
     assert before["DBS Savings"] == Decimal("1370.00")
 
 
+async def test_batch_approval_waits_for_the_checks_and_commits_all_of_it_or_nothing(client: AsyncClient) -> None:
+    """A batch is refused while a consistency check is open, and one unacceptable match refuses the whole batch.
+
+    No UC-23 mark: the case is titled "Batch Rule Commit", and the product has no rule that a user can commit.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    income = await _account(client, "Consulting Income", "INCOME")
+    power = await _account(client, "Utilities", "EXPENSE")
+    rent = await _account(client, "Office Rent", "EXPENSE")
+    for day, debit, credit, amount in [
+        ("2026-05-02", bank, income, "2400.00"),
+        ("2026-05-05", power, bank, "130.00"),
+        # Booked at the old rent. The bank takes 918.00: more than 1% away, so it can not be accepted as it is.
+        ("2026-05-09", rent, bank, "900.00"),
+    ]:
+        await _post_entry(client, day, debit, credit, amount)
+    rows = [
+        ("2026-05-04", "CONSULTING PAYMENT INV41", "", "2400.00"),
+        ("2026-05-07", "SP SERVICES", "130.00", ""),
+        ("2026-05-09", "Entry of 2026-05-09", "918.00", ""),
+    ]
+    statement = await _upload(
+        client,
+        "may.csv",
+        # The same transaction line twice: the duplicate check has something to say.
+        _bank_csv(
+            "2026-05-01",
+            "2026-05-31",
+            "0.00",
+            "1340.00",
+            [*rows, ("2026-05-20", "ATM", "6.00", ""), ("2026-05-20", "ATM", "6.00", "")],
+        ),
+        "DBS",
+        account_id=bank,
+    )
+    run = await client.post("/reconciliation/runs", json={"statement_id": statement})
+    assert run.status_code == 200, run.text
+    pending = (await _get(client, "/reconciliation/pending"))["items"]
+    ids = {match["transaction"]["description"]: match["id"] for match in pending}
+    assert sorted(ids) == ["CONSULTING PAYMENT INV41", "Entry of 2026-05-09", "SP SERVICES"]
+    checks = await client.post("/reconciliation/consistency-checks/runs", json={"statement_id": statement})
+    assert checks.status_code == 200, checks.text
+    blocking = [check for check in checks.json()["items"] if check["severity"] != "low"]
+    assert blocking, checks.json()
+    before = await _balances(client)
+
+    async def decide(*descriptions: str) -> httpx.Response:
+        return await client.post(
+            "/reconciliation/matches",
+            json={"action": "accept", "match_ids": [ids[name] for name in descriptions]},
+        )
+
+    async def assert_nothing_committed() -> None:
+        assert (await _get(client, "/reconciliation/pending"))["total"] == 3
+        assert set((await _statuses(client)).values()) == {"posted"}
+        assert await _balances(client) == before
+
+    refused = await decide("CONSULTING PAYMENT INV41", "SP SERVICES")
+    assert refused.status_code == 409, refused.text
+    await assert_nothing_committed()
+
+    for check in blocking:
+        resolved = await client.post(
+            f"/reconciliation/consistency-checks/{check['id']}/resolutions", json={"action": "approve"}
+        )
+        assert resolved.status_code == 200, resolved.text
+
+    refused = await decide("CONSULTING PAYMENT INV41", "SP SERVICES", "Entry of 2026-05-09")
+    assert refused.status_code >= 400, refused.text
+    assert "Amount mismatch" in refused.text
+    await assert_nothing_committed()
+
+    accepted = await decide("CONSULTING PAYMENT INV41", "SP SERVICES")
+    assert accepted.status_code == 200, accepted.text
+    assert (accepted.json()["approved_count"], accepted.json()["journal_entries_reconciled"]) == (2, 2)
+    assert await _statuses(client) == {
+        "Entry of 2026-05-02": "reconciled",
+        "Entry of 2026-05-05": "reconciled",
+        "Entry of 2026-05-09": "posted",
+    }
+    assert [match["id"] for match in (await _get(client, "/reconciliation/pending"))["items"]] == [
+        ids["Entry of 2026-05-09"]
+    ]
+    assert await _balances(client) == before
+
+
 async def _review_row(client: AsyncClient, row_id: str, intent: str, counter: str, category: str | None = None):
     body = {"intent": intent, "counter_account_id": counter, "rationale": "Statement review"}
     if category:
@@ -865,11 +951,11 @@ async def test_photographed_receipt_is_read_reviewed_and_booked(client: AsyncCli
     assert _totals(await _income(client, "2026-05-14", "2026-05-14")) == _money("0.00", "23.45", "-23.45")
 
 
-async def test_balance_sheet_amount_drills_down_to_the_identity_of_its_pdf(client: AsyncClient, fake_llm) -> None:
-    """Balance sheet line, then its journal lines, then the source document of one of them.
+@pytest.mark.uc("UC-48")
+async def test_balance_sheet_amount_drills_down_to_its_source_pdf(client: AsyncClient, fake_llm) -> None:
+    """Balance sheet line, its journal lines, the source document of one of them, then the PDF itself.
 
-    No UC-48 mark: the source node names the file and its digest but not the statement, so nothing leads from it to
-    the PDF bytes (``GET /statements/{id}/document``).
+    Only identifiers returned by the step before are followed, as the report pages do.
     """
     bank = await _account(client, "DBS Savings", "ASSET")
     rows = [("2026-05-02", "Salary", "5000.00", "IN"), ("2026-05-05", "Rent", "1500.00", "OUT")]
@@ -897,11 +983,34 @@ async def test_balance_sheet_amount_drills_down_to_the_identity_of_its_pdf(clien
     await wait_for_parse_tasks()
     approved = await _approve(client, uploaded.json()["id"], auto_fill_default_categories=True)
     assert approved.status_code == 200, approved.text
+    # A second statement of another account: the drill-down must not lead to it.
+    other = await _account(client, "DBS Holiday Fund", "ASSET")
+    fake_llm(
+        _extraction(
+            "DBS",
+            [("2026-05-09", "Gift", "70.00", "IN")],
+            period_start="2026-05-01",
+            period_end="2026-05-31",
+            opening_balance="0.00",
+            closing_balance="70.00",
+        )
+    )
+    second = await client.post(
+        "/statements",
+        files={"file": ("fund.pdf", _document("DBS holiday fund May 2026", "pdf"), "application/pdf")},
+        data={"institution": "DBS", "account_id": other},
+    )
+    assert second.status_code == 202, second.text
+    await wait_for_parse_tasks()
+    approved = await _approve(client, second.json()["id"], auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
 
     sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-05-31")
-    assert len(sheet["assets"]) == 1
-    line = sheet["assets"][0]
-    assert (line["name"], Decimal(line["amount"])) == ("DBS Savings", Decimal("4500.00"))
+    assert {item["name"]: Decimal(item["amount"]) for item in sheet["assets"]} == {
+        "DBS Savings": Decimal("4500.00"),
+        "DBS Holiday Fund": Decimal("70.00"),
+    }
+    line = next(item for item in sheet["assets"] if item["name"] == "DBS Savings")
     behind = await _get(client, f"/reports/account-lineage?account_id={line['account_id']}&as_of_date=2026-05-31")
     assert len(behind["lines"]) == 3
     assert sorted(Decimal(item["amount"]) for item in behind["lines"]) == [
@@ -923,6 +1032,9 @@ async def test_balance_sheet_amount_drills_down_to_the_identity_of_its_pdf(clien
         "may.pdf",
         hashlib.sha256(pdf).hexdigest(),
     )
+    assert documents[0]["properties"]["statement_id"] == uploaded.json()["id"]
+    original = await client.get(f"/statements/{documents[0]['properties']['statement_id']}/document")
+    assert (original.status_code, original.headers["content-type"], original.content) == (200, "application/pdf", pdf)
     facts = [node for node in trail["nodes"] if node["node_kind"] == "atomic_fact"]
     assert len(facts) == 1
     assert (facts[0]["properties"]["txn_date"], Decimal(facts[0]["properties"]["amount"])) == (
