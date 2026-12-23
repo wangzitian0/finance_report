@@ -7,22 +7,28 @@ from fastapi import APIRouter, Query, status
 from src.composition import post_guided_opening_balances, prefetch_guided_opening_balance_fx
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
-from src.extraction import extraction_account_deletion_blocker
+from src.extraction import classification_enabled, extraction_account_deletion_blocker, read_account_institutions
 from src.ledger import (
     AccountType,
     account_service,
     calculate_account_balance,
     calculate_account_balances,
     get_opening_balance_readiness,
+    suggest_natures_with_model,
 )
 from src.observability import get_logger
+from src.platform import ConflictError
 from src.schemas import (
     AccountCreate,
     AccountListResponse,
     AccountResponse,
     AccountUpdate,
 )
-from src.schemas.account import OpeningBalanceReadinessResponse, OpeningBalanceRequest
+from src.schemas.account import (
+    AccountNatureSuggestionResponse,
+    OpeningBalanceReadinessResponse,
+    OpeningBalanceRequest,
+)
 from src.schemas.journal import JournalEntryResponse
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -77,6 +83,18 @@ async def get_opening_balance_readiness_status(
     """
     readiness = await get_opening_balance_readiness(ctx.db, ctx.user_id)
     return OpeningBalanceReadinessResponse.model_validate(readiness)
+
+
+@router.post("/nature-suggestions", response_model=AccountNatureSuggestionResponse)
+async def suggest_account_natures(user_id: CurrentUserId) -> AccountNatureSuggestionResponse:
+    """Ask the model what each unclassified account holds. The answers wait for the user to confirm them (#3508)."""
+    maker = get_session_maker()
+    async with maker() as db:
+        if not await classification_enabled(db, user_id):
+            raise ConflictError("AI suggestions are off. Turn on AI classification in the AI settings.")
+        institutions = await read_account_institutions(db, user_id)
+    outcome = await suggest_natures_with_model(maker, user_id, institutions=institutions)
+    return AccountNatureSuggestionResponse(asked=outcome.asked, suggested=outcome.suggested)
 
 
 @router.post("", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)

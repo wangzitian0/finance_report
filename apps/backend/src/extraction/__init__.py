@@ -486,6 +486,7 @@ __all__ = [
     "auto_accept_preference",
     "claim_run",
     "classification_enabled",
+    "read_account_institutions",
     "clear_statement_economic_review_notice",
     "create_entries_from_txns",
     "create_uploading_statement",
@@ -617,6 +618,7 @@ from src.extraction.extension.custody_binding import (
     extraction_account_deletion_blocker,
     get_or_create_custody_account,
     is_bank_custody_source,
+    read_account_institutions,
     resolve_cash_flow_custody_ids,
 )
 

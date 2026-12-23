@@ -101,6 +101,45 @@ SYSTEM_ONLY_NATURES: frozenset[AccountNature] = frozenset(
     }
 )
 
+#: What each nature holds, for the model that suggests the nature of an account. One entry for every nature that
+#: a person can choose, except ``owner_equity``: it is the only choice of an equity account, so nothing is asked.
+NATURE_DEFINITIONS: Mapping[AccountNature, str] = MappingProxyType(
+    {
+        AccountNature.CASH: "Money that can be spent or withdrawn on demand: bank accounts, e-wallets, cash in "
+        "hand and uninvested cash at a broker.",
+        AccountNature.LISTED_SECURITY: "Shares, exchange-traded funds and bonds that trade on a market.",
+        AccountNature.FUND: "Units of an investment fund that the fund itself sells and buys back, such as a unit "
+        "trust or mutual fund.",
+        AccountNature.RESTRICTED_COMPENSATION: "Shares or options that an employer granted as pay, such as RSUs, "
+        "stock options and ESOPs.",
+        AccountNature.PROPERTY: "Property that the person uses, such as the home they live in.",
+        AccountNature.INVESTMENT_PROPERTY: "Property held to rent out or to sell for a gain.",
+        AccountNature.RETIREMENT_AND_INSURANCE: "Retirement savings and insurance with a cash value, such as "
+        "pension funds and endowment plans.",
+        AccountNature.RECEIVABLE: "Money that another person or organization owes, such as money lent or a deposit "
+        "to be returned.",
+        AccountNature.OTHER_ASSET: "An asset that no other asset nature describes.",
+        AccountNature.TAX_RECEIVABLE: "An income tax refund that is due.",
+        AccountNature.CREDIT_CARD: "The balance owed on a credit card or charge card.",
+        AccountNature.LOAN: "Money borrowed that is not secured on property, such as a personal, car or study loan.",
+        AccountNature.MORTGAGE: "A loan secured on property.",
+        AccountNature.TAX_PAYABLE: "Tax that is owed and not yet paid.",
+        AccountNature.OTHER_LIABILITY: "A debt that no other liability nature describes.",
+        AccountNature.OPERATING_INCOME: "Everyday income, such as salary and refunds, and any income that no other "
+        "income nature describes.",
+        AccountNature.INTEREST_INCOME: "Interest earned on deposits or on money lent.",
+        AccountNature.DIVIDEND_INCOME: "Dividends and distributions from investments.",
+        AccountNature.INVESTMENT_GAIN: "Gains from selling or revaluing investments.",
+        AccountNature.FX_GAIN: "Gains from exchanging currencies.",
+        AccountNature.OPERATING_EXPENSE: "Everyday spending, and any expense that no other expense nature describes.",
+        AccountNature.INTEREST_EXPENSE: "Interest paid on borrowed money.",
+        AccountNature.INVESTMENT_FEE: "Fees for buying, holding or managing investments.",
+        AccountNature.WITHHOLDING_TAX: "Tax withheld from investment income before it is paid out.",
+        AccountNature.INVESTMENT_LOSS: "Losses from selling or revaluing investments.",
+        AccountNature.FX_LOSS: "Losses from exchanging currencies.",
+    }
+)
+
 _SECURITY_HOLDINGS = frozenset({AccountNature.LISTED_SECURITY, AccountNature.FUND})
 
 
@@ -149,6 +188,7 @@ def suggest_account_nature(
 
 __all__ = [
     "ACCOUNT_TYPE_BY_NATURE",
+    "NATURE_DEFINITIONS",
     "SYSTEM_ONLY_NATURES",
     "AccountNature",
     "compatible_natures",

@@ -74,12 +74,35 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [summary, setSummary] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isAsking, setIsAsking] = useState(false);
+  const [answer, setAnswer] = useState<{ text: string; failed: boolean } | null>(null);
 
   const choiceOf = (account: Account) => changed[account.id] ?? preselectedNature(account);
   const chosen = accounts.flatMap((account) => {
     const nature = choiceOf(account);
     return nature ? [{ id: account.id, nature }] : [];
   });
+
+  // An equity account has one choice, which is already suggested, so the model is not asked about it.
+  const canAsk = accounts.some((account) => account.type !== "EQUITY");
+
+  // The answers are stored as suggestions, so the refetched list pre-selects them. Only "Confirm" classifies.
+  const askModel = async () => {
+    setIsAsking(true);
+    setAnswer(null);
+    try {
+      const { suggested } = await apiOperation("suggest_account_natures_accounts_nature_suggestions_post");
+      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      const made = suggested === 1 ? "1 suggestion. Check it" : `${suggested} suggestions. Check them`;
+      setAnswer({
+        text: suggested ? `The AI made ${made} before you confirm.` : "The AI could not tell what these accounts are.",
+        failed: false,
+      });
+    } catch (err) {
+      setAnswer({ text: err instanceof Error ? err.message : "Could not ask the AI", failed: true });
+    }
+    setIsAsking(false);
+  };
 
   const confirmChosen = async () => {
     setIsSaving(true);
@@ -117,6 +140,17 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
             Check each suggestion. Nothing is saved until you confirm. Accounts left at &quot;Not sure yet&quot; stay
             unclassified.
           </p>
+          {canAsk && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button variant="secondary" onClick={askModel} disabled={isAsking || isSaving} className="shrink-0">
+                {isAsking ? "Asking the AI..." : "Suggest with AI"}
+              </Button>
+              <span className="text-xs text-muted">Sends the names of these accounts to the AI provider.</span>
+            </div>
+          )}
+          {answer && (
+            <Alert variant={answer.failed ? "error" : "info"}>{answer.text}</Alert>
+          )}
           {summary && <Alert variant="error">{summary}</Alert>}
           <ul className="divide-y divide-[var(--border)]">
             {accounts.map((account) => (
@@ -150,7 +184,7 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
       <div className="flex gap-3 pt-4">
         <button type="button" onClick={onClose} className="btn-secondary flex-1">Close</button>
         {accounts.length > 0 && (
-          <Button onClick={confirmChosen} disabled={isSaving || chosen.length === 0} className="flex-1">
+          <Button onClick={confirmChosen} disabled={isSaving || isAsking || chosen.length === 0} className="flex-1">
             {isSaving ? "Saving..." : `Confirm ${countOf(chosen.length)}`}
           </Button>
         )}

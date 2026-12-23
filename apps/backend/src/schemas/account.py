@@ -36,6 +36,13 @@ class OpeningBalanceReadinessResponse(BaseModel):
     earliest_activity_date: date | None = None
 
 
+class AccountNatureSuggestionResponse(BaseModel):
+    """What one request for model suggestions did. No account is classified by it."""
+
+    asked: int
+    suggested: int
+
+
 class AccountResponse(AccountBase, BaseResponse):
     id: UUID
     user_id: UUID
@@ -54,6 +61,7 @@ __all__ = [
     "AccountBase",
     "AccountCreate",
     "AccountListResponse",
+    "AccountNatureSuggestionResponse",
     "AccountResponse",
     "AccountType",
     "AccountUpdate",

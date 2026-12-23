@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountType
+from src.llm import clean_user_text
 from src.reconciliation.base.category_table import CATEGORY_TABLE, TransactionCategory
 
 # Raise this version in the same change that edits a template, a definition of the category table, the sentence on the
@@ -28,15 +28,8 @@ _FEW_SHOT_HEADER = (
 _FEW_SHOT_END = "\nEnd of user correction examples.\n"
 
 
-#: The longest user text of one field, and the most accounts of one request.
-USER_TEXT_LIMIT = 80
+#: The most accounts of one request.
 OWN_ACCOUNT_LIMIT = 20
-
-
-def clean_user_text(value: object) -> str:
-    """Text that a user or a statement wrote, as data: one line, no control character, no email, capped."""
-    printable = "".join(" " if unicodedata.category(char).startswith("C") else char for char in str(value))
-    return _EMAIL.sub("<EMAIL>", " ".join(printable.split()))[:USER_TEXT_LIMIT]
 
 
 @dataclass(frozen=True, slots=True)

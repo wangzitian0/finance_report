@@ -5,8 +5,8 @@
 
 - API title: `Finance Report API`
 - API version: `contract`
-- Endpoint count: `105`
-- Schema count: `260`
+- Endpoint count: `106`
+- Schema count: `261`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 
@@ -15,7 +15,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | Group | Endpoints |
 |---|---:|
 | `Observability` | 1 |
-| `accounts` | 6 |
+| `accounts` | 7 |
 | `auth` | 4 |
 | `chat` | 4 |
 | `journal-entries` | 6 |
@@ -41,6 +41,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 |---|---|---|---|---|---|---|
 | `GET` | `/accounts` | yes | `account_type` (query), `is_active` (query), `include_balance` (query), `limit` (query), `offset` (query) | - | `200` `ListResponse_AccountResponse_` | List Accounts |
 | `POST` | `/accounts` | yes | - | `AccountCreate` | `201` `AccountResponse` | Create Account |
+| `POST` | `/accounts/nature-suggestions` | yes | - | - | `200` `AccountNatureSuggestionResponse` | Suggest Account Natures |
 | `GET` | `/accounts/opening-balance-readiness` | yes | - | - | `200` `OpeningBalanceReadinessResponse` | Get Opening Balance Readiness Status |
 | `POST` | `/accounts/opening-balances` | yes | - | `OpeningBalanceRequest` | `201` `JournalEntryResponse` | Post Opening Balances |
 | `PUT` | `/accounts/{account_id}` | yes | `account_id`* (path) | `AccountUpdate` | `200` `AccountResponse` | Update Account |
