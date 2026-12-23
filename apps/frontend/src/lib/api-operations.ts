@@ -101,6 +101,7 @@ export const API_OPERATIONS = {
   "run_reconciliation_reconciliation_runs_post": { method: "POST", path: "/api/reconciliation/runs" },
   "run_stage2_checks_reconciliation_consistency_checks_runs_post": { method: "POST", path: "/api/reconciliation/consistency-checks/runs" },
   "submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post": { method: "POST", path: "/api/reconciliation/unmatched/{txn_id}/reviewed-dispositions" },
+  "suggest_account_natures_accounts_nature_suggestions_post": { method: "POST", path: "/api/accounts/nature-suggestions" },
   "suggestions_chat_suggestions_get": { method: "GET", path: "/api/chat/suggestions" },
   "sync_fx_endpoint_pricing_fx_syncs_post": { method: "POST", path: "/api/pricing/fx/syncs" },
   "sync_stocks_endpoint_pricing_stocks_syncs_post": { method: "POST", path: "/api/pricing/stocks/syncs" },

@@ -285,6 +285,16 @@ async def resolve_cash_flow_custody_ids(
     return None
 
 
+async def read_account_institutions(db: AsyncSession, user_id: UUID) -> dict[UUID, str]:
+    """The institution whose statements each account of ``user_id`` holds, for the accounts that hold one."""
+    rows = await db.execute(
+        select(BankCustodyBinding.account_id, BankCustodyBinding.institution)
+        .where(BankCustodyBinding.user_id == user_id)
+        .order_by(BankCustodyBinding.account_id, BankCustodyBinding.id)
+    )
+    return {account_id: institution for account_id, institution in rows}
+
+
 _CUSTODY_ACCOUNT_CODES = ("AUTO-BANK", "AUTO-CARD")
 
 

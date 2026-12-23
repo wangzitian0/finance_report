@@ -16,6 +16,7 @@ const api = vi.mocked(apiOperation);
 const LIST = "list_accounts_accounts_get";
 const CREATE = "create_account_accounts_post";
 const UPDATE = "update_account_accounts__account_id__put";
+const SUGGEST = "suggest_account_natures_accounts_nature_suggestions_post";
 const READINESS = "get_opening_balance_readiness_status_accounts_opening_balance_readiness_get";
 const QUESTION = "What is this account?";
 
@@ -31,7 +32,11 @@ const CAPITAL = account({ id: "a3", name: "Capital", type: "EQUITY", suggested_n
 const SALARY = account({ id: "a4", name: "Salary", type: "INCOME", nature: "operating_income" });
 
 /** A server that stores the confirmed natures, so a refetch shows what was saved. */
-function serveAccounts(accounts: Account[], rejected: Record<string, string> = {}) {
+function serveAccounts(
+  accounts: Account[],
+  rejected: Record<string, string> = {},
+  model: Record<string, Account["suggested_nature"]> | Error = {},
+) {
   const stored = accounts.map((item) => ({ ...item }));
   api.mockImplementation((async (operation: string, request?: unknown) => {
     if (operation === READINESS) return { needs_opening_balance: false };
@@ -42,6 +47,12 @@ function serveAccounts(accounts: Account[], rejected: Record<string, string> = {
       const row = stored.find((item) => item.id === path.account_id)!;
       Object.assign(row, body);
       return row;
+    }
+    if (operation === SUGGEST) {
+      // The server stores the answers of the model as suggestions; no account is classified by them.
+      if (model instanceof Error) throw model;
+      for (const [id, nature] of Object.entries(model)) stored.find((item) => item.id === id)!.suggested_nature = nature;
+      return { asked: stored.filter((item) => !item.nature).length, suggested: Object.keys(model).length };
     }
     throw new Error(`Unexpected operation ${operation}`);
   }) as never);
@@ -231,6 +242,75 @@ describe("unclassified accounts", () => {
     serveAccounts([CAPITAL]);
     fireEvent.click(screen.getByRole("button", { name: "Confirm 1 account" }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("1 account confirmed", "success"));
+  });
+});
+
+describe("suggestions of the model", () => {
+  const ask = () => fireEvent.click(screen.getByRole("button", { name: "Suggest with AI" }));
+
+  async function openDialog() {
+    render(<UnclassifiedAccounts />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Review / }));
+  }
+
+  it("asks only on a click, pre-selects the answers and saves only what the person confirms", async () => {
+    serveAccounts([SAVINGS, VISA], {}, { a2: "loan" });
+    await openDialog();
+    expect(api.mock.calls.filter(([operation]) => String(operation) === SUGGEST)).toEqual([]);
+
+    ask();
+
+    await waitFor(() => expect(screen.getByLabelText("What is Visa?")).toHaveValue("loan"));
+    expect(screen.getByText("The AI made 1 suggestion. Check it before you confirm.")).toBeInTheDocument();
+    expect(updates()).toEqual([]);
+
+    choose("What is Visa?", "credit_card");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm 2 accounts" }));
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("2 accounts confirmed", "success"));
+    expect(updates().map(([, request]) => request)).toEqual([
+      { path: { account_id: "a1" }, body: { nature: "cash" } },
+      { path: { account_id: "a2" }, body: { nature: "credit_card" } },
+    ]);
+  });
+
+  it("keeps a choice that the person made before the answer arrived", async () => {
+    serveAccounts([VISA], {}, { a2: "loan" });
+    await openDialog();
+    choose("What is Visa?", "credit_card");
+
+    ask();
+
+    expect(await screen.findByText(/The AI made 1 suggestion/)).toBeInTheDocument();
+    expect(screen.getByLabelText("What is Visa?")).toHaveValue("credit_card");
+  });
+
+  it("says that the model could not tell", async () => {
+    serveAccounts([VISA]);
+    await openDialog();
+
+    ask();
+
+    expect(await screen.findByText("The AI could not tell what these accounts are.")).toBeInTheDocument();
+  });
+
+  it("shows why the model gave no answer and leaves the choices", async () => {
+    serveAccounts([SAVINGS], {}, new Error("Model call failed (timeout): slow"));
+    await openDialog();
+
+    ask();
+
+    expect(await screen.findByText("Model call failed (timeout): slow")).toBeInTheDocument();
+    expect(screen.getByLabelText("What is DBS Savings?")).toHaveValue("cash");
+    expect(screen.getByRole("button", { name: "Suggest with AI" })).toBeEnabled();
+  });
+
+  it("offers nothing to ask when only equity accounts are unclassified", async () => {
+    serveAccounts([CAPITAL]);
+    await openDialog();
+
+    expect(screen.getByLabelText("What is Capital?")).toHaveValue("owner_equity");
+    expect(screen.queryByRole("button", { name: "Suggest with AI" })).not.toBeInTheDocument();
   });
 });
 

@@ -192,6 +192,8 @@ if TYPE_CHECKING:
         validate_manual_journal_entry_for_post,
         void_journal_entry,
         void_linked_fx_settlement_entries,
+        NatureSuggestionOutcome,
+        suggest_natures_with_model,
     )
     from src.ledger.splits import (
         calculate_reconciliation_adjustment,
@@ -199,6 +201,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ACCOUNT_TYPE_BY_NATURE",
+    "NatureSuggestionOutcome",
+    "suggest_natures_with_model",
     "AccountNature",
     "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
     "DEFAULT_BASE_CURRENCY",
@@ -466,7 +470,9 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "worst_confidence_tier",
     ),
     "src.ledger.extension": (
+        "NatureSuggestionOutcome",
         "active_journal_entry_filter",
+        "suggest_natures_with_model",
         "has_opening_position_journal",
         "list_opening_positions",
         "AccountNotFoundError",

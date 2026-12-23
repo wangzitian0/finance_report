@@ -194,8 +194,24 @@ def _classify_row(row: dict[str, Any]) -> tuple[str, str]:
     return ("OTHER_INCOME", "Default income") if money_in else ("OTHER_EXPENSE", "Default expense")
 
 
+def _account_nature(name: str) -> str | None:
+    """What the stubbed model says an account is, from words that no rule of the product reads."""
+    lowered = name.lower()
+    if "instalment" in lowered:
+        return "loan"
+    if "endowment" in lowered:
+        return "retirement_and_insurance"
+    return None
+
+
 def build_stub_content(prompt_text: str, picture: dict[str, Any] | None = None) -> str:
     """Return structured JSON (extraction or classification) or chat text based on prompt context."""
+    if "Say what each account of one person holds" in prompt_text:
+        accounts = [json.loads(line) for line in prompt_text.splitlines() if _INDEX_LINE_RE.match(line)]
+        return json.dumps(
+            [{"index": row["index"], "nature": _account_nature(str(row.get("name") or ""))} for row in accounts]
+        )
+
     if "Classify each personal-finance transaction" in prompt_text:
         proposals: list[dict[str, Any]] = []
         for line in prompt_text.splitlines():

@@ -31,6 +31,7 @@ from src.ledger.extension.anchored_posting import (
 from src.ledger.extension.contribution import list_journal_contributions
 from src.ledger.extension.currencies import used_currencies
 from src.ledger.extension.fx_revaluation import RevaluationError, calculate_unrealized_fx_gains
+from src.ledger.extension.nature_suggestion import NatureSuggestionOutcome, suggest_natures_with_model
 from src.ledger.extension.opening_positions import has_opening_position_journal, list_opening_positions
 from src.ledger.extension.post import post_entry
 from src.ledger.extension.read_ports import (
@@ -128,6 +129,8 @@ from src.ledger.extension.repository import (
 )
 
 __all__ = [
+    "NatureSuggestionOutcome",
+    "suggest_natures_with_model",
     "aggregate_account_balances_sql",
     "aggregate_category_breakdown_buckets",
     "aggregate_net_income_buckets",

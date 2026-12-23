@@ -374,6 +374,12 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
+        "test_account_nature_suggestion_journey.py",
+        (NEEDS_LOCAL_LLM_STUB,),
+        "PR CI UC-03 proof (#3508): stubbed model suggests an account's nature, the person confirms it.",
+        frontend_paths=("apps/frontend/src/components/accounts/",),
+    ),
+    _e2e(
         "test_mobile_picture_capture_journey.py",
         (NEEDS_LOCAL_LLM_STUB,),
         "PR CI UC-12 proof: phone camera input -> stubbed model reads that picture -> review -> approve.",

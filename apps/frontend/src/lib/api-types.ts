@@ -35,6 +35,7 @@ type _P<T> = { parameters: _NP } & T & Partial<Record<Exclude<_M, keyof T>, neve
 
 export interface paths {
   "/accounts": _P<{ get: _O["list_accounts_accounts_get"]; post: _O["create_account_accounts_post"] }>;
+  "/accounts/nature-suggestions": _P<{ post: _O["suggest_account_natures_accounts_nature_suggestions_post"] }>;
   "/accounts/opening-balance-readiness": _P<{ get: _O["get_opening_balance_readiness_status_accounts_opening_balance_readiness_get"] }>;
   "/accounts/opening-balances": _P<{ post: _O["post_opening_balances_accounts_opening_balances_post"] }>;
   "/accounts/{account_id}": _P<{ put: _O["update_account_accounts__account_id__put"]; delete: _O["delete_account_accounts__account_id__delete"] }>;
@@ -194,6 +195,10 @@ export interface components {
       total: string;
     };
     AccountNature: "cash" | "cash_in_transit" | "listed_security" | "fund" | "restricted_compensation" | "property" | "investment_property" | "retirement_and_insurance" | "receivable" | "other_asset" | "tax_receivable" | "credit_card" | "loan" | "mortgage" | "tax_payable" | "other_liability" | "opening_balance" | "unexplained_gap" | "owner_equity" | "valuation_reserve" | "operating_income" | "interest_income" | "dividend_income" | "investment_gain" | "fx_gain" | "operating_expense" | "interest_expense" | "investment_fee" | "withholding_tax" | "investment_loss" | "fx_loss";
+    AccountNatureSuggestionResponse: {
+      asked: number;
+      suggested: number;
+    };
     AccountResponse: {
       balance?: string | null;
       code?: string | null;
@@ -2008,6 +2013,7 @@ export interface operations {
     responses: _R<_S["ListResponse_AccountResponse_"]>;
   };
   create_account_accounts_post: _Op<_S["AccountResponse"], _NP, _S["AccountCreate"], 201>;
+  suggest_account_natures_accounts_nature_suggestions_post: _OpN<_S["AccountNatureSuggestionResponse"]>;
   get_opening_balance_readiness_status_accounts_opening_balance_readiness_get: _OpN<_S["OpeningBalanceReadinessResponse"]>;
   post_opening_balances_accounts_opening_balances_post: _Op<_S["JournalEntryResponse"], _NP, _S["OpeningBalanceRequest"], 201>;
   update_account_accounts__account_id__put: {
