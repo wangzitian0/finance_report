@@ -500,13 +500,6 @@ CHAIN_RETIRED_VOID_REASON = "All statements for account retired or rejected"
 _SYSTEM_VOID_REASONS = (OPENING_SUPERSEDED_VOID_REASON, CHAIN_SUPERSEDED_VOID_REASON, CHAIN_RETIRED_VOID_REASON)
 
 
-def _voided_by_a_person() -> tuple:
-    return (
-        JournalEntry.status == JournalEntryStatus.VOID,
-        func.coalesce(JournalEntry.void_reason, "").notin_(_SYSTEM_VOID_REASONS),
-    )
-
-
 async def list_gap_plug_lines_voided_by_a_person(
     db: AsyncSession,
     *,
@@ -522,7 +515,8 @@ async def list_gap_plug_lines_voided_by_a_person(
             .where(
                 JournalEntry.user_id == user_id,
                 JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                *_voided_by_a_person(),
+                JournalEntry.status == JournalEntryStatus.VOID,
+                func.coalesce(JournalEntry.void_reason, "").notin_(_SYSTEM_VOID_REASONS),
                 JournalLine.account_id == account_id,
                 JournalLine.event_type == event_type,
             )
@@ -547,21 +541,30 @@ async def opening_balance_voided_by_a_person(
     amount: Decimal,
     currency: str,
 ) -> bool:
-    """A person voided the opening balance entry of exactly this account, date, amount and currency."""
-    found = await db.scalar(
-        select(OpeningPositionRecord.id)
-        .join(JournalEntry, JournalEntry.id == OpeningPositionRecord.journal_entry_id)
-        .where(
-            OpeningPositionRecord.user_id == user_id,
-            OpeningPositionRecord.account_id == account_id,
-            OpeningPositionRecord.effective_date == effective_date,
-            OpeningPositionRecord.amount == amount,
-            OpeningPositionRecord.currency == currency,
-            *_voided_by_a_person(),
+    """The last opening entry with this account, date, amount and currency was voided by a person.
+
+    The latest record decides: a user who set the same opening again after voiding it has it back.
+    """
+    latest = (
+        await db.execute(
+            select(JournalEntry.status, JournalEntry.void_reason)
+            .join(OpeningPositionRecord, OpeningPositionRecord.journal_entry_id == JournalEntry.id)
+            .where(
+                OpeningPositionRecord.user_id == user_id,
+                OpeningPositionRecord.account_id == account_id,
+                OpeningPositionRecord.effective_date == effective_date,
+                OpeningPositionRecord.amount == amount,
+                OpeningPositionRecord.currency == currency,
+            )
+            .order_by(OpeningPositionRecord.version.desc())
+            .limit(1)
         )
-        .limit(1)
+    ).first()
+    return (
+        latest is not None
+        and latest.status == JournalEntryStatus.VOID
+        and (latest.void_reason or "") not in _SYSTEM_VOID_REASONS
     )
-    return found is not None
 
 
 async def list_active_account_movement_lines_between(

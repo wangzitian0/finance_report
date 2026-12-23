@@ -54,6 +54,7 @@ from src.ledger import (
     CHAIN_RETIRED_VOID_REASON,
     CHAIN_SUPERSEDED_VOID_REASON,
     NON_CASH_ASSET_CODES,
+    OpeningPosition,
     AccountLike,
     AccountType,
     Direction,
@@ -684,6 +685,16 @@ async def _active_gap_plug_entries_for_account(
     )
 
 
+async def _is_statement_import_opening(db: AsyncSession, position: OpeningPosition) -> bool:
+    """The statement chain derived this opening position. One that the user set is not."""
+    if position.source_decision is not None:
+        return True
+    if position.journal_entry_id is None:
+        return False
+    entry = await get_journal_entry_by_id(db, position.journal_entry_id)
+    return entry is not None and entry.memo == "Opening balance (statement import)"
+
+
 def _gap_boundaries(s_prev: StatementSummary, s_next: StatementSummary) -> tuple[str, str]:
     """The period boundaries that name a cross-period gap, as the plug tags store them."""
     return (
@@ -915,10 +926,7 @@ async def reconcile_account_statement_chain(
             )
             changed = True
         if existing_opening is not None and existing_opening.journal_entry_id is not None:
-            entry_obj = await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
-            if existing_opening.source_decision is not None or (
-                entry_obj is not None and entry_obj.memo == "Opening balance (statement import)"
-            ):
+            if await _is_statement_import_opening(db, existing_opening):
                 await _void_reconciled_entry(
                     db,
                     existing_opening.journal_entry_id,
@@ -940,18 +948,11 @@ async def reconcile_account_statement_chain(
 
     need_opening_post = True
     allow_supersede = False
+    existing_is_derived = existing_opening is not None and await _is_statement_import_opening(db, existing_opening)
     if existing_opening is not None:
         if existing_opening.state != "authoritative":
             raise ValidationFailedError("Opening balance authority needs review")
         if existing_opening.effective_date < earliest.period_start:
-            existing_entry_obj = (
-                await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
-                if existing_opening.journal_entry_id is not None
-                else None
-            )
-            is_statement_import_opening = existing_opening.source_decision is not None or (
-                existing_entry_obj is not None and existing_entry_obj.memo == "Opening balance (statement import)"
-            )
             inactive_at_existing = await db.scalar(
                 select(StatementSummary.id)
                 .where(
@@ -971,7 +972,7 @@ async def reconcile_account_statement_chain(
                     period_start_filter=existing_opening.effective_date,
                 )
                 inactive_at_existing = inactive_secondary[0].id if inactive_secondary else None
-            if is_statement_import_opening and inactive_at_existing is not None:
+            if existing_is_derived and inactive_at_existing is not None:
                 allow_supersede = True
             else:
                 need_opening_post = False
@@ -986,19 +987,30 @@ async def reconcile_account_statement_chain(
                 )
 
     # An opening balance that a person voided stays removed: approval does not post the same one again.
-    if (
-        need_opening_post
-        and existing_opening is None
-        and await opening_balance_voided_by_a_person(
-            db,
-            user_id=user_id,
-            account_id=account_id,
-            effective_date=earliest.period_start,
-            amount=to_money(earliest_opening),
-            currency=currency,
-        )
+    if need_opening_post and await opening_balance_voided_by_a_person(
+        db,
+        user_id=user_id,
+        account_id=account_id,
+        effective_date=earliest.period_start,
+        amount=to_money(earliest_opening),
+        currency=currency,
     ):
         need_opening_post = False
+        # An opening that the chain derived from a statement that is no longer the earliest still goes.
+        # One that the user set stays.
+        if (
+            existing_is_derived
+            and existing_opening.journal_entry_id is not None
+            and existing_opening.effective_date != earliest.period_start
+        ):
+            await _void_reconciled_entry(
+                db,
+                existing_opening.journal_entry_id,
+                user_id=user_id,
+                base_currency=base_currency,
+                reason=CHAIN_SUPERSEDED_VOID_REASON,
+            )
+            changed = True
 
     if need_opening_post:
         remaining_plugs: list[JournalLineEntryPairView] = []
