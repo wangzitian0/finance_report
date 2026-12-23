@@ -71,6 +71,7 @@ from src.extraction.base.run_vocabulary import (
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
     AtomicPositionFact,
+    AtomicOutflow,
     AtomicTransactionAnomalyMetrics,
     AtomicTransactionView,
     StatementConfidenceRow,
@@ -348,6 +349,7 @@ __all__ = [
     "AssetType",
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
+    "AtomicOutflow",
     "AtomicTransactionAnomalyMetrics",
     "AtomicTransactionView",
     "BankStatementStatus",

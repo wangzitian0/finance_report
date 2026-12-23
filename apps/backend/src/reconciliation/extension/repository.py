@@ -6,23 +6,26 @@ from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction import (
     AtomicTransactionView,
+    get_atomic_transactions_by_ids,
     list_effective_atomic_transactions,
     lock_atomic_transaction,
     lock_atomic_transactions,
+    resolve_custody_accounts_for_transactions,
 )
 from src.ledger import (
     JournalEntryLike,
     JournalEntryStatus,
     list_owned_journal_entries_by_ids,
-    list_unreconciled_journal_candidates,
+    list_journal_match_candidates,
     posted_statement_source_ids_subquery,
 )
+from src.reconciliation.base.entry_claims import EntryClaims
 from src.reconciliation.base.repository import RELEASED_BY_VOID, ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
@@ -46,6 +49,27 @@ async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> se
         )
     )
     return set(rows)
+
+
+def _live_journal_match() -> tuple[ColumnElement[bool], ...]:
+    """A match that holds its journal entry: a suggestion or an accepted match, not rejected or replaced."""
+    return (
+        ReconciliationMatch.disposition_kind == DispositionKind.JOURNAL_MATCH,
+        ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+        ReconciliationMatch.superseded_by_id.is_(None),
+    )
+
+
+async def statement_account_ids(
+    db: AsyncSession, transactions: Sequence[AtomicTransactionView], *, user_id: UUID
+) -> dict[UUID, UUID]:
+    """The account of each row's statement, where that account holds the row's currency."""
+    accounts = await resolve_custody_accounts_for_transactions(db, transactions, user_id=user_id)
+    return {
+        txn.id: account.id
+        for txn in transactions
+        if (account := accounts.get(txn.id)) is not None and account.currency.upper() == txn.currency.upper()
+    }
 
 
 # The entries a person typed in: nothing ties one to a statement row, so it can be that row.
@@ -113,23 +137,47 @@ class SqlReconciliationRepository(ReconciliationRepository):
         end_date: date,
         source_types: Sequence[JournalEntrySourceType] | None = None,
     ) -> list[JournalEntryLike]:
-        claimed_journal_entries = (
+        matched_entry_ids = (
             select(ReconciliationMatchJournalEntry.journal_entry_id)
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-            .where(
-                ReconciliationMatch.disposition_kind == DispositionKind.JOURNAL_MATCH,
-                ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
-                ReconciliationMatch.superseded_by_id.is_(None),
-            )
+            .where(*_live_journal_match())
         )
-        return await list_unreconciled_journal_candidates(
+        return await list_journal_match_candidates(
             self._db,
             user_id=user_id,
             start_date=start_date,
             end_date=end_date,
-            exclude_entry_ids_query=claimed_journal_entries,
+            matched_entry_ids_query=matched_entry_ids,
             source_types=source_types,
         )
+
+    async def load_entry_claims(self, *, user_id: UUID, entries: Sequence[JournalEntryLike]) -> EntryClaims:
+        if not entries:
+            return EntryClaims()
+        matched = (
+            await self._db.execute(
+                select(ReconciliationMatchJournalEntry.journal_entry_id, ReconciliationMatch.atomic_txn_id)
+                .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
+                .where(
+                    ReconciliationMatchJournalEntry.journal_entry_id.in_([entry.id for entry in entries]),
+                    *_live_journal_match(),
+                )
+            )
+        ).all()
+        sources = {entry.id: entry.source_id for entry in entries if entry.source_id is not None}
+        # A source id that names no transaction (an opening balance, a trade) claims nothing.
+        transactions = await get_atomic_transactions_by_ids(
+            self._db, {txn_id for _, txn_id in matched if txn_id} | set(sources.values()), user_id=user_id
+        )
+        accounts = await statement_account_ids(self._db, list(transactions.values()), user_id=user_id)
+        claims = EntryClaims(
+            posted_from={
+                str(entry_id): (txn_id, accounts[txn_id]) for entry_id, txn_id in sources.items() if txn_id in accounts
+            }
+        )
+        for entry_id, txn_id in matched:
+            claims.hold([str(entry_id)], accounts.get(txn_id))
+        return claims
 
     async def transactions_with_a_match(self, txn_ids: Sequence[UUID]) -> set[UUID]:
         result = await self._db.execute(

@@ -23,17 +23,22 @@ from src.extraction import (
     lock_atomic_transaction,
 )
 from src.ledger import (
+    JournalEntryStatus,
     get_owned_account_or_none,
     list_non_void_entry_ids_for_transaction,
+    list_owned_journal_entries_by_ids,
     void_journal_entry,
     void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
+from src.reconciliation.base.errors import SharedEntryCorrectionError
+from src.reconciliation.base.types import ReconciliationStatus
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.correction import CorrectionLog
+from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationMatchJournalEntry
 
 logger = get_logger(__name__)
 
@@ -48,6 +53,49 @@ async def _resolve_statement_for_transaction(
     """Resolve the parent StatementSummary for an AtomicTransaction."""
     doc_ids = await list_atomic_txn_source_document_ids(db, txn)
     return await find_statement_for_document_ids(db, user_id, doc_ids, for_update=for_update)
+
+
+async def _refuse_to_void_more_than_the_row(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
+    """Refuse a correction that would void an entry which one category cannot replace.
+
+    The correction voids the entries of the row and the entries that its match holds, then posts this row alone to one
+    counter account. That loses the other accounts of a split entry, and it takes away the other side of an entry that
+    is also another statement row: the row it was posted from, or a row that a match holds it for.
+    """
+    entry_ids = set(await list_non_void_entry_ids_for_transaction(db, user_id=user_id, transaction_id=transaction_id))
+    live = (
+        ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+        ReconciliationMatch.superseded_by_id.is_(None),
+    )
+    matched = await db.scalars(
+        select(ReconciliationMatch.journal_entry_ids).where(ReconciliationMatch.atomic_txn_id == transaction_id, *live)
+    )
+    entry_ids.update(UUID(entry_id) for held in matched for entry_id in held or [])
+    entries = [
+        entry
+        for entry in await list_owned_journal_entries_by_ids(
+            db, user_id=user_id, entry_ids=entry_ids, include_lines=True
+        )
+        if entry.status != JournalEntryStatus.VOID
+    ]
+    held_by_another_row = await db.scalar(
+        select(ReconciliationMatch.id)
+        .join(ReconciliationMatchJournalEntry, ReconciliationMatchJournalEntry.match_id == ReconciliationMatch.id)
+        .where(
+            ReconciliationMatchJournalEntry.journal_entry_id.in_([entry.id for entry in entries]),
+            ReconciliationMatch.atomic_txn_id != transaction_id,
+            *live,
+        )
+        .limit(1)
+    )
+    # A source id can also name something that is not a row (a trade); voiding that entry here is no better.
+    posted_from_something_else = any(entry.source_id not in (None, transaction_id) for entry in entries)
+    if held_by_another_row or posted_from_something_else or any(len(entry.lines) > 2 for entry in entries):
+        raise SharedEntryCorrectionError(
+            "One category cannot replace the journal entry of this transaction: the entry is split over several "
+            "accounts, or it also records something else, such as a row of another statement. Void the entry in the "
+            "journal, then decide this transaction again."
+        )
 
 
 async def record_correction(
@@ -79,6 +127,9 @@ async def record_correction(
     # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
     statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
     await lock_atomic_transaction(db, transaction_id, user_id=user_id)
+    # Before any change: a refused correction leaves no trace.
+    if statement is not None and statement.status == BankStatementStatus.APPROVED:
+        await _refuse_to_void_more_than_the_row(db, user_id=user_id, transaction_id=transaction_id)
 
     from src.reconciliation.extension.transaction_classification import (
         apply_user_transaction_correction,

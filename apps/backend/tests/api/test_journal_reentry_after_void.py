@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import AccountType, JournalEntryStatus, calculate_account_balance, list_opening_positions
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
@@ -466,3 +467,227 @@ async def test_a_repeated_approval_posts_no_voided_row(client: AsyncClient, db, 
 
     assert await _live_entries(db, JournalEntry.source_id == txn_id) == []
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
+
+
+@pytest.mark.parametrize("second_account", ["Dining", "Travel"], ids=["same-answer", "corrected-answer"])
+async def test_a_row_confirmed_in_review_can_be_confirmed_again_after_a_void(
+    client: AsyncClient, db, test_user, second_account
+):
+    bank = await create_statement_account(db, test_user.id, "Confirm Bank")
+    accounts = {
+        name: Account(user_id=test_user.id, name=name, type=AccountType.EXPENSE, currency="SGD")
+        for name in ("Dining", "Travel")
+    }
+    db.add_all(accounts.values())
+    bank_id, user_id = bank.id, test_user.id
+    await db.flush()
+    ids = {name: str(account.id) for name, account in accounts.items()}
+    _statement_id, txn_id = await _statement(
+        db, user_id, bank_id, "hash_confirm_again", 1, "100.00", "70.00", "Unlabeled movement", "30.00"
+    )
+
+    async def _confirm(account: str) -> str:
+        response = await client.post(
+            f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+            json={"intent": "expense", "counter_account_id": ids[account], "category": account, "rationale": "Receipt"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    first = await _confirm("Dining")
+    await _void(client, first)
+    await db.rollback()
+
+    second = await _confirm(second_account)
+
+    assert second != first
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-30.00")
+    live = await _live_entries(db, JournalEntry.source_id == txn_id)
+    assert [str(entry_id) for entry_id, _decision in live] == [second]
+
+
+AUTO_FILL = {"create_account_if_missing": False, "auto_fill_default_categories": True}
+
+
+async def _approve_with_auto_fill(client: AsyncClient, statement_id) -> None:
+    response = await client.post(f"/statements/{statement_id}/approvals", json=AUTO_FILL)
+    assert response.status_code == 200, response.text
+
+
+async def _two_rows_in_review(db: AsyncSession, user_id, file_hash: str) -> tuple:
+    """A statement still in review: 30.00 and 12.00 out of an account that opens at 100.00."""
+    bank = await create_statement_account(db, user_id, "Fill Bank")
+    statement = build_statement(user_id, file_hash, 88)
+    statement.account_id = bank.id
+    statement.opening_balance, statement.closing_balance = Decimal("100.00"), Decimal("58.00")
+    db.add(statement)
+    await db.flush()
+    rows = [
+        await add_txn(db, statement, txn_date=date(2025, 1, 5), description=name, amount=Decimal(a), direction="OUT")
+        for name, a in (("Unlabeled movement", "30.00"), ("Cafe", "12.00"))
+    ]
+    accounts = [
+        Account(user_id=user_id, name=name, type=AccountType.EXPENSE, currency="SGD") for name in ("Dining", "Travel")
+    ]
+    db.add_all(accounts)
+    await db.flush()
+    ids = bank.id, statement.id, rows[0].id, [str(account.id) for account in accounts]
+    await db.commit()
+    return ids
+
+
+async def _every_entry(db: AsyncSession, user_id) -> list[tuple]:
+    """All journal entries of the user as (source row, status, is a void reversal)."""
+    await db.rollback()
+    rows = await db.execute(
+        select(JournalEntry.source_id, JournalEntry.status, JournalEntry.memo.startswith("VOID:")).where(
+            JournalEntry.user_id == user_id
+        )
+    )
+    return sorted(((source_id, status.value, reversal) for source_id, status, reversal in rows), key=str)
+
+
+async def _nonzero_balances(db: AsyncSession, user_id) -> dict[str, Decimal]:
+    await db.rollback()
+    accounts = (await db.execute(select(Account.id, Account.name).where(Account.user_id == user_id))).all()
+    balances = {name: await calculate_account_balance(db, account_id, user_id) for account_id, name in accounts}
+    return {name: balance for name, balance in balances.items() if balance}
+
+
+@pytest.mark.parametrize("decided", ["one-account", "split", "split-of-a-categorised-row"])
+async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, db, test_user, decided):
+    """Default categories would replace the person's void with a guess. The other rows still post."""
+    user_id = test_user.id
+    _bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{decided}")
+    cafe_id = await db.scalar(select(AtomicTransaction.id).where(AtomicTransaction.description == "Cafe"))
+    if decided == "split-of-a-categorised-row":
+        # The row also carries a category, which the approval on its own would post.
+        await _correct(client, txn_id, "DINING")
+    decision = (
+        {"intent": "expense", "counter_account_id": dining, "category": "Dining", "rationale": "Receipt"}
+        if decided == "one-account"
+        else {
+            "rationale": "Receipt",
+            "legs": [
+                {"account_id": dining, "intent": "expense", "amount": "20.00", "category": "Dining"},
+                {"account_id": travel, "intent": "expense", "amount": "10.00", "category": "Travel"},
+            ],
+        }
+    )
+    reviewed = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)
+    assert reviewed.status_code == 200, reviewed.text
+    await _void(client, reviewed.json()["id"])
+    held = await client.post(f"/statements/{statement_id}/approvals", json=AUTO_FILL)
+
+    assert held.status_code == 409, held.text
+    review = (await client.get(f"/statements/{statement_id}/review")).json()
+    assert (review["status"], review["validation_error"]) == (
+        "parsed",
+        "Economic review required: voided_transaction_needs_decision",
+    )
+    unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
+    assert [row["id"] for row in unmatched] == [str(txn_id)]
+    # The other row is booked. No entry books the voided row, and no opening balance or gap adjustment does.
+    entries = await _every_entry(db, user_id)
+    reversal_source = next(source for source, _status, reversal in entries if reversal)
+    assert entries == sorted(
+        [(cafe_id, "posted", False), (txn_id, "void", False), (reversal_source, "posted", True)], key=str
+    )
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("-12.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+    }
+
+    # The person decides the row again, and the same approval then completes.
+    again = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)
+    assert again.status_code == 200, again.text
+    await _approve_with_auto_fill(client, statement_id)
+
+    assert (await client.get(f"/statements/{statement_id}/review")).json()["validation_error"] is None
+    spent = (
+        {"Dining": Decimal("30.00")}
+        if decided == "one-account"
+        else {"Dining": Decimal("20.00"), "Travel": Decimal("10.00")}
+    )
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("58.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+        "Opening Balance Equity": Decimal("100.00"),
+        **spent,
+    }
+
+
+async def test_a_repeated_auto_fill_approval_posts_no_voided_row(client: AsyncClient, db, test_user):
+    """The same approval twice: the person voided a row in between, and the second one leaves it out."""
+    user_id = test_user.id
+    _bank_id, statement_id, txn_id, _ = await _two_rows_in_review(db, user_id, "hash_fill_twice")
+    await _approve_with_auto_fill(client, statement_id)
+    [(entry_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
+    await _void(client, entry_id)
+    before = await _every_entry(db, user_id)
+
+    await _approve_with_auto_fill(client, statement_id)
+
+    assert await _every_entry(db, user_id) == before
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("88.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+        "Opening Balance Equity": Decimal("100.00"),
+    }
+    unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
+    assert [row["id"] for row in unmatched] == [str(txn_id)]
+
+
+@pytest.mark.parametrize(
+    "target,category", [("split", "DINING"), ("card-match", "OTHER_INCOME")], ids=["split-row", "matched-card-row"]
+)
+async def test_one_category_cannot_replace_a_split_entry(client: AsyncClient, db, test_user, target, category):
+    """A correction would void the entry and post the whole amount to one account. It says so and changes nothing."""
+    user_id = test_user.id
+    bank_id, statement_id, txn_id, (dining, _travel) = await _two_rows_in_review(db, user_id, f"hash_cor_{target}")
+    card = Account(user_id=user_id, name="Card", type=AccountType.LIABILITY, currency="SGD")
+    db.add(card)
+    await db.flush()
+    card_id = card.id
+    await db.commit()
+    reviewed = await client.post(
+        f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+        json={
+            "rationale": "Bank advice",
+            "legs": [
+                {"account_id": str(card_id), "intent": "card_repayment", "amount": "20.00"},
+                {"account_id": dining, "intent": "expense", "amount": "10.00", "category": "Dining"},
+            ],
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    await _approve_with_auto_fill(client, statement_id)
+    corrected_row = txn_id
+    if target == "card-match":
+        receipt = build_statement(user_id, "hash_cor_card_receipt", 88)
+        receipt.account_id, receipt.institution, receipt.account_last4 = card_id, "Card Issuer", "0001"
+        receipt.opening_balance, receipt.closing_balance = Decimal("0.00"), Decimal("20.00")
+        db.add(receipt)
+        await db.flush()
+        row = await add_txn(
+            db, receipt, txn_date=date(2025, 1, 5), description="Received", amount=Decimal("20.00"), direction="IN"
+        )
+        corrected_row, receipt_id = row.id, receipt.id
+        await db.commit()
+        run = await client.post("/reconciliation/runs", json={})
+        assert run.status_code == 200, run.text
+        for suggestion in (await client.get("/reconciliation/pending")).json()["items"]:
+            accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+            assert accepted.status_code == 200, accepted.text
+        await _approve(client, receipt_id)
+    before = await _live_entries(db)
+
+    response = await client.post(
+        "/statements/corrections", json={"transaction_id": str(corrected_row), "corrected_category": category}
+    )
+
+    assert response.status_code == 409, response.text
+    assert "Void the entry in the journal" in response.json()["detail"]
+    assert await _live_entries(db) == before
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")

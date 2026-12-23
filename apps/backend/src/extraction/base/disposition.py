@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -194,6 +195,31 @@ class DispositionCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class DispositionLeg:
+    """One share of a transaction: the account it goes to, what it means, and how much of the money it is."""
+
+    counter_account_id: UUID
+    intent: EconomicIntent
+    category: str | None
+    amount: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SplitDispositionCommand:
+    """One posting whose counter side is several accounts. The custody side stays one line with the whole amount."""
+
+    legs: tuple[DispositionLeg, ...]
+    debit_role: str
+    credit_role: str
+
+    def __post_init__(self) -> None:
+        if len(self.legs) < 2:
+            raise ValueError("a split needs at least two legs")
+        if {self.debit_role, self.credit_role} != {"custody", "counter"}:
+            raise ValueError("command must balance custody and counter roles")
+
+
+@dataclass(frozen=True, slots=True)
 class DispositionDecision:
     transaction_id: UUID
     policy_version: str
@@ -201,7 +227,7 @@ class DispositionDecision:
     intent: EconomicIntent
     category: str | None
     reason_code: str
-    command: DispositionCommand | None
+    command: DispositionCommand | SplitDispositionCommand | None
     pnl_effect: bool
     mode: DispositionMode
 
@@ -211,8 +237,22 @@ class DispositionDecision:
 
     @property
     def semantic_digest(self) -> str:
-        command = None
-        if self.command:
+        command: dict[str, object] | None = None
+        if isinstance(self.command, SplitDispositionCommand):
+            command = {
+                "legs": [
+                    {
+                        "counter_account_id": str(leg.counter_account_id),
+                        "intent": leg.intent.value,
+                        "category": leg.category,
+                        "amount": str(leg.amount),
+                    }
+                    for leg in self.command.legs
+                ],
+                "debit_role": self.command.debit_role,
+                "credit_role": self.command.credit_role,
+            }
+        elif self.command:
             command = {
                 "counter_account_id": str(self.command.counter_account_id),
                 "debit_role": self.command.debit_role,
@@ -343,6 +383,51 @@ class DispositionPolicy:
             "policy_authoritative",
             command,
             proposal.intent in pnl_intents,
+            mode,
+        )
+
+    def decide_split(
+        self,
+        transaction: StatementTransaction,
+        *,
+        legs: Sequence[tuple[IntentProposal, DispositionContext, Decimal]],
+        mode: DispositionMode = DispositionMode.ENFORCE,
+    ) -> DispositionDecision:
+        """Decide a transaction that a person divides over several accounts.
+
+        Each leg passes the rules of a single decision, and the amounts add up to the transaction amount exactly.
+        The decision carries the intent that all legs share, and ``UNKNOWN`` when they differ: the transaction then
+        has no one meaning, and each leg states its own.
+        """
+        decided: list[DispositionLeg] = []
+        pnl_effect = False
+        for proposal, context, amount in legs:
+            decision = self.decide(transaction, proposal=proposal, context=context, mode=mode)
+            if decision.status is not DispositionStatus.AUTHORITATIVE:
+                return decision
+            assert context.counter_account_id is not None  # an authoritative decision has a counter account
+            decided.append(DispositionLeg(context.counter_account_id, decision.intent, decision.category, amount))
+            pnl_effect = pnl_effect or decision.pnl_effect
+        intents = {leg.intent for leg in decided}
+        intent = intents.pop() if len(intents) == 1 else EconomicIntent.UNKNOWN
+        if sum((leg.amount for leg in decided), Decimal("0")) != transaction.amount:
+            return self._review(transaction, intent, "split_amount_mismatch", mode=mode)
+
+        custody_debit = transaction.direction is TransactionDirection.IN
+        command = SplitDispositionCommand(
+            tuple(decided),
+            "custody" if custody_debit else "counter",
+            "counter" if custody_debit else "custody",
+        )
+        return DispositionDecision(
+            transaction.transaction_id,
+            self.version,
+            DispositionStatus.AUTHORITATIVE,
+            intent,
+            None,
+            "policy_authoritative",
+            command,
+            pnl_effect,
             mode,
         )
 

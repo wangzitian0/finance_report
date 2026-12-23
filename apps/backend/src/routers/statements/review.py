@@ -254,6 +254,7 @@ async def approve_statement_stage1(
         preloaded_bank_account=preloaded_account,
         base_currency=await ctx.get_base_currency(),
         expected_source_result_digest=request.expected_source_result_digest if request else None,
+        hold_released_rows=bool(request and request.auto_fill_default_categories),
     )
 
     created_count = _pkg._posting_count_or_conflict(outcome) + auto_filled

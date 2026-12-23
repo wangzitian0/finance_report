@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from src.extraction import (
     DispositionMode,
     DispositionPolicy,
     DispositionStatus,
+    EconomicIntent,
     IntentProposal,
     IntentProposalOrigin,
     StatementSummaryView,
@@ -40,8 +42,22 @@ from src.ledger import (
     lock_anchored_non_void_entry_for_transaction,
     lock_legacy_unproven_source_entry,
 )
-from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
+from src.reconciliation.base import (
+    ReviewedDispositionCommand,
+    ReviewedDispositionError,
+    ReviewedDispositionLeg,
+    ReviewedSplitCommand,
+)
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
+
+# A split leg that moves a balance-sheet account states what moved it on the line, because the transaction as a whole
+# has no single intent. The cash-flow report reads this category.
+_BALANCE_SHEET_LEG_CATEGORIES = {
+    EconomicIntent.LOAN_PRINCIPAL: "LOAN_PRINCIPAL",
+    EconomicIntent.CARD_REPAYMENT: "CARD_REPAYMENT",
+    EconomicIntent.INVESTMENT_PURCHASE: "INVESTMENT_TRADE",
+    EconomicIntent.INVESTMENT_SALE: "INVESTMENT_TRADE",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +68,19 @@ class ReviewedDispositionDependencies:
     disposition_policy: DispositionPolicy
 
 
-def _command_digest(command: ReviewedDispositionCommand) -> str:
+def _command_digest(command: ReviewedDispositionCommand | ReviewedSplitCommand) -> str:
+    if isinstance(command, ReviewedSplitCommand):
+        # The order of the legs is not part of the meaning, so a resend in another order is the same command.
+        legs = sorted(
+            (
+                str(leg.account_id),
+                leg.intent.value,
+                str(leg.amount.quantize(Decimal("0.01"))),
+                leg.category.strip() if leg.category else "",
+            )
+            for leg in command.legs
+        )
+        return canonical_json_digest({"schema_version": "1", "legs": legs, "rationale": command.rationale.strip()})
     payload = {
         "schema_version": "1",
         "intent": command.intent.value,
@@ -160,16 +188,51 @@ async def _lock_txn_statements(db: AsyncSession, *, user_id: UUID, transaction_i
     await lock_effective_transaction_statements(db, user_id, transaction_id)
 
 
+async def _counter_account(db: AsyncSession, *, user_id: UUID, account_id: UUID, currency: str) -> AccountLike:
+    account = await get_owned_account_or_none(db, user_id=user_id, account_id=account_id, for_key_share=True)
+    if account is None:
+        raise ReviewedDispositionError("Counter account not found")
+    if not account.is_active:
+        raise ReviewedDispositionError("Counter account must be active")
+    if account.currency != currency:
+        raise ReviewedDispositionError("Counter account currency must match the transaction currency")
+    return account
+
+
+def _proposal(intent: EconomicIntent, category: str | None, command_digest: str) -> IntentProposal:
+    return IntentProposal(
+        schema_version="1",
+        policy_version="reviewed-disposition-v1",
+        origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
+        intent=intent,
+        category=category.strip() if category else None,
+        confidence=None,
+        evidence=(f"reviewed-command:{command_digest}",),
+    )
+
+
+def _leg_category(leg: ReviewedDispositionLeg) -> str | None:
+    derived = _BALANCE_SHEET_LEG_CATEGORIES.get(leg.intent)
+    if derived is None:
+        return leg.category
+    if leg.category is not None:
+        raise ReviewedDispositionError("Only income, expense, refund and interest legs take a category")
+    return derived
+
+
 async def submit_reviewed_disposition(
     db: AsyncSession,
     *,
     transaction_id: UUID,
     user_id: UUID,
-    command: ReviewedDispositionCommand,
+    command: ReviewedDispositionCommand | ReviewedSplitCommand,
     dependencies: ReviewedDispositionDependencies,
     base_currency: str | None = None,
 ) -> JournalEntryLike:
     """Append one reviewed causal decision and post its single source entry.
+
+    The counter side is one account, or the legs of a split. A row whose entry was voided can be decided again,
+    with the same answer or another one.
 
     Follows the global lock order: StatementSummary -> AtomicTransaction ->
     ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
@@ -195,38 +258,39 @@ async def submit_reviewed_disposition(
     if matched_result.scalar_one_or_none() is not None:
         raise ReviewedDispositionError("Transaction already has a reconciliation match")
 
-    counter_account = await get_owned_account_or_none(
-        db,
-        user_id=user_id,
-        account_id=command.counter_account_id,
-        for_key_share=True,
-    )
-    if counter_account is None:
-        raise ReviewedDispositionError("Counter account not found")
-    if not counter_account.is_active:
-        raise ReviewedDispositionError("Counter account must be active")
-    if counter_account.currency != txn.currency:
-        raise ReviewedDispositionError("Counter account currency must match the transaction currency")
-
     command_digest = _command_digest(command)
-    proposal = IntentProposal(
-        schema_version="1",
-        policy_version="reviewed-disposition-v1",
-        origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
-        intent=command.intent,
-        category=command.category.strip() if command.category else None,
-        confidence=None,
-        evidence=(f"reviewed-command:{command_digest}",),
-    )
-    decision = dependencies.disposition_policy.decide(
-        _statement_transaction(txn),
-        proposal=proposal,
-        context=DispositionContext(
-            counter_account_id=counter_account.id,
-            counter_account_type=counter_account.type.value,
-        ),
-        mode=DispositionMode.ENFORCE,
-    )
+    split_accounts: list[AccountLike] = []
+    counter_account: AccountLike | None = None
+    if isinstance(command, ReviewedSplitCommand):
+        total = sum((leg.amount for leg in command.legs), Decimal("0"))
+        if total != txn.amount:
+            raise ReviewedDispositionError(
+                f"Split amounts add up to {total:.2f}, not the transaction amount {txn.amount:.2f}"
+            )
+        legs = []
+        for leg in command.legs:
+            account = await _counter_account(db, user_id=user_id, account_id=leg.account_id, currency=txn.currency)
+            split_accounts.append(account)
+            context = DispositionContext(counter_account_id=account.id, counter_account_type=account.type.value)
+            legs.append((_proposal(leg.intent, _leg_category(leg), command_digest), context, leg.amount))
+        decision = dependencies.disposition_policy.decide_split(
+            _statement_transaction(txn), legs=legs, mode=DispositionMode.ENFORCE
+        )
+        proposal = _proposal(decision.intent, None, command_digest)
+    else:
+        counter_account = await _counter_account(
+            db, user_id=user_id, account_id=command.counter_account_id, currency=txn.currency
+        )
+        proposal = _proposal(command.intent, command.category, command_digest)
+        decision = dependencies.disposition_policy.decide(
+            _statement_transaction(txn),
+            proposal=proposal,
+            context=DispositionContext(
+                counter_account_id=counter_account.id,
+                counter_account_type=counter_account.type.value,
+            ),
+            mode=DispositionMode.ENFORCE,
+        )
     if decision.status is not DispositionStatus.AUTHORITATIVE or not decision.should_apply:
         if decision.reason_code == "intent_counter_account_conflict":
             raise ReviewedDispositionError("Reviewed intent is incompatible with the counter-account type")
@@ -261,18 +325,18 @@ async def submit_reviewed_disposition(
             None,
         )
         if manual_observation is not None:
-            if manual_observation.evidence_manifest_digest != candidate_record.evidence_manifest_digest:
-                raise ReviewedDispositionError(
-                    "Reviewed disposition is incompatible with the already-recorded decision"
-                )
             existing_entry = await _find_existing_entry(db, user_id=user_id, transaction_id=txn.id)
-            if existing_entry is None:
-                if await _find_legacy_source_entry(db, user_id=user_id, transaction_id=txn.id):
+            if existing_entry is not None:
+                if manual_observation.evidence_manifest_digest != candidate_record.evidence_manifest_digest:
                     raise ReviewedDispositionError(
-                        "A legacy unanchored source journal entry must be corrected or voided before review"
+                        "Reviewed disposition is incompatible with the already-recorded decision"
                     )
-                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
-            return existing_entry
+                return existing_entry
+            if await _find_legacy_source_entry(db, user_id=user_id, transaction_id=txn.id):
+                raise ReviewedDispositionError(
+                    "A legacy unanchored source journal entry must be corrected or voided before review"
+                )
+            # The entry of the recorded decision was voided. This is a new decision, and it supersedes the old one.
 
     if await _find_existing_entry(db, user_id=user_id, transaction_id=txn.id):
         raise ReviewedDispositionError("A source journal entry already exists; reconcile that entry instead")
@@ -305,6 +369,7 @@ async def submit_reviewed_disposition(
             source_type=JournalEntrySourceType.USER_CONFIRMED,
             disposition=decision,
             counter_account=counter_account,
+            split_accounts=split_accounts,
             source_decision=emitted_records[-1],
             trace_emitter=dependencies.trace_emitter,
         )

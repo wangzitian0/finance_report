@@ -69,7 +69,11 @@ from src.reconciliation.extension.disposition_orchestrator import (
     post_named_transfer_legs,
 )
 from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_hand_entries
-from src.reconciliation.extension.repository import posted_statement_source_ids, rows_awaiting_a_match_decision
+from src.reconciliation.extension.repository import (
+    posted_statement_source_ids,
+    rows_awaiting_a_match_decision,
+    void_released_txn_ids,
+)
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
     ensure_statement_cash_account,
@@ -369,7 +373,10 @@ async def auto_fill_default_statement_dispositions(
     if await rows_awaiting_a_match_decision(db, user_id, statement_txn_ids):
         return 0
     found = {match.atomic_txn_id for match in matched}
-    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found]
+    # Only a person's decision posts a row that a void released: a default category would be a guess. The comparison
+    # above still reads it, because the person's own entry may be what replaced the voided one.
+    released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found | released]
     if not unmatched_txns:
         return 0
     txn_ids = [txn.id for txn in unmatched_txns]

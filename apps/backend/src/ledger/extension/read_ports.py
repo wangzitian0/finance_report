@@ -766,26 +766,33 @@ def posted_statement_source_ids_subquery(
     )
 
 
-async def list_unreconciled_journal_candidates(
+async def list_journal_match_candidates(
     db: AsyncSession,
     *,
     user_id: UUID,
     start_date: date,
     end_date: date,
-    exclude_entry_ids_query: Select[tuple[UUID]],
+    matched_entry_ids_query: Select[tuple[UUID]],
     source_types: Sequence[JournalEntrySourceType] | None = None,
 ) -> list[JournalEntryView]:
-    """Return unreconciled, unclaimed journal entry views, without void reversals, with lines and line accounts.
+    """Return the entry views that a statement row can match, with lines and line accounts.
 
-    ``source_types`` keeps only entries from those sources; None keeps every source.
+    Void entries and void reversals are never candidates. A reconciled entry stays a candidate while a journal match
+    holds it, because a match takes one account side of the entry and the other sides are open. ``source_types`` keeps
+    only entries from those sources; None keeps every source.
     """
     query = (
         select(JournalEntry)
         .where(JournalEntry.user_id == user_id)
         .where(JournalEntry.entry_date.between(start_date, end_date))
-        .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
+        .where(JournalEntry.status != JournalEntryStatus.VOID)
         .where(not_void_reversal_filter(JournalEntry))
-        .where(JournalEntry.id.notin_(exclude_entry_ids_query))
+        .where(
+            or_(
+                JournalEntry.status != JournalEntryStatus.RECONCILED,
+                JournalEntry.id.in_(matched_entry_ids_query),
+            )
+        )
         .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
     )
     if source_types is not None:
@@ -959,7 +966,7 @@ __all__ = [
     "list_non_void_processing_entry_ids",
     "list_non_void_source_ids",
     "list_owned_journal_entries_by_ids",
-    "list_unreconciled_journal_candidates",
+    "list_journal_match_candidates",
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",
     "owned_account_ids_subquery",

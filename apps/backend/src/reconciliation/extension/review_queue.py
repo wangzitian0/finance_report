@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import (
+    AtomicTransactionView,
     filter_owned_atomic_transaction_ids,
     get_atomic_transactions_by_ids,
     list_user_atomic_transaction_ids,
@@ -33,6 +34,7 @@ from src.reconciliation.base.errors import (
 from src.reconciliation.base.repository import RELEASED_BY_VOID
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
 from src.reconciliation.extension.entry_reads import entry_bank_side_amount
+from src.reconciliation.extension.repository import statement_account_ids
 from src.reconciliation.extension.matching import (
     sync_reconciliation_matches_journal_entry_links_batch,
 )
@@ -99,6 +101,19 @@ async def _get_locked_pending_match(db: AsyncSession, match_id: UUID | str, user
     return match
 
 
+def _amount_for_row(entry: JournalEntryLike, txn: AtomicTransactionView, account_id: UUID | None) -> Decimal:
+    """What the entry moves for the row: its part on the row's account.
+
+    The account is checked when candidates are chosen. An entry that does not move the account was suggested before
+    the statement had one; a person who accepts it has decided that question, so the amount alone is compared.
+    """
+    if account_id is not None:
+        own = entry_bank_side_amount(entry, txn.direction, currency=txn.currency, account_id=account_id)
+        if own > 0:
+            return own
+    return entry_bank_side_amount(entry, txn.direction, currency=txn.currency)
+
+
 async def accept_pending_matches(db: AsyncSession, matches: Sequence[ReconciliationMatch], *, user_id: UUID) -> int:
     """Accept already-locked pending matches after entry-balance verification.
 
@@ -110,6 +125,7 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
     if not pending:
         return 0
     txns = await get_atomic_transactions_by_ids(db, {m.atomic_txn_id for m in pending})
+    accounts = await statement_account_ids(db, list(txns.values()), user_id=user_id)
     missing_txn_ids = [
         match.atomic_txn_id for match in pending if not match.journal_entry_ids and match.atomic_txn_id in txns
     ]
@@ -162,11 +178,7 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 raise EntryCreationError(
                     "Reconciliation match references a journal entry without current decision authority"
                 )
-            # Direction and amount only. The account is checked when candidates are chosen; a person who accepts a
-            # suggestion made before the statement had an account has decided that question.
-            total_entry_amount = sum(
-                entry_bank_side_amount(entries[i], txn.direction, currency=txn.currency) for i in ids
-            )
+            total_entry_amount = sum(_amount_for_row(entries[i], txn, accounts.get(match.atomic_txn_id)) for i in ids)
             tolerance = max(txn.amount * Decimal("0.01"), Decimal("0.10"))
             if abs(total_entry_amount - txn.amount) > tolerance:
                 raise AmountMismatchError(

@@ -1451,3 +1451,35 @@ async def test_execute_matching_defaults_to_releasing_connection_for_llm(
     assert len(matches) == 1
     assert checked_out_during_llm == [0]
     assert in_tx_during_llm == [False]
+
+
+def test_candidate_pruning_ranks_a_split_entry_by_its_part_on_the_rows_account() -> None:
+    """With more candidates than the cap, a split entry must not be dropped because its total is larger."""
+    card, other, bank = uuid4(), uuid4(), uuid4()
+
+    def entry(*lines: tuple[UUID, Direction, str]) -> JournalEntry:
+        return JournalEntry(
+            id=uuid4(),
+            entry_date=date(2024, 1, 1),
+            lines=[
+                JournalLine(account_id=account, direction=side, amount=Decimal(amount), currency="SGD")
+                for account, side, amount in lines
+            ],
+        )
+
+    split = entry(
+        (card, Direction.DEBIT, "1000.00"), (other, Direction.DEBIT, "2000.00"), (bank, Direction.CREDIT, "3000.00")
+    )
+    near = entry((card, Direction.DEBIT, "1100.00"), (bank, Direction.CREDIT, "1100.00"))
+
+    [kept] = prune_candidates(
+        [near, split],
+        txn_date=date(2024, 1, 1),
+        target_amount=Decimal("1000.00"),
+        currency="SGD",
+        limit=1,
+        direction="IN",
+        account_id=card,
+    )
+
+    assert kept.id == split.id

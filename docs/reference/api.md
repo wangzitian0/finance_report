@@ -6,7 +6,7 @@
 - API title: `Finance Report API`
 - API version: `contract`
 - Endpoint count: `105`
-- Schema count: `259`
+- Schema count: `260`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 

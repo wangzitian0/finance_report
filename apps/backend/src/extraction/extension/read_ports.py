@@ -16,6 +16,7 @@ from sqlalchemy.sql.selectable import ScalarSelect
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
     AtomicPositionFact,
+    AtomicOutflow,
     AtomicTransactionAnomalyMetrics,
     AtomicTransactionView,
     StatementConfidenceRow,
@@ -891,6 +892,7 @@ async def get_atomic_transaction_anomaly_metrics(
     currency: str,
     direction: TransactionDirection,
     description_pattern: str | None = None,
+    outflows_since: date | None = None,
 ) -> AtomicTransactionAnomalyMetrics:
     """Compute historical amount average and merchant frequency counts for anomaly checks."""
     effective_filter = effective_statement_transaction_filter(user_id)
@@ -932,10 +934,28 @@ async def get_atomic_transaction_anomaly_metrics(
             )
         ).scalar_one_or_none() or 0
 
+    prior_outflows: tuple[AtomicOutflow, ...] = ()
+    if outflows_since is not None:
+        rows = await db.execute(
+            select(
+                AtomicTransaction.id,
+                AtomicTransaction.txn_date,
+                AtomicTransaction.amount,
+                AtomicTransaction.description,
+            )
+            .where(effective_filter)
+            .where(AtomicTransaction.currency == currency)
+            .where(AtomicTransaction.direction == TransactionDirection.OUT)
+            .where(AtomicTransaction.txn_date >= outflows_since)
+            .where(AtomicTransaction.txn_date <= txn_date)
+        )
+        prior_outflows = tuple(AtomicOutflow(*row) for row in rows)
+
     return AtomicTransactionAnomalyMetrics(
         avg_amount=avg_amount,
         same_day_desc_count=int(daily_count),
         recent_desc_count=int(history_count),
+        prior_outflows=prior_outflows,
     )
 
 
