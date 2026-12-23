@@ -599,3 +599,52 @@ async def test_a_line_with_a_category_needs_no_nature_on_its_account(client, db:
     )
     assert blocker["count"] == 1
     assert "Day job" in blocker["reason"] and "Cost of borrowing" not in blocker["reason"]
+
+
+@pytest.mark.parametrize("standard", [US, HK])
+async def test_confirming_the_category_nature_of_an_account_moves_no_amount(
+    client, db: AsyncSession, test_user, standard: str
+) -> None:
+    """The blocker leaves out categorized accounts, so their nature must change no amount, for every category."""
+    profit_and_loss = {
+        AccountNature.OPERATING_INCOME: AccountType.INCOME,
+        AccountNature.INTEREST_INCOME: AccountType.INCOME,
+        AccountNature.DIVIDEND_INCOME: AccountType.INCOME,
+        AccountNature.INVESTMENT_GAIN: AccountType.INCOME,
+        AccountNature.FX_GAIN: AccountType.INCOME,
+        AccountNature.OPERATING_EXPENSE: AccountType.EXPENSE,
+        AccountNature.INTEREST_EXPENSE: AccountType.EXPENSE,
+        AccountNature.INVESTMENT_FEE: AccountType.EXPENSE,
+        AccountNature.WITHHOLDING_TAX: AccountType.EXPENSE,
+        AccountNature.INVESTMENT_LOSS: AccountType.EXPENSE,
+        AccountNature.FX_LOSS: AccountType.EXPENSE,
+    }
+    categories = [row for row in CATEGORY_TABLE if row.counterpart_nature in profit_and_loss]
+    assert len(categories) >= 6
+    bank, *others = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        *((row.category.value, profit_and_loss[row.counterpart_nature]) for row in categories),
+    )
+    for index, (row, account) in enumerate(zip(categories, others, strict=True)):
+        income = account.type == AccountType.INCOME
+        debit, credit = (bank, account) if income else (account, bank)
+        # Distinct powers of two, so two misplaced amounts cannot cancel.
+        await _post(
+            db, test_user.id, 2, row.category.value, debit, credit, f"{2**index}.00", category=row.category, on=account
+        )
+    await db.commit()
+    await _choose(client, standard)
+
+    async def amounts() -> tuple[dict[str, str], dict[str, str], dict[str, Any]]:
+        sections = (await _package(client))["sections"]
+        statement = sections["income_statement"]
+        return _amounts(statement, "income"), _amounts(statement, "expenses"), sections["cash_flow"]["summary"]
+
+    unclassified = await amounts()
+    for row, account in zip(categories, others, strict=True):
+        account.nature = row.counterpart_nature
+    await db.commit()
+
+    assert await amounts() == unclassified
