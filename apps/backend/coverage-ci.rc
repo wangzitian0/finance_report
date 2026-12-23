@@ -1,0 +1,15 @@
+# Line coverage for the CI runs on main. sys.monitoring records the same lines as the
+# tracer set in pyproject.toml at about no cost, but only the first test that ran each
+# line: anything that needs per-test contexts or branches keeps pyproject.toml.
+[run]
+core = sysmon
+source = src
+concurrency = thread
+parallel = true
+sigterm = true
+omit =
+    __init__.py
+    schemas/__init__.py
+    routers/__init__.py
+    tests/**
+    migrations/**

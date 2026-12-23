@@ -317,7 +317,7 @@ jobs:
           COV_ARGS=(--no-cov)
           if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
             export COVERAGE_FILE="cov-data-backend-${{ matrix.group }}"
-            COV_ARGS=(--cov=src --cov-fail-under=0)
+            COV_ARGS=(--cov=src --cov-config=coverage-ci.rc --cov-fail-under=0)
           fi
           uv run --no-sync pytest ${{ matrix.select }} -n auto -v \
             -m "not e2e and not integration" \
@@ -408,7 +408,7 @@ jobs:
           COV_ARGS=(--no-cov)
           if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
             export COVERAGE_FILE="cov-data-integration"
-            COV_ARGS=(--cov=src --cov-fail-under=0)
+            COV_ARGS=(--cov=src --cov-config=coverage-ci.rc --cov-fail-under=0)
           fi
           uv run --no-sync pytest tests/integration -n auto -v \
             --override-ini addopts="" \
