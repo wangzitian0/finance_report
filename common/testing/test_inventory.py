@@ -61,7 +61,9 @@ _HTTP_NAMES = frozenset({"AsyncClient", "TestClient", "ASGITransport"})
 _BROWSER_ARGS = frozenset({"page", "authenticated_page", "authenticated_page_unique", "browser", "context"})
 _BROWSER_NAMES = frozenset({"async_playwright", "sync_playwright"})
 _SKIP_CALLS = frozenset({"pytest.skip", "pytest.xfail", "pytest.importorskip"})
-_SKIP_MARKS = ("skipif", "xfail")
+_SKIP_MARKS = ("skip", "skipif", "xfail")
+# A test with one of these says the product is wrong there today: an expected failure, else a broken books check.
+_WRONG_MARKS = ("xfail", "known_invariant_gap")
 
 # Commands ci.yml must hold for the matching ``ci/`` stage to exist.
 CI_STAGE_ANCHORS: Mapping[str, tuple[str, ...]] = {
@@ -88,6 +90,7 @@ class TestNode:
     uc_ids: tuple[str, ...]
     stages: tuple[str, ...] = ()
     skips: tuple[str, ...] = ()  # why a selected run may prove nothing
+    declared_wrong: tuple[str, ...] = ()  # the reason of each mark that says the product is wrong here
 
     @property
     def node_id(self) -> str:
@@ -134,6 +137,16 @@ def _mark_of(node: ast.expr) -> tuple[str, ast.Call | None] | None:
     return None
 
 
+def _is_mark(node: ast.AST, name: str) -> bool:
+    """``pytest.mark.name``, or ``mark.name`` of an imported ``mark``."""
+    return isinstance(node, ast.Attribute) and node.attr == name and ast.unparse(node).endswith(f"mark.{name}")
+
+
+def _literal(call: ast.Call, keyword: str) -> str:
+    values = (k.value for k in call.keywords if k.arg == keyword)
+    return next((str(v.value) for v in values if isinstance(v, ast.Constant)), "")
+
+
 class _Marks:
     def __init__(self, path: str, tree: ast.Module, problems: list[str]) -> None:
         self.path = path
@@ -168,10 +181,33 @@ class _Marks:
                 continue
             name, call = found
             names.add(name)
+            if name in _SKIP_MARKS:
+                self.consumed.add(id(call.func if call else expression))
             if name == "uc":
                 ucs.extend(self._uc_args(call, expression.lineno))
                 self.consumed.add(id(call.func if call else expression))
         return names, ucs
+
+    def declared_wrong(self, decorators: Sequence[ast.expr], names: set[str]) -> tuple[str, ...]:
+        """What the test says is wrong today: the reasons of its ``xfail`` marks, else of its broken books marks.
+
+        A mark on a ``pytest.param`` or behind a module alias counts too. ``("",)`` where a mark gives no literal reason.
+        """
+        nodes = [node for expression in decorators for node in ast.walk(expression)]
+        nodes += [
+            node
+            for used in nodes
+            if isinstance(used, ast.Name) and used.id in self.aliases
+            for node in ast.walk(self.aliases[used.id])
+        ]
+        for mark in _WRONG_MARKS:
+            found = [node for node in nodes if _is_mark(node, mark)]
+            if not found and mark not in names:
+                continue
+            self.consumed.update(id(node) for node in found)
+            calls = [node for node in nodes if isinstance(node, ast.Call) and _is_mark(node.func, mark)]
+            return tuple(reason for call in calls if (reason := _literal(call, "reason"))) or ("",)
+        return ()
 
     def pytestmark(self, body: Sequence[ast.stmt]) -> tuple[set[str], list[str]]:
         names: set[str] = set()
@@ -190,6 +226,17 @@ class _Marks:
 
     def check_all_consumed(self, tree: ast.Module) -> None:
         for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in _SKIP_MARKS
+                and _is_mark(node, node.attr)
+                and id(node) not in self.consumed
+            ):
+                self.problems.append(
+                    f"{self.path}:{node.lineno}: {node.attr} mark in a position the scan does not read "
+                    "(use a decorator on the test, or pytestmark); the test counts as a proof, "
+                    "so a wrong journey may show as green"
+                )
             if (
                 isinstance(node, ast.Attribute)
                 and node.attr == "uc"
@@ -342,6 +389,7 @@ def scan_source(
                 markers=frozenset(names),
                 uc_ids=tuple(sorted(set(ucs))),
                 skips=tuple(why),
+                declared_wrong=marks.declared_wrong(func.decorator_list, names),
             )
         )
     marks.check_all_consumed(tree)

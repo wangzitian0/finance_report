@@ -19,16 +19,28 @@
 
 ### Test board
 
-Facts about the test suite. None of it is a merge gate. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
+One page on the run page of CI, and it answers one question: can a user trust what the product books? None of it is a merge gate.
+
+**The page** (`python -m common.testing.board_page`) lists the user cases (`common/meta/data/user_cases.yaml`) by their journeys, that is by the `uc` claims at the `integration` or `browser` layer, which work through the product and check the books it left:
+
+- **red**: a journey that a CI stage runs declares that something is wrong there: `xfail`, or `known_invariant_gap` (its books check is declared broken). The page shows the mark's `reason`.
+- **green**: otherwise, a journey is a pre-merge proof.
+- **no journey yet**: unit and API claims do not make a case green.
+
+Beside them are two numbers: the journeys that end with a declared broken books check, and the classification accuracy. A missing report or baseline is said to be missing. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
+
+**How the page grows.** Found a wrong result: add its journey to `apps/backend/tests/integration/`, work the expected books out by hand, and mark it `@pytest.mark.xfail(strict=True, raises=..., reason="what a user sees")`. Name in `raises` what only the wrong result raises (`WrongBooks` in `test_core_journeys_books.py`), so that a broken step on the way still fails the run. The case turns red. The fix removes the mark, and the case turns green. A case with no journey: write one. Write the mark on the test itself: the page reads the file and does not run it, so a mark that a helper builds is not seen.
 
 A `uc` mark is a claim that the test asserts what the case title names. A test that may skip or is expected to fail is not counted as proof.
+
+The page is made from three reports:
 
 - `python -m common.testing.uc_report`: proof per user case (`common/meta/data/user_cases.yaml`), from `@pytest.mark.uc` claims, by layer and stage.
 - `python -m common.testing.false_green`: counts of test shapes that can pass without proof; each counter is defined in the module.
 - `python -m common.testing.classification_report`: how accurate the transaction classification prompt is on the synthetic labelled set `common/testing/data/classification_baseline/labelled_set.yaml`: overall, per category, the confusion among the categories that move own money or debt, and the share answered `OTHER_INCOME`/`OTHER_EXPENSE`. It replays `recording.yaml.gz` of the same folder (compressed, `zcat` shows it) through the calls of a classify run (one context block per statement, batches, the high-effort pass), with no network and no key. Only an exact replay has a number: with no recording it says `pending recording`, and when a request of today's code differs it says the recording is stale. A label states the accounting meaning of a row, not the answer that is expected of a model. Record with `LLM_API_KEY=<key> apps/backend/.venv/bin/python -m common.testing.classification_report --record`. One recording is one sample: a further sample is `recording.<n>.yaml.gz` beside it (add `--recording <file>` to the record command), and the report shows the score of each recording and their range. With several samples it states no signed change against an earlier measurement. A recording of an older prompt is listed as stale and left out of the range, so record every sample again after a change of the prompt.
 - `python -m common.testing.mutation_report`: a seeded mutation sample of every business domain, judged by the unit/API tests and, apart from them, by the integration tests, run by hand or by the `Mutation Report` workflow; the first measurement is in `common/testing/data/mutation_baseline.json`.
 
-The `Tooling Tests` job writes the first three to its job summary and the `test-board` artifact, with the delta against the newest `main` artifact (`board_baseline.py`) or the words `no baseline`.
+The `Tooling Tests` job writes the page to its job summary, and the first three reports and the page to the `test-board` artifact, with the delta against the newest `main` artifact (`board_baseline.py`) or the words `no baseline`. The mutation report is a tool for one question at a time, not a part of the board.
 
 ### Package declaration protocol
 
