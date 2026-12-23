@@ -33,13 +33,14 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 - **Two columns** (`accounts.nature`, `accounts.suggested_nature`, both nullable): `nature` is confirmed, by a person or by the code that owns the account. `suggested_nature` is a guess that waits for a person. A check constraint on each column refuses a nature of another account type.
 - **Every constructor states it** (`apps/backend/tests/ledger/test_account_nature_storage.py`): each function that can create an account takes `nature` without a default, and `None` is an explicit statement. An account that a lookup finds keeps its own nature, and a child never takes the nature of its parent.
+- **A conflicting account is not reused**: a lookup that is asked for a nature skips an account whose confirmed nature differs, and creates a separate one. `listed_security` and `fund` are compatible. An unclassified account stays usable. The account that a custody binding names always wins for its statement identity. The rounding difference account takes both operating natures, because one account serves both directions.
 - **What code states:**
 
 | Account | Nature |
 |---|---|
 | Processing (`1199`) | `cash_in_transit` |
 | Opening Balance Equity (`3199`), Unexplained Statement Gap Equity (`3198`) | `opening_balance`, `unexplained_gap` |
-| Valuation Adjustment Reserve | `owner_equity` |
+| Valuation Adjustment Reserve | `valuation_reserve` |
 | Realized FX Gain, Realized FX Loss | `fx_gain`, `fx_loss` |
 | Brokerage Cash; Brokerage Investments and broker import accounts | `cash`; `listed_security` |
 | Realized Capital Gains, Dividend Income, Dividend Withholding Tax | `investment_gain`, `dividend_income`, `withholding_tax` |
@@ -48,8 +49,8 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 | `BankRoundingDifference` | `operating_income` or `operating_expense` |
 | General fallback accounts, accounts that a person types | none |
 
-- **A person confirms** through `POST /api/accounts` and `PUT /api/accounts/{id}` (`nature`; an explicit `null` on update clears it). A nature of another type is a `400`. System accounts stay immutable. The statement review sends `cash` or `credit_card` for the account that it creates.
-- **Existing rows** (migration `0086_account_nature`): confirmed only for system accounts, the codes `AUTO-BANK`, `AUTO-CARD` and `AUTO-ASSET`, a typed code together with automation's own name (`2210`, `1310`, `1210`, `1120`, `4210`, `4310`, `5240`, `4320`, `5310`), and accounts of bank custody bindings. A name alone confirms nothing; the cash keyword rule of the cash-flow statement only fills `suggested_nature`.
+- **A person confirms** through `POST /api/accounts` and `PUT /api/accounts/{id}` (`nature`; an explicit `null` on update clears it). A nature of another type is a `400`, and so is a nature that only the system sets (`SYSTEM_ONLY_NATURES`: `cash_in_transit`, `opening_balance`, `unexplained_gap`, `valuation_reserve`). System accounts stay immutable. The statement review sends `cash` or `credit_card` for the account that it creates.
+- **Existing rows** (migration `0086_account_nature`): confirmed only for system accounts, the codes `AUTO-BANK`, `AUTO-CARD` and `AUTO-ASSET`, a typed code together with automation's own name (`2210`, `1310`, `1210`, `1120`, `4210`, `4310`, `5240`, `4320`, `5310`), an account without a code whose exact name and type are automation's own (the category accounts, `BankRoundingDifference`, the Valuation Adjustment Reserve), and asset accounts of bank custody bindings. A bound liability without `AUTO-CARD` can be a loan, so it only gets `suggested_nature = credit_card`. No other name confirms anything; the cash keyword rule of the cash-flow statement only fills `suggested_nature`.
 
 ### Multi-Currency Journal Balance & Immutability
 

@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency
 from src.database import create_session_maker_from_db
-from src.ledger.base.nature import ACCOUNT_TYPE_BY_NATURE, AccountNature
+from src.ledger.base.nature import (
+    ACCOUNT_TYPE_BY_NATURE,
+    SYSTEM_ONLY_NATURES,
+    AccountNature,
+    compatible_natures,
+)
 from src.ledger.base.validators import ValidationError
 from src.ledger.base.vocabulary import (
     DEFAULT_BALANCE_SHEET_PREFIX_CODES,
@@ -71,7 +76,10 @@ async def opening_balance_currencies(
     return currencies
 
 
-def _require_nature_fits_type(nature: AccountNature | None, account_type: AccountType) -> None:
+def _require_settable_nature(nature: AccountNature | None, account_type: AccountType) -> None:
+    """Reject a nature that the caller of ``create_account`` or ``update_account`` cannot set."""
+    if nature in SYSTEM_ONLY_NATURES:
+        raise ValidationError(f"Nature {nature.value} is set by the system only")
     if nature is not None and ACCOUNT_TYPE_BY_NATURE[nature] is not account_type:
         raise ValidationError(
             f"Nature {nature.value} belongs to a {ACCOUNT_TYPE_BY_NATURE[nature].value} account; "
@@ -83,7 +91,7 @@ async def create_account(
     db: AsyncSession, user_id: UUID, account_data: AccountCreate, *, nature: AccountNature | None
 ) -> Account:
     """Create an account. The caller states the nature: what a person confirmed, what code knows, or ``None``."""
-    _require_nature_fits_type(nature, account_data.type)
+    _require_settable_nature(nature, account_data.type)
     if account_data.parent_id is not None:
         await get_account(db, user_id, account_data.parent_id)
     account = Account(
@@ -251,6 +259,17 @@ async def get_or_create_unexplained_gap_equity_account(
     )
 
 
+def _may_receive(nature: AccountNature | None, also_compatible: Sequence[AccountNature] = ()) -> list:
+    """Filters that keep a lookup off an account whose confirmed nature conflicts with what it is about to post.
+
+    An unclassified account stays usable, and a lookup without a nature takes any account.
+    """
+    if nature is None:
+        return []
+    accepted = compatible_natures(nature).union(also_compatible)
+    return [or_(Account.nature.is_(None), Account.nature.in_(accepted))]
+
+
 async def _find_default_account(
     session: AsyncSession,
     *,
@@ -259,6 +278,7 @@ async def _find_default_account(
     resolved_currency: str,
     resolved_name: str,
     resolved_code: str | None,
+    nature: AccountNature | None,
     duplicate_logger: Any = None,
 ) -> Account | None:
     if resolved_code is not None:
@@ -270,6 +290,7 @@ async def _find_default_account(
                     Account.currency == resolved_currency,
                     Account.user_id == user_id,
                     Account.is_active.is_(True),
+                    *_may_receive(nature),
                     or_(Account.code == resolved_code, Account.name == resolved_name),
                     # A code match never takes a realized FX gain account. Older rows of it carry the dividend code.
                     or_(
@@ -291,6 +312,7 @@ async def _find_default_account(
                     Account.currency == resolved_currency,
                     Account.user_id == user_id,
                     Account.is_active.is_(True),
+                    *_may_receive(nature),
                 )
                 .order_by(Account.created_at, Account.id)
                 .limit(2)
@@ -315,10 +337,11 @@ async def find_default_account(
     user_id: UUID,
     account_type: AccountType,
     currency: str,
+    nature: AccountNature | None,
     name: str | None = None,
     code: str | None = None,
 ) -> Account | None:
-    """Find an existing active default account without creating one."""
+    """Find the account that ``get_or_create_default_account`` would reuse, without creating one."""
     resolved_currency = Currency.of(currency).code
     resolved_name = name or general_account_name(account_type, resolved_currency)
     resolved_code = code
@@ -332,6 +355,7 @@ async def find_default_account(
         resolved_currency=resolved_currency,
         resolved_name=resolved_name,
         resolved_code=resolved_code,
+        nature=nature,
     )
 
 
@@ -348,7 +372,8 @@ async def get_or_create_default_account(
 ) -> Account:
     """Resolve or create an active default account scoped by user, type, currency, and name/code.
 
-    ``nature`` is for a new account only. An account that the lookup finds keeps its own.
+    ``nature`` is what the caller is about to post. The lookup skips an account whose confirmed nature conflicts
+    with it, and a new account takes it. An account that the lookup finds keeps its own.
     """
     resolved_currency = Currency.of(currency).code
     resolved_name = name or general_account_name(account_type, resolved_currency)
@@ -358,11 +383,7 @@ async def get_or_create_default_account(
             resolved_code = prefix_and_code[1]
 
     cache = db.info.setdefault("_default_account_cache", {})
-    cache_key = (
-        (user_id, resolved_name, account_type, resolved_currency)
-        if resolved_code is None
-        else (user_id, resolved_name, account_type, resolved_currency, resolved_code)
-    )
+    cache_key = (user_id, resolved_name, account_type, resolved_currency, resolved_code, nature)
     if cache_key in cache:
         return cache[cache_key]
 
@@ -374,6 +395,7 @@ async def get_or_create_default_account(
             resolved_currency=resolved_currency,
             resolved_name=resolved_name,
             resolved_code=resolved_code,
+            nature=nature,
             duplicate_logger=duplicate_logger,
         )
 
@@ -504,7 +526,7 @@ async def update_account(db: AsyncSession, user_id: UUID, account_id: UUID, acco
     update_data = account_data.model_dump(exclude_unset=True)
     if "parent_id" in update_data and update_data["parent_id"] is not None:
         await _validate_parent_hierarchy(db, user_id, account_id, update_data["parent_id"])
-    _require_nature_fits_type(update_data.get("nature"), account.type)
+    _require_settable_nature(update_data.get("nature"), account.type)
 
     for field, value in update_data.items():
         if hasattr(account, field):
@@ -550,6 +572,8 @@ async def find_named_account(
     names: Sequence[str],
     account_type: AccountType,
     currency: str,
+    nature: AccountNature | None,
+    also_compatible: Sequence[AccountNature] = (),
     match_currency: bool = True,
     active_only: bool = True,
     only_codes: Sequence[str] = (),
@@ -560,11 +584,12 @@ async def find_named_account(
     """Return the oldest account that carries one of ``names`` and passes the filters, or ``None``.
 
     ``only_codes`` and ``exclude_codes`` keep the cash side and the investment side apart: an account of one
-    side is never returned to the other, even when both carry the same name.
+    side is never returned to the other, even when both carry the same name. An account whose confirmed nature
+    conflicts with ``nature`` (and is not in ``also_compatible``) is skipped.
     """
     resolved_currency = Currency.of(currency).code
     account_code = func.upper(func.trim(Account.code))
-    filters = [Account.user_id == user_id, Account.name.in_(tuple(names))]
+    filters = [Account.user_id == user_id, Account.name.in_(tuple(names)), *_may_receive(nature, also_compatible)]
     if match_currency:
         filters.append(Account.currency == resolved_currency)
     if active_only:
@@ -596,6 +621,7 @@ async def get_or_create_named_account(
     account_type: AccountType,
     currency: str,
     nature: AccountNature | None,
+    also_compatible: Sequence[AccountNature] = (),
     code: str | None = None,
     description: str | None = None,
     match_currency: bool = True,
@@ -607,7 +633,8 @@ async def get_or_create_named_account(
 ) -> Account:
     """Resolve an account by ``name`` or ``alias_names`` (see ``find_named_account``), or create it as ``name``.
 
-    ``nature`` is for a new account only. An account that the lookup finds keeps its own.
+    ``nature`` is what the caller is about to post. The lookup skips an account whose confirmed nature conflicts
+    with it, and a new account takes it. An account that the lookup finds keeps its own.
     """
     resolved_currency = Currency.of(currency).code
 
@@ -618,6 +645,8 @@ async def get_or_create_named_account(
             names=(name, *alias_names),
             account_type=account_type,
             currency=resolved_currency,
+            nature=nature,
+            also_compatible=also_compatible,
             match_currency=match_currency,
             active_only=active_only,
             only_codes=only_codes,

@@ -108,6 +108,7 @@ _L1_SPECS: tuple[tuple[ReportLineId, str, str, int, int, str, str], ...] = (
         "Unexplained balance differences",
         "both",
     ),
+    (ReportLineId.VALUATION_RESERVE, "balance_sheet", "equity", 8, 8, "Valuation reserve", "both"),
     (ReportLineId.FX_TRANSLATION, "balance_sheet", "equity", 10, 10, "FX translation adjustment", "both"),
     (
         ReportLineId.DIVIDENDS_AND_INTEREST,

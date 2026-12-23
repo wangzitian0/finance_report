@@ -549,6 +549,7 @@ async def resolve_bank_custody(
             names=names,
             account_type=account_type,
             currency=currency,
+            nature=custody_account_nature(account_type),
             only_codes=_CUSTODY_ACCOUNT_CODES,
             exclude_account_ids=select(BankCustodyBinding.account_id).where(BankCustodyBinding.user_id == user_id),
         )

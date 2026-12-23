@@ -24,8 +24,10 @@ from src.ledger import (
     get_or_create_processing_account,
 )
 from src.ledger.orm.account import Account
+from src.ledger.orm.journal import JournalLine
 from src.portfolio import InvestmentAccountingService, PositionService
 from src.portfolio.extension.accounting import InvestmentAccountingService as AccountingService
+from src.portfolio.orm.portfolio import ManagedPosition
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.extension.manual import record_manual_valuation
 from src.reconciliation.extension import auto_fill, transaction_classification as classification
@@ -221,7 +223,7 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         ("Statement Account (USD)", "USD"): "cash",
         ("General Expense (SGD)", "SGD"): None,  # a fallback: code does not know what it holds
         ("Home", "SGD"): None,  # typed by the user
-        ("Valuation Adjustment Reserve", "SGD"): "owner_equity",
+        ("Valuation Adjustment Reserve", "SGD"): "valuation_reserve",
         ("Rounding Bank SGD", "SGD"): None,
         ("Rounding Bank USD", "USD"): None,
         ("BankRoundingDifference", "SGD"): "operating_income",
@@ -273,7 +275,7 @@ async def test_category_accounts_take_the_nature_of_their_category(db: AsyncSess
     }
 
 
-async def test_automation_never_overwrites_the_nature_of_an_account_it_reuses(db: AsyncSession, test_user):
+async def test_automation_never_classifies_an_account_it_reuses(db: AsyncSession, test_user):
     uid = test_user.id
     mine = [
         Account(
@@ -282,7 +284,6 @@ async def test_automation_never_overwrites_the_nature_of_an_account_it_reuses(db
             code="AUTO-BANK",
             type=AccountType.ASSET,
             currency="SGD",
-            nature=AccountNature.OTHER_ASSET,  # the person's choice, which differs from what automation would say
         ),
         Account(user_id=uid, name="Expense - Dining", type=AccountType.EXPENSE, currency="SGD"),
         Account(
@@ -304,7 +305,7 @@ async def test_automation_never_overwrites_the_nature_of_an_account_it_reuses(db
     assert (dining.id, opening.id) == (mine[1].id, mine[2].id)
     natures = await _natures(db, uid)
     assert natures == {
-        ("DBS ••1234", "SGD"): "other_asset",
+        ("DBS ••1234", "SGD"): None,
         ("Expense - Dining", "SGD"): None,
         ("Opening Balance Equity", "SGD"): None,
         ("General Expense (SGD)", "SGD"): None,
@@ -325,3 +326,210 @@ async def test_a_child_never_takes_the_nature_of_its_parent(db: AsyncSession, te
         nature=None,
     )
     assert (parent.nature, child.nature) == (AccountNature.CASH, None)
+
+
+async def _posted(db: AsyncSession, account_id) -> list[tuple[str, Decimal]]:
+    rows = await db.execute(
+        select(JournalLine.direction, JournalLine.amount).where(JournalLine.account_id == account_id)
+    )
+    return [(direction.value, amount) for direction, amount in rows]
+
+
+async def test_the_next_statement_cash_skips_an_account_that_a_person_relabelled(db: AsyncSession, test_user):
+    relabelled = Account(
+        user_id=test_user.id,
+        name="DBS ••1234",
+        code="AUTO-BANK",
+        type=AccountType.ASSET,
+        currency="SGD",
+        nature=AccountNature.FUND,
+    )
+    db.add(relabelled)
+    await db.commit()
+
+    await _statement_custody(db, test_user.id, "DBS", "1234")
+
+    named = (await db.execute(select(Account).where(Account.name == "DBS ••1234"))).scalars().all()
+    received = {(account.id == relabelled.id, account.nature.value): await _posted(db, account.id) for account in named}
+    assert received == {(True, "fund"): [], (False, "cash"): [("CREDIT", Decimal("5.00"))]}
+
+
+async def test_a_broker_account_confirmed_as_a_fund_still_receives_the_import(db: AsyncSession, test_user):
+    fund = Account(
+        user_id=test_user.id,
+        name="Moomoo",
+        code="AUTO-ASSET",
+        type=AccountType.ASSET,
+        currency="SGD",
+        nature=AccountNature.FUND,
+    )
+    db.add(fund)
+    db.add(_make_atomic_position(test_user.id, asset_identifier="HELD", broker="Moomoo", snapshot_date=DAY))
+    await db.commit()
+
+    await PositionService().reconcile_positions(db, test_user.id)
+
+    held = await db.execute(select(ManagedPosition.account_id).where(ManagedPosition.user_id == test_user.id))
+    assert held.scalars().all() == [fund.id]
+    assert await _natures(db, test_user.id) == {("Moomoo", "SGD"): "fund"}
+
+
+async def _dining(db, user_id):
+    return await classification._resolve_category_account(db, user_id, classification.TransactionCategory.DINING, "SGD")
+
+
+async def _brokerage_investments(db, user_id):
+    return await InvestmentAccountingService()._resolve_default_account(
+        db,
+        user_id=user_id,
+        account_type=AccountType.ASSET,
+        code="1210",
+        name="Brokerage Investments (SGD)",
+        currency="SGD",
+        nature=AccountNature.LISTED_SECURITY,
+    )
+
+
+async def _fx_gain(db, user_id):
+    return await account_service.get_or_create_fx_gain_loss_account(
+        db, user_id=user_id, base_currency="SGD", is_gain=True
+    )
+
+
+async def _unbound_statement_cash(db, user_id):
+    return await custody_binding.get_or_create_custody_account(
+        db,
+        user_id=user_id,
+        institution="DBS",
+        account_last4="1234",
+        currency="SGD",
+        account_type=AccountType.ASSET,
+        description="Statement account",
+    )
+
+
+async def _new_binding(db, user_id):
+    return await custody_binding.resolve_bank_custody_account(
+        db, user_id=user_id, institution="DBS", account_last4="1234", currency="SGD", account_type=AccountType.ASSET
+    )
+
+
+async def _card_spending(db, user_id):
+    return await custody_binding.get_or_create_custody_account(
+        db,
+        user_id=user_id,
+        institution="Citi Card",
+        account_last4="2222",
+        currency="SGD",
+        account_type=AccountType.LIABILITY,
+        description="Statement account",
+    )
+
+
+_DINING = ("Expense - Dining", None, AccountType.EXPENSE)
+_1210 = ("Fixed Deposit", "1210", AccountType.ASSET)
+_FX = ("Realized FX Gain", "4320", AccountType.INCOME)
+_DBS = ("DBS ••1234", "AUTO-BANK", AccountType.ASSET)
+_CARD = ("Citi Card ••2222", "AUTO-CARD", AccountType.LIABILITY)
+
+
+@pytest.mark.parametrize(
+    ("lookup", "existing", "confirmed", "reused"),
+    [
+        (_dining, _DINING, AccountNature.INVESTMENT_FEE, False),
+        (_dining, _DINING, AccountNature.OPERATING_EXPENSE, True),
+        (_dining, _DINING, None, True),
+        (_brokerage_investments, _1210, AccountNature.CASH, False),
+        (_brokerage_investments, _1210, AccountNature.FUND, True),
+        (_brokerage_investments, _1210, None, True),
+        (_fx_gain, _FX, AccountNature.OPERATING_INCOME, False),
+        (_fx_gain, _FX, None, True),
+        (_unbound_statement_cash, _DBS, AccountNature.FUND, False),
+        (_unbound_statement_cash, _DBS, None, True),
+        (_new_binding, _DBS, AccountNature.FUND, False),
+        (_new_binding, _DBS, AccountNature.CASH, True),
+        (_card_spending, _CARD, AccountNature.LOAN, False),
+        (_card_spending, _CARD, None, True),
+    ],
+)
+async def test_a_lookup_skips_an_account_whose_confirmed_nature_conflicts(
+    db: AsyncSession, test_user, lookup, existing, confirmed, reused
+):
+    name, code, account_type = existing
+    mine = Account(user_id=test_user.id, name=name, code=code, type=account_type, currency="SGD", nature=confirmed)
+    db.add(mine)
+    await db.commit()
+
+    first = await lookup(db, test_user.id)
+    db.info.pop("_default_account_cache", None)  # the second lookup reads the database again
+    second = await lookup(db, test_user.id)
+
+    assert (first.id == mine.id, second.id == first.id) == (reused, True)
+    assert mine.nature is confirmed
+    total = (await db.execute(select(Account.id).where(Account.user_id == test_user.id))).all()
+    assert len(total) == (1 if reused else 2)
+
+
+async def test_a_bound_custody_account_wins_even_when_its_nature_differs(db: AsyncSession, test_user):
+    bound = await _new_binding(db, test_user.id)
+    (await db.get(Account, bound.id)).nature = AccountNature.FUND
+    await db.commit()
+
+    assert (await _new_binding(db, test_user.id)).id == bound.id
+    assert (await _unbound_statement_cash(db, test_user.id)).id == bound.id
+
+
+async def test_a_secondary_currency_preview_skips_the_account_that_creation_would_skip(db: AsyncSession, test_user):
+    statement = await add_statement(db, test_user.id, "nature-preview", institution="", account_last4=None)
+    db.add(
+        Account(
+            user_id=test_user.id,
+            name="Statement Account (USD)",
+            type=AccountType.ASSET,
+            currency="USD",
+            nature=AccountNature.OTHER_ASSET,
+        )
+    )
+    await db.commit()
+
+    preview = await review_queue.resolve_secondary_currency_custody_account(
+        db, statement=statement, user_id=test_user.id, currency="USD", create_if_missing=False
+    )
+
+    assert preview is None
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "accounts"),
+    [
+        (None, [("INCOME", "operating_income")]),
+        ("investment_gain", [("INCOME", "investment_gain"), ("EXPENSE", "operating_expense")]),
+    ],
+)
+async def test_one_rounding_account_takes_both_directions_unless_a_person_relabelled_it(
+    db: AsyncSession, test_user, confirmed, accounts
+):
+    bank = Account(user_id=test_user.id, name="Rounding Bank", type=AccountType.ASSET, currency="SGD")
+    db.add(bank)
+    await db.commit()
+
+    async def adjust(bank_balance: str):
+        return await apply_reconciliation_adjustment(
+            db,
+            account=bank,
+            base_currency="SGD",
+            bank_balance=Decimal(bank_balance),
+            book_balance=Decimal("100.00"),
+            threshold=Decimal("0.05"),
+            entry_date=DAY,
+        )
+
+    await adjust("100.02")  # a gain creates the account
+    if confirmed is not None:
+        created = (await db.execute(select(Account).where(Account.name == "BankRoundingDifference"))).scalar_one()
+        created.nature = AccountNature(confirmed)
+        await db.commit()
+    await adjust("99.98")  # then a loss
+
+    found = await db.execute(select(Account).where(Account.name == "BankRoundingDifference").order_by(Account.type))
+    assert sorted((a.type.value, a.nature.value) for a in found.scalars()) == sorted(accounts)

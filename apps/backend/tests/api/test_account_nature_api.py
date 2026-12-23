@@ -73,3 +73,25 @@ async def test_the_nature_of_a_system_account_cannot_be_changed(
     assert "System accounts cannot be modified or deleted" in resp.json()["detail"]
     await db.refresh(processing)
     assert processing.nature is AccountNature.CASH_IN_TRANSIT
+
+
+@pytest.mark.parametrize(
+    ("nature", "account_type"),
+    [
+        ("cash_in_transit", "ASSET"),
+        ("opening_balance", "EQUITY"),
+        ("unexplained_gap", "EQUITY"),
+        ("valuation_reserve", "EQUITY"),
+    ],
+)
+async def test_a_person_cannot_set_a_nature_that_only_the_system_sets(client: AsyncClient, nature, account_type):
+    detail = f"Nature {nature} is set by the system only"
+    created = await client.post("/accounts", json={"name": "Mine", "type": account_type, "nature": nature})
+    assert (created.status_code, created.json().get("detail")) == (400, detail), created.text
+
+    mine = (await client.post("/accounts", json={"name": "Mine", "type": account_type})).json()
+    updated = await client.put(f"/accounts/{mine['id']}", json={"nature": nature})
+    assert (updated.status_code, updated.json().get("detail")) == (400, detail), updated.text
+
+    stored = (await client.get("/accounts")).json()["items"]
+    assert [(item["name"], item["nature"]) for item in stored] == [("Mine", None)]

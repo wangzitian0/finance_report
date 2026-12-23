@@ -38,6 +38,7 @@ class AccountNature(str, enum.Enum):
     OPENING_BALANCE = "opening_balance"
     UNEXPLAINED_GAP = "unexplained_gap"
     OWNER_EQUITY = "owner_equity"
+    VALUATION_RESERVE = "valuation_reserve"  # the other side of a manual revaluation
 
     OPERATING_INCOME = "operating_income"
     INTEREST_INCOME = "interest_income"
@@ -75,6 +76,7 @@ ACCOUNT_TYPE_BY_NATURE: Mapping[AccountNature, AccountType] = MappingProxyType(
         AccountNature.OPENING_BALANCE: AccountType.EQUITY,
         AccountNature.UNEXPLAINED_GAP: AccountType.EQUITY,
         AccountNature.OWNER_EQUITY: AccountType.EQUITY,
+        AccountNature.VALUATION_RESERVE: AccountType.EQUITY,
         AccountNature.OPERATING_INCOME: AccountType.INCOME,
         AccountNature.INTEREST_INCOME: AccountType.INCOME,
         AccountNature.DIVIDEND_INCOME: AccountType.INCOME,
@@ -89,4 +91,22 @@ ACCOUNT_TYPE_BY_NATURE: Mapping[AccountNature, AccountType] = MappingProxyType(
     }
 )
 
-__all__ = ["ACCOUNT_TYPE_BY_NATURE", "AccountNature"]
+#: Natures of the accounts that only the system keeps. A person cannot set them.
+SYSTEM_ONLY_NATURES: frozenset[AccountNature] = frozenset(
+    {
+        AccountNature.CASH_IN_TRANSIT,
+        AccountNature.OPENING_BALANCE,
+        AccountNature.UNEXPLAINED_GAP,
+        AccountNature.VALUATION_RESERVE,
+    }
+)
+
+_SECURITY_HOLDINGS = frozenset({AccountNature.LISTED_SECURITY, AccountNature.FUND})
+
+
+def compatible_natures(nature: AccountNature) -> frozenset[AccountNature]:
+    """The confirmed natures of an account that automation may still use when it is about to post ``nature``."""
+    return _SECURITY_HOLDINGS if nature in _SECURITY_HOLDINGS else frozenset({nature})
+
+
+__all__ = ["ACCOUNT_TYPE_BY_NATURE", "SYSTEM_ONLY_NATURES", "AccountNature", "compatible_natures"]

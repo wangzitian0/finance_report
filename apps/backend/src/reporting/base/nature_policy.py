@@ -102,6 +102,7 @@ def _placements(standard: _StandardChoices) -> dict[AccountNature, NaturePlaceme
         AccountNature.OPENING_BALANCE: _on_balance_sheet(ReportLineId.OPENING_BALANCES, None),
         AccountNature.UNEXPLAINED_GAP: _on_balance_sheet(ReportLineId.UNEXPLAINED_BALANCE_DIFFERENCES, None),
         AccountNature.OWNER_EQUITY: _on_balance_sheet(ReportLineId.OWNER_EQUITY, "Financing"),
+        AccountNature.VALUATION_RESERVE: _on_balance_sheet(ReportLineId.VALUATION_RESERVE, None),
         AccountNature.OPERATING_INCOME: _on_income_statement(None, "Operating"),
         AccountNature.INTEREST_INCOME: _on_income_statement(ReportLineId.DIVIDENDS_AND_INTEREST, received),
         AccountNature.DIVIDEND_INCOME: _on_income_statement(ReportLineId.DIVIDENDS_AND_INTEREST, received),

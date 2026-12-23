@@ -27,6 +27,7 @@ EXPECTED = {
     "OPENING_BALANCE": ("opening_balance", "EQUITY"),
     "UNEXPLAINED_GAP": ("unexplained_gap", "EQUITY"),
     "OWNER_EQUITY": ("owner_equity", "EQUITY"),
+    "VALUATION_RESERVE": ("valuation_reserve", "EQUITY"),
     "OPERATING_INCOME": ("operating_income", "INCOME"),
     "INTEREST_INCOME": ("interest_income", "INCOME"),
     "DIVIDEND_INCOME": ("dividend_income", "INCOME"),

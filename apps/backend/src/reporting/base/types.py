@@ -54,6 +54,7 @@ class ReportLineId(str, Enum):
     OPENING_BALANCES = "equity.opening_balances"
     OWNER_EQUITY = "equity.owner_equity"
     UNEXPLAINED_BALANCE_DIFFERENCES = "equity.unexplained_balance_differences"
+    VALUATION_RESERVE = "equity.valuation_reserve"
     FX_TRANSLATION = "equity.fx_translation"
     DIVIDENDS_AND_INTEREST = "income.dividends_and_interest"
     UNREALIZED_INVESTMENT_GAIN_LOSS = "income.unrealized_investment_gain_loss"

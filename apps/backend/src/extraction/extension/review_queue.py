@@ -345,6 +345,7 @@ async def resolve_secondary_currency_custody_account(
             account_type=account_type,
             currency=currency,
             name=name,
+            nature=custody_account_nature(account_type),
         )
     return await get_or_create_account(
         db,

@@ -110,7 +110,7 @@ async def _post_manual_valuation_delta(
         user_id=user_id,
         name=VALUATION_RESERVE_ACCOUNT_NAME,
         account_type=AccountType.EQUITY,
-        nature=AccountNature.OWNER_EQUITY,
+        nature=AccountNature.VALUATION_RESERVE,
         currency=snapshot.currency,
         active_only=False,
     )

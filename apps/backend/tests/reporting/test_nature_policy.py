@@ -66,6 +66,7 @@ EXPECTED = {
         False,
     ),
     "OWNER_EQUITY": ("equity.owner_equity", "equity.owner_equity", None, FIN, FIN, False),
+    "VALUATION_RESERVE": ("equity.valuation_reserve", "equity.valuation_reserve", None, None, None, False),
     "OPERATING_INCOME": (None, None, None, OP, OP, False),
     "INTEREST_INCOME": (None, None, "income.dividends_and_interest", OP, INV, False),
     "DIVIDEND_INCOME": (None, None, "income.dividends_and_interest", OP, INV, False),
@@ -167,6 +168,7 @@ def test_the_balance_sheet_lists_each_equity_line(framework: PersonalReportingFr
         ("equity.opening_balances", "Opening balances"),
         ("equity.owner_equity", "Owner equity"),
         ("equity.unexplained_balance_differences", "Unexplained balance differences"),
+        ("equity.valuation_reserve", "Valuation reserve"),
         ("equity.fx_translation", "FX translation adjustment"),
     ]
 

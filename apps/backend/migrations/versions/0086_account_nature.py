@@ -3,9 +3,9 @@
 ``accounts.nature`` is what an account holds, confirmed by a person or by the code that owns the account.
 ``accounts.suggested_nature`` is a guess that waits for a person. ``NULL`` means unclassified.
 
-The backfill confirms a nature only where nothing but automation could have written the row, or where a bank
-statement proved it. A name that a person can type never confirms anything: today's cash keyword rule of the
-cash-flow statement may only suggest.
+The backfill confirms a nature only where the row carries automation's signature (a system flag, an automation
+code, or automation's exact name with its code or without any code) or where a bank statement proved an asset.
+A bound liability without the card code, and today's cash keyword rule of the cash-flow statement, only suggest.
 
 Revision ID: 0086_account_nature
 Revises: 0084_owner_domain_comments
@@ -43,7 +43,7 @@ _NATURES_BY_TYPE: dict[str, tuple[str, ...]] = {
         "tax_receivable",
     ),
     "LIABILITY": ("credit_card", "loan", "mortgage", "tax_payable", "other_liability"),
-    "EQUITY": ("opening_balance", "unexplained_gap", "owner_equity"),
+    "EQUITY": ("opening_balance", "unexplained_gap", "owner_equity", "valuation_reserve"),
     "INCOME": ("operating_income", "interest_income", "dividend_income", "investment_gain", "fx_gain"),
     "EXPENSE": (
         "operating_expense",
@@ -82,6 +82,31 @@ _CODE_AND_NAME_RULES = (
     ("4320", "Realized FX Gain", "INCOME", "fx_gain"),
     ("4210", "Realized FX Gain", "INCOME", "fx_gain"),  # rows written before the gain had its own code
     ("5310", "Realized FX Loss", "EXPENSE", "fx_loss"),
+)
+# Accounts that automation creates by name only, without a code: the transaction categories,
+# the rounding difference and the revaluation reserve. The name and the type both have to match.
+_NAME_ONLY_RULES = (
+    ("Income - Salary", "INCOME", "operating_income"),
+    ("Income - Interest", "INCOME", "interest_income"),
+    ("Income - Investment", "INCOME", "investment_gain"),
+    ("Income - Refunds", "INCOME", "operating_income"),
+    ("Income - Other", "INCOME", "operating_income"),
+    ("Expense - Dining", "EXPENSE", "operating_expense"),
+    ("Expense - Groceries", "EXPENSE", "operating_expense"),
+    ("Expense - Transport", "EXPENSE", "operating_expense"),
+    ("Expense - Housing", "EXPENSE", "operating_expense"),
+    ("Expense - Utilities", "EXPENSE", "operating_expense"),
+    ("Expense - Shopping", "EXPENSE", "operating_expense"),
+    ("Expense - Healthcare", "EXPENSE", "operating_expense"),
+    ("Expense - Entertainment", "EXPENSE", "operating_expense"),
+    ("Expense - Travel", "EXPENSE", "operating_expense"),
+    ("Expense - Education", "EXPENSE", "operating_expense"),
+    ("Expense - Insurance", "EXPENSE", "operating_expense"),
+    ("Expense - Fees", "EXPENSE", "operating_expense"),
+    ("Expense - Other", "EXPENSE", "operating_expense"),
+    ("BankRoundingDifference", "INCOME", "operating_income"),
+    ("BankRoundingDifference", "EXPENSE", "operating_expense"),
+    ("Valuation Adjustment Reserve", "EQUITY", "valuation_reserve"),
 )
 # `reporting/extension/cash_flow.py::_select_cash_account_ids` as of this revision.
 _NON_CASH_ASSET_CODES = ("1210", "1300", "1310", "AUTO-ASSET")
@@ -130,6 +155,9 @@ def upgrade() -> None:
         else:
             _confirm(nature, account_type, "NOT is_system AND code = :code AND name = :name", code=code, name=name)
 
+    for name, account_type, nature in _NAME_ONLY_RULES:
+        _confirm(nature, account_type, "NOT is_system AND code IS NULL AND name = :name", name=name)
+
     # A statement of a bank account or a card is bound to the account. A securities code contradicts that.
     bound = (
         "NOT is_system "
@@ -138,7 +166,13 @@ def upgrade() -> None:
         f"AND (code IS NULL OR upper(btrim(code)) NOT IN ({_quoted(_NON_CASH_ASSET_CODES)}))"
     )
     _confirm("cash", "ASSET", bound)
-    _confirm("credit_card", "LIABILITY", bound)
+    # A bound liability can be a card or a loan. Only the card code (above) proves a card; a person says the rest.
+    op.execute(
+        sa.text(
+            "UPDATE accounts SET suggested_nature = 'credit_card' "
+            f"WHERE nature IS NULL AND type = 'LIABILITY' AND {bound}"
+        )
+    )
 
     cash_code = "upper(btrim(coalesce(code, ''), E' \\t\\n\\r\\f\\v'))"
     looks_like_cash = " OR ".join(

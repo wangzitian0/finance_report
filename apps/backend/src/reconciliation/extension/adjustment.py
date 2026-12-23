@@ -78,6 +78,8 @@ async def apply_reconciliation_adjustment(
         name="BankRoundingDifference",
         account_type=preferred_type,
         nature=preferred_nature,
+        # One account takes the difference in both directions, so either operating side of it stays usable.
+        also_compatible=(AccountNature.OPERATING_INCOME, AccountNature.OPERATING_EXPENSE),
         currency=account.currency,
         active_only=False,
         fallback_types=(AccountType.INCOME, AccountType.EXPENSE),
