@@ -240,6 +240,172 @@ def test_oracle_excludes_1199_processing_and_handles_rejected_or_timed_out_state
     assert rep["summary"]["duration_seconds"] == 125.432
 
 
+def test_scenario_benchmark_dispatch_emits_incremental_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Merged from test_sse_chat_and_oracle_resilience: incremental benchmark dispatch callback."""
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    monkeypatch.setattr(
+        scen_mod,
+        "execute_case_1",
+        lambda _runner: CaseResult("case_1", "C1", "PASS", 1.0, {}),
+    )
+    monkeypatch.setattr(
+        scen_mod,
+        "execute_case_2",
+        lambda _runner: CaseResult("case_2", "C2", "PASS", 2.0, {}),
+    )
+    seen_case_counts: list[int] = []
+    res = scen_mod._dispatch_cases(
+        scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000"),
+        "1,2",
+        on_progress=lambda partial: seen_case_counts.append(len(partial)),
+    )
+    assert len(res) == 2 and seen_case_counts == [1, 2]
+
+
+def test_scenario_dispatch_runs_cases_on_workers_with_a_runner_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With `max_workers=2` two cases run at the same time (#3473).
+
+    Each executor waits at a two-party barrier: a sequential loop would time the barrier out. Each
+    case gets its own runner, results come back in case order, and the runner of the caller keeps
+    the auth context of the last case, as a sequential run leaves it.
+    """
+    import threading
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    meeting = threading.Barrier(2, timeout=10)
+    runners_by_case: dict[str, object] = {}
+
+    def _executor(case_id: str):
+        def _run(runner) -> CaseResult:
+            runners_by_case[case_id] = runner
+            meeting.wait()
+            runner.last_auth_context = {"case": case_id}
+            return CaseResult(case_id, case_id.upper(), "PASS", 1.0, {})
+
+        return _run
+
+    for number in (1, 2, 3, 4):
+        monkeypatch.setattr(
+            scen_mod, f"execute_case_{number}", _executor(f"case_{number}")
+        )
+    caller_runner = scen_mod.ScenarioBenchmarkRunner(
+        base_url="http://localhost:8000", timeout=33.0, verify=False, enable_ai=False
+    )
+    partial_sizes: list[list[str]] = []
+
+    results = scen_mod._dispatch_cases(
+        caller_runner,
+        "1,2,3,4",
+        on_progress=lambda partial: partial_sizes.append([r.case_id for r in partial]),
+        max_workers=2,
+    )
+
+    assert [r.case_id for r in results] == ["case_1", "case_2", "case_3", "case_4"]
+    assert partial_sizes[-1] == ["case_1", "case_2", "case_3", "case_4"]
+    assert all(ids == sorted(ids) for ids in partial_sizes)
+    used = list(runners_by_case.values())
+    assert len({id(r) for r in used}) == 4 and caller_runner not in used
+    assert all(
+        (r.base_url, r.timeout, r.verify, r.enable_ai)
+        == ("http://localhost:8000", 33.0, False, False)
+        for r in used
+    )
+    assert caller_runner.last_auth_context == {"case": "case_4"}
+
+
+def test_scenario_dispatch_on_workers_keeps_the_last_registered_auth_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A last case that fails before it registers a user leaves the earlier context in place.
+
+    A sequential run leaves it so (`create_ephemeral_client` sets the context only after the
+    registration); the UI case that follows the cases reuses it.
+    """
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    def _registers(runner) -> CaseResult:
+        runner.last_auth_context = {"case": "case_1"}
+        return CaseResult("case_1", "C1", "PASS", 1.0, {})
+
+    def _fails_before_registering(runner) -> CaseResult:
+        return CaseResult("case_2", "C2", "FAIL", 1.0, {})
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _registers)
+    monkeypatch.setattr(scen_mod, "execute_case_2", _fails_before_registering)
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    scen_mod._dispatch_cases(runner, "1,2", max_workers=2)
+    assert runner.last_auth_context == {"case": "case_1"}
+
+
+def test_scenario_dispatch_on_workers_starts_no_queued_case_after_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error that escapes a case cancels the cases still queued, as the sequential loop stops.
+
+    Cases 1 and 3 hold both workers while case 2 raises; case 4 is still queued and must not run.
+    """
+    import threading
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    started: list[str] = []
+    hold = threading.Event()
+
+    def _holds(case_id: str):
+        def _run(runner) -> CaseResult:
+            started.append(case_id)
+            hold.wait(2)
+            return CaseResult(case_id, case_id.upper(), "PASS", 1.0, {})
+
+        return _run
+
+    def _raises(runner) -> CaseResult:
+        started.append("case_2")
+        raise RuntimeError("escaped the case")
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _holds("case_1"))
+    monkeypatch.setattr(scen_mod, "execute_case_2", _raises)
+    monkeypatch.setattr(scen_mod, "execute_case_3", _holds("case_3"))
+    monkeypatch.setattr(scen_mod, "execute_case_4", _holds("case_4"))
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    with pytest.raises(RuntimeError, match="escaped the case"):
+        scen_mod._dispatch_cases(runner, "1,2,3,4", max_workers=2)
+    assert "case_4" not in started
+
+
+def test_scenario_dispatch_runs_in_sequence_on_the_given_runner_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+    from tests.benchmarks.case_types import CaseResult
+
+    seen: list[object] = []
+
+    def _run(runner) -> CaseResult:
+        seen.append(runner)
+        return CaseResult("case_1", "C1", "PASS", 1.0, {})
+
+    monkeypatch.setattr(scen_mod, "execute_case_1", _run)
+    monkeypatch.setattr(scen_mod, "execute_case_2", _run)
+    runner = scen_mod.ScenarioBenchmarkRunner(base_url="http://localhost:8000")
+    scen_mod._dispatch_cases(runner, "1,2")
+    assert seen == [runner, runner]
+    assert scen_mod._parse_args([]).max_workers == 1
+    assert scen_mod._parse_args(["--max-workers", "2"]).max_workers == 2
+    with pytest.raises(SystemExit):
+        scen_mod._parse_args(["--max-workers", "0"])
+
+
 def test_benchmark_block_check_rejects_a_missing_digest_refusal() -> None:
     """A 422 that asks for the digest is not a balance block (#3025)."""
     from tests.benchmarks.run_financial_scenario_benchmark import (
@@ -260,6 +426,44 @@ def test_benchmark_block_check_rejects_a_missing_digest_refusal() -> None:
         ScenarioBenchmarkRunner(
             "http://api.test"
         ).assert_approval_blocked_by_balance_mismatch(client, "stmt-1")
+
+
+def test_financial_scenario_hook_emits_structured_json_and_summary(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+    from tests.benchmarks.run_financial_scenario_benchmark import (
+        _build_report_data,
+        _save_reports,
+    )
+    from tests.benchmarks.case_types import CaseResult
+
+    manifest = RuntimeHooksManifest.from_file(REPO_ROOT / "runtime-hooks.manifest.json")
+    audit_text = hook_text(manifest, "scheduled_audit")
+    assert "financial_scenario_benchmark.json" in audit_text
+    assert "financial_scenario_benchmark_summary.json" in audit_text
+
+    json_report = tmp_path / "bench.json"
+    summary_report = tmp_path / "bench_summary.json"
+    args = SimpleNamespace(
+        version_ref="v0.2.99",
+        app_url="https://report-staging.zitian.party",
+        json_report=json_report,
+        output_summary=summary_report,
+    )
+    results = [
+        CaseResult(
+            case_id="case_1",
+            case_name="Case 1",
+            status="PASS",
+            duration_seconds=1.25,
+            details={"equation_delta": "0.00"},
+        )
+    ]
+    report = _build_report_data(args, results, True)
+    _save_reports(args, report)
+    assert json.loads(json_report.read_text(encoding="utf-8"))["summary"]["passed"] == 1
+    assert json.loads(summary_report.read_text(encoding="utf-8"))["status"] == "PASS"
 
 
 def test_ensure_corpus_pdf_fetches_and_verifies_sha256(tmp_path: Path) -> None:
@@ -602,6 +806,64 @@ def test_benchmark_enables_ai_by_default_and_oracle_never_backfills_spec() -> No
     assert envelope["period_start"] is None
     assert envelope["period_end"] is None
     assert envelope["account_id"] == "acc-1"
+
+
+def test_financial_scenario_benchmark_main_uses_uc_without_flow_attr(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """main() handles default all-case, on_progress flush, and --uc runs without removed args.flow."""
+    from types import SimpleNamespace
+
+    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
+
+    monkeypatch.setattr(scen_mod, "_check_sdk_version", lambda: None)
+    dispatched: list[tuple[str, str | None]] = []
+
+    def _fake_dispatch(
+        _runner,
+        case_arg,
+        *,
+        domain_arg=None,
+        uc_arg=None,
+        on_progress=None,
+        max_workers=1,
+    ):
+        dispatched.append((case_arg, uc_arg))
+        res = [SimpleNamespace(case_id="case_1")]
+        if on_progress is not None:
+            on_progress(res)
+        return res
+
+    monkeypatch.setattr(scen_mod, "_dispatch_cases", _fake_dispatch)
+    monkeypatch.setattr(scen_mod, "_run_succeeded", lambda *_a, **_kw: True)
+    monkeypatch.setattr(scen_mod, "_load_scenario_ratchet_policy", lambda: None)
+    monkeypatch.setattr(scen_mod, "evaluate_scenario_ratchet", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        scen_mod,
+        "_build_report_data",
+        lambda _args, _res, _ok, ratchet=None: {
+            "summary": {
+                "total": 1,
+                "passed": 1,
+                "failed": 0,
+                "skipped": 0,
+                "status": "PASS",
+            }
+        },
+    )
+    monkeypatch.setattr(scen_mod, "_print_summary", lambda *_a, **_kw: None)
+
+    report_path = tmp_path / "bench.json"
+    assert (
+        scen_mod.main(
+            ["--app-url", "http://api.test", "--json-report", str(report_path)]
+        )
+        == 0
+    )
+    assert scen_mod.main(["--app-url", "http://api.test", "--uc", "UC-05"]) == 0
+    assert dispatched == [("all", None), ("", "UC-05")]
+    assert report_path.is_file()
 
 
 def test_strict_oracle_rejects_http500_plugs_multi_account_bypass_and_delete_residue() -> (
@@ -1135,6 +1397,18 @@ def test_ambiguous_transfer_bounds_rejects_pnl_dumping_to_1199_and_allows_single
     assert ni_verdict.recorded_delta >= Decimal("5200.00")
 
 
+def test_scenario_heartbeat_emits_lines_and_stops(capsys) -> None:
+    """Periodic scenario heartbeat emits output to keep stall detectors alive and exits cleanly."""
+    import time
+
+    from tests.benchmarks.run_financial_scenario_benchmark import _scenario_heartbeat
+
+    with _scenario_heartbeat(interval_seconds=0.02):
+        time.sleep(0.08)
+    out = capsys.readouterr().out
+    assert "[scenario-bench] heartbeat " in out
+
+
 def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -> None:
     """_RetryingOracleClient retries transient socket disconnects on GET/DELETE with Connection: close."""
     import tests.benchmarks.pdf_corpus_oracle as oracle_mod
@@ -1177,3 +1451,71 @@ def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -
         assert client.delete("/api/statements/1").status_code == 204
         with pytest.raises(httpx.RemoteProtocolError):
             client.post("/api/statements")
+
+
+def test_execute_fixtures_prefetches_and_runs_longest_pdfs_first(
+    monkeypatch, tmp_path
+) -> None:
+    """_execute_fixtures prefetches missing PDFs before LPT ranking and preserves manifest return order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+
+    import tests.benchmarks.pdf_corpus_oracle as oracle_mod
+
+    small_rel = "small.pdf"
+    large_rel = "large.pdf"
+    (tmp_path / small_rel).write_bytes(b"s" * 100)
+
+    def _spec(fid: str, rel: str) -> oracle_mod.CorpusStatementSpec:
+        return oracle_mod.CorpusStatementSpec(
+            fixture_id=fid,
+            dimension="dim",
+            source_platform="test",
+            local_path=rel,
+            sha256="0" * 64,
+            institution="TestBank",
+            account_key=f"test:{fid}",
+            doc_type="bank_statement",
+            currency="SGD",
+            period_start="2025-01-01",
+            period_end="2025-01-31",
+            opening_balance=Decimal("0.00"),
+            closing_balance=Decimal("0.00"),
+            expected_txn_count=0,
+            expected_inflows=Decimal("0.00"),
+            expected_outflows=Decimal("0.00"),
+            net_movement=Decimal("0.00"),
+        )
+
+    small_spec = _spec("small", small_rel)
+    large_spec = _spec("large", large_rel)
+
+    def fake_ensure(spec: oracle_mod.CorpusStatementSpec, root_dir=None) -> Any:
+        target = tmp_path / spec.local_path
+        if not target.exists():
+            target.write_bytes(b"L" * 5000)
+        return target
+
+    submitted_order: list[str] = []
+
+    class _SpyPool(ThreadPoolExecutor):
+        def submit(self, fn, *args, **kwargs):
+            submitted_order.append(args[0].fixture_id)
+            return super().submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(oracle_mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(oracle_mod, "ensure_corpus_pdf", fake_ensure)
+    monkeypatch.setattr(oracle_mod, "ThreadPoolExecutor", _SpyPool)
+    monkeypatch.setattr(
+        oracle_mod,
+        "_run_live_fixture",
+        lambda _app_url, spec: {"fixture_id": spec.fixture_id, "status": "PASS"},
+    )
+
+    results = oracle_mod._execute_fixtures(
+        [small_spec, large_spec],
+        app_url="https://example.invalid",
+        max_workers=2,
+    )
+    assert submitted_order == ["large", "small"]
+    assert [r["fixture_id"] for r in results] == ["small", "large"]

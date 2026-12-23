@@ -14,6 +14,18 @@ from common.platform import api_response_vectors as arv_impl
 from common.platform import generate_api_reference
 from common.platform import generate_openapi_spec as gen
 from common.testing import preflight
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    Enum,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+)  # noqa: E402
+from common.meta.extension import generate_db_schema_reference as gdsr  # noqa: E402
+from common.platform import generate_api_reference as gar  # noqa: E402
 
 
 def test_openapi_generator_emits_deterministic_schema(monkeypatch) -> None:
@@ -81,6 +93,228 @@ def test_openapi_staleness_gate_and_json_pointer_diff(
     assert "committed openapi.json is stale" in err
     assert "/paths/~1items~142/get/description" in err
     assert len(err) < 1000
+
+
+def test_api_reference_render_and_cli(
+    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    schema = {
+        "info": {"title": "Demo API", "version": "1.2.3"},
+        "paths": {
+            "/journal-entries": {
+                "get": {
+                    "tags": ["journal-entries"],
+                    "summary": "List Journal Entries",
+                    "security": [{"OAuth2PasswordBearer": []}],
+                    "parameters": [
+                        {
+                            "name": "status_filter",
+                            "in": "query",
+                            "required": False,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "$ref": "#/components/schemas/JournalEntryList"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+            "/reconciliation/runs": {
+                "post": {
+                    "tags": ["reconciliation"],
+                    "summary": "Run Reconciliation",
+                    "security": [],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReconciliationRunRequest"
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": {"content": {}},
+                        "404": {
+                            "content": {
+                                "application/json": {"schema": {"type": "object"}}
+                            }
+                        },
+                    },
+                }
+            },
+            "/schemas": {
+                "get": {
+                    "tags": ["untagged"],
+                    "summary": "Schema Samples",
+                    "responses": {
+                        "200": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "items": {
+                                            "anyOf": [
+                                                {"$ref": "#/components/schemas/A"},
+                                                {
+                                                    "allOf": [
+                                                        {"type": "string"},
+                                                        {"enum": ["x"]},
+                                                    ]
+                                                },
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+        },
+        "components": {
+            "schemas": {"JournalEntryList": {}, "ReconciliationRunRequest": {}}
+        },
+    }
+    rendered = gar.render_openapi_reference(schema)
+    assert "API title: `Demo API`" in rendered
+    assert "| `GET` | `/journal-entries` | yes | `status_filter` (query)" in rendered
+    assert "`ReconciliationRunRequest`" in rendered
+    assert "array[`A` \\| string + enum]" in rendered
+    assert "PUT /api/journal-entries" not in rendered
+
+    ordered_schema = {
+        "paths": {
+            "/p": {m: {"tags": ["t"]} for m in ("trace", "head", "delete", "get")}
+        }
+    }
+    ordered_text = gar.render_openapi_reference(ordered_schema)
+    rows = [
+        line.split("`")[1] for line in ordered_text.splitlines() if "| `/p` |" in line
+    ]
+    assert rows == ["GET", "DELETE", "HEAD", "TRACE"]
+
+    committed = gar.OUTPUT_PATH.read_text(encoding="utf-8")
+    assert (
+        "Generated by `python -m common.platform.generate_api_reference`" in committed
+    )
+    assert "| `POST` | `/reconciliation/runs`" in committed
+    assert "`ReconciliationRunRequest`" in committed
+    assert "`account_id` (query)" not in committed
+    assert (
+        "`start_date` (query)"
+        not in committed.split("`/reconciliation/runs`", 1)[1].split("\n", 1)[0]
+    )
+    assert "`PUT` | `/journal-entries/{entry_id}`" not in committed
+
+    monkeypatch.setattr(
+        gen, "load_openapi", lambda: {"info": {"title": "Loader Probe"}, "paths": {}}
+    )
+    assert gar.generate() == gar.render_openapi_reference(
+        {"info": {"title": "Loader Probe"}, "paths": {}}
+    )
+
+    monkeypatch.setattr(gar, "generate", lambda: "# API\n")
+    out = tmp_path / "nested" / "api.md"
+    assert gar.main(["--output", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == "# API\n"
+    assert gar.main(["--output", str(out), "--check"]) == 0
+
+    missing = tmp_path / "missing.md"
+    assert gar.main(["--output", str(missing), "--check"]) == 1
+    assert "generated API reference is missing" in capsys.readouterr().err
+
+    out.write_text("# Old\n", encoding="utf-8")
+    monkeypatch.setattr(gar, "generate", lambda: "# New\n")
+    assert gar.main(["--output", str(out), "--check"]) == 1
+    stale_err = capsys.readouterr().err
+    assert "generated API reference is stale" in stale_err
+    assert "---" in stale_err and "+++" in stale_err
+
+
+def test_db_schema_reference_render_and_cli(
+    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """"""
+    metadata = MetaData()
+    Table(
+        "users",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("email", String(255), nullable=False, unique=True, index=True),
+    )
+    Table(
+        "journal_entries",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("user_id", Integer, ForeignKey("users.id"), nullable=False, index=True),
+        Column("status", Enum("draft", "posted", name="entry_status"), nullable=False),
+        CheckConstraint("status <> ''", name="ck_journal_entries_status_non_empty"),
+    )
+    rendered = gdsr.render_db_schema_reference(metadata)
+    assert "Table count: `2`" in rendered
+    assert "Column count: `5`" in rendered
+    assert "Enum type count: `1`" in rendered
+    assert "| `journal_entries` | 3 | `id` | 1 | 1 |" in rendered
+    assert "| `status` | `entry_status` | no | no | - | - |" in rendered
+    assert (
+        "| `entry_status` | yes | `draft`, `posted` | `journal_entries.status` |"
+        in rendered
+    )
+    assert "| `journal_entries.user_id` | `users.id` |" in rendered
+    assert "ck_journal_entries_status_non_empty" in rendered
+
+    real_text = gdsr.generate()
+    assert (
+        "Generated by `python -m common.meta.extension.generate_db_schema_reference`"
+        in real_text
+    )
+    assert "Do not edit by hand" in real_text
+    assert "| `accounts` |" in real_text
+    assert "| `journal_entries` |" in real_text
+    assert "`account_type_enum`" in real_text
+    assert "`journal_entry_status_enum`" in real_text
+    assert "## Foreign Keys" in real_text
+
+    assert "docs/reference/db-schema.md" in (gdsr.REPO_ROOT / ".gitignore").read_text(
+        encoding="utf-8"
+    )
+    mkdocs = (gdsr.REPO_ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    assert "hooks:" in mkdocs and "docs/hooks.py" in mkdocs
+    assert "generate_db_schema_reference.py" not in (
+        gdsr.REPO_ROOT / "docs/hooks.py"
+    ).read_text(encoding="utf-8")
+    assert "common.meta.extension.generate_db_schema_reference" in (
+        gdsr.REPO_ROOT / "docs/hooks.py"
+    ).read_text(encoding="utf-8")
+
+    real_metadata = gdsr._load_metadata()
+    for table_name in ("accounts", "journal_entries", "statement_summaries"):
+        assert table_name in real_metadata.tables
+
+    monkeypatch.setattr(gdsr, "generate", lambda: "# DB\n")
+    out = tmp_path / "nested" / "db-schema.md"
+    assert gdsr.main(["--output", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == "# DB\n"
+    assert gdsr.main(["--output", str(out), "--check"]) == 0
+
+    missing = tmp_path / "missing.md"
+    assert gdsr.main(["--output", str(missing), "--check"]) == 1
+    assert "generated DB schema reference is missing" in capsys.readouterr().err
+
+    out.write_text("# Old\n", encoding="utf-8")
+    monkeypatch.setattr(gdsr, "generate", lambda: "# New\n")
+    assert gdsr.main(["--output", str(out), "--check"]) == 1
+    stale_err = capsys.readouterr().err
+    assert "generated DB schema reference is stale" in stale_err
+    assert "---" in stale_err and "+++" in stale_err
 
 
 def test_api_response_vectors_committed_and_cli(

@@ -423,6 +423,47 @@ def test_nothing_is_published_without_a_verification(tmp_path: Path) -> None:
     assert code != 0 and registry.pushed == []
 
 
+def _report(tmp_path: Path, *extra: str) -> str:
+    out = tmp_path / "report.md"
+    code = image_release.main(
+        [
+            "report",
+            "--sha",
+            "abc1234def",
+            "--verification",
+            str(tmp_path / "verification.json"),
+            "--publication",
+            str(tmp_path / "publication.json"),
+            "--out",
+            str(out),
+            *extra,
+        ]
+    )
+    assert code == 0
+    return out.read_text(encoding="utf-8")
+
+
+def test_the_report_names_what_was_verified_and_what_was_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    nothing = _report(tmp_path)
+    assert "Not verified" in nothing and "Published: none" in nothing
+
+    registry = _Registry()
+    _, verification = _verify(tmp_path, registry, "pass", "pass", "skipped")
+    unpublished = _report(tmp_path, "--unpublished-reason", "pull request")
+    assert "2 journeys passed, 1 skipped" in unpublished
+    assert "Published: none (pull request)" in unpublished
+
+    _publish(tmp_path, registry, verification)
+    published = _report(tmp_path)
+    for text in (BACKEND, FRONTEND, "sha256:pushed-1", "sha256:pushed-2"):
+        assert text in published
+    assert published in summary.read_text(encoding="utf-8")
+
+
 def test_the_publish_script_runs_on_the_standard_library_alone(tmp_path: Path) -> None:
     script = tmp_path / "image_release.py"
     shutil.copy(ROOT / "common" / "testing" / "image_release.py", script)
