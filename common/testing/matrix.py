@@ -329,7 +329,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_document_type_flows.py",
         (NEEDS_LLM_PROVIDER,),
-        "Real provider: one document of each upload path to its reports; Staging gate.",
+        "Real provider: one document of each upload path to its reports; Staging gate, Preview report-only photo.",
     ),
     _e2e(
         "test_sparse_then_fill_soak.py",
