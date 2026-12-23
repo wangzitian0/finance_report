@@ -214,6 +214,19 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
                     <option key={acc.id} value={acc.id}>{acc.code ? `${acc.code} - ` : ""}{acc.name}</option>
                   ))}
                 </select>
+                {cashFlowTypes(lines[index]?.account_id).length > 0 && (
+                  // Under its own account on a phone, where the fields stack; a full row below the line on wider screens.
+                  <select
+                    {...register(`lines.${index}.cash_flow_type`)}
+                    className="input text-sm md:order-last md:col-span-full"
+                    aria-label={`Line ${index + 1} cash-flow type`}
+                  >
+                    <option value="">Cash-flow type: not set</option>
+                    {cashFlowTypes(lines[index]?.account_id).map((type) => (
+                      <option key={type.value} value={type.value}>{type.label}</option>
+                    ))}
+                  </select>
+                )}
                 <select
                   {...register(`lines.${index}.direction`)}
                   className={`input w-24 text-sm ${lines[index]?.direction === "DEBIT" ? "text-[var(--info)]" : "text-[var(--success)]"}`}
@@ -260,18 +273,6 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                     </svg>
                   </button>
-                )}
-                {cashFlowTypes(lines[index]?.account_id).length > 0 && (
-                  <select
-                    {...register(`lines.${index}.cash_flow_type`)}
-                    className="input text-sm md:col-span-full"
-                    aria-label={`Line ${index + 1} cash-flow type`}
-                  >
-                    <option value="">Cash-flow type: not set</option>
-                    {cashFlowTypes(lines[index]?.account_id).map((type) => (
-                      <option key={type.value} value={type.value}>{type.label}</option>
-                    ))}
-                  </select>
                 )}
               </div>
             ))}
