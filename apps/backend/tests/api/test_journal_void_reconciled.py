@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -126,6 +126,9 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     await db.rollback()
     assert await _status(db, JournalEntry, leg["id"]) == JournalEntryStatus.VOID
     assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.REJECTED
+    # The released match is the whole record of the refusal: the void adds no second one.
+    on_row = select(func.count()).select_from(ReconciliationMatch).where(ReconciliationMatch.atomic_txn_id == txn_id)
+    assert await db.scalar(on_row) == 1
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
     assert await calculate_account_balance(db, processing_id, user_id) == Decimal("0.00")
     assert str(txn_id) in await _unmatched_ids(client)
@@ -142,6 +145,53 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     assert str(txn_id) not in await _unmatched_ids(client)
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
+
+
+async def test_void_of_an_entry_that_approval_posted_is_not_posted_again(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    """Approval posts a row without a match. The void must still stop the run from posting the row again."""
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Void Expense Bank")
+    statement = build_statement(user_id, "hash_void_approved_expense", 88)
+    statement.account_id, statement.opening_balance, statement.closing_balance = (
+        bank.id,
+        Decimal("100.00"),
+        Decimal("88.00"),
+    )
+    db.add(statement)
+    await db.flush()
+    # The description has a transfer keyword, so the run would post a transfer leg for a row that it takes.
+    txn = await add_txn(
+        db,
+        statement,
+        txn_date=date(2025, 1, 5),
+        description="Transfer fee at cafe",
+        amount=Decimal("12.00"),
+        direction="OUT",
+    )
+    bank_id, statement_id, txn_id = bank.id, statement.id, txn.id
+    await db.commit()
+    corrected = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "DINING"}
+    )
+    approved = await client.post(
+        f"/statements/{statement_id}/approvals",
+        json={"create_account_if_missing": False, "auto_fill_default_categories": False},
+    )
+    assert (corrected.status_code, approved.status_code) == (201, 200), approved.text
+    await db.rollback()
+    entry_id = await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == txn_id))
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("88.00")
+    await db.rollback()
+
+    assert (await _void(client, entry_id)).status_code == 200
+
+    assert await _run_matching(client) == 0
+    assert str(txn_id) in await _unmatched_ids(client)
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
 
 
 async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client: AsyncClient, db, test_user):
