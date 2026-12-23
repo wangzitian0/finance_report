@@ -125,15 +125,15 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     assert response.status_code == 200, response.text
     await db.rollback()
     assert await _status(db, JournalEntry, leg["id"]) == JournalEntryStatus.VOID
-    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.REJECTED
-    # The released match is the whole record of the refusal: the void adds no second one.
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.SUPERSEDED
+    # The released match is the whole record of the release: the void adds no second one.
     on_row = select(func.count()).select_from(ReconciliationMatch).where(ReconciliationMatch.atomic_txn_id == txn_id)
     assert await db.scalar(on_row) == 1
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
     assert await calculate_account_balance(db, processing_id, user_id) == Decimal("0.00")
     assert str(txn_id) in await _unmatched_ids(client)
 
-    # The next run neither posts the refused leg again nor offers the row the void's own reversal.
+    # The next run neither posts the voided leg again nor offers the row the void's own reversal.
     assert await _run_matching(client) == 0
     assert str(txn_id) in await _unmatched_ids(client)
 
@@ -147,8 +147,9 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
+@pytest.mark.parametrize("held_by_a_suggestion", [False, True], ids=["no-match", "suggestion"])
 async def test_void_of_an_entry_that_approval_posted_is_not_posted_again(
-    client: AsyncClient, db, test_user, monkeypatch
+    client: AsyncClient, db, test_user, monkeypatch, held_by_a_suggestion
 ):
     """Approval posts a row without a match. The void must still stop the run from posting the row again."""
     monkeypatch.setattr(settings, "enable_ai_classification", False)
@@ -184,14 +185,48 @@ async def test_void_of_an_entry_that_approval_posted_is_not_posted_again(
     await db.rollback()
     entry_id = await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == txn_id))
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("88.00")
-    await db.rollback()
+    spend = Account(user_id=user_id, name="Cafe Spend", type=AccountType.EXPENSE, currency="SGD")
+    db.add(spend)
+    await db.commit()
+    spend_id = spend.id
+
+    async def _own_entry(memo: str) -> str:
+        """The person's own entry for the same payment."""
+        created = await client.post(
+            "/journal-entries",
+            json={
+                "entry_date": "2025-01-05",
+                "memo": memo,
+                "lines": [
+                    {"account_id": str(spend_id), "direction": "DEBIT", "amount": "12.00", "currency": "SGD"},
+                    {"account_id": str(bank_id), "direction": "CREDIT", "amount": "12.00", "currency": "SGD"},
+                ],
+            },
+        )
+        posted = await client.post(f"/journal-entries/{created.json()['id']}/postings")
+        assert posted.status_code == 200, posted.text
+        return posted.json()["id"]
+
+    # A suggestion for a second entry can hold the row while its posted entry is voided.
+    suggested = await _own_entry("Transfer fee at cafe") if held_by_a_suggestion else None
+    if suggested:
+        db.add(ReconciliationMatch(atomic_txn_id=txn_id, journal_entry_ids=[suggested], match_score=70))
+        await db.commit()
 
     assert (await _void(client, entry_id)).status_code == 200
+    if suggested:
+        assert (await _void(client, suggested)).status_code == 200
 
     assert await _run_matching(client) == 0
     assert str(txn_id) in await _unmatched_ids(client)
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
+
+    # The run can still match the row to the entry that the person keeps.
+    await _own_entry("Transfer fee at cafe, kept")
+    assert await _run_matching(client) == 1
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("88.00")
 
 
 async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client: AsyncClient, db, test_user):
@@ -275,7 +310,7 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
 
     assert first.status_code == 200, first.text
     assert await _match_statuses() == {
-        "split": rejected,
+        "split": released,
         "also_shared": released,
         "unaccepted": waiting,
         "refused_before": rejected,
@@ -292,7 +327,7 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
     assert await _status(db, JournalEntry, pending_only) == JournalEntryStatus.POSTED
     assert (await _void(client, pending_only)).status_code == 200
     assert await _match_statuses() == {
-        "split": rejected,
+        "split": released,
         "also_shared": released,
         "unaccepted": released,
         "refused_before": rejected,
@@ -306,7 +341,7 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
 async def test_void_of_an_independent_entry_frees_its_row_but_never_offers_the_reversal(
     client: AsyncClient, db, test_user
 ):
-    """An entry that the person made: its row can match again, but not against the void's reversal."""
+    """An entry that the person made: the run neither takes the void's reversal nor posts the freed row."""
     user_id = test_user.id
     checking = Account(user_id=user_id, name="Checking", type=AccountType.ASSET, currency="SGD")
     savings = Account(user_id=user_id, name="Savings", type=AccountType.ASSET, currency="SGD")
@@ -331,7 +366,12 @@ async def test_void_of_an_independent_entry_frees_its_row_but_never_offers_the_r
     db.add(statement)
     await db.flush()
     txn = await add_txn(
-        db, statement, txn_date=date(2025, 1, 15), description="Top up jar", amount=Decimal("40.00"), direction="OUT"
+        db,
+        statement,
+        txn_date=date(2025, 1, 15),
+        description="FAST transfer jar",
+        amount=Decimal("40.00"),
+        direction="OUT",
     )
     match = ReconciliationMatch(atomic_txn_id=txn.id, journal_entry_ids=[entry_id], match_score=80)
     db.add(match)

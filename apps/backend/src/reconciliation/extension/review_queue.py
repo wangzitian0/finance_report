@@ -30,6 +30,7 @@ from src.reconciliation.base.errors import (
     MatchNotFoundError,
     UnresolvedConsistencyChecksError,
 )
+from src.reconciliation.base.repository import RELEASED_BY_VOID
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
 from src.reconciliation.extension.entry_reads import entry_total_amount
 from src.reconciliation.extension.matching import sync_reconciliation_matches_journal_entry_links_batch
@@ -308,30 +309,6 @@ async def release_transaction_dispositions(
     return len(matches)
 
 
-async def _record_refused_posting(db: AsyncSession, *, user_id: UUID, transaction_id: UUID, entry_id: UUID) -> None:
-    """Keep the matching run from posting a row again when no match holds it (statement approval writes none)."""
-    if not await filter_owned_atomic_transaction_ids(db, user_id, [transaction_id]):
-        return  # the source of this entry is not a statement row of this user
-    held_by = await db.scalar(
-        select(ReconciliationMatch.id)
-        .where(
-            ReconciliationMatch.atomic_txn_id == transaction_id,
-            ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
-            ReconciliationMatch.superseded_by_id.is_(None),
-        )
-        .limit(1)
-    )
-    if held_by is None:
-        db.add(
-            ReconciliationMatch(
-                atomic_txn_id=transaction_id,
-                journal_entry_ids=[str(entry_id)],
-                status=ReconciliationStatus.REJECTED,
-            )
-        )
-        await db.flush()
-
-
 async def void_entry_releasing_dispositions(
     db: AsyncSession,
     *,
@@ -342,9 +319,10 @@ async def void_entry_releasing_dispositions(
 ) -> tuple[JournalEntryLike, int]:
     """Void one posted or reconciled entry that the user chose, with what rests on it.
 
-    Every live match that uses the entry ends, so no match keeps a claim on a void entry. A row that the
-    entry was posted from is not posted again. A linked FX settlement is voided too. The other entries of a
-    released match keep their status. Return the reversal entry and the number of released matches.
+    Every live match that uses the entry is superseded, so no match keeps a claim on a void entry. The rows of
+    those matches, and the row that the entry was posted from, are marked ``RELEASED_BY_VOID``: the matching
+    run may match them to another entry, but never posts them. A linked FX settlement is voided too.
+    Return the reversal entry and the number of released matches.
     """
     from src.ledger import void_journal_entry, void_linked_fx_settlement_entries
 
@@ -364,17 +342,24 @@ async def void_entry_releasing_dispositions(
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, [match.atomic_txn_id for match in matches])
     released = [match for match in matches if match.atomic_txn_id in owned_ids]
     for match in released:
-        # The run must not post such a row: the person refused the entry posted from it, or the other entries of
-        # the match still hold part of its amount. Any other row stays free for the run to match.
-        posted_from_row = entry is not None and entry.source_id == match.atomic_txn_id
-        split = len(match.journal_entry_ids) > 1
-        match.status = ReconciliationStatus.REJECTED if posted_from_row or split else ReconciliationStatus.SUPERSEDED
+        match.status = ReconciliationStatus.SUPERSEDED
+        match.score_breakdown = {**match.score_breakdown, RELEASED_BY_VOID: 1.0}
         match.version += 1
+    # The row that the entry was posted from may have none of these matches (statement approval writes none).
+    source_id = entry.source_id if entry is not None else None
+    if source_id is not None and source_id not in {match.atomic_txn_id for match in released}:
+        if await filter_owned_atomic_transaction_ids(db, user_id, [source_id]):
+            db.add(
+                ReconciliationMatch(
+                    atomic_txn_id=source_id,
+                    journal_entry_ids=[str(entry_id)],
+                    status=ReconciliationStatus.SUPERSEDED,
+                    score_breakdown={RELEASED_BY_VOID: 1.0},
+                )
+            )
     # Matches are written before the entry and its accounts (posting lock order). A refused void raises
     # below, and the request transaction rolls the release back.
     await db.flush()
-    if entry is not None and entry.source_id is not None:
-        await _record_refused_posting(db, user_id=user_id, transaction_id=entry.source_id, entry_id=entry_id)
     reversal = await void_journal_entry(
         db, entry_id, reason=reason, user_id=user_id, allow_reconciled=True, base_currency=base_currency
     )

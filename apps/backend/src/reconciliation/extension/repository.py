@@ -21,7 +21,7 @@ from src.ledger import (
     list_unreconciled_journal_candidates,
     posted_statement_source_ids_subquery,
 )
-from src.reconciliation.base.repository import ReconciliationRepository
+from src.reconciliation.base.repository import RELEASED_BY_VOID, ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,
@@ -95,6 +95,17 @@ class SqlReconciliationRepository(ReconciliationRepository):
             )
         )
         return result.scalar_one_or_none()
+
+    async def was_released_by_void(self, txn_id: UUID) -> bool:
+        released = await self._db.scalar(
+            select(ReconciliationMatch.id)
+            .where(
+                ReconciliationMatch.atomic_txn_id == txn_id,
+                ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+            )
+            .limit(1)
+        )
+        return released is not None
 
     async def _lock_transaction(self, txn_id: UUID) -> None:
         """Lock the immutable source row. A second request waits until the first request ends.
