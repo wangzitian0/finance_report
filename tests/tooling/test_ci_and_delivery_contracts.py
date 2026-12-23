@@ -1205,7 +1205,6 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     # CI ran the journeys against the images (#3479): no deployed cell repeats them.
     preview_cmd = hook_text(manifest, "preview.post")
     assert "--stage preview_wiring --run" in preview_cmd
-    assert "--stage preview_real_model --run" in preview_cmd
     assert "--stage core_e2e" not in preview_cmd + staging_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
