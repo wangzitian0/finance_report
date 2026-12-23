@@ -1832,12 +1832,7 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
     assert exec_text.count('grep -q "ROLLBACK_CLASS: A"') >= 2
     assert "pre-deploy-n-minus-1-check-schema-plus-migrated-db-tests" in raw_run
 
-    backend_run = "\n".join(
-        str(s.get("run", ""))
-        for s in ci["jobs"]["backend"]["steps"]
-        if isinstance(s, dict)
-    )
-    assert "--ignore=tests/schema_migrations" in backend_run
+    assert "--ignore=tests/schema_migrations" in _backend_selections()["rest"]
 
 
 def _pytest_arguments(job: str, root_argument: str) -> list[str]:
@@ -1845,6 +1840,9 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     script = "\n".join(
         str(step.get("run", "")) for step in workflow["jobs"][job]["steps"]
     ).replace("\\\n", " ")
+    script = script.replace("${{ matrix.select }}", "SELECT").replace(
+        "${{ matrix.group }}", "GROUP"
+    )
     [command] = [
         line for line in script.splitlines() if f"pytest {root_argument} " in line
     ]
@@ -1852,21 +1850,38 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     return words[words.index("pytest") + 1 :]
 
 
+def _backend_selections() -> dict[str, list[str]]:
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    matrix_rows = workflow["jobs"]["backend"]["strategy"]["matrix"]["include"]
+    return {row["group"]: row["select"].split() for row in matrix_rows}
+
+
 def test_every_backend_test_is_selected_by_a_ci_job() -> None:
     """A test no job selects passes by not running: pin the two commands and the marks."""
-    assert _pytest_arguments("backend", "tests") == [
+    groups = _backend_selections()
+    assert sorted(groups) == ["ingest", "rest"]
+    ingest = groups["ingest"]
+    assert ingest and all(
+        path.startswith("tests/") and (BACKEND / path).is_dir() for path in ingest
+    )
+    assert not {"tests/integration", "tests/schema_migrations"} & set(ingest)
+    assert groups["rest"] == [
         "tests",
+        "--ignore=tests/integration",
+        "--ignore=tests/schema_migrations",
+        *[f"--ignore={path}" for path in ingest],
+    ]
+    assert _pytest_arguments("backend", "SELECT") == [
+        "SELECT",
         "-n",
         "auto",
         "-v",
         "-m",
         "not e2e and not integration",
-        "--ignore=tests/integration",
-        "--ignore=tests/schema_migrations",
         "${COV_ARGS[@]}",
         "--dist",
         "load",
-        "--junit-xml=test-results/backend.xml",
+        "--junit-xml=test-results/backend-GROUP.xml",
     ]
     assert _pytest_arguments("backend-integration", "tests/integration") == [
         "tests/integration",
@@ -1929,23 +1944,35 @@ def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
         for step in workflow["jobs"]["backend"]["steps"]
         if "pytest" in str(step.get("run", ""))
     ]
-    calls = tmp_path / "uv-calls"
     fake_uv = tmp_path / "bin" / "uv"
     fake_uv.parent.mkdir()
-    fake_uv.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8")
-    fake_uv.chmod(0o755)
     (tmp_path / "apps" / "backend").mkdir(parents=True)
+    for group, selection in _backend_selections().items():
+        calls = tmp_path / f"uv-calls-{group}"
+        fake_uv.write_text(
+            f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8"
+        )
+        fake_uv.chmod(0o755)
 
-    result = subprocess.run(
-        ["bash", "-e", "-c", script],
-        cwd=tmp_path,
-        env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-    )
+        result = subprocess.run(
+            [
+                "bash",
+                "-e",
+                "-c",
+                script.replace("${{ matrix.select }}", " ".join(selection)).replace(
+                    "${{ matrix.group }}", group
+                ),
+            ],
+            cwd=tmp_path,
+            env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+        )
 
-    assert result.returncode == 3, result.stderr
-    assert calls.read_text(encoding="utf-8").startswith("run --no-sync pytest tests ")
+        assert result.returncode == 3, result.stderr
+        assert calls.read_text(encoding="utf-8").startswith(
+            f"run --no-sync pytest {' '.join(selection)} -n auto "
+        )
 
 
 def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:
