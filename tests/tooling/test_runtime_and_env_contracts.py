@@ -224,7 +224,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
-    removed = {"health", "preview_wiring", "prod_readonly_smoke"}
+    removed = {"health", "preview_wiring", "preview_real_model", "prod_readonly_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     assert preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'preview.post'",
@@ -259,9 +259,15 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     )
     assert [c.id for c in checks_for("ci.pre")] == ["local_backend_contracts"]
     # CI runs the journeys against the built images before it publishes them (#3479).
-    # Preview checks the wiring of the deploy.
+    # Preview checks the wiring of the deploy, then one small group of real model
+    # calls that reports and does not block.
     preview = checks_for("preview.post")
-    assert [c.id for c in preview] == ["health", "preview_wiring"]
+    assert [c.id for c in preview] == [
+        "health",
+        "preview_wiring",
+        "preview_real_model",
+    ]
+    assert [c.id for c in preview if c.report_only] == ["preview_real_model"]
     assert (
         sum(c.timeout_seconds for c in preview)
         <= CELL_POLICIES["preview.post"].budget_seconds
@@ -294,6 +300,7 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     # Staging's cell holds health 30 s + worker smoke 120 s + 450 s = 600 s, its whole budget.
     assert by_id["staging_core_e2e"].timeout_seconds == 450
     assert "--stage core_e2e --run" in " ".join(by_id["staging_core_e2e"].argv)
+    assert "real_llm" in by_id["preview_real_model"].needs
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",

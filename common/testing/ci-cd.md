@@ -38,6 +38,7 @@ The chain of a commit's `:<sha7>` images (#3479):
 | Where | Check | What it proves |
 |---|---|---|
 | `preview.post` | `health`, `preview_wiring` | The deploy answers, and its routes, auth gate, database and storage work as one app. No model call. It runs no journeys. |
+| `preview.post` | `preview_real_model` (`report_only`) | One real chat answer and one photographed statement. It records its result and does not fail the cell. |
 | `staging.post` | `health`, `deterministic_worker_smoke`, `staging_core_e2e` | The deploy answers, the worker runs a task, and the `core_e2e` browser journeys pass. |
 | [`sparse-soak.yml`](../../.github/workflows/sparse-soak.yml), daily | `sparse_soak` | The 12-month sparse-then-fill journey on the release that Staging serves. It gates nothing; a red run is the alert. |
 
