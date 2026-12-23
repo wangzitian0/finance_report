@@ -32,6 +32,58 @@ from src.extraction.extension.prompts.statement import get_parsing_prompt
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.observability import detect_pii
 
+FIXTURES = {
+    "DBS": {
+        "success": True,
+        "institution": "DBS",
+        "statement": {
+            "period_start": "2025-01-01",
+            "period_end": "2025-01-31",
+            "opening_balance": "100.00",
+            "closing_balance": "250.00",
+            "currency": "SGD",
+            "balance_validated": True,
+            "confidence_score": 95,
+        },
+        "events": [
+            {"date": "2025-01-05", "description": "Card payment", "amount": "50.00", "direction": "OUT"},
+            {"date": "2025-01-10", "description": "Salary credit", "amount": "200.00", "direction": "IN"},
+        ],
+    },
+    "MariBank": {
+        "success": True,
+        "institution": "MariBank",
+        "statement": {
+            "period_start": "2025-04-01",
+            "period_end": "2025-04-30",
+            "opening_balance": "0.00",
+            "closing_balance": "18.00",
+            "currency": "SGD",
+            "balance_validated": True,
+        },
+        "events": [
+            {"date": "2025-04-03", "description": "Card payment", "amount": "12.00", "direction": "OUT"},
+            {"date": "2025-04-15", "description": "Transfer in", "amount": "30.00", "direction": "IN"},
+        ],
+    },
+    "GXS": {
+        "success": True,
+        "institution": "GXS",
+        "statement": {
+            "period_start": "2025-06-01",
+            "period_end": "2025-06-30",
+            "opening_balance": "0.00",
+            "closing_balance": "0.25",
+            "currency": "SGD",
+            "balance_validated": True,
+        },
+        "events": [
+            {"date": f"2025-06-{day:02d}", "description": "Interest", "amount": "0.01", "direction": "IN"}
+            for day in range(1, 26)
+        ],
+    },
+}
+
 
 def _extracted(txns: list[dict], *, institution: str = "DBS", currency: str | None = None, **extra) -> dict:
     base = {
@@ -124,6 +176,26 @@ def test_balance_validation(opening, closing, txns, valid, diff, note_sub):
 )
 def test_confidence_bands(extracted, validation, low, high):
     assert low <= compute_confidence_breakdown(extracted, validation).score <= high
+
+
+@pytest.mark.parametrize("name", list(FIXTURES))
+def test_fixture_structure_and_invariants(name):
+    fx = FIXTURES[name]
+    assert (
+        fx["success"] is True
+        and fx["institution"] == name
+        and fx["events"]
+        and all(len(e["date"]) == 10 and e["date"][4] == "-" for e in fx["events"])
+    )
+    dbs = FIXTURES["DBS"]
+    net = sum(Decimal(e["amount"]) if e["direction"] == "IN" else -Decimal(e["amount"]) for e in dbs["events"])
+    assert abs(
+        Decimal(dbs["statement"]["closing_balance"]) - (Decimal(dbs["statement"]["opening_balance"]) + net)
+    ) < Decimal("1.00")
+    assert (
+        all(detect_pii(e["description"]) == [] for e in FIXTURES["MariBank"]["events"])
+        and sum(1 for e in FIXTURES["GXS"]["events"] if "Interest" in e["description"]) > 20
+    )
 
 
 @pytest.mark.parametrize(

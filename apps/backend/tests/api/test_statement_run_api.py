@@ -328,6 +328,22 @@ async def test_get_runs_empty_and_scoped_to_owner(client, db, test_user):
     ) == []
 
 
+async def test_the_retry_route_and_its_request_schema_are_gone(client, db, test_user):
+    statement = await _statement(db, test_user)
+    assert (await client.post(f"/statements/{statement.id}/retry", json={})).status_code in (404, 405)
+    paths, components = app.openapi()["paths"], app.openapi()["components"]["schemas"]
+    assert not [p for p in paths if p.endswith("/retry")] and set(paths["/statements/{statement_id}/runs"]) == {
+        "get",
+        "post",
+    }
+    assert (
+        not hasattr(schemas, "RetryParsingRequest")
+        and "RetryParsingRequest" not in components
+        and "StatementRunRecord" in components
+        and "StatementRunResponse" not in components
+    )
+
+
 @pytest.mark.parametrize(
     ("action", "payload", "race_status"),
     [
