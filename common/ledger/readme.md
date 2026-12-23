@@ -90,6 +90,9 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 <a id="entry-balance"></a>
 - **Entry balance invariant**: NEVER post unbalanced debit/credit entries (`debits = credits`), skip balance checks on posting, aggregate across tenants, or mutate posted/reconciled facts directly.
 
+<a id="live-decision-anchor"></a>
+- **One live entry per decision**: a decision authorizes at most one journal entry that is not `void` (partial unique index `uq_journal_entries_live_decision_anchor`). A void entry keeps its decision, so the same manual entry, the same category, or the same derived opening balance can be posted again. A manual note is fixed while a live entry holds the payload; after that entry is voided or deleted, a new note supersedes it. A person can enter a voided fact again. Approval does not derive it: an opening balance or gap adjustment that a person voided stays removed (the account then reports a missing opening balance until `POST /accounts/opening-balances` sets one; for an opening balance, the latest record of the same date and amount decides). A repeated or automatic approval posts no row whose entry a person voided, but a person who approves a statement in review posts its rows ([void release](../reconciliation/readme.md#void-release)). The statement chain's own replacements (the three `*_VOID_REASON` constants) can be derived again.
+
 <a id="async-tx-boundary"></a>
 - **Async transaction boundary**: NEVER call `db.commit()` inside service methods taking a router `db: AsyncSession`. Services call `flush()`; routers own `commit()`. Documented exceptions: background workers creating their own session via `session_maker()`, and streaming generators finalizing writes after router return (`tests/ai/test_commit_boundary.py`).
 

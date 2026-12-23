@@ -8,7 +8,7 @@ code, or automation's exact name with its code or without any code) or where a b
 A bound liability without the card code, and today's cash keyword rule of the cash-flow statement, only suggest.
 
 Revision ID: 0086_account_nature
-Revises: 0084_owner_domain_comments
+Revises: 0085_live_anchor_unique
 Create Date: 2026-12-23
 """
 
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0086_account_nature"
-down_revision: str | None = "0084_owner_domain_comments"
+down_revision: str | None = "0085_live_anchor_unique"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

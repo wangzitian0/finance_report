@@ -13,6 +13,7 @@ from src.audit.money.currency import normalize_currency_code
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension.anchored_posting import submit_system_journal_entry, void_journal_entry
 from src.ledger.extension.opening_positions import list_opening_positions, record_opening_position
+from src.ledger.extension.read_ports import OPENING_SUPERSEDED_VOID_REASON
 from src.ledger.orm.account import Account, AccountType
 from src.ledger.orm.journal import (
     Direction,
@@ -107,7 +108,7 @@ async def initialize_opening_positions(
                     await void_journal_entry(
                         db,
                         entry_id=previous.journal_entry_id,
-                        reason="Superseded by earlier statement opening balance",
+                        reason=OPENING_SUPERSEDED_VOID_REASON,
                         user_id=user_id,
                         base_currency=normalized_base,
                     )

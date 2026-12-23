@@ -28,7 +28,7 @@ from src.ledger import AccountNature
 pytestmark = [pytest.mark.no_db]
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-PREVIOUS = "0084_owner_domain_comments"
+PREVIOUS = "0085_live_anchor_unique"
 REVISION = "0086_account_nature"
 
 # (key, name, code, type, currency, is_system, custody binding, expected nature, expected suggestion)

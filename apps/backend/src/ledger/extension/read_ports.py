@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -30,6 +31,7 @@ from src.ledger.base.vocabulary import (
 from src.ledger.extension.anchored_posting import current_anchored_journal_entries
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter, not_void_reversal_filter
+from src.ledger.orm.opening_position import OpeningPositionRecord
 from src.platform import get_owned_or_raise
 
 
@@ -474,6 +476,81 @@ async def list_active_gap_plug_lines_for_account(
     ]
 
 
+# The reasons that the system writes when it replaces its own opening or gap adjustment entries. A void
+# with any other reason is a removal by a person, and no approval derives that entry again.
+OPENING_SUPERSEDED_VOID_REASON = "Superseded by earlier statement opening balance"
+CHAIN_SUPERSEDED_VOID_REASON = "Superseded by statement chain reconciliation"
+CHAIN_RETIRED_VOID_REASON = "All statements for account retired or rejected"
+_SYSTEM_VOID_REASONS = (OPENING_SUPERSEDED_VOID_REASON, CHAIN_SUPERSEDED_VOID_REASON, CHAIN_RETIRED_VOID_REASON)
+
+
+async def list_gap_plug_lines_voided_by_a_person(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account_id: UUID,
+    event_type: str,
+) -> list[JournalLineEntryPairView]:
+    """Return the gap-plug entry/line pairs on ``account_id`` that a person voided."""
+    rows = (
+        await db.execute(
+            select(JournalEntry, JournalLine)
+            .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+            .where(
+                JournalEntry.user_id == user_id,
+                JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
+                JournalEntry.status == JournalEntryStatus.VOID,
+                func.coalesce(JournalEntry.void_reason, "").notin_(_SYSTEM_VOID_REASONS),
+                JournalLine.account_id == account_id,
+                JournalLine.event_type == event_type,
+            )
+            .order_by(JournalEntry.entry_date, JournalEntry.id)
+        )
+    ).all()
+    return [
+        JournalLineEntryPairView(
+            entry=_to_journal_entry_view(entry, include_lines=False),
+            line=_to_journal_line_view(line),
+        )
+        for entry, line in rows
+    ]
+
+
+async def opening_balance_voided_by_a_person(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    account_id: UUID,
+    effective_date: date,
+    amount: Decimal,
+    currency: str,
+) -> bool:
+    """The last opening entry with this account, date, amount and currency was voided by a person.
+
+    The latest record decides: a user who set the same opening again after voiding it has it back.
+    """
+    latest = (
+        await db.execute(
+            select(JournalEntry.status, JournalEntry.void_reason)
+            .join(OpeningPositionRecord, OpeningPositionRecord.journal_entry_id == JournalEntry.id)
+            .where(
+                OpeningPositionRecord.user_id == user_id,
+                OpeningPositionRecord.account_id == account_id,
+                OpeningPositionRecord.effective_date == effective_date,
+                OpeningPositionRecord.amount == amount,
+                OpeningPositionRecord.currency == currency,
+            )
+            .order_by(OpeningPositionRecord.version.desc())
+            .limit(1)
+        )
+    ).first()
+    return (
+        latest is not None
+        and latest.status == JournalEntryStatus.VOID
+        and (latest.void_reason or "") not in _SYSTEM_VOID_REASONS
+    )
+
+
 async def list_active_account_movement_lines_between(
     db: AsyncSession,
     *,
@@ -843,6 +920,11 @@ async def lock_legacy_unproven_source_entry(
 
 
 __all__ = [
+    "CHAIN_RETIRED_VOID_REASON",
+    "CHAIN_SUPERSEDED_VOID_REASON",
+    "OPENING_SUPERSEDED_VOID_REASON",
+    "list_gap_plug_lines_voided_by_a_person",
+    "opening_balance_voided_by_a_person",
     "account_name_scalar_subquery",
     "active_asset_account_ids_subquery",
     "cash_custody_account_ids_subquery",
