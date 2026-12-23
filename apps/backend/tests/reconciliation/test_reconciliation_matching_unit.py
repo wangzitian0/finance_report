@@ -104,7 +104,7 @@ async def _seed_scenario(
     txn_amount: Decimal | str | list[Decimal | str] = "100.00",
     direction: str = "OUT",
     pair_specs: list[tuple[Decimal | str, str]] | None = None,
-    credit_account: Account | None = None,
+    counter_account: Account | None = None,
     txn_date: date = date(2024, 1, 1),
 ):
     await StatementSummaryFactory.create_async(
@@ -119,6 +119,9 @@ async def _seed_scenario(
     ]
     db.add_all(txns)
     acc = await AccountFactory.create_async(db, user_id=uid)
+    other = counter_account or await AccountFactory.create_async(db, user_id=uid, name="Counter")
+    # Money out credits the row's account and money in debits it; the other line is on a second account.
+    debit, credit = (acc, other) if direction == "IN" else (other, acc)
     entries = []
     for amt, memo in pair_specs or []:
         e = JournalEntry(
@@ -127,10 +130,8 @@ async def _seed_scenario(
             memo=memo,
             status=JournalEntryStatus.POSTED,
             lines=[
-                JournalLine(account_id=acc.id, amount=Decimal(str(amt)), direction=Direction.DEBIT),
-                JournalLine(
-                    account_id=(credit_account or acc).id, amount=Decimal(str(amt)), direction=Direction.CREDIT
-                ),
+                JournalLine(account_id=debit.id, amount=Decimal(str(amt)), direction=Direction.DEBIT),
+                JournalLine(account_id=credit.id, amount=Decimal(str(amt)), direction=Direction.CREDIT),
             ],
         )
         db.add(e)
@@ -575,7 +576,7 @@ async def test_execute_matching_errors_repo_links_and_phases(db: AsyncSession, t
     uid4 = (await UserFactory.create_async(db)).id
     exp = await AccountFactory.create_async(db, user_id=uid4, type=AccountType.EXPENSE)
     _, txns4, entries4 = await _seed_scenario(
-        db, uid4, txn_desc="Metric", txn_amount="100.00", pair_specs=[("100.00", "Metric")], credit_account=exp
+        db, uid4, txn_desc="Metric", txn_amount="100.00", pair_specs=[("100.00", "Metric")], counter_account=exp
     )
     m4 = await execute_matching(db, user_id=uid4, currency="SGD")
     assert len(m4) == 1 and (m4[0].status, m4[0].atomic_txn_id, outcomes) == (
@@ -678,7 +679,7 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         txn_amount=["10.00", "11.00"],
         txn_date=date(2024, 6, 10),
         pair_specs=[("1.00", "seed")],
-        credit_account=exp,
+        counter_account=exp,
     )
     txns[1].description, txns[1].txn_date = "ACME dinner", date(2024, 6, 11)
     await db.commit()
@@ -733,7 +734,13 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
             direction=TransactionDirection.OUT,
         ),
         await create_valid_posted_entry(
-            db, uid, entry_date=date(2024, 8, 10), memo="candidate", amount=Decimal("30.00")
+            db,
+            uid,
+            entry_date=date(2024, 8, 10),
+            memo="candidate",
+            amount=Decimal("30.00"),
+            debit_account_type=AccountType.EXPENSE,
+            credit_account_type=AccountType.ASSET,
         ),
     )
     db.add(txn_m2o)
@@ -760,7 +767,13 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         direction=TransactionDirection.OUT,
     )
     entry_norm = await create_valid_posted_entry(
-        db, uid_norm, entry_date=date(2024, 9, 1), memo="candidate", amount=Decimal("50.00")
+        db,
+        uid_norm,
+        entry_date=date(2024, 9, 1),
+        memo="candidate",
+        amount=Decimal("50.00"),
+        debit_account_type=AccountType.EXPENSE,
+        credit_account_type=AccountType.ASSET,
     )
     db.add(txn_norm)
     await db.flush()
@@ -875,7 +888,7 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         txn_amount=["18.50", "18.50"],
         txn_date=date(2026, 4, 10),
         pair_specs=[("18.50", "微信支付-星巴克")],
-        credit_account=exp3,
+        counter_account=exp3,
     )
     m1 = await execute_matching(db, user_id=uid3, currency="SGD")
     assert (
@@ -941,13 +954,17 @@ def test_normal_entry_combinations_parity_and_precomputation() -> None:
         description="Test Txn",
     )
 
+    bank = Account(id=uuid4(), type=AccountType.ASSET)
+    spend = Account(id=uuid4(), type=AccountType.EXPENSE)
+
     def _e(amt: Decimal, bal: bool = True) -> JournalEntry:
         eid = uuid4()
         lines = [
             JournalLine(
                 id=uuid4(),
                 journal_entry_id=eid,
-                account_id=uuid4(),
+                account_id=spend.id,
+                account=spend,
                 direction=Direction.DEBIT,
                 amount=amt,
                 currency="SGD",
@@ -957,7 +974,8 @@ def test_normal_entry_combinations_parity_and_precomputation() -> None:
                 JournalLine(
                     id=uuid4(),
                     journal_entry_id=eid,
-                    account_id=uuid4(),
+                    account_id=bank.id,
+                    account=bank,
                     direction=Direction.CREDIT,
                     amount=amt,
                     currency="SGD",
@@ -1084,7 +1102,7 @@ async def test_execute_matching_releases_session_before_llm_and_computes_hybrid_
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
 
     in_tx_during_llm: list[bool] = []
@@ -1210,7 +1228,7 @@ async def _ambiguous_matching(db: AsyncSession, monkeypatch, fake_ai_semantic):
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
     monkeypatch.setattr(matching_mod, "ai_semantic_score", fake_ai_semantic)
     monkeypatch.setattr(matching_mod, "load_reconciliation_config", lambda: _cfg(enable_ai_reconciliation=True))
@@ -1414,7 +1432,7 @@ async def test_execute_matching_defaults_to_releasing_connection_for_llm(
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
     await db.close()
 

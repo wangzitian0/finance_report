@@ -490,6 +490,14 @@ export function revMocks(api: ApiMock) {
       });
       return () => body;
     },
+    match409: (ApiErr: new (m: string, s: number, errorId?: string | null) => Error) => {
+      let held = false;
+      const reason = "Economic review required: match_pending";
+      mockStmtApi(api, {
+        stmt: REV.stmt, rev: () => ({ ...REV.stmt, issue_codes: held ? ["ECONOMIC_DISPOSITION_REQUIRED"] : [], validation_error: held ? reason : null }),
+        extra: (op) => (op === OP.APPROVE ? ((held = true), Promise.reject(new ApiErr(reason, 409, "economic_disposition_required"))) : undefined),
+      });
+    },
     unratedApprove: () => approveStub(api, { ...REV.stmt, validation_error: null, transactions: [REV.unrated] }, 1),
     conflicts: () => mockStmtApi(api, { stmt: REV.stmt, conflicts: REV.conflicts, extra: (op, req) => (op === OP.RESOLVE_CONF ? (expect(req?.body).toEqual({}), Promise.resolve({ resolved: true, resolved_at: "2026-06-14T00:00:00Z" })) : undefined) }),
     lowModal: () => {
@@ -600,6 +608,8 @@ export async function revAutoFillFlows(mv: ReturnType<typeof revMocks>, renP: (m
   await fHasLnk("Review transaction classifications", REV.prevUrl); await fHasLnk("Review AI suggestions", REV.aiUrl);
   await fClk(REV.autoFillBtn); await wFor(() => mObj(b1(), { auto_fill_default_categories: true })); v1.unmount();
   const v2 = renP("unrated"); await wValIs(() => lbl(REV.custLbl), "acc-dbs"); v2.unmount();
+  mv.match409(ApiErr); const v3 = renP(); await approveStmt(); await see("A suggested match needs your decision before entries can be posted.");
+  await fHasLnk("Review suggested matches", "/reconciliation?tab=matches"); noBtn(REV.autoFillBtn); v3.unmount();
   const b2 = mv.unratedApprove(); renP(); await see(REV.unratedMsg); inDoc(btn(REV.autoFillBtn));
   await fClk("Approve"); const d = await dlg(REV.confDlg); has([REV.autoMsg], d); clk("Approve", d); await wFor(() => mObj(b2(), { auto_fill_default_categories: true }));
 }

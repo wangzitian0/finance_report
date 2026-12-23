@@ -272,8 +272,8 @@ async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
         APPROVE_SMALL_ROWS,
         APPROVE_LARGE_ROWS,
     )
-    # 98 + 1 for same-month other-account check (#2917).
-    assert len(small_sql) <= 99, len(small_sql)
+    # 98 + 1 for same-month other-account check (#2917) + 1 for suggestions that wait for a decision.
+    assert len(small_sql) <= 100, len(small_sql)
     assert len(large_sql) <= 100 and per_entry == 0 and slope <= 0.5
 
 

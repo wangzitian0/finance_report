@@ -32,8 +32,10 @@ from src.reconciliation.base.errors import (
 )
 from src.reconciliation.base.repository import RELEASED_BY_VOID
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
-from src.reconciliation.extension.entry_reads import entry_total_amount
-from src.reconciliation.extension.matching import sync_reconciliation_matches_journal_entry_links_batch
+from src.reconciliation.extension.entry_reads import entry_bank_side_amount
+from src.reconciliation.extension.matching import (
+    sync_reconciliation_matches_journal_entry_links_batch,
+)
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
 logger = get_logger(__name__)
@@ -160,7 +162,11 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 raise EntryCreationError(
                     "Reconciliation match references a journal entry without current decision authority"
                 )
-            total_entry_amount = sum(entry_total_amount(entries[i], currency=txn.currency) for i in ids)
+            # Direction and amount only. The account is checked when candidates are chosen; a person who accepts a
+            # suggestion made before the statement had an account has decided that question.
+            total_entry_amount = sum(
+                entry_bank_side_amount(entries[i], txn.direction, currency=txn.currency) for i in ids
+            )
             tolerance = max(txn.amount * Decimal("0.01"), Decimal("0.10"))
             if abs(total_entry_amount - txn.amount) > tolerance:
                 raise AmountMismatchError(

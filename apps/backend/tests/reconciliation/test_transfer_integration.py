@@ -203,6 +203,7 @@ async def test_transfer_unlinked_auto_pair_and_mixed_transactions(db: AsyncSessi
 async def test_reconciliation_reads_layer2_and_is_idempotent(db: AsyncSession, test_user):
     uid = test_user.id
     bank = await AccountFactory.create_async(db, user_id=uid, name="L4 Bank")
+    income = await AccountFactory.create_async(db, user_id=uid, name="L4 Salary", type=AccountType.INCOME)
     db.add(
         JournalEntry(
             user_id=uid,
@@ -212,7 +213,7 @@ async def test_reconciliation_reads_layer2_and_is_idempotent(db: AsyncSession, t
             source_type="manual",
             lines=[
                 JournalLine(account_id=bank.id, direction="DEBIT", amount=Decimal("500.00"), currency="SGD"),
-                JournalLine(account_id=bank.id, direction="CREDIT", amount=Decimal("500.00"), currency="SGD"),
+                JournalLine(account_id=income.id, direction="CREDIT", amount=Decimal("500.00"), currency="SGD"),
             ],
         )
     )

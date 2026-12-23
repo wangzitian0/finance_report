@@ -11,7 +11,7 @@ from src.extraction import AtomicTransactionView
 from src.ledger import JournalEntryStatus, mark_journal_entries_reconciled_by_ids
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import _normal_entry_combinations, prune_candidates
-from src.reconciliation.extension.entry_reads import _candidate_is_better
+from src.reconciliation.extension.entry_reads import _candidate_is_better, settling_entries
 from src.reconciliation.extension.matching import (
     MatchingContext,
     auto_accept,
@@ -41,8 +41,9 @@ async def run_normal_matching_phase(
             if str(entry.id) not in consumed_entry_ids
             and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
         ]
+        account_id = context.account_ids.get(txn.id)
         candidates = prune_candidates(
-            available_entries,
+            settling_entries(available_entries, txn.direction, currency=txn.currency, account_id=account_id),
             txn_date=txn.txn_date,
             target_amount=txn.amount,
             currency=txn.currency,
@@ -58,6 +59,7 @@ async def run_normal_matching_phase(
             candidates,
             context.config,
             base_currency=context.base_currency,
+            account_id=account_id,
         ):
             candidate = await score_single(
                 db,
@@ -67,6 +69,7 @@ async def run_normal_matching_phase(
                 user_id=user_id,
                 history_score=history_score,
                 semantic_scores=context.semantic_scores,
+                account_id=account_id,
             )
             if len(entries) > 1:
                 candidate.breakdown["multi_entry"] = len(entries) - 1

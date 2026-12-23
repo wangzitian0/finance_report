@@ -98,7 +98,7 @@ from src.reconciliation.extension.matching import (
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
 
 _DEFAULT_POST_TRANSFER_LEG = post_transfer_leg
-from src.reconciliation.extension.repository import SqlReconciliationRepository
+from src.reconciliation.extension.repository import SqlReconciliationRepository, rows_awaiting_a_match_decision
 from src.reconciliation.extension.scoring import score_description
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
@@ -795,6 +795,7 @@ async def orchestrate_statement_disposition(
     if not txns_to_post:
         clear_statement_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
+    awaiting_decision = await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in txns_to_post])
 
     if (
         preloaded_bank_account is None
@@ -968,6 +969,7 @@ async def orchestrate_statement_disposition(
             for _txn, _proposal, decision, _counter_account, _transaction in rows_planned
             if decision.status is DispositionStatus.REVIEW
         ]
+        reasons.extend("match_pending" for txn, *_rest in rows_planned if txn.id in awaiting_decision)
         if disposition_mode is not DispositionMode.ENFORCE:
             reasons.extend(
                 f"authoritative_command_not_applied_in_{disposition_mode.value}"
