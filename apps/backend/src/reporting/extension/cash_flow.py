@@ -530,27 +530,23 @@ def _select_cash_account_ids(
 ) -> tuple[frozenset[UUID], frozenset[UUID]]:
     """Return effective cash account IDs (including system Processing) and exact selected IDs.
 
-    An approved custody selection decides alone. Without one, a confirmed nature decides. An account without a
-    nature follows the code and name rule only when the user has no statement at all (``None``): statements
-    that bind no cash account (an empty set) leave it out.
+    Cash is the approved custody selection and every asset account confirmed as cash, with or without a
+    statement. An account without a nature follows the code and name rule only when the user has no statement
+    at all (``None``): statements that bind no cash account (an empty set) leave it out.
     """
     account_ids = {account.id for account in accounts}
-    exact_selected_ids: set[UUID] = set()
-    if not cash_account_ids:
-        selected_ids = {
-            account.id
-            for account in accounts
-            if account.type == AccountType.ASSET
-            and not _is_processing_account(account)
-            and (
-                account.nature in _CASH_NATURES
-                if account.nature is not None
-                else cash_account_ids is None and looks_like_cash_account(name=account.name, code=account.code)
-            )
-        }
-    else:
-        selected_ids = {account_id for account_id in cash_account_ids if account_id in account_ids}
-        exact_selected_ids = set(selected_ids)
+    exact_selected_ids = {account_id for account_id in cash_account_ids or () if account_id in account_ids}
+    selected_ids = exact_selected_ids | {
+        account.id
+        for account in accounts
+        if account.type == AccountType.ASSET
+        and not _is_processing_account(account)
+        and (
+            account.nature in _CASH_NATURES
+            if account.nature is not None
+            else cash_account_ids is None and looks_like_cash_account(name=account.name, code=account.code)
+        )
+    }
 
     if selected_ids:
         selected_ids.update(account.id for account in accounts if _is_processing_account(account))

@@ -13,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.extraction.orm.layer2 import AssetType, AtomicPosition
+from src.extraction import BankStatementStatus
+from src.extraction.orm.bank_custody_binding import BankCustodyBinding
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountNature,
     AccountType,
@@ -651,3 +654,63 @@ async def test_confirming_the_category_nature_of_an_account_moves_no_amount(
     await db.commit()
 
     assert await amounts() == unclassified
+
+
+@pytest.mark.parametrize("standard", [US, HK])
+async def test_an_account_confirmed_as_cash_is_cash_next_to_the_statement_accounts(
+    client, db: AsyncSession, test_user, standard: str
+) -> None:
+    """DBS has a statement. Nobody uploaded one for OCBC, and its owner confirmed that it is a bank account."""
+    bank, savings, capital, pay = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("OCBC savings", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
+        ("Salary", AccountType.INCOME, "SGD", _nature(AccountNature.OPERATING_INCOME)),
+    )
+    uid = test_user.id
+    db.add(BankCustodyBinding(user_id=uid, institution="DBS", account_last4="1234", currency="SGD", account_id=bank.id))
+    db.add(
+        StatementSummary(
+            user_id=uid,
+            account_id=bank.id,
+            institution="DBS",
+            account_last4="1234",
+            currency="SGD",
+            file_hash=uuid4().hex * 2,
+            status=BankStatementStatus.APPROVED,
+            period_start=date(2026, 3, 1),
+            period_end=date(2026, 3, 31),
+            opening_balance=Decimal("0.00"),
+            closing_balance=Decimal("700.00"),
+        )
+    )
+    await _post(db, uid, -20, "saved earlier", savings, capital, "200.00")
+    await _post(db, uid, 2, "capital in", bank, capital, "1000.00")
+    await _post(db, uid, 5, "to savings", savings, bank, "300.00")
+    await _post(db, uid, 9, "side job", savings, pay, "50.00")
+    await db.commit()
+    await _choose(client, standard)
+
+    statement = (await client.get("/reports/cash-flow", params=CASH_PERIOD)).json()
+    package = await _package(client)
+
+    # Opening 200; financing 1000 and operating 50; the 300 moves between two cash accounts.
+    expected = {
+        "beginning_cash": "200.00",
+        "operating_activities": "50.00",
+        "investing_activities": "0.00",
+        "financing_activities": "1000.00",
+        "net_cash_flow": "1050.00",
+        "ending_cash": "1250.00",
+    }
+    for flow in (statement, package["sections"]["cash_flow"]):
+        assert {key: flow["summary"][key] for key in expected} == expected
+        assert Decimal(flow["cash_bridge"]["unclassified_cash"]) == 0
+    assert statement["proof_state"] == "proven", statement["proof_reasons"]
+    assert not statement.get("unconfirmed_cash_accounts")
+    assets = _amounts(package["sections"]["balance_sheet"], "assets")
+    assert assets == {"assets.cash_and_cash_equivalents": "1250.00"}
+    codes = {blocker["code"] for blocker in package["readiness"]["blockers"]}
+    assert not codes & {"cash_flow_balance_sheet_mismatch", "cash_flow_bridge_failed", "cash_flow_rollforward_failed"}
