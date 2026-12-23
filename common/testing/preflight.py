@@ -238,6 +238,18 @@ class CheckResult:
     ok: bool
 
 
+# A change to the CI definition itself selects every gate of a diff-scoped run.
+CI_DEFINITION_PATHS: frozenset[str] = frozenset(
+    {
+        ".github/workflows/ci.yml",
+        "common/testing/image_release.py",
+        "common/testing/image_stack.sh",
+        "common/testing/matrix.py",
+        "common/testing/preflight.py",
+    }
+)
+
+
 def _matches(path: str, glob: str) -> bool:
     return fnmatch.fnmatch(path, glob)
 
@@ -251,8 +263,6 @@ def select_checks(
     """Return checks whose globs match at least one changed file for ``tier``."""
     if tier != "full" and tier not in TIERS:
         raise ValueError(f"unknown tier {tier!r}: expected one of {('full', *TIERS)}")
-    from common.testing.matrix import CI_DEFINITION_PATHS
-
     files = list(changed_files)
     if any(path in CI_DEFINITION_PATHS for path in files):
         return [check for check in checks if tier == "full" or check.tier == tier]
