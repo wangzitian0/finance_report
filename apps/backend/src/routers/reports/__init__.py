@@ -83,7 +83,6 @@ from src.routers.reports.package import (  # noqa: E402
     get_personal_report_package_snapshot,
     list_personal_report_package_line_details,
     list_personal_report_package_manifest_entries,
-    list_personal_report_package_policy_decisions,
     list_personal_report_package_snapshots,
     preview_personal_report_package,
 )
@@ -125,7 +124,6 @@ __all__ = [
     "list_cash_flow_line_events",
     "list_personal_report_package_line_details",
     "list_personal_report_package_manifest_entries",
-    "list_personal_report_package_policy_decisions",
     "list_personal_report_package_snapshots",
     "logger",
     "net_worth_allocation",

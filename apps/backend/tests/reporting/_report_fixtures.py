@@ -388,7 +388,7 @@ def _package_document(
 ) -> PersonalReportPackageDocument:
     return PersonalReportPackageDocument.model_validate(
         {
-            "schema_version": "2",
+            "schema_version": "3",
             "lifecycle": lifecycle,
             "snapshot_id": snapshot_id,
             "generated_at": datetime(2025, 12, 31, tzinfo=UTC),
@@ -415,17 +415,6 @@ def _package_document(
                     "authoritative_input_count": 1,
                     "unproven_input_count": 0,
                 },
-            },
-            "framework_policy": {
-                "result_id": "policy-result:test",
-                "framework_id": "personal_us_gaap_like",
-                "matrix_version": "1.0",
-                "report_period_start": "2025-01-01",
-                "report_period_end": "2025-12-31",
-                "generated_at": "2025-12-31",
-                "required_statements": ["balance_sheet", "income_statement", "cash_flow"],
-                "decisions": [],
-                "gaps": [],
             },
             "input_manifest": [
                 {

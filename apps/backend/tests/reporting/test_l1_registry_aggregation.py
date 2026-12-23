@@ -17,7 +17,7 @@ from src.reporting.extension.framework_report import (
     assemble_framework_income_statement,
 )
 from src.reporting.extension.reporting_calc import ReportError
-from src.schemas.reporting import FrameworkPolicyDecision, PersonalReportingFrameworkId, PolicyFactDomain, ReportLineId
+from src.schemas.reporting import PersonalReportingFrameworkId, ReportLineId
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_valuations
 
 
@@ -47,10 +47,22 @@ def test_l1_registry_lookup_and_validation() -> None:
     ("line", "framework", "stmt", "expected"),
     [
         (
-            {"account_id": "some_id", "allocation_source_type": "ledger_account"},
+            {"type": AccountType.ASSET, "allocation_source_type": "ledger_account"},
             PersonalReportingFrameworkId.US_GAAP_LIKE,
             "balance_sheet",
             "assets.cash_and_cash_equivalents",
+        ),
+        (
+            {"type": AccountType.ASSET, "allocation_asset_class": "public_equity"},
+            PersonalReportingFrameworkId.HKFRS_LIKE,
+            "balance_sheet",
+            "assets.financial_assets_at_fair_value",
+        ),
+        (
+            {"type": AccountType.LIABILITY},
+            PersonalReportingFrameworkId.US_GAAP_LIKE,
+            "balance_sheet",
+            "liabilities.financial_liabilities",
         ),
         (
             {"allocation_source_type": "portfolio_market_adjustment"},
@@ -91,30 +103,20 @@ def test_l1_registry_lookup_and_validation() -> None:
     ],
 )
 def test_map_l2_line_branches(line: dict, framework: PersonalReportingFrameworkId, stmt: str, expected: str) -> None:
-    dec = FrameworkPolicyDecision(
-        domain=PolicyFactDomain.CASH,
-        recognition=".",
-        measurement=".",
-        classification=".",
-        presentation=".",
-        disclosure=".",
-        line_mappings={"balance_sheet": "assets.cash_and_cash_equivalents"},
-        evidence_anchors=[],
-    )
-    assert _map_l2_line(line, {"some_id": dec}, framework, stmt) == expected
+    assert _map_l2_line(line, framework, stmt) == expected
 
 
 @pytest.mark.no_db
 @pytest.mark.parametrize(
     ("line", "stmt", "match"),
     [
-        ({"type": AccountType.ASSET}, "balance_sheet", "No registered L1 mapping"),
+        ({}, "balance_sheet", "No registered L1 mapping"),
         ({}, "invalid_statement", "Unsupported framework report statement"),
     ],
 )
 def test_map_l2_line_errors(line: dict, stmt: str, match: str) -> None:
     with pytest.raises(ReportError, match=match):
-        _map_l2_line(line, {}, PersonalReportingFrameworkId.US_GAAP_LIKE, stmt)
+        _map_l2_line(line, PersonalReportingFrameworkId.US_GAAP_LIKE, stmt)
 
 
 async def test_framework_balance_sheet_and_income_aggregation(db: AsyncSession, test_user: User) -> None:

@@ -11,7 +11,7 @@ from io import BytesIO, StringIO
 from typing import Any
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,11 +26,19 @@ from src.reporting.orm import ReportSnapshot, ReportType
 from src.reporting.base.package_types import (
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
+    PersonalReportPackageDocumentV2,
     PersonalReportPackageSnapshotResponse,
     PersonalReportPackageSnapshotStatus,
     PersonalReportPackageSnapshotSummary,
+    PersonalReportPackageTraceabilityLine,
+    StoredPackageDocument,
 )
 from src.reporting.base.types import PersonalReportingFrameworkId
+
+
+_STORED_DOCUMENT: TypeAdapter[PersonalReportPackageDocument | PersonalReportPackageDocumentV2] = TypeAdapter(
+    StoredPackageDocument
+)
 
 
 class PackageDocumentVersionError(DomainError):
@@ -55,17 +63,20 @@ def package_snapshot_summary(
         doc = package_snapshot_document(snapshot)
     except PackageDocumentVersionError:
         data = snapshot.report_data
+        # Version 2 and later keep the framework and currency under ``context``; version 1 did not.
+        context = data.get("context")
+        stored = {**data, **context} if isinstance(context, dict) else data
         return PersonalReportPackageSnapshotSummary(
             id=snapshot.id,
             package_id=str(data.get("package_id") or "personal-financial-report-package"),
             status=PersonalReportPackageSnapshotStatus.LEGACY_UNPROVEN,
             framework_id=PersonalReportingFrameworkId(
-                data.get("framework_id") or PersonalReportingFrameworkId.US_GAAP_LIKE.value
+                stored.get("framework_id") or PersonalReportingFrameworkId.US_GAAP_LIKE.value
             ),
             start_date=snapshot.start_date or snapshot.as_of_date,
             end_date=snapshot.as_of_date,
             as_of_date=snapshot.as_of_date,
-            currency=str(data.get("currency") or default_currency).upper(),
+            currency=str(stored.get("currency") or default_currency).upper(),
             readiness_state="legacy_unproven",
             is_latest=snapshot.is_latest,
             created_at=snapshot.created_at,
@@ -86,9 +97,11 @@ def package_snapshot_summary(
     )
 
 
-def package_snapshot_document(snapshot: ReportSnapshot) -> PersonalReportPackageDocument:
+def package_snapshot_document(
+    snapshot: ReportSnapshot,
+) -> PersonalReportPackageDocument | PersonalReportPackageDocumentV2:
     try:
-        doc = PersonalReportPackageDocument.model_validate(snapshot.report_data)
+        doc = _STORED_DOCUMENT.validate_python(snapshot.report_data)
     except ValidationError as exc:
         raise PackageDocumentVersionError("This package snapshot predates document schema version 2") from exc
     if doc.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
@@ -115,25 +128,25 @@ def resolve_payload_field(payload: dict[str, Any], path: str | None) -> Any:
     return cur
 
 
-def _attr_or_key(obj: Any, key: str, default: Any = None) -> Any:
-    return getattr(obj, key) if hasattr(obj, key) else obj.get(key, default)
+def _frozen_policy_cells(document: PersonalReportPackageDocumentV2) -> list[str]:
+    """The three policy columns that the export contract of a version 2 package names."""
+    policy = document.framework_policy
+    anchors = {
+        f"{anchor.anchor_type}:{anchor.source_id}"
+        for item in (*policy.decisions, *policy.gaps)
+        for anchor in item.evidence_anchors
+        if anchor.anchor_type and anchor.source_id
+    }
+    return [policy.result_id, policy.matrix_version, "|".join(sorted(anchors))]
 
 
-def package_evidence_references(policy: Any) -> list[str]:
-    refs: set[str] = set()
-    for item in [*_attr_or_key(policy, "decisions", []), *_attr_or_key(policy, "gaps", [])]:
-        for anchor in _attr_or_key(item, "evidence_anchors", []):
-            atype, sid = _attr_or_key(anchor, "anchor_type"), _attr_or_key(anchor, "source_id")
-            if atype and sid:
-                refs.add(f"{atype}:{sid}")
-    return sorted(refs)
+def _line_evidence_references(line: PersonalReportPackageTraceabilityLine) -> str:
+    return "|".join(sorted({*line.source_anchor.identifiers, *line.ledger_anchor.identifiers}))
 
 
-def package_snapshot_evidence_references(policy: Any) -> str:
-    return "|".join(package_evidence_references(policy))
-
-
-def package_snapshot_input_decision_references(document: PersonalReportPackageDocument) -> str:
+def package_snapshot_input_decision_references(
+    document: PersonalReportPackageDocument | PersonalReportPackageDocumentV2,
+) -> str:
     return "|".join(sorted(f"{i.decision_id}@{ref}" for i in document.input_manifest for ref in i.input_refs))
 
 
@@ -142,8 +155,9 @@ def package_snapshot_csv(snapshot: PersonalReportPackageSnapshotResponse) -> str
     writer = csv.writer(output)
     doc = snapshot.document
     section_payloads = doc.sections.model_dump(mode="json")
-    ev_refs = package_snapshot_evidence_references(doc.framework_policy)
+    frozen_policy_cells = _frozen_policy_cells(doc) if isinstance(doc, PersonalReportPackageDocumentV2) else None
     in_refs = package_snapshot_input_decision_references(doc)
+    # The header is the one that the document froze, and the rows below follow its schema version.
     writer.writerow(doc.contract.export_contract.csv_columns)
     for line in doc.sections.traceability_appendix.lines:
         sp = section_payloads.get(line.section_id, {})
@@ -158,9 +172,7 @@ def package_snapshot_csv(snapshot: PersonalReportPackageSnapshotResponse) -> str
                 currency,
                 line.source_state,
                 snapshot.framework_id.value,
-                doc.framework_policy.result_id,
-                doc.framework_policy.matrix_version,
-                ev_refs,
+                *(frozen_policy_cells or [_line_evidence_references(line)]),
                 in_refs,
             ]
         )

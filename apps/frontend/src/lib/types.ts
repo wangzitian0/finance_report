@@ -121,7 +121,6 @@ export interface PersonalReportPackageFrozenEvidence {
   snapshot_id: string;
   traceability_appendix: PersonalReportPackageTraceabilityResponse;
   input_manifest: PersonalReportPackageTraceManifestEntry[];
-  framework_policy_decisions: Schemas["FrameworkPolicyDecision"][];
 }
 
 export interface PersonalReportPackageReadinessViewModel
@@ -130,44 +129,25 @@ export interface PersonalReportPackageReadinessViewModel
   input_coverage: Schemas["PersonalReportPackageInputCoverage"];
 }
 
-export interface PackageFrameworkPolicy
-  extends Omit<Schemas["FrameworkPolicyPreview"], "decisions" | "gaps"> {
-  decisions: (Schemas["FrameworkPolicyDecision"] & {
-    evidence_anchors?: Schemas["FrameworkPolicyEvidenceAnchor"][];
-  })[];
-  gaps: (Schemas["FrameworkPolicyGap"] & {
-    evidence_anchors?: Schemas["FrameworkPolicyEvidenceAnchor"][];
-  })[];
-}
-
-const PACKAGE_POLICY_PREVIEW_DECISIONS = 25;
-
-export function evidenceReferences(
-  items: readonly { evidence_anchors?: readonly Schemas["FrameworkPolicyEvidenceAnchor"][] }[],
-): string[] {
-  const refs = items
-    .flatMap((item) => item.evidence_anchors ?? [])
-    .filter((a) => a.anchor_type && a.source_id)
-    .map((a) => `${a.anchor_type}:${a.source_id}`);
-  return Array.from(new Set(refs)).sort();
-}
+/** A written document is version 3. A frozen snapshot from before the policy matrix was removed is version 2. */
+type StoredPackageDocument = Schemas["PersonalReportPackageSnapshotResponse"]["document"];
 
 export interface PersonalReportPackageDocumentViewModel
   extends Omit<
     Schemas["PersonalReportPackageDocument"],
+    | "schema_version"
     | "snapshot_id"
     | "package_decision_id"
     | "frozen_at"
     | "readiness"
-    | "framework_policy"
     | "sections"
     | "input_manifest"
   > {
   snapshot_id: string | null;
   package_decision_id: string | null;
   frozen_at: string | null;
+  schema_version: StoredPackageDocument["schema_version"];
   readiness: PersonalReportPackageReadinessViewModel;
-  framework_policy: PackageFrameworkPolicy;
   sections: PersonalReportPackageSectionsViewModel;
   frozen_evidence: PersonalReportPackageFrozenEvidence | null;
 }
@@ -225,12 +205,6 @@ export type EvidenceLineageNode = Schemas["EvidenceLineageNode"];
 export type EvidenceLineageEdge = Schemas["EvidenceLineageEdge"];
 export type EvidenceLineageBlocker = Schemas["EvidenceLineageBlocker"];
 export type EvidenceLineageResponse = Schemas["EvidenceLineageResponse"];
-export type FrameworkPolicyEvidenceAnchor = Schemas["FrameworkPolicyEvidenceAnchor"];
-export type FrameworkPolicyDecision = Schemas["FrameworkPolicyDecision"];
-export type FrameworkPolicyGap = Schemas["FrameworkPolicyGap"];
-export type FrameworkPolicyResult = Schemas["FrameworkPolicyResult"];
-export type PersonalReportPackagePolicyDecisionsPage = Schemas["PersonalReportPackagePolicyDecisionsPage"];
-
 export function normalizeFxWarningRows(rows: Array<Record<string, string>> | undefined): FxWarning[] {
   return (rows ?? []).map((row) => ({ ...row, type: row.type ?? "unknown" }));
 }
@@ -272,27 +246,19 @@ function summarizeTraceabilityAppendix(
   };
 }
 
-function normalizePersonalReportPackageDocument(
-  document: Schemas["PersonalReportPackageDocument"],
-): PersonalReportPackageDocument {
+function normalizePersonalReportPackageDocument(document: StoredPackageDocument): PersonalReportPackageDocument {
   const snapshotId = document.snapshot_id ?? null;
-  const { decisions, gaps = [] } = document.framework_policy;
   return normalizePackagePayload(document, {
     snapshot_id: snapshotId,
     package_decision_id: document.package_decision_id ?? null,
     frozen_at: document.frozen_at ?? null,
     traceability_appendix: summarizeTraceabilityAppendix(document.sections.traceability_appendix),
-    policy_counts: {
-      decision_count: decisions.length,
-      evidence_reference_count: evidenceReferences([...decisions, ...gaps]).length,
-    },
     frozen_evidence:
       snapshotId && document.lifecycle === "frozen"
         ? {
             snapshot_id: snapshotId,
             traceability_appendix: document.sections.traceability_appendix,
             input_manifest: document.input_manifest,
-            framework_policy_decisions: decisions,
           }
         : null,
   });
@@ -301,33 +267,27 @@ function normalizePersonalReportPackageDocument(
 export function normalizePersonalReportPackagePreview(
   preview: PersonalReportPackagePreview,
 ): PersonalReportPackageDocument {
-  const { decision_count, evidence_reference_count } = preview.framework_policy;
   return normalizePackagePayload(preview, {
     snapshot_id: null,
     package_decision_id: null,
     frozen_at: null,
     traceability_appendix: preview.sections.traceability_appendix,
-    policy_counts: { decision_count, evidence_reference_count },
     frozen_evidence: null,
   });
 }
 
 function normalizePackagePayload(
-  document: Schemas["PersonalReportPackageDocument"] | PersonalReportPackagePreview,
+  document: StoredPackageDocument | PersonalReportPackagePreview,
   identity: {
     snapshot_id: string | null;
     package_decision_id: string | null;
     frozen_at: string | null;
     traceability_appendix: PersonalReportPackageTraceabilitySummary;
-    policy_counts: { decision_count: number; evidence_reference_count: number };
     frozen_evidence: PersonalReportPackageFrozenEvidence | null;
   },
 ): PersonalReportPackageDocument {
   const { balance_sheet, income_statement, cash_flow } = document.sections;
-  const withAnchors = <T extends { evidence_anchors?: Schemas["FrameworkPolicyEvidenceAnchor"][] }>(
-    rows: readonly T[],
-  ) => rows.map((row) => ({ ...row, evidence_anchors: row.evidence_anchors ?? [] }));
-  const { input_manifest: _unused, ...docBase } = document as Schemas["PersonalReportPackageDocument"] & {
+  const { input_manifest: _unused, ...docBase } = document as StoredPackageDocument & {
     input_manifest?: unknown;
   };
   void _unused;
@@ -350,12 +310,6 @@ function normalizePackagePayload(
         authoritative_input_count: 0,
         unproven_input_count: 0,
       },
-    },
-    framework_policy: {
-      ...document.framework_policy,
-      ...identity.policy_counts,
-      decisions: withAnchors(document.framework_policy.decisions.slice(0, PACKAGE_POLICY_PREVIEW_DECISIONS)),
-      gaps: withAnchors(document.framework_policy.gaps ?? []),
     },
     sections: {
       ...document.sections,

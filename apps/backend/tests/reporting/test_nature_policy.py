@@ -3,14 +3,19 @@
 import pytest
 
 from src.extraction import AssetType
-from src.ledger import AccountNature
+from src.ledger import AccountNature, AccountType
 from src.pricing import ManualValuationComponentType
-from src.reporting.base.l1_registry import get_framework_ordered_lines, get_registered_line
+from src.reporting.base.l1_registry import (
+    get_framework_ordered_lines,
+    get_registered_line,
+    is_valid_line_for_framework,
+)
 from src.reporting.base.nature_policy import (
     NATURE_BY_ASSET_TYPE,
     NATURE_BY_COMPONENT_TYPE,
     NATURE_PLACEMENTS,
     NaturePlacement,
+    unclassified_balance_sheet_line,
 )
 from src.reporting.base.types import PersonalReportingFrameworkId
 
@@ -181,3 +186,35 @@ def test_every_manual_valuation_component_has_a_nature() -> None:
 def test_every_holding_asset_type_has_a_nature() -> None:
     assert set(NATURE_BY_ASSET_TYPE) == set(AssetType)
     assert {kind.value: nature.name for kind, nature in NATURE_BY_ASSET_TYPE.items()} == EXPECTED_ASSET_TYPES
+
+
+@pytest.mark.parametrize("framework", list(PersonalReportingFrameworkId))
+def test_every_instrument_and_component_maps_to_l1_line(framework: PersonalReportingFrameworkId) -> None:
+    for kinds, natures in (
+        (AssetType, NATURE_BY_ASSET_TYPE),
+        (ManualValuationComponentType, NATURE_BY_COMPONENT_TYPE),
+    ):
+        for kind in kinds:
+            line_id = NATURE_PLACEMENTS[natures[kind], framework].balance_sheet_line
+            assert line_id is not None and is_valid_line_for_framework(line_id, framework), (framework, kind)
+
+
+@pytest.mark.parametrize(
+    ("framework", "securities"),
+    [(US, "assets.marketable_securities"), (HK, "assets.financial_assets_at_fair_value")],
+)
+def test_an_unclassified_account_takes_the_line_of_its_type(
+    framework: PersonalReportingFrameworkId, securities: str
+) -> None:
+    lines = {
+        account_type.name: unclassified_balance_sheet_line(account_type, framework, holds_securities=False)
+        for account_type in AccountType
+    }
+    assert lines == {
+        "ASSET": CASH_LINE,
+        "LIABILITY": DEBT,
+        "EQUITY": "equity.owner_equity",
+        "INCOME": None,
+        "EXPENSE": None,
+    }
+    assert unclassified_balance_sheet_line(AccountType.ASSET, framework, holds_securities=True) == securities

@@ -14,7 +14,6 @@ import {
   PackageAnnualizedScheduleSection,
   PackageCover,
   PackageExportContractSection,
-  PackageFrameworkPolicySection,
   PackageFrameworkSelection,
   PackageInputManifestSection,
   PackageLoadingSkeleton,
@@ -25,7 +24,6 @@ import {
   PackageSnapshotsCard,
   PackageTableOfContents,
   PackageTraceabilitySection,
-  evidenceBundleReferences,
   packageTocLinks,
   type LineagePanelState,
 } from "@/components/reports/package/shared";
@@ -547,7 +545,6 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
     );
   }
 
-  const evidenceReferences = evidenceBundleReferences(packageDocument.framework_policy);
   const canGenerateSnapshot = !generatingSnapshot && !isPackageRefreshing;
   const shownContext = packageDocument.lifecycle === "frozen" || isPackageRefreshing ? packageDocument.context : null;
 
@@ -596,7 +593,6 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
 
       <PackageReadinessSection readiness={packageDocument.readiness} />
       <PackageInputManifestSection coverage={packageDocument.readiness.input_coverage} document={packageDocument} />
-      <PackageFrameworkPolicySection policy={packageDocument.framework_policy} document={packageDocument} />
       <PackageSectionCards sections={packageDocument.sections} includeRestricted={packageDocument.context.include_restricted} />
       <PackageAnnualizedScheduleSection schedule={packageDocument.sections.annualized_income_long_term} />
       <PackageNotesSection notes={packageDocument.sections.notes} />
@@ -605,7 +601,7 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
         document={packageDocument}
         onTrace={(line) => void openLineagePanel(packageDocument, line)}
       />
-      <PackageExportContractSection contract={packageDocument.contract} policy={packageDocument.framework_policy} evidenceReferences={evidenceReferences} />
+      <PackageExportContractSection contract={packageDocument.contract} frameworkId={packageDocument.context.framework_id} />
 
       {lineagePanel ? <LineagePanelModal panel={lineagePanel} onClose={() => setLineagePanel(null)} /> : null}
     </div>

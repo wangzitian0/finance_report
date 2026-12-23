@@ -21,7 +21,6 @@ from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate
 from src.reconciliation.orm.fx_conversion import FxConversion
 from src.reporting import generate_annualized_income_schedule
-from src.reporting.extension.framework_policy import framework_policy_facts_for_user
 from src.reporting.extension.reporting_calc import income_bucket
 from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_fx_rates
 
@@ -200,17 +199,6 @@ async def test_annualized_schedule_falls_back_to_account_currency_and_skips_rest
         (f.source, f.currency, f.value)
         for f in await list_current_manual_valuation_facts(db, test_user.id, as_of_date=date(2026, 5, 20))
     ] == [("MULTI-CCY-RSU", "SGD", Decimal("40.00")), ("MULTI-CCY-RSU", "USD", Decimal("25.00"))]
-    pf = await framework_policy_facts_for_user(
-        db,
-        test_user.id,
-        as_of_date=date(2026, 5, 20),
-        report_period_start=date(2026, 1, 1),
-        report_period_end=date(2026, 5, 20),
-    )
-    assert {(f.currency, f.amount) for f in pf if f.fact_id.startswith("manual_valuation_snapshot:")} == {
-        ("USD", Decimal("25.00")),
-        ("SGD", Decimal("40.00")),
-    }
     with (
         patch.object(PrefetchedFxRates, "prefetch", new=AsyncMock(side_effect=PricingError("Missing FX rate"))),
         pytest.raises(ValidationFailedError) as exc,

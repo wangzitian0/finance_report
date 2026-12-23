@@ -197,8 +197,6 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
             "currency",
             "source_state",
             "selected_framework_id",
-            "framework_policy_result_id",
-            "framework_policy_matrix_version",
             "evidence_bundle_references",
             "input_decision_references",
         ],

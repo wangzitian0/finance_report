@@ -79,18 +79,7 @@ class ReportLineId(str, Enum):
     HK_LIKE_FAIR_VALUE_BASIS = "notes.hk_like_fair_value_basis"
 
 
-class PolicyDimension(str, Enum):
-    """Required decision dimensions for every framework policy conclusion."""
-
-    RECOGNITION = "recognition"
-    MEASUREMENT = "measurement"
-    CLASSIFICATION = "classification"
-    PRESENTATION = "presentation"
-    DISCLOSURE = "disclosure"
-
-
 __all__ = [
     "PersonalReportingFrameworkId",
-    "PolicyDimension",
     "ReportLineId",
 ]

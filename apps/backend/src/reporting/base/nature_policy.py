@@ -9,12 +9,13 @@ The framework balance sheet and income statement, the cash-flow statement and re
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from src.extraction import AssetType
-from src.ledger import AccountNature
+from src.ledger import AccountNature, AccountType
 from src.pricing import ManualValuationComponentType
 from src.reporting.base.cash_flow_types import CashActivity
 from src.reporting.base.types import PersonalReportingFrameworkId, ReportLineId
@@ -147,6 +148,12 @@ NATURE_BY_COMPONENT_TYPE: Mapping[ManualValuationComponentType, AccountNature] =
 )
 
 
+def holding_intent_of(notes: str | None) -> str | None:
+    """The ``holding_intent:`` value of a manual valuation note, in lower case."""
+    match = re.search(r"holding_intent:\s*(\w+)", notes or "", re.IGNORECASE)
+    return match.group(1).lower() if match else None
+
+
 def nature_of_manual_valuation(
     component_type: ManualValuationComponentType, holding_intent: str | None
 ) -> AccountNature:
@@ -154,6 +161,28 @@ def nature_of_manual_valuation(
     if component_type is ManualValuationComponentType.PROPERTY_VALUE and holding_intent == "investment":
         return AccountNature.INVESTMENT_PROPERTY
     return NATURE_BY_COMPONENT_TYPE[component_type]
+
+
+_LINE_NATURE_OF_UNCLASSIFIED: Mapping[AccountType, AccountNature] = MappingProxyType(
+    {
+        AccountType.ASSET: AccountNature.CASH,
+        AccountType.LIABILITY: AccountNature.OTHER_LIABILITY,
+        AccountType.EQUITY: AccountNature.OWNER_EQUITY,
+    }
+)
+
+
+def unclassified_balance_sheet_line(
+    account_type: AccountType, framework_id: PersonalReportingFrameworkId, *, holds_securities: bool
+) -> ReportLineId | None:
+    """The line of an account that nobody has classified, by its type alone.
+
+    ``holds_securities`` is true for an asset account whose code states that it holds securities. ``None``
+    for income and expense, which are not on the balance sheet. This chooses a line only: it gives the
+    account no nature, so readiness still names it and no account counts as cash because of it.
+    """
+    nature = AccountNature.LISTED_SECURITY if holds_securities else _LINE_NATURE_OF_UNCLASSIFIED.get(account_type)
+    return NATURE_PLACEMENTS[(nature, framework_id)].balance_sheet_line if nature is not None else None
 
 
 #: The nature of a holding of each asset type. A holding without an asset type has none.
@@ -174,5 +203,7 @@ __all__ = [
     "NATURE_BY_COMPONENT_TYPE",
     "NATURE_PLACEMENTS",
     "NaturePlacement",
+    "holding_intent_of",
     "nature_of_manual_valuation",
+    "unclassified_balance_sheet_line",
 ]

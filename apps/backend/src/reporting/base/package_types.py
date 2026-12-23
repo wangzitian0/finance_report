@@ -15,28 +15,14 @@ from src.ledger import AccountType
 from src.platform import CurrencyCode, default_list, default_obj, validate_internal_action_href
 from src.portfolio import InvestmentPerformanceReportScheduleResponse
 from src.reporting.base.cash_flow_types import CashFlowPreview, CashFlowResponse
-from src.reporting.base.l1_registry import is_valid_line_for_framework
-from src.reporting.base.types import PersonalReportingFrameworkId, PolicyDimension, ReportLineId
+from src.reporting.base.frozen_policy_types import FrameworkPolicyResult
+from src.reporting.base.types import PersonalReportingFrameworkId, ReportLineId
 
 ActionHref = Annotated[str, AfterValidator(validate_internal_action_href)]
 CurrencyStr = Annotated[str, Field(min_length=3, max_length=3)]
 NonNegInt = Annotated[int, Field(ge=0)]
 PosInt = Annotated[int, Field(ge=1)]
-_TARGETS = frozenset({"balance_sheet", "income_statement", "cash_flow", "notes"})
 _omit_none = lambda v: v is None  # noqa: E731
-
-
-def _check_line_mappings(mappings: dict[str, str], framework_id: PersonalReportingFrameworkId, prefix: str) -> None:
-    for target, line_id in mappings.items():
-        if target not in _TARGETS:
-            allowed = ", ".join(sorted(_TARGETS))
-            raise ValueError(f"{prefix} unknown statement target '{target}'; allowed: {allowed}")
-        if not is_valid_line_for_framework(line_id, framework_id):
-            raise ValueError(
-                f"{prefix} '{line_id}' which is not a registered L1 line valid in framework '{framework_id.value}'"
-                if prefix.startswith("Rule")
-                else f"Line mapping '{line_id}' is not a registered L1 line valid in framework '{framework_id.value}'"
-            )
 
 
 class ReportLine(BaseModel):
@@ -135,149 +121,6 @@ class PersonalReportPackageContractResponse(BaseModel):
     selected_framework_id: str | None = None
     sections: list[PersonalReportPackageSectionContract]
     export_contract: PersonalReportPackageExportContract
-
-
-class PolicyFactDomain(str, Enum):
-    CASH = "cash"
-    LISTED_SECURITY = "listed_security"
-    FUND = "fund"
-    PERSONAL_INCOME = "personal_income"
-    PERSONAL_EXPENSE = "personal_expense"
-    DIVIDEND_INTEREST = "dividend_interest"
-    BROKERAGE_FEE = "brokerage_fee"
-    FX = "fx"
-    RESTRICTED_COMPENSATION = "restricted_compensation"
-    PROPERTY_MORTGAGE_PRIVATE = "property_mortgage_private"
-    LIABILITY = "liability"
-    TRANSFER = "transfer"
-    TAX_NOTE = "tax_note"
-    UNSUPPORTED = "unsupported"
-
-
-class PolicyProvenance(str, Enum):
-    DETERMINISTIC_MATRIX = "deterministic_matrix"
-    REVIEWED_AI_SUGGESTION = "reviewed_ai_suggestion"
-    EXPLICIT_MANUAL_INPUT = "explicit_manual_input"
-
-
-class PolicyReviewState(str, Enum):
-    ACCEPTED = "accepted"
-    PENDING_REVIEW = "pending_review"
-    REJECTED = "rejected"
-    NOT_REQUIRED = "not_required"
-
-
-class FrameworkPolicyEvidenceAnchor(BaseModel):
-    anchor_id: str
-    anchor_type: str
-    source_system: str
-    source_id: str
-    description: str | None = None
-
-
-class FrameworkPolicyFact(BaseModel):
-    fact_id: str
-    domain: PolicyFactDomain
-    instrument_type: str
-    amount: Decimal | None = None
-    currency: CurrencyStr | None = None
-    event_date: date | None = None
-    anchors: list[FrameworkPolicyEvidenceAnchor] = default_list()
-    holding_intent: str | None = None
-    horizon: str | None = None
-
-
-class FrameworkPolicyDecision(BaseModel):
-    domain: PolicyFactDomain
-    recognition: str | None = None
-    measurement: str | None = None
-    classification: str | None = None
-    presentation: str | None = None
-    disclosure: str | None = None
-    line_mappings: dict[str, str]
-    evidence_anchors: list[FrameworkPolicyEvidenceAnchor] = default_list()
-    provenance: PolicyProvenance = PolicyProvenance.DETERMINISTIC_MATRIX
-    review_state: PolicyReviewState = PolicyReviewState.ACCEPTED
-    policy_field_name: str = "framework_policy_decision"
-    accepted_value: str | None = None
-
-    @model_validator(mode="after")
-    def validate_required_dimensions(self) -> FrameworkPolicyDecision:
-        missing = [f"{self.domain.value}.{d.value}" for d in PolicyDimension if not getattr(self, d.value)]
-        if missing:
-            raise ValueError(f"missing required policy dimensions: {', '.join(missing)}")
-        return self
-
-
-class FrameworkPolicyGap(BaseModel):
-    code: str
-    fact_id: str
-    domain: PolicyFactDomain
-    instrument_type: str
-    blocker: bool
-    reason: str
-    remediation: str
-    evidence_anchors: list[FrameworkPolicyEvidenceAnchor] = default_list()
-
-
-class FrameworkPolicyMatrixRule(BaseModel):
-    domain: PolicyFactDomain
-    supported_instrument_types: list[str]
-    policy_by_dimension: dict[PolicyDimension, str]
-    line_mappings: dict[str, str]
-    required_evidence: list[str]
-    disclosure_requirements: list[str]
-    blocker_conditions: list[str]
-
-    @model_validator(mode="after")
-    def validate_matrix_dimensions(self) -> FrameworkPolicyMatrixRule:
-        missing = [d.value for d in PolicyDimension if d not in self.policy_by_dimension]
-        if missing:
-            raise ValueError(f"missing matrix policy dimensions: {', '.join(missing)}")
-        return self
-
-
-class FrameworkPolicyMatrix(BaseModel):
-    framework_id: PersonalReportingFrameworkId
-    version: str
-    rules: list[FrameworkPolicyMatrixRule]
-
-    @model_validator(mode="after")
-    def validate_rules_line_mappings(self) -> FrameworkPolicyMatrix:
-        for rule in self.rules:
-            _check_line_mappings(rule.line_mappings, self.framework_id, f"Rule for domain {rule.domain.value} maps to")
-        return self
-
-
-class FrameworkPolicyResult(BaseModel):
-    result_id: str
-    framework_id: PersonalReportingFrameworkId
-    matrix_version: str
-    report_period_start: date
-    report_period_end: date
-    generated_at: date
-    required_statements: list[str]
-    decisions: list[FrameworkPolicyDecision]
-    gaps: list[FrameworkPolicyGap] = default_list()
-
-    @model_validator(mode="after")
-    def validate_decision_dimensions(self) -> FrameworkPolicyResult:
-        incomplete = [
-            f"{d.domain.value}.{dim.value}"
-            for d in self.decisions
-            for dim in PolicyDimension
-            if not getattr(d, dim.value)
-        ]
-        if incomplete:
-            raise ValueError(f"missing required policy dimensions: {', '.join(sorted(set(incomplete)))}")
-        for decision in self.decisions:
-            _check_line_mappings(decision.line_mappings, self.framework_id, "Decision line mapping uses")
-        return self
-
-
-class FrameworkPolicyPreview(FrameworkPolicyResult):
-    decision_count: NonNegInt
-    evidence_reference_count: NonNegInt
 
 
 class PersonalReportPackageReadinessBlocker(BaseModel):
@@ -531,10 +374,11 @@ class PersonalReportPackageSections(BaseModel):
         return data
 
 
-class PersonalReportPackageDocument(BaseModel):
+class PersonalReportPackageDocumentBase(BaseModel):
+    """The fields that every readable package document has."""
+
     model_config = {"extra": "forbid"}
 
-    schema_version: Literal["2"]
     lifecycle: PersonalReportPackageDocumentLifecycle
     snapshot_id: UUID | None = None
     package_decision_id: UUID | None = None
@@ -545,13 +389,12 @@ class PersonalReportPackageDocument(BaseModel):
     context: PersonalReportPackageContext
     contract: PersonalReportPackageContractResponse
     readiness: PersonalReportPackageReadinessResponse
-    framework_policy: FrameworkPolicyResult
     statement_disposition_policy: PersonalReportPackageStatementDispositionPolicy | None = None
     input_manifest: list[PersonalReportPackageTraceManifestEntry]
     sections: PersonalReportPackageSections
 
     @model_validator(mode="after")
-    def validate_frozen_trust_anchor(self) -> PersonalReportPackageDocument:
+    def validate_frozen_trust_anchor(self) -> PersonalReportPackageDocumentBase:
         if self.status is PersonalReportPackageSnapshotStatus.TRUSTED:
             if self.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
                 raise ValueError("only a frozen package document can be trusted")
@@ -560,6 +403,24 @@ class PersonalReportPackageDocument(BaseModel):
         if self.package_decision_id is not None and self.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
             raise ValueError("preview package cannot persist an authority decision")
         return self
+
+
+class PersonalReportPackageDocument(PersonalReportPackageDocumentBase):
+    """The document that the package assembler writes."""
+
+    schema_version: Literal["3"]
+
+
+class PersonalReportPackageDocumentV2(PersonalReportPackageDocumentBase):
+    """A frozen document from before #3508. Read and exported, never written."""
+
+    schema_version: Literal["2"]
+    framework_policy: FrameworkPolicyResult
+
+
+StoredPackageDocument = Annotated[
+    PersonalReportPackageDocument | PersonalReportPackageDocumentV2, Field(discriminator="schema_version")
+]
 
 
 class PersonalReportPackagePreviewSections(BaseModel):
@@ -577,7 +438,7 @@ class PersonalReportPackagePreviewSections(BaseModel):
 class PersonalReportPackagePreview(BaseModel):
     model_config = {"extra": "forbid"}
 
-    schema_version: Literal["2"]
+    schema_version: Literal["3"]
     lifecycle: Literal[PersonalReportPackageDocumentLifecycle.PREVIEW]
     generated_at: datetime
     package_id: str
@@ -585,13 +446,12 @@ class PersonalReportPackagePreview(BaseModel):
     context: PersonalReportPackageContext
     contract: PersonalReportPackageContractResponse
     readiness: PersonalReportPackageReadinessResponse
-    framework_policy: FrameworkPolicyPreview
     statement_disposition_policy: PersonalReportPackageStatementDispositionPolicy | None = None
     sections: PersonalReportPackagePreviewSections
 
 
 class PersonalReportPackageSnapshotResponse(PersonalReportPackageSnapshotSummary):
-    document: PersonalReportPackageDocument
+    document: StoredPackageDocument
 
 
 __all__ = [
@@ -603,14 +463,6 @@ __all__ = [
     "BalanceSheetResponse",
     "CurrencyStr",
     "ExcludedHoldingRow",
-    "FrameworkPolicyDecision",
-    "FrameworkPolicyEvidenceAnchor",
-    "FrameworkPolicyFact",
-    "FrameworkPolicyGap",
-    "FrameworkPolicyMatrix",
-    "FrameworkPolicyMatrixRule",
-    "FrameworkPolicyPreview",
-    "FrameworkPolicyResult",
     "IncomeStatementResponse",
     "IncomeStatementTrend",
     "NonNegInt",
@@ -619,6 +471,7 @@ __all__ = [
     "PersonalReportPackageContractResponse",
     "PersonalReportPackageDocument",
     "PersonalReportPackageDocumentLifecycle",
+    "PersonalReportPackageDocumentV2",
     "PersonalReportPackageExportContract",
     "PersonalReportPackageInputCoverage",
     "PersonalReportPackageNote",
@@ -642,9 +495,7 @@ __all__ = [
     "PersonalReportPackageTraceabilityLineSummary",
     "PersonalReportPackageTraceabilityResponse",
     "PersonalReportPackageTraceabilitySummaryResponse",
-    "PolicyFactDomain",
-    "PolicyProvenance",
-    "PolicyReviewState",
     "PosInt",
     "ReportLine",
+    "StoredPackageDocument",
 ]

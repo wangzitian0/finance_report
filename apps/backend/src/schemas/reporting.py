@@ -18,14 +18,6 @@ from src.reporting import (
     CashFlowPreview,
     CashFlowResponse,
     ExcludedHoldingRow,
-    FrameworkPolicyDecision,
-    FrameworkPolicyEvidenceAnchor,
-    FrameworkPolicyFact,
-    FrameworkPolicyGap,
-    FrameworkPolicyMatrix,
-    FrameworkPolicyMatrixRule,
-    FrameworkPolicyPreview,
-    FrameworkPolicyResult,
     IncomeStatementResponse,
     IncomeStatementTrend,
     InvariantStatus as InvariantStatus,
@@ -37,6 +29,7 @@ from src.reporting import (
     PersonalReportPackageContractResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
+    PersonalReportPackageDocumentV2,
     PersonalReportPackageExportContract,
     PersonalReportPackageInputCoverage,
     PersonalReportPackageNote,
@@ -60,10 +53,6 @@ from src.reporting import (
     PersonalReportPackageTraceabilityResponse,
     PersonalReportPackageTraceabilitySummaryResponse,
     PersonalReportPackageTraceManifestEntry,
-    PolicyDimension,
-    PolicyFactDomain,
-    PolicyProvenance,
-    PolicyReviewState,
     QualityActionItem as QualityActionItem,
     QualityGrade as QualityGrade,
     ReportLine,
@@ -214,13 +203,6 @@ class PersonalReportPackageManifestEntriesPage(BaseModel):
     entries: list[PersonalReportPackageTraceManifestEntry] = default_list()
 
 
-class PersonalReportPackagePolicyDecisionsPage(BaseModel):
-    total: NonNegInt
-    limit: PosInt
-    offset: NonNegInt
-    decisions: list[FrameworkPolicyDecision] = default_list()
-
-
 __all__ = [
     "AccountLineageLine",
     "AccountLineageResponse",
@@ -234,14 +216,6 @@ __all__ = [
     "ExcludedHoldingRow",
     "ExportFormat",
     "ExportReportType",
-    "FrameworkPolicyDecision",
-    "FrameworkPolicyEvidenceAnchor",
-    "FrameworkPolicyFact",
-    "FrameworkPolicyGap",
-    "FrameworkPolicyMatrix",
-    "FrameworkPolicyMatrixRule",
-    "FrameworkPolicyPreview",
-    "FrameworkPolicyResult",
     "IncomeStatementResponse",
     "IncomeStatementTrend",
     "InvariantStatus",
@@ -259,6 +233,7 @@ __all__ = [
     "PersonalReportPackageContractResponse",
     "PersonalReportPackageDocument",
     "PersonalReportPackageDocumentLifecycle",
+    "PersonalReportPackageDocumentV2",
     "PersonalReportPackageExportContract",
     "PersonalReportPackageGenerateRequest",
     "PersonalReportPackageInputCoverage",
@@ -266,7 +241,6 @@ __all__ = [
     "PersonalReportPackageManifestEntriesPage",
     "PersonalReportPackageNote",
     "PersonalReportPackageNotesResponse",
-    "PersonalReportPackagePolicyDecisionsPage",
     "PersonalReportPackagePreview",
     "PersonalReportPackagePreviewSections",
     "PersonalReportPackageReadinessBlocker",
@@ -287,10 +261,6 @@ __all__ = [
     "PersonalReportPackageTraceabilityResponse",
     "PersonalReportPackageTraceabilitySummaryResponse",
     "PersonalReportingFrameworkId",
-    "PolicyDimension",
-    "PolicyFactDomain",
-    "PolicyProvenance",
-    "PolicyReviewState",
     "QualityActionItem",
     "QualityGrade",
     "ReportCoverageResponse",

@@ -5,8 +5,8 @@
 
 - API title: `Finance Report API`
 - API version: `contract`
-- Endpoint count: `106`
-- Schema count: `261`
+- Endpoint count: `105`
+- Schema count: `257`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 
@@ -22,7 +22,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `portfolio` | 12 |
 | `pricing` | 7 |
 | `reconciliation` | 16 |
-| `reports` | 20 |
+| `reports` | 19 |
 | `statements` | 20 |
 | `user-settings` | 6 |
 | `workflow` | 3 |
@@ -145,7 +145,6 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `GET` | `/reports/package` | yes | `framework_id` (query), `start_date` (query), `end_date` (query), `as_of_date` (query), `currency` (query), `include_restricted` (query) | - | `200` `PersonalReportPackagePreview` | Preview Personal Report Package |
 | `GET` | `/reports/package/line-details` | yes | `line_id`* (query), `anchor`* (query), `start_date` (query), `end_date` (query), `as_of_date` (query), `currency` (query), `limit` (query), `offset` (query) | - | `200` `PersonalReportPackageLineDetailsPage` | List Personal Report Package Line Details |
 | `GET` | `/reports/package/manifest-entries` | yes | `start_date` (query), `end_date` (query), `as_of_date` (query), `currency` (query), `limit` (query), `offset` (query) | - | `200` `PersonalReportPackageManifestEntriesPage` | List Personal Report Package Manifest Entries |
-| `GET` | `/reports/package/policy-decisions` | yes | `framework_id` (query), `start_date` (query), `end_date` (query), `as_of_date` (query), `limit` (query), `offset` (query) | - | `200` `PersonalReportPackagePolicyDecisionsPage` | List Personal Report Package Policy Decisions |
 | `GET` | `/reports/package/snapshots` | yes | `limit` (query), `offset` (query) | - | `200` array[`PersonalReportPackageSnapshotSummary`] | List Personal Report Package Snapshots |
 | `POST` | `/reports/package/snapshots` | yes | - | `PersonalReportPackageGenerateRequest` | `200` `PersonalReportPackageSnapshotResponse` | Generate Personal Report Package Snapshot |
 | `GET` | `/reports/package/snapshots/{snapshot_id}` | yes | `snapshot_id`* (path) | - | `200` `PersonalReportPackageSnapshotResponse` | Get Personal Report Package Snapshot |

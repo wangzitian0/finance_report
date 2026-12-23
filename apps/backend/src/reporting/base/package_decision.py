@@ -20,24 +20,31 @@ from src.audit import (
     text_digest,
 )
 
-PACKAGE_DECISION_POLICY_VERSION = "2026-12-23"
+PACKAGE_DECISION_POLICY_VERSION = "2026-12-23.2"
 
 
 def personal_report_package_target(
     *,
     snapshot_id: UUID,
     context: Mapping[str, Any],
-    framework_policy: Mapping[str, Any],
     statement_disposition_policy: Mapping[str, Any],
     input_manifest: Sequence[Mapping[str, Any]],
     sections: Mapping[str, Any],
+    framework_policy: Mapping[str, Any] | None = None,
 ) -> VersionedTraceRef:
+    """The target of a package decision: a digest of everything that the decision approves.
+
+    ``framework_policy`` belongs to version 2 documents only, and states that the digest is of one.
+    """
     version = canonical_json_digest(
         {
-            "schema_version": "2",
+            **(
+                {"schema_version": "3"}
+                if framework_policy is None
+                else {"schema_version": "2", "framework_policy": dict(framework_policy)}
+            ),
             "snapshot_id": str(snapshot_id),
             "context": dict(context),
-            "framework_policy": dict(framework_policy),
             "statement_disposition_policy": dict(statement_disposition_policy),
             "input_manifest": [dict(item) for item in input_manifest],
             "sections": dict(sections),
