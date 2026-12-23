@@ -48,6 +48,7 @@ from src.extraction import (
     lock_effective_transactions_statements_many,
     lock_statement_for_run,
     posted_entry_txn_ids,
+    resolve_statement_transactions,
     statement_disposition_policy_for_user,
 )
 from src.identity import get_effective_base_currency
@@ -67,8 +68,8 @@ from src.reconciliation.extension.disposition_orchestrator import (
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
-from src.reconciliation.extension.matching import match_rows_with_hand_entries
-from src.reconciliation.extension.repository import posted_statement_source_ids
+from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_hand_entries
+from src.reconciliation.extension.repository import posted_statement_source_ids, rows_awaiting_a_match_decision
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
     ensure_statement_cash_account,
@@ -349,6 +350,8 @@ async def auto_fill_default_statement_dispositions(
 
     # Global #3055 lock order step 1b & 2: additional StatementSummary rows -> AtomicTransaction in UUID order.
     await lock_effective_transactions_statements_many(db, user_id, unmatched_txns)
+    # A matching run takes its lock and then the rows. Take it here before the rows, or the two can deadlock.
+    await acquire_matching_run_lock(db, user_id=user_id)
     txn_ids = [txn.id for txn in unmatched_txns]
     locked_txns = await lock_effective_atomic_transactions(db, user_id, txn_ids)
     unmatched_txns = [locked_txns[txn.id] for txn in unmatched_txns if txn.id in locked_txns]
@@ -359,6 +362,11 @@ async def auto_fill_default_statement_dispositions(
     matched = await match_rows_with_hand_entries(
         db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
     )
+    # While a row of the statement waits for that decision, nothing is filled: the entry may turn out to be
+    # another row's, and a row posted beside the suggestion would then be booked twice.
+    statement_txn_ids = [txn.id for txn in await resolve_statement_transactions(db, statement)]
+    if await rows_awaiting_a_match_decision(db, user_id, statement_txn_ids):
+        return 0
     found = {match.atomic_txn_id for match in matched}
     unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found]
     if not unmatched_txns:
