@@ -228,6 +228,25 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert missing == [], f"Broken literal watch path(s) in preflight.CHECKS: {missing}"
 
 
+def test_preflight_run_with_an_injected_runner_ignores_the_real_working_tree(
+    monkeypatch,
+):
+    """Another test may write in the repository while a fake gate runs."""
+    states = iter(range(100))
+    monkeypatch.setattr(
+        preflight,
+        "_working_tree_snapshot",
+        lambda _root: {"__porcelain__": str(next(states))},
+    )
+    assert (
+        preflight.run(
+            ["--changed", "apps/frontend/openapi.json"],
+            runner=lambda _argv, _cwd: 0,
+        )
+        == 0
+    )
+
+
 def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     """"""
     by_name = {c.name: c for c in preflight.CHECKS}
@@ -1312,6 +1331,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     # Preview does not repeat the journeys that CI ran against the images (#3479).
     preview_cmd = hook_text(manifest, "preview.post")
     assert "--stage preview_wiring --run" in preview_cmd
+    assert "--stage preview_real_model --run" in preview_cmd
     assert "--stage core_e2e" not in preview_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(

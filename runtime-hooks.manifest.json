@@ -95,6 +95,35 @@
       ]
     },
     {
+      "id": "preview_real_model",
+      "argv": [
+        "python",
+        "-m",
+        "common.testing.test_selection",
+        "--stage",
+        "preview_real_model",
+        "--run"
+      ],
+      "needs": [
+        "code",
+        "running_service",
+        "real_llm"
+      ],
+      "writes": true,
+      "accepts_scale": false,
+      "timeout_seconds": 180,
+      "optional_env": [
+        "TEST_USER_EMAIL",
+        "TEST_USER_PASSWORD"
+      ],
+      "report_only": {
+        "reason": "A first group of real model calls on Preview; it reports until its failure rate is known."
+      },
+      "cells": [
+        "preview.post"
+      ]
+    },
+    {
       "id": "prod_readonly_smoke",
       "argv": [
         "env",

@@ -944,7 +944,9 @@ def run(
             runner=effective_runner,
             ci=args.ci,
             quiet=args.quiet,
-            repo_root=root,
+            # Only a root that the caller named: a default one would turn the tree guard on
+            # for injected runners, which run nothing, and race whoever writes in the repo.
+            repo_root=repo_root,
         )
         for result in results:
             _report_result(result.name, result.ok)
