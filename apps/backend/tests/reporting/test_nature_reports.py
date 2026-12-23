@@ -440,8 +440,9 @@ async def test_holdings_go_to_the_line_of_their_asset_type(
         "assets.investments.funds": "330.00",
         securities: "550.00",
     }
-    # Nothing in the app can state the type of a holding, so it never blocks: the package says it is unknown.
-    assert "position_asset_type_missing" not in {blocker["code"] for blocker in package["readiness"]["blockers"]}
+    # A holding of unknown type keeps the package from being trusted, and the note says where it sits.
+    [blocker] = [b for b in package["readiness"]["blockers"] if b["code"] == "position_asset_type_missing"]
+    assert blocker["count"] == 1 and "TRADE1" in blocker["reason"] and "FUND1" not in blocker["reason"]
     note = next(n for n in package["sections"]["notes"]["notes"] if n["note_id"] == "holding-asset-type-unknown")
     assert "TRADE1" in note["disclosure"] and "FUND1" not in note["disclosure"]
 

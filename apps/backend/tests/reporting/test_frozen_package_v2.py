@@ -30,7 +30,12 @@ from src.pricing.orm.market_data import StockPrice
 from src.reporting import ReportType, personal_report_package_decision_ref
 from src.reporting.orm.snapshot import ReportSnapshot
 from src.schemas.reporting import PersonalReportPackageSnapshotResponse
-from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_valuations
+from tests.reporting._report_fixtures import (
+    post_lines,
+    seed_accounts,
+    seed_ready_package_state,
+    seed_valuations,
+)
 
 FROZEN = Path(__file__).parents[1] / "fixtures" / "frozen_package_v2"
 NAMES = ("trusted_us", "blocked_hk")
@@ -235,7 +240,7 @@ async def _seed_unclassified_ledger(db: AsyncSession, user_id: UUID) -> None:
 async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
     client, db: AsyncSession, test_user
 ) -> None:
-    """Without the matrix every amount stays on the line main put it on. Only the policy gap is gone."""
+    """Without the matrix every amount stays on the line main put it on, and every blocker stays."""
     await _seed_unclassified_ledger(db, test_user.id)
     before = _frozen("blocked_hk")["report_data"]
 
@@ -251,9 +256,11 @@ async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
         assert {key: now[key] for key in keys} == {key: then[key] for key in keys}, section
     blockers = {blocker["code"]: blocker["count"] for blocker in document["readiness"]["blockers"]}
     was = {blocker["code"]: blocker["count"] for blocker in before["readiness"]["blockers"]}
-    # A holding without an asset type was a policy gap. It is named in the notes and no longer blocks.
-    assert was.pop("unsupported_policy_domain") == 1
+    # A holding without an asset type was a policy gap. It now has its own blocker, which names it.
+    assert blockers.pop("position_asset_type_missing") == was.pop("unsupported_policy_domain") == 1
     assert blockers == was
+    [named] = [b for b in document["readiness"]["blockers"] if b["code"] == "position_asset_type_missing"]
+    assert "UNTYPED" in named["reason"] and named["reason"].count("TYPED") == 1, named["reason"]
     note = next(n for n in document["sections"]["notes"]["notes"] if n["note_id"] == "holding-asset-type-unknown")
     assert "UNTYPED" in note["disclosure"]
 
@@ -271,3 +278,48 @@ async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
     preview = (await client.get("/reports/package", params=HK_PERIOD)).json()
     assert (preview["schema_version"], "framework_policy" in preview) == ("3", False)
     assert (await client.get("/reports/package/policy-decisions", params=HK_PERIOD)).status_code == 404
+
+
+def _position(user_id: UUID, snapshot_date: date, asset_type: AssetType | None) -> AtomicPosition:
+    return AtomicPosition(
+        user_id=user_id,
+        snapshot_date=snapshot_date,
+        asset_identifier="NOTYPE",
+        broker="Broker",
+        quantity=Decimal("1"),
+        market_value=Decimal("10.00"),
+        currency="SGD",
+        asset_type=asset_type,
+        dedup_hash=f"untyped-{uuid4().hex}",
+        source_documents={},
+    )
+
+
+async def test_a_statement_position_without_an_asset_type_keeps_the_package_untrusted(
+    client, db: AsyncSession, test_user, monkeypatch
+) -> None:
+    """Main blocked such a position through the matrix, also before the portfolio holds it."""
+    await seed_ready_package_state(db, test_user.id, monkeypatch)
+    period = {
+        "framework_id": "personal_us_gaap_like",
+        "start_date": "2026-06-01",
+        "end_date": "2026-06-30",
+        "as_of_date": "2026-06-30",
+        "currency": "SGD",
+    }
+    db.add(_position(test_user.id, date(2026, 6, 15), None))
+    await db.commit()
+
+    held = (await client.post("/reports/package/snapshots", json=period)).json()["document"]
+
+    assert (held["status"], held["readiness"]["state"]) == ("draft", "blocked")
+    [blocker] = held["readiness"]["blockers"]
+    assert (blocker["code"], blocker["count"]) == ("position_asset_type_missing", 1)
+    assert "NOTYPE" in blocker["reason"]
+
+    # A later statement that states the type clears it.
+    db.add(_position(test_user.id, date(2026, 6, 20), AssetType.STOCK))
+    await db.commit()
+
+    cleared = (await client.post("/reports/package/snapshots", json=period)).json()["document"]
+    assert "position_asset_type_missing" not in {b["code"] for b in cleared["readiness"]["blockers"]}

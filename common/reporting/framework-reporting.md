@@ -33,5 +33,5 @@ The assembler writes `PersonalReportPackageDocument` with `schema_version` `3`. 
 ## AI Boundary, Readiness Blockers & L1 Registry
 
 - AI suggestions enter trusted output only as structured fields (`source anchor`, `confidence tier`, `review state`, `policy field name`, `accepted value`); reporting `must never calculate trusted monetary totals from free-form AI text`.
-- `Framework-aware report readiness must block trusted output` while the assembler reports any blocker (`extension/package_document.py`), for example `stale_market_data` (> 90 days) or `account_nature_unclassified`.
+- `Framework-aware report readiness must block trusted output` while the assembler reports any blocker (`extension/package_document.py`), for example `stale_market_data` (> 90 days), `account_nature_unclassified` or `position_asset_type_missing`.
 - Central L1 registry (`common/reporting/readme.md`) maps L2 categories deterministically to statement lines (`GET /api/reports/package`).

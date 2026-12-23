@@ -34,6 +34,7 @@ from src.extraction import (
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
     extraction_trace_policy_registry,
+    list_atomic_positions_for_user,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
@@ -479,7 +480,7 @@ def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalR
 
 
 def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
-    """Say which holdings have no asset type. It never blocks: the app cannot state the type of a holding."""
+    """Say which holdings on the sheet have no asset type, and so sit on the securities line."""
     return {
         "note_id": "holding-asset-type-unknown",
         "label": "Holdings Of Unknown Asset Type",
@@ -492,6 +493,38 @@ def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
             f"{_named(identifiers)}."
         ),
     }
+
+
+async def _positions_without_asset_type(
+    db: AsyncSession, *, user_id: UUID, as_of_date: date, on_sheet: set[str]
+) -> list[str]:
+    """The holdings that no statement gives an asset type.
+
+    Those on the balance sheet, and every position whose newest statement snapshot on the as-of date states
+    none, also where the portfolio does not hold it yet.
+    """
+    newest: dict[str, str | None] = {}
+    for position in await list_atomic_positions_for_user(db, user_id, as_of_date=as_of_date):
+        key = position.asset_identifier.strip().upper()
+        newest.setdefault(key, None if position.asset_type else position.asset_identifier)
+    untyped = {key: identifier for key, identifier in newest.items() if identifier is not None}
+    untyped.update({identifier.strip().upper(): identifier for identifier in on_sheet})
+    return sorted(untyped.values())
+
+
+def _asset_type_blockers(identifiers: Sequence[str]) -> list[PersonalReportPackageReadinessBlocker]:
+    if not identifiers:
+        return []
+    return [
+        _blocker(
+            "position_asset_type_missing",
+            f"No statement states the asset type of these holdings: {_named(identifiers)}. "
+            "A later statement that states it clears this.",
+            label="Holdings without an asset type",
+            count=len(identifiers),
+            href="/upload",
+        )
+    ]
 
 
 _FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
@@ -972,6 +1005,11 @@ class PackageAssembler:
                 placing_categories=PLACING_CATEGORIES,
             )
             classification_blockers = _classification_blockers([account.name for account in unclassified])
+            asset_type_blockers = _asset_type_blockers(
+                await _positions_without_asset_type(
+                    db, user_id=user_id, as_of_date=as_of_date, on_sheet=untyped_holdings
+                )
+            )
             readiness = self._readiness(
                 coverage=coverage,
                 section_blockers=_section_invariant_blockers(
@@ -987,7 +1025,8 @@ class PackageAssembler:
                     balance_sheet_cash_total=bs_cash_total,
                     has_nonzero_3198_gap=has_nonzero_3198_gap,
                 )
-                + classification_blockers,
+                + classification_blockers
+                + asset_type_blockers,
             )
             return _PackageEvaluation(
                 contributions=contributions,
