@@ -107,4 +107,44 @@ describe("UnmatchedBoard", () => {
     await F.fChg(U.tt, "expense");
     inDoc(within(lbl(U.ca)).getByRole("option", { name: new RegExp(U.secAcc.name) }));
   });
+
+  it("splits one row over a loan and an interest account that add up to it exactly", async () => {
+    const row = { ...U.item, amount: "2000.00", description: "Loan instalment" };
+    const loan = { id: "loan-1", name: "HDB Loan", type: "LIABILITY", currency: "SGD", is_active: true };
+    const interest = { id: "interest-1", name: "Loan Interest", type: "EXPENSE", currency: "SGD", is_active: true };
+    api.mockImplementation((async (op: string) => {
+      if (op === OP.UNM_LIST) return { items: [row], total: 1 };
+      if (op === OP.ACCTS) return { items: [loan, interest], total: 2 };
+      if (op === OP.UNM_POST) return U.je;
+      throw new Error(`Unexpected op ${op}`);
+    }) as never);
+
+    ren(<P />);
+    await F.fClk("Split into parts");
+    chg("Part 1 type", "loan_principal");
+    chg("Part 1 account", loan.id);
+    chg("Part 1 amount", "1200.00");
+    chg("Part 2 type", "loan_interest");
+    chg("Part 2 account", interest.id);
+    chg("Part 2 report category", "Mortgage");
+    chg("Review rationale", "Lender letter.");
+    chg("Part 2 amount", "799.99");
+    F.has(["Left to allocate: SGD 0.01"]);
+    dis(U.postBtn);
+    chg("Part 2 amount", "800.005");
+    dis(U.postBtn);
+    chg("Part 2 amount", "800.00");
+    F.has(["Left to allocate: SGD 0.00"]);
+    clk(U.postBtn);
+    await wCall(api, OP.UNM_POST, {
+      path: { txn_id: "u1" },
+      body: {
+        rationale: "Lender letter.",
+        legs: [
+          { account_id: loan.id, intent: "loan_principal", amount: "1200.00" },
+          { account_id: interest.id, intent: "loan_interest", amount: "800.00", category: "Mortgage" },
+        ],
+      },
+    });
+  });
 });

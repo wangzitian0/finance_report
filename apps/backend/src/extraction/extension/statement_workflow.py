@@ -22,6 +22,8 @@ from src.extraction.base.types import StatementPostingOutcome, StatementPostingS
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     auto_create_posted_entries_for_statement,
+    ledger_covered_txn_ids,
+    mark_statement_economic_review_required,
     reconcile_statement_custody_chains,
     release_statement_ledger_effects,
     resolve_statement_base_currency,
@@ -37,6 +39,9 @@ from src.observability import get_logger, safe_error_message
 from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
+
+# The review reason of a statement that holds a row whose entry a person voided and has not decided again.
+VOIDED_ROW_REVIEW_REASON = "voided_transaction_needs_decision"
 
 TENANT_ANALYZE_TABLES: tuple[str, ...] = (
     "journal_entries",
@@ -122,6 +127,7 @@ async def approve_statement_workflow(
     preloaded_bank_account: AccountLike | None = None,
     base_currency: str | None = None,
     expected_source_result_digest: str | None = None,
+    hold_released_rows: bool = False,
 ) -> StatementPostingOutcome:
     """Approve a PARSED statement and post its journal entries as one committed unit.
 
@@ -132,6 +138,10 @@ async def approve_statement_workflow(
     them to HTTP 400 (and roll back the surrounding session). A completed
     economic plan returns ``POSTED``; an incomplete plan is committed back to
     pending review and returns ``REVIEW_REQUIRED``.
+
+    ``hold_released_rows`` is set by an approval that fills default categories. A row that a void released and that
+    nobody has decided again is then posted by nothing here: the other rows post, the statement stays in review, and
+    no opening balance or gap adjustment is derived.
     """
     statement, transactions = await approve_statement_with_transactions(
         db,
@@ -143,6 +153,12 @@ async def approve_statement_workflow(
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
     )
+    held: set[UUID] = set()
+    if hold_released_rows:
+        txn_ids = [txn.id for txn in transactions]
+        released = await dependencies.void_released_txn_ids(db, txn_ids)
+        held = set(released) - await ledger_covered_txn_ids(db, user_id, txn_ids, dependencies)
+        transactions = [txn for txn in transactions if txn.id not in held]
     outcome = await auto_create_posted_entries_for_statement(
         db,
         statement,
@@ -152,6 +168,15 @@ async def approve_statement_workflow(
         preloaded_bank_account=preloaded_bank_account,
         base_currency=resolved_base_currency,
     )
+    if held:
+        reasons = await mark_statement_economic_review_required(
+            db, statement, (*outcome.review_reasons, VOIDED_ROW_REVIEW_REASON)
+        )
+        outcome = StatementPostingOutcome(
+            status=StatementPostingStatus.REVIEW_REQUIRED,
+            created_count=outcome.created_count,
+            review_reasons=reasons,
+        )
     if outcome.status is not StatementPostingStatus.REVIEW_REQUIRED:
         await try_auto_post_statement_opening_balance(
             db,

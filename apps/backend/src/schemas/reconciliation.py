@@ -5,11 +5,12 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.extraction import EconomicIntent
 from src.reconciliation import CheckStatus, CheckType, ReconciliationStatus
 from src.schemas.base import BaseResponse, CurrencyCode, ListResponse, MoneyAmount, default_list
+from src.schemas.journal import JournalLineAmount
 
 
 class BankTransactionSummary(BaseModel):
@@ -91,20 +92,49 @@ class ReconciliationMatchBatchResponse(BaseModel):
     journal_entries_reconciled: int = Field(default=0, description="Count of journal entries reconciled.")
 
 
-class ReviewedDispositionRequest(BaseModel):
+def _strip_semantic_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not (normalized := value.strip()):
+        raise ValueError("semantic text cannot be blank")
+    return normalized
+
+
+class ReviewedDispositionLegRequest(BaseModel):
+    account_id: UUID
     intent: EconomicIntent
-    counter_account_id: UUID
+    amount: JournalLineAmount
     category: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+
+    @field_validator("category")
+    @classmethod
+    def normalize_semantic_text(cls, value: str | None) -> str | None:
+        return _strip_semantic_text(value)
+
+
+class ReviewedDispositionRequest(BaseModel):
+    """The whole row to one account (``intent`` and ``counter_account_id``), or a split of it into ``legs``."""
+
+    intent: EconomicIntent | None = None
+    counter_account_id: UUID | None = None
+    category: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    legs: Annotated[list[ReviewedDispositionLegRequest], Field(min_length=2, max_length=10)] | None = None
     rationale: Annotated[str, Field(min_length=1, max_length=500)]
 
     @field_validator("category", "rationale")
     @classmethod
     def normalize_semantic_text(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not (normalized := value.strip()):
-            raise ValueError("semantic text cannot be blank")
-        return normalized
+        return _strip_semantic_text(value)
+
+    @model_validator(mode="after")
+    def one_form(self) -> "ReviewedDispositionRequest":
+        single = (self.intent, self.counter_account_id, self.category)
+        if self.legs is not None:
+            if any(value is not None for value in single):
+                raise ValueError("a split states intent, account and category on its legs only")
+        elif self.intent is None or self.counter_account_id is None:
+            raise ValueError("give intent and counter_account_id, or legs")
+        return self
 
 
 class ReconciliationStatsResponse(BaseModel):

@@ -58,6 +58,8 @@ def prune_candidates(
     target_amount: Decimal,
     currency: str,
     limit: int = MAX_COMBINATION_CANDIDATES,
+    direction: str | None = None,
+    account_id: UUID | None = None,
 ) -> list[JournalEntryLike]:
     """Reduce candidates before combinational matching to avoid blow-ups.
 
@@ -73,7 +75,13 @@ def prune_candidates(
 
     scored: list[tuple[int, Decimal, int, JournalEntryLike]] = []
     for entry in candidates:
-        amount_diff = abs(entry_total_amount(entry, currency=currency) - target_amount)
+        # With a direction, rank by what the entry moves on the row's account: a split entry's total is larger.
+        amount = (
+            entry_total_amount(entry, currency=currency)
+            if direction is None
+            else entry_bank_side_amount(entry, direction, currency=currency, account_id=account_id)
+        )
+        amount_diff = abs(amount - target_amount)
         date_diff = abs((txn_date - entry.entry_date).days)
         # Exact match bonus: 0 if within tolerance, 1 otherwise
         exact_match = 0 if amount_diff <= tolerance else 1

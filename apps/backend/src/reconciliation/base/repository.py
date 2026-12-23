@@ -7,6 +7,8 @@ from datetime import date
 from typing import Any, Protocol
 from uuid import UUID
 
+from src.reconciliation.base.entry_claims import EntryClaims
+
 
 # ``score_breakdown`` key of a row that a person's void released: the matching run never posts such a row.
 RELEASED_BY_VOID = "released_by_void"
@@ -24,7 +26,13 @@ class ReconciliationRepository(Protocol):
         start_date: date,
         end_date: date,
         source_types: Sequence[Any] | None = None,
-    ) -> list[Any]: ...
+    ) -> list[Any]:
+        """Entries that a row can match. An entry that a match holds stays listed: its other sides are open."""
+        ...
+
+    async def load_entry_claims(self, *, user_id: UUID, entries: Sequence[Any]) -> EntryClaims:
+        """The account sides of ``entries`` that statement rows already hold."""
+        ...
 
     async def transactions_with_a_match(self, txn_ids: Sequence[UUID]) -> set[UUID]:
         """Return the rows that already have a current match, a rejected one included."""

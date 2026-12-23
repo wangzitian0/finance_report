@@ -46,6 +46,7 @@ from src.extraction.base.disposition import (
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
     AtomicPositionFact,
+    AtomicOutflow,
     AtomicTransactionAnomalyMetrics,
     AtomicTransactionView,
     StatementConfidenceRow,
@@ -90,6 +91,7 @@ __all__ = [
     "AiSettingsDefaults",
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
+    "AtomicOutflow",
     "AtomicTransactionAnomalyMetrics",
     "AtomicTransactionView",
     "DispositionCommand",

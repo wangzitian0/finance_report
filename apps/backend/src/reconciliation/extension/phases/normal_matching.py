@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.extraction import AtomicTransactionView
-from src.ledger import JournalEntryStatus, mark_journal_entries_reconciled_by_ids
+from src.ledger import mark_journal_entries_reconciled_by_ids
 from src.reconciliation.base import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import _normal_entry_combinations, prune_candidates
 from src.reconciliation.extension.entry_reads import _candidate_is_better, settling_entries
@@ -31,22 +31,22 @@ async def run_normal_matching_phase(
 ) -> list[ReconciliationMatch]:
     """Run standard single and multi-entry candidate matching."""
     created_matches: list[ReconciliationMatch] = []
-    consumed_entry_ids = context.consumed_entry_ids
     for txn in transactions:
         if txn.id in matched_txn_ids:
             continue
+        account_id = context.account_ids.get(txn.id)
         available_entries = [
             entry
             for entry in context.get_candidates_for_date(txn.txn_date)
-            if str(entry.id) not in consumed_entry_ids
-            and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
+            if context.claims.is_free(entry, account_id, txn.id)
         ]
-        account_id = context.account_ids.get(txn.id)
         candidates = prune_candidates(
             settling_entries(available_entries, txn.direction, currency=txn.currency, account_id=account_id),
             txn_date=txn.txn_date,
             target_amount=txn.amount,
             currency=txn.currency,
+            direction=txn.direction,
+            account_id=account_id,
         )
         if not candidates:
             continue
@@ -84,7 +84,7 @@ async def run_normal_matching_phase(
             existing_je_ids = set(existing_match.journal_entry_ids or [])
             new_je_ids = set(best_match.journal_entry_ids or [])
             if existing_je_ids == new_je_ids:
-                consumed_entry_ids.update(existing_je_ids)
+                context.claims.hold(existing_je_ids, account_id)
                 continue
             existing_match.status = ReconciliationStatus.SUPERSEDED
 
@@ -110,7 +110,7 @@ async def run_normal_matching_phase(
             existing_match.superseded_by_id = match.id
 
         created_matches.append(match)
-        consumed_entry_ids.update(best_match.journal_entry_ids or [])
+        context.claims.hold(best_match.journal_entry_ids or [], account_id)
 
         if status == ReconciliationStatus.AUTO_ACCEPTED and best_match.journal_entry_ids:
             entry_ids = [UUID(entry_id) for entry_id in best_match.journal_entry_ids]

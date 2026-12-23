@@ -1690,10 +1690,17 @@ export interface components {
       resolved: boolean;
       transfer_pairs?: _S["ReviewConflictCandidate"][];
     };
+    ReviewedDispositionLegRequest: {
+      account_id: string;
+      amount: number | string;
+      category?: string | null;
+      intent: _S["EconomicIntent"];
+    };
     ReviewedDispositionRequest: {
       category?: string | null;
-      counter_account_id: string;
-      intent: _S["EconomicIntent"];
+      counter_account_id?: string | null;
+      intent?: _S["EconomicIntent"] | null;
+      legs?: _S["ReviewedDispositionLegRequest"][] | null;
       rationale: string;
     };
     ReviewedStatementEnvelopeRequest: {

@@ -47,6 +47,7 @@ const {
   eq,
   fBtn,
   fChg,
+  fLbl,
   fTid,
   has,
   hasC,
@@ -203,6 +204,10 @@ describe("StatementReviewPage", () => {
     v1.unmount();
     const body = mv.cust2826();
     renP();
+    // The select renders before the accounts arrive, and a change to an option that is not there yet is lost.
+    await within(await fLbl(R.custLbl)).findByRole("option", {
+      name: "DBS Multiplier (SGD)",
+    });
     await fChg(R.custLbl, "acc-existing");
     await approveStmt();
     await wFor(() =>
