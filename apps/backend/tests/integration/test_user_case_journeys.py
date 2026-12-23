@@ -88,6 +88,15 @@ def _money(income: str, expenses: str, net: str) -> tuple[Decimal, Decimal, Deci
     return Decimal(income), Decimal(expenses), Decimal(net)
 
 
+async def _cash_sections(client: AsyncClient, start: str, end: str) -> tuple[Decimal, Decimal, Decimal]:
+    summary = (await _get(client, f"/reports/cash-flow?start_date={start}&end_date={end}"))["summary"]
+    return (
+        Decimal(summary["operating_activities"]),
+        Decimal(summary["investing_activities"]),
+        Decimal(summary["financing_activities"]),
+    )
+
+
 @pytest.mark.uc("UC-16")
 async def test_bad_statement_is_kept_out_of_the_books_and_a_rejected_one_is_taken_back_out(
     client: AsyncClient,
@@ -501,10 +510,6 @@ async def _open_rows(client: AsyncClient, statement_id: str, count: int) -> dict
 
 
 @pytest.mark.uc("UC-29")
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -170.00; unclassified cash -170.00, discrepancy 0.00)",
-    reason="a reviewed card repayment carries no category, so the cash flow report cannot class it as financing",
-)
 async def test_card_refund_lowers_the_expense_and_the_bank_payment_clears_the_card_once(
     client: AsyncClient,
 ) -> None:
@@ -556,6 +561,8 @@ async def test_card_refund_lowers_the_expense_and_the_bank_payment_clears_the_ca
         Decimal("170.00"),
     )
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "170.00", "-170.00")
+    # The only cash that moved is the card payment.
+    assert await _cash_sections(client, "2026-05-01", "2026-05-31") == _money("0.00", "0.00", "-170.00")
 
 
 @pytest.fixture
@@ -705,10 +712,6 @@ async def test_assistant_answers_a_plain_question_with_a_read_tool_over_the_call
     assert await _balances(client) == before
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -4000.00; unclassified cash -4000.00, discrepancy 0.00)",
-    reason="the lines of a manual entry carry no event type, so a principal repayment is not classed as financing",
-)
 async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_and_interest_as_expense(
     client: AsyncClient,
 ) -> None:
@@ -732,7 +735,13 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
                 "entry_date": day,
                 "memo": f"HDB LOAN INSTALMENT {day}",
                 "lines": [
-                    {"account_id": loan, "direction": "DEBIT", "amount": principal, "currency": "SGD"},
+                    {
+                        "account_id": loan,
+                        "direction": "DEBIT",
+                        "amount": principal,
+                        "currency": "SGD",
+                        "tags": {"economic_category": "LOAN_PRINCIPAL"},
+                    },
                     {"account_id": interest, "direction": "DEBIT", "amount": interest_part, "currency": "SGD"},
                     {"account_id": bank, "direction": "CREDIT", "amount": "2000.00", "currency": "SGD"},
                 ],
@@ -770,6 +779,9 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
     )
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "800.00", "-800.00")
     assert _totals(await _income(client, "2026-06-01", "2026-06-30")) == _money("0.00", "796.80", "-796.80")
+    # Cash flow by section: operating (interest), investing, financing (principal).
+    assert await _cash_sections(client, "2026-05-01", "2026-05-31") == _money("-800.00", "0.00", "-1200.00")
+    assert await _cash_sections(client, "2026-06-01", "2026-06-30") == _money("-796.80", "0.00", "-1203.20")
     sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-06-30")
     assert (Decimal(sheet["total_assets"]), Decimal(sheet["total_liabilities"])) == (
         Decimal("6000.00"),

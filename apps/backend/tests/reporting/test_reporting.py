@@ -195,15 +195,17 @@ async def test_reporting_dashboard_fixture_exact_totals(db: AsyncSession, chart_
             "account_id": expense.id,
         },
     ]
+    # The owner's money is financing. The hand-typed card entry names no cash-flow type, so it stays unclassified.
+    assert [(item["subcategory"], item["amount"]) for item in cf["financing"]] == [("Owner Equity", Decimal("1000.00"))]
     assert (
-        cf["investing"] == cf["financing"] == []
+        cf["investing"] == []
         and cf["proof_state"] == "unproven"
-        and cf["cash_bridge"]["unclassified_cash"] == Decimal("1300.00")
+        and cf["cash_bridge"]["unclassified_cash"] == Decimal("300.00")
     )
     assert cf["summary"] == {
         "operating_activities": Decimal("300.00"),
         "investing_activities": Decimal("0.00"),
-        "financing_activities": Decimal("0.00"),
+        "financing_activities": Decimal("1000.00"),
         "net_cash_flow": Decimal("1600.00"),
         "beginning_cash": Decimal("0.00"),
         "ending_cash": Decimal("1600.00"),

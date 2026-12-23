@@ -280,10 +280,6 @@ async def test_s1_review_required_unclassified_card_and_sequential_transfer_clea
     assert await verify_accounting_equation(db, user_id=fx_uid, base_currency="SGD") is True
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta 1350.00; unclassified cash 1350.00, discrepancy 0.00)",
-    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
-)
 async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db: AsyncSession, test_user) -> None:
     """S2/Phase1: non-base CTA accuracy, unrounded-only rounding absorption, and offline DB-inverse vs missing FX."""
     uid = test_user.id
@@ -365,10 +361,6 @@ async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db
     assert any(b.code == "missing_fx_rates" for b in readiness.blockers)
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta 100.00; unclassified cash 100.00, discrepancy 0.00)",
-    reason="A hand-typed entry that moves cash against equity has no cash-flow activity: the statement leaves it unclassified",
-)
 async def test_s3_brokerage_custody_separation_and_point_in_time_holdings(db: AsyncSession, test_user) -> None:
     """S3/Phase2B: brokerage cash/custody split, 1-cent cost basis preservation, and historical point-in-time holdings."""
     uid = test_user.id

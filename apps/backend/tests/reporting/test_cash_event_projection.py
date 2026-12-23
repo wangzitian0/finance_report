@@ -320,12 +320,14 @@ async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision
         [(cash, Direction.DEBIT, "100"), (inc, Direction.CREDIT, "60"), (liab, Direction.CREDIT, "40")],
     )
     rep = await _report(db, test_user.id, {cash.id})
-    assert rep["operating"] == rep["financing"] == [] and (
+    # The income line is operating. The loan line of the same entry names no activity and stays unclassified.
+    assert [item["amount"] for item in rep["operating"]] == [Decimal("60.00")]
+    assert rep["financing"] == [] and (
         rep["proof_state"],
         rep["proof_reasons"],
         rep["cash_bridge"]["unclassified_cash"],
-    ) == ("unproven", ["cash_event_classification_ambiguous", "cash_event_decision_unproven"], Decimal("100.00"))
-    ev = rep["event_lineage"][0]
+    ) == ("unproven", ["cash_event_classification_ambiguous", "cash_event_decision_unproven"], Decimal("40.00"))
+    ev = next(item for item in rep["event_lineage"] if item["activity"] is None)
     assert (
         ev["activity"],
         ev["reason_code"],
@@ -514,3 +516,104 @@ async def test_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_a
         rep["cash_bridge"]["unclassified_cash"],
         rep["cash_bridge"]["reconciles"],
     ) == (Decimal("3000.00"), Decimal("0.00"), True)
+
+
+async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db: AsyncSession, test_user) -> None:
+    cash, receivable, shares, loan, card, interest, fees, capital = await seed_accounts(
+        db,
+        test_user.id,
+        ("Custody A", AccountType.ASSET),
+        ("Receivable", AccountType.ASSET),
+        ("Shares", AccountType.ASSET),
+        ("Home Loan", AccountType.LIABILITY),
+        ("Card", AccountType.LIABILITY),
+        ("Loan Interest", AccountType.EXPENSE),
+        ("Fees", AccountType.EXPENSE),
+        ("Owner Capital", AccountType.EQUITY),
+    )
+    opening_equity = await account_service.get_or_create_opening_balance_equity_account(db, test_user.id, "SGD")
+
+    async def post(memo: str, lines: list[tuple[Account, Direction, str, str | None]]) -> JournalEntry:
+        return await submit_system_journal_entry(
+            db,
+            user_id=test_user.id,
+            entry_date=date(2026, 1, 15),
+            memo=memo,
+            lines_data=[
+                {
+                    "account_id": account.id,
+                    "direction": direction,
+                    "amount": Decimal(amount),
+                    "currency": "SGD",
+                    "tags": {"economic_category": category} if category else None,
+                }
+                for account, direction, amount, category in lines
+            ],
+            base_currency="SGD",
+            operation=f"rule-{memo}",
+        )
+
+    async def cash_in(memo: str, other: Account, amount: str, category: str | None = None) -> JournalEntry:
+        return await post(memo, [(cash, Direction.DEBIT, amount, None), (other, Direction.CREDIT, amount, category)])
+
+    async def cash_out(memo: str, other: Account, amount: str, category: str | None = None) -> JournalEntry:
+        return await post(memo, [(other, Direction.DEBIT, amount, category), (cash, Direction.CREDIT, amount, None)])
+
+    contributed = await cash_in("contributed", capital, "1000.00")
+    withdrawn = await cash_out("withdrawn", capital, "150.00")
+    system_equity = await cash_in("system-equity", opening_equity, "50.00")
+    collected = await cash_in("collected", receivable, "500.00", "SETTLEMENT")
+    bought = await cash_out("bought", shares, "600.00", "INVESTMENT_TRADE")
+    repaid = await cash_out("repaid", loan, "300.00", "LOAN_PRINCIPAL")
+    wrong_side = await cash_out("wrong-side", shares, "40.00", "CARD_REPAYMENT")
+    uncategorised = await cash_out("uncategorised", card, "25.00")
+    mortgage = await post(
+        "mortgage",
+        [
+            (interest, Direction.DEBIT, "800.00", None),
+            (loan, Direction.DEBIT, "1200.00", "LOAN_PRINCIPAL"),
+            (cash, Direction.CREDIT, "2000.00", None),
+        ],
+    )
+    mixed = await post(
+        "mixed",
+        [
+            (fees, Direction.DEBIT, "30.00", None),
+            (card, Direction.DEBIT, "70.00", None),
+            (cash, Direction.CREDIT, "100.00", None),
+        ],
+    )
+    await db.flush()
+
+    rep = await _report(db, test_user.id, {cash.id})
+
+    by_entry: dict = {}
+    for item in rep["event_lineage"]:
+        by_entry.setdefault(item["journal_entry_id"], set()).add(item["activity"])
+    assert by_entry == {
+        contributed.id: {"Financing"},
+        withdrawn.id: {"Financing"},
+        system_equity.id: {None},
+        collected.id: {"Operating"},
+        bought.id: {"Investing"},
+        repaid.id: {"Financing"},
+        wrong_side.id: {None},
+        uncategorised.id: {None},
+        mortgage.id: {"Operating", "Financing"},
+        mixed.id: {"Operating", None},
+    }
+    # Operating: +500 collected, -800 interest, -30 fees. Investing: -600. Financing: +1000 -150 -300 -1200.
+    # Unclassified: +50 system equity, -40 wrong side, -25 card, -70 card share of the mixed entry.
+    assert (
+        rep["summary"]["operating_activities"],
+        rep["summary"]["investing_activities"],
+        rep["summary"]["financing_activities"],
+        rep["cash_bridge"]["unclassified_cash"],
+        rep["cash_bridge"]["reconciles"],
+    ) == (Decimal("-330.00"), Decimal("-600.00"), Decimal("-650.00"), Decimal("-85.00"), True)
+    assert sorted((item["subcategory"], item["amount"]) for item in rep["financing"]) == [
+        ("Home Loan", Decimal("-1200.00")),
+        ("Home Loan", Decimal("-300.00")),
+        ("Owner Capital", Decimal("-150.00")),
+        ("Owner Capital", Decimal("1000.00")),
+    ]
