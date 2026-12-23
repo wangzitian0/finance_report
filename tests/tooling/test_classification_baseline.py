@@ -433,7 +433,9 @@ def test_a_recording_replays_to_the_score_with_no_server_and_no_key(
         "answered": TOTAL,
     }
     assert "6 of 111 (5.4%)" in page
-    assert "one sample" in page  # a single score moves between runs, and the reader is told
+    assert (
+        "one sample" in page
+    )  # a single score moves between runs, and the reader is told
     assert report["last_measured"]["correct"] == 6
 
 
@@ -518,6 +520,107 @@ def test_the_delta_compares_two_measurements_of_the_same_set(
         tmp_path, recording, "--previous", str(previous), base_url=stub.url
     )
     assert "+2 correct" not in page and "labelled set changed" in page
+
+
+def _record(recording: Path, stub, category: str) -> None:
+    """Record one sample in which the model answers ``category`` for every row."""
+    stub.answer = lambda _body: (category, 90)
+    argv = ["--root", str(ROOT), "--recording", str(recording), "--record"]
+    assert report_tool.main(argv, base_url=stub.url) == 0
+
+
+def _board(tmp_path: Path, stub, *extra: str) -> tuple[dict, str]:
+    """The report as the board step runs it: no recording is named."""
+    out, page = tmp_path / "board.json", tmp_path / "board.md"
+    argv = ["--root", str(ROOT), "--json", str(out), "--markdown", str(page), *extra]
+    assert report_tool.main(argv, base_url=stub.url) == 0
+    return json.loads(out.read_text()), page.read_text()
+
+
+def test_each_sample_beside_the_recording_is_scored_and_the_range_is_shown(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One recording is one sample. The board replays all of them and does not state one number for them."""
+    monkeypatch.setattr(report_tool, "RECORDING", str(tmp_path / "recording.yaml.gz"))
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    # 6 rows are labelled DINING, 8 TRANSFER and 7 FEES.
+    _record(tmp_path / "recording.yaml.gz", stub, "DINING")
+    _record(tmp_path / "recording.2.yaml.gz", stub, "TRANSFER")
+    _record(tmp_path / "recording.3.yaml.gz", stub, "FEES")
+
+    report, page = _board(tmp_path, stub)
+
+    assert [
+        (run["recording"], run["status"], run["correct"], run["accuracy_percent"])
+        for run in report["runs"]
+    ] == [
+        ("recording.yaml.gz", "measured", 6, "5.4"),
+        ("recording.2.yaml.gz", "measured", 8, "7.2"),
+        ("recording.3.yaml.gz", "measured", 7, "6.3"),
+    ]
+    assert report["range"] == {"recordings": 3, "lowest": 6, "highest": 8}
+    assert "**Accuracy: 6 to 8 of 111 over 3 recordings.**" in page
+    for name in ("recording.yaml.gz", "recording.2.yaml.gz", "recording.3.yaml.gz"):
+        assert f"| {name} | measured |" in page
+    assert report["score"]["correct"] == 6  # the tables are of the first recording
+
+    # An earlier measurement of several recordings is shown as its range, with no signed change.
+    previous = tmp_path / "previous.json"
+    earlier = {**report["last_measured"], "lowest": 4, "highest": 5}
+    previous.write_text(json.dumps({**report, "last_measured": earlier}))
+    _, page = _board(tmp_path, stub, "--previous", str(previous))
+    assert "4 to 5 of 111 over 3 recordings" in page
+    assert "correct against" not in page
+
+    # An earlier measurement of one recording gets no signed change from several recordings either.
+    one = {
+        k: v for k, v in earlier.items() if k not in ("recordings", "lowest", "highest")
+    }
+    previous.write_text(json.dumps({**report, "last_measured": {**one, "correct": 4}}))
+    _, page = _board(tmp_path, stub, "--previous", str(previous))
+    assert "4 of 111" in page and "correct against" not in page
+
+
+def test_a_stale_sample_is_named_and_left_out_of_the_range(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(report_tool, "RECORDING", str(tmp_path / "recording.yaml.gz"))
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    _record(tmp_path / "recording.yaml.gz", stub, "DINING")
+    with monkeypatch.context() as older_prompt:
+        older_prompt.setattr(templates, "OTHER_BUCKET_GUIDANCE", " An older sentence. ")
+        _record(tmp_path / "recording.2.yaml.gz", stub, "TRANSFER")
+
+    report, page = _board(tmp_path, stub)
+
+    assert [(run["status"], run["correct"]) for run in report["runs"]] == [
+        ("measured", 6),
+        ("stale_recording", None),
+    ]
+    assert report["range"] == {"recordings": 1, "lowest": 6, "highest": 6}
+    assert "| recording.2.yaml.gz | stale_recording |" in page
+    assert "**Accuracy: 6 of 111 (5.4%).**" in page and "over 2 recordings" not in page
+
+
+def test_named_recordings_are_reported_as_named_and_only_one_can_be_recorded(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    first, second = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    _record(first, stub, "DINING")
+    _record(second, stub, "TRANSFER")
+
+    report, _ = _report(tmp_path, first, "--recording", str(second), base_url=stub.url)
+    assert [(run["recording"], run["correct"]) for run in report["runs"]] == [
+        ("a.yaml", 6),
+        ("b.yaml", 8),
+    ]
+
+    before = second.read_bytes()
+    argv = ["--root", str(ROOT), "--recording", str(first)]
+    argv += ["--recording", str(second), "--record"]
+    assert report_tool.main(argv, base_url=stub.url) == 2
+    assert second.read_bytes() == before and "one" in capsys.readouterr().err
 
 
 def test_a_recorded_request_that_is_no_longer_sent_makes_the_recording_stale(
