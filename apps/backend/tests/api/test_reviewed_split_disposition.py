@@ -1,6 +1,6 @@
 """A reviewed split that the ledger must refuse books nothing and leaves the row for review.
 
-The accepted split, its books and its void are the UC-25 journey in ``tests/integration/test_user_case_journeys.py``.
+A foreign-currency split is accepted with any number of legs. The accepted split, its books and its void are the UC-25 journey in ``tests/integration/test_user_case_journeys.py``.
 """
 
 from datetime import date
@@ -119,3 +119,74 @@ async def test_a_request_states_one_account_or_at_least_two_legs(client: AsyncCl
     )
 
     assert response.status_code == 422, response.text
+
+
+async def test_a_foreign_split_balances_although_each_leg_converts_to_half_a_cent(
+    client: AsyncClient, db, test_user
+) -> None:
+    """USD 1000.04 at 1.5 is SGD 1500.06. Its four legs, each rounded to cents on its own, would add up to 1500.08.
+
+    The ledger tolerates one cent, so it must compare the unrounded conversions.
+    """
+    # A module-level import of src.pricing is circular when pytest collects this file first.
+    from src.pricing.orm.market_data import FxRate
+
+    bank = Account(user_id=test_user.id, name="USD Bank", type=AccountType.ASSET, currency="USD")
+    accounts = [
+        Account(user_id=test_user.id, name=name, type=kind, currency="USD")
+        for name, kind in [
+            ("Car Loan", AccountType.LIABILITY),
+            ("Study Loan", AccountType.LIABILITY),
+            ("Interest", AccountType.EXPENSE),
+            ("Fees", AccountType.EXPENSE),
+        ]
+    ]
+    rate = FxRate(
+        base_currency="USD", quote_currency="SGD", rate_date=date(2025, 1, 5), rate=Decimal("1.5"), source="test"
+    )
+    statement = build_statement(test_user.id, "hash_split_usd", 89)
+    statement.currency = "USD"
+    statement.period_start, statement.period_end = date(2025, 1, 1), date(2025, 1, 31)
+    statement.opening_balance, statement.closing_balance = Decimal("5000.00"), Decimal("3999.96")
+    db.add_all([bank, *accounts, rate])
+    await db.flush()
+    statement.account_id = bank.id
+    db.add(statement)
+    await db.flush()
+    txn = await add_txn(
+        db,
+        statement,
+        txn_date=date(2025, 1, 5),
+        description="CONSOLIDATED LOAN DEBIT",
+        amount=Decimal("1000.04"),
+        direction="OUT",
+    )
+    txn_id = txn.id
+    car, study, interest, fees = (str(account.id) for account in accounts)
+    await db.commit()
+
+    response = await client.post(
+        f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+        json={
+            "rationale": "Lender letter",
+            "legs": [
+                _leg(car, "loan_principal", "100.01"),
+                _leg(study, "loan_principal", "200.01"),
+                _leg(interest, "loan_interest", "300.01", "Mortgage"),
+                _leg(fees, "expense", "400.01", "Bank Fees"),
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    sheet = (await client.get("/reports/balance-sheet?as_of_date=2025-01-31")).json()
+    assert sheet["is_balanced"] is True, sheet
+    # 1500.06 left the bank. The sheet rounds each loan line, 150.02 + 300.02, and the expense as one sum,
+    # 450.015 + 600.015 = 1050.03. The translation reserve takes the cent between them.
+    figures = ("total_assets", "total_liabilities", "net_income", "cta_adjustment")
+    assert {name: Decimal(str(sheet.get(name))) for name in figures} == {
+        "total_assets": Decimal("-1500.06"),
+        "total_liabilities": Decimal("-450.04"),
+        "net_income": Decimal("-1050.03"),
+        "cta_adjustment": Decimal("0.01"),
+    }, sheet
