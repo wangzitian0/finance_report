@@ -156,11 +156,14 @@ def _score_rule_candidate(
     if is_group:
         scores["many_to_one_bonus"] = 10.0
         scores["amount"] = min(100.0, scores["amount"] + 5.0)
-    return MatchCandidate(
+    candidate = MatchCandidate(
         journal_entry_ids=[str(entry.id) for entry in entries],
         score=weighted_total(scores, config),
         breakdown=dict(scores),
     )
+    if amount != total_amount:
+        candidate.breakdown["amount_gap"] = str(abs(amount - total_amount))
+    return candidate
 
 
 def _normal_entry_combinations(

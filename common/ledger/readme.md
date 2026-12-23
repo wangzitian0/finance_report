@@ -74,6 +74,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 - **Role**: System-managed `ASSET` account (`code = "1199"`, `is_system = True`), hidden from normal user account lists and manual entries; reserved for in-transit inter-account transfer legs (`Entry.transfer`) created by reconciliation/classification.
 - **Acquisition**: `_get_or_create_system_equity_account` handles `3199` / `3198` equity accounts; `account_service.find_or_create_account` creates Processing in a short transaction under `account-creation:<user_id>` so concurrent uploads do not collide. Reads (`find_processing_account`) never auto-create it.
+- **Pairing needs the money to agree** (`_calculate_pair_confidence`): legs pair by themselves only when both bank accounts in one currency moved the same amount, or, across currencies, the base equivalents differ by at most `FX_BASE_SPREAD_TOLERANCE` (3%). Settlement books what a pair leaves as exchange gain or loss, so any other difference stays unpaired and in transit.
 - **Unpaired balance**: Non-zero Processing balance flags unpaired in-transit transfers as a report readiness blocker; pairing both `OUT` and `IN` legs returns Processing balance to zero.
 
 ## Account starting stock

@@ -338,7 +338,7 @@ export default function ReconciliationWorkbench() {
                       {Object.entries(selected.score_breakdown).map(([key, value]) => (
                         <div key={key} className="flex justify-between">
                           <span className="capitalize text-muted">{key.replace("_", " ")}</span>
-                          <span className="font-semibold text-[var(--accent)]">{formatAmount(value, 1)}</span>
+                          <span className="font-semibold text-[var(--accent)]">{formatAmount(value, key === "amount_gap" ? 2 : 1)}</span>
                         </div>
                       ))}
                     </div>

@@ -151,6 +151,10 @@ async def _calculate_candidate_score(
                 # Preserve algorithmic total untouched when the model call fails.
                 scores["ai_semantic_unavailable"] = 1.0
 
+    # Only a person accepts a row against a different amount, however strong the other evidence is.
+    if "amount_gap" in scores:
+        total = min(total, config.auto_accept - 1)
+
     candidate.score = total
     return candidate
 
