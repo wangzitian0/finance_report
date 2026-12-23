@@ -616,11 +616,8 @@ async def test_a_correction_does_not_void_an_entry_that_is_also_another_row(clie
     assert corrected.status_code == 201, corrected.text
 
 
-@pytest.mark.parametrize("matched_first", [True, False], ids=["after-matching", "without-matching"])
-async def test_an_overlapping_statement_is_refused_before_anything_is_posted(
-    client: AsyncClient, matched_first: bool
-) -> None:
-    """The same purchase under another description. Posting it and then plugging the gap would hide it."""
+async def test_a_matched_row_of_an_overlapping_statement_is_refused_and_nothing_is_posted(client: AsyncClient) -> None:
+    """The same purchase under another description, recognized by the matching run."""
     books = await _books(client)
     first = await _statement_of(
         client, books["dbs"], "1000.00", "950.00", [("2026-05-25", "NTUC FAIRPRICE", "50.00", "")]
@@ -631,8 +628,7 @@ async def test_an_overlapping_statement_is_refused_before_anything_is_posted(
         "2026-05-20", "2026-06-30", "1000.00", "950.00", [("2026-05-25", "NTUC FAIRPRICE #12", "50.00", "")]
     )
     again = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
-    if matched_first:
-        await _run_matching(client)
+    await _run_matching(client)
     balances, statuses = await _balances(client), await _entry_statuses(client)
 
     refused = await _approve(client, again, auto_fill_default_categories=True)
@@ -640,6 +636,24 @@ async def test_an_overlapping_statement_is_refused_before_anything_is_posted(
     assert refused.status_code == 400, refused.text
     assert "overlaps an approved statement" in refused.json()["detail"]
     assert (await _balances(client), await _entry_statuses(client)) == (balances, statuses)
+
+
+async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_filled(client: AsyncClient) -> None:
+    """Banks print the boundary day on both statements. No row is shared, so June is booked."""
+    books = await _books(client)
+    may = await _statement_of(client, books["dbs"], "1000.00", "950.00", [("2026-05-08", "NTUC", "50.00", "")])
+    approved = await _approve(client, may, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    export = _bank_csv("2026-05-31", "2026-06-30", "950.00", "920.00", [("2026-06-10", "BOOKSHOP", "30.00", "")])
+    june = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
+
+    approved = await _approve(client, june, auto_fill_default_categories=True)
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["General Expense (SGD)"]) == (Decimal("920.00"), Decimal("80.00"))
+    # The opening balance and one entry for each of the two rows: no gap adjustment.
+    assert len(await _entry_statuses(client)) == 3
 
 
 async def test_the_matching_run_does_not_post_an_overlapping_row_again_as_a_transfer(client: AsyncClient) -> None:
