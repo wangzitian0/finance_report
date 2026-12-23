@@ -1980,6 +1980,13 @@ def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:
     assert any(check.name == "frontend-static" for check in selected)
 
 
+def test_the_board_finds_every_ci_command_it_counts() -> None:
+    """A stale anchor makes the board count a whole stage as run nowhere."""
+    problems: list[str] = []
+    test_inventory.load_stage_plan(ROOT, problems)
+    assert problems == []
+
+
 def test_the_money_journey_runs_before_merge() -> None:
     """The multi-month money journey must fail a pull request, not first a deploy."""
     selected = matrix.ci_browser_smoke_selection()
