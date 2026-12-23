@@ -28,13 +28,15 @@ from src.reconciliation.extension.anomaly import build_anomaly_metrics_batch, de
 
 _DEFAULT_DETECT_ANOMALIES = detect_anomalies
 from src.reconciliation.extension.scoring import score_description
-from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
+from src.reconciliation.extension.transfer_pairs import (
+    current_transfer_leg_clauses,
+    paired_transfer_entry_ids,
+    persist_transfer_pairs,
+)
 from src.reconciliation.orm.consistency_check import CheckStatus, CheckType, ConsistencyCheck
 from src.reconciliation.orm.reconciliation import (
-    DispositionKind,
     ReconciliationMatch,
     ReconciliationMatchJournalEntry,
-    ReconciliationStatus,
     ReconciliationTransferPair,
     ReconciliationTransferPairLeg,
     TransferPairDecision,
@@ -184,9 +186,7 @@ async def detect_transfer_pairs(
                     ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id,
                 )
                 .where(
-                    ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
-                    ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
-                    ReconciliationMatch.superseded_by_id.is_(None),
+                    *current_transfer_leg_clauses(),
                     ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
                 )
             )
@@ -364,9 +364,7 @@ async def _persist_approved_transfer_pair_check(
             )
             .where(
                 ReconciliationMatch.atomic_txn_id.in_(txn_ids),
-                ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
-                ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
-                ReconciliationMatch.superseded_by_id.is_(None),
+                *current_transfer_leg_clauses(),
             )
         )
     ).all()

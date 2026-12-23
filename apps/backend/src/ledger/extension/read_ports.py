@@ -29,7 +29,7 @@ from src.ledger.base.vocabulary import (
 )
 from src.ledger.extension.anchored_posting import current_anchored_journal_entries
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
+from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter, not_void_reversal_filter
 from src.platform import get_owned_or_raise
 
 
@@ -710,7 +710,7 @@ async def list_unreconciled_journal_candidates(
     end_date: date,
     exclude_entry_ids_query: Select[tuple[UUID]],
 ) -> list[JournalEntryView]:
-    """Return unreconciled, unclaimed journal entry views with lines and line accounts."""
+    """Return unreconciled, unclaimed journal entry views, without void reversals, with lines and line accounts."""
     rows = (
         (
             await db.execute(
@@ -718,6 +718,7 @@ async def list_unreconciled_journal_candidates(
                 .where(JournalEntry.user_id == user_id)
                 .where(JournalEntry.entry_date.between(start_date, end_date))
                 .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
+                .where(not_void_reversal_filter(JournalEntry))
                 .where(JournalEntry.id.notin_(exclude_entry_ids_query))
                 .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
             )

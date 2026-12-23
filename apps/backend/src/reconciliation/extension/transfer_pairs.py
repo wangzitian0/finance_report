@@ -34,10 +34,10 @@ class InvalidTransferPairError(ValueError):
     """Candidate violates the reconciliation transfer-pair aggregate."""
 
 
-def _current_transfer_leg_clauses():
+def current_transfer_leg_clauses():
     return (
         ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
-        ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+        ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
         ReconciliationMatch.superseded_by_id.is_(None),
     )
 
@@ -61,7 +61,7 @@ async def persist_transfer_pairs(
                 ReconciliationMatch,
             )
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-            .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids), *_current_transfer_leg_clauses())
+            .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids), *current_transfer_leg_clauses())
         )
     ).all()
     txns_by_id = await get_atomic_transactions_by_ids(
@@ -140,7 +140,7 @@ def _current_pair_ids() -> Select[tuple[UUID]]:
         select(ReconciliationTransferPairLeg.pair_id)
         .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationTransferPairLeg.disposition_id)
         .where(
-            ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
+            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )
         .group_by(ReconciliationTransferPairLeg.pair_id)
@@ -159,7 +159,7 @@ async def paired_transfer_entry_ids(db: AsyncSession, *, user_id: UUID) -> set[U
         .join(ReconciliationTransferPair, ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id)
         .where(
             ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
-            *_current_transfer_leg_clauses(),
+            *current_transfer_leg_clauses(),
             ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
             ReconciliationTransferPair.id.in_(_current_pair_ids()),
         )

@@ -17,6 +17,7 @@ from src.config import settings
 from src.ledger import (
     AccountType,
     JournalEntryStatus,
+    ValidationError,
     calculate_account_balance,
     create_transfer_in_entry,
     create_transfer_out_entry,
@@ -27,7 +28,7 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.reconciliation import ReconciliationStatus
+from src.reconciliation import ReconciliationStatus, void_entry_releasing_dispositions
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 
@@ -40,6 +41,29 @@ async def _void(client: AsyncClient, entry_id):
 
 async def _status(db: AsyncSession, model, row_id):
     return await db.scalar(select(model.status).where(model.id == UUID(str(row_id))))
+
+
+async def _matched_txn_ids(db: AsyncSession) -> set[str]:
+    """Rows that a match still claims for the matching run."""
+    await db.rollback()
+    rows = await db.scalars(
+        select(ReconciliationMatch.atomic_txn_id).where(
+            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED))
+        )
+    )
+    return {str(row) for row in rows}
+
+
+async def _run_matching(client: AsyncClient) -> int:
+    response = await client.post("/reconciliation/runs", json={})
+    assert response.status_code == 200, response.text
+    return response.json()["matches_created"]
+
+
+async def _pending_transfer_entry_ids(client: AsyncClient) -> set[str]:
+    response = await client.get("/reconciliation/transfers/pending")
+    assert response.status_code == 200, response.text
+    return {item["entry_id"] for item in response.json()["items"]}
 
 
 async def _unmatched_ids(client: AsyncClient) -> set[str]:
@@ -101,10 +125,23 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     assert response.status_code == 200, response.text
     await db.rollback()
     assert await _status(db, JournalEntry, leg["id"]) == JournalEntryStatus.VOID
-    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.SUPERSEDED
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.REJECTED
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
     assert await calculate_account_balance(db, processing_id, user_id) == Decimal("0.00")
     assert str(txn_id) in await _unmatched_ids(client)
+
+    # The next run neither posts the refused leg again nor offers the row the void's own reversal.
+    assert await _run_matching(client) == 0
+    assert str(txn_id) in await _unmatched_ids(client)
+
+    # A later decision of the person still posts the row.
+    recategorised = await client.post(
+        "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "DINING"}
+    )
+    assert recategorised.status_code == 201, recategorised.text
+    assert str(txn_id) not in await _unmatched_ids(client)
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
 async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client: AsyncClient, db, test_user):
@@ -142,6 +179,7 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
         ("split", "70.00", [shared, sibling]),
         ("also_shared", "50.00", [shared]),
         ("unaccepted", "8.00", [pending_only]),
+        ("refused_before", "50.00", [shared]),
     ):
         txn = await add_txn(
             db, statement, txn_date=date(2025, 1, 15), description=key, amount=Decimal(amount), direction="OUT"
@@ -161,7 +199,8 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
         "/reconciliation/matches",
         json={"action": "accept", "match_ids": [str(match_ids["split"]), str(match_ids["also_shared"])]},
     )
-    assert accepted.status_code == 200, accepted.text
+    refused = await client.patch(f"/reconciliation/matches/{match_ids['refused_before']}", json={"action": "reject"})
+    assert (accepted.status_code, refused.status_code) == (200, 200), accepted.text
 
     async def _match_statuses() -> dict[str, ReconciliationStatus]:
         await db.rollback()
@@ -172,13 +211,24 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
         ReconciliationStatus.ACCEPTED,
         ReconciliationStatus.PENDING_REVIEW,
     )
-    assert await _match_statuses() == {"split": kept, "also_shared": kept, "unaccepted": waiting}
+    rejected = ReconciliationStatus.REJECTED
+    assert await _match_statuses() == {
+        "split": kept,
+        "also_shared": kept,
+        "unaccepted": waiting,
+        "refused_before": rejected,
+    }
     assert await _status(db, JournalEntry, shared) == JournalEntryStatus.RECONCILED
 
     first = await _void(client, shared)
 
     assert first.status_code == 200, first.text
-    assert await _match_statuses() == {"split": released, "also_shared": released, "unaccepted": waiting}
+    assert await _match_statuses() == {
+        "split": released,
+        "also_shared": released,
+        "unaccepted": waiting,
+        "refused_before": rejected,
+    }
     # The other entry of the split stays reconciled, and the same button voids it.
     assert await _status(db, JournalEntry, sibling) == JournalEntryStatus.RECONCILED
     assert (await _void(client, sibling)).status_code == 200
@@ -186,11 +236,119 @@ async def test_void_releases_every_match_that_uses_the_entry_and_no_other(client
     # A posted entry that only a pending match uses: that match cannot later accept a void entry.
     assert await _status(db, JournalEntry, pending_only) == JournalEntryStatus.POSTED
     assert (await _void(client, pending_only)).status_code == 200
-    assert await _match_statuses() == {"split": released, "also_shared": released, "unaccepted": released}
+    assert await _match_statuses() == {
+        "split": released,
+        "also_shared": released,
+        "unaccepted": released,
+        "refused_before": rejected,
+    }
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("0.00")
 
     repeated = await _void(client, shared)
     assert repeated.status_code == 400, repeated.text
+
+
+async def test_void_of_an_independent_entry_frees_its_row_but_never_offers_the_reversal(
+    client: AsyncClient, db, test_user
+):
+    """An entry that the person made: its row can match again, but not against the void's reversal."""
+    user_id = test_user.id
+    checking = Account(user_id=user_id, name="Checking", type=AccountType.ASSET, currency="SGD")
+    savings = Account(user_id=user_id, name="Savings", type=AccountType.ASSET, currency="SGD")
+    db.add_all([checking, savings])
+    await db.commit()
+    checking_id, savings_id = checking.id, savings.id
+    created = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": "2025-01-15",
+            "memo": "Top up jar",
+            "lines": [
+                {"account_id": str(checking_id), "direction": "DEBIT", "amount": "40.00", "currency": "SGD"},
+                {"account_id": str(savings_id), "direction": "CREDIT", "amount": "40.00", "currency": "SGD"},
+            ],
+        },
+    )
+    entry_id = created.json()["id"]
+    assert (await client.post(f"/journal-entries/{entry_id}/postings")).status_code == 200
+    statement = build_statement(user_id, "hash_void_independent_entry", 90)
+    statement.account_id = savings_id
+    db.add(statement)
+    await db.flush()
+    txn = await add_txn(
+        db, statement, txn_date=date(2025, 1, 15), description="Top up jar", amount=Decimal("40.00"), direction="OUT"
+    )
+    match = ReconciliationMatch(atomic_txn_id=txn.id, journal_entry_ids=[entry_id], match_score=80)
+    db.add(match)
+    await db.flush()
+    txn_id, match_id = txn.id, match.id
+    await db.commit()
+    accepted = await client.patch(f"/reconciliation/matches/{match_id}", json={"action": "accept"})
+    assert accepted.status_code == 200, accepted.text
+
+    assert (await _void(client, entry_id)).status_code == 200
+
+    await db.rollback()
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.SUPERSEDED
+    assert await _run_matching(client) == 0
+    assert str(txn_id) not in await _matched_txn_ids(db)
+
+
+async def test_void_of_one_paired_leg_leaves_the_other_in_transit(client: AsyncClient, db, test_user):
+    """The run paired the wrong rows: after the void, the person can pair the freed row with another one."""
+    user_id = test_user.id
+
+    async def _seed_row(name: str, direction: str, description: str) -> tuple[UUID, UUID]:
+        bank = await create_statement_account(db, user_id, f"{name} Bank")
+        statement = build_statement(user_id, f"hash_void_pair_{name}", 90)
+        statement.account_id = bank.id
+        db.add(statement)
+        await db.flush()
+        txn = await add_txn(
+            db,
+            statement,
+            txn_date=date(2025, 1, 10),
+            description=description,
+            amount=Decimal("30.00"),
+            direction=direction,
+        )
+        ids = statement.id, txn.id
+        await db.commit()
+        return ids
+
+    async def _transfer_checks() -> list[dict]:
+        run = await client.post("/reconciliation/consistency-checks/runs", json={"statement_id": str(statement_id)})
+        assert run.status_code == 200, run.text
+        return [item for item in run.json()["items"] if item["check_type"] == "transfer_pair"]
+
+    statement_id, out_txn = await _seed_row("out", "OUT", "Transfer to savings")
+    _, in_txn = await _seed_row("in", "IN", "Transfer from checking")
+    # The person ran the checks before the matching run, so one check is still open for these two rows.
+    [stale_check] = await _transfer_checks()
+    assert await _run_matching(client) == 2
+    assert await _pending_transfer_entry_ids(client) == set()
+    await db.rollback()
+    entry_ids = {
+        txn_id: await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == txn_id))
+        for txn_id in (out_txn, in_txn)
+    }
+
+    assert (await _void(client, entry_ids[out_txn])).status_code == 200
+
+    assert await _pending_transfer_entry_ids(client) == {str(entry_ids[in_txn])}
+    assert await _run_matching(client) == 0
+
+    # The stale check cannot pair the arrival with the void entry.
+    resolved = await client.post(
+        f"/reconciliation/consistency-checks/{stale_check['id']}/resolutions", json={"action": "approve"}
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert await _pending_transfer_entry_ids(client) == {str(entry_ids[in_txn])}
+
+    # The freed row is offered to its real counterpart.
+    _, real_counterpart = await _seed_row("other", "IN", "Received")
+    offered = [set(check["related_txn_ids"]) for check in await _transfer_checks()]
+    assert offered == [{str(out_txn), str(real_counterpart)}]
 
 
 async def test_refused_void_releases_nothing(client: AsyncClient, db, test_user):
@@ -213,6 +371,11 @@ async def test_refused_void_releases_nothing(client: AsyncClient, db, test_user)
 
     assert response.status_code == 400, response.text
     await db.rollback()
+    assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.PENDING_REVIEW
+
+    # Another user's call is refused and writes nothing, even before its transaction rolls back.
+    with pytest.raises(ValidationError, match="does not belong"):
+        await void_entry_releasing_dispositions(db, user_id=uuid4(), entry_id=draft_id, reason="Not mine")
     assert await _status(db, ReconciliationMatch, match_id) == ReconciliationStatus.PENDING_REVIEW
 
 
