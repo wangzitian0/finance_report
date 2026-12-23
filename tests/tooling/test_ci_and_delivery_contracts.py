@@ -33,8 +33,14 @@ from types import SimpleNamespace  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
 from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
+from tests.e2e.deployment_pin import (  # noqa: E402
+    assert_pinned_deployment,
+    resolve_expected_commit,
+)
+from tests.e2e.document_type_cases import DOCUMENT_CASES  # noqa: E402
 import ast  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 import shutil  # noqa: E402
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -1061,6 +1067,118 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_deployed_model_selections_cover_every_upload_path() -> None:
+    """Preview and Staging run real-model document flows that no audit corpus repeats."""
+    flows_file = "tests/e2e/test_document_type_flows.py"
+    surface_file = "tests/e2e/test_runtime_surface_smoke.py"
+    assert {
+        case.case_id: case.filename.rsplit(".", 1)[1] for case in DOCUMENT_CASES
+    } == {
+        "bank_statement_pdf": "pdf",
+        "credit_card_pdf": "pdf",
+        "brokerage_pdf": "pdf",
+        "csv_export": "csv",
+        "photo_image": "png",
+    }
+    for case in DOCUMENT_CASES:
+        assert case.source is None or (ROOT / case.source).is_file(), case
+
+    assert matrix.stage_selection("staging_document_flows") == (
+        (flows_file, surface_file),
+        "e2e or smoke",
+    )
+    assert matrix.stage_parallelism("staging_document_flows") == len(DOCUMENT_CASES)
+    assert matrix.stage_selection("preview_wiring") == ((surface_file,), "e2e or smoke")
+    assert matrix.stage_selection("preview_real_model") == (
+        (
+            "tests/e2e/test_ai_provider_connectivity.py",
+            f"{flows_file}::test_document_type_flow[photo_image]",
+        ),
+        "e2e or smoke",
+    )
+    assert flows_file not in matrix.gate_files()
+    assert flows_file not in matrix.core_e2e_selection()
+    assert flows_file not in matrix.ci_browser_smoke_selection()
+
+
+def test_twelve_month_soak_runs_on_a_schedule_and_gates_nothing() -> None:
+    """The 12-month window left the gate (#3479); a scheduled job runs it (#3488)."""
+    soak_file = "tests/e2e/test_sparse_then_fill_soak.py"
+    assert matrix.stage_selection("sparse_soak") == ((soak_file,), "e2e or smoke")
+    assert soak_file not in matrix.core_e2e_selection()
+    assert soak_file not in matrix.ci_browser_smoke_selection()
+    assert soak_file not in matrix.gate_files()
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    triggers = workflow[True]  # PyYAML reads the `on:` key as True
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    steps = workflow["jobs"]["soak"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    assert sum("--stage sparse_soak" in run and "--run" in run for run in runs) == 1
+    assert not any(step.get("continue-on-error") for step in steps)
+
+
+def test_twelve_month_soak_pins_the_release_that_staging_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release deploy reports its tag as version and its commit as git_sha."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    [script] = [
+        step["run"]
+        for step in workflow["jobs"]["soak"]["steps"]
+        if "/api/health" in str(step.get("run", ""))
+    ]
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "--quiet")
+    git("commit", "--quiet", "--allow-empty", "-m", "released")
+    released = git("rev-parse", "HEAD")
+    git("tag", "v9.9.9")
+    git("commit", "--quiet", "--allow-empty", "-m", "not released")
+
+    health = {"git_sha": released, "version": "v9.9.9"}
+    fake_curl = tmp_path / "bin" / "curl"
+    fake_curl.parent.mkdir()
+    fake_curl.write_text(f"#!/bin/sh\necho '{json.dumps(health)}'\n")
+    fake_curl.chmod(0o755)
+    github_env = tmp_path / "github_env"
+    subprocess.run(
+        ["bash", "-c", script],
+        cwd=repo,
+        check=True,
+        env={
+            "PATH": f"{fake_curl.parent}:{os.environ['PATH']}",
+            "APP_URL": "https://staging.example.invalid",
+            "GITHUB_ENV": str(github_env),
+        },
+    )
+
+    assert git("rev-parse", "HEAD") == released
+    exported = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+    for name in ("COMMIT_REF", "GITHUB_SHA", "HOOK_CELL", "HOOK_SLOT"):
+        monkeypatch.delenv(name, raising=False)
+    target = exported["APP_VERSION_REF"]
+    assert_pinned_deployment(health, target, resolve_expected_commit(target, repo))
+
+
 def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1073,7 +1191,10 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             in audit_cmd
         )
     staging_cmd = hook_text(manifest, "staging.post")
-    assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
+    assert (
+        "common.testing.test_selection --stage staging_document_flows --run"
+        in staging_cmd
+    )
     assert "staging_ai_ocr" not in staging_cmd
     assert "test_ai_provider_connectivity.py" not in staging_cmd
     assert "test_ai_provider_connectivity.py" in audit_cmd
@@ -1081,9 +1202,10 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
 
     core_selection = set(matrix.core_e2e_selection())
-    # Preview checks the deploy only: CI ran the journeys against the images (#3479).
+    # CI ran the journeys against the images (#3479): no deployed cell repeats them.
     preview_cmd = hook_text(manifest, "preview.post")
-    assert "common.testing.test_selection" not in preview_cmd
+    assert "--stage preview_wiring --run" in preview_cmd
+    assert "--stage core_e2e" not in preview_cmd + staging_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {

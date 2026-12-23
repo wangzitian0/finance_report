@@ -217,16 +217,15 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
-    removed = {"health", "staging_core_e2e", "deterministic_worker_smoke"}
+    removed = {"health", "staging_document_flows", "deterministic_worker_smoke"}
     payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     errors = preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload))
     assert "runtime-hooks.manifest.json: no check runs in cell 'staging.post'" in errors
 
     payload = _hooks_payload()
     payload.pop("inherit", None)
-    payload["checks"] = [
-        c for c in payload["checks"] if c["id"] not in {"health", "prod_readonly_smoke"}
-    ]
+    removed = {"health", "preview_wiring", "prod_readonly_smoke"}
+    payload["checks"] = [c for c in payload["checks"] if c["id"] not in removed]
     assert preflight.runtime_hooks_gate_errors(_write_hooks(tmp_path, payload)) == [
         "runtime-hooks.manifest.json: no check runs in cell 'preview.post'",
         "runtime-hooks.manifest.json: no check runs in cell 'prod.post'",
@@ -259,14 +258,20 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         <= CELL_POLICIES["local.pre"].budget_seconds
     )
     assert [c.id for c in checks_for("ci.pre")] == ["local_backend_contracts"]
-    # CI runs the journeys against the built images before it publishes them, so
-    # Preview checks only that the deploy answers (#3479).
-    assert [c.id for c in checks_for("preview.post")] == ["health"]
+    # CI runs the journeys against the built images before it publishes them (#3479).
+    # Preview checks the wiring of the deploy.
+    preview = checks_for("preview.post")
+    assert [c.id for c in preview] == ["health", "preview_wiring"]
+    assert (
+        sum(c.timeout_seconds for c in preview)
+        <= CELL_POLICIES["preview.post"].budget_seconds
+    )
     assert [c.id for c in checks_for("staging.post")] == [
         "health",
         "deterministic_worker_smoke",
-        "staging_core_e2e",
+        "staging_document_flows",
     ]
+    assert not [c.id for c in checks_for("staging.post") if c.report_only]
     assert (
         sum(c.timeout_seconds for c in checks_for("staging.post"))
         <= CELL_POLICIES["staging.post"].budget_seconds
@@ -287,13 +292,15 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
     assert "--expected-version" in health_cmd
     assert "core_e2e" not in by_id
     # Staging's cell holds health 30 s + worker smoke 120 s + 450 s = 600 s, its whole budget.
-    assert by_id["staging_core_e2e"].timeout_seconds == 450
-    assert "--stage core_e2e --run" in " ".join(by_id["staging_core_e2e"].argv)
+    flows = by_id["staging_document_flows"]
+    assert flows.timeout_seconds == 450
+    assert "--stage staging_document_flows --run" in " ".join(flows.argv)
+    assert "real_llm" in flows.needs
     assert by_id["prod_readonly_smoke"].writes is False
     for non_llm in (
         "health",
         "deterministic_worker_smoke",
-        "staging_core_e2e",
+        "preview_wiring",
         "market_data_e2e",
         "prod_readonly_smoke",
     ):
@@ -693,12 +700,14 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
     api_only_hooks = {
         "ai_provider_connectivity",
         "deterministic_worker_smoke",
+        "preview_wiring",
+        "staging_document_flows",
         "staging_ai_ocr",
         "market_data_e2e",
         "pdf_corpus_oracle",
         "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 9
+    assert len(bootstraps) == 10
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"

@@ -33,8 +33,9 @@ if str(REPO_ROOT / "apps" / "backend") not in sys.path:
 def test_core_e2e_marker_and_benchmark_manifest() -> None:
     assert CORE_E2E_MARKER == "(smoke or e2e) and not llm"
     manifest = RuntimeHooksManifest.from_file(REPO_ROOT / "runtime-hooks.manifest.json")
-    assert "common.testing.test_selection --stage core_e2e --run" in hook_text(
-        manifest, "staging.post"
+    assert (
+        "common.testing.test_selection --stage staging_document_flows --run"
+        in hook_text(manifest, "staging.post")
     )
     assert "tests.benchmarks.run_financial_scenario_benchmark" in hook_text(
         manifest, "scheduled_audit"

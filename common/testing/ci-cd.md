@@ -31,7 +31,18 @@ The chain of a commit's `:<sha7>` images (#3479):
 
 `browser-e2e-smoke` runs the change's code and dependencies on the runner, so it holds `packages: read` only. `image-cache` writes `:buildcache` in a job of its own and does not count in the verdict of the commit.
 
-The Preview cell (`preview.post`) checks only that the deploy answers; it runs no journeys.
+### Deployed Checks
+
+`runtime-hooks.manifest.json` declares which checks each delivery cell runs; `common/testing/matrix.py` owns their tests. None of them runs the `core_e2e` browser journeys again.
+
+| Where | Check | What it proves |
+|---|---|---|
+| `preview.post` | `health`, `preview_wiring` | The deploy answers, and its routes, auth gate, database and storage work as one app. No model call. |
+| `staging.post` | `health`, `deterministic_worker_smoke` | The deploy answers and the worker runs a task. |
+| `staging.post` | `staging_document_flows` | One document of each upload path (`tests/e2e/document_type_cases.py`) goes through the real model to approval and reports, within 450 s. |
+| [`sparse-soak.yml`](../../.github/workflows/sparse-soak.yml), daily | `sparse_soak` | The 12-month sparse-then-fill journey on the release that Staging serves. It gates nothing; a red run is the alert. |
+
+A Staging document flow is red when the flow does not work: the statement is rejected, it has no rows, it cannot be approved (the balance chain does not close), or a report does not balance. It does not compare the model's reading field by field; the `scheduled_audit` oracle owns accuracy.
 
 ### Env x Stage Contract
 
