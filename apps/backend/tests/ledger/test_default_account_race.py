@@ -42,7 +42,7 @@ async def _committed_user(db_engine):
 def _one_click_general_expense(session, user_id):
     from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
 
-    return _get_or_create_default_counter_account(session, user_id, AccountType.EXPENSE, "SGD")
+    return _get_or_create_default_counter_account(session, user_id, AccountType.EXPENSE, "SGD", nature=None)
 
 
 _processing = lambda session, uid: get_or_create_processing_account(session, uid, currency="SGD")
@@ -50,7 +50,7 @@ _CREATORS = [
     pytest.param(_processing, Account.code == PROCESSING_ACCOUNT_CODE, id="processing"),
     pytest.param(
         lambda s, uid: get_or_create_account(
-            s, name="General Expense (SGD)", account_type=AccountType.EXPENSE, currency="SGD", user_id=uid
+            s, name="General Expense (SGD)", account_type=AccountType.EXPENSE, currency="SGD", user_id=uid, nature=None
         ),
         Account.name == "General Expense (SGD)",
         id="default-account",
@@ -101,12 +101,17 @@ async def test_ledger_71_5_two_requests_that_create_two_accounts_in_opposite_ord
     async def worker(first_name, second_name):
         async with sessions() as session:
             await get_or_create_account(
-                session, name=first_name, account_type=AccountType.EXPENSE, currency="SGD", user_id=user_id
+                session, name=first_name, account_type=AccountType.EXPENSE, currency="SGD", user_id=user_id, nature=None
             )
             first_done[first_name].set()
             await asyncio.wait_for(first_done[second_name].wait(), timeout=NO_WAIT_SECONDS)
             await get_or_create_account(
-                session, name=second_name, account_type=AccountType.EXPENSE, currency="SGD", user_id=user_id
+                session,
+                name=second_name,
+                account_type=AccountType.EXPENSE,
+                currency="SGD",
+                user_id=user_id,
+                nature=None,
             )
             await session.commit()
 

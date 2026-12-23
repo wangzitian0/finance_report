@@ -352,8 +352,12 @@ async def test_create_entry_error_branches(db, test_user, case: str):
 
 async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_user):
     uid = test_user.id
-    a1 = await get_or_create_account(db, name="Same", account_type=AccountType.ASSET, currency="SGD", user_id=uid)
-    a2 = await get_or_create_account(db, name="Same", account_type=AccountType.ASSET, currency="SGD", user_id=uid)
+    a1 = await get_or_create_account(
+        db, name="Same", account_type=AccountType.ASSET, currency="SGD", user_id=uid, nature=None
+    )
+    a2 = await get_or_create_account(
+        db, name="Same", account_type=AccountType.ASSET, currency="SGD", user_id=uid, nature=None
+    )
     assert (a1.id, a1.name, a1.type, a1.currency) == (a2.id, "Same", AccountType.ASSET, "SGD")
 
     for direction, amt in ((TransactionDirection.IN, Decimal("200.00")), (TransactionDirection.OUT, Decimal("50.00"))):

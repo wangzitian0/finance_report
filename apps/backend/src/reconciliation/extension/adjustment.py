@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.ledger import (
     AccountLike,
+    AccountNature,
     AccountType,
     BalancedPostingCommand,
     JournalEntryLike,
@@ -69,12 +70,16 @@ async def apply_reconciliation_adjustment(
         )
 
     preferred_type = AccountType.INCOME if adj.is_gain else AccountType.EXPENSE
+    preferred_nature = AccountNature.OPERATING_INCOME if adj.is_gain else AccountNature.OPERATING_EXPENSE
 
     rounding_account = await account_service.get_or_create_named_account(
         db,
         user_id=user_id,
         name="BankRoundingDifference",
         account_type=preferred_type,
+        nature=preferred_nature,
+        # One account takes the difference in both directions, so either operating side of it stays usable.
+        also_compatible=(AccountNature.OPERATING_INCOME, AccountNature.OPERATING_EXPENSE),
         currency=account.currency,
         active_only=False,
         fallback_types=(AccountType.INCOME, AccountType.EXPENSE),

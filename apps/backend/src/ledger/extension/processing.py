@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money, to_money
 from src.ledger.base.memo import fit_journal_memo
+from src.ledger.base.nature import AccountNature
 from src.ledger.base.processing import (
     AUTO_PAIR_THRESHOLD,
     MAX_DATE_DIFF_DAYS,
@@ -101,6 +102,7 @@ async def get_or_create_processing_account(
             currency=currency,
             is_system=True,
             description=PROCESSING_ACCOUNT_DESCRIPTION,
+            nature=AccountNature.CASH_IN_TRANSIT,
         ),
     )
 
@@ -690,7 +692,7 @@ async def settle_fx_transfer_pair(
     in_entry_id: UUID,
     base_currency: str | None = None,
 ) -> JournalEntry | None:
-    """Clear base-currency FX variance on 1199 Processing into 4210 Realized FX Gain or 5310 Realized FX Loss."""
+    """Clear base-currency FX variance on 1199 Processing into 4320 Realized FX Gain or 5310 Realized FX Loss."""
     processing = await find_processing_account(db, user_id)
     if processing is None:
         return None

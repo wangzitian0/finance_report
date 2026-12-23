@@ -4,17 +4,16 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, text_digest
 from src.ledger import (
-    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
@@ -24,10 +23,12 @@ from src.ledger import (
     has_unbacked_asset_cash_lines as _has_unbacked_asset_cash_lines,
     list_accounts_by_ids,
     list_cash_event_rows,
+    looks_like_cash_account,
 )
 from src.platform import require_base_currency
-from src.pricing import PrefetchedFxRates
+from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME, PrefetchedFxRates
 from src.reporting.base.cash_flow_calculator import calculate_cash_flow_bridge
+from src.reporting.base.cash_flow_types import CashActivity
 from src.reporting.extension._core import (
     _line_total,
     _load_accounts,
@@ -37,7 +38,6 @@ from src.reporting.extension._core import (
 from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money
 
 _PROCESSING_ACCOUNT = ProcessingAccount()
-_AUTO_BANK_ACCOUNT_CODE = "AUTO-BANK"
 
 CASH_FLOW_UNPROVEN_FALLBACK_TEXT = (
     "Cash-flow event classification or lineage is unproven and cannot authorize a package."
@@ -60,7 +60,10 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
         "A cash movement has no confirmed source decision. Review the pending statement rows."
     ),
     "cash_event_classification_ambiguous": (
-        "A cash movement is not classified as operating, investing, or financing. Set the category of that entry."
+        "A cash movement is not classified as operating, investing, or financing. "
+        "For an imported row, check its category on the statement page. "
+        "For an entry you typed, you can void it and enter it again with a cash-flow type on the other line, "
+        "unless it is reconciled or is a transfer between your own accounts."
     ),
 }
 
@@ -70,7 +73,6 @@ def cash_flow_proof_reason_text(reason_code: str) -> str:
     return CASH_FLOW_PROOF_REASON_TEXT.get(reason_code, CASH_FLOW_UNPROVEN_FALLBACK_TEXT)
 
 
-CashActivity = Literal["Operating", "Investing", "Financing"]
 _EXPLICIT_EVENT_ACTIVITIES: dict[str, CashActivity] = {
     "investment_buy": "Investing",
     "investment_sell": "Investing",
@@ -79,18 +81,21 @@ _EXPLICIT_EVENT_COMPANIONS: dict[str, frozenset[str]] = {
     "investment_buy": frozenset({"investment_buy"}),
     "investment_sell": frozenset({"investment_sell", "investment_realized_pnl"}),
 }
-_STATEMENT_SOURCE_TYPES: frozenset[JournalEntrySourceType] = frozenset(
-    {
-        JournalEntrySourceType.AUTO_PARSED,
-        JournalEntrySourceType.USER_CONFIRMED,
-        JournalEntrySourceType.SYSTEM,
-    }
-)
-_STATEMENT_CATEGORY_ACTIVITIES: dict[str, tuple[CashActivity, AccountType]] = {
-    "LOAN_PRINCIPAL": ("Financing", AccountType.LIABILITY),
-    "CARD_REPAYMENT": ("Financing", AccountType.LIABILITY),
-    "INVESTMENT_TRADE": ("Investing", AccountType.ASSET),
+# Each key classifies a counterpart line only on the account types listed with it.
+_INTENT_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {
+    "investment_purchase": ("Investing", frozenset({AccountType.ASSET})),
+    "investment_sale": ("Investing", frozenset({AccountType.ASSET})),
+    "loan_principal": ("Financing", frozenset({AccountType.LIABILITY})),
+    "card_repayment": ("Financing", frozenset({AccountType.LIABILITY})),
 }
+_CATEGORY_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {
+    "LOAN_PRINCIPAL": ("Financing", frozenset({AccountType.LIABILITY})),
+    "CARD_REPAYMENT": ("Financing", frozenset({AccountType.LIABILITY})),
+    "INVESTMENT_TRADE": ("Investing", frozenset({AccountType.ASSET})),
+    "SETTLEMENT": ("Operating", frozenset({AccountType.ASSET, AccountType.LIABILITY})),
+}
+# Equity lines that state an opening stock or a statement gap, not a contribution or a withdrawal.
+_STOCK_EVENT_TYPES: frozenset[str] = frozenset({"opening_balance", account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE})
 _SECTIONS = ("operating", "investing", "financing")
 CASH_FLOW_UNCLASSIFIED_LINE_ID = "unclassified"
 CASH_FLOW_OPENING_STOCK_LINE_ID = "opening_stock"
@@ -106,6 +111,7 @@ class _EntryFacts:
     source_id: UUID | None
     decision_anchor_id: UUID | None
     decision_authority_state: JournalEntryAuthorityState
+    reviewed_intent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,55 +157,61 @@ class _CashEvent:
             and self.entry.decision_anchor_id is not None
         )
 
-    @property
-    def activity(self) -> CashActivity | None:
+    def _producer_activity(self) -> CashActivity | None:
+        """Activity of a whole system event whose producer names it, e.g. a sale with its realized gain."""
         cash_event_types = {line.event_type for line, _account in self.cash_lines}
-        has_authoritative_producer = (
-            self.entry.source_type == JournalEntrySourceType.SYSTEM and self.has_authoritative_decision
-        )
-        if has_authoritative_producer and len(cash_event_types) == 1:
-            event_type = next(iter(cash_event_types))
-            if event_type is not None:
-                explicit_activity = _EXPLICIT_EVENT_ACTIVITIES.get(event_type)
-                allowed_companions = _EXPLICIT_EVENT_COMPANIONS.get(event_type, frozenset())
-                if (
-                    explicit_activity is not None
-                    and {line.event_type for line, _ in self.counterpart_lines} <= allowed_companions
-                ):
-                    return explicit_activity
-
-        if (
-            self.entry.source_type in _STATEMENT_SOURCE_TYPES
+        if not (
+            self.entry.source_type == JournalEntrySourceType.SYSTEM
             and self.has_authoritative_decision
-            and len(self.cash_lines) == 1
-            and len(self.counterpart_lines) == 1
+            and len(cash_event_types) == 1
         ):
-            cash_line, _ = self.cash_lines[0]
-            counter_line, counter_account = self.counterpart_lines[0]
-            category = counter_line.economic_category
-            if (
-                cash_line.event_type == "bank_txn"
-                and counter_line.event_type == "bank_txn"
-                and isinstance(category, str)
-            ):
-                expected = _STATEMENT_CATEGORY_ACTIVITIES.get(category)
-                if expected is not None and counter_account.type == expected[1]:
-                    return expected[0]
+            return None
+        event_type = next(iter(cash_event_types))
+        if event_type is None:
+            return None
+        allowed_companions = _EXPLICIT_EVENT_COMPANIONS.get(event_type, frozenset())
+        if not {line.event_type for line, _ in self.counterpart_lines} <= allowed_companions:
+            return None
+        return _EXPLICIT_EVENT_ACTIVITIES.get(event_type)
 
-        counterpart_types = {account.type for _line, account in self.counterpart_lines}
-        if (
-            counterpart_types == {AccountType.LIABILITY}
-            and bool(cash_event_types)
-            and cash_event_types
-            <= {
-                "transfer_in",
-                "transfer_out",
-            }
-        ):
-            return "Financing"
-        if counterpart_types and counterpart_types <= {AccountType.INCOME, AccountType.EXPENSE}:
+    def _counterpart_activity(self, line: _LineFacts, account: AccountLike) -> CashActivity | None:
+        """Activity of the cash that moved against one counterpart line, or None when nothing states it."""
+        if account.type in (AccountType.INCOME, AccountType.EXPENSE):
             return "Operating"
+        if account.type == AccountType.EQUITY:
+            # A system producer's equity line restates a balance. The reserve name also covers an adjustment that
+            # reconciliation has since relabelled.
+            restates_a_balance = (
+                account.is_system
+                or self.entry.source_type == JournalEntrySourceType.SYSTEM
+                or account.name == VALUATION_RESERVE_ACCOUNT_NAME
+                or line.event_type in _STOCK_EVENT_TYPES
+            )
+            return None if restates_a_balance else "Financing"
+        if self.has_authoritative_decision:
+            for key, rules in (
+                (self.entry.reviewed_intent, _INTENT_ACTIVITIES),
+                (line.economic_category, _CATEGORY_ACTIVITIES),
+            ):
+                rule = rules.get(key or "")
+                if rule is not None and account.type in rule[1]:
+                    return rule[0]
+        cash_event_types = {cash_line.event_type for cash_line, _account in self.cash_lines}
+        if account.type == AccountType.LIABILITY and cash_event_types <= {"transfer_in", "transfer_out"}:
+            return "Financing"
         return None
+
+    def activity_parts(
+        self,
+    ) -> tuple[tuple[CashActivity | None, tuple[tuple[_LineFacts, AccountLike], ...]], ...]:
+        """Group the counterpart lines by the activity each one states."""
+        producer_activity = self._producer_activity()
+        if producer_activity is not None or not self.counterpart_lines:
+            return ((producer_activity, self.counterpart_lines),)
+        parts: dict[CashActivity | None, list[tuple[_LineFacts, AccountLike]]] = {}
+        for line, account in self.counterpart_lines:
+            parts.setdefault(self._counterpart_activity(line, account), []).append((line, account))
+        return tuple((activity, tuple(lines)) for activity, lines in parts.items())
 
 
 def _cash_delta(line: _LineFacts) -> Decimal:
@@ -211,8 +223,9 @@ def _event_lineage(
     *,
     activity: CashActivity | None,
     reason_code: str | None,
+    counterpart_lines: tuple[tuple[_LineFacts, AccountLike], ...] | None = None,
 ) -> dict[str, object]:
-    all_lines = (*event.cash_lines, *event.counterpart_lines)
+    all_lines = (*event.cash_lines, *(event.counterpart_lines if counterpart_lines is None else counterpart_lines))
     return {
         "journal_entry_id": event.entry.id,
         "journal_line_ids": [line.id for line, _account in all_lines],
@@ -233,6 +246,7 @@ async def _load_cash_events(
     end_date: date,
     cash_account_ids: frozenset[UUID],
     account_by_id: dict[UUID, AccountLike],
+    start_date: date = date.min,
 ) -> tuple[_CashEvent, ...]:
     """Load complete cash-touching entries belonging solely to the tenant (#2583)."""
     rows = await list_cash_event_rows(db, user_id, end_date=end_date, cash_account_ids=cash_account_ids)
@@ -271,8 +285,29 @@ async def _load_cash_events(
             )
         )
 
+    # Only a balance-sheet counterpart needs the reviewed intent; income, expense and equity speak for themselves.
+    # Earlier entries move the opening cash and claim no activity, so their intent is not read either.
+    intent_anchor_ids = {
+        entry.decision_anchor_id
+        for entry, lines in grouped.values()
+        if entry.decision_anchor_id is not None
+        and entry.entry_date >= start_date
+        and entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED
+        and any(
+            account.id not in cash_account_ids and account.type in (AccountType.ASSET, AccountType.LIABILITY)
+            for _line, account in lines
+        )
+    }
+    intents = {}
+    if intent_anchor_ids:
+        from src.extraction import reviewed_intents_by_anchor
+
+        intents = await reviewed_intents_by_anchor(db, user_id=user_id, anchor_ids=intent_anchor_ids)
+
     events: list[_CashEvent] = []
     for entry, lines in grouped.values():
+        if (intent := intents.get(entry.decision_anchor_id)) is not None:
+            entry = replace(entry, reviewed_intent=intent.value)
         cash_lines = tuple(pair for pair in lines if pair[1].id in cash_account_ids)
         if not cash_lines:
             continue
@@ -431,18 +466,11 @@ def _select_cash_account_ids(
     account_ids = {account.id for account in accounts}
     exact_selected_ids: set[UUID] = set()
     if cash_account_ids is None:
-        cash_code_prefixes = ("100", "101", "102", "CASH", "BANK")
-        keywords = ("cash", "bank", "checking", "savings", "money market", "petty cash")
         selected_ids = {
             account.id
             for account in accounts
             if account.type == AccountType.ASSET
-            and (getattr(account, "code", None) or "").strip().upper() not in NON_CASH_ASSET_CODES
-            and (
-                account.code == _AUTO_BANK_ACCOUNT_CODE
-                or (account.code is not None and account.code.strip().upper().startswith(cash_code_prefixes))
-                or any(kw in account.name.lower() for kw in keywords)
-            )
+            and looks_like_cash_account(name=account.name, code=getattr(account, "code", None))
         }
     else:
         selected_ids = {account_id for account_id in cash_account_ids if account_id in account_ids}
@@ -533,7 +561,12 @@ async def _build_cash_flow(
     account_by_id = {account.id: account for account in accounts}
     effective_cash_ids, exact_selected_ids = _select_cash_account_ids(accounts, cash_account_ids)
     events = await _load_cash_events(
-        db, user_id, end_date=end_date, cash_account_ids=effective_cash_ids, account_by_id=account_by_id
+        db,
+        user_id,
+        start_date=start_date,
+        end_date=end_date,
+        cash_account_ids=effective_cash_ids,
+        account_by_id=account_by_id,
     )
     opening_positions = await cash_opening_positions(db, user_id, as_of=end_date, cash_account_ids=effective_cash_ids)
     proven_openings = {
@@ -678,37 +711,62 @@ async def _build_cash_flow(
         )
         if movement == Decimal("0"):
             continue
-        activity = event.activity
-        if activity is None:
-            is_cross_ccy_cash_conversion = (
-                not event.counterpart_lines
-                and len(event.cash_lines) >= 2
-                and len({line.currency.upper() for line, _ in event.cash_lines}) > 1
-            )
-            if is_cross_ccy_cash_conversion:
-                fx_conversion_spread += movement
-                event_lineage.append(_event_lineage(event, activity=None, reason_code="fx_conversion_spread"))
+        parts = event.activity_parts()
+        split = [(activity, lines, movement) for activity, lines in parts]
+        if len(parts) > 1:
+            exact = len({line.currency.upper() for line, _ in (*event.cash_lines, *event.counterpart_lines)}) == 1
+            if exact:
+                split = [
+                    (
+                        activity,
+                        lines,
+                        -sum((converted_delta(line, event.entry.entry_date) for line, _ in lines), Decimal("0")),
+                    )
+                    for activity, lines in parts
+                ]
+                # Each line has its own booked rate and the ledger tolerates a cent, so the parts can miss the cash.
+                exact = sum((amount for _activity, _lines, amount in split), Decimal("0")) == movement
+            if not exact:
+                # The cash cannot be split across the counterpart lines: claim no activity for any of it.
+                split = [(None, event.counterpart_lines, movement)]
+        for activity, counterpart_lines, amount in split:
+            if amount == Decimal("0"):
                 continue
-            unclassified_cash += movement
-            proof_reasons.add("cash_event_classification_ambiguous")
-            lineage = _event_lineage(event, activity=None, reason_code="cash_event_classification_ambiguous")
+            if activity is None:
+                is_cross_ccy_cash_conversion = (
+                    not counterpart_lines
+                    and len(event.cash_lines) >= 2
+                    and len({line.currency.upper() for line, _ in event.cash_lines}) > 1
+                )
+                if is_cross_ccy_cash_conversion:
+                    fx_conversion_spread += amount
+                    event_lineage.append(_event_lineage(event, activity=None, reason_code="fx_conversion_spread"))
+                    continue
+                unclassified_cash += amount
+                proof_reasons.add("cash_event_classification_ambiguous")
+                lineage = _event_lineage(
+                    event,
+                    activity=None,
+                    reason_code="cash_event_classification_ambiguous",
+                    counterpart_lines=counterpart_lines,
+                )
+                event_lineage.append(lineage)
+                records.append(_line_record(event, CASH_FLOW_UNCLASSIFIED_LINE_ID, amount, lineage))
+                continue
+            unrounded_classified += amount
+            counterpart_accounts = {account.id: account for _line, account in counterpart_lines}
+            names_label = ", ".join(sorted(account.name for account in counterpart_accounts.values()))
+            item = {
+                "category": activity,
+                "subcategory": names_label,
+                "amount": _quantize_money(amount),
+                "description": f"{'Inflow' if amount > 0 else 'Outflow'} - {names_label}",
+                "account_id": next(iter(counterpart_accounts)) if len(counterpart_accounts) == 1 else None,
+            }
+            lineage = _event_lineage(event, activity=activity, reason_code=None, counterpart_lines=counterpart_lines)
             event_lineage.append(lineage)
-            records.append(_line_record(event, CASH_FLOW_UNCLASSIFIED_LINE_ID, movement, lineage))
-            continue
-        unrounded_classified += movement
-        counterpart_accounts = {account.id: account for _line, account in event.counterpart_lines}
-        names_label = ", ".join(sorted(account.name for account in counterpart_accounts.values()))
-        item = {
-            "category": activity,
-            "subcategory": names_label,
-            "amount": _quantize_money(movement),
-            "description": f"{'Inflow' if movement > 0 else 'Outflow'} - {names_label}",
-            "account_id": next(iter(counterpart_accounts)) if len(counterpart_accounts) == 1 else None,
-        }
-        lineage = _event_lineage(event, activity=activity, reason_code=None)
-        event_lineage.append(lineage)
-        records.append(_line_record(event, cash_flow_line_id(item), movement, lineage))
-        activity_items[activity].append(item)
+            records.append(_line_record(event, cash_flow_line_id(item), amount, lineage))
+            activity_items[activity].append(item)
 
     operating_items = activity_items["Operating"]
     investing_items = activity_items["Investing"]

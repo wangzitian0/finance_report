@@ -43,7 +43,7 @@ from src.extraction import (
     same_prompt_classify_run_ids,
     scan_balanced_json_candidates,
 )
-from src.ledger import AccountLike, AccountType, general_account_name
+from src.ledger import AccountLike, AccountNature, AccountType, general_account_name
 from src.observability import get_logger
 from src.platform import ConflictError, ValidationFailedError
 from src.reconciliation.base.classification_vocabulary import (
@@ -157,6 +157,31 @@ CATEGORY_ACCOUNTS: dict[TransactionCategory, tuple[str, AccountType]] = {
 }
 
 
+#: What the account of each category holds. Every category that names an account is here.
+CATEGORY_NATURES: dict[TransactionCategory, AccountNature] = {
+    TransactionCategory.SALARY: AccountNature.OPERATING_INCOME,
+    TransactionCategory.INTEREST: AccountNature.INTEREST_INCOME,
+    TransactionCategory.INVESTMENT_INCOME: AccountNature.INVESTMENT_GAIN,
+    TransactionCategory.REFUND: AccountNature.OPERATING_INCOME,
+    TransactionCategory.OTHER_INCOME: AccountNature.OPERATING_INCOME,
+    TransactionCategory.DINING: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.GROCERIES: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.TRANSPORT: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.HOUSING: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.UTILITIES: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.SHOPPING: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.HEALTHCARE: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.ENTERTAINMENT: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.TRAVEL: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.EDUCATION: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.INSURANCE: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.FEES: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.OTHER_EXPENSE: AccountNature.OPERATING_EXPENSE,
+    TransactionCategory.LOAN_PRINCIPAL: AccountNature.LOAN,
+    TransactionCategory.INVESTMENT_TRADE: AccountNature.LISTED_SECURITY,
+}
+
+
 def balance_sheet_intent(category: TransactionCategory, direction: TransactionDirection) -> EconomicIntent:
     if category is TransactionCategory.LOAN_PRINCIPAL:
         return EconomicIntent.LOAN_PRINCIPAL
@@ -167,7 +192,7 @@ def balance_sheet_intent(category: TransactionCategory, direction: TransactionDi
 
 def balance_sheet_booking(
     category: str, direction: TransactionDirection, currency: str
-) -> tuple[EconomicIntent, AccountType, str] | None:
+) -> tuple[EconomicIntent, AccountType, str, AccountNature] | None:
     try:
         known = TransactionCategory(category)
     except ValueError:
@@ -175,7 +200,8 @@ def balance_sheet_booking(
     if known not in BALANCE_SHEET_ACCOUNTS:
         return None
     template, account_type = BALANCE_SHEET_ACCOUNTS[known]
-    return balance_sheet_intent(known, direction), account_type, template.format(currency=currency)
+    name = template.format(currency=currency)
+    return balance_sheet_intent(known, direction), account_type, name, CATEGORY_NATURES[known]
 
 
 class ClassificationPolicy(BaseModel):
@@ -631,27 +657,38 @@ async def _ensure_policy_rule(db: AsyncSession, user_id: UUID, policy: Classific
     return rule
 
 
-async def _get_default_account(db: AsyncSession, user_id: UUID, name: str, account_type: AccountType, currency: str):
-    return await get_or_create_account(db, name=name, account_type=account_type, currency=currency, user_id=user_id)
+async def _get_default_account(
+    db: AsyncSession,
+    user_id: UUID,
+    name: str,
+    account_type: AccountType,
+    currency: str,
+    *,
+    nature: AccountNature | None,
+):
+    return await get_or_create_account(
+        db, name=name, account_type=account_type, currency=currency, user_id=user_id, nature=nature
+    )
 
 
 async def _resolve_category_account(db: AsyncSession, user_id: UUID, category: TransactionCategory, currency: str):
     name, account_type = CATEGORY_ACCOUNTS[category]
-    return await _get_default_account(db, user_id, name, account_type, currency)
+    return await _get_default_account(db, user_id, name, account_type, currency, nature=CATEGORY_NATURES[category])
 
 
 async def _general_account(db: AsyncSession, user_id: UUID, txn: AtomicTransactionView) -> AccountLike:
     account_type = AccountType.EXPENSE if txn.direction is TransactionDirection.OUT else AccountType.INCOME
-    return await _get_default_account(
-        db, user_id, general_account_name(account_type, txn.currency), account_type, txn.currency
-    )
+    name = general_account_name(account_type, txn.currency)
+    # A fallback holds whatever nothing else claimed, so nobody knows its nature.
+    return await _get_default_account(db, user_id, name, account_type, txn.currency, nature=None)
 
 
 async def _balance_sheet_account(
     db: AsyncSession, user_id: UUID, category: TransactionCategory, currency: str
 ) -> AccountLike:
     template, account_type = BALANCE_SHEET_ACCOUNTS[category]
-    return await _get_default_account(db, user_id, template.format(currency=currency), account_type, currency)
+    name = template.format(currency=currency)
+    return await _get_default_account(db, user_id, name, account_type, currency, nature=CATEGORY_NATURES[category])
 
 
 async def _promote_drafts(

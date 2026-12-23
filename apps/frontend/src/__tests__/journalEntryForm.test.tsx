@@ -77,4 +77,48 @@ describe("JournalEntryForm (UC-24 unmocked payroll split)", () => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("offers a cash-flow type on balance-sheet lines only and sends the choice as the line's category", async () => {
+    api.mockImplementation(async (op: string) => {
+      if (op === "list_accounts_accounts_get") {
+        return {
+          items: [
+            { id: "acc-bank", name: "DBS Cash", code: "1001", type: "ASSET", currency: "SGD", is_active: true },
+            { id: "acc-loan", name: "Home Loan", code: "2001", type: "LIABILITY", currency: "SGD", is_active: true },
+            { id: "acc-interest", name: "Loan Interest", code: "5001", type: "EXPENSE", currency: "SGD", is_active: true },
+          ],
+          total: 3,
+        };
+      }
+      return { id: "je-mortgage", status: "draft", lines: [] };
+    });
+
+    render(<JournalEntryForm isOpen onClose={vi.fn()} onSuccess={vi.fn()} />);
+
+    await screen.findAllByText("1001 - DBS Cash");
+    fireEvent.change(screen.getByPlaceholderText("Description"), { target: { value: "Loan instalment" } });
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Line" }));
+    const fill = (line: number, account: string, direction: string, amount: string) => {
+      fireEvent.change(screen.getByLabelText(`Line ${line} account`), { target: { value: account } });
+      fireEvent.change(screen.getByLabelText(`Line ${line} direction`), { target: { value: direction } });
+      fireEvent.change(screen.getByLabelText(`Line ${line} amount`), { target: { value: amount } });
+    };
+    fill(1, "acc-loan", "DEBIT", "1200.00");
+    fill(2, "acc-interest", "DEBIT", "800.00");
+    fill(3, "acc-bank", "CREDIT", "2000.00");
+
+    expect(screen.queryByLabelText("Line 2 cash-flow type")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Line 1 cash-flow type"), { target: { value: "LOAN_PRINCIPAL" } });
+
+    await screen.findByText("✓ Balanced in SGD");
+    fireEvent.submit(screen.getByRole("button", { name: "Create Draft" }).closest("form")!);
+
+    await waitFor(() => expect(api).toHaveBeenCalledWith("create_entry_journal_entries_post", expect.anything()));
+    const [, request] = api.mock.calls.find(([op]) => op === "create_entry_journal_entries_post")!;
+    expect((request as { body: { lines: { account_id: string; tags?: unknown }[] } }).body.lines.map((l) => [l.account_id, l.tags])).toEqual([
+      ["acc-loan", { economic_category: "LOAN_PRINCIPAL" }],
+      ["acc-interest", undefined],
+      ["acc-bank", undefined],
+    ]);
+  });
 });

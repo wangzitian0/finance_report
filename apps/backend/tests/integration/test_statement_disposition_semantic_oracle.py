@@ -20,7 +20,7 @@ from src.reconciliation.orm.classification import ClassificationRule, Transactio
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalLine
-from src.reporting import generate_income_statement
+from src.reporting import generate_cash_flow, generate_income_statement
 from tests.statement_ingestion import classify_rows, parse_and_load_statement_projection, posting_dependencies
 
 _SHA = "a" * 40
@@ -148,10 +148,6 @@ _CASES = (
 )
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta 350.00; unclassified cash 350.00, discrepancy 0.00)",
-    reason="A reviewed intent with no category posts no economic category: the cash flow leaves the movement unclassified",
-)
 async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_user, monkeypatch) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     monkeypatch.setattr(settings, "git_commit_sha", _SHA)
@@ -259,6 +255,17 @@ async def test_reviewed_description_oracle_reaches_exact_report_lines(db, test_u
         Decimal("1040.00"),
         Decimal("95.00"),
     )
+    # From the rows above, the uncounted own-account transfer left out. Operating: 1000 - 100 + 20 + 40 - 10 - 5.
+    # Investing: 300 - 250. Financing: 500 - 120 - 80.
+    cash_flow = await generate_cash_flow(
+        db, test_user.id, start_date=date(2026, 6, 1), end_date=date(2026, 6, 30), currency="SGD"
+    )
+    assert (
+        cash_flow["summary"]["operating_activities"],
+        cash_flow["summary"]["investing_activities"],
+        cash_flow["summary"]["financing_activities"],
+        cash_flow["cash_bridge"]["unclassified_cash"],
+    ) == (Decimal("945.00"), Decimal("50.00"), Decimal("300.00"), Decimal("0.00"))
     non_pnl_ids = {
         accounts[n].id for n in ("Asset - Securities", "Liability - Loan Payable", "Liability - Card Payable")
     }

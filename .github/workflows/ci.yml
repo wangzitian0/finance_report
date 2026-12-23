@@ -539,7 +539,7 @@ jobs:
         shell: bash
         run: |
           out="$RUNNER_TEMP/test-board"
-          for tool in uc_report false_green; do
+          for tool in uc_report false_green classification_report; do
             previous=()
             if [ -f "$RUNNER_TEMP/test-board-main/$tool.json" ]; then
               previous=(--previous "$RUNNER_TEMP/test-board-main/$tool.json")

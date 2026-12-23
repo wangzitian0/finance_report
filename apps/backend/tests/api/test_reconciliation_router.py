@@ -417,7 +417,7 @@ class TestReconciliationEndpoints:
         [await db.refresh(s) for s in (stmt1, stmt2)]
         custody = await db.get(Account, stmt1.account_id)
         assert custody is not None and (custody.name, custody.type, custody.currency, stmt2.account_id) == (
-            "Standard Chartered Bank *9988",
+            "Standard Chartered Bank ••9988",
             AccountType.ASSET,
             "SGD",
             custody.id,

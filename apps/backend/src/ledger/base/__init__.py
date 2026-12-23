@@ -10,6 +10,12 @@ from __future__ import annotations
 from src.ledger.base.contribution import JournalLineContribution, ResolvedJournalContribution
 from src.ledger.base.decision_anchor import DecisionAnchor, DecisionAnchorError, journal_command_target
 from src.ledger.base.memo import fit_journal_memo
+from src.ledger.base.nature import (
+    ACCOUNT_TYPE_BY_NATURE,
+    AccountNature,
+    looks_like_cash_account,
+    suggest_account_nature,
+)
 from src.ledger.base.opening import OpeningPosition
 from src.ledger.base.read_models import (
     AccountBalanceAggregateRow,
@@ -70,33 +76,34 @@ from src.ledger.base.vocabulary import (
     LOANS_PAYABLE_ACCOUNT_CODE,
     NON_CASH_ASSET_CODES,
     REALIZED_FX_GAIN_CODE,
+    REALIZED_FX_GAIN_NAME,
     REALIZED_FX_LOSS_CODE,
-    AccountSubtype,
     AccountType,
     ConfidenceTier,
     Direction,
     JournalEntryAuthorityState,
     JournalEntryStatus,
-    derive_account_subtype,
     derive_confidence_tier,
     general_account_name,
     worst_confidence_tier,
 )
 
 __all__ = [
+    "ACCOUNT_TYPE_BY_NATURE",
+    "AccountNature",
     "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
     "DEFAULT_BASE_CURRENCY",
     "INVESTMENTS_ACCOUNT_CODE",
     "LOANS_PAYABLE_ACCOUNT_CODE",
     "NON_CASH_ASSET_CODES",
     "REALIZED_FX_GAIN_CODE",
+    "REALIZED_FX_GAIN_NAME",
     "REALIZED_FX_LOSS_CODE",
     "AccountBalanceAggregateRow",
     "AccountBase",
     "AccountCreate",
     "AccountLike",
     "AccountSourceTypeRow",
-    "AccountSubtype",
     "AccountType",
     "AccountUpdate",
     "AccountView",
@@ -140,11 +147,12 @@ __all__ = [
     "TransferPair",
     "UnbalancedEntryError",
     "ValidationError",
-    "derive_account_subtype",
     "derive_confidence_tier",
     "fit_journal_memo",
     "general_account_name",
     "journal_command_target",
+    "looks_like_cash_account",
+    "suggest_account_nature",
     "validate_fx_rates",
     "validate_journal_balance",
     "validate_journal_line_amount",

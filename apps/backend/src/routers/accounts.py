@@ -86,7 +86,7 @@ async def create_account(
 ) -> AccountResponse:
     """Create a new account."""
     db, user_id = ctx.db, ctx.user_id
-    account = await account_service.create_account(db, user_id, account_data)
+    account = await account_service.create_account(db, user_id, account_data, nature=account_data.nature)
 
     balance = await calculate_account_balance(db, account.id, user_id)
 

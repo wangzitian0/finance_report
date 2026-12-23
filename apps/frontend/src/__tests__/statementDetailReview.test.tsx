@@ -175,8 +175,19 @@ describe("StatementReviewPage", () => {
     );
   });
 
+  it("creates the account of a card statement as a credit card", async () => {
+    const posted = mv.inlineAcc("Amex Credit Card");
+    renP();
+    const create = await fBtn(R.createAcc);
+    await act(async () => {});
+    fireEvent.click(create);
+    await wFor(() =>
+      eq(posted(), { name: "Amex Credit Card account", type: "LIABILITY", nature: "credit_card", currency: "SGD" }),
+    );
+  });
+
   it("account & custody", async () => {
-    mv.inlineAcc();
+    const posted = mv.inlineAcc();
     const v1 = renP(),
       cb = await fBtn(R.createAcc);
     await act(async () => {});
@@ -188,6 +199,7 @@ describe("StatementReviewPage", () => {
         "acc-1",
       ),
     );
+    eq(posted(), { name: "DBS account", type: "ASSET", nature: "cash", currency: "SGD" });
     v1.unmount();
     const body = mv.cust2826();
     renP();

@@ -1029,20 +1029,13 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
     from src.extraction.extension.source_lifecycle import retire_statement
     from src.extraction.extension.statement_posting import create_statement_account_from_confirmation
     from src.extraction.extension.statement_workflow import reject_statement_workflow
-    from src.ledger import (
-        NON_CASH_ASSET_CODES,
-        AccountSubtype,
-        cash_custody_account_ids_subquery,
-        derive_account_subtype,
-    )
+    from src.ledger import NON_CASH_ASSET_CODES, cash_custody_account_ids_subquery
     from src.ledger.extension.reporting_reads import list_cash_eligible_asset_account_ids
     from src.portfolio import InvestmentAccountingService, TradeAccounts, TradeOrder
     from src.reporting.extension.cash_flow import _select_cash_account_ids
 
     for code in ("1210", "1300", "1310", "AUTO-ASSET"):
         assert code in NON_CASH_ASSET_CODES
-        assert derive_account_subtype(account_type=AccountType.ASSET, code=code) == AccountSubtype.INVESTMENT_CUSTODY
-    assert derive_account_subtype(account_type=AccountType.ASSET, code="1120") == AccountSubtype.CASH_BANK
 
     sec_acct = Account(user_id=test_user.id, name="Moomoo", code="AUTO-ASSET", type=AccountType.ASSET, currency="SGD")
     cash_acct = Account(

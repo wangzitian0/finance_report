@@ -195,7 +195,7 @@ async def test_auto_fill_auto_bank_custody_resolution(db: AsyncSession, test_use
     custody = await db.get(Account, stmt.account_id)
     assert custody is not None
     assert custody.code == "AUTO-BANK"
-    assert custody.name == "OCBC *9988"
+    assert custody.name == "OCBC ••9988"
     assert custody.currency == "SGD"
 
     posted = (

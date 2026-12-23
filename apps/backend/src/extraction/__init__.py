@@ -166,6 +166,7 @@ from src.extraction.extension.disposition_trace import (
     build_disposition_trace_records,
     emit_disposition_trace_records,
     emit_disposition_trace_records_many,
+    reviewed_intents_by_anchor,
 )
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
@@ -498,6 +499,7 @@ __all__ = [
     "posted_entry_txn_ids",
     "reconciliation_enabled",
     "resolve_statement_base_currency",
+    "reviewed_intents_by_anchor",
     "statement_disposition_policy_for_user",
     "validate_statement_period_unique",
     "build_csv_mapping_prompt",
@@ -575,6 +577,7 @@ __all__ = [
     "resolve_custody_account_id_for_transaction",
     "resolve_custody_accounts_for_transactions",
     "custody_account_type_for_statement",
+    "get_or_create_custody_account",
     "register_statement_source",
     "resolve_ingest_currency",
     "acquire_user_statement_approval_lock",
@@ -610,6 +613,7 @@ from src.extraction.extension.custody_binding import (
     coverage_bank_custody_account_ids,
     custody_account_type_for_statement,
     extraction_account_deletion_blocker,
+    get_or_create_custody_account,
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,
 )

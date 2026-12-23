@@ -717,6 +717,7 @@ def test_each_report_reaches_the_log_and_the_summary(tmp_path: Path) -> None:
             f"# common.testing.false_green --previous {tmp_path}/test-board-main/false_green.json"
             in text
         )
+        assert "# common.testing.classification_report \n" in text
 
 
 def test_the_baseline_step_shows_its_line_and_still_fails_when_the_tool_does(
@@ -778,17 +779,17 @@ def test_baseline_is_the_newest_earlier_main_run_and_names_its_commit_and_age(
             7: [_artifact(700, expired=True)],
             6: [_artifact(600)],
         },
-        _zip({"uc_report.json": "{}", "../escape": "x"}),
+        _zip({"uc_report.json": "{}", "classification_report.json": "{}", "../escape": "x"}),
     )
     out = tmp_path / "out"
     argv = ["--repo", "o/r", "--out-dir", str(out), "--current-run", "9"]
     assert board_baseline.main(argv, fetch, now=datetime(2026, 5, 13, tzinfo=UTC)) == 0
     said = capsys.readouterr().out
     assert (
-        "main at 6abcdef0, 12 days old (run 6 of 2026-05-01T00:00:00Z; uc_report.json)"
+        "main at 6abcdef0, 12 days old (run 6 of 2026-05-01T00:00:00Z; uc_report.json, classification_report.json)"
         in said
     )
-    assert [p.name for p in out.iterdir()] == ["uc_report.json"]
+    assert sorted(p.name for p in out.iterdir()) == ["classification_report.json", "uc_report.json"]
     assert not (tmp_path / "escape").exists()
 
 

@@ -9,7 +9,8 @@
 | Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/anchored_posting.py` |
 | Narrow-waist posting & reconciliation splits | `BalancedPostingCommand`, `submit_balanced_posting_command`, `apps/backend/src/ledger/splits.py` |
 | Processing & single-leg FX transfer settlement | `apps/backend/src/ledger/extension/processing.py` (`create_transfer_out_entry`, `create_transfer_in_entry`, `settle_fx_transfer_pair`) |
-| Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`AccountSubtype`, `general_account_name`, `derive_account_subtype`) |
+| Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`general_account_name`) |
+| Account nature vocabulary | `apps/backend/src/ledger/base/nature.py` (`AccountNature`, `ACCOUNT_TYPE_BY_NATURE`) |
 | Account, FX & equity resolution | `apps/backend/src/ledger/extension/account_service.py` (`get_or_create_default_account`, `get_or_create_fx_gain_loss_account`) |
 | ORM models | `apps/backend/src/ledger/orm/account.py`, `apps/backend/src/ledger/orm/journal.py` |
 | Schemas | `apps/backend/src/schemas/journal.py`, `apps/backend/src/schemas/account.py` |
@@ -25,6 +26,34 @@ Assets = Liabilities + Equity + (Income - Expenses)
 
 Every `posted` / `reconciled` journal set must satisfy this equation. Normal balances: Debit for `ASSET` / `EXPENSE`; Credit for `LIABILITY` / `EQUITY` / `INCOME`.
 
+<a id="account-nature"></a>
+### Account Nature
+
+`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. No report reads a nature yet (#3508).
+
+- **Two columns** (`accounts.nature`, `accounts.suggested_nature`, both nullable): `nature` is confirmed, by a person or by the code that owns the account. `suggested_nature` is a guess that waits for a person. A check constraint on each column refuses a nature of another account type.
+- **Every constructor states it** (`apps/backend/tests/ledger/test_account_nature_storage.py`): each function that can create an account takes `nature` without a default, and `None` is an explicit statement. An account that a lookup finds keeps its own nature, and a child never takes the nature of its parent.
+- **A conflicting account is not reused**: a lookup that is asked for a nature skips an account whose confirmed nature differs, and creates a separate one. `listed_security` and `fund` are compatible. An unclassified account stays usable. The account that a custody binding names always wins for its statement identity. The rounding difference account takes both operating natures, because one account serves both directions.
+- **What code states:**
+
+| Account | Nature |
+|---|---|
+| Processing (`1199`) | `cash_in_transit` |
+| Opening Balance Equity (`3199`), Unexplained Statement Gap Equity (`3198`) | `opening_balance`, `unexplained_gap` |
+| Valuation Adjustment Reserve | `valuation_reserve` |
+| Realized FX Gain, Realized FX Loss | `fx_gain`, `fx_loss` |
+| Brokerage Cash; Brokerage Investments and broker import accounts | `cash`; `listed_security` |
+| Realized Capital Gains, Dividend Income, Dividend Withholding Tax | `investment_gain`, `dividend_income`, `withholding_tax` |
+| A statement's own account (bank or card) | `cash`, `credit_card` |
+| Category accounts (`CATEGORY_NATURES`) | `interest_income`, `investment_gain`, else `operating_income` / `operating_expense`; `loan`, `listed_security` |
+| `BankRoundingDifference` | `operating_income` or `operating_expense` |
+| General fallback accounts, accounts that a person types | none |
+
+- **A person confirms** through `POST /api/accounts` and `PUT /api/accounts/{id}` (`nature`; an explicit `null` on update clears it). A nature of another type is a `400`, and so is a nature that only the system sets (`SYSTEM_ONLY_NATURES`: `cash_in_transit`, `opening_balance`, `unexplained_gap`, `valuation_reserve`). System accounts stay immutable. The statement review sends `cash` or `credit_card` for the account that it creates.
+- **Code suggests** (`suggest_account_nature` in `ledger/base/nature.py`, `apps/backend/tests/ledger/test_account_nature_suggestion.py`): a new account without a nature gets `suggested_nature` only where there is evidence, and a suggestion never becomes `nature`. An asset account gets `cash` from the cash rule of the cash-flow statement (`looks_like_cash_account`) or from a bank statement that is bound to it. A liability account gets `credit_card` from a bound statement only. An equity account gets `owner_equity`, the only nature that a person can give it. A code in `NON_CASH_ASSET_CODES` gets nothing. Every other account gets nothing: no suggestion is better than a weak one. Binding a statement to an existing unclassified account suggests the same way.
+- **The screens** (`apps/frontend/src/lib/accountNature.ts`, `tests/tooling/test_openapi_and_api_contracts.py`): the account form and the Accounts tab offer a person the natures of the account type, without the system-only ones, in plain words. The suggestion is pre-selected; only a save or a confirm click writes `nature`.
+- **Existing rows** (migration `0086_account_nature`): confirmed only for system accounts, the codes `AUTO-BANK`, `AUTO-CARD` and `AUTO-ASSET`, a typed code together with automation's own name (`2210`, `1310`, `1210`, `1120`, `4210`, `4310`, `5240`, `4320`, `5310`), an account without a code whose exact name and type are automation's own (the category accounts, `BankRoundingDifference`, the Valuation Adjustment Reserve), and asset accounts of bank custody bindings. A bound liability without `AUTO-CARD` can be a loan, so it only gets `suggested_nature = credit_card`. No other name confirms anything; the cash keyword rule of the cash-flow statement only fills `suggested_nature`.
+
 ### Multi-Currency Journal Balance & Immutability
 
 - Journal balance is evaluated in effective `base_currency` (`SGD` by default). Non-base lines require positive `fx_rate` (`base_amount = line.amount * line.fx_rate`), and base debits must equal base credits within `0.01`.
@@ -32,8 +61,13 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 - Database triggers and constraints reject posted/reconciled entries with `< 2` lines, unbalanced base totals, or missing FX rates, and forbid direct updates/deletes on posted/reconciled facts.
 - Correction uses append-only void/reversal preserving the original entry's historical base currency (`journal_entries.base_currency`), line order (`journal_lines.line_no`), and scale (2dp amounts, 6dp FX rates).
 - `JOURNAL_MEMO_MAX_LENGTH` (`500`) is enforced at input schemas and truncated cleanly by `fit_journal_memo` before anchor hashing.
-- All financial writes enter through `submit_balanced_posting_command` (`BalancedPostingCommand`) or `submit_anchored_journal_entry` (and batch port `submit_anchored_journal_entries`), which enforce base-currency balance (`<= 0.01`), tenant ownership, and audit `TraceRecord` authority (`anchored|legacy_unproven`, joined via `current_anchored_journal_entries`). Sequential same-currency and foreign-currency transfers post single-leg arrivals onto the single per-user `1199 Processing` account in `base_currency` (`create_transfer_out_entry`/`create_transfer_in_entry`), pair within `±2 days` on base-equivalent amounts (`find_transfer_pairs`), and settle base-currency FX variance (`settle_fx_transfer_pair`) to `4210 Realized FX Gain` / `5310 Realized FX Loss`. `ledger` contains zero English transfer-keyword heuristics.
+- All financial writes enter through `submit_balanced_posting_command` (`BalancedPostingCommand`) or `submit_anchored_journal_entry` (and batch port `submit_anchored_journal_entries`), which enforce base-currency balance (`<= 0.01`), tenant ownership, and audit `TraceRecord` authority (`anchored|legacy_unproven`, joined via `current_anchored_journal_entries`). Sequential same-currency and foreign-currency transfers post single-leg arrivals onto the single per-user `1199 Processing` account in `base_currency` (`create_transfer_out_entry`/`create_transfer_in_entry`), pair within `±2 days` on base-equivalent amounts (`find_transfer_pairs`), and settle base-currency FX variance (`settle_fx_transfer_pair`) to `4320 Realized FX Gain` / `5310 Realized FX Loss`. `ledger` contains zero English transfer-keyword heuristics.
 - Journal lines enforce strict tenant ownership (`Account.user_id == JournalEntry.user_id == user_id`).
+<a id="account-identity"></a>
+- **Account identity** (`apps/backend/tests/ledger/test_account_identity.py`): automation never posts onto an account that belongs to another purpose.
+  - The Realized FX Gain account is found by name, not by code. `4210` belongs to dividend income; a row named `Realized FX Gain` that still carries `4210` keeps receiving FX gains and never a dividend.
+  - The investment side (broker import) reuses only accounts with a `NON_CASH_ASSET_CODES` code. The cash side (statement custody) never reuses one. Both may carry the same name.
+  - A position that already sits on a cash account of the broker's name is updated there, so a holding is never counted twice.
 - Account `parent_id` enforces tenant ownership (`get_account(db, user_id, parent_id)`) on create/update and rejects self-parenting (`parent_id == account_id`).
 
 ### First-Use Setup

@@ -26,10 +26,6 @@ async def test_everyday_user_shell(authenticated_page: Page) -> None:
 
 @pytest.mark.uc("UC-40", "UC-42")
 @pytest.mark.e2e
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta 5000.00; unclassified cash 5000.00, discrepancy 0.00)",
-    reason="A hand-typed entry that moves cash against a liability and equity has no cash-flow activity: the statement leaves it unclassified",
-)
 async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: Page) -> None:
     page = authenticated_page_unique
     entry_day = date.today().isoformat()
@@ -59,6 +55,8 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
                     "direction": "CREDIT",
                     "amount": "1200.00",
                     "currency": "SGD",
+                    # The cash-flow type the form offers for a borrowed amount; without it the cash stays unclassified.
+                    "tags": {"economic_category": "LOAN_PRINCIPAL"},
                 },
                 {
                     "account_id": created_ids["EQUITY"],

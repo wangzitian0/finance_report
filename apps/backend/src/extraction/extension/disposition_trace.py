@@ -9,12 +9,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.audit import (
     DeclarativeTracePolicy,
     Ratio,
+    SqlTraceRecordRepository,
     TraceAuthorityProfile,
     TraceCausality,
     TraceDecisionOutcome,
+    TraceDecisionPolicyRegistry,
     TraceLineage,
     TraceRecord,
     TraceResult,
@@ -23,6 +28,7 @@ from src.audit import (
     VersionedTraceRef,
     canonical_json_digest,
     text_digest,
+    trace_decision_projection,
 )
 from src.audit.extension.trace_emitter import TraceEmitter
 from src.extraction.base.disposition import (
@@ -531,3 +537,58 @@ async def authorize_financial_commands_many(
                 source_id=req.source_id,
             )
     return [anchors[i] for i in range(len(requests))]
+
+
+_REVIEWED_INTENT_READ_CHUNK = 1000
+
+
+async def reviewed_intents_by_anchor(
+    db: AsyncSession, *, user_id: UUID, anchor_ids: Collection[UUID]
+) -> dict[UUID, EconomicIntent]:
+    """Return the economic intent behind each statement posting anchor.
+
+    A statement entry's anchor authorizes one disposition decision, whose candidate
+    observation records the intent. An anchor of another kind (manual, system) has
+    no intent and is left out.
+    """
+    wanted = sorted(set(anchor_ids), key=str)
+    if not wanted:
+        return {}
+    scope = TraceScope.tenant(user_id)
+    authorization = FinancialCommandAuthorizationTracePolicy()
+    disposition = DispositionDecisionTracePolicy()
+    decisions = trace_decision_projection(scope).subquery("posting_anchor_decisions")
+    statement_anchor_ids: list[UUID] = []
+    for start in range(0, len(wanted), _REVIEWED_INTENT_READ_CHUNK):
+        statement_anchor_ids.extend(
+            (
+                await db.execute(
+                    select(decisions.c.decision_id)
+                    .where(decisions.c.decision_id.in_(wanted[start : start + _REVIEWED_INTENT_READ_CHUNK]))
+                    .where(decisions.c.assertion_kind == authorization.assertion.kind)
+                    .where(decisions.c.assertion_id == authorization.assertion.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    repository = SqlTraceRecordRepository(
+        db,
+        TraceDecisionPolicyRegistry(
+            (authorization, JournalCommandPayloadTracePolicy(), disposition, DispositionInvariantTracePolicy())
+        ),
+    )
+    anchors = await repository.get_many(scope, statement_anchor_ids)
+    upstream = await repository.get_many(scope, {p for anchor in anchors.values() for p in anchor.parent_ids})
+    candidates = await repository.get_many(
+        scope,
+        {p for record in upstream.values() if record.assertion == disposition.assertion for p in record.parent_ids},
+    )
+    intents: dict[UUID, EconomicIntent] = {}
+    for anchor_id, anchor in anchors.items():
+        for parent_id in anchor.parent_ids:
+            for record_id in upstream[parent_id].parent_ids:
+                candidate = candidates.get(record_id)
+                if candidate is not None and candidate.assertion.kind == "economic_intent":
+                    intents[anchor_id] = EconomicIntent(candidate.assertion.id)
+    return intents
