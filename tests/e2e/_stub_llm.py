@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
+import hashlib
 import json
 import re
+import struct
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -108,6 +113,71 @@ def _flatten_prompt(messages: list[dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
+# A picture can carry the statement that the stubbed model reads off it, in a PNG text chunk. The answer then
+# depends on the bytes that reached the model: a journey that gets these rows back has had its picture read.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PICTURE_KEYWORD = b"stub-statement\x00"
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def picture_of_statement(statement: dict[str, Any], *, width: int = 64, height: int = 96) -> bytes:
+    """A grey PNG that carries ``statement`` for the stubbed model."""
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)  # 8-bit greyscale
+    pixels = b"".join(b"\x00" + bytes((x * y) % 256 for x in range(width)) for y in range(height))
+    return (
+        _PNG_SIGNATURE
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"tEXt", _PICTURE_KEYWORD + json.dumps(statement).encode("ascii"))
+        + _png_chunk(b"IDAT", zlib.compress(pixels))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _statement_in_picture(picture: bytes) -> dict[str, Any] | None:
+    if not picture.startswith(_PNG_SIGNATURE):
+        return None
+    offset = len(_PNG_SIGNATURE)
+    while offset + 8 <= len(picture):
+        (length,) = struct.unpack_from(">I", picture, offset)
+        kind, data = picture[offset + 4 : offset + 8], picture[offset + 8 : offset + 8 + length]
+        if kind == b"tEXt" and data.startswith(_PICTURE_KEYWORD):
+            return json.loads(data[len(_PICTURE_KEYWORD) :])
+        offset += 12 + length
+    return None
+
+
+def read_pictures(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The statement of the first picture of the request that carries one, with each row marked by its bytes."""
+    for msg in messages:
+        content = msg.get("content")
+        for item in content if isinstance(content, list) else []:
+            if not (isinstance(item, dict) and item.get("type") == "image_url"):
+                continue
+            url = str((item.get("image_url") or {}).get("url") or "")
+            header, _, payload = url.partition(",")
+            if not (header.startswith("data:image/") and header.endswith(";base64")):
+                continue
+            try:
+                picture = base64.b64decode(payload, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            statement = _statement_in_picture(picture)
+            if statement is None:
+                continue
+            seen = picture_mark(picture)
+            rows = [{**row, "description": f"{row['description']} {seen}"} for row in statement["transactions"]]
+            return {**statement, "transactions": rows}
+    return None
+
+
+def picture_mark(picture: bytes) -> str:
+    """What the stubbed model adds to each row it reads off a picture: a digest of the bytes it received."""
+    return f"[picture {hashlib.sha256(picture).hexdigest()[:12]}]"
+
+
 def _classify_row(row: dict[str, Any]) -> tuple[str, str]:
     desc = str(row.get("description") or "").lower()
     if "interest" in desc:
@@ -125,7 +195,7 @@ def _classify_row(row: dict[str, Any]) -> tuple[str, str]:
     )
 
 
-def build_stub_content(prompt_text: str) -> str:
+def build_stub_content(prompt_text: str, picture: dict[str, Any] | None = None) -> str:
     """Return structured JSON (extraction or classification) or chat text based on prompt context."""
     if "Classify each personal-finance transaction" in prompt_text:
         proposals: list[dict[str, Any]] = []
@@ -148,6 +218,12 @@ def build_stub_content(prompt_text: str) -> str:
         return json.dumps(proposals)
 
     if "financial statement parser" in prompt_text or "brokerage / securities statement parser" in prompt_text:
+        if picture is not None:
+            if "HEADER & BALANCES CHECK ONLY" in prompt_text:
+                return json.dumps({**picture, "transactions": []})
+            if "TRANSACTION ROWS EXTRACTION" in prompt_text:
+                return json.dumps({**picture, "opening_balance": None, "closing_balance": None})
+            return json.dumps(picture)
         mismatch = "MISMATCH" in prompt_text.upper()
         closing = "9999.00" if mismatch else "8709.21"
         base_meta: dict[str, Any] = {
@@ -214,7 +290,7 @@ class StubLlmHandler(BaseHTTPRequestHandler):
         model = str(body.get("model") or "glm-5.3-flash")
         messages = body.get("messages") if isinstance(body.get("messages"), list) else []
         prompt_text = _flatten_prompt(messages)
-        content_text = build_stub_content(prompt_text)
+        content_text = build_stub_content(prompt_text, read_pictures(messages))
 
         if not body.get("stream"):
             self._send_json(

@@ -118,6 +118,9 @@ async def verify_routes_and_auth_contract(
 @pytest.mark.e2e
 @pytest.mark.smoke
 @pytest.mark.prod_safe
+@pytest.mark.no_ledger_journey(
+    reason="Reads health and CORS headers without signing in", no_user=True
+)
 async def test_runtime_surface_health_dependencies_and_cors() -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
     async with httpx.AsyncClient(
@@ -131,6 +134,9 @@ async def test_runtime_surface_health_dependencies_and_cors() -> None:
 @pytest.mark.e2e
 @pytest.mark.smoke
 @pytest.mark.prod_safe
+@pytest.mark.no_ledger_journey(
+    reason="Reads public routes and checks that a wrong login is refused", no_user=True
+)
 async def test_runtime_surface_routes_and_auth_contract() -> None:
     app_url = TestConfig.APP_URL.rstrip("/")
     async with httpx.AsyncClient(

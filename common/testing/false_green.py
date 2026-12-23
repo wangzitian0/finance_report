@@ -48,11 +48,12 @@ test roots (``apps/backend/tests``, ``tests/e2e``, ``tests/tooling``).
     scheduled hook selects (see ``test_inventory``).
 
 ``journeys_with_a_broken_invariant``
-    Tests marked ``known_invariant_gap``: they pass although the books they
-    leave break a post-journey invariant, which the marker names exactly.
+    Integration and browser tests marked ``known_invariant_gap``: they pass
+    although the books they leave break a post-journey invariant, which the
+    marker names exactly.
 
-``integration_tests_without_the_books_check``
-    Tests marked ``no_ledger_journey``.
+``journeys_without_the_books_check``
+    Integration and browser tests marked ``no_ledger_journey``.
 
 Both list a ``pytest.param`` that carries the marker as its ``path:line``.
 """
@@ -77,7 +78,7 @@ COUNTERS = (
     "all_without_size_assertion",
     "e2e_tests_no_stage_runs",
     "journeys_with_a_broken_invariant",
-    "integration_tests_without_the_books_check",
+    "journeys_without_the_books_check",
 )
 
 _PATCH_CALLS = frozenset(
@@ -355,7 +356,7 @@ def all_without_size(tree: ast.Module) -> Iterator[ast.AST]:
 
 _EXEMPTIONS = {
     "journeys_with_a_broken_invariant": "known_invariant_gap",
-    "integration_tests_without_the_books_check": "no_ledger_journey",
+    "journeys_without_the_books_check": "no_ledger_journey",
 }
 
 

@@ -9,6 +9,7 @@ from tests.e2e._journey_helpers import get_url, setup_runner_page
 
 @pytest.mark.uc("UC-03")
 @pytest.mark.e2e
+@pytest.mark.no_ledger_journey(reason="Lists and creates accounts; it records no transaction")
 async def test_accounts_surface_and_balance_display(page: Page) -> None:
     await setup_runner_page(
         page,

@@ -10,6 +10,7 @@ DISPOSITION_POST_REFRESH_TIMEOUT_MS = 30000
 
 
 @pytest.mark.e2e
+@pytest.mark.no_ledger_journey(reason="Opens the empty reconciliation views; it records no transaction")
 async def test_reconciliation_workbench_surface_and_navigation(
     authenticated_page: Page,
 ) -> None:

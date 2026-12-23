@@ -17,6 +17,9 @@ async def _assert_no_horizontal_overflow(page: Page, *, route_label: str) -> Non
 
 @pytest.mark.e2e
 @pytest.mark.smoke
+@pytest.mark.no_ledger_journey(
+    reason="Checks the phone shell and cockpit; it records no transaction"
+)
 async def test_mobile_pixel7_shell_and_cockpit_live_stack(
     mobile_authenticated_page: Page,
 ) -> None:
@@ -66,6 +69,9 @@ async def test_mobile_pixel7_shell_and_cockpit_live_stack(
 
 @pytest.mark.e2e
 @pytest.mark.smoke
+@pytest.mark.no_ledger_journey(
+    reason="Checks that the phone routes render; it records no transaction"
+)
 async def test_mobile_pixel7_core_routes_no_overflow(
     mobile_authenticated_page: Page,
 ) -> None:
