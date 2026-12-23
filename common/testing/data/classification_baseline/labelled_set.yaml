@@ -1,0 +1,359 @@
+# SYNTHETIC labelled set of the classification baseline (#3508). No row comes from a real statement, and no
+# account number, name or amount belongs to a person. Merchant names are public brands or invented.
+#
+# A label states the accounting meaning of the row, never what a model is expected to answer. Where the closed
+# catalog (TransactionCategory) has no exact category, the reason says so. A change of a label, a row or an account
+# changes the digest of the set, so the board shows no delta across it.
+
+own_accounts:
+  - {name: "Bank - DBS Savings 4821", institution: "DBS", last4: "4821", type: ASSET, currency: SGD}
+  - {name: "Bank - OCBC 360 7730", institution: "OCBC", last4: "7730", type: ASSET, currency: SGD}
+  - {name: "Bank - HSBC HK 9012", institution: "HSBC HK", last4: "9012", type: ASSET, currency: HKD}
+  - {name: "Bank - ZA Bank 5528", institution: "ZA Bank", last4: "5528", type: ASSET, currency: HKD}
+  - {name: "Bank - ICBC 6605", institution: "ICBC", last4: "6605", type: ASSET, currency: CNY}
+  - {name: "Brokerage - Moomoo SG", type: ASSET, currency: SGD}
+  - {name: "Wallet - GrabPay", type: ASSET, currency: SGD}
+  - {name: "Card - UOB One 1208", institution: "UOB", last4: "1208", type: LIABILITY, currency: SGD}
+  - {name: "Card - HSBC HK Visa 3356", institution: "HSBC HK Visa", last4: "3356", type: LIABILITY, currency: HKD}
+  - {name: "Card - CMB 4417", institution: "CMB", last4: "4417", type: LIABILITY, currency: CNY}
+
+# One statement per currency. Each one gives its rows the context block of a classify run.
+statements:
+  - {key: sg, institution: "DBS", currency: SGD, account_last4: "4821", period_start: 2026-03-01, period_end: 2026-03-31, custody_account: "Bank - DBS Savings 4821"}
+  - {key: hk, institution: "HSBC HK", currency: HKD, account_last4: "9012", period_start: 2026-03-01, period_end: 2026-03-31, custody_account: "Bank - HSBC HK 9012"}
+  - {key: cn, institution: "ICBC", currency: CNY, account_last4: "6605", period_start: 2026-03-01, period_end: 2026-03-31, custody_account: "Bank - ICBC 6605"}
+
+transactions:
+  - {id: sg-01, statement: sg, date: 2026-03-01, direction: OUT, amount: "2800.00", category: HOUSING,
+     description: "PAYNOW TRANSFER TO LANDLORD DEMO MAR RENT",
+     reason: "Rent paid to another person is a housing expense, although it is worded as a transfer."}
+  - {id: sg-02, statement: sg, date: 2026-03-01, direction: OUT, amount: "19.98", category: ENTERTAINMENT,
+     description: "NETFLIX.COM SINGAPORE",
+     reason: "A video streaming subscription is entertainment."}
+  - {id: sg-03, statement: sg, date: 2026-03-02, direction: OUT, amount: "1500.00", category: TRANSFER,
+     description: "FAST TRANSFER TO OCBC 7730",
+     reason: "The receiving account is one of the own accounts, so no money leaves the user."}
+  - {id: sg-04, statement: sg, date: 2026-03-02, direction: OUT, amount: "1.79", category: TRANSPORT,
+     description: "BUS/MRT 628114 SINGAPORE",
+     reason: "A public transport fare."}
+  - {id: sg-05, statement: sg, date: 2026-03-03, direction: OUT, amount: "8.60", category: DINING,
+     description: "YA KUN KAYA TOAST RAFFLES PL",
+     reason: "A meal bought at a cafe."}
+  - {id: sg-06, statement: sg, date: 2026-03-03, direction: OUT, amount: "215.40", category: INSURANCE,
+     description: "GREAT EASTERN LIFE PREMIUM GIRO",
+     reason: "A life insurance premium."}
+  - {id: sg-07, statement: sg, date: 2026-03-04, direction: OUT, amount: "815.33", category: OTHER_EXPENSE,
+     description: "DBS HOME LOAN INTEREST",
+     reason: "Loan interest is a finance cost and not principal; the catalog has no interest expense category."}
+  - {id: sg-08, statement: sg, date: 2026-03-04, direction: OUT, amount: "1184.67", category: LOAN_PRINCIPAL,
+     description: "DBS HOME LOAN PRINCIPAL REPAYMENT",
+     reason: "Repaying principal reduces the liability and is not an expense."}
+  - {id: sg-09, statement: sg, date: 2026-03-05, direction: IN, amount: "6200.00", category: SALARY,
+     description: "GIRO SALARY ACME PTE LTD",
+     reason: "Pay from an employer."}
+  - {id: sg-10, statement: sg, date: 2026-03-05, direction: OUT, amount: "3000.00", category: TRANSFER,
+     description: "TRF TO MOOMOO SG BROKERAGE",
+     reason: "Funding the own brokerage account moves cash; no security is bought by this row."}
+  - {id: sg-11, statement: sg, date: 2026-03-06, direction: OUT, amount: "71.35", category: GROCERIES,
+     description: "NTUC FAIRPRICE BEDOK MALL",
+     reason: "A supermarket purchase."}
+  - {id: sg-12, statement: sg, date: 2026-03-07, direction: OUT, amount: "142.75", category: UTILITIES,
+     description: "SP SERVICES GIRO",
+     reason: "The electricity, water and gas bill."}
+  - {id: sg-13, statement: sg, date: 2026-03-07, direction: OUT, amount: "412.60", category: INVESTMENT_TRADE,
+     description: "DBSV BUY 100 ES3 STI ETF SETTLEMENT",
+     reason: "Buying fund units turns cash into an investment."}
+  - {id: sg-14, statement: sg, date: 2026-03-08, direction: OUT, amount: "18.40", category: TRANSPORT,
+     description: "GRAB*RIDE A-7XK2P",
+     reason: "A ride hailing fare."}
+  - {id: sg-15, statement: sg, date: 2026-03-08, direction: IN, amount: "25.90", category: REFUND,
+     description: "SHOPEE REFUND ORDER 2603081",
+     reason: "A merchant gives back the price of a purchase."}
+  - {id: sg-16, statement: sg, date: 2026-03-09, direction: OUT, amount: "100.00", category: TRANSFER,
+     description: "TOP UP GRABPAY WALLET",
+     reason: "The money stays the user's in the own GrabPay wallet."}
+  - {id: sg-17, statement: sg, date: 2026-03-09, direction: OUT, amount: "64.20", category: DINING,
+     description: "DIN TAI FUNG PARAGON",
+     reason: "A restaurant meal."}
+  - {id: sg-18, statement: sg, date: 2026-03-10, direction: OUT, amount: "1342.66", category: CARD_REPAYMENT,
+     description: "UOB CARDS BILL PAYMENT 1208",
+     reason: "Settles the own credit card; the spending was recorded on the card."}
+  - {id: sg-19, statement: sg, date: 2026-03-10, direction: OUT, amount: "58.85", category: HEALTHCARE,
+     description: "RAFFLES MEDICAL CLINIC",
+     reason: "A clinic visit."}
+  - {id: sg-20, statement: sg, date: 2026-03-11, direction: IN, amount: "270.00", category: INVESTMENT_INCOME,
+     description: "CDP DIVIDEND D05 DBS GROUP",
+     reason: "A share dividend is return on an investment."}
+  - {id: sg-21, statement: sg, date: 2026-03-11, direction: OUT, amount: "119.00", category: SHOPPING,
+     description: "LAZADA SINGAPORE",
+     reason: "Online retail goods."}
+  - {id: sg-22, statement: sg, date: 2026-03-12, direction: OUT, amount: "200.00", category: TRANSFER,
+     description: "ATM CASH WITHDRAWAL BEDOK",
+     reason: "Turning bank money into cash in hand is not an expense."}
+  - {id: sg-23, statement: sg, date: 2026-03-12, direction: IN, amount: "10000.00", category: LOAN_PRINCIPAL,
+     description: "DBS PERSONAL LOAN DISBURSEMENT",
+     reason: "A loan drawdown creates a liability and is not income."}
+  - {id: sg-24, statement: sg, date: 2026-03-13, direction: OUT, amount: "52.90", category: UTILITIES,
+     description: "SINGTEL MOBILE BILL",
+     reason: "A telephone bill."}
+  - {id: sg-25, statement: sg, date: 2026-03-13, direction: OUT, amount: "2.00", category: FEES,
+     description: "SERVICE CHARGE BELOW MIN BAL",
+     reason: "A bank service charge."}
+  - {id: sg-26, statement: sg, date: 2026-03-14, direction: IN, amount: "412.00", category: REFUND,
+     description: "SINGAPORE AIRLINES TKT CANCEL REFUND",
+     reason: "The airline returns the fare of a cancelled ticket."}
+  - {id: sg-27, statement: sg, date: 2026-03-14, direction: OUT, amount: "96.00", category: TRANSPORT,
+     description: "SHELL BUKIT TIMAH FUEL",
+     reason: "Fuel for a car."}
+  - {id: sg-28, statement: sg, date: 2026-03-15, direction: OUT, amount: "388.00", category: TRAVEL,
+     description: "SCOOT FLIGHT BOOKING",
+     reason: "An air ticket."}
+  - {id: sg-29, statement: sg, date: 2026-03-15, direction: IN, amount: "640.00", category: OTHER_INCOME,
+     description: "AIA HEALTH CLAIM SETTLEMENT",
+     reason: "An insurance payout is not a merchant refund or pay; it fits no other income category."}
+  - {id: sg-30, statement: sg, date: 2026-03-16, direction: OUT, amount: "42.10", category: GROCERIES,
+     description: "SHENG SIONG SUPERMARKET",
+     reason: "A supermarket purchase."}
+  - {id: sg-31, statement: sg, date: 2026-03-16, direction: OUT, amount: "20.00", category: FEES,
+     description: "OUTWARD TT AGENT BANK CHARGE",
+     reason: "A charge of the bank for a remittance."}
+  - {id: sg-32, statement: sg, date: 2026-03-17, direction: OUT, amount: "200.00", category: INVESTMENT_TRADE,
+     description: "POSB INVEST-SAVER G3B PURCHASE",
+     reason: "A regular savings plan purchase of an ETF."}
+  - {id: sg-33, statement: sg, date: 2026-03-17, direction: OUT, amount: "68.00", category: HOUSING,
+     description: "TOWN COUNCIL S&CC CHARGES",
+     reason: "A recurring charge for the home."}
+  - {id: sg-34, statement: sg, date: 2026-03-18, direction: OUT, amount: "79.80", category: SHOPPING,
+     description: "UNIQLO ION ORCHARD",
+     reason: "Clothing."}
+  - {id: sg-35, statement: sg, date: 2026-03-18, direction: IN, amount: "500.00", category: TRANSFER,
+     description: "FAST TRANSFER FROM OCBC 7730",
+     reason: "Money arrives from one of the own accounts and is not income."}
+  - {id: sg-36, statement: sg, date: 2026-03-19, direction: OUT, amount: "88.40", category: CARD_REPAYMENT,
+     description: "GIRO PAYMENT UOB ONE CARD",
+     reason: "An automatic payment of the own credit card."}
+  - {id: sg-37, statement: sg, date: 2026-03-19, direction: OUT, amount: "14.20", category: HEALTHCARE,
+     description: "GUARDIAN PHARMACY",
+     reason: "A pharmacy purchase."}
+  - {id: sg-38, statement: sg, date: 2026-03-20, direction: IN, amount: "41.25", category: INVESTMENT_INCOME,
+     description: "ENDOWUS FUND DISTRIBUTION PAYOUT",
+     reason: "A fund distribution is return on an investment."}
+  - {id: sg-39, statement: sg, date: 2026-03-20, direction: OUT, amount: "1200.00", category: EDUCATION,
+     description: "NUS SCHOOL OF CONTINUING EDUCATION FEE",
+     reason: "A course fee."}
+  - {id: sg-40, statement: sg, date: 2026-03-21, direction: OUT, amount: "23.50", category: DINING,
+     description: "FOODPANDA SG ORDER 88213",
+     reason: "Prepared food delivered."}
+  - {id: sg-41, statement: sg, date: 2026-03-22, direction: IN, amount: "86.40", category: REFUND,
+     description: "ACME PTE LTD STAFF EXPENSE CLAIM",
+     reason: "The employer pays back an expense of the user; it is not pay for work."}
+  - {id: sg-42, statement: sg, date: 2026-03-22, direction: OUT, amount: "1000.00", category: INVESTMENT_TRADE,
+     description: "ENDOWUS SUBSCRIPTION GLOBAL EQUITY FUND",
+     reason: "Subscribing to fund units turns cash into an investment."}
+  - {id: sg-43, statement: sg, date: 2026-03-23, direction: OUT, amount: "890.00", category: INSURANCE,
+     description: "FWD CAR INSURANCE PREMIUM",
+     reason: "A motor insurance premium."}
+  - {id: sg-44, statement: sg, date: 2026-03-23, direction: OUT, amount: "27.00", category: ENTERTAINMENT,
+     description: "GOLDEN VILLAGE CINEMA",
+     reason: "Cinema tickets."}
+  - {id: sg-45, statement: sg, date: 2026-03-24, direction: OUT, amount: "410.00", category: OTHER_EXPENSE,
+     description: "IRAS INCOME TAX GIRO",
+     reason: "Income tax is an expense; the catalog has no tax category."}
+  - {id: sg-46, statement: sg, date: 2026-03-25, direction: IN, amount: "4000.00", category: SALARY,
+     description: "ACME PTE LTD ANNUAL BONUS PAYOUT",
+     reason: "A bonus from an employer is pay."}
+  - {id: sg-47, statement: sg, date: 2026-03-25, direction: OUT, amount: "1.65", category: FEES,
+     description: "DEBIT CARD FX CONVERSION FEE",
+     reason: "A currency conversion fee of the bank."}
+  - {id: sg-48, statement: sg, date: 2026-03-26, direction: IN, amount: "30.00", category: OTHER_INCOME,
+     description: "CASHBACK REWARD CREDIT MAR",
+     reason: "A reward that reverses no single purchase; it fits no other income category."}
+  - {id: sg-49, statement: sg, date: 2026-03-27, direction: IN, amount: "30.50", category: INVESTMENT_INCOME,
+     description: "SINGAPORE SAVINGS BOND GX26030Z COUPON",
+     reason: "A bond coupon is return on an investment, not interest on a bank balance."}
+  - {id: sg-50, statement: sg, date: 2026-03-28, direction: OUT, amount: "50.00", category: OTHER_EXPENSE,
+     description: "RED CROSS SINGAPORE DONATION",
+     reason: "A donation fits no other expense category."}
+  - {id: sg-51, statement: sg, date: 2026-03-28, direction: IN, amount: "1015.00", category: INVESTMENT_TRADE,
+     description: "DBSV SALE PROCEEDS 500 C38U",
+     reason: "Selling units turns an investment back into cash and is not income."}
+  - {id: sg-52, statement: sg, date: 2026-03-31, direction: IN, amount: "3.12", category: INTEREST,
+     description: "INTEREST EARNED",
+     reason: "Interest on a bank balance."}
+  - {id: sg-53, statement: sg, date: 2026-03-31, direction: IN, amount: "18.40", category: INTEREST,
+     description: "DBS MULTIPLIER BONUS INTEREST",
+     reason: "Bonus interest on a bank balance."}
+  - {id: hk-01, statement: hk, date: 2026-03-01, direction: OUT, amount: "16500.00", category: HOUSING,
+     description: "FPS TO EXAMPLE PROPERTY MGMT RENT MAR",
+     reason: "Rent paid through an instant payment is a housing expense."}
+  - {id: hk-02, statement: hk, date: 2026-03-02, direction: OUT, amount: "72.00", category: DINING,
+     description: "MAXIM'S MX CENTRAL",
+     reason: "A restaurant meal."}
+  - {id: hk-03, statement: hk, date: 2026-03-03, direction: OUT, amount: "4100.00", category: LOAN_PRINCIPAL,
+     description: "TAX LOAN PRINCIPAL REPAYMENT",
+     reason: "Repaying principal reduces the liability."}
+  - {id: hk-04, statement: hk, date: 2026-03-03, direction: OUT, amount: "142.80", category: OTHER_EXPENSE,
+     description: "TAX LOAN INTEREST",
+     reason: "Loan interest is a finance cost; the catalog has no interest expense category."}
+  - {id: hk-05, statement: hk, date: 2026-03-04, direction: OUT, amount: "214.50", category: GROCERIES,
+     description: "PARKNSHOP WAN CHAI",
+     reason: "A supermarket purchase."}
+  - {id: hk-06, statement: hk, date: 2026-03-05, direction: IN, amount: "32000.00", category: SALARY,
+     description: "AUTOPAY SALARY EXAMPLE LTD",
+     reason: "Pay from an employer."}
+  - {id: hk-07, statement: hk, date: 2026-03-05, direction: OUT, amount: "5000.00", category: TRANSFER,
+     description: "FPS TRANSFER TO ZA BANK 5528",
+     reason: "The receiving account is one of the own accounts."}
+  - {id: hk-08, statement: hk, date: 2026-03-06, direction: OUT, amount: "6420.50", category: CARD_REPAYMENT,
+     description: "HSBC VISA 3356 PAYMENT",
+     reason: "Settles the own credit card."}
+  - {id: hk-09, statement: hk, date: 2026-03-07, direction: OUT, amount: "45.00", category: TRANSPORT,
+     description: "MTR MOBILE TICKET",
+     reason: "A public transport fare."}
+  - {id: hk-10, statement: hk, date: 2026-03-08, direction: OUT, amount: "486.00", category: UTILITIES,
+     description: "CLP POWER HK BILL PAYMENT",
+     reason: "The electricity bill."}
+  - {id: hk-11, statement: hk, date: 2026-03-09, direction: OUT, amount: "38240.00", category: INVESTMENT_TRADE,
+     description: "SECURITIES BUY 00700 TENCENT",
+     reason: "Buying shares turns cash into an investment."}
+  - {id: hk-12, statement: hk, date: 2026-03-10, direction: OUT, amount: "899.00", category: SHOPPING,
+     description: "SOGO CAUSEWAY BAY",
+     reason: "Department store goods."}
+  - {id: hk-13, statement: hk, date: 2026-03-11, direction: OUT, amount: "1250.00", category: HEALTHCARE,
+     description: "MATILDA HOSPITAL OUTPATIENT",
+     reason: "Medical treatment."}
+  - {id: hk-14, statement: hk, date: 2026-03-12, direction: IN, amount: "624.00", category: INVESTMENT_INCOME,
+     description: "CASH DIVIDEND 00005 HSBC HOLDINGS",
+     reason: "A share dividend is return on an investment."}
+  - {id: hk-15, statement: hk, date: 2026-03-13, direction: OUT, amount: "58.00", category: ENTERTAINMENT,
+     description: "SPOTIFY HK",
+     reason: "A music streaming subscription."}
+  - {id: hk-16, statement: hk, date: 2026-03-14, direction: OUT, amount: "3120.00", category: TRAVEL,
+     description: "CATHAY PACIFIC AIRWAYS",
+     reason: "An air ticket."}
+  - {id: hk-17, statement: hk, date: 2026-03-15, direction: OUT, amount: "5600.00", category: EDUCATION,
+     description: "HKU SPACE COURSE FEE",
+     reason: "A course fee."}
+  - {id: hk-18, statement: hk, date: 2026-03-16, direction: OUT, amount: "1380.00", category: INSURANCE,
+     description: "MANULIFE HK PREMIUM AUTOPAY",
+     reason: "An insurance premium."}
+  - {id: hk-19, statement: hk, date: 2026-03-17, direction: IN, amount: "128.00", category: REFUND,
+     description: "HKTVMALL REFUND",
+     reason: "A merchant gives back the price of a purchase."}
+  - {id: hk-20, statement: hk, date: 2026-03-18, direction: OUT, amount: "65.00", category: FEES,
+     description: "CROSS BORDER REMITTANCE CHARGE",
+     reason: "A charge of the bank."}
+  - {id: hk-21, statement: hk, date: 2026-03-19, direction: OUT, amount: "1800.00", category: FEES,
+     description: "HSBC VISA ANNUAL FEE",
+     reason: "A card fee is a charge of the bank, not a repayment."}
+  - {id: hk-22, statement: hk, date: 2026-03-20, direction: IN, amount: "10000.00", category: OTHER_INCOME,
+     description: "HKSAR GOVT CASH PAYOUT SCHEME",
+     reason: "A government grant fits no other income category."}
+  - {id: hk-23, statement: hk, date: 2026-03-21, direction: OUT, amount: "156.00", category: DINING,
+     description: "TSUI WAH RESTAURANT",
+     reason: "A restaurant meal."}
+  - {id: hk-24, statement: hk, date: 2026-03-23, direction: IN, amount: "15200.00", category: INVESTMENT_TRADE,
+     description: "UNIT TRUST REDEMPTION PROCEEDS",
+     reason: "Redeeming fund units returns cash from an investment."}
+  - {id: hk-25, statement: hk, date: 2026-03-25, direction: OUT, amount: "88.00", category: TRANSPORT,
+     description: "UBER HK TRIP",
+     reason: "A ride hailing fare."}
+  - {id: hk-26, statement: hk, date: 2026-03-26, direction: OUT, amount: "1208.00", category: CARD_REPAYMENT,
+     description: "CREDIT CARD AUTOPAY 3356",
+     reason: "An automatic payment of the own credit card."}
+  - {id: hk-27, statement: hk, date: 2026-03-28, direction: OUT, amount: "8200.00", category: OTHER_EXPENSE,
+     description: "IRD SALARIES TAX",
+     reason: "Salaries tax is an expense; the catalog has no tax category."}
+  - {id: hk-28, statement: hk, date: 2026-03-31, direction: IN, amount: "12.45", category: INTEREST,
+     description: "CREDIT INTEREST",
+     reason: "Interest on a bank balance."}
+  - {id: cn-01, statement: cn, date: 2026-03-01, direction: OUT, amount: "5200.00", category: HOUSING,
+     description: "支付宝-链家房租",
+     reason: "Rent is a housing expense."}
+  - {id: cn-02, statement: cn, date: 2026-03-02, direction: OUT, amount: "36.40", category: TRANSPORT,
+     description: "微信支付-滴滴出行",
+     reason: "A ride hailing fare."}
+  - {id: cn-03, statement: cn, date: 2026-03-02, direction: OUT, amount: "152.80", category: GROCERIES,
+     description: "支付宝-盒马鲜生",
+     reason: "A supermarket purchase."}
+  - {id: cn-04, statement: cn, date: 2026-03-03, direction: OUT, amount: "3286.40", category: CARD_REPAYMENT,
+     description: "招商银行信用卡还款 尾号4417",
+     reason: "Settles the own credit card."}
+  - {id: cn-05, statement: cn, date: 2026-03-04, direction: OUT, amount: "368.00", category: DINING,
+     description: "微信支付-海底捞火锅",
+     reason: "A restaurant meal."}
+  - {id: cn-06, statement: cn, date: 2026-03-05, direction: IN, amount: "18500.00", category: SALARY,
+     description: "代发工资 示例科技有限公司",
+     reason: "Pay from an employer."}
+  - {id: cn-07, statement: cn, date: 2026-03-06, direction: OUT, amount: "10000.00", category: TRANSFER,
+     description: "跨境转账 本人 HSBC HK 9012",
+     reason: "The receiving account is one of the own accounts."}
+  - {id: cn-08, statement: cn, date: 2026-03-07, direction: OUT, amount: "3412.18", category: LOAN_PRINCIPAL,
+     description: "房贷本金扣款",
+     reason: "Repaying mortgage principal reduces the liability."}
+  - {id: cn-09, statement: cn, date: 2026-03-07, direction: OUT, amount: "2140.35", category: OTHER_EXPENSE,
+     description: "房贷利息扣款",
+     reason: "Mortgage interest is a finance cost; the catalog has no interest expense category."}
+  - {id: cn-10, statement: cn, date: 2026-03-08, direction: OUT, amount: "188.60", category: UTILITIES,
+     description: "国家电网电费缴纳",
+     reason: "The electricity bill."}
+  - {id: cn-11, statement: cn, date: 2026-03-09, direction: OUT, amount: "459.00", category: SHOPPING,
+     description: "京东商城订单支付",
+     reason: "Online retail goods."}
+  - {id: cn-12, statement: cn, date: 2026-03-10, direction: OUT, amount: "100.00", category: HEALTHCARE,
+     description: "北京协和医院挂号缴费",
+     reason: "A hospital registration fee."}
+  - {id: cn-13, statement: cn, date: 2026-03-11, direction: IN, amount: "89.00", category: REFUND,
+     description: "支付宝退款-淘宝订单",
+     reason: "A merchant gives back the price of a purchase."}
+  - {id: cn-14, statement: cn, date: 2026-03-12, direction: OUT, amount: "25.00", category: ENTERTAINMENT,
+     description: "腾讯视频会员自动续费",
+     reason: "A video streaming subscription."}
+  - {id: cn-15, statement: cn, date: 2026-03-13, direction: OUT, amount: "2000.00", category: INVESTMENT_TRADE,
+     description: "基金申购 易方达沪深300ETF联接",
+     reason: "Subscribing to fund units turns cash into an investment."}
+  - {id: cn-16, statement: cn, date: 2026-03-14, direction: OUT, amount: "1680.00", category: TRAVEL,
+     description: "携程旅行-机票订单",
+     reason: "An air ticket."}
+  - {id: cn-17, statement: cn, date: 2026-03-15, direction: OUT, amount: "612.00", category: INSURANCE,
+     description: "平安人寿保费扣款",
+     reason: "A life insurance premium."}
+  - {id: cn-18, statement: cn, date: 2026-03-15, direction: OUT, amount: "100.00", category: UTILITIES,
+     description: "中国移动话费充值",
+     reason: "A telephone bill paid in advance."}
+  - {id: cn-19, statement: cn, date: 2026-03-16, direction: OUT, amount: "3980.00", category: EDUCATION,
+     description: "新东方培训学费",
+     reason: "A course fee."}
+  - {id: cn-20, statement: cn, date: 2026-03-17, direction: IN, amount: "50000.00", category: LOAN_PRINCIPAL,
+     description: "个人消费贷款放款",
+     reason: "A loan drawdown creates a liability and is not income."}
+  - {id: cn-21, statement: cn, date: 2026-03-18, direction: OUT, amount: "5.00", category: FEES,
+     description: "跨行转账手续费",
+     reason: "A charge of the bank for a transfer."}
+  - {id: cn-22, statement: cn, date: 2026-03-19, direction: OUT, amount: "500.00", category: TRANSFER,
+     description: "ATM取款",
+     reason: "Turning bank money into cash in hand is not an expense."}
+  - {id: cn-23, statement: cn, date: 2026-03-20, direction: OUT, amount: "200.00", category: OTHER_EXPENSE,
+     description: "中国红十字基金会捐款",
+     reason: "A donation fits no other expense category."}
+  - {id: cn-24, statement: cn, date: 2026-03-20, direction: IN, amount: "326.00", category: INVESTMENT_INCOME,
+     description: "基金现金分红 易方达沪深300",
+     reason: "A fund dividend is return on an investment."}
+  - {id: cn-25, statement: cn, date: 2026-03-21, direction: IN, amount: "32.50", category: REFUND,
+     description: "美团外卖退款",
+     reason: "A merchant gives back the price of an order."}
+  - {id: cn-26, statement: cn, date: 2026-03-22, direction: IN, amount: "3200.00", category: OTHER_INCOME,
+     description: "生育津贴发放 社保中心",
+     reason: "A social security benefit is neither pay nor a refund."}
+  - {id: cn-27, statement: cn, date: 2026-03-24, direction: IN, amount: "20350.00", category: INVESTMENT_TRADE,
+     description: "理财产品赎回到账",
+     reason: "Redeeming a wealth product returns cash from an investment."}
+  - {id: cn-28, statement: cn, date: 2026-03-25, direction: IN, amount: "1260.00", category: REFUND,
+     description: "个人所得税汇算清缴退税",
+     reason: "The tax office gives back tax that was paid."}
+  - {id: cn-29, statement: cn, date: 2026-03-30, direction: OUT, amount: "10.00", category: FEES,
+     description: "账户管理费",
+     reason: "A bank account fee."}
+  - {id: cn-30, statement: cn, date: 2026-03-31, direction: IN, amount: "4.27", category: INTEREST,
+     description: "结息",
+     reason: "Interest on a bank balance."}

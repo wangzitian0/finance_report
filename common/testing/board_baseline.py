@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 ARTIFACT = "test-board"
-MEMBERS = ("uc_report.json", "false_green.json")
+MEMBERS = ("uc_report.json", "false_green.json", "classification_report.json")
 WORKFLOW = "ci.yml"
 RUNS_SEARCHED = 30
 
