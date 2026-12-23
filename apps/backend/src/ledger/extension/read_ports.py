@@ -773,23 +773,24 @@ async def list_unreconciled_journal_candidates(
     start_date: date,
     end_date: date,
     exclude_entry_ids_query: Select[tuple[UUID]],
+    source_types: Sequence[JournalEntrySourceType] | None = None,
 ) -> list[JournalEntryView]:
-    """Return unreconciled, unclaimed journal entry views, without void reversals, with lines and line accounts."""
-    rows = (
-        (
-            await db.execute(
-                select(JournalEntry)
-                .where(JournalEntry.user_id == user_id)
-                .where(JournalEntry.entry_date.between(start_date, end_date))
-                .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
-                .where(not_void_reversal_filter(JournalEntry))
-                .where(JournalEntry.id.notin_(exclude_entry_ids_query))
-                .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
-            )
-        )
-        .scalars()
-        .all()
+    """Return unreconciled, unclaimed journal entry views, without void reversals, with lines and line accounts.
+
+    ``source_types`` keeps only entries from those sources; None keeps every source.
+    """
+    query = (
+        select(JournalEntry)
+        .where(JournalEntry.user_id == user_id)
+        .where(JournalEntry.entry_date.between(start_date, end_date))
+        .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
+        .where(not_void_reversal_filter(JournalEntry))
+        .where(JournalEntry.id.notin_(exclude_entry_ids_query))
+        .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
     )
+    if source_types is not None:
+        query = query.where(JournalEntry.source_type.in_(source_types))
+    rows = (await db.execute(query)).scalars().all()
     return [_to_journal_entry_view(row, include_lines=True, include_line_accounts=True) for row in rows]
 
 
