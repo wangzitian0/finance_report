@@ -24,10 +24,16 @@ CONFUSION_COLUMNS = (*NON_PNL, PNL, NONE)
 
 def percent(part: int, whole: int) -> str:
     """``part`` of ``whole`` as a percentage with one decimal."""
-    return str((Decimal(part) * 100 / Decimal(whole)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return str(
+        (Decimal(part) * 100 / Decimal(whole)).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+    )
 
 
-def score(pairs: Sequence[tuple[str, str | None]], catalog: Sequence[str]) -> dict[str, Any]:
+def score(
+    pairs: Sequence[tuple[str, str | None]], catalog: Sequence[str]
+) -> dict[str, Any]:
     """Return the counts of one measurement.
 
     ``non_pnl_confusion[label][answer]`` counts rows. Its last row holds the income and expense rows,
@@ -36,7 +42,9 @@ def score(pairs: Sequence[tuple[str, str | None]], catalog: Sequence[str]) -> di
     if not pairs:
         raise ValueError("no rows to score")
     known = frozenset(catalog)
-    per_category = {category: {"labelled": 0, "correct": 0, "answered": 0} for category in catalog}
+    per_category = {
+        category: {"labelled": 0, "correct": 0, "answered": 0} for category in catalog
+    }
     confusion = {row: dict.fromkeys(CONFUSION_COLUMNS, 0) for row in CONFUSION_ROWS}
     correct = no_answer = off_catalog = other_answered = other_wrong = 0
     for label, answer in pairs:

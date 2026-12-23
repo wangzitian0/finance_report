@@ -1,12 +1,14 @@
 """The classification baseline of the test board (#3508, slice 2).
 
-Three things are checked: the scorer against values worked out by hand, the synthetic labelled set
-as data, and the record / replay / report path. That path runs against a local stub server in a
+Four things are checked: the scorer against values worked out by hand, the synthetic labelled set
+as data, the statement context against the code of production, and the record / replay / report path. That path runs against a local stub server in a
 temporary directory. Its replies are test input, not a measurement of any model.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import sys
 import threading
@@ -15,6 +17,8 @@ from collections.abc import Iterator
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -79,12 +83,32 @@ def test_the_scorer_matches_values_worked_out_by_hand() -> None:
         ("REFUND", "OTHER_INCOME"),  # wrong, into an other bucket
     ]
     score = classification_score.score(pairs, CATALOG)
-    assert (score["total"], score["correct"], score["accuracy_percent"]) == (10, 3, "30.0")
+    assert (score["total"], score["correct"], score["accuracy_percent"]) == (
+        10,
+        3,
+        "30.0",
+    )
     assert (score["no_answer"], score["off_catalog"]) == (1, 1)
-    assert score["per_category"]["TRANSFER"] == {"labelled": 2, "correct": 1, "answered": 1}
-    assert score["per_category"]["OTHER_EXPENSE"] == {"labelled": 2, "correct": 1, "answered": 3}
-    assert score["per_category"]["SALARY"] == {"labelled": 1, "correct": 1, "answered": 1}
-    assert score["per_category"]["GROCERIES"] == {"labelled": 0, "correct": 0, "answered": 0}
+    assert score["per_category"]["TRANSFER"] == {
+        "labelled": 2,
+        "correct": 1,
+        "answered": 1,
+    }
+    assert score["per_category"]["OTHER_EXPENSE"] == {
+        "labelled": 2,
+        "correct": 1,
+        "answered": 3,
+    }
+    assert score["per_category"]["SALARY"] == {
+        "labelled": 1,
+        "correct": 1,
+        "answered": 1,
+    }
+    assert score["per_category"]["GROCERIES"] == {
+        "labelled": 0,
+        "correct": 0,
+        "answered": 0,
+    }
     empty = dict.fromkeys(classification_score.CONFUSION_COLUMNS, 0)
     assert score["non_pnl_confusion"] == {
         "TRANSFER": {**empty, "TRANSFER": 1, "INVESTMENT_TRADE": 1},
@@ -104,7 +128,9 @@ def test_the_scorer_refuses_an_empty_set() -> None:
 
 def test_the_scorer_and_the_product_name_the_same_groups() -> None:
     assert set(classification_score.NON_PNL) == {c.value for c in NON_PNL_CATEGORIES}
-    assert set(classification_score.OTHER_BUCKETS) == {c.value for c in REVIEW_ONLY_CATEGORIES}
+    assert set(classification_score.OTHER_BUCKETS) == {
+        c.value for c in REVIEW_ONLY_CATEGORIES
+    }
 
 
 # --- the labelled set --------------------------------------------------------
@@ -121,12 +147,16 @@ def test_the_labelled_set_covers_every_category_with_a_reason_each() -> None:
     assert Counter(row.category for row in rows) == LABEL_COUNTS
     assert set(LABEL_COUNTS) == set(CATALOG)
     assert len({row.id for row in rows}) == TOTAL
-    assert len({(row.statement, row.description, row.direction) for row in rows}) == TOTAL
+    assert (
+        len({(row.statement, row.description, row.direction) for row in rows}) == TOTAL
+    )
     for row in rows:
         assert row.reason.strip() and "\n" not in row.reason, row.id
         assert isinstance(row.amount, Decimal) and row.amount > 0, row.id
         # A label must be one that the product can book for this direction.
-        assert category_fits_direction(TransactionCategory(row.category), row.direction_value), row.id
+        assert category_fits_direction(
+            TransactionCategory(row.category), row.direction_value
+        ), row.id
 
 
 def test_each_statement_holds_its_own_currency_and_period() -> None:
@@ -136,7 +166,9 @@ def test_each_statement_holds_its_own_currency_and_period() -> None:
         rows = labelled.rows_of(statement.key)
         assert rows, statement.key
         assert [r.date for r in rows] == sorted(r.date for r in rows)
-        assert all(statement.period_start <= r.date <= statement.period_end for r in rows)
+        assert all(
+            statement.period_start <= r.date <= statement.period_end for r in rows
+        )
         assert statement.custody_account in {a.name for a in labelled.own_accounts}
 
 
@@ -152,6 +184,64 @@ def test_the_context_lists_own_accounts_in_the_order_of_their_names() -> None:
     assert "Brokerage - Moomoo SG (ASSET, SGD)" in context.own_accounts
 
 
+@pytest.mark.parametrize("key", ["sg", "hk", "cn"])
+def test_the_baseline_context_is_the_context_of_a_classify_run(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """The code of production builds the context from the synthetic accounts.
+
+    Its three database reads answer from the labelled set; the accounts come back in the
+    order of their names, as the query of production asks.
+    """
+    from src.extraction.extension import statement_classification_run as run
+    from src.ledger import AccountType
+
+    labelled = _labelled()
+    [wanted] = [s for s in labelled.statements if s.key == key]
+    accounts = {
+        own.name: SimpleNamespace(
+            id=uuid4(), name=own.name, type=AccountType(own.type), currency=own.currency
+        )
+        for own in labelled.own_accounts
+    }
+    bindings = [
+        SimpleNamespace(
+            account_id=accounts[own.name].id,
+            institution=own.institution,
+            account_last4=own.last4,
+        )
+        for own in labelled.own_accounts
+        if own.institution
+    ]
+
+    async def account_by_id(_session, account_id):
+        return next(a for a in accounts.values() if a.id == account_id)
+
+    async def custody_accounts(_session, *, user_id, limit):
+        return [accounts[name] for name in sorted(accounts)][:limit]
+
+    class _Session:
+        async def execute(self, _query):
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: bindings)
+            )
+
+    monkeypatch.setattr(run, "get_account_by_id", account_by_id)
+    monkeypatch.setattr(run, "list_active_custody_accounts", custody_accounts)
+    statement = SimpleNamespace(
+        institution=wanted.institution,
+        currency=wanted.currency,
+        account_last4=wanted.account_last4,
+        period_start=wanted.period_start,
+        period_end=wanted.period_end,
+        account_id=accounts[wanted.custody_account].id,
+    )
+
+    built = asyncio.run(run._build_statement_context(_Session(), statement, uuid4()))
+
+    assert built == report_tool.statement_context(labelled, key)
+
+
 # --- record, replay, report --------------------------------------------------
 
 
@@ -164,8 +254,14 @@ class _Stub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(body)
-        if self.server.status != 200:
-            self.send_response(self.server.status)
+        fault = self.server.fault(body)
+        if (
+            fault == "drop"
+        ):  # close the connection with no response, as a lost connection does
+            self.close_connection = True
+            return
+        if fault:
+            self.send_response(fault)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", "2")
             self.end_headers()
@@ -173,9 +269,21 @@ class _Stub(BaseHTTPRequestHandler):
             return
         category, confidence = self.server.answer(body)
         prompt = body["messages"][-1]["content"]
-        rows = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index": ')]
+        rows = [
+            json.loads(line)
+            for line in prompt.splitlines()
+            if line.startswith('{"index": ')
+        ]
         text = json.dumps(
-            [{"index": r["index"], "category": category, "confidence": confidence, "reason": "stub"} for r in rows]
+            [
+                {
+                    "index": r["index"],
+                    "category": category,
+                    "confidence": confidence,
+                    "reason": "stub",
+                }
+                for r in rows
+            ]
         )
         frames = [
             {"delta": {"role": "assistant", "content": text}, "finish_reason": None},
@@ -206,7 +314,7 @@ class _Stub(BaseHTTPRequestHandler):
 @pytest.fixture
 def stub() -> Iterator[ThreadingHTTPServer]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
-    server.requests, server.status = [], 200
+    server.requests, server.fault = [], lambda _body: None
     server.answer = lambda _body: ("DINING", 90)
     server.url = f"http://127.0.0.1:{server.server_address[1]}/v1"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -216,20 +324,40 @@ def stub() -> Iterator[ThreadingHTTPServer]:
     server.server_close()
 
 
-def _report(tmp_path: Path, recording: Path, *extra: str, base_url: str | None = None) -> tuple[dict, str]:
-    out, page = tmp_path / "classification_report.json", tmp_path / "classification_report.md"
-    argv = ["--root", str(ROOT), "--recording", str(recording), "--json", str(out), "--markdown", str(page), *extra]
+def _report(
+    tmp_path: Path, recording: Path, *extra: str, base_url: str | None = None
+) -> tuple[dict, str]:
+    out, page = (
+        tmp_path / "classification_report.json",
+        tmp_path / "classification_report.md",
+    )
+    argv = [
+        "--root",
+        str(ROOT),
+        "--recording",
+        str(recording),
+        "--json",
+        str(out),
+        "--markdown",
+        str(page),
+        *extra,
+    ]
     assert report_tool.main(argv, base_url=base_url) == 0
     return json.loads(out.read_text()), page.read_text()
 
 
-def test_without_a_recording_the_board_says_pending_and_shows_no_number(tmp_path: Path) -> None:
+def test_without_a_recording_the_board_says_pending_and_shows_no_number(
+    tmp_path: Path,
+) -> None:
     report, page = _report(tmp_path, tmp_path / "recording.yaml")
     assert report["status"] == "pending_recording"
     assert report["score"] is None and report["last_measured"] is None
     assert "pending recording" in page and "%" not in page
     assert report_tool.RECORD_COMMAND in page
-    assert report["prompt_template_version"] == templates.CLASSIFICATION_PROMPT_TEMPLATE_VERSION
+    assert (
+        report["prompt_template_version"]
+        == templates.CLASSIFICATION_PROMPT_TEMPLATE_VERSION
+    )
     assert report["labelled_rows"] == TOTAL
 
 
@@ -238,7 +366,13 @@ def test_a_recording_replays_to_the_score_with_no_server_and_no_key(
 ) -> None:
     recording = tmp_path / "recording.yaml"
     monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"], base_url=stub.url) == 0
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"],
+            base_url=stub.url,
+        )
+        == 0
+    )
     text = recording.read_text()
     assert "stub-key-not-real" not in text
     # The path of production: one statement context per prompt, and a high-effort pass over the hard rows.
@@ -252,22 +386,40 @@ def test_a_recording_replays_to_the_score_with_no_server_and_no_key(
     report, page = _report(tmp_path, recording, base_url=stub.url)
     assert report["status"] == "measured"
     # The stub answered DINING for every row, and 6 rows are labelled DINING.
-    assert (report["score"]["correct"], report["score"]["total"], report["score"]["accuracy_percent"]) == (
+    assert (
+        report["score"]["correct"],
+        report["score"]["total"],
+        report["score"]["accuracy_percent"],
+    ) == (
         6,
         TOTAL,
         "5.4",
     )
-    assert report["score"]["per_category"]["DINING"] == {"labelled": 6, "correct": 6, "answered": TOTAL}
+    assert report["score"]["per_category"]["DINING"] == {
+        "labelled": 6,
+        "correct": 6,
+        "answered": TOTAL,
+    }
     assert "6 of 111 (5.4%)" in page
     assert report["last_measured"]["correct"] == 6
 
 
-def test_the_answers_of_the_high_effort_pass_count(tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_answers_of_the_high_effort_pass_count(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every first answer is unsure, so every row is hard. Production re-asks up to 40 rows of a statement."""
-    stub.answer = lambda body: ("TRANSFER", 99) if body.get("reasoning_effort") == "high" else ("DINING", 50)
+    stub.answer = lambda body: (
+        ("TRANSFER", 99) if body.get("reasoning_effort") == "high" else ("DINING", 50)
+    )
     recording = tmp_path / "recording.yaml"
     monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"], base_url=stub.url) == 0
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"],
+            base_url=stub.url,
+        )
+        == 0
+    )
     report, _ = _report(tmp_path, recording, base_url=stub.url)
     # The statements hold 53, 28 and 30 rows: 40 + 28 + 30 are asked again.
     assert report["score"]["per_category"]["TRANSFER"]["answered"] == 98
@@ -279,13 +431,23 @@ def test_a_changed_prompt_makes_the_recording_stale_and_shows_the_last_number(
 ) -> None:
     recording = tmp_path / "recording.yaml"
     monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"], base_url=stub.url) == 0
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"],
+            base_url=stub.url,
+        )
+        == 0
+    )
     before, _ = _report(tmp_path, recording, base_url=stub.url)
     previous = tmp_path / "previous.json"
     previous.write_text(json.dumps(before))
 
-    monkeypatch.setattr(templates, "OTHER_BUCKET_GUIDANCE", " Prefer a specific category. ")
-    report, page = _report(tmp_path, recording, "--previous", str(previous), base_url=stub.url)
+    monkeypatch.setattr(
+        templates, "OTHER_BUCKET_GUIDANCE", " Prefer a specific category. "
+    )
+    report, page = _report(
+        tmp_path, recording, "--previous", str(previous), base_url=stub.url
+    )
     assert report["status"] == "stale_recording" and report["score"] is None
     assert "recording is stale" in page
     # The number of the earlier run stays visible, named with its version. It is not the number of this prompt.
@@ -299,46 +461,138 @@ def test_the_delta_compares_two_measurements_of_the_same_set(
 ) -> None:
     recording = tmp_path / "recording.yaml"
     monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"], base_url=stub.url) == 0
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"],
+            base_url=stub.url,
+        )
+        == 0
+    )
     now, _ = _report(tmp_path, recording, base_url=stub.url)
     previous = tmp_path / "previous.json"
 
-    previous.write_text(json.dumps({**now, "last_measured": {**now["last_measured"], "correct": 4}}))
-    _, page = _report(tmp_path, recording, "--previous", str(previous), base_url=stub.url)
+    previous.write_text(
+        json.dumps({**now, "last_measured": {**now["last_measured"], "correct": 4}})
+    )
+    _, page = _report(
+        tmp_path, recording, "--previous", str(previous), base_url=stub.url
+    )
     assert "+2 correct" in page
 
     changed = {**now["last_measured"], "correct": 4, "set_digest": "another set"}
     previous.write_text(json.dumps({**now, "last_measured": changed}))
-    _, page = _report(tmp_path, recording, "--previous", str(previous), base_url=stub.url)
+    _, page = _report(
+        tmp_path, recording, "--previous", str(previous), base_url=stub.url
+    )
     assert "+2 correct" not in page and "labelled set changed" in page
 
 
-@pytest.mark.parametrize("status", [401, 500])
-def test_a_failed_recording_keeps_the_old_file(
-    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch, status: int
+def test_a_recorded_request_that_is_no_longer_sent_makes_the_recording_stale(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    stub.answer = lambda _body: (
+        "DINING",
+        50,
+    )  # unsure: the recording holds the high-effort pass too
     recording = tmp_path / "recording.yaml"
-    recording.write_text("the earlier recording\n")
-    stub.status = status
     monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"], base_url=stub.url) != 0
-    assert recording.read_text() == "the earlier recording\n"
-    assert [p.name for p in tmp_path.iterdir()] == ["recording.yaml"]
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"],
+            base_url=stub.url,
+        )
+        == 0
+    )
+
+    monkeypatch.setattr(
+        "src.reconciliation.classify_escalation_scope", contextlib.nullcontext
+    )
+    report, _ = _report(tmp_path, recording, base_url=stub.url)
+    assert (report["status"], report["score"]) == ("stale_recording", None)
 
 
-def test_recording_without_a_key_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_a_high_effort_request_with_no_recorded_answer_is_stale_and_not_swallowed(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production ignores a failed high-effort call. A replay must not: it would report the first pass alone."""
+    recording = tmp_path / "recording.yaml"
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    with monkeypatch.context() as first_pass_only:
+        first_pass_only.setattr(
+            "src.reconciliation.classify_escalation_scope", contextlib.nullcontext
+        )
+        argv = ["--root", str(ROOT), "--recording", str(recording), "--record"]
+        assert report_tool.main(argv, base_url=stub.url) == 0
+
+    report, _ = _report(tmp_path, recording, base_url=stub.url)
+    assert (report["status"], report["score"]) == ("stale_recording", None)
+
+
+@pytest.mark.parametrize(
+    ("only_high_effort", "fault"),
+    [(False, 401), (False, 500), (True, 500), (True, "drop")],
+    ids=[
+        "refused",
+        "server-error",
+        "high-effort-server-error",
+        "high-effort-lost-connection",
+    ],
+)
+def test_a_failed_recording_keeps_the_old_file(
+    tmp_path: Path,
+    stub,
+    monkeypatch: pytest.MonkeyPatch,
+    only_high_effort: bool,
+    fault: int | str,
+) -> None:
+    """A failed high-effort call is silent in production, so a recording with one would measure less."""
+    stub.answer = lambda _body: ("DINING", 50)
+    recording = tmp_path / "recording.yaml"
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    record = ["--root", str(ROOT), "--recording", str(recording), "--record"]
+    assert report_tool.main(record, base_url=stub.url) == 0
+    earlier = recording.read_bytes()
+
+    stub.fault = lambda body: (
+        fault
+        if not only_high_effort or body.get("reasoning_effort") == "high"
+        else None
+    )
+    assert report_tool.main(record, base_url=stub.url) == 1
+    assert recording.read_bytes() == earlier
+    assert [
+        p.name for p in tmp_path.iterdir() if p.suffix == ".yaml" or p.is_dir()
+    ] == ["recording.yaml"]
+
+
+def test_recording_without_a_key_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     recording = tmp_path / "recording.yaml"
-    assert report_tool.main(["--root", str(ROOT), "--recording", str(recording), "--record"]) == 2
+    assert (
+        report_tool.main(
+            ["--root", str(ROOT), "--recording", str(recording), "--record"]
+        )
+        == 2
+    )
     assert not recording.exists() and "LLM_API_KEY" in capsys.readouterr().err
 
 
-def test_the_tool_runs_from_the_repository_root_as_the_board_step_runs_it(tmp_path: Path) -> None:
+def test_the_tool_runs_from_the_repository_root_as_the_board_step_runs_it(
+    tmp_path: Path,
+) -> None:
     """A new interpreter with no settings of the developer: the pending or measured state needs no service."""
     import subprocess
 
     done = subprocess.run(
-        [sys.executable, "-m", "common.testing.classification_report", "--json", str(tmp_path / "r.json")],
+        [
+            sys.executable,
+            "-m",
+            "common.testing.classification_report",
+            "--json",
+            str(tmp_path / "r.json"),
+        ],
         cwd=ROOT,
         env={"PATH": "/usr/bin:/bin"},
         capture_output=True,
