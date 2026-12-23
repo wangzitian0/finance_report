@@ -26,7 +26,7 @@ from src.ledger import (
     list_cash_event_rows,
 )
 from src.platform import require_base_currency
-from src.pricing import PrefetchedFxRates
+from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME, PrefetchedFxRates
 from src.reporting.base.cash_flow_calculator import calculate_cash_flow_bridge
 from src.reporting.extension._core import (
     _line_total,
@@ -61,7 +61,8 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
     ),
     "cash_event_classification_ambiguous": (
         "A cash movement is not classified as operating, investing, or financing. "
-        "For an entry you typed, void it and enter it again with a cash-flow type on the other line."
+        "For an entry you typed that is not a transfer between your own accounts, void it and enter it again "
+        "with a cash-flow type on the other line. Reconciled entries and imported rows cannot be retyped."
     ),
 }
 
@@ -178,7 +179,12 @@ class _CashEvent:
         if account.type in (AccountType.INCOME, AccountType.EXPENSE):
             return "Operating"
         if account.type == AccountType.EQUITY:
-            return None if account.is_system or line.event_type in _STOCK_EVENT_TYPES else "Financing"
+            restates_a_balance = (
+                account.is_system
+                or account.name == VALUATION_RESERVE_ACCOUNT_NAME
+                or line.event_type in _STOCK_EVENT_TYPES
+            )
+            return None if restates_a_balance else "Financing"
         if self.has_authoritative_decision:
             for key, rules in (
                 (self.entry.reviewed_intent, _INTENT_ACTIVITIES),
@@ -237,6 +243,7 @@ async def _load_cash_events(
     end_date: date,
     cash_account_ids: frozenset[UUID],
     account_by_id: dict[UUID, AccountLike],
+    start_date: date = date.min,
 ) -> tuple[_CashEvent, ...]:
     """Load complete cash-touching entries belonging solely to the tenant (#2583)."""
     rows = await list_cash_event_rows(db, user_id, end_date=end_date, cash_account_ids=cash_account_ids)
@@ -276,10 +283,12 @@ async def _load_cash_events(
         )
 
     # Only a balance-sheet counterpart needs the reviewed intent; income, expense and equity speak for themselves.
+    # Earlier entries move the opening cash and claim no activity, so their intent is not read either.
     intent_anchor_ids = {
         entry.decision_anchor_id
         for entry, lines in grouped.values()
         if entry.decision_anchor_id is not None
+        and entry.entry_date >= start_date
         and entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED
         and any(
             account.id not in cash_account_ids and account.type in (AccountType.ASSET, AccountType.LIABILITY)
@@ -556,7 +565,12 @@ async def _build_cash_flow(
     account_by_id = {account.id: account for account in accounts}
     effective_cash_ids, exact_selected_ids = _select_cash_account_ids(accounts, cash_account_ids)
     events = await _load_cash_events(
-        db, user_id, end_date=end_date, cash_account_ids=effective_cash_ids, account_by_id=account_by_id
+        db,
+        user_id,
+        start_date=start_date,
+        end_date=end_date,
+        cash_account_ids=effective_cash_ids,
+        account_by_id=account_by_id,
     )
     opening_positions = await cash_opening_positions(db, user_id, as_of=end_date, cash_account_ids=effective_cash_ids)
     proven_openings = {
@@ -702,21 +716,24 @@ async def _build_cash_flow(
         if movement == Decimal("0"):
             continue
         parts = event.activity_parts()
-        if len(parts) > 1 and (
-            opening_line_ids
-            or len({line.currency.upper() for line, _ in (*event.cash_lines, *event.counterpart_lines)}) > 1
-        ):
-            # The cash cannot be split exactly across the counterpart lines: claim no activity for any of it.
-            parts = ((None, event.counterpart_lines),)
-        for activity, counterpart_lines in parts:
-            # One currency and a balanced entry: each counterpart line moved exactly the opposite of its own delta.
-            amount = (
-                movement
-                if len(parts) == 1
-                else -sum(
-                    (converted_delta(line, event.entry.entry_date) for line, _ in counterpart_lines), Decimal("0")
-                )
-            )
+        split = [(activity, lines, movement) for activity, lines in parts]
+        if len(parts) > 1:
+            exact = len({line.currency.upper() for line, _ in (*event.cash_lines, *event.counterpart_lines)}) == 1
+            if exact:
+                split = [
+                    (
+                        activity,
+                        lines,
+                        -sum((converted_delta(line, event.entry.entry_date) for line, _ in lines), Decimal("0")),
+                    )
+                    for activity, lines in parts
+                ]
+                # Each line has its own booked rate and the ledger tolerates a cent, so the parts can miss the cash.
+                exact = sum((amount for _activity, _lines, amount in split), Decimal("0")) == movement
+            if not exact:
+                # The cash cannot be split across the counterpart lines: claim no activity for any of it.
+                split = [(None, event.counterpart_lines, movement)]
+        for activity, counterpart_lines, amount in split:
             if amount == Decimal("0"):
                 continue
             if activity is None:

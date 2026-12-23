@@ -690,7 +690,7 @@ class SqlTraceRecordRepository:
                 ).all()
                 for record_id, parent_id in parent_rows:
                     parent_map[record_id].append(parent_id)
-            next_fetch: list[UUID] = []
+            next_fetch: dict[UUID, None] = {}  # ordered, with constant-time membership
             for record_id, raw_parents in parent_map.items():
                 sorted_parents = tuple(sorted(raw_parents, key=str))
                 parents_by_id[record_id] = sorted_parents
@@ -700,7 +700,7 @@ class SqlTraceRecordRepository:
                         and parent_id not in rows_by_id
                         and parent_id not in next_fetch
                     ):
-                        next_fetch.append(parent_id)
+                        next_fetch[parent_id] = None
             if not next_fetch:
                 break
             for chunk in _chunks(sorted(set(next_fetch), key=str), _READ_CHUNK_SIZE):

@@ -279,7 +279,7 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
           </div>
           {lines.some((line) => cashFlowTypes(line.account_id).length > 0) && (
             <p className="mt-1 text-xs text-muted">
-              If money moved, set the cash-flow type on the line that is not your bank account.
+              If money moved, set the cash-flow type on the line that is not your bank account. Leave it unset for a transfer between your own accounts.
             </p>
           )}
           {errors.lines && "message" in errors.lines && <p className="text-sm text-[var(--error)] mt-1">{errors.lines.message}</p>}

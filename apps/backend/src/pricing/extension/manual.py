@@ -40,6 +40,7 @@ from src.ledger import (
 from src.platform import OutboxEventBus, ValidationFailedError, require_base_currency
 from src.pricing.base.events import ManualValuationRecorded, PriceObserved
 from src.pricing.base.manual_valuation import (
+    VALUATION_RESERVE_ACCOUNT_NAME,
     ManualValuationBasis,
     ManualValuationComponentType,
     ManualValuationLiquidityClass,
@@ -106,7 +107,7 @@ async def _post_manual_valuation_delta(
     reserve = await account_service.get_or_create_named_account(
         db,
         user_id=user_id,
-        name="Valuation Adjustment Reserve",
+        name=VALUATION_RESERVE_ACCOUNT_NAME,
         account_type=AccountType.EQUITY,
         currency=snapshot.currency,
         active_only=False,

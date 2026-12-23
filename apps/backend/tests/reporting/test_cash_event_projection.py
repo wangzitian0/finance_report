@@ -21,6 +21,7 @@ from src.ledger import (
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
 from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
+from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME
 from src.reporting import generate_cash_flow
 from src.ledger import build_cash_event_rows_statement as _cash_event_rows_statement
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_fx_rates
@@ -319,6 +320,15 @@ async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision
         "Mixed",
         [(cash, Direction.DEBIT, "100"), (inc, Direction.CREDIT, "60"), (liab, Direction.CREDIT, "40")],
     )
+    # A category on an entry that carries no authoritative decision claims nothing.
+    await post_lines(
+        db,
+        test_user.id,
+        date(2026, 1, 15),
+        "Unanchored category",
+        [(cash, Direction.DEBIT, "15"), (liab, Direction.CREDIT, "15")],
+        tags={"economic_category": "LOAN_PRINCIPAL"},
+    )
     rep = await _report(db, test_user.id, {cash.id})
     # The income line is operating. The loan line of the same entry names no activity and stays unclassified.
     assert [item["amount"] for item in rep["operating"]] == [Decimal("60.00")]
@@ -326,7 +336,7 @@ async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision
         rep["proof_state"],
         rep["proof_reasons"],
         rep["cash_bridge"]["unclassified_cash"],
-    ) == ("unproven", ["cash_event_classification_ambiguous", "cash_event_decision_unproven"], Decimal("40.00"))
+    ) == ("unproven", ["cash_event_classification_ambiguous", "cash_event_decision_unproven"], Decimal("55.00"))
     ev = next(item for item in rep["event_lineage"] if item["activity"] is None)
     assert (
         ev["activity"],
@@ -519,7 +529,7 @@ async def test_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_a
 
 
 async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db: AsyncSession, test_user) -> None:
-    cash, receivable, shares, loan, card, interest, fees, capital = await seed_accounts(
+    cash, receivable, shares, loan, card, interest, fees, capital, payable, reserve = await seed_accounts(
         db,
         test_user.id,
         ("Custody A", AccountType.ASSET),
@@ -530,6 +540,8 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
         ("Loan Interest", AccountType.EXPENSE),
         ("Fees", AccountType.EXPENSE),
         ("Owner Capital", AccountType.EQUITY),
+        ("Payable", AccountType.LIABILITY),
+        (VALUATION_RESERVE_ACCOUNT_NAME, AccountType.EQUITY),
     )
     opening_equity = await account_service.get_or_create_opening_balance_equity_account(db, test_user.id, "SGD")
 
@@ -583,6 +595,18 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
             (cash, Direction.CREDIT, "100.00", None),
         ],
     )
+    bill_paid = await cash_out("bill-paid", payable, "45.00", "SETTLEMENT")
+    # A valuation adjustment restates a balance. Nobody put money in.
+    revalued = await cash_in("revalued", reserve, "70.00")
+    # The ledger accepts one cent of imbalance. The parts then do not add up to the cash, so no part is claimed.
+    off_by_a_cent = await post(
+        "off-by-a-cent",
+        [
+            (interest, Direction.DEBIT, "800.01", None),
+            (loan, Direction.DEBIT, "1200.00", "LOAN_PRINCIPAL"),
+            (cash, Direction.CREDIT, "2000.00", None),
+        ],
+    )
     await db.flush()
 
     rep = await _report(db, test_user.id, {cash.id})
@@ -601,19 +625,102 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
         uncategorised.id: {None},
         mortgage.id: {"Operating", "Financing"},
         mixed.id: {"Operating", None},
+        bill_paid.id: {"Operating"},
+        revalued.id: {None},
+        off_by_a_cent.id: {None},
     }
-    # Operating: +500 collected, -800 interest, -30 fees. Investing: -600. Financing: +1000 -150 -300 -1200.
-    # Unclassified: +50 system equity, -40 wrong side, -25 card, -70 card share of the mixed entry.
+    # Operating: +500 collected, -800 interest, -30 fees, -45 bill. Investing: -600. Financing: +1000 -150 -300 -1200.
+    # Unclassified: +50 system equity, -40 wrong side, -25 card, -70 card share, +70 revaluation, -2000 off by a cent.
     assert (
         rep["summary"]["operating_activities"],
         rep["summary"]["investing_activities"],
         rep["summary"]["financing_activities"],
         rep["cash_bridge"]["unclassified_cash"],
         rep["cash_bridge"]["reconciles"],
-    ) == (Decimal("-330.00"), Decimal("-600.00"), Decimal("-650.00"), Decimal("-85.00"), True)
+    ) == (Decimal("-375.00"), Decimal("-600.00"), Decimal("-650.00"), Decimal("-2015.00"), True)
     assert sorted((item["subcategory"], item["amount"]) for item in rep["financing"]) == [
         ("Home Loan", Decimal("-1200.00")),
         ("Home Loan", Decimal("-300.00")),
         ("Owner Capital", Decimal("-150.00")),
         ("Owner Capital", Decimal("1000.00")),
     ]
+
+
+async def test_reporting_cash_events_14_a_split_that_does_not_add_up_claims_no_activity(
+    db: AsyncSession, test_user
+) -> None:
+    cash, other_cash, loan, interest = await seed_accounts(
+        db,
+        test_user.id,
+        ("Custody A", AccountType.ASSET),
+        ("Custody B", AccountType.ASSET),
+        ("Home Loan", AccountType.LIABILITY),
+        ("Loan Interest", AccountType.EXPENSE),
+    )
+    await seed_fx_rates(
+        db,
+        ("USD", "SGD", "1.35", date(2026, 1, 15)),
+        ("USD", "SGD", "1.35", date(2026, 1, 31)),
+        commit=False,
+    )
+    # Balanced in SGD at each line's own rate, so 1018.52 USD of counterparts stands against 1000 USD of cash.
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 1, 15),
+        memo="two rates",
+        lines_data=[
+            {
+                "account_id": account.id,
+                "direction": direction,
+                "amount": Decimal(amount),
+                "currency": "USD",
+                "fx_rate": Decimal(rate),
+                "tags": {"economic_category": category} if category else None,
+            }
+            for account, direction, amount, rate, category in (
+                (loan, Direction.DEBIT, "500.00", "1.30", "LOAN_PRINCIPAL"),
+                (interest, Direction.DEBIT, "518.52", "1.35", None),
+                (cash, Direction.CREDIT, "1000.00", "1.35", None),
+            )
+        ],
+        base_currency="SGD",
+        operation="two-rates",
+    )
+    # A leg in a currency the report has no rate for: the entry is left whole, and the report still renders.
+    await submit_system_journal_entry(
+        db,
+        user_id=test_user.id,
+        entry_date=date(2026, 1, 15),
+        memo="foreign leg",
+        lines_data=[
+            {
+                "account_id": loan.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("100.00"),
+                "currency": "EUR",
+                "fx_rate": Decimal("1.45"),
+                "tags": {"economic_category": "LOAN_PRINCIPAL"},
+            },
+            {"account_id": interest.id, "direction": Direction.DEBIT, "amount": Decimal("55.00"), "currency": "SGD"},
+            {
+                "account_id": other_cash.id,
+                "direction": Direction.CREDIT,
+                "amount": Decimal("200.00"),
+                "currency": "SGD",
+            },
+        ],
+        base_currency="SGD",
+        operation="foreign-leg",
+    )
+    await db.flush()
+
+    rep = await _report(db, test_user.id, {cash.id, other_cash.id})
+
+    assert (
+        rep["summary"]["operating_activities"],
+        rep["summary"]["financing_activities"],
+        rep["cash_bridge"]["unclassified_cash"],
+        rep["cash_bridge"]["reconciles"],
+        rep["proof_state"],
+    ) == (Decimal("0.00"), Decimal("0.00"), Decimal("-1550.00"), True, "unproven")
