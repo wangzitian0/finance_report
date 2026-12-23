@@ -97,6 +97,17 @@ _L1_SPECS: tuple[tuple[ReportLineId, str, str, int, int, str, str], ...] = (
     ),
     (ReportLineId.MANUAL_PRIVATE_ASSETS, "balance_sheet", "assets", 70, 70, "Manual private assets", "both"),
     (ReportLineId.FINANCIAL_LIABILITIES, "balance_sheet", "liabilities", 10, 10, "Financial liabilities", "both"),
+    (ReportLineId.OPENING_BALANCES, "balance_sheet", "equity", 2, 2, "Opening balances", "both"),
+    (ReportLineId.OWNER_EQUITY, "balance_sheet", "equity", 4, 4, "Owner equity", "both"),
+    (
+        ReportLineId.UNEXPLAINED_BALANCE_DIFFERENCES,
+        "balance_sheet",
+        "equity",
+        6,
+        6,
+        "Unexplained balance differences",
+        "both",
+    ),
     (ReportLineId.FX_TRANSLATION, "balance_sheet", "equity", 10, 10, "FX translation adjustment", "both"),
     (
         ReportLineId.DIVIDENDS_AND_INTEREST,

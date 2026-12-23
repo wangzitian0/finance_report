@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +28,7 @@ from src.ledger import (
 from src.platform import require_base_currency
 from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME, PrefetchedFxRates
 from src.reporting.base.cash_flow_calculator import calculate_cash_flow_bridge
+from src.reporting.base.cash_flow_types import CashActivity
 from src.reporting.extension._core import (
     _line_total,
     _load_accounts,
@@ -73,7 +74,6 @@ def cash_flow_proof_reason_text(reason_code: str) -> str:
     return CASH_FLOW_PROOF_REASON_TEXT.get(reason_code, CASH_FLOW_UNPROVEN_FALLBACK_TEXT)
 
 
-CashActivity = Literal["Operating", "Investing", "Financing"]
 _EXPLICIT_EVENT_ACTIVITIES: dict[str, CashActivity] = {
     "investment_buy": "Investing",
     "investment_sell": "Investing",

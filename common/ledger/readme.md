@@ -10,6 +10,7 @@
 | Narrow-waist posting & reconciliation splits | `BalancedPostingCommand`, `submit_balanced_posting_command`, `apps/backend/src/ledger/splits.py` |
 | Processing & single-leg FX transfer settlement | `apps/backend/src/ledger/extension/processing.py` (`create_transfer_out_entry`, `create_transfer_in_entry`, `settle_fx_transfer_pair`) |
 | Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`AccountSubtype`, `general_account_name`, `derive_account_subtype`) |
+| Account nature vocabulary | `apps/backend/src/ledger/base/nature.py` (`AccountNature`, `ACCOUNT_TYPE_BY_NATURE`) |
 | Account, FX & equity resolution | `apps/backend/src/ledger/extension/account_service.py` (`get_or_create_default_account`, `get_or_create_fx_gain_loss_account`) |
 | ORM models | `apps/backend/src/ledger/orm/account.py`, `apps/backend/src/ledger/orm/journal.py` |
 | Schemas | `apps/backend/src/schemas/journal.py`, `apps/backend/src/schemas/account.py` |
@@ -24,6 +25,11 @@ Assets = Liabilities + Equity + (Income - Expenses)
 ```
 
 Every `posted` / `reconciled` journal set must satisfy this equation. Normal balances: Debit for `ASSET` / `EXPENSE`; Credit for `LIABILITY` / `EQUITY` / `INCOME`.
+
+<a id="account-nature"></a>
+### Account Nature
+
+`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. Accounts do not store a nature yet (#3508).
 
 ### Multi-Currency Journal Balance & Immutability
 

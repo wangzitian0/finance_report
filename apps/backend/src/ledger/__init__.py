@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.ledger.base import (
+        ACCOUNT_TYPE_BY_NATURE,
+        AccountNature,
         DEFAULT_BALANCE_SHEET_PREFIX_CODES,
         DEFAULT_BASE_CURRENCY,
         INVESTMENTS_ACCOUNT_CODE,
@@ -190,6 +192,8 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "ACCOUNT_TYPE_BY_NATURE",
+    "AccountNature",
     "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
     "DEFAULT_BASE_CURRENCY",
     "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
@@ -380,6 +384,8 @@ def register_orm() -> None:
 
 _LAZY_MODULES: dict[str, tuple[str, ...]] = {
     "src.ledger.base": (
+        "ACCOUNT_TYPE_BY_NATURE",
+        "AccountNature",
         "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
         "DEFAULT_BASE_CURRENCY",
         "INVESTMENTS_ACCOUNT_CODE",

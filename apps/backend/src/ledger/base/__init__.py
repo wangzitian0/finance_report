@@ -10,6 +10,7 @@ from __future__ import annotations
 from src.ledger.base.contribution import JournalLineContribution, ResolvedJournalContribution
 from src.ledger.base.decision_anchor import DecisionAnchor, DecisionAnchorError, journal_command_target
 from src.ledger.base.memo import fit_journal_memo
+from src.ledger.base.nature import ACCOUNT_TYPE_BY_NATURE, AccountNature
 from src.ledger.base.opening import OpeningPosition
 from src.ledger.base.read_models import (
     AccountBalanceAggregateRow,
@@ -84,6 +85,8 @@ from src.ledger.base.vocabulary import (
 )
 
 __all__ = [
+    "ACCOUNT_TYPE_BY_NATURE",
+    "AccountNature",
     "DEFAULT_BALANCE_SHEET_PREFIX_CODES",
     "DEFAULT_BASE_CURRENCY",
     "INVESTMENTS_ACCOUNT_CODE",

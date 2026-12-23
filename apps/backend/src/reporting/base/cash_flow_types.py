@@ -14,6 +14,9 @@ CurrencyStr = Annotated[str, Field(min_length=3, max_length=3)]
 NonNegInt = Annotated[int, Field(ge=0)]
 PosInt = Annotated[int, Field(ge=1)]
 
+#: The activity that a cash movement belongs to.
+CashActivity = Literal["Operating", "Investing", "Financing"]
+
 
 def _default_list() -> Any:
     return Field(default_factory=lambda: [])
@@ -44,7 +47,7 @@ class CashFlowEventLineage(BaseModel):
     decision_anchor_id: UUID | None = None
     decision_authority_state: JournalEntryAuthorityState
     event_types: list[str] = _default_list()
-    activity: Literal["Operating", "Investing", "Financing"] | None
+    activity: CashActivity | None
     reason_code: str | None = None
 
 
@@ -124,6 +127,7 @@ class CashFlowLineEventsPage(BaseModel):
 
 
 __all__ = [
+    "CashActivity",
     "CashFlowBridge",
     "CashFlowEventLineage",
     "CashFlowItem",

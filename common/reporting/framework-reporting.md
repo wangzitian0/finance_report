@@ -25,6 +25,12 @@ Covers across `recognition`, `measurement`, `classification`, `presentation`, an
 - `RSU, ESOP, and options`
 - `Property, mortgage, and private/manual assets`
 
+## Nature Placement
+
+`apps/backend/src/reporting/base/nature_policy.py` maps every (`AccountNature`, standard) pair to a balance-sheet line, an income-statement line (only where no transaction category decides it), a cash-flow activity and an is-cash flag. It also maps every manual valuation component type and holding asset type to a nature. **Report assembly does not read it yet (#3508)**: the matrix above still places lines, so the `equity.opening_balances`, `equity.owner_equity` and `equity.unexplained_balance_differences` lines render as `0.00`.
+
+The standards differ in: the listed-securities line; investment property (HK-like has its own line, US-like shows manual private assets); interest and dividends received (US-like operating, HK-like investing); interest paid (US-like operating, HK-like financing). `FX_LOSS` shares the FX gain/loss line of the income section, so its amount is subtracted there.
+
 ## AI Boundary, Readiness Blockers & L1 Registry
 
 - AI suggestions enter trusted output only as structured fields (`source anchor`, `confidence tier`, `review state`, `policy field name`, `accepted value`); reporting `must never calculate trusted monetary totals from free-form AI text`.
