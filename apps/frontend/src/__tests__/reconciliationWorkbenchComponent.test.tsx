@@ -35,6 +35,14 @@ describe("ReconciliationWorkbench", () => {
 
   it("failures, refresh, links", () => F.wbErrRefreshLinksFlows(api, <P />));
 
+  it("shows the gap that kept a match from auto-accept to the cent", async () => {
+    const match = { ...W.match, match_score: 84, score_breakdown: { amount: 100, amount_gap: "0.01" } };
+    wb({ pending_review_queue_reconciliation_pending_get: () => Promise.resolve({ items: [match] }) });
+    ren(<P />);
+    await see("0.01");
+    has(["amount gap", "100.0"]);
+  });
+
   it.each(W.inv)(" %s", async (flow, btnName, op, payload) => {
     wb(); const { probe } = F.renProbe(flow, <P />);
     await see("Rent"); probe.expectNothingInvalidated(); clk(btnName);

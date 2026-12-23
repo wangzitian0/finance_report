@@ -26,7 +26,12 @@ from src.ledger import (
     post_journal_entry,
 )
 from src.ledger.base.memo import JOURNAL_MEMO_MAX_LENGTH
-from src.ledger.base.processing import _calculate_pair_confidence, _score_amount_match, _score_date_proximity
+from src.ledger.base.processing import (
+    AUTO_PAIR_THRESHOLD,
+    _calculate_pair_confidence,
+    _score_amount_match,
+    _score_date_proximity,
+)
 from src.ledger.extension.account_service import list_accounts
 from src.ledger.orm.journal import JournalEntry
 from src.reconciliation import detect_transfer_pattern, score_description
@@ -167,6 +172,44 @@ async def test_transfer_detection_pairing_and_unpaired_queries(db: AsyncSession,
 )
 def test_score_amount_match(a, b, expected) -> None:
     assert _score_amount_match(Decimal(a), Decimal(b)) == expected
+
+
+@pytest.mark.parametrize(
+    ("out_leg", "in_leg", "pairs"),
+    [
+        # (amount in the SGD base on Processing, amount on the bank account, currency of the bank account)
+        (("1000.00", "1000.00", "SGD"), ("999.99", "999.99", "SGD"), False),
+        (("1000.00", "1000.00", "SGD"), ("700.00", "700.00", "SGD"), False),
+        # USD 1000.00 both ways, the rate moved from 1.35 to 1.36: the same money, the difference is exchange.
+        (("1350.00", "1000.00", "USD"), ("1360.00", "1000.00", "USD"), True),
+        # One currency to another: 1% apart in the base is a conversion, 30% apart is not.
+        (("1000.00", "1000.00", "SGD"), ("990.00", "733.33", "USD"), True),
+        (("1000.00", "1000.00", "SGD"), ("700.00", "518.52", "USD"), False),
+    ],
+)
+def test_legs_pair_by_themselves_only_when_the_money_agrees(out_leg, in_leg, pairs) -> None:
+    processing = uuid4()
+
+    def leg(memo, direction, base, amount, currency):
+        other = Direction.CREDIT if direction == Direction.DEBIT else Direction.DEBIT
+        return SimpleNamespace(
+            memo=memo,
+            entry_date=date(2026, 5, 8),
+            lines=[
+                SimpleNamespace(account_id=processing, direction=direction, amount=Decimal(base), currency="SGD"),
+                SimpleNamespace(account_id=uuid4(), direction=other, amount=Decimal(amount), currency=currency),
+            ],
+        )
+
+    score, _ = _calculate_pair_confidence(
+        leg("Transfer OUT: FAST TRANSFER", Direction.DEBIT, *out_leg),
+        leg("Transfer IN: FAST TRANSFER", Direction.CREDIT, *in_leg),
+        processing,
+        # The strongest description evidence there is, so only the money decides.
+        description_scorer=lambda _left, _right: 100.0,
+    )
+
+    assert (score >= AUTO_PAIR_THRESHOLD) is pairs, score
 
 
 def test_scoring_and_pair_confidence_edge_cases() -> None:
