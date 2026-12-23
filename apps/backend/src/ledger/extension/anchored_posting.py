@@ -360,6 +360,7 @@ async def _emit_financial_decision_anchor(
     execution_id: str,
     evidence_manifest_digest: str,
     reason_code: str,
+    supersedes_id: UUID | None = None,
 ) -> DecisionAnchor:
     occurred_at = datetime.now(UTC)
     observation = TraceRecord.observation(
@@ -382,6 +383,7 @@ async def _emit_financial_decision_anchor(
         execution_id=execution_id,
         occurred_at=occurred_at,
         parents=(observation,),
+        supersedes_id=supersedes_id,
     )
     emitted = await TraceEmitter(repository).emit_many((observation, decision))
     return DecisionAnchor.from_record(emitted[-1])
@@ -432,7 +434,10 @@ async def manual_journal_decision_anchor(
         parent_records = [await repository.get(scope, parent_id) for parent_id in current.parent_ids]
         if any(parent is not None and parent.evidence_manifest_digest == rationale_digest for parent in parent_records):
             return DecisionAnchor.from_record(current)
-        raise DecisionAnchorError("a different manual attestation already owns this immutable journal payload")
+        # The attestation of a live entry is immutable. Once no live entry uses it (voided or deleted),
+        # a new note supersedes it.
+        if await _existing_for_target(db, user_id=user_id, target=target) is not None:
+            raise DecisionAnchorError("a different manual attestation already owns this immutable journal payload")
 
     return await _emit_financial_decision_anchor(
         repository,
@@ -443,6 +448,7 @@ async def manual_journal_decision_anchor(
         execution_id=f"manual-journal:{target.id}",
         evidence_manifest_digest=rationale_digest,
         reason_code="manual_journal_input_attested",
+        supersedes_id=current.record_id if current is not None else None,
     )
 
 
