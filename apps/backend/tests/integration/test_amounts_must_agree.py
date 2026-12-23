@@ -9,7 +9,10 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.reconciliation.extension import matching
+from src.reconciliation.orm.reconciliation import ReconciliationTransferPair
 
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
 
@@ -91,7 +94,8 @@ async def test_the_model_score_does_not_accept_a_different_amount(
     assert prompts
     assert statuses == ["posted"]
     [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
-    assert suggestion["match_score"] < 85
+    assert Decimal(str(suggestion["score_breakdown"]["ai_semantic"])) == 100
+    assert suggestion["match_score"] == 84
 
 
 async def _transfer(client: AsyncClient, arrived: str) -> None:
@@ -130,12 +134,13 @@ async def _transfer(client: AsyncClient, arrived: str) -> None:
     ],
 )
 async def test_transfer_legs_pair_only_for_the_same_amount(
-    client: AsyncClient, arrived: str, paired: bool, still_in_transit: str
+    client: AsyncClient, db: AsyncSession, arrived: str, paired: bool, still_in_transit: str
 ) -> None:
     await _transfer(client, arrived)
 
     memos = sorted(entry["memo"] for entry in (await _get(client, "/journal-entries"))["items"])
     assert not [memo for memo in memos if memo.startswith("Realized FX")]
+    assert await db.scalar(select(func.count()).select_from(ReconciliationTransferPair)) == int(paired)
     report = await _get(client, "/reports/income-statement?start_date=2026-05-01&end_date=2026-05-31")
     assert (Decimal(report["total_income"]), Decimal(report["total_expenses"])) == (Decimal("0"), Decimal("0"))
     balances = await _balances(client)

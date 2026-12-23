@@ -33,6 +33,7 @@ from src.reconciliation.base.prompts import build_reconciliation_prompt
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import (
     _normal_entry_combinations,
+    _cap_for_amount_gap,
     _score_rule_candidate,
     build_many_to_one_groups,
     prune_candidates,
@@ -151,11 +152,7 @@ async def _calculate_candidate_score(
                 # Preserve algorithmic total untouched when the model call fails.
                 scores["ai_semantic_unavailable"] = 1.0
 
-    # Only a person accepts a row against a different amount, however strong the other evidence is.
-    if "amount_gap" in scores:
-        total = min(total, config.auto_accept - 1)
-
-    candidate.score = total
+    candidate.score = _cap_for_amount_gap(total, scores, config)
     return candidate
 
 

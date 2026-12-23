@@ -362,3 +362,21 @@ async def test_bank_side_cjk_and_truncated_memo_scoring(db: AsyncSession) -> Non
         history_score=0.0,
     )
     assert c_long.breakdown["description"] == 100.0 and c_long.score == c_short.score >= 85
+
+
+def test_the_audit_mirror_caps_a_different_amount_like_live_scoring() -> None:
+    """The accuracy audit routes through this function, so it must not call a gap auto-accepted."""
+    paid = _txn("Salary Payment", "1000.00", direction="IN", txn_date=date(2024, 1, 15))
+    booked = _entry(
+        "Salary Payment",
+        Decimal("900.00"),
+        date(2024, 1, 15),
+        debit_type=AccountType.ASSET,
+        credit_type=AccountType.INCOME,
+    )
+
+    [(_, candidate)] = _find_normal_candidates(
+        pending_txns=[paid], atomic_txns=[booked], pattern_scores={}, config=DEFAULT_CONFIG, base_currency="SGD"
+    )
+
+    assert (candidate.score, candidate.breakdown["amount_gap"]) == (DEFAULT_CONFIG.auto_accept - 1, "100.00")

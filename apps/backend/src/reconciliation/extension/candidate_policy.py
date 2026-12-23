@@ -127,6 +127,11 @@ def _find_transfer_candidates(
     return results
 
 
+def _cap_for_amount_gap(score: int, breakdown: Mapping[str, float | str], config: ReconciliationConfig) -> int:
+    """Only the same amount reaches auto-accept, however strong the other evidence is."""
+    return min(score, config.auto_accept - 1) if "amount_gap" in breakdown else score
+
+
 def _score_rule_candidate(
     transaction: AtomicTransactionView,
     entries: list[JournalEntryLike],
@@ -244,6 +249,7 @@ def _find_many_to_one_candidates(
                 history_score=_history_score(transaction, pattern_scores),
                 total_amount=entry_bank_side_amount(entry, transaction.direction, currency=transaction.currency),
             )
+            candidate.score = _cap_for_amount_gap(candidate.score, candidate.breakdown, config)
             candidate.breakdown["group_total"] = str(amount)
             if candidate.score >= config.pending_review and _candidate_is_better(candidate, best, entries_by_id):
                 best = candidate
@@ -287,6 +293,7 @@ def _find_normal_candidates(
                 is_group=False,
                 history_score=_history_score(transaction, pattern_scores),
             )
+            candidate.score = _cap_for_amount_gap(candidate.score, candidate.breakdown, config)
             if len(entries) > 1:
                 candidate.breakdown["multi_entry"] = len(entries) - 1
             if _candidate_is_better(candidate, best, entries_by_id):
