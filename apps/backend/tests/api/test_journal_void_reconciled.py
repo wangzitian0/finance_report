@@ -13,7 +13,10 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.composition import compose_statement_posting_dependencies
 from src.config import settings
+from src.extraction.extension.statement_posting import auto_approve_parsed_candidate
+from src.extraction.orm.statement_summary import BankStatementStatus, StatementSummary
 from src.ledger import (
     AccountType,
     JournalEntryStatus,
@@ -518,3 +521,57 @@ async def test_void_of_a_settled_fx_leg_voids_its_settlement(client: AsyncClient
     assert await _status(db, JournalEntry, settlement_id) == JournalEntryStatus.VOID
     # Only the arrival leg is still in transit: 1365.00 left Processing for the SGD account.
     assert await get_processing_balance(db, user_id, currency="SGD") == Decimal("-1365.00")
+
+
+@pytest.mark.parametrize("voided", [False, True], ids=["nothing-voided", "leg-voided"])
+async def test_automatic_approval_leaves_a_statement_with_a_voided_row_to_the_person(
+    client: AsyncClient, db, test_user, monkeypatch, voided
+):
+    """A re-parse approves a confident statement with nobody deciding. It must not post voided money again."""
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Auto Approve Bank")
+    statement = build_statement(user_id, "hash_void_auto_approve", 88)
+    statement.account_id, statement.closing_balance = bank.id, Decimal("58.00")
+    db.add(statement)
+    await db.flush()
+    rows = [
+        await add_txn(db, statement, txn_date=date(2025, 1, 5), description=name, amount=Decimal(a), direction="OUT")
+        for name, a in (("PayNow lunch", "30.00"), ("Cafe", "12.00"))
+    ]
+    bank_id, statement_id = bank.id, statement.id
+    keyword_id, cafe_id = (row.id for row in rows)
+    await db.commit()
+    for txn_id in (keyword_id, cafe_id):
+        corrected = await client.post(
+            "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "DINING"}
+        )
+        assert corrected.status_code == 201, corrected.text
+    # The run posts the keyword row as a transfer leg while the statement is still in review.
+    assert await _run_matching(client) == 1
+    if voided:
+        leg_id = await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == keyword_id))
+        assert (await _void(client, leg_id)).status_code == 200
+    await db.rollback()
+
+    posted = await auto_approve_parsed_candidate(
+        db, statement_id, user_id, dependencies=compose_statement_posting_dependencies()
+    )
+    await db.commit()
+
+    status = await _status(db, StatementSummary, statement_id)
+    balance = await calculate_account_balance(db, bank_id, user_id)
+    if not voided:
+        assert (posted, status, balance) == (1, BankStatementStatus.APPROVED, Decimal("58.00"))
+        return
+    assert (posted, status, balance) == (0, BankStatementStatus.PARSED, Decimal("0.00"))
+    reason = await db.scalar(select(StatementSummary.validation_error).where(StatementSummary.id == statement_id))
+    assert reason is not None and "voided" in reason
+    # The statement is not stuck: the person can approve it, and that decision posts both rows.
+    approved = await client.post(
+        f"/statements/{statement_id}/approvals",
+        json={"create_account_if_missing": False, "auto_fill_default_categories": False},
+    )
+    assert approved.status_code == 200, approved.text
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")

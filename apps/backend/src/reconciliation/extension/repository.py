@@ -35,6 +35,17 @@ def posted_statement_source_ids(user_id: UUID) -> Select:
     return posted_statement_source_ids_subquery(user_id, source_types=STATEMENT_SOURCE_TYPES)
 
 
+async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> set[UUID]:
+    """The rows that a user's void released. No automatic step posts them: only a person's decision does."""
+    rows = await db.scalars(
+        select(ReconciliationMatch.atomic_txn_id).where(
+            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+            ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+        )
+    )
+    return set(rows)
+
+
 class SqlReconciliationRepository(ReconciliationRepository):
     """SQLAlchemy adapter implementing reconciliation read/write operations."""
 
@@ -97,15 +108,7 @@ class SqlReconciliationRepository(ReconciliationRepository):
         return result.scalar_one_or_none()
 
     async def was_released_by_void(self, txn_id: UUID) -> bool:
-        released = await self._db.scalar(
-            select(ReconciliationMatch.id)
-            .where(
-                ReconciliationMatch.atomic_txn_id == txn_id,
-                ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
-            )
-            .limit(1)
-        )
-        return released is not None
+        return bool(await void_released_txn_ids(self._db, [txn_id]))
 
     async def _lock_transaction(self, txn_id: UUID) -> None:
         """Lock the immutable source row. A second request waits until the first request ends.

@@ -108,6 +108,7 @@ from src.reconciliation.extension.disposition_orchestrator import (
     post_named_transfer_legs,
     submit_split_disposition,
 )
+from src.reconciliation.extension.repository import void_released_txn_ids
 from src.reconciliation.extension.review_queue import (
     BatchMatchDecisionResult,
     accept_match,
@@ -336,6 +337,7 @@ __all__ = [
     "supersede_transaction_transfer_legs",
     "sync_reconciliation_matches_journal_entry_links_batch",
     "void_entry_releasing_dispositions",
+    "void_released_txn_ids",
     "list_unmatched_transactions",
     "weighted_total",
     "write_answers",
