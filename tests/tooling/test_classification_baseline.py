@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import json
 import sys
 import threading
@@ -359,6 +360,25 @@ def test_without_a_recording_the_board_says_pending_and_shows_no_number(
         == templates.CLASSIFICATION_PROMPT_TEMPLATE_VERSION
     )
     assert report["labelled_rows"] == TOTAL
+
+
+def test_the_board_recording_is_stored_compressed_and_holds_no_key(
+    tmp_path: Path, stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file of the board stays under the large-file limit, and its content is what was recorded."""
+    assert report_tool.RECORDING.endswith(".yaml.gz")
+    recording = tmp_path / "recording.yaml.gz"
+    monkeypatch.setenv("LLM_API_KEY", "stub-key-not-real")
+    argv = ["--root", str(ROOT), "--recording", str(recording), "--record"]
+    assert report_tool.main(argv, base_url=stub.url) == 0
+    packed = recording.read_bytes()
+    text = gzip.decompress(packed).decode()
+    assert "interactions:" in text and "stub-key-not-real" not in text
+    assert len(packed) < len(text) // 3
+    # A second write of the same content gives the same bytes, so a re-run makes no diff by itself.
+    assert packed[4:8] == b"\x00\x00\x00\x00"
+    report, _ = _report(tmp_path, recording, base_url=stub.url)
+    assert report["status"] == "measured"
 
 
 def test_a_recording_replays_to_the_score_with_no_server_and_no_key(

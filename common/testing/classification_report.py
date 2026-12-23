@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -51,7 +52,7 @@ SCHEMA_VERSION = 1
 ROOT = Path(__file__).resolve().parents[2]
 _HERE = "common/testing/data/classification_baseline"
 LABELLED_SET = f"{_HERE}/labelled_set.yaml"
-RECORDING = f"{_HERE}/recording.yaml"
+RECORDING = f"{_HERE}/recording.yaml.gz"
 RECORD_COMMAND = "LLM_API_KEY=<key> apps/backend/.venv/bin/python -m common.testing.classification_report --record"
 _REPLAY_KEY = "replay-key"
 _MISS = "CannotOverwriteExistingCassetteException"
@@ -266,6 +267,32 @@ def _pinned_settings(base_url: str | None, api_key: str) -> Iterator[None]:
             setattr(settings, name, value)
 
 
+class _GzipPersister:
+    """The recording on disk, compressed. A streamed reply is large, and the content is kept as recorded."""
+
+    @staticmethod
+    def load_cassette(cassette_path: str | Path, serializer: Any) -> Any:
+        from vcr.persisters.filesystem import CassetteNotFoundError
+        from vcr.serialize import deserialize
+
+        path = Path(cassette_path)
+        if not path.is_file():
+            raise CassetteNotFoundError()
+        return deserialize(
+            gzip.decompress(path.read_bytes()).decode("utf-8"), serializer
+        )
+
+    @staticmethod
+    def save_cassette(
+        cassette_path: str | Path, cassette_dict: Any, serializer: Any
+    ) -> None:
+        from vcr.serialize import serialize
+
+        data = serialize(cassette_dict, serializer).encode("utf-8")
+        # No time stamp: the same content gives the same bytes.
+        Path(cassette_path).write_bytes(gzip.compress(data, mtime=0))
+
+
 def _cassette(root: Path, path: Path, record_mode: str) -> Any:
     """The recorder of the backend tests, with its matcher and its removal of keys."""
     import vcr
@@ -276,6 +303,8 @@ def _cassette(root: Path, path: Path, record_mode: str) -> Any:
     spec.loader.exec_module(replay)
     recorder = vcr.VCR(**replay.llm_vcr_config())
     recorder.register_matcher("llm_body", replay.llm_body_matches)
+    if path.suffix == ".gz":
+        recorder.register_persister(_GzipPersister)
     return recorder.use_cassette(str(path), record_mode=record_mode)
 
 
