@@ -530,10 +530,127 @@ def _false_green(broken: int) -> dict:
     }
 
 
+# The score is that of the first recording alone, so it may be missing beside a range.
 _CLASSIFIED = {
     "range": {"lowest": 109, "highest": 110, "recordings": 3},
-    "score": {"total": 111},
+    "labelled_rows": 111,
+    "score": None,
 }
+
+_DECLARED = """
+    import pytest
+    from pytest import mark
+
+    pytestmark = pytest.mark.integration
+
+    wrong = pytest.mark.xfail(strict=True, reason="through an alias")
+
+    @pytest.mark.uc("UC-01")
+    async def test_passes(client):
+        pass
+
+    @pytest.mark.uc("UC-01")
+    @pytest.mark.known_invariant_gap("articulation: x", reason="it does not balance")
+    async def test_books_declared_broken(client):
+        pass
+
+    @pytest.mark.uc("UC-02")
+    @pytest.mark.parametrize(
+        "n", [1, pytest.param(2, marks=pytest.mark.xfail(reason="wrong for two rows"))]
+    )
+    async def test_one_input(client, n):
+        pass
+
+    @pytest.mark.uc("UC-03")
+    @mark.xfail(strict=True, reason="imported mark")
+    async def test_imported(client):
+        pass
+
+    @pytest.mark.uc("UC-04")
+    @wrong
+    async def test_alias(client):
+        pass
+"""
+
+
+def test_a_case_is_red_wherever_a_journey_declares_that_something_is_wrong(
+    tmp_path: Path,
+) -> None:
+    cases = ("UC-01", "UC-02", "UC-03", "UC-04")
+    files = {"apps/backend/tests/integration/test_declared.py": _DECLARED}
+    rows = _report(uc_report, _board_repo(tmp_path / "repo", files, *cases))[
+        "use_cases"
+    ]
+
+    assert {
+        case: (row["journey"], [wrong["reason"] for wrong in row["known_wrong"]])
+        for case, row in rows.items()
+    } == {
+        "UC-01": ("red", ["it does not balance"]),
+        "UC-02": ("red", ["wrong for two rows"]),
+        "UC-03": ("red", ["imported mark"]),
+        "UC-04": ("red", ["through an alias"]),
+    }
+
+
+def test_a_journey_that_runs_only_after_merge_still_shows_red() -> None:
+    node = test_inventory.TestNode(
+        "t.py",
+        "test_browser",
+        1,
+        "browser",
+        frozenset(),
+        ("UC-01",),
+        ("scheduled_audit",),
+        declared_wrong=("wrong on the page",),
+    )
+
+    report = uc_report.build_report([_case("UC-01")], [node])
+
+    assert report["use_cases"]["UC-01"]["journey"] == "red"
+
+
+def test_the_page_shows_a_removed_case_and_a_new_wrong_result(tmp_path: Path) -> None:
+    now = _journey_report(tmp_path)
+    before = json.loads(json.dumps(now))
+    before["use_cases"]["UC-02"]["known_wrong"] = [{"test": "t", "reason": "other"}]
+    before["use_cases"]["UC-99"] = {"journey": "red", "known_wrong": []}
+
+    page = board_page.render({"uc_report": now}, {"uc_report": before})
+
+    assert "- UC-02: still red, what is wrong changed" in page
+    assert "- UC-99: red -> not listed" in page
+
+
+def test_a_report_the_page_can_not_read_loses_only_its_own_part(tmp_path: Path) -> None:
+    now = _journey_report(tmp_path)
+    reports = tmp_path / "reports"
+    _write(
+        reports,
+        {
+            "uc_report.json": json.dumps(now),
+            "false_green.json": '{"counters": []}',
+        },
+    )
+    page_file = tmp_path / "board.md"
+
+    code = board_page.main(["--reports", str(reports), "--markdown", str(page_file)])
+
+    assert code == 1
+    assert "1 green, 1 red" in page_file.read_text()
+    assert "broken books check: not available" in page_file.read_text()
+
+
+def test_the_page_lists_a_problem_once_and_says_it_ran_nothing(tmp_path: Path) -> None:
+    now = {**_journey_report(tmp_path), "problems": ["a.py: not parsed"]}
+    shapes = {**_false_green(0), "problems": ["a.py: not parsed"]}
+
+    page = board_page.render({"uc_report": now, "false_green": shapes}, {})
+
+    assert "## Problems (1)" in page
+    assert "Read from the test files, not from a run" in page
+
+
 
 
 def test_the_page_says_what_is_wrong_what_changed_and_what_has_no_journey(
@@ -610,9 +727,10 @@ def test_a_skipped_test_is_no_proof() -> None:
     "source",
     [
         "def _wrong():\n    return pytest.mark.xfail(strict=True)\n\n@_wrong()\ndef test_a():\n    pass\n",
-        '@pytest.mark.parametrize("n", [pytest.param(1, marks=pytest.mark.xfail)])\ndef test_a(n):\n    pass\n',
+        '@pytest.mark.parametrize("n", [pytest.param(1, marks=pytest.mark.skip)])\ndef test_a(n):\n    pass\n',
+        "from pytest import mark\n\n@mark.skip\ndef test_a():\n    pass\n",
     ],
-    ids=["built-by-a-helper", "on-a-parameter"],
+    ids=["built-by-a-helper", "skip-on-a-parameter", "skip-imported"],
 )
 def test_a_mark_the_scan_can_not_see_is_listed(source: str) -> None:
     _, [problem] = test_inventory.scan_source(

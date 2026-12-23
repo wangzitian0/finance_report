@@ -28,6 +28,18 @@ from tests.integration.test_user_case_journeys import (
 pytestmark = pytest.mark.integration
 
 
+class WrongBooks(Exception):
+    """The journey ran to its end, and a number is not the one worked out by hand.
+
+    The one failure an ``xfail`` journey accepts: a broken upload or approval on the way still fails the run.
+    """
+
+
+def _must_show(shown: object, by_hand: object) -> None:
+    if shown != by_hand:
+        raise WrongBooks(f"shows {shown}, worked out by hand {by_hand}")
+
+
 @pytest.fixture
 def model_names_rows(monkeypatch: pytest.MonkeyPatch):
     """The model places every row correctly and is sure of it. Call with ``{description: category}``."""
@@ -72,7 +84,7 @@ async def _flows(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal]:
 )
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=WrongBooks,
     reason="A first upload that names no account shows an empty report until a person acts",
 )
 async def test_a_first_upload_shows_a_report_without_a_click(client: AsyncClient, model_names_rows) -> None:
@@ -85,16 +97,17 @@ async def test_a_first_upload_shows_a_report_without_a_click(client: AsyncClient
         [("2026-01-10", "GROCER", "10.00", ""), ("2026-01-31", "RENT", "30.00", "")],
     )
 
-    await _upload(client, "jan.csv", export, "DBS")
+    statement = await _upload(client, "jan.csv", export, "DBS")
+    assert len((await _get(client, f"/statements/{statement}/review"))["transactions"]) == 2
 
     sheet = await _get(client, "/reports/balance-sheet")
-    assert Decimal(sheet["total_assets"]) == Decimal("60.00")
+    _must_show(Decimal(sheet["total_assets"]), Decimal("60.00"))
 
 
 @pytest.mark.uc("UC-15")
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=WrongBooks,
     reason="Two statements that share their edge day end at 85.00; the balance is 55.00",
 )
 async def test_two_statements_that_share_a_day_book_the_shared_row_once(
@@ -119,7 +132,7 @@ async def test_two_statements_that_share_a_day_book_the_shared_row_once(
     await _post(client, "jan.csv", january, "DBS", bank)
     await _post(client, "feb.csv", february, "DBS", bank)
 
-    assert (await _balances(client))["DBS Savings"] == Decimal("55.00")
+    _must_show((await _balances(client))["DBS Savings"], Decimal("55.00"))
 
 
 async def _move_between_own_accounts(client: AsyncClient) -> None:
@@ -147,13 +160,13 @@ async def test_an_own_transfer_the_model_recognises_is_neither_income_nor_spendi
 
     await _move_between_own_accounts(client)
 
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    _must_show(await _flows(client), _money("0.00", "0.00", "0.00"))
 
 
 @pytest.mark.uc("UC-27")
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=WrongBooks,
     reason="An own transfer the model cannot place shows as 500.00 income and 500.00 spending",
 )
 async def test_an_own_transfer_the_model_cannot_place_is_neither_income_nor_spending(
@@ -161,7 +174,7 @@ async def test_an_own_transfer_the_model_cannot_place_is_neither_income_nor_spen
 ) -> None:
     await _move_between_own_accounts(client)
 
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    _must_show(await _flows(client), _money("0.00", "0.00", "0.00"))
 
 
 async def _repay_a_card(client: AsyncClient) -> None:
@@ -187,13 +200,13 @@ async def test_a_card_repayment_the_model_recognises_is_neither_income_nor_spend
 
     await _repay_a_card(client)
 
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    _must_show(await _flows(client), _money("0.00", "0.00", "0.00"))
 
 
 @pytest.mark.uc("UC-29")
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=WrongBooks,
     reason="A card repayment the model cannot place shows as 200.00 income and 200.00 spending",
 )
 async def test_a_card_repayment_the_model_cannot_place_is_neither_income_nor_spending(
@@ -201,7 +214,7 @@ async def test_a_card_repayment_the_model_cannot_place_is_neither_income_nor_spe
 ) -> None:
     await _repay_a_card(client)
 
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    _must_show(await _flows(client), _money("0.00", "0.00", "0.00"))
 
 
 async def _upload_delete_and_upload_again(client: AsyncClient) -> None:
