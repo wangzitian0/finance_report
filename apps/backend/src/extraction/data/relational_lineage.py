@@ -8,7 +8,7 @@ from datetime import date
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
@@ -399,6 +399,44 @@ async def _docs_for_transaction(
         else:
             resolved.append(doc)
     return resolved
+
+
+async def _link_documents_to_statements(
+    db: AsyncSession, *, user_id: UUID, nodes: Iterable[RelationalLineageNode]
+) -> None:
+    """Name on each source document node the statement through which its original file is read.
+
+    One file can hold several accounts, each with its own statement: the statement of an account that the
+    graph's journal lines use is preferred. A retired statement is not named, its page does not open.
+    """
+    nodes = list(nodes)
+    documents = {node.entity_id: node for node in nodes if node.node_kind == "source_document"}
+    if not documents:
+        return
+    used_accounts = {node.properties.get("account_id") for node in nodes if node.node_kind == "ledger_line"}
+    hashes = {node.properties["file_hash"]: document_id for document_id, node in documents.items()}
+    rows = (
+        await db.execute(
+            select(
+                StatementSummary.id,
+                StatementSummary.uploaded_document_id,
+                StatementSummary.file_hash,
+                StatementSummary.account_id,
+            )
+            .where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.status != BankStatementStatus.RETIRED,
+                or_(
+                    StatementSummary.uploaded_document_id.in_(documents),
+                    and_(StatementSummary.uploaded_document_id.is_(None), StatementSummary.file_hash.in_(hashes)),
+                ),
+            )
+            .order_by(StatementSummary.sub_account_key, StatementSummary.id)
+        )
+    ).all()
+    for row in sorted(rows, key=lambda item: str(item.account_id) not in used_accounts):
+        document_id = row.uploaded_document_id or hashes[row.file_hash]
+        documents[document_id].properties.setdefault("statement_id", str(row.id))
 
 
 class _GraphAccumulator:
@@ -852,6 +890,7 @@ async def load_relational_lineage(
     )
     visited: Iterable[RelationalLineageNode] = (anchor, *(s.node for s in up_steps), *(s.node for s in down_steps))
     nodes = list({n.id: n for n in visited}.values())
+    await _link_documents_to_statements(db, user_id=user_id, nodes=nodes)
     return EvidenceLineageBundle(
         anchor=anchor,
         nodes=nodes,

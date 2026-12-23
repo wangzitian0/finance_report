@@ -21,6 +21,17 @@
 
 Accuracy harness (`apps/backend/tests/reconciliation/test_reconciliation_audit.py`) gates `>= 95%` accuracy, `< 0.5%` FP, `< 2%` FN, `< 10s` runtime.
 
+## <a id="category-table"></a>Transaction categories and the classification prompt (#3508)
+
+`apps/backend/src/reconciliation/base/category_table.py` is the one table of the catalog: each `TransactionCategory`, its accounting definition, the nature of the account on the other side, and the name of the account that code books it on.
+
+- **Derived, never restated.** `CATEGORY_ACCOUNTS`, `BALANCE_SHEET_ACCOUNTS`, `CATEGORY_NATURES` and `NON_PNL_CATEGORIES` come from the table, and the account type of each account is the type of its nature. The prompt lists each category of the policy with its definition, grouped into income, expense and neither.
+- **A definition states accounting meaning.** It is never edited to change the answer for a row. An edit raises `CLASSIFICATION_PROMPT_TEMPLATE_VERSION` and needs a new recording of the baseline and of the replay test.
+- **Interest paid and income tax** have their own categories. `INTEREST_EXPENSE` holds nature `interest_expense`. `INCOME_TAX` holds `operating_expense`: income taxes paid are an operating cash flow (IAS 7, ASC 230), and no nature is specific to them. Both are money out; an income-tax refund is `REFUND`. On the income statement both fall on `expenses.other`. Categories are stored as strings (JSONB tags and `correction_logs`), so no migration adds one.
+- **What the model is told of the user's accounts:** for each active asset or liability account that is not a system account (at most 20, by name): its name, or `institution *last4` when a custody binding names it, its type, its currency and its confirmed `nature`. A suggested nature is never sent. Every user or statement text is cleaned first: control and format characters become spaces, emails are masked, and it is cut at 80 characters. It is sent as a JSON value in a block that says it is data.
+- **A change asks again.** The digest of a classify run holds the rendered category table and the accounts exactly as the prompt holds them (`run_prompt_digest`).
+- **Policy version.** A new category does not raise the policy version: stored answers stay valid, and drafts of the current version stay open to promotion.
+
 ## Scoring, thresholds, and the state machine
 
 ### <a id="thresholds"></a>Thresholds

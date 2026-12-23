@@ -4,7 +4,7 @@ from uuid import uuid4
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
-from src.extraction import DocumentStatus, DocumentType, TransactionDirection
+from src.extraction import BankStatementStatus, DocumentStatus, DocumentType, TransactionDirection
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.data.relational_lineage import (
     failure_status,
@@ -12,6 +12,7 @@ from src.extraction.data.relational_lineage import (
 )
 from src.extraction.extension.deduplication import DeduplicationService
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
+from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
     AccountType,
@@ -140,6 +141,91 @@ async def test_lineage_api_resolves_owned_anchor_and_both_directions(
     assert ("contains", "downstream", 3) in {
         (edge["relation"], edge["direction"], edge["depth"]) for edge in source_payload["edges"]
     }
+
+
+async def test_source_document_names_the_statement_of_the_account_and_never_a_retired_one(
+    client: AsyncClient, db: AsyncSession, test_user: User
+):
+    """One file, two accounts, a statement each: the link leads to the statement of the line's account."""
+    accounts = [
+        Account(user_id=test_user.id, name=f"Combined {currency}", type=AccountType.ASSET, currency=currency)
+        for currency in ("SGD", "USD")
+    ]
+    income = Account(user_id=test_user.id, name="Combined Income", type=AccountType.INCOME, currency="USD")
+    db.add_all([*accounts, income])
+    document = UploadedDocument(
+        user_id=test_user.id,
+        file_path="s3://lineage/combined.pdf",
+        file_hash=uuid4().hex,
+        original_filename="combined.pdf",
+        document_type=DocumentType.BANK_STATEMENT,
+        status=DocumentStatus.COMPLETED,
+    )
+    db.add(document)
+    await db.flush()
+    statements = [
+        StatementSummary(
+            user_id=test_user.id,
+            uploaded_document_id=document.id,
+            file_hash=document.file_hash,
+            sub_account_key=account.currency,
+            account_id=account.id,
+            status=BankStatementStatus.PARSED,
+        )
+        for account in accounts
+    ]
+    db.add_all(statements)
+    atomic = AtomicTransaction(
+        user_id=test_user.id,
+        txn_date=date(2026, 5, 1),
+        amount=Decimal("80.00"),
+        direction=TransactionDirection.IN,
+        description="Combined dividend",
+        currency="USD",
+        dedup_hash=uuid4().hex,
+        source_documents=[{"doc_id": str(document.id), "doc_type": DocumentType.BANK_STATEMENT.value}],
+    )
+    db.add(atomic)
+    await db.flush()
+    entry = JournalEntry(
+        user_id=test_user.id,
+        entry_date=date(2026, 5, 1),
+        memo="Combined dividend",
+        source_type=JournalEntrySourceType.AUTO_PARSED,
+        source_id=atomic.id,
+        status=JournalEntryStatus.POSTED,
+    )
+    db.add(entry)
+    await db.flush()
+    lines = [
+        JournalLine(
+            journal_entry_id=entry.id,
+            account_id=account.id,
+            direction=direction,
+            amount=Decimal("80.00"),
+            currency="USD",
+            fx_rate=Decimal("1.35"),
+        )
+        for account, direction in ((accounts[1], Direction.DEBIT), (income, Direction.CREDIT))
+    ]
+    db.add_all(lines)
+    await db.commit()
+    of_sgd, of_usd = str(statements[0].id), str(statements[1].id)
+    url = f"/statements/evidence-lineage?entity_type=journal_line&entity_id={lines[0].id}&direction=upstream"
+
+    async def named() -> str | None:
+        response = await client.get(url)
+        assert response.status_code == 200, response.text
+        [source] = [node for node in response.json()["nodes"] if node["node_kind"] == "source_document"]
+        return source["properties"].get("statement_id")
+
+    assert await named() == of_usd
+    statements[1].status = BankStatementStatus.RETIRED
+    await db.commit()
+    assert await named() == of_sgd
+    statements[0].status = BankStatementStatus.RETIRED
+    await db.commit()
+    assert await named() is None
 
 
 async def test_lineage_api_returns_blocker_for_missing_or_cross_user_anchor(

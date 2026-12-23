@@ -1,21 +1,22 @@
 # SYNTHETIC labelled set of the classification baseline (#3508). No row comes from a real statement, and no
-# account number, name or amount belongs to a person. Merchant names are public brands or invented.
+# account number, name or amount belongs to a person. Merchant names are public brands or invented. Each own
+# account states the nature that the synthetic user confirmed, as the prompt of a classify run holds it.
 #
 # A label states the accounting meaning of the row, never what a model is expected to answer. Where the closed
 # catalog (TransactionCategory) has no exact category, the reason says so. A change of a label, a row or an account
 # changes the digest of the set, so the board shows no delta across it.
 
 own_accounts:
-  - {name: "Bank - DBS Savings 4821", institution: "DBS", last4: "4821", type: ASSET, currency: SGD}
-  - {name: "Bank - OCBC 360 7730", institution: "OCBC", last4: "7730", type: ASSET, currency: SGD}
-  - {name: "Bank - HSBC HK 9012", institution: "HSBC HK", last4: "9012", type: ASSET, currency: HKD}
-  - {name: "Bank - ZA Bank 5528", institution: "ZA Bank", last4: "5528", type: ASSET, currency: HKD}
-  - {name: "Bank - ICBC 6605", institution: "ICBC", last4: "6605", type: ASSET, currency: CNY}
-  - {name: "Brokerage - Moomoo SG", type: ASSET, currency: SGD}
-  - {name: "Wallet - GrabPay", type: ASSET, currency: SGD}
-  - {name: "Card - UOB One 1208", institution: "UOB", last4: "1208", type: LIABILITY, currency: SGD}
-  - {name: "Card - HSBC HK Visa 3356", institution: "HSBC HK Visa", last4: "3356", type: LIABILITY, currency: HKD}
-  - {name: "Card - CMB 4417", institution: "CMB", last4: "4417", type: LIABILITY, currency: CNY}
+  - {name: "Bank - DBS Savings 4821", institution: "DBS", last4: "4821", type: ASSET, currency: SGD, nature: cash}
+  - {name: "Bank - OCBC 360 7730", institution: "OCBC", last4: "7730", type: ASSET, currency: SGD, nature: cash}
+  - {name: "Bank - HSBC HK 9012", institution: "HSBC HK", last4: "9012", type: ASSET, currency: HKD, nature: cash}
+  - {name: "Bank - ZA Bank 5528", institution: "ZA Bank", last4: "5528", type: ASSET, currency: HKD, nature: cash}
+  - {name: "Bank - ICBC 6605", institution: "ICBC", last4: "6605", type: ASSET, currency: CNY, nature: cash}
+  - {name: "Brokerage - Moomoo SG", type: ASSET, currency: SGD, nature: cash}
+  - {name: "Wallet - GrabPay", type: ASSET, currency: SGD, nature: cash}
+  - {name: "Card - UOB One 1208", institution: "UOB", last4: "1208", type: LIABILITY, currency: SGD, nature: credit_card}
+  - {name: "Card - HSBC HK Visa 3356", institution: "HSBC HK Visa", last4: "3356", type: LIABILITY, currency: HKD, nature: credit_card}
+  - {name: "Card - CMB 4417", institution: "CMB", last4: "4417", type: LIABILITY, currency: CNY, nature: credit_card}
 
 # One statement per currency. Each one gives its rows the context block of a classify run.
 statements:
@@ -42,9 +43,9 @@ transactions:
   - {id: sg-06, statement: sg, date: 2026-03-03, direction: OUT, amount: "215.40", category: INSURANCE,
      description: "GREAT EASTERN LIFE PREMIUM GIRO",
      reason: "A life insurance premium."}
-  - {id: sg-07, statement: sg, date: 2026-03-04, direction: OUT, amount: "815.33", category: OTHER_EXPENSE,
+  - {id: sg-07, statement: sg, date: 2026-03-04, direction: OUT, amount: "815.33", category: INTEREST_EXPENSE,
      description: "DBS HOME LOAN INTEREST",
-     reason: "Loan interest is a finance cost and not principal; the catalog has no interest expense category."}
+     reason: "Loan interest is the cost of borrowing and not principal."}
   - {id: sg-08, statement: sg, date: 2026-03-04, direction: OUT, amount: "1184.67", category: LOAN_PRINCIPAL,
      description: "DBS HOME LOAN PRINCIPAL REPAYMENT",
      reason: "Repaying principal reduces the liability and is not an expense."}
@@ -156,9 +157,9 @@ transactions:
   - {id: sg-44, statement: sg, date: 2026-03-23, direction: OUT, amount: "27.00", category: ENTERTAINMENT,
      description: "GOLDEN VILLAGE CINEMA",
      reason: "Cinema tickets."}
-  - {id: sg-45, statement: sg, date: 2026-03-24, direction: OUT, amount: "410.00", category: OTHER_EXPENSE,
+  - {id: sg-45, statement: sg, date: 2026-03-24, direction: OUT, amount: "410.00", category: INCOME_TAX,
      description: "IRAS INCOME TAX GIRO",
-     reason: "Income tax is an expense; the catalog has no tax category."}
+     reason: "A payment of income tax to the tax authority."}
   - {id: sg-46, statement: sg, date: 2026-03-25, direction: IN, amount: "4000.00", category: SALARY,
      description: "ACME PTE LTD ANNUAL BONUS PAYOUT",
      reason: "A bonus from an employer is pay."}
@@ -192,9 +193,9 @@ transactions:
   - {id: hk-03, statement: hk, date: 2026-03-03, direction: OUT, amount: "4100.00", category: LOAN_PRINCIPAL,
      description: "TAX LOAN PRINCIPAL REPAYMENT",
      reason: "Repaying principal reduces the liability."}
-  - {id: hk-04, statement: hk, date: 2026-03-03, direction: OUT, amount: "142.80", category: OTHER_EXPENSE,
+  - {id: hk-04, statement: hk, date: 2026-03-03, direction: OUT, amount: "142.80", category: INTEREST_EXPENSE,
      description: "TAX LOAN INTEREST",
-     reason: "Loan interest is a finance cost; the catalog has no interest expense category."}
+     reason: "Loan interest is the cost of borrowing."}
   - {id: hk-05, statement: hk, date: 2026-03-04, direction: OUT, amount: "214.50", category: GROCERIES,
      description: "PARKNSHOP WAN CHAI",
      reason: "A supermarket purchase."}
@@ -261,9 +262,9 @@ transactions:
   - {id: hk-26, statement: hk, date: 2026-03-26, direction: OUT, amount: "1208.00", category: CARD_REPAYMENT,
      description: "CREDIT CARD AUTOPAY 3356",
      reason: "An automatic payment of the own credit card."}
-  - {id: hk-27, statement: hk, date: 2026-03-28, direction: OUT, amount: "8200.00", category: OTHER_EXPENSE,
+  - {id: hk-27, statement: hk, date: 2026-03-28, direction: OUT, amount: "8200.00", category: INCOME_TAX,
      description: "IRD SALARIES TAX",
-     reason: "Salaries tax is an expense; the catalog has no tax category."}
+     reason: "Salaries tax is a tax on income."}
   - {id: hk-28, statement: hk, date: 2026-03-31, direction: IN, amount: "12.45", category: INTEREST,
      description: "CREDIT INTEREST",
      reason: "Interest on a bank balance."}
@@ -291,9 +292,9 @@ transactions:
   - {id: cn-08, statement: cn, date: 2026-03-07, direction: OUT, amount: "3412.18", category: LOAN_PRINCIPAL,
      description: "房贷本金扣款",
      reason: "Repaying mortgage principal reduces the liability."}
-  - {id: cn-09, statement: cn, date: 2026-03-07, direction: OUT, amount: "2140.35", category: OTHER_EXPENSE,
+  - {id: cn-09, statement: cn, date: 2026-03-07, direction: OUT, amount: "2140.35", category: INTEREST_EXPENSE,
      description: "房贷利息扣款",
-     reason: "Mortgage interest is a finance cost; the catalog has no interest expense category."}
+     reason: "Mortgage interest is the cost of borrowing."}
   - {id: cn-10, statement: cn, date: 2026-03-08, direction: OUT, amount: "188.60", category: UTILITIES,
      description: "国家电网电费缴纳",
      reason: "The electricity bill."}

@@ -10,6 +10,12 @@ VCR recording in ``RECORDING``. Both runs send what a classify run sends: one co
 statement, batches in order, and the high-effort pass over the hard rows. No keyword rule, user
 correction, hint or example is in the prompt, so the number is that of the prompt and the model alone.
 
+One recording is one sample: the model does not answer the same requests the same way twice. A further
+sample is a recording beside the first one, named ``recording.<n>.yaml.gz``. The report replays each of
+them and shows the score of each and their range. Record one with
+``--record --recording <directory>/recording.<n>.yaml.gz``. ``--recording`` may be repeated to report
+named files instead. The tables of the page are those of the first recording.
+
 The report has three states, and only one has a number:
 
 ``measured``
@@ -76,12 +82,20 @@ class OwnAccount:
     currency: str
     institution: str | None = None
     last4: str | None = None
+    nature: str | None = None
 
-    @property
-    def label(self) -> str:
-        """The line of the own-account list, as ``_build_statement_context`` writes it."""
-        head = f"{self.institution} *{self.last4}" if self.institution else self.name
-        return f"{head} ({self.type}, {self.currency})"
+    def line(self) -> Any:
+        """The account as ``read_own_account_lines`` of a classify run holds it."""
+        from src.reconciliation import OwnAccountLine
+
+        return OwnAccountLine(
+            account=f"{self.institution} *{self.last4}"
+            if self.institution
+            else self.name,
+            type=self.type,
+            currency=self.currency,
+            nature=self.nature,
+        )
 
 
 @dataclass(frozen=True)
@@ -177,7 +191,7 @@ def statement_context(labelled: LabelledSet, key: str) -> Any:
         period_end=statement.period_end.isoformat(),
         custody_account_name=custody.name,
         custody_account_type=custody.type,
-        own_accounts=tuple(accounts[name].label for name in sorted(accounts)),
+        own_accounts=tuple(accounts[name].line() for name in sorted(accounts)),
     )
 
 
@@ -365,9 +379,43 @@ def record(
 # --- the report ---------------------------------------------------------------
 
 
-def build_report(
+def recordings_of(root: Path) -> list[Path]:
+    """``RECORDING``, then the further samples beside it in the order of their names."""
+    first = root / RECORDING
+    stem = first.name.removesuffix(".yaml.gz")
+    return [first, *sorted(first.parent.glob(f"{stem}.*.yaml.gz"))]
+
+
+def _sample(
     root: Path,
     recording: Path,
+    labelled: LabelledSet,
+    catalog: Sequence[str],
+    base_url: str | None,
+) -> dict[str, Any]:
+    """The score of one recording, or why it gives none."""
+    sample: dict[str, Any] = {
+        "recording": recording.name,
+        "status": "pending_recording",
+        "stale_because": None,
+        "score": None,
+    }
+    if not recording.exists():
+        return sample
+    try:
+        answers, unreadable = replay_recording(root, recording, labelled, base_url)
+    except StaleRecording as error:
+        return {**sample, "status": "stale_recording", "stale_because": str(error)}
+    score = classification_score.score(
+        [(row.category, answers[row.id]) for row in labelled.rows], catalog
+    )
+    score["unreadable_batches"] = unreadable
+    return {**sample, "status": "measured", "score": score}
+
+
+def build_report(
+    root: Path,
+    recordings: Sequence[Path],
     previous: dict[str, Any] | None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
@@ -390,28 +438,58 @@ def build_report(
         "set_digest": labelled.digest,
         "stale_because": None,
         "score": None,
+        "runs": [],
+        "range": None,
         "last_measured": (previous or {}).get("last_measured"),
     }
-    if not recording.exists():
+    catalog = [category.value for category in TransactionCategory]
+    samples = [
+        _sample(root, recording, labelled, catalog, base_url)
+        for recording in recordings
+    ]
+    fields = ("correct", "total", "accuracy_percent")
+    report["runs"] = [
+        {name: sample[name] for name in ("recording", "status", "stale_because")}
+        | {name: (sample["score"] or {}).get(name) for name in fields}
+        for sample in samples
+    ]
+    if correct := [
+        run["correct"] for run in report["runs"] if run["correct"] is not None
+    ]:
+        report["range"] = {
+            "recordings": len(correct),
+            "lowest": min(correct),
+            "highest": max(correct),
+        }
+    first = samples[0]
+    report |= {name: first[name] for name in ("status", "stale_because", "score")}
+    if first["score"] is None:
         return report
-    try:
-        answers, unreadable = replay_recording(root, recording, labelled, base_url)
-    except StaleRecording as error:
-        return {**report, "status": "stale_recording", "stale_because": str(error)}
-    pairs = [(row.category, answers[row.id]) for row in labelled.rows]
-    score = classification_score.score(
-        pairs, [category.value for category in TransactionCategory]
+    measured = (
+        {
+            name: report[name]
+            for name in (
+                "prompt_template_version",
+                "policy_version",
+                "model",
+                "set_digest",
+            )
+        }
+        | {name: first["score"][name] for name in fields}
+        | report["range"]
     )
-    score["unreadable_batches"] = unreadable
-    measured = {
-        name: report[name]
-        for name in ("prompt_template_version", "policy_version", "model", "set_digest")
-    } | {name: score[name] for name in ("correct", "total", "accuracy_percent")}
-    return {**report, "status": "measured", "score": score, "last_measured": measured}
+    return {**report, "last_measured": measured}
 
 
 def _number(measured: dict[str, Any]) -> str:
     return f"{measured['correct']} of {measured['total']} ({measured['accuracy_percent']}%)"
+
+
+def _spread(measured: dict[str, Any]) -> str:
+    """An earlier measurement: its number, or its range when it had several recordings."""
+    if measured.get("recordings", 1) == 1:
+        return _number(measured)
+    return f"{measured['lowest']} to {measured['highest']} of {measured['total']} over {measured['recordings']} recordings"
 
 
 def _delta(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -> str:
@@ -420,9 +498,28 @@ def _delta(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -
         return note or "no baseline: the earlier report holds no measurement"
     named = f"prompt template version {earlier['prompt_template_version']}, {earlier['model']}"
     if earlier["set_digest"] != report["set_digest"]:
-        return f"no delta: the labelled set changed since the earlier measurement ({named}: {_number(earlier)})"
+        return f"no delta: the labelled set changed since the earlier measurement ({named}: {_spread(earlier)})"
+    if report["range"]["recordings"] > 1 or earlier.get("recordings", 1) > 1:
+        return f"no signed change over several recordings: the earlier measurement ({named}) is {_spread(earlier)}"
     change = board_io.signed(report["score"]["correct"] - earlier["correct"])
     return f"{change} correct against the earlier measurement ({named}: {_number(earlier)})"
+
+
+def _runs_table(report: dict[str, Any]) -> list[str]:
+    return [
+        board_io.table(
+            ["recording", "status", "correct", "accuracy %"],
+            [
+                [
+                    run["recording"],
+                    run["status"],
+                    "-" if run["correct"] is None else run["correct"],
+                    run["accuracy_percent"] or "-",
+                ]
+                for run in report["runs"]
+            ],
+        )
+    ]
 
 
 def render_markdown(
@@ -448,18 +545,39 @@ def render_markdown(
                 "",
                 f"Last measurement, not of this state: prompt template version {earlier['prompt_template_version']}, "
                 f"policy version {earlier['policy_version']}, model `{earlier['model']}`, "
-                f"set `{earlier['set_digest']}`: {_number(earlier)}.",
+                f"set `{earlier['set_digest']}`: {_spread(earlier)}.",
             ]
+        if len(report["runs"]) > 1:
+            lines += ["", *_runs_table(report)]
         lines += ["", f"Record with: `{RECORD_COMMAND}`"]
         return "\n".join(lines) + "\n"
 
     other = score["other_bucket"]
+    spread = report["range"]
+    if spread["recordings"] == 1:
+        lines += [
+            f"**Accuracy: {_number(score)}.** {_delta(report, previous, note)}.",
+            "",
+            "This is one recording, so one sample: two recordings of the same prompt have differed by 5 rows.",
+            "A difference of a few rows between two reports is not evidence of a better or a worse prompt.",
+            "",
+        ]
+    else:
+        lines += [
+            f"**Accuracy: {spread['lowest']} to {spread['highest']} of {score['total']} over "
+            f"{spread['recordings']} recordings.** {_delta(report, previous, note)}.",
+            "",
+            "Each recording is one sample of the same requests; the range shows how far the samples differ.",
+            "Two measurements whose ranges overlap do not show that one prompt is better.",
+            "",
+        ]
+    if len(report["runs"]) > 1:
+        lines += [
+            *_runs_table(report),
+            f"The counts below are those of `{report['runs'][0]['recording']}` alone.",
+            "",
+        ]
     lines += [
-        f"**Accuracy: {_number(score)}.** {_delta(report, previous, note)}.",
-        "",
-        "This is one recording, so one sample: two recordings of the same prompt have differed by 5 rows.",
-        "A difference of a few rows between two reports is not evidence of a better or a worse prompt.",
-        "",
         f"No answer: {score['no_answer']}; outside the catalog: {score['off_catalog']}; "
         f"unreadable batches: {score['unreadable_batches']}.",
         f"Answered OTHER_INCOME or OTHER_EXPENSE: {other['answered']} of {score['total']} "
@@ -487,14 +605,24 @@ def render_markdown(
 def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--recording", type=Path, help=f"default: {RECORDING}")
+    parser.add_argument(
+        "--recording",
+        type=Path,
+        action="append",
+        help=f"may be repeated; default: {RECORDING} and the further samples beside it",
+    )
     parser.add_argument(
         "--record", action="store_true", help="call the model and replace the recording"
     )
     board_io.add_report_arguments(parser)
     args = parser.parse_args(argv)
-    recording = args.recording or args.root / RECORDING
     if args.record:
+        if len(args.recording or []) > 1:
+            print(
+                "classification_report: record one recording at a time", file=sys.stderr
+            )
+            return 2
+        recording = args.recording[0] if args.recording else args.root / RECORDING
         if not os.environ.get("LLM_API_KEY", "").strip():
             print("classification_report: set LLM_API_KEY to record", file=sys.stderr)
             return 2
@@ -513,7 +641,8 @@ def main(argv: Sequence[str] | None = None, *, base_url: str | None = None) -> i
             return 1
         print(f"recorded {recording}")
     previous, note = board_io.load_previous(args.previous, SCHEMA_VERSION)
-    report = build_report(args.root, recording, previous, base_url)
+    recordings = args.recording or recordings_of(args.root)
+    report = build_report(args.root, recordings, previous, base_url)
     board_io.emit(report, render_markdown(report, previous, note), args)
     return 0
 
