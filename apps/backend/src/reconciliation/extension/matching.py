@@ -72,7 +72,7 @@ class MatchingContext:
     account_ids: Mapping[UUID, UUID] = field(default_factory=dict)
 
 
-async def _acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None:
+async def acquire_matching_run_lock(db: AsyncSession, *, user_id: UUID) -> None:
     """Serialize overlapping matching runs per user on PostgreSQL (#2890)."""
     bind = db.get_bind()
     if bind is None or bind.dialect.name != "postgresql":
@@ -430,7 +430,7 @@ async def match_rows_with_hand_entries(
     if not await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED):
         return []
     # A match claims its entry. Take the matching run's lock, then read again, so two claims cannot cross.
-    await _acquire_matching_run_lock(db, user_id=user_id)
+    await acquire_matching_run_lock(db, user_id=user_id)
     entries = await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED)
     answered = await repo.transactions_with_a_match([txn.id for txn in transactions])
     rows = [txn for txn in transactions if txn.id not in answered]
@@ -515,7 +515,7 @@ async def execute_matching(
     )
     repo = repository if repository is not None else SqlReconciliationRepository(db)
     if repository is None:
-        await _acquire_matching_run_lock(db, user_id=user_id)
+        await acquire_matching_run_lock(db, user_id=user_id)
 
     # Read pending transactions from Layer 2 (atomic_transactions).
     transactions = await repo.list_pending_transactions(user_id, limit)
@@ -564,7 +564,7 @@ async def execute_matching(
                 # Close the session so any injected FastAPI Ctx returns its DBAPI connection to the pool during LLM I/O.
                 await db.close()
                 semantic_scores = await _resolve_semantic_scores(prompts)
-                await _acquire_matching_run_lock(db, user_id=user_id)
+                await acquire_matching_run_lock(db, user_id=user_id)
                 transactions = await repo.list_pending_transactions(user_id, limit)
                 if not transactions:
                     return []
