@@ -1043,7 +1043,7 @@ async def test_a_dearer_or_doubled_subscription_charge_is_flagged_and_other_repe
         "2026-05-05": [],
     }
 
-    # The same two charges, and no other recurring one, reach the review queue.
+    # The same two charges, and no other recurring one, reach the review queue. They inform and hold nothing back.
     run = await client.post("/reconciliation/consistency-checks/runs", json={"statement_id": recent})
     assert run.status_code == 200, run.text
     checks = (await _get(client, "/reconciliation/consistency-checks?check_type=anomaly&limit=200"))["items"]
@@ -1053,9 +1053,18 @@ async def test_a_dearer_or_doubled_subscription_charge_is_flagged_and_other_repe
         if check["details"]["anomaly_type"].startswith("RECURRING_")
     )
     assert recurring == [
-        ("2026-04-05", "RECURRING_PRICE_INCREASE", "medium", higher),
-        ("2026-04-06", "RECURRING_SECOND_CHARGE", "medium", twice),
+        ("2026-04-05", "RECURRING_PRICE_INCREASE", "low", higher),
+        ("2026-04-06", "RECURRING_SECOND_CHARGE", "low", twice),
     ]
+    queue = await _get(client, "/reconciliation/review-queue")
+    assert queue["has_unresolved_checks"] is False
+    listed = [check["details"]["anomaly_type"] for check in queue["consistency_checks"]]
+    assert sorted(kind for kind in listed if kind.startswith("RECURRING_")) == [
+        "RECURRING_PRICE_INCREASE",
+        "RECURRING_SECOND_CHARGE",
+    ]
+    batch = await client.post("/reconciliation/matches", json={"action": "accept", "match_ids": []})
+    assert batch.status_code == 200, batch.text
 
 
 def _document(text: str, kind: str) -> bytes:

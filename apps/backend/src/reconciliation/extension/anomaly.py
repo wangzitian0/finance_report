@@ -193,7 +193,7 @@ def _recurring_anomalies(txn: AtomicTransactionView, outflows: Sequence[AtomicOu
         anomalies.append(
             AnomalyResult(
                 anomaly_type="RECURRING_PRICE_INCREASE",
-                severity="medium",
+                severity="low",
                 message=(
                     f"Recurring charge is higher than before: {txn.amount:.2f} {txn.currency}, "
                     f"at most {departure.usual_amount:.2f} {txn.currency} in the last three months."
@@ -204,7 +204,7 @@ def _recurring_anomalies(txn: AtomicTransactionView, outflows: Sequence[AtomicOu
         anomalies.append(
             AnomalyResult(
                 anomaly_type="RECURRING_SECOND_CHARGE",
-                severity="medium",
+                severity="low",
                 message=(
                     "Second charge in one month for a recurring charge; "
                     f"the other was on {departure.same_month_date.isoformat()}."
