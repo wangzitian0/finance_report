@@ -49,6 +49,35 @@ def _entry(db: AsyncSession, uid, debit_acc, credit_acc, amt: Decimal, d: date, 
     return e
 
 
+async def test_high_confidence_matches_and_parallel_matching(db: AsyncSession, test_user):
+    uid = test_user.id
+    bank, income = (
+        await AccountFactory.create_async(db, user_id=uid, name="Bank Acc"),
+        await AccountFactory.create_async(db, user_id=uid, name="Inc Acc", type=AccountType.INCOME),
+    )
+    for i in range(10):
+        d, amt, memo = (
+            date(2024, 1, 15) + timedelta(days=i),
+            Decimal("100.00") + Decimal(str(i * 10)),
+            f"Exact Match Test {i}",
+        )
+        _entry(db, uid, bank, income, amt, d, memo)
+        db.add(_atomic(uid, d, memo, amt, "IN"))
+    await db.commit()
+    assert sum(1 for m in await execute_matching(db, user_id=uid, currency="SGD") if m.match_score >= 85) >= 8
+
+    db.add_all(
+        [
+            _atomic(uid, date(2024, 1, i + 1), f"Stmt{i} Txn{j}", Decimal(str(100 + i * 10 + j)), "IN")
+            for i in range(3)
+            for j in range(5)
+        ]
+    )
+    await db.commit()
+    results = [await execute_matching(db, user_id=uid, currency="SGD") for _ in range(3)]
+    assert len(results) == 3 and all(isinstance(r, list) for r in results)
+
+
 @pytest.mark.parametrize(
     (
         "acc_type",

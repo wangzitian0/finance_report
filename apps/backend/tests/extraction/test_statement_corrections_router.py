@@ -59,6 +59,23 @@ async def test_post_create_and_invalid_category(client: AsyncClient, db, test_us
     assert "not a category" in bad.json()["detail"]
 
 
+async def test_create_correction_returns_404_when_transaction_is_missing(monkeypatch):
+    async def fail_record_correction(*_args, **_kwargs):
+        raise ResourceNotFoundError("transaction not found")
+
+    class CommitShouldNotRun:
+        async def commit(self):
+            raise AssertionError("commit should not run after correction lookup fails")
+
+    monkeypatch.setattr(statements, "record_correction", fail_record_correction)
+    with pytest.raises(DomainError) as exc_info:
+        await statements.create_correction(
+            body=statements.CorrectionRequest(transaction_id=uuid4(), corrected_category="Office Supplies"),
+            ctx=RequestContext(CommitShouldNotRun(), uuid4()),
+        )
+    assert (exc_info.value.status_code, exc_info.value.detail) == (404, "transaction not found")
+
+
 async def test_post_correction_applies_classification_and_unblocks_stage1_approval(
     client: AsyncClient, db, test_user, monkeypatch
 ):

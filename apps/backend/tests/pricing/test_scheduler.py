@@ -16,6 +16,32 @@ from src.pricing import (
 from src.pricing.extension import scheduler as scheduler_module
 
 
+def test_scheduler_has_no_forbidden_imports() -> None:
+    tree = ast.parse(Path(scheduler_module.__file__).read_text(encoding="utf-8"))
+    forbidden = (
+        "src.extraction",
+        "src.ledger",
+        "src.portfolio",
+        "src.reconciliation",
+        "src.reporting",
+        "src.services",
+        "src.routers",
+    )
+    imported = [
+        mod
+        for node in ast.walk(tree)
+        for mod in (
+            [node.module]
+            if isinstance(node, ast.ImportFrom) and node.module
+            else [a.name for a in node.names]
+            if isinstance(node, ast.Import)
+            else []
+        )
+        if mod.startswith(forbidden)
+    ]
+    assert imported == []
+
+
 async def test_pricing_marketdata_12_daily_sync_uses_injected_scope_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

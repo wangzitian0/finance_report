@@ -110,6 +110,26 @@ async def test_same_month_on_a_second_account_needs_review_before_it_posts(clien
     assert await _entry_count(db, test_user.id) == 6
 
 
+async def test_two_matching_rows_of_another_account_do_not_block(client: AsyncClient, db, test_user):
+    pdf_month = await _month_on_account(db, test_user.id, "hash_2917_a", "DBS Main", suffix="", last4="1234")
+    other = await create_statement_account(db, test_user.id, "DBS Second")
+    statement = await add_statement(
+        db, test_user.id, "hash_2917_b", confidence=89, account_id=other.id, closing="65.00", account_last4=None
+    )
+    for txn_date, amount in (*ROWS[:2], (date(2025, 1, 25), "5.00")):
+        await add_txn(
+            db, statement, txn_date=txn_date, description="PAYNOW CAFE", amount=Decimal(amount), direction="OUT"
+        )
+    await add_reviewed_disposition_rule(
+        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
+    )
+    await db.commit()
+
+    assert (await client.post(f"/statements/{pdf_month.id}/approvals")).status_code == status.HTTP_200_OK
+    assert (await client.post(f"/statements/{statement.id}/approvals")).status_code == status.HTTP_200_OK
+    assert await _entry_count(db, test_user.id) == 6
+
+
 EXTRA = ((date(2025, 1, 25), "5.00"), (date(2025, 1, 27), "6.00"))
 FOURTH = (date(2025, 1, 22), "40.00")
 SEVEN = (date(2025, 1, 28), "7.00")
@@ -182,6 +202,30 @@ async def test_the_other_account_match_follows_its_definition(client: AsyncClien
         assert resp.status_code == status.HTTP_200_OK, (case, resp.text)
         found = resp.json()["other_statement_matches"]
         assert [match["statement_id"] for match in found] == ([str(approved.id)] if matches else []), case
+
+
+async def test_a_quarter_after_an_approved_month_needs_review_before_it_posts(client: AsyncClient, db, test_user):
+    """#2917: the month rows are one third of the quarter, and all of the approved month."""
+    month = await _month_on_account(db, test_user.id, "hash_2917_month", "DBS Month", suffix="", last4="1234")
+    account = await create_statement_account(db, test_user.id, "DBS Quarter")
+    quarter = await add_statement(
+        db, test_user.id, "hash_2917_quarter", confidence=89, account_id=account.id, closing="16.00", account_last4=None
+    )
+    later = tuple((date(2025, 1, 22 + day), f"{day + 1}.50") for day in range(6))
+    for txn_date, amount in (*ROWS, *later):
+        await add_txn(
+            db, quarter, txn_date=txn_date, description="PAYNOW GROCER", amount=Decimal(amount), direction="OUT"
+        )
+    await add_reviewed_disposition_rule(
+        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
+    )
+    await db.commit()
+
+    assert (await client.post(f"/statements/{month.id}/approvals")).status_code == status.HTTP_200_OK
+    blocked = await client.post(f"/statements/{quarter.id}/approvals")
+    assert blocked.status_code == status.HTTP_400_BAD_REQUEST
+    assert "3 of 9 rows" in blocked.json()["detail"] and "DBS Month" in blocked.json()["detail"]
+    assert await _entry_count(db, test_user.id) == 3
 
 
 async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(client: AsyncClient, db, test_user):

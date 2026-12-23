@@ -97,6 +97,27 @@ class TestAssetsValuationApi:
         )
 
 
+async def test_create_manual_valuation_snapshot_retired_endpoints(client: AsyncClient) -> None:
+    payload = {
+        "component_type": "property_value",
+        "as_of_date": "2026-05-18",
+        "value": "1250000.99",
+        "currency": "SGD",
+        "source": "manual appraisal",
+        "notes": "May checkpoint",
+    }
+    created = (await client.post("/pricing/manual-valuations", json=payload)).json()
+    retired = [
+        (
+            await getattr(client, m)(
+                f"/assets/valuation-snapshots/{created['id']}", **({"json": {"value": "1.00"}} if m == "patch" else {})
+            )
+        ).status_code
+        for m in ("patch", "delete", "get")
+    ]
+    assert retired == [404, 404, 404]
+
+
 async def test_manual_valuation_snapshot_filter_errors_and_components_api(client: AsyncClient) -> None:
     new_prop = {
         "component_type": "property_value",
@@ -293,4 +314,66 @@ async def test_manual_valuation_snapshot_latest_components_and_restricted_toggle
         {"property_value", "mortgage_balance", "cpf_balance", "tax_refund"},
         Decimal("1200.00"),
         "liability",
+    )
+
+
+async def test_valuation_basis_api_and_superseding_head(client, db, test_user):
+    with_basis = await client.post(
+        "/pricing/manual-valuations",
+        json={
+            "component_type": "esop",
+            "as_of_date": "2026-03-31",
+            "value": "12345.67",
+            "currency": "SGD",
+            "source": "employer equity portal",
+            "valuation_basis": "employer_grant_document",
+        },
+    )
+    no_basis = await client.post(
+        "/pricing/manual-valuations",
+        json={
+            "component_type": "property_value",
+            "as_of_date": "2026-03-31",
+            "value": "500000.00",
+            "currency": "SGD",
+            "source": "private appraisal",
+        },
+    )
+    service = ValuationService()
+    as_of = date(2026, 4, 30)
+    unsub = await service.create_valuation_snapshot(
+        db,
+        test_user.id,
+        component_type=ManualValuationComponentType.PROPERTY_VALUE,
+        as_of_date=as_of,
+        value=Decimal("500000.00"),
+        currency="SGD",
+        source="private appraisal",
+    )
+    await db.commit()
+    assert unsub.valuation_basis is None
+    sub = await service.create_valuation_snapshot(
+        db,
+        test_user.id,
+        component_type=ManualValuationComponentType.PROPERTY_VALUE,
+        as_of_date=as_of,
+        value=Decimal("500000.00"),
+        currency="SGD",
+        source="private appraisal",
+        valuation_basis=ManualValuationBasis.MARKET_APPRAISAL,
+    )
+    await db.commit()
+    assert (
+        (
+            with_basis.status_code,
+            with_basis.json()["valuation_basis"],
+            with_basis.json()["value"],
+            with_basis.json()["provenance"],
+        ),
+        (no_basis.status_code, no_basis.json()["valuation_basis"]),
+        (unsub.superseded_by_id, sub.superseded_by_id, sub.valuation_basis),
+    ) == (
+        (201, "employer_grant_document", "12345.67", "manual"),
+        (201, None),
+        (sub.id, None, ManualValuationBasis.MARKET_APPRAISAL),
     )

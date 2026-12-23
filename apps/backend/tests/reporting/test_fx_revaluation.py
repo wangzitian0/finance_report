@@ -34,6 +34,29 @@ async def fx_reval_accounts(db: AsyncSession, test_user_id):
     )
 
 
+async def test_get_foreign_currency_accounts_filters_types_and_currency(
+    db: AsyncSession, test_user_id, fx_reval_accounts
+) -> None:
+    await seed_accounts(db, test_user_id, ("USD Income", AccountType.INCOME, "USD"), commit=True)
+    accounts = await get_foreign_currency_accounts(db, test_user_id, base_currency="SGD")
+    assert "USD" in [a.currency for a in accounts] and "SGD" not in [a.currency for a in accounts]
+    assert all(a.type in (AccountType.ASSET, AccountType.LIABILITY) for a in accounts)
+
+
+async def test_calculate_unrealized_fx_gains_empty_and_none_skipped(
+    db: AsyncSession, test_user_id, fx_reval_accounts
+) -> None:
+    res = await calculate_unrealized_fx_gains(db, test_user_id, date(2025, 1, 31), base_currency="SGD")
+    assert (res.accounts_revalued, res.total_unrealized_gain_loss) == ([], Decimal("0"))
+    with patch(
+        "src.ledger.extension.fx_revaluation.calculate_unrealized_fx_for_account",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        res_none = await calculate_unrealized_fx_gains(db, test_user_id, date(2025, 1, 31), base_currency="SGD")
+        assert (res_none.accounts_revalued, res_none.total_unrealized_gain_loss) == ([], Decimal("0"))
+
+
 async def test_calculate_unrealized_fx_revaluation_and_reval_entry_isolation(
     db: AsyncSession, test_user_id, fx_reval_accounts
 ) -> None:
@@ -77,6 +100,38 @@ async def test_calculate_unrealized_fx_revaluation_and_reval_entry_isolation(
     ) == ("USD", Decimal("1000"), Decimal("1.35"), Decimal("1300"), Decimal("1350"), Decimal("50"))
 
 
+@pytest.mark.parametrize("mock_pricing", [False, True])
+async def test_calculate_unrealized_fx_missing_rate_raises(
+    db: AsyncSession, test_user_id, fx_reval_accounts, mock_pricing: bool
+) -> None:
+    _, sgd_acc, _ = fx_reval_accounts
+    ccy = "USD" if mock_pricing else "EUR"
+    [foreign] = await seed_accounts(db, test_user_id, (f"{ccy} Savings", AccountType.ASSET, ccy), commit=True)
+    await post_lines(
+        db,
+        test_user_id,
+        date(2025, 1, 15),
+        "Dep",
+        [
+            (foreign, Direction.DEBIT, "1000", ccy, Decimal("1.30")),
+            (sgd_acc, Direction.CREDIT, "1300", "SGD", Decimal("1")),
+        ],
+        commit=True,
+    )
+    if mock_pricing:
+        with (
+            patch(
+                "src.ledger.extension.fx_revaluation.get_exchange_rate", side_effect=PricingError("No rate")
+            ) as mock_get,
+            pytest.raises(RevaluationError, match="Missing FX rate for USD/SGD"),
+        ):
+            await calculate_unrealized_fx_for_account(db, foreign, date(2025, 1, 31), "SGD")
+        mock_get.assert_called_once()
+    else:
+        with pytest.raises(RevaluationError, match="Missing FX rate for EUR/SGD"):
+            await calculate_unrealized_fx_for_account(db, foreign, date(2025, 1, 31), "SGD")
+
+
 async def test_calculate_account_balance_in_currency_asset_zero_and_liability(
     db: AsyncSession, test_user_id, fx_reval_accounts
 ) -> None:
@@ -111,6 +166,81 @@ async def test_calculate_account_balance_in_currency_asset_zero_and_liability(
         commit=True,
     )
     assert await calculate_account_balance_in_currency(db, loan) == Decimal("300")
+
+
+async def test_balance_sheet_fx_revaluation_is_calculated_and_excludes_reval_entries(
+    db: AsyncSession, test_user
+) -> None:
+    from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
+    from src.reporting import generate_balance_sheet
+    from src.reporting.extension._core import _aggregate_balances_sql
+    from tests.reporting._report_fixtures import seed_valuations
+
+    rep_date = date(2025, 1, 31)
+    usd_cash, equity, fx_acct = await seed_accounts(
+        db,
+        test_user.id,
+        ("USD Cash", AccountType.ASSET, "USD"),
+        ("Owner Equity", AccountType.EQUITY, "SGD"),
+        ("Unrealized FX", AccountType.EQUITY, "SGD", {"code": "SYS-FX-REVAL"}),
+    )
+    await seed_fx_rates(db, ("USD", "SGD", "1.35", rep_date), commit=False)
+    await post_lines(
+        db,
+        test_user.id,
+        date(2025, 1, 15),
+        "USD deposit",
+        [
+            (usd_cash, Direction.DEBIT, "1000.00", "USD", Decimal("1.30")),
+            (equity, Direction.CREDIT, "1300.00", "SGD", Decimal("1")),
+        ],
+    )
+    await post_lines(
+        db,
+        test_user.id,
+        rep_date,
+        "FX Reval",
+        [
+            (usd_cash, Direction.DEBIT, "50.00", "SGD", Decimal("1")),
+            (fx_acct, Direction.CREDIT, "50.00", "SGD", Decimal("1")),
+        ],
+        source_type=JournalEntrySourceType.FX_REVALUATION,
+    )
+    await seed_valuations(
+        db,
+        test_user.id,
+        (
+            ManualValuationComponentType.OTHER_ASSET,
+            ManualValuationLiquidityClass.LIQUID,
+            "200.00",
+            "SGD",
+            rep_date,
+            "Manual asset",
+        ),
+        commit=True,
+    )
+
+    balances = await _aggregate_balances_sql(
+        db,
+        test_user.id,
+        (AccountType.ASSET, AccountType.EQUITY),
+        target_currency="SGD",
+        as_of_date=rep_date,
+        base_currency="SGD",
+    )
+    assert (balances.get(usd_cash.id), balances.get(fx_acct.id, Decimal("0.00"))) == (
+        Decimal("1350.00"),
+        Decimal("0.00"),
+    )
+    rep = await generate_balance_sheet(db, test_user.id, as_of_date=rep_date, currency="SGD")
+    assert (
+        rep["total_assets"],
+        rep["total_equity"],
+        rep["unrealized_fx_gain_loss"],
+        rep["net_worth_adjustment_gain_loss"],
+        rep["equation_delta"],
+        rep["is_balanced"],
+    ) == (Decimal("1550.00"), Decimal("1300.00"), Decimal("50.00"), Decimal("200.00"), Decimal("0.00"), True)
 
 
 async def test_income_statement_includes_average_rate_fallback_warning(db: AsyncSession, test_user) -> None:

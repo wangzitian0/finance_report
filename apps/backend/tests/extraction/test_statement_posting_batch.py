@@ -145,6 +145,83 @@ async def _rollback_run(db: AsyncSession, coro, *, capture_sql: bool = False):
     return res, sql_run
 
 
+async def test_extraction_statement_approve_4_batch_disposition_records_and_lineage(db, test_user):
+    items = [item for item, _, _ in await _inputs(db, test_user.id, await _transactions(db, test_user.id, 4))]
+    batch, batch_sql = await _rollback_run(
+        db,
+        emit_disposition_trace_records_many(
+            emitter=_emitter(db),
+            user_id=test_user.id,
+            execution_id="batch-test-execution",
+            occurred_at=OCCURRED_AT,
+            inputs=items,
+        ),
+        capture_sql=True,
+    )
+    with _capture_sql(db) as single_run:
+        single = await _emit_each(db, test_user.id, items)
+    assert (
+        len(batch) == 4
+        and all(len(r) == 4 for r in batch)
+        and batch == single
+        and len(batch_sql) <= 8
+        and 3 * len(batch_sql) < len(single_run)
+    )
+
+    txns, txns2 = (
+        await _transactions(db, test_user.id, 3, prefix="Posting lin1"),
+        await _transactions(db, test_user.id, 2, prefix="Posting lin2"),
+    )
+    await _emit_each(db, test_user.id, [item for item, _, _ in await _inputs(db, test_user.id, txns)][:2])
+    second_round = [item for item, _, _ in await _inputs(db, test_user.id, txns)]
+    b1 = await _rollback_run(
+        db,
+        emit_disposition_trace_records_many(
+            emitter=_emitter(db),
+            user_id=test_user.id,
+            execution_id="batch-test-execution",
+            occurred_at=OCCURRED_AT,
+            inputs=second_round,
+        ),
+    )
+    assert b1 == await _emit_each(db, test_user.id, second_round)
+    assert (
+        b1[0][2].supersedes_id is not None,
+        b1[1][3].supersedes_id is not None,
+        b1[2][2].supersedes_id,
+        b1[2][3].supersedes_id,
+    ) == (True, True, None, None)
+
+    d1, d2 = (
+        [item for item, _, _ in await _inputs(db, test_user.id, txns2)],
+        [item for item, _, _ in await _inputs(db, test_user.id, txns2)],
+    )
+    b2 = await _rollback_run(
+        db,
+        emit_disposition_trace_records_many(
+            emitter=_emitter(db),
+            user_id=test_user.id,
+            execution_id="batch-test-execution",
+            occurred_at=OCCURRED_AT,
+            inputs=[d1[0], d1[1], d2[0]],
+        ),
+    )
+    assert (
+        b2 == await _emit_each(db, test_user.id, [d1[0], d1[1], d2[0]]) and b2[2][3].supersedes_id == b2[0][3].record_id
+    )
+    b_leg = await _rollback_run(
+        db,
+        emit_disposition_trace_records_many(
+            emitter=TraceEmitter(_SingleRepository(_emitter(db).repository)),
+            user_id=test_user.id,
+            execution_id="batch-test-execution",
+            occurred_at=OCCURRED_AT,
+            inputs=d1,
+        ),
+    )
+    assert b_leg == await _emit_each(db, test_user.id, d1)
+
+
 async def _requests(
     db: AsyncSession, user_id: UUID, transactions: list[AtomicTransaction]
 ) -> tuple[list[FinancialCommandRequest], TraceEmitter]:

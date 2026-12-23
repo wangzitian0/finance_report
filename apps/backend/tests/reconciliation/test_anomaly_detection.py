@@ -7,6 +7,29 @@ from tests.factories import AtomicTransactionFactory
 OUT = TransactionDirection.OUT
 
 
+async def test_detect_large_amount_anomaly(db, test_user):
+    for i in range(30):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=Decimal("1.00"),
+            direction=OUT,
+            txn_date=date.today() - timedelta(days=i % 29 + 1),
+        )
+    large_txn = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        amount=Decimal("5000.00"),
+        direction=OUT,
+        txn_date=date.today(),
+        description="HUGE PURCHASE ELECTRONICS",
+    )
+    await db.commit()
+    anomalies = await detect_anomalies(db, large_txn, user_id=test_user.id)
+    types = [a.anomaly_type for a in anomalies]
+    assert "LARGE_AMOUNT" in types
+
+
 async def test_no_anomalies_for_normal_transaction(db, test_user):
     for i in range(5):
         await AtomicTransactionFactory.create_async(
@@ -95,3 +118,27 @@ async def test_detect_frequency_spike(db, test_user):
     anomalies = await detect_anomalies(db, target_txn, user_id=test_user.id)
     types = [a.anomaly_type for a in anomalies]
     assert "FREQUENCY_SPIKE" in types
+
+
+async def test_anomaly_result_has_severity(db, test_user):
+    for i in range(30):
+        await AtomicTransactionFactory.create_async(
+            db,
+            user_id=test_user.id,
+            amount=Decimal("1.00"),
+            direction=OUT,
+            txn_date=date.today() - timedelta(days=i % 29 + 1),
+        )
+    large_txn = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        amount=Decimal("5000.00"),
+        direction=OUT,
+        txn_date=date.today(),
+        description="BIGPURCHASE electronics",
+    )
+    await db.commit()
+    anomalies = await detect_anomalies(db, large_txn, user_id=test_user.id)
+    large = next((a for a in anomalies if a.anomaly_type == "LARGE_AMOUNT"))
+    assert large.severity == "high"
+    assert large.message

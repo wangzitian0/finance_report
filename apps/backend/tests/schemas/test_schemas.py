@@ -14,6 +14,21 @@ from src.schemas import AccountCreate, AccountUpdate, JournalEntryCreate, Journa
 pytestmark = pytest.mark.no_db
 
 
+def test_account_and_void_schemas() -> None:
+    full = AccountCreate(name="Full", code="1100", type=AccountType.LIABILITY, currency="USD", description="Desc")
+    assert (full.code, full.description, full.currency) == ("1100", "Desc", "USD")
+    upd = AccountUpdate(name="New Name")
+    assert (upd.name, upd.code, upd.is_active) == ("New Name", None, None)
+    assert VoidJournalEntryRequest(reason="Void reason").reason == "Void reason"
+    for bad in (
+        lambda: AccountCreate(name="", type=AccountType.ASSET, currency="SGD"),
+        lambda: AccountCreate(name="Test", type=AccountType.ASSET, currency="SGDX"),
+        lambda: VoidJournalEntryRequest(reason=""),
+    ):
+        with pytest.raises(ValidationError):
+            bad()
+
+
 @pytest.mark.parametrize(
     ("amount", "expected"),
     [("123.45", Decimal("123.45")), ("1.50E+2", Decimal("150.00")), (Decimal("100.50"), Decimal("100.50"))],

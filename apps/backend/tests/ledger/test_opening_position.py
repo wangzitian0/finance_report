@@ -95,6 +95,34 @@ async def test_manual_approval_posts_opening_and_pins_category(db, test_user) ->
     )
 
 
+async def test_concurrent_opening_initialization(db_engine) -> None:
+    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with sessions() as setup:
+        user = await UserFactory.create_async(setup, email=f"opening-{uuid4()}@example.invalid")
+        bank = await make_account(setup, user.id, "Starting account")
+        uid, aid = user.id, bank.id
+        await setup.commit()
+
+    async def initialize():
+        async with sessions() as session:
+            entry = await initialize_opening_positions(
+                session,
+                uid,
+                entry_date=date(2026, 1, 1),
+                balances={aid: Decimal("1000")},
+                currency="SGD",
+                base_currency="SGD",
+            )
+            await session.commit()
+            return entry.id
+
+    results = await asyncio.gather(initialize(), initialize())
+    assert results[0] == results[1]
+    async with sessions() as session:
+        positions = await list_opening_positions(session, user_id=uid, as_of=date(2026, 1, 31))
+        assert len(positions) == 1 and positions[0].amount == Decimal("1000")
+
+
 async def test_zero_projection_date_and_immutability(db, test_user) -> None:
     first = await make_account(db, test_user.id, "Initialized")
     second = await make_account(db, test_user.id, "Explicit zero")
@@ -232,3 +260,78 @@ async def test_stale_authority_and_void_opening_behavior(db, test_user) -> None:
     await TraceEmitter(repo).emit_many((obs, revoked))
     pos = await list_opening_positions(db, user_id=test_user.id, as_of=date(2026, 1, 31))
     assert len(pos) == 1 and pos[0].state == "unproven" and pos[0].decision is None
+
+
+@pytest.mark.parametrize("opening", ["1000", "0"])
+async def test_source_opening_retains_pdf_ancestor(db, test_user, opening: str) -> None:
+    payload = {
+        "institution": "GXS",
+        "account_last4": "1234",
+        "currency": "SGD",
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-31",
+        "opening_balance": opening,
+        "closing_balance": str(Decimal(opening) + Decimal("100")),
+        "transactions": [
+            {
+                "date": "2026-01-10",
+                "description": "Salary credit",
+                "amount": "100",
+                "direction": "IN",
+                "currency": "SGD",
+                "balance_after": str(Decimal(opening) + Decimal("100")),
+            }
+        ],
+    }
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    for idx, line in enumerate(
+        (f"Opening Balance {opening}", "Salary credit 100.00", f"Closing Balance {payload['closing_balance']}")
+    ):
+        page.insert_text((72, 72 + 16 * idx), line)
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    service = ExtractionService()
+    service.extract_financial_data = AsyncMock(return_value=payload)
+    result, statement, transactions = await parse_and_load_statement_projection(
+        service,
+        db=db,
+        source=DocumentSource.resolve(path=Path("synthetic-opening.pdf"), content=pdf_bytes),
+        institution="GXS",
+        user_id=test_user.id,
+    )
+    traces = build_extraction_trace_records(
+        result, user_id=test_user.id, execution_id="synthetic-source-opening", occurred_at=datetime.now(UTC)
+    )
+    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=result, source_trace_record_id=traces[0].record_id
+    )
+    await _attach_dispositions(db, test_user.id, transactions)
+    assert (
+        await try_auto_approve_high_confidence_statement(
+            db, statement.id, test_user.id, dependencies=posting_dependencies()
+        )
+        > 0
+    )
+    source = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
+    position = (await list_opening_positions(db, user_id=test_user.id, as_of=date(2026, 1, 31)))[0]
+    repo = SqlTraceRecordRepository(
+        db,
+        TraceDecisionPolicyRegistry(
+            (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
+        ),
+    )
+    pending, visited = [position.decision.decision_id], set()
+    while pending:
+        rid = pending.pop()
+        if rid not in visited:
+            visited.add(rid)
+            pending.extend((await repo.get(TraceScope.tenant(test_user.id), rid)).parent_ids)
+    assert (
+        source.decision.decision_id in visited
+        and position.source_decision == source.decision
+        and (position.journal_entry_id is None) == (opening == "0")
+    )

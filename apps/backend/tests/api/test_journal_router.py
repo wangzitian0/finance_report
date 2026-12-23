@@ -99,6 +99,33 @@ async def seeded_entries(db: AsyncSession, test_user: User, seeded_accounts: lis
     return entries
 
 
+async def test_create_journal_entry(
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
+):
+    entry_data = {
+        "entry_date": "2023-01-15",
+        "memo": "Test entry",
+        "lines": [
+            {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
+            {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
+        ],
+    }
+    response = await client.post("/journal-entries", json=entry_data)
+    assert response.status_code == status.HTTP_201_CREATED
+    data = response.json()
+    assert data["id"] is not None
+    assert data["entry_date"] == "2023-01-15"
+    assert data["memo"] == "Test entry"
+    assert data["status"] == "draft"
+    assert len(data["lines"]) == 2
+    result = await db.execute(select(JournalEntry).where(JournalEntry.id == UUID(data["id"])))
+    entry = result.scalar_one()
+    assert entry is not None
+    assert entry.user_id == test_user.id
+    assert entry.entry_date == date(2023, 1, 15)
+    assert entry.memo == "Test entry"
+
+
 async def test_create_unbalanced_entry(
     client: AsyncClient, db: AsyncSession, test_user: User, seeded_accounts: list[Account]
 ):
@@ -113,6 +140,34 @@ async def test_create_unbalanced_entry(
     response = await client.post("/journal-entries", json=invalid_data)
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "not balanced" in response.json()["detail"].lower()
+
+
+async def test_effective_usd_base_defaults_line_currency_at_ledger_boundary(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    accounts = [
+        Account(user_id=test_user.id, name="USD Cash", type=AccountType.ASSET, currency="USD"),
+        Account(user_id=test_user.id, name="USD Income", type=AccountType.INCOME, currency="USD"),
+    ]
+    db.add_all(accounts)
+    await db.flush()
+    account_ids = [account.id for account in accounts]
+    await db.commit()
+    update = await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})
+    assert update.status_code == 200, update.text
+    response = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": "2026-01-15",
+            "memo": "USD base entry",
+            "lines": [
+                {"account_id": str(account_ids[0]), "direction": "DEBIT", "amount": "100.00"},
+                {"account_id": str(account_ids[1]), "direction": "CREDIT", "amount": "100.00"},
+            ],
+        },
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    assert {line["currency"] for line in response.json()["lines"]} == {"USD"}
 
 
 async def test_list_journal_entries(
@@ -152,6 +207,73 @@ async def test_get_journal_entry(
     non_existent_id = uuid4()
     response = await client.get(f"/journal-entries/{non_existent_id}")
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_post_journal_entry(
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
+):
+    draft_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.DRAFT), None)
+    assert draft_entry is not None, "No draft entry found"
+    legacy_response = await client.post(f"/journal-entries/{draft_entry.id}/postings")
+    assert legacy_response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "legacy-unproven" in legacy_response.json()["detail"]
+    create_response = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": draft_entry.entry_date.isoformat(),
+            "memo": f"Anchored replacement for {draft_entry.memo}",
+            "rationale": "Operator attested this exact draft before posting.",
+            "lines": [
+                {
+                    "account_id": str(line.account_id),
+                    "direction": getattr(line.direction, "value", line.direction),
+                    "amount": str(line.amount),
+                    "currency": line.currency,
+                    "fx_rate": str(line.fx_rate) if line.fx_rate is not None else None,
+                }
+                for line in draft_entry.lines
+            ],
+        },
+    )
+    assert create_response.status_code == status.HTTP_201_CREATED
+    anchored_entry_id = create_response.json()["id"]
+    response = await client.post(f"/journal-entries/{anchored_entry_id}/postings")
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["status"] == "posted"
+    await db.refresh(draft_entry)
+    assert draft_entry.status == JournalEntryStatus.DRAFT
+    response = await client.post(f"/journal-entries/{anchored_entry_id}/postings")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "draft" in response.json()["detail"].lower()
+    non_existent_id = uuid4()
+    response = await client.post(f"/journal-entries/{non_existent_id}/postings")
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_void_journal_entry(
+    client: AsyncClient, db: AsyncSession, test_user: User, seeded_entries: list[JournalEntry]
+):
+    posted_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.POSTED), None)
+    assert posted_entry is not None, "No posted entry found"
+    void_request = {"reason": "Test void reason"}
+    response = await client.post(f"/journal-entries/{posted_entry.id}/voidings", json=void_request)
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["status"] == "posted"
+    assert "VOID:" in data["memo"]
+    await db.refresh(posted_entry)
+    assert posted_entry.status == JournalEntryStatus.VOID
+    assert posted_entry.void_reason == "Test void reason"
+    assert posted_entry.void_reversal_entry_id is not None
+    draft_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.DRAFT), None)
+    assert draft_entry is not None, "seeded_entries fixture must contain a draft entry"
+    response = await client.post(f"/journal-entries/{draft_entry.id}/voidings", json=void_request)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "posted" in response.json()["detail"].lower()
+    non_existent_id = uuid4()
+    response = await client.post(f"/journal-entries/{non_existent_id}/voidings", json=void_request)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 async def test_delete_journal_entry(
@@ -196,6 +318,24 @@ async def test_delete_journal_entry(
     non_existent_id = uuid4()
     response = await client.delete(f"/journal-entries/{non_existent_id}")
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_journal_router_error_responses(client: AsyncClient) -> None:
+    unknown = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": str(date.today()),
+            "memo": "Unknown",
+            "lines": [
+                {"account_id": str(uuid4()), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
+                {"account_id": str(uuid4()), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
+            ],
+        },
+    )
+    assert unknown.status_code == status.HTTP_400_BAD_REQUEST and "not found" in unknown.json()["detail"].lower()
+
+    bad_payload = await client.post("/journal-entries", json={"entry_date": "2024-01-01", "lines": "bad"})
+    assert bad_payload.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 async def test_journal_wire_bounds_and_tags_validation(client: AsyncClient, db: AsyncSession, test_user: User) -> None:

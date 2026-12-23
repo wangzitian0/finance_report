@@ -130,6 +130,89 @@ def _make_pair_entry(
     return entry
 
 
+def test_package_contract_and_notes():
+    payload = _package_contract_fixture().model_dump(mode="json")
+    sections = {s["section_id"]: s for s in payload["sections"]}
+    assert (payload["package_id"], payload["version"]) == ("personal-financial-report-package", "1.0") and list(
+        sections
+    ) == [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "investment_performance",
+        "annualized_income_long_term",
+        "notes",
+        "traceability_appendix",
+    ]
+    assert (
+        sections["balance_sheet"]["label"],
+        sections["balance_sheet"]["period_type"],
+        sections["income_statement"]["period_type"],
+        sections["cash_flow"]["period_type"],
+        sections["investment_performance"]["owner_domain"],
+        sections["balance_sheet"]["decimal_total_fields"],
+    ) == (
+        "Balance Sheet",
+        "as_of",
+        "period",
+        "period",
+        "portfolio",
+        ["total_assets", "total_liabilities", "total_equity", "equation_delta"],
+    )
+    assert "annualized_total" in sections["annualized_income_long_term"]["decimal_total_fields"] and all(
+        (sections[s]["status"], sections[s]["blocking_issue"]) == ("ready", None)
+        for s in ("annualized_income_long_term", "notes", "traceability_appendix")
+    )
+    assert payload["period_semantics"] == {
+        "start_date": "required for period sections",
+        "end_date": "required for period sections",
+        "as_of_date": "required for point-in-time sections",
+        "currency": "ISO-4217 code; defaults to base currency when omitted",
+        "framework_id": "selected supported personal reporting framework",
+        "decimal_serialization": "string",
+    }
+    assert (payload["export_contract"]["formats"], payload["export_contract"]["csv_columns"]) == (
+        ["json", "csv"],
+        [
+            "package_id",
+            "section_id",
+            "line_id",
+            "label",
+            "amount",
+            "currency",
+            "source_state",
+            "selected_framework_id",
+            "framework_policy_result_id",
+            "framework_policy_matrix_version",
+            "evidence_bundle_references",
+            "input_decision_references",
+        ],
+    )
+
+    notes_payload = _package_notes_fixture().model_dump(mode="json")
+    notes = {n["note_id"]: n for n in notes_payload["notes"]}
+    assert (notes_payload["section_id"], notes_payload["status"]) == ("notes", "ready") and list(notes) == [
+        "basis-of-preparation",
+        "reporting-period-and-currency",
+        "valuation-basis",
+        "investment-market-data",
+        "source-confidence-review",
+        "restricted-asset-treatment",
+    ]
+    assert all(
+        p in notes_payload["non_compliance_statement"]
+        for p in ("not a regulated filing", "not legal advice", "not tax advice")
+    ) and all(p not in notes_payload["non_compliance_statement"] for p in ("US GAAP compliant", "HKEX filing"))
+    assert (
+        notes["basis-of-preparation"]["owner_domain"],
+        notes["valuation-basis"]["owner_domain"],
+        notes["investment-market-data"]["owner_domain"],
+        notes["source-confidence-review"]["owner_domain"],
+        notes["basis-of-preparation"]["source_state"],
+        notes["valuation-basis"]["source_state"],
+    ) == ("reporting", "pricing", "portfolio", "reconciliation", "package_contract", "manual_valuation_snapshots")
+
+
 @pytest.mark.parametrize(
     ("lifecycle", "match_msg"),
     [
@@ -414,6 +497,76 @@ async def test_package_generate_creates_draft_or_trusted_snapshot(
     ) and trusted.document.package_decision_id is not None
 
 
+async def test_extraction_disposition_7_frozen_package_persists_trace_bound_policy_snapshot(
+    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    monkeypatch.setattr(settings, "git_commit_sha", "a" * 40)
+    disp_txn_id = await _install_trace_anchored_package_fixture(db, test_user, monkeypatch)
+    snapshot = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=_PKG_REQ)
+    policy = snapshot.document.statement_disposition_policy
+    trace = (
+        await db.execute(
+            select(TraceRecordRow).where(
+                TraceRecordRow.assertion_kind == "economic_intent", TraceRecordRow.target_id == str(disp_txn_id)
+            )
+        )
+    ).scalar_one()
+    note = next(n for n in snapshot.document.sections.notes.notes if n.note_id == "statement-disposition-policy")
+    assert policy.model_dump(mode="json") == {
+        "schema_version": "1",
+        "policy_version": "disposition-v1",
+        "mode": "enforce",
+        "machine_confidence_threshold": "0.85",
+        "pnl_effect_confidence_threshold": "0.85",
+        "unknown_intent_outcome": "review",
+        "ambiguous_intent_outcome": "review",
+        "live_llm_proposals_enabled": False,
+        "deployment_git_sha": "a" * 40,
+        "semantic_digest": policy.semantic_digest,
+    }
+    assert (
+        trace.assertion_version
+        == f"v{policy.schema_version}|{policy.policy_version}|{policy.mode}|machine:{policy.machine_confidence_threshold}|pnl:{policy.pnl_effect_confidence_threshold}|unknown:{policy.unknown_intent_outcome}|ambiguous:{policy.ambiguous_intent_outcome}|llm:{int(policy.live_llm_proposals_enabled)}|git:{policy.deployment_git_sha}"
+    )
+    assert note.source_state == "frozen_runtime_policy_snapshot" and all(
+        s in note.disclosure
+        for s in ("disposition-v1", "Machine authority threshold is 0.85", "P&L authority threshold is 0.85", "a" * 40)
+    )
+    monkeypatch.setattr(settings, "git_commit_sha", "b" * 40)
+    reopened = await get_personal_report_package_snapshot(snapshot_id=snapshot.id, ctx=RequestContext(db, test_user.id))
+    assert (
+        reopened.document.statement_disposition_policy == policy
+        and next(
+            n for n in reopened.document.sections.notes.notes if n.note_id == "statement-disposition-policy"
+        ).disclosure
+        == note.disclosure
+    )
+
+
+async def test_reporting_package_document_5_trace_and_snapshot_rollback_together(
+    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
+):
+    await _install_trace_anchored_package_fixture(db, test_user, monkeypatch, fault_after_trace_flush=True)
+    user_id = test_user.id
+    with pytest.raises(RuntimeError, match="fault_after_package_trace_flush"):
+        await generate_personal_report_package_snapshot(RequestContext(db, user_id), request=_PKG_REQ)
+    q = select(func.count(TraceRecordRow.id)).where(
+        TraceRecordRow.scope_id == str(user_id), TraceRecordRow.target_kind == "personal_report_package"
+    )
+    assert await db.scalar(q) > 0
+    await db.rollback()
+    assert (
+        await db.scalar(q) == 0
+        and await db.scalar(
+            select(func.count(ReportSnapshot.id)).where(
+                ReportSnapshot.user_id == user_id, ReportSnapshot.report_type == ReportType.PACKAGE
+            )
+        )
+        == 0
+    )
+
+
 @pytest.mark.uc("UC-46")
 async def test_export_snapshot_user_scoped_and_immutable(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
@@ -480,6 +633,54 @@ async def test_export_snapshot_user_scoped_and_immutable(
         and "source_document:stmt-1" in csv_body
         and "Live Changed" not in csv_body
         and (row["amount"], row["currency"]) == ("", "")
+    )
+
+
+async def test_package_traceability_endpoints(db: AsyncSession, test_user: User):
+    today = date.today()
+    payload = PersonalReportPackageTraceabilityResponse.model_validate(
+        await _traceability_payload(db, user_id=test_user.id, start_date=today, end_date=today, as_of_date=today)
+    ).model_dump(mode="json")
+    lines = {line["line_id"]: line for line in payload["lines"]}
+    ta = lines["balance_sheet.total_assets"]
+    assert (
+        payload["section_id"],
+        payload["status"],
+        ta["section_id"],
+        ta["source_state"],
+        ta["ledger_anchor"]["entry_statuses"],
+        ta["anchor_count"],
+        lines["notes.non_compliance_statement"]["source_state"],
+        lines["notes.non_compliance_statement"]["ledger_anchor"]["state"],
+    ) == (
+        "traceability_appendix",
+        "ready",
+        "balance_sheet",
+        "posted_reconciled_journal_lines_and_manual_valuations",
+        ["posted", "reconciled"],
+        0,
+        "package_contract",
+        "not_applicable",
+    )
+    assert {
+        "balance_sheet.total_assets",
+        "income_statement.total_income",
+        "cash_flow.net_cash_flow",
+        "investment_performance.market_value",
+        "annualized_income_long_term.restricted_fair_value_total",
+    } <= set(lines) and "manual_valuation_snapshot_ids" in ta["source_anchor"]["identifier_fields"]
+    assert {
+        "missing_source_anchor",
+        "manual_only_source",
+        "stale_market_data",
+        "duplicate_source_coverage",
+        "overlapping_statement_period",
+    } <= {w["code"] for w in payload["completeness_warnings"]}
+    assert all(
+        line["source_anchor"]["state"] in {"available", "not_applicable", "unavailable"}
+        and line["ledger_anchor"]["state"] in {"available", "not_applicable", "unavailable"}
+        and isinstance(line["blocker_codes"], list)
+        for line in payload["lines"]
     )
 
 

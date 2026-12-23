@@ -243,6 +243,54 @@ async def test_reporting_validation_errors(
         await fn(db, test_user_id, **kwargs)
 
 
+@pytest.mark.parametrize(
+    ("fn_name", "entry_dt", "debit_idx", "credit_idx", "extra"),
+    [
+        (
+            "generate_income_statement",
+            date(2025, 1, 15),
+            0,
+            3,
+            {"start_date": date(2025, 1, 1), "end_date": date(2025, 1, 31)},
+        ),
+        ("get_category_breakdown", date.today(), 4, 0, {"breakdown_type": AccountType.EXPENSE, "period": "monthly"}),
+        ("generate_cash_flow", date(2025, 1, 1), 0, 2, {"start_date": date(2025, 2, 1), "end_date": date(2025, 2, 28)}),
+        (
+            "generate_cash_flow",
+            date(2025, 2, 10),
+            0,
+            2,
+            {"start_date": date(2025, 2, 1), "end_date": date(2025, 2, 28)},
+        ),
+    ],
+)
+async def test_reporting_missing_fx_errors(
+    db: AsyncSession,
+    chart_of_accounts,
+    test_user_id,
+    fn_name: str,
+    entry_dt: date,
+    debit_idx: int,
+    credit_idx: int,
+    extra: dict,
+) -> None:
+    db.add(
+        make_pair_entry(
+            test_user_id,
+            entry_dt,
+            "FX",
+            chart_of_accounts[debit_idx],
+            chart_of_accounts[credit_idx],
+            "10.00",
+            currency="USD",
+            fx_rate=Decimal("1.00"),
+        )
+    )
+    await db.commit()
+    with pytest.raises(ReportError, match="No FX rate available"):
+        await globals()[fn_name](db, test_user_id, currency="SGD", **extra)
+
+
 async def test_balance_sheet_fx_error_partial_skip(db: AsyncSession, chart_of_accounts, test_user_id) -> None:
     db.add(
         make_pair_entry(
@@ -260,6 +308,53 @@ async def test_balance_sheet_fx_error_partial_skip(db: AsyncSession, chart_of_ac
     rep = await generate_balance_sheet(db, test_user_id, as_of_date=date.today(), currency="SGD")
     assert rep["total_assets"] == Decimal("0.00") and any(
         w["type"] == "missing_fx_rate_partial_skip" for w in rep["fx_warnings"]
+    )
+
+
+async def test_trends_breakdown_and_cash_flow_periods(
+    db: AsyncSession, chart_of_accounts, test_user_id, monkeypatch
+) -> None:
+    cash, _l, equity, income, expense = chart_of_accounts
+    assert (
+        cast(
+            date,
+            (
+                await get_category_breakdown(
+                    db, test_user_id, breakdown_type=AccountType.INCOME, period="annual", currency="SGD"
+                )
+            )["period_start"],
+        ).year
+        == date.today().year
+    )
+    empty_cf = await generate_cash_flow(
+        db, test_user_id, start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), currency="SGD"
+    )
+    assert empty_cf["operating"] == empty_cf["investing"] == empty_cf["financing"] == [] and empty_cf["summary"][
+        "net_cash_flow"
+    ] == Decimal("0.00")
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> "FixedDate":
+            return cls(2025, 3, 15)
+
+    monkeypatch.setattr("src.reporting.extension.net_worth.date", FixedDate)
+    db.add_all(
+        [
+            make_pair_entry(test_user_id, FixedDate(2024, 12, 10), "Sal", cash, income, "100.00"),
+            make_pair_entry(test_user_id, FixedDate(2025, 2, 5), "Din", expense, cash, "40.00"),
+        ]
+    )
+    await db.commit()
+    q_rep = await get_category_breakdown(
+        db, test_user_id, breakdown_type=AccountType.EXPENSE, period="quarterly", currency="SGD"
+    )
+    assert q_rep["items"][0]["total"] == Decimal("40.00")
+
+    db.add(make_pair_entry(test_user_id, date(2025, 1, 15), "Before", cash, equity, "20.00"))
+    await db.commit()
+    assert "summary" in await generate_cash_flow(
+        db, test_user_id, start_date=date(2025, 2, 1), end_date=date(2025, 2, 28), currency="SGD"
     )
 
 
@@ -323,3 +418,7 @@ async def test_income_statement_filters_and_fallback_rate(
         db, test_user_id, start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), currency="SGD"
     )
     assert rep["total_income"] == Decimal("5135.00")
+
+
+def test_iter_periods_daily_limit() -> None:
+    assert len(_iter_periods(date(2020, 1, 1), date(2020, 1, 1) + timedelta(days=999), "daily")) == MAX_TREND_POINTS + 1

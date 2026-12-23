@@ -38,6 +38,21 @@ async def test_run_once_dispatches_sync_async_and_skips_published(db):
     assert all(r.status == STATUS_PUBLISHED and r.published_at is not None for r in rows)
 
 
+async def test_redelivery_of_pending_is_idempotent_safe(db):
+    registry, applied, events = SubscriberRegistry(), set(), []
+    registry.subscribe(
+        "counter.Incremented", lambda e: (events.append(e.event_type), applied.add(e.payload()["aggregate_id"]))
+    )
+    await _seed(db, n=1)
+    repo = SqlOutboxRepository(db)
+    for _ in range(2):
+        for row in await repo.fetch_pending(limit=10):
+            ev = DomainEvent(event_type=row.event_type, occurred_at=row.occurred_at)
+            object.__setattr__(ev, "payload", lambda r=row: dict(r.payload))
+            [handler(ev) for handler in registry.handlers_for(row.event_type)]
+    assert len(events) == 2 and applied == {"u1"}
+
+
 async def test_run_once_isolates_poison_pill_via_savepoint_and_marks_failed(db):
     registry, good_seen, dead_letters = SubscriberRegistry(), [], []
 

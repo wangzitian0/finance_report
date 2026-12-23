@@ -51,6 +51,11 @@ def _stmt(
     )
 
 
+def test_shift_months_calculation() -> None:
+    assert _shift_months(2026, 1, -1) == (2025, 12)
+    assert _shift_months(2026, 12, 1) == (2027, 1)
+
+
 @pytest.mark.uc("UC-41")
 async def test_compute_personal_data_quality_clean_and_defaults_to_base_currency(
     db: AsyncSession, test_user: User

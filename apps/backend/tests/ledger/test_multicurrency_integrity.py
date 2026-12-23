@@ -35,6 +35,22 @@ def test_multicurrency_entry_balances_in_base_currency() -> None:
         validate_journal_balance([bank_usd, make_line(Direction.CREDIT, "100.00", "SGD")])
 
 
+async def test_accounting_equation_uses_base_currency_balances(db: AsyncSession, test_user) -> None:
+    usd_asset = await make_account(db, test_user.id, "USD Bank", AccountType.ASSET, "USD")
+    equity = await make_account(db, test_user.id, "Opening Equity", AccountType.EQUITY, "SGD")
+    await make_entry(
+        db,
+        test_user.id,
+        [
+            (usd_asset.id, Direction.DEBIT, "100.00", "USD", Decimal("1.350000")),
+            (equity.id, Direction.CREDIT, "135.00", "SGD"),
+        ],
+        entry_date=date(2026, 1, 1),
+        memo="USD opening balance",
+    )
+    assert await verify_accounting_equation(db, test_user.id, base_currency="SGD") is True
+
+
 async def test_effective_usd_base_and_historical_void_base(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     usd_asset = await make_account(db, uid, "USD Cash", AccountType.ASSET, "USD")

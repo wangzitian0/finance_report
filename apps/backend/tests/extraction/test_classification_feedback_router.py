@@ -103,6 +103,22 @@ async def test_extraction_post_ai_feedback_persists_accept_and_edit_accept(
     )
 
 
+async def test_extraction_post_ai_feedback_missing_and_invalid_action(client: AsyncClient, db: AsyncSession) -> None:
+    missing_id = uuid4()
+    r404 = await client.post(
+        "/statements/classification-feedback", json={"suggestion_id": str(missing_id), "action": "accept"}
+    )
+    stored = (await db.execute(select(AiFeedback).where(AiFeedback.suggestion_id == missing_id))).scalars().all()
+    r422 = await client.post(
+        "/statements/classification-feedback", json={"suggestion_id": str(uuid4()), "action": "maybe"}
+    )
+    assert (r404.status_code, stored, r422.status_code) == (
+        status.HTTP_404_NOT_FOUND,
+        [],
+        status.HTTP_422_UNPROCESSABLE_ENTITY,
+    )
+
+
 async def test_extraction_get_ai_suggestions_empty_review_band_and_fallback(
     client: AsyncClient, db: AsyncSession, test_user: User
 ) -> None:
@@ -149,3 +165,10 @@ async def test_extraction_ai_suggestions_pagination_and_tenant_scope(
         200,
         2,
     )
+
+
+@pytest.mark.parametrize("limit", [10000, 0])
+async def test_extraction_classification_suggestions_1_list_rejects_unbounded_limit(
+    client: AsyncClient, limit: int
+) -> None:
+    assert (await client.get("/statements/classification-suggestions", params={"limit": limit})).status_code == 422

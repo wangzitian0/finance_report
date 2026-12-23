@@ -97,6 +97,29 @@ def _order(
     )
 
 
+async def test_portfolio_posting_inputs_1_value_objects_bound_the_write_signature(chart) -> None:
+    order = _order(date(2026, 1, 5), "VWRA", Decimal("10"), Decimal("100.00"))
+    accounts = _accounts(chart, with_pnl=True)
+    dividend = DividendEvent.create(
+        payment_date=date(2026, 4, 5), asset_identifier="VWRA", gross_amount=Decimal("25.00"), currency="SGD"
+    )
+    assert (
+        order.quantity.value,
+        order.unit_price.rate,
+        accounts.investment,
+        dividend.gross_amount.amount,
+        list(inspect.signature(InvestmentAccountingService.post_buy).parameters),
+        inspect.getsource(InvestmentAccountingService).count("fees=order.fees.quantize().amount"),
+    ) == (
+        Decimal("10"),
+        Decimal("100.00"),
+        chart["investment"].id,
+        Decimal("25.00"),
+        ["self", "db", "user_id", "order", "accounts"],
+        2,
+    )
+
+
 async def test_buy_and_currency_mismatch_guard(db: AsyncSession, test_user, chart, svc: InvestmentAccountingService):
     res = await svc.post_buy(
         db,

@@ -75,6 +75,47 @@ def _fail_ledger(monkeypatch) -> None:
     monkeypatch.setattr(named_transfers, "post_transfer_leg", _fail)
 
 
+@pytest.mark.parametrize(
+    ("direction", "desc", "amt", "cat", "score"),
+    [
+        ("OUT", "Credit Card Repayment", "1200.00", "CARD_REPAYMENT", 92),
+        ("IN", "Wallet refund", "5000.00", "TRANSFER", 70),
+    ],
+)
+async def test_reconciliation_named_transfer_legs_1_direction_posts_leg(
+    db, test_user, direction, desc, amt, cat, score
+):
+    s, bank = await _stmt(db, test_user.id, f"named_leg_{direction}")
+    txn = await add_txn(db, s, txn_date=date(2025, 1, 11), description=desc, amount=Decimal(amt), direction=direction)
+    matches = await post_named_transfer_legs(
+        db, user_id=test_user.id, named=[NamedTransfer(transaction=txn, category=cat, score=score)], base_currency="SGD"
+    )
+    m = matches[0]
+    assert len(matches) == 1 and (
+        m.atomic_txn_id,
+        m.disposition_kind,
+        m.status,
+        m.match_score,
+        m.score_breakdown["ai_category"],
+        m.score_breakdown["ai_score"],
+    ) == (txn.id, DispositionKind.TRANSFER_LEG, ReconciliationStatus.ACCEPTED, score, cat, float(score))
+    proc, entry = (
+        await get_or_create_processing_account(db, test_user.id, currency="SGD"),
+        await _entry(db, m.journal_entry_ids[0]),
+    )
+    assert (entry.source_type, entry.source_id, entry.status) == (
+        JournalEntrySourceType.SYSTEM,
+        txn.id,
+        JournalEntryStatus.RECONCILED,
+    )
+    expected_lines = (
+        {(proc.id, Direction.DEBIT, Decimal(amt)), (bank.id, Direction.CREDIT, Decimal(amt))}
+        if direction == "OUT"
+        else {(bank.id, Direction.DEBIT, Decimal(amt)), (proc.id, Direction.CREDIT, Decimal(amt))}
+    )
+    assert {(item.account_id, item.direction, item.amount) for item in entry.lines} == expected_lines
+
+
 async def test_reconciliation_named_transfer_legs_2_idempotency_unlinked_and_refusals(db, test_user, monkeypatch):
     uid = test_user.id
     s, _ = await _stmt(db, uid, "named_leg_twice")
@@ -305,6 +346,33 @@ async def test_sequential_cross_currency_1199_multiccy_custody_and_retire_cleanu
     assert await verify_accounting_equation(db, user_id=uid, base_currency="SGD") is True
 
 
+@pytest.mark.parametrize(("direction", "bank_dir"), [("OUT", Direction.CREDIT), ("IN", Direction.DEBIT)])
+async def test_reconciliation_named_transfer_legs_3_two_identical_rows(db, test_user, direction, bank_dir):
+    s, bank = await _stmt(db, test_user.id, f"identical_{direction}")
+    rows = [
+        await add_txn(
+            db,
+            s,
+            txn_date=date(2025, 1, 5),
+            description="Wallet transfer",
+            amount=Decimal("50.00"),
+            direction=direction,
+        )
+        for _ in range(2)
+    ]
+    matches = await post_named_transfer_legs(
+        db,
+        user_id=test_user.id,
+        named=[NamedTransfer(transaction=r, category="TRANSFER", score=90) for r in rows],
+        base_currency="SGD",
+    )
+    assert len(matches) == 2 and matches[0].journal_entry_ids != matches[1].journal_entry_ids
+    entries = [await _entry(db, m.journal_entry_ids[0]) for m in matches]
+    assert {e.source_id for e in entries} == {r.id for r in rows} and sum(
+        item.amount for e in entries for item in e.lines if item.account_id == bank.id and item.direction is bank_dir
+    ) == Decimal("100.00")
+
+
 async def test_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_keywords(db, test_user, monkeypatch):
     uid = test_user.id
     s_usd, _ = await _stmt(db, uid, "kw_usd", account_name="Bank USD", currency="USD")
@@ -403,6 +471,43 @@ async def test_reconciliation_named_transfer_legs_4_to_6_pairing_memo_and_keywor
     assert {r.id for r in kw_rows} <= set((await db.execute(select(JournalEntry.source_id))).scalars().all())
 
 
+@pytest.mark.parametrize(
+    ("status", "owned"),
+    [
+        (ReconciliationStatus.REJECTED, False),
+        (ReconciliationStatus.SUPERSEDED, False),
+        (ReconciliationStatus.PENDING_REVIEW, True),
+        (ReconciliationStatus.ACCEPTED, True),
+        (ReconciliationStatus.AUTO_ACCEPTED, True),
+    ],
+)
+async def test_reconciliation_named_transfer_legs_2_existing_match_ownership(db, test_user, status, owned):
+    s, _ = await _stmt(db, test_user.id, f"own_{status.value}")
+    t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
+    db.add(
+        ReconciliationMatch(
+            atomic_txn_id=t.id,
+            journal_entry_ids=[],
+            match_score=70,
+            score_breakdown={},
+            status=status,
+            disposition_kind=DispositionKind.REVIEWED_UNMATCHED,
+        )
+    )
+    await db.flush()
+    matches = await post_named_transfer_legs(
+        db,
+        user_id=test_user.id,
+        named=[NamedTransfer(transaction=t, category="TRANSFER", score=88)],
+        base_currency="SGD",
+    )
+    assert (
+        (matches == [] and await _count(db, JournalEntry.id) == 0)
+        if owned
+        else (len(matches) == 1 and matches[0].disposition_kind is DispositionKind.TRANSFER_LEG)
+    )
+
+
 async def test_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_user, db_engine):
     s, _ = await _stmt(db, test_user.id, "lock")
     t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
@@ -419,3 +524,90 @@ async def test_reconciliation_named_transfer_legs_2_claim_locks_row(db, test_use
     finally:
         await first.close()
         await second.close()
+
+
+@pytest.mark.parametrize(
+    ("accepted_by", "decided_by_user", "expected"),
+    [
+        ("user", False, ReconciliationStatus.ACCEPTED),
+        ("user", True, ReconciliationStatus.ACCEPTED),
+        ("system", False, ReconciliationStatus.AUTO_ACCEPTED),
+        ("system", True, ReconciliationStatus.ACCEPTED),
+    ],
+)
+async def test_reconciliation_named_transfer_legs_1_the_status_names_who_decided(
+    db, test_user, accepted_by, decided_by_user, expected
+):
+    s, _ = await _stmt(db, test_user.id, f"status_{accepted_by}_{decided_by_user}")
+    t = await add_txn(db, s, txn_date=date(2025, 1, 11), description="Wallet", amount=Decimal("80.00"), direction="OUT")
+    assert [
+        m.status
+        for m in await post_named_transfer_legs(
+            db,
+            user_id=test_user.id,
+            named=[NamedTransfer(transaction=t, category="TRANSFER", score=80, decided_by_user=decided_by_user)],
+            accepted_by=accepted_by,
+            base_currency="SGD",
+        )
+    ] == [expected]
+
+
+async def test_post_named_transfer_legs_o1_sql_query_count(db_engine) -> None:
+    """#3395: post_named_transfer_legs executes O(1) SQL queries across 5 vs 25 legs."""
+    sessions = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def _seed_and_run(txn_count: int) -> tuple[int, int]:
+        async with sessions() as session:
+            user = await UserFactory.create_async(session, email=f"named-legs-o1-{txn_count}-{uuid4()}@example.invalid")
+            stmt, _bank = await _stmt(session, user.id, f"named_o1_{txn_count}_{uuid4().hex}")
+            txns = [
+                await add_txn(
+                    session,
+                    stmt,
+                    txn_date=date(2025, 3, 1) + timedelta(days=idx),
+                    description=f"Wallet topup {idx}",
+                    amount=Decimal("25.00") + Decimal(idx),
+                    direction="OUT",
+                )
+                for idx in range(txn_count)
+            ]
+            await session.commit()
+            user_id = user.id
+            txn_ids = [txn.id for txn in txns]
+
+        async with sessions() as run_session:
+            from src.extraction.orm.layer2 import AtomicTransaction
+
+            loaded = list(
+                (await run_session.execute(select(AtomicTransaction).where(AtomicTransaction.id.in_(txn_ids))))
+                .scalars()
+                .all()
+            )
+            named = [NamedTransfer(transaction=txn, category="TRANSFER", score=92) for txn in loaded]
+            query_count = 0
+
+            def _count_queries(*_args) -> None:
+                nonlocal query_count
+                query_count += 1
+
+            sync_engine = db_engine.sync_engine
+            event.listen(sync_engine, "before_cursor_execute", _count_queries)
+            try:
+                matches = await post_named_transfer_legs(
+                    run_session,
+                    user_id=user_id,
+                    named=named,
+                    base_currency="SGD",
+                )
+                await run_session.commit()
+            finally:
+                event.remove(sync_engine, "before_cursor_execute", _count_queries)
+            assert len(matches) == txn_count
+            assert await verify_accounting_equation(run_session, user_id=user_id, base_currency="SGD") is True
+            return query_count, len(matches)
+
+    q_5, count_5 = await _seed_and_run(5)
+    q_25, count_25 = await _seed_and_run(25)
+    assert (count_5, count_25) == (5, 25)
+    assert abs(q_25 - q_5) <= 2, f"Expected O(1) SQL queries across 5 vs 25 legs, got {q_5} vs {q_25}"
+    assert q_25 <= 40, f"Expected bounded batch query count, got {q_25}"

@@ -161,6 +161,68 @@ async def test_cross_user_isolation_and_db_boundary(db: AsyncSession, test_user_
         validate_journal_posting_invariants(unloaded)
 
 
+async def test_create_journal_entry_options_and_flush(
+    db: AsyncSession, test_user_id, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bank = await make_account(db, test_user_id, "Bank", AccountType.ASSET)
+    salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME)
+
+    source_id = uuid4()
+    custom = await create_journal_entry(
+        db,
+        test_user_id,
+        date.today(),
+        "Bank stmt",
+        lines_pair(bank.id, salary.id, "200.00"),
+        source_type="auto_parsed",
+        source_id=source_id,
+    )
+    assert custom.source_type == JournalEntrySourceType.AUTO_PARSED and custom.source_id == source_id
+
+    tagged = await create_journal_entry(
+        db,
+        test_user_id,
+        date.today(),
+        "USD/Tagged",
+        [
+            {
+                "account_id": bank.id,
+                "direction": Direction.DEBIT,
+                "amount": Decimal("100.00"),
+                "currency": "USD",
+                "fx_rate": Decimal("1.35"),
+                "event_type": "DEPOSIT",
+                "tags": {"labels": ["salary"]},
+            },
+            {"account_id": salary.id, "direction": Direction.CREDIT, "amount": Decimal("135.00")},
+        ],
+    )
+    usd_line = next(ln for ln in tagged.lines if ln.currency == "USD")
+    assert (usd_line.fx_rate, usd_line.event_type, usd_line.tags) == (
+        Decimal("1.35"),
+        "DEPOSIT",
+        {"labels": ["salary"]},
+    )
+    await db.commit()
+
+    monkeypatch.setattr(settings, "base_currency", "usd")
+    usd_default = await create_journal_entry(
+        db,
+        test_user_id,
+        date.today(),
+        "Configured USD",
+        [
+            {"account_id": bank.id, "direction": Direction.DEBIT, "amount": Decimal("50")},
+            {"account_id": salary.id, "direction": Direction.CREDIT, "amount": Decimal("50")},
+        ],
+    )
+    assert {ln.currency for ln in usd_default.lines} == {"USD"}
+    await db.rollback()
+    assert (
+        await db.execute(select(JournalEntry).where(JournalEntry.id == usd_default.id))
+    ).scalar_one_or_none() is None
+
+
 async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id) -> None:
     bank = await make_account(db, test_user_id, "Bank", AccountType.ASSET)
     salary = await make_account(db, test_user_id, "Salary", AccountType.INCOME)

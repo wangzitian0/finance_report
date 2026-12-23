@@ -140,6 +140,26 @@ async def test_reporting_net_worth_scope_1_every_surface_reads_one_net_worth(
     assert worths == dict.fromkeys(worths, expected)
 
 
+@pytest.mark.parametrize(
+    ("include_restricted", "expected_val_net"), [(True, PROPERTY + ESOP - MORTGAGE), (False, Decimal("0.00"))]
+)
+async def test_reporting_net_worth_scope_2_manual_valuations_stay_out_of_fx_and_cta(
+    client: AsyncClient, db: AsyncSession, test_user, include_restricted: bool, expected_val_net: Decimal
+) -> None:
+    await _seed_issue_2645_account(db, test_user.id)
+    sheet = (
+        await client.get(
+            f"/reports/balance-sheet?as_of_date={AS_OF.isoformat()}&currency=SGD{_scope_q(include_restricted)}"
+        )
+    ).json()
+    assert (
+        _money(sheet["unrealized_fx_gain_loss"]),
+        _money(sheet["cta_adjustment"]),
+        _money(sheet["net_worth_adjustment_gain_loss"]),
+        sheet["is_balanced"],
+    ) == (Decimal("0.00"), Decimal("0.00"), expected_val_net, True)
+
+
 async def test_reporting_net_worth_scope_3_and_8_excluded_classes_and_allocation_sources(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:

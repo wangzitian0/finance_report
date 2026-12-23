@@ -38,6 +38,7 @@ from tests.api._statement_router_fixtures import create_statement_account
 from tests.factories import seed_parsed_statement
 from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 
+CSV_FOR_WORKER = b"Statement Currency,Date,Description,Debit Amount,Credit Amount\nSGD,2026-01-05,Salary,,5000.00\n"
 ROWS = [
     {
         "description": "Salary Jan",
@@ -83,6 +84,56 @@ async def _fresh(db, statement_id) -> StatementSummary:
     return await db.scalar(
         select(StatementSummary).where(StatementSummary.id == statement_id).execution_options(populate_existing=True)
     )
+
+
+async def test_extraction_2994_83_a_normal_approve_of_a_parsed_statement_still_posts(client, db, test_user):
+    statement_id = await _approvable_statement(db, test_user)
+
+    response = await client.post(f"/statements/{statement_id}/approvals", json={})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["journal_entries_created"] == len(ROWS)
+    assert await _entry_count(db, test_user) >= len(ROWS), "one entry for each row, and the opening balance"
+    assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
+
+
+async def test_extraction_2994_83_an_approve_after_a_committed_rerun_posts_nothing(client, db, monkeypatch, test_user):
+    statement_id = await _approvable_statement(db, test_user)
+    maker = create_session_maker_from_db(db)
+    original = real_approve_statement_workflow
+    rerun_ids: list = []
+
+    async def approve_after_a_rerun(*args, **kwargs):
+        # The route read PARSED. Another tab now commits a rerun: the run and the status PARSING.
+        async with maker() as other_tab:
+            rerun = await create_run(
+                other_tab,
+                statement_id=statement_id,
+                user_id=test_user.id,
+                kind=RunKind.EXTRACT,
+                actor_kind=RunActorKind.USER,
+                trigger=RunTrigger.RERUN,
+                hints=RunHints(),
+            )
+            rerun_ids.append(rerun.id)
+            await other_tab.execute(
+                update(StatementSummary)
+                .where(StatementSummary.id == statement_id)
+                .values(status=BankStatementStatus.PARSING)
+            )
+            await other_tab.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr("src.routers.statements.approve_statement_workflow", approve_after_a_rerun)
+
+    response = await client.post(f"/statements/{statement_id}/approvals", json={})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["active_run_id"] == str(rerun_ids[0])
+    assert await _entry_count(db, test_user) == 0, "the approve must post nothing on a statement that parses again"
+    assert (await _fresh(db, statement_id)).status is BankStatementStatus.PARSING
+    runs = (await db.execute(select(StatementRun).where(StatementRun.statement_id == statement_id))).scalars().all()
+    assert [run.state for run in runs] == [RunState.REQUESTED]
 
 
 async def test_extraction_2994_84_a_parse_failure_leaves_an_approved_statement_and_its_entries(client, db, test_user):
@@ -145,6 +196,20 @@ async def _running_run(db, statement_id, user):
     return run.id
 
 
+async def test_extraction_2994_87_an_approve_refuses_a_statement_with_an_active_run(client, db, test_user):
+    statement_id = await _approvable_statement(db, test_user)
+    run_id = await _running_run(
+        db, statement_id, test_user
+    )  # The state that a stale envelope confirmation left behind.
+
+    response = await client.post(f"/statements/{statement_id}/approvals", json={})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["active_run_id"] == str(run_id)
+    assert await _entry_count(db, test_user) == 0
+    assert (await _fresh(db, statement_id)).status is BankStatementStatus.PARSED
+
+
 async def _candidate_for_auto_approve(db, user):
     """A statement that the parse marked as an auto-approve candidate: APPROVED, balanced, high confidence."""
     statement_id = await _approvable_statement(db, user)
@@ -154,6 +219,21 @@ async def _candidate_for_auto_approve(db, user):
     statement.confidence_score = 95
     await db.commit()
     return statement_id
+
+
+async def test_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still_posts(db, test_user):
+    statement_id = await _candidate_for_auto_approve(db, test_user)
+    run_id = await _running_run(db, statement_id, test_user)
+
+    created = await try_auto_approve_high_confidence_statement(
+        db, statement_id, test_user.id, dependencies=compose_statement_posting_dependencies(), ignore_run_id=run_id
+    )
+    await finish_run(db, run_id)  # The worker ends the run in the same transaction as the approve.
+    await db.commit()
+
+    assert created == len(ROWS)
+    assert await _entry_count(db, test_user) >= len(ROWS)
+    assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
 
 async def test_extraction_2994_87_the_auto_approve_of_a_still_running_run_posts_nothing(db, test_user):

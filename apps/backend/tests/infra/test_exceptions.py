@@ -41,3 +41,61 @@ class TestBaseAppException:
             "raised!",
             "raised!",
         )
+
+    @pytest.mark.parametrize(
+        ("cls", "expected_status", "expected_error_id"),
+        [
+            (DomainError, 400, "bad_request"),
+            (ValidationFailedError, 400, "bad_request"),
+            (UnauthorizedError, 401, "unauthorized"),
+            (ForbiddenError, 403, "forbidden"),
+            (ResourceNotFoundError, 404, "not_found"),
+            (ConflictError, 409, "conflict"),
+            (ContentTooLargeError, 413, "content_too_large"),
+            (PreconditionFailedError, 422, "unprocessable_entity"),
+            (TooManyRequestsError, 429, "too_many_requests"),
+            (InternalServiceError, 500, "internal_error"),
+            (BadGatewayError, 502, "internal_error"),
+            (ServiceUnavailableError, 503, "service_unavailable"),
+            (GatewayTimeoutError, 504, "gateway_timeout"),
+        ],
+    )
+    def test_domain_error_subclasses_bridge_value_error_and_base_app_exception(
+        self, cls, expected_status, expected_error_id
+    ) -> None:
+        exc = cls("domain rule failed")
+        assert isinstance(exc, DomainError) and isinstance(exc, BaseAppException) and isinstance(exc, ValueError)
+        assert (str(exc), exc.message, exc.status_code, exc.error_id) == (
+            "domain rule failed",
+            "domain rule failed",
+            expected_status,
+            expected_error_id,
+        )
+
+    async def test_base_app_exception_handler_serializes_json_and_headers(self) -> None:
+        from src.main import base_app_exception_handler
+
+        resp = await base_app_exception_handler(
+            MagicMock(), BaseAppException(error_id="TEST_ERR", message="test message", status_code=422)
+        )
+        body = json.loads(resp.body)
+        assert resp.status_code == 422 and body["error_id"] == "TEST_ERR" and body["detail"] == "test message"
+
+        payload = {"error": "evidence_authority_revoked", "message": "revoked"}
+        conflict_exc = ConflictError("revoked", detail_payload=payload)
+        assert conflict_exc.detail == payload
+        conflict_resp = await base_app_exception_handler(MagicMock(), conflict_exc)
+        cbody = json.loads(conflict_resp.body)
+        assert conflict_resp.status_code == 409 and cbody["error_id"] == "conflict" and cbody["detail"] == payload
+
+        for exc, status_code, header, expected in (
+            (
+                UnauthorizedError("Not authenticated", headers={"WWW-Authenticate": "Bearer"}),
+                401,
+                "www-authenticate",
+                "Bearer",
+            ),
+            (TooManyRequestsError("Slow down", headers={"Retry-After": "42"}), 429, "retry-after", "42"),
+        ):
+            r = await base_app_exception_handler(MagicMock(), exc)
+            assert (r.status_code, r.headers.get(header)) == (status_code, expected)

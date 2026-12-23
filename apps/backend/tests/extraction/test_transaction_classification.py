@@ -277,6 +277,24 @@ async def test_no_keyword_rule_bypass_flag_off_and_idempotent_rerun(db, test_use
     ) == ("no_proposal", [], 2)
 
 
+@pytest.mark.usefixtures("review_path")
+async def test_extraction_ai_classification_default_1_new_user_gets_model_proposals(db, test_user, monkeypatch):
+    monkeypatch.delenv("ENABLE_AI_CLASSIFICATION", raising=False)
+    monkeypatch.delenv("ENABLE_AI_RECONCILIATION", raising=False)
+    defaults = Settings(_env_file=None)
+    monkeypatch.setattr(settings, "enable_ai_classification", defaults.enable_ai_classification)
+    assert (
+        defaults.enable_ai_classification is True
+        and defaults.enable_ai_reconciliation is True
+        and not test_user.ai_settings
+    )
+    txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id, description="ACME PAYROLL")
+    p2 = _stub_proposer({txn.description: CategoryProposal(category=TransactionCategory.SALARY.value, confidence=95)})
+    assert [
+        o.disposition for o in await classify_transactions(db, test_user.id, [txn], policy=_policy(), proposer=p2)
+    ] == ["applied"] and len(p2.calls) == 1
+
+
 async def test_proposer_parsing_clamping_recovery_and_non_pnl_prompts(monkeypatch):
     cases = [
         (

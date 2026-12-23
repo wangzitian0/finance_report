@@ -317,6 +317,39 @@ async def test_archived_foreign_and_portfolio_accounts_keep_valuation(db, test_u
     ) == before
 
 
+@pytest.mark.parametrize("opening", [Decimal("0"), Decimal("100")])
+@pytest.mark.parametrize("currency", ["SGD", "USD"])
+async def test_opening_stock_is_beginning_cash(db, test_user, opening, currency) -> None:
+    bank, income = await seed_accounts(
+        db, test_user.id, ("Custody", AccountType.ASSET, currency), ("Salary", AccountType.INCOME, currency)
+    )
+    rate = Decimal("1") if currency == "SGD" else Decimal("1.25")
+    if currency == "USD":
+        db.add(FxRate(base_currency="USD", quote_currency="SGD", rate_date=START, rate=rate, source="gen"))
+        await db.flush()
+    await initialize_opening_positions(
+        db,
+        test_user.id,
+        entry_date=START,
+        balances={bank.id: opening},
+        currency=currency,
+        base_currency="SGD",
+        fx_rates={currency: rate},
+    )
+    await _post(db, test_user.id, bank, income, "20", category="SALARY", fx_rate=rate)
+    rep = await generate_cash_flow(
+        db, test_user.id, start_date=START, end_date=END, currency="SGD", cash_account_ids=frozenset((bank.id,))
+    )
+    assert (
+        rep["proof_state"],
+        rep["summary"]["beginning_cash"],
+        rep["summary"]["ending_cash"],
+        rep["summary"]["net_cash_flow"],
+        rep["cash_bridge"]["unclassified_cash"],
+        rep["cash_bridge"]["opening_stock_adjustment"],
+    ) == ("proven", opening * rate, (opening + Decimal("20")) * rate, Decimal("20") * rate, 0, 0)
+
+
 async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) -> None:
     import csv
     from io import StringIO

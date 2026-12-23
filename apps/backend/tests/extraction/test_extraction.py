@@ -294,6 +294,53 @@ def test_consistency(txns, header, expected):
     assert _currency_consistency_ratio(txns, header) == expected
 
 
+@pytest.mark.parametrize(
+    ("txns", "opening", "closing", "currency", "expected_min"),
+    [
+        (
+            [
+                {
+                    "date": "2025-01-01",
+                    "description": "A",
+                    "amount": "100.00",
+                    "direction": "IN",
+                    "currency": "SGD",
+                    "balance_after": "1000.00",
+                },
+                {
+                    "date": "2025-01-02",
+                    "description": "B",
+                    "amount": "50.00",
+                    "direction": "IN",
+                    "currency": "SGD",
+                    "balance_after": "1050.00",
+                },
+            ],
+            "900.00",
+            "1050.00",
+            "SGD",
+            90,
+        ),
+        (
+            [{"date": "2025-01-01", "description": "A", "amount": "100.00", "direction": "IN"}],
+            "0.00",
+            "100.00",
+            None,
+            85,
+        ),
+    ],
+)
+def test_v2_scoring(txns, opening, closing, currency, expected_min):
+    score = compute_confidence_breakdown(
+        _extracted(txns, opening_balance=opening, closing_balance=closing, currency=currency),
+        {"balance_valid": True, "difference": "0.00"},
+    ).score
+    if expected_min == 85:
+        assert score == 85
+    else:
+        assert score >= expected_min
+
+
 def test_brokerage_and_effective_count_penalty():
     bal = {"balance_valid": True, "difference": "0.00"}
     one_broker = _extracted(
@@ -334,6 +381,43 @@ def test_brokerage_and_effective_count_penalty():
         ).score
         == 85
     )
+
+
+def test_independent_channels_combine_as_one_minus_product_of_errors():
+    txns = [
+        {"date": "2025-01-01", "description": "A", "amount": "100.00", "direction": "IN", "currency": "SGD"},
+        {"date": "2025-01-02", "description": "B", "amount": "50.00", "direction": "OUT", "currency": "SGD"},
+    ]
+    extracted = {
+        "institution": "DBS",
+        "period_start": "2025-01-01",
+        "period_end": "2025-01-31",
+        "opening_balance": "900.00",
+        "closing_balance": "950.00",
+        "currency": "SGD",
+        "transactions": txns,
+    }
+    verified = compute_confidence_breakdown(
+        extracted,
+        {"balance_valid": True, "balance_proof_available": True, "difference": "0.00"},
+        source_verified=True,
+        split_meta_agreed=True,
+    )
+    unverified_single = compute_confidence_breakdown(
+        extracted,
+        {"balance_valid": True, "balance_proof_available": True, "difference": "0.00"},
+        source_verified=False,
+        split_meta_agreed=False,
+    )
+    missing_printed = compute_confidence_breakdown(
+        {**extracted, "opening_balance": None},
+        {"balance_valid": False, "balance_proof_available": False, "difference": "0.00"},
+        source_verified=False,
+    )
+    assert verified.score >= 95
+    assert verified.combined_probability > unverified_single.combined_probability
+    assert unverified_single.score < 85
+    assert missing_printed.score <= 59
 
 
 async def test_parse_document_activates_split_single_batch_on_vision_images():

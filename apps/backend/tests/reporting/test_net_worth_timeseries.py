@@ -210,3 +210,38 @@ async def test_net_worth_timeseries_marks_incomplete_points_and_fx_warnings_for_
     assert payload["points"][0]["missing_fx_currencies"] == ["USD"]
     assert payload["points"][1]["incomplete"] is False
     assert payload["points"][1]["missing_fx_currencies"] == []
+
+
+async def test_net_worth_monthly_trim_preserves_incomplete_foreign_only_month(db, test_user) -> None:
+    """Monthly leading-zero trim must retain an incomplete foreign-currency month."""
+    gbp_cash, gbp_eq = await seed_accounts(
+        db, test_user.id, ("GBP Cash", AccountType.ASSET, "GBP"), ("GBP Equity", AccountType.EQUITY, "GBP")
+    )
+    await post_lines(
+        db,
+        test_user.id,
+        date(2026, 2, 1),
+        "GBP init",
+        [
+            (gbp_cash, Direction.DEBIT, "100.00", "GBP", Decimal("1.70")),
+            (gbp_eq, Direction.CREDIT, "100.00", "GBP", Decimal("1.70")),
+        ],
+    )
+    await seed_fx_rates(db, ("GBP", "SGD", "1.70", date(2026, 3, 1)))
+
+    rep = await get_net_worth_timeseries(
+        db, test_user.id, start_date=date(2026, 1, 1), end_date=date(2026, 3, 31), granularity="monthly", currency="SGD"
+    )
+    assert [p["date"] for p in rep["points"]] == [date(2026, 2, 28), date(2026, 3, 31)]
+    assert rep["points"][0]["incomplete"] is True
+    assert rep["points"][0]["missing_fx_currencies"] == ["GBP"]
+    assert rep["points"][1]["incomplete"] is False
+    assert rep["points"][1]["net_worth"] == Decimal("170.00")
+    assert rep["fx_warnings"] == [
+        {
+            "type": "missing_fx_rate_partial_skip",
+            "base_currency": "GBP",
+            "quote_currency": "SGD",
+            "rate_date": "2026-02-28",
+        }
+    ]

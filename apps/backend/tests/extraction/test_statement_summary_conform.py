@@ -67,6 +67,34 @@ def _atomic(db, user_id, *, source_documents, dedup_hash: str) -> AtomicTransact
     return txn
 
 
+async def test_currency_balances_jsonb_round_trips(db, test_user):
+    summary = await StatementSummaryFactory.create_async(
+        db,
+        test_user.id,
+        file_hash="hash-ccy-balances",
+        institution="Wise",
+        currency="SGD",
+        period_start=date(2024, 1, 1),
+        period_end=date(2024, 1, 31),
+        opening_balance=Decimal("1000.00"),
+        closing_balance=Decimal("1200.00"),
+        currency_balances=[
+            {"currency": "SGD", "opening": "1000.00", "closing": "1200.00"},
+            {"currency": "USD", "opening": "500.00", "closing": "300.00"},
+        ],
+    )
+    await db.commit()
+    await db.refresh(summary)
+    usd = next(b for b in summary.currency_balances if b["currency"] == "USD")
+    assert (
+        len(summary.currency_balances),
+        usd["opening"],
+        usd["closing"],
+        summary.opening_balance,
+        summary.closing_balance,
+    ) == (2, "500.00", "300.00", Decimal("1000.00"), Decimal("1200.00"))
+
+
 async def test_resolve_custody_account_cases(db, test_user):
     acct1 = await make_account(db, test_user.id, name="DBS Checking")
     acct2 = await make_account(db, test_user.id, name="OCBC")

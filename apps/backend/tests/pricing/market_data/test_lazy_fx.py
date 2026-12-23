@@ -104,6 +104,42 @@ async def test_persist_fx_rate_existing_and_concurrent_insert(db: AsyncSession) 
         await market_data._persist_fx_rate(FakeSession(None), obs)
 
 
+@pytest.mark.parametrize(
+    ("bridge", "table", "expected"),
+    [
+        (
+            "USD",
+            {("SGD", "HKD"): ("5.800000", date(2025, 6, 30))},
+            ("0.172414", date(2025, 6, 30), "yahoo_finance:inverse"),
+        ),
+        (
+            "USD",
+            {("HKD", "USD"): ("0.128205", date(2025, 6, 29)), ("USD", "SGD"): ("1.350000", date(2025, 6, 30))},
+            ("0.173077", date(2025, 6, 30), "yahoo_finance:bridge:USD"),
+        ),
+        ("SGD", {}, None),
+        ("USD", {("HKD", "USD"): ("0.128205", date(2025, 6, 30))}, None),
+    ],
+)
+async def test_fetch_yahoo_or_derived_fx_rate_variants(monkeypatch, bridge, table, expected) -> None:
+    monkeypatch.setattr(settings, "market_data_fx_bridge_currency", bridge)
+    monkeypatch.setattr(
+        market_data._providers,
+        "_fetch_yahoo_fx_rate",
+        lambda b, q, _d: _coro(
+            market_data.FxRateObservation(b, q, Decimal(table[(b, q)][0]), table[(b, q)][1], "yahoo_finance")
+            if (b, q) in table
+            else None
+        ),
+    )
+    result = await market_data._fetch_yahoo_or_derived_fx_rate("HKD", "SGD", date(2025, 6, 30))
+    assert result == (
+        None
+        if expected is None
+        else market_data.FxRateObservation("HKD", "SGD", Decimal(expected[0]), expected[1], expected[2])
+    )
+
+
 async def test_fetch_yahoo_fx_rate_http_and_parse_selection(monkeypatch) -> None:
     calls = []
     payload = {

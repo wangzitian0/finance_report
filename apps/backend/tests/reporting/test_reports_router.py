@@ -27,6 +27,120 @@ async def seeded_report_data(db: AsyncSession, test_user):
     return res
 
 
+@pytest.mark.parametrize(
+    ("path", "extra_params", "expected_key", "expected_val"),
+    [
+        ("/reports/balance-sheet", {"currency": "SGD"}, "total_assets", "1000.00"),
+        (
+            "/reports/income-statement",
+            {"start_date": date.today().isoformat(), "end_date": date.today().isoformat(), "currency": "SGD"},
+            "total_income",
+            "1000.00",
+        ),
+        (
+            "/reports/cash-flow",
+            {"start_date": date.today().isoformat(), "end_date": date.today().isoformat()},
+            "summary",
+            None,
+        ),
+    ],
+)
+async def test_core_report_endpoints(
+    client, seeded_report_data, path: str, extra_params: dict, expected_key: str, expected_val: str | None
+) -> None:
+    resp = await client.get(path, params=extra_params)
+    assert resp.status_code == 200 and expected_key in resp.json()
+    if expected_val is not None:
+        assert resp.json()[expected_key] == expected_val
+
+
+async def test_balance_sheet_scope_and_export(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    received: list[bool] = []
+    fake = {
+        "as_of_date": date(2026, 1, 31),
+        "currency": "SGD",
+        "assets": [],
+        "liabilities": [],
+        "equity": [],
+        "total_assets": Decimal("0.00"),
+        "total_liabilities": Decimal("0.00"),
+        "total_equity": Decimal("0.00"),
+        "net_income": Decimal("0.00"),
+        "unrealized_fx_gain_loss": Decimal("0.00"),
+        "net_worth_adjustment_gain_loss": Decimal("0.00"),
+        "fx_warnings": [],
+        "equation_delta": Decimal("0.00"),
+        "is_balanced": True,
+    }
+    monkeypatch.setattr(reports_router, "generate_balance_sheet", lambda *_a, **kw: _rec_bs(received, kw, fake))
+    for path, params in (
+        ("/reports/balance-sheet", {"as_of_date": "2026-01-31", "currency": "SGD"}),
+        ("/reports/balance-sheet", {"as_of_date": "2026-01-31", "currency": "SGD", "include_restricted": "false"}),
+        (
+            "/reports/exports",
+            {
+                "report_type": "balance-sheet",
+                "format": "csv",
+                "as_of_date": "2026-01-31",
+                "currency": "SGD",
+                "include_restricted": "true",
+            },
+        ),
+    ):
+        assert (await client.get(path, params=params)).status_code == 200
+    assert received == [True, False, True]
+
+
+async def _rec_bs(received: list[bool], kw: dict, fake: dict) -> dict:
+    received.append(kw["include_restricted"])
+    return fake
+
+
+async def test_cash_flow_warnings_and_csv(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {
+        "start_date": date(2026, 1, 1),
+        "end_date": date(2026, 1, 31),
+        "currency": "SGD",
+        "operating": [
+            {
+                "category": "operating",
+                "subcategory": "Salary",
+                "amount": Decimal("1000.00"),
+                "description": "January salary",
+            }
+        ],
+        "investing": [],
+        "financing": [],
+        "proof_state": "unproven",
+        "proof_reasons": ["fx_rate_missing"],
+        "summary": {
+            "operating_activities": Decimal("1000.00"),
+            "investing_activities": Decimal("0.00"),
+            "financing_activities": Decimal("0.00"),
+            "net_cash_flow": Decimal("1000.00"),
+            "beginning_cash": Decimal("500.00"),
+            "ending_cash": Decimal("1500.00"),
+        },
+        "fx_warnings": [
+            {"type": "spot_rate_fallback", "from_currency": "USD", "to_currency": "SGD", "date": "2026-01-31"}
+        ],
+    }
+    monkeypatch.setattr(reports_router, "generate_cash_flow", AsyncMock(return_value=payload))
+    params = {"start_date": "2026-01-01", "end_date": "2026-01-31", "currency": "SGD"}
+    resp = await client.get("/reports/cash-flow", params=params)
+    assert resp.status_code == 200 and resp.json()["fx_warnings"] == payload["fx_warnings"]
+    csv_resp = await client.get("/reports/exports", params={**params, "report_type": "cash-flow", "format": "csv"})
+    assert (
+        csv_resp.status_code == 200
+        and "text/csv" in csv_resp.headers["content-type"]
+        and "cash-flow-2026-01-01-to-2026-01-31.csv" in csv_resp.headers["content-disposition"]
+    )
+    assert (
+        "Operating,Salary,1000.00,SGD,January salary" in csv_resp.text
+        and "Net Cash Flow,,1000.00,SGD," in csv_resp.text
+    )
+
+
 async def test_net_worth_timeseries_endpoint_does_not_commit(
     client, db_engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -52,6 +166,61 @@ async def test_net_worth_timeseries_endpoint_does_not_commit(
             )
             is None
         )
+
+
+async def test_net_worth_allocation_endpoint_returns_contract(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {
+        "as_of_date": date(2026, 1, 31),
+        "currency": "SGD",
+        "include_restricted": True,
+        "total_assets": Decimal("1500.00"),
+        "total_liabilities": Decimal("500.00"),
+        "net_worth": Decimal("1000.00"),
+        "rows": [
+            {
+                "asset_class": "cash",
+                "liquidity_class": "liquid",
+                "source_currency": "SGD",
+                "value": Decimal("1500.00"),
+                "percentage_of_net_worth": Decimal("150.00"),
+                "source_line_count": 1,
+                "source_lines": [
+                    {
+                        "source_type": "ledger_account",
+                        "source_id": None,
+                        "label": "Main Bank",
+                        "value": Decimal("1500.00"),
+                    }
+                ],
+            },
+            {
+                "asset_class": "liability",
+                "liquidity_class": "liability",
+                "source_currency": "SGD",
+                "value": Decimal("-500.00"),
+                "percentage_of_net_worth": Decimal("-50.00"),
+                "source_line_count": 1,
+                "source_lines": [
+                    {
+                        "source_type": "ledger_account",
+                        "source_id": None,
+                        "label": "Credit Card",
+                        "value": Decimal("-500.00"),
+                    }
+                ],
+            },
+        ],
+    }
+    monkeypatch.setattr(reports_router, "get_net_worth_allocation_schedule", AsyncMock(return_value=payload))
+    resp = await client.get(
+        "/reports/net-worth/allocation",
+        params={"as_of_date": "2026-01-31", "currency": "SGD", "include_restricted": "true"},
+    )
+    assert resp.status_code == 200 and (
+        resp.json()["net_worth"],
+        resp.json()["rows"][0]["source_currency"],
+        resp.json()["rows"][1]["value"],
+    ) == ("1000.00", "SGD", "-500.00")
 
 
 async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data) -> None:
@@ -119,6 +288,31 @@ async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data)
 
 
 @pytest.mark.parametrize(
+    ("path", "attr", "params"),
+    [
+        ("/reports/balance-sheet", "generate_balance_sheet", {"currency": "SGD"}),
+        (
+            "/reports/income-statement",
+            "generate_income_statement",
+            {"start_date": date.today().isoformat(), "end_date": date.today().isoformat()},
+        ),
+        (
+            "/reports/cash-flow",
+            "generate_cash_flow",
+            {"start_date": date.today().isoformat(), "end_date": date.today().isoformat()},
+        ),
+        ("/reports/exports", "generate_balance_sheet", {"report_type": "balance-sheet", "format": "csv"}),
+    ],
+)
+async def test_reports_router_handles_report_error(
+    client, monkeypatch: pytest.MonkeyPatch, path: str, attr: str, params: dict[str, str]
+) -> None:
+    monkeypatch.setattr(reports_router, attr, AsyncMock(side_effect=ReportError("boom")))
+    resp = await client.get(path, params=params)
+    assert resp.status_code == 400 and resp.json()["detail"] == "boom"
+
+
+@pytest.mark.parametrize(
     ("params", "status_code", "detail"),
     [
         ({"report_type": "balance-sheet", "format": "json", "currency": "SGD"}, 422, None),
@@ -134,6 +328,17 @@ async def test_export_endpoint_envelope_and_csv_rows(client, seeded_report_data)
 async def test_export_report_validation_errors(client, params: dict, status_code: int, detail: str | None) -> None:
     resp = await client.get("/reports/exports", params=params)
     assert resp.status_code == status_code and (detail is None or detail in resp.json()["detail"])
+
+
+async def test_get_currencies_requires_auth_and_uses_user_base_currency(
+    client, public_client, db: AsyncSession, test_user
+) -> None:
+    assert (await public_client.get("/reports/currencies")).status_code == 401
+    test_user.base_currency = "JPY"
+    await db.commit()
+    resp = await client.get("/reports/currencies")
+    assert resp.status_code == 200
+    assert resp.json()[0] == "JPY"
 
 
 async def test_currencies_diagnostics_lineage_and_statement_custody_cash_flow(
@@ -568,3 +773,10 @@ async def test_get_data_quality_health_endpoint_success_and_params(client, seede
         custom.json()["as_of_date"],
         custom.json()["currency"],
     ) == ("2026-06-30", "USD")
+
+
+@patch("src.routers.reports.compute_personal_data_quality")
+async def test_get_data_quality_health_report_error_returns_400(mock_compute: AsyncMock, client, db, test_user) -> None:
+    mock_compute.side_effect = ReportError("Exchange rate unavailable for SGD/JPY")
+    resp = await client.get("/reports/data-quality")
+    assert resp.status_code == 400 and "Exchange rate unavailable" in resp.text

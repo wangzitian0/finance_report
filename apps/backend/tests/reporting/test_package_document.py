@@ -96,6 +96,117 @@ def _obs(*, scope, target, reason_code: str = "fixture_input"):
     )
 
 
+def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
+    schema = PersonalReportPackageDocument.model_json_schema()
+    assert {
+        "schema_version",
+        "lifecycle",
+        "status",
+        "contract",
+        "readiness",
+        "framework_policy",
+        "input_manifest",
+        "sections",
+    } <= set(schema["required"])
+    sec_schema = schema["$defs"]["PersonalReportPackageSections"]
+    assert {
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "investment_performance",
+        "annualized_income_long_term",
+        "notes",
+        "traceability_appendix",
+    } <= set(sec_schema["required"]) and sec_schema["additionalProperties"] is False
+
+    ready = PackageAssembler._readiness(
+        policy=SimpleNamespace(gaps=[]),
+        coverage=PersonalReportPackageInputCoverage(manifest_decision_count=1, authoritative_input_count=1),
+    )
+    draft = PackageAssembler._readiness(
+        policy=SimpleNamespace(gaps=[]),
+        coverage=PersonalReportPackageInputCoverage(
+            manifest_decision_count=1, authoritative_input_count=1, unproven_input_count=3
+        ),
+    )
+    assert (
+        ready.state is PersonalReportPackageReadinessState.READY
+        and draft.state is PersonalReportPackageReadinessState.BLOCKED
+    )
+    assert {b.code for b in draft.blockers} == {"unproven_package_input"}
+
+    router_src = "\n".join(
+        p.read_text() for p in sorted((REPOSITORY_ROOT / "apps/backend/src/routers/reports").glob("*.py"))
+    )
+    asm_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/package_document.py").read_text()
+    trace_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/report_traceability.py").read_text()
+    assert "PackageAssembler," in router_src and all(
+        s not in router_src
+        for s in (
+            "async def _personal_report_package_section_payloads",
+            "async def _build_personal_report_package_snapshot_data",
+            "elif report_type == ExportReportType.PACKAGE",
+        )
+    )
+    assert (
+        '"get_personal_report_package_readiness"'
+        not in (REPOSITORY_ROOT / "apps/backend/src/reporting/__init__.py").read_text()
+    )
+    assert all(raw not in asm_src for raw in ("AtomicPosition", "ManualValuationSnapshot", "DividendIncome"))
+    assert (
+        "class PackageSectionContribution"
+        in (REPOSITORY_ROOT / "apps/backend/src/reporting/base/package_contribution.py").read_text()
+    )
+    assert all(
+        b in asm_src
+        for b in (
+            "list_statement_contributions",
+            "list_journal_contributions",
+            "resolve_manual_valuation_contributions",
+            "resolve_selected_market_valuation_contribution",
+        )
+    )
+    sig = asm_src.split("async def _input_manifest", 1)[1].split(") ->", 1)[0]
+    assert (
+        "contributions:" in sig
+        and "traceability:" not in sig
+        and "contributions: tuple[PackageSectionContribution" in trace_src
+    )
+    assert all(
+        raw not in trace_src
+        for raw in (
+            "AtomicPosition",
+            "ManualValuationSnapshot",
+            "DividendIncome",
+            "MarketDataOverride",
+            "JournalEntry",
+            "StatementSummary",
+        )
+    )
+
+    prod = REPOSITORY_ROOT / "apps/backend/src"
+    assert [
+        p.relative_to(REPOSITORY_ROOT).as_posix()
+        for p in prod.rglob("*.py")
+        if any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "PersonalReportPackageDocument"
+            for n in ast.walk(ast.parse(p.read_text()))
+        )
+    ] == ["apps/backend/src/reporting/extension/package_document.py"]
+    assert all(
+        not (REPOSITORY_ROOT / r).exists()
+        for r in (
+            "apps/backend/src/reporting/extension/report_readiness.py",
+            "apps/backend/src/reporting/extension/confidence_metric.py",
+        )
+    )
+    assert all("get_personal_report_package_readiness" not in p.read_text() for p in prod.rglob("*.py"))
+    assert (
+        "confidence_metric_snapshots"
+        not in (REPOSITORY_ROOT / "apps/backend/src/runtime/extension/snapshot_anonymizer.py").read_text()
+    )
+
+
 def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None:
     scope, input_t, pkg_t = (
         TraceScope.tenant(uuid4()),

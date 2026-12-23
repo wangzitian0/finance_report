@@ -356,3 +356,16 @@ async def test_lineage_api_returns_non_200_on_materialization_failure(
     detail = response.json()["detail"]
     assert detail["error"] == "evidence_materialization_failed"
     assert any((blocker["code"] == "cross_user_lineage_blocked" for blocker in detail["blockers"]))
+
+
+async def test_lineage_api_keeps_200_for_empty_graph(client: AsyncClient, db: AsyncSession, test_user: User):
+    response = await client.get(
+        "/statements/evidence-lineage",
+        params={"entity_type": "uploaded_document", "entity_id": str(uuid4()), "direction": "downstream"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["anchor"] is None
+    assert payload["blockers"] == [
+        {"code": "graph_node_missing", "message": "No owned Evidence Graph node exists for this entity identity."}
+    ]

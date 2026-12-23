@@ -526,6 +526,82 @@ async def test_import_interactive_brokers_positions_idempotently_reconciles(db, 
     ) == (1, 1, 0, 0, 1, "AAPL", "Technology", 1, "AAPL", Decimal("10"))
 
 
+async def test_broker_account_currency_and_normalization(db, test_user):
+    await _import_svc().import_positions(
+        db,
+        user_id=test_user.id,
+        payload={
+            "institution": "Futu",
+            "statement": {"period_end": "2026-05-18", "currency": "HKD"},
+            "positions": [
+                {
+                    "symbol": "01810",
+                    "quantity": "100",
+                    "market_value": "5500.00",
+                    "currency": "HKD",
+                    "asset_type": "stock",
+                    "geography": "HK",
+                }
+            ],
+        },
+        source_document_id="doc-futu-hkd",
+    )
+    pos_svc = PositionService()
+    lower = await pos_svc._get_or_create_broker_account(db, test_user.id, "Lower Broker", "hkd ")
+    blank = await pos_svc._get_or_create_broker_account(db, test_user.id, "Blank Broker", "   ")
+    await db.commit()
+    futu_acct = (
+        await db.execute(
+            select(Account).where(
+                Account.user_id == test_user.id, Account.type == AccountType.ASSET, Account.name == "Futu"
+            )
+        )
+    ).scalar_one()
+    assert (futu_acct.currency, lower.currency, blank.currency) == ("HKD", "HKD", "USD")
+
+
+async def test_brokerage_import_persists_short_positions_with_negative_market_value(db, test_user):
+    payload = {
+        "institution": "Interactive Brokers",
+        "statement": {"period_end": "2026-05-18", "currency": "USD"},
+        "positions": [
+            {"symbol": "AAPL", "quantity": "10", "market_value": "1900.25", "currency": "USD", "asset_type": "stock"},
+            {
+                "symbol": "NIO270115P7000",
+                "quantity": "-100",
+                "market_value": "-27069.00",
+                "currency": "USD",
+                "asset_type": "stock",
+            },
+        ],
+    }
+    result = await _import_svc().import_positions(
+        db, user_id=test_user.id, payload=payload, source_document_id="doc-short"
+    )
+    await db.commit()
+    atomic_rows = (
+        (await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).scalars().all()
+    )
+    short_atomic = next(r for r in atomic_rows if r.asset_identifier == "NIO270115P7000")
+    short_managed = next(
+        p
+        for p in (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == test_user.id)))
+        .scalars()
+        .all()
+        if p.asset_identifier == "NIO270115P7000"
+    )
+    assert (
+        result.parsed_positions,
+        result.created_atomic_positions,
+        result.skipped,
+        {r.asset_identifier for r in atomic_rows},
+        short_atomic.quantity < 0,
+        short_atomic.market_value < 0,
+        short_managed.quantity < 0,
+        short_managed.cost_basis,
+    ) == (2, 2, 0, {"AAPL", "NIO270115P7000"}, True, True, True, None)
+
+
 async def test_brokerage_import_survives_concurrent_auto_and_manual_import(db_engine, test_user):
     service = BrokeragePositionImportService()
     payload = {

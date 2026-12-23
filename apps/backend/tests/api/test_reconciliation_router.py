@@ -117,6 +117,51 @@ async def _seed_matches(db, user: User, statuses: list[ReconciliationStatus]) ->
     return matches
 
 
+create_test_statement = _make_statement
+_seed_router_txns = _seed_txns
+
+
+async def create_anchored_match_entry(
+    db, *, user_id, bank_account: Account, counter_account: Account, entry_date: date, memo: str, amount: Decimal
+) -> JournalEntry:
+    return await _create_anchored_entry(
+        db, user_id=user_id, bank=bank_account, counter=counter_account, entry_date=entry_date, memo=memo, amount=amount
+    )
+
+
+def create_test_transaction(_db, statement: StatementSummary, **kwargs) -> AtomicTransaction:
+    kwargs.pop("status", None)
+    return _make_txn(statement, **kwargs)
+
+
+def create_test_match(_db, transaction: AtomicTransaction, **kwargs) -> ReconciliationMatch:
+    kwargs.setdefault("status", ReconciliationStatus.PENDING_REVIEW)
+    kwargs.setdefault("match_score", 85)
+    kwargs.setdefault("journal_entry_ids", [])
+    return ReconciliationMatchFactory.build(atomic_txn_id=transaction.id, **kwargs)
+
+
+async def _seed_router_match(
+    db,
+    user: User,
+    *,
+    status: ReconciliationStatus = ReconciliationStatus.PENDING_REVIEW,
+    score: int = 85,
+    journal_entry_ids: list[str] | None = None,
+    statement: StatementSummary | None = None,
+) -> tuple[StatementSummary, AtomicTransaction, ReconciliationMatch]:
+    stmt = statement or await _make_statement(db, user)
+    txn = _make_txn(stmt)
+    db.add(txn)
+    await db.flush()
+    match = ReconciliationMatchFactory.build(
+        atomic_txn_id=txn.id, status=status, match_score=score, journal_entry_ids=journal_entry_ids or []
+    )
+    db.add(match)
+    await db.commit()
+    return stmt, txn, match
+
+
 async def _seed_expense_setup(
     db, user: User, *, expense_name: str = "Expense"
 ) -> tuple[Account, StatementSummary, AtomicTransaction, Account]:
@@ -147,6 +192,44 @@ async def _create_approved_statement(db, user: User) -> StatementSummary:
 
 
 class TestReconciliationEndpoints:
+    async def test_run_reconciliation_success(self, client: AsyncClient, db, test_user: User):
+        statement, _ = await _seed_txns(db, test_user, count=2)
+        body = (resp := await client.post("/reconciliation/runs", json={"statement_id": str(statement.id)})).json()
+        assert (
+            resp.status_code == status.HTTP_200_OK
+            and {"matches_created", "auto_accepted", "pending_review", "unmatched"} <= body.keys()
+            and body["unmatched"] >= 0
+        )
+
+    @pytest.mark.parametrize(
+        ("method", "path_prefix", "path_suffix", "json_body", "detail_part"),
+        [
+            ("POST", "/reconciliation/runs", "", None, "Statement"),
+            ("PATCH", "/reconciliation/matches/", "", {"action": "accept"}, "Match"),
+            ("PATCH", "/reconciliation/matches/", "", {"action": "reject"}, "Match"),
+            ("GET", "/reconciliation/transactions/", "/anomalies", None, "Transaction"),
+            (
+                "POST",
+                "/reconciliation/unmatched/",
+                "/reviewed-dispositions",
+                {
+                    "intent": "expense",
+                    "counter_account_id": str(uuid4()),
+                    "category": "DINING",
+                    "rationale": "Reviewed source evidence.",
+                },
+                "Transaction",
+            ),
+        ],
+    )
+    async def test_reconciliation_not_found_endpoints(
+        self, client: AsyncClient, test_user: User, method, path_prefix, path_suffix, json_body, detail_part
+    ):
+        path = path_prefix if path_prefix == "/reconciliation/runs" else f"{path_prefix}{uuid4()}{path_suffix}"
+        body = {"statement_id": str(uuid4())} if path_prefix == "/reconciliation/runs" else json_body
+        response = await client.request(method, path, json=body)
+        assert response.status_code == status.HTTP_404_NOT_FOUND and detail_part in response.json()["detail"]
+
     @pytest.mark.parametrize(
         ("url", "statuses", "expected_len"),
         [
@@ -230,6 +313,14 @@ class TestReconciliationEndpoints:
             and [i["id"] for i in scoped.json()["items"]] == [str(selected_txn.id)]
         )
         assert foreign.status_code == 404 and "Statement" in foreign.json()["detail"]
+
+    async def test_statement_without_document_unmatched_is_empty(self, client: AsyncClient, db, test_user: User):
+        statement = await _make_statement(db, test_user)
+        statement.uploaded_document_id = None
+        await db.commit()
+        assert (
+            resp := await client.get("/reconciliation/unmatched", params={"statement_id": str(statement.id)})
+        ).status_code == status.HTTP_200_OK and resp.json() == {"items": [], "total": 0}
 
     @pytest.mark.uc("UC-21")
     async def test_submit_reviewed_disposition_from_unmatched_success(self, client: AsyncClient, db, test_user: User):
@@ -561,6 +652,41 @@ async def test_reconciliation_stats_bucket_distribution(client: AsyncClient, db,
         stats["match_rate"],
         stats["score_distribution"],
     ) == (4, 2, 50.0, {"0-59": 1, "60-79": 1, "80-89": 1, "90-100": 1})
+
+
+async def test_unmatched_exclusions_are_tenant_scoped(client: AsyncClient, db, test_user: User) -> None:
+    statement = await _create_approved_statement(db, test_user)
+    source_collision, visible = (
+        _make_txn(statement, amount=Decimal("4.00")),
+        _make_txn(statement, amount=Decimal("5.00")),
+    )
+    other_user = await UserFactory.create_async(db)
+    other_txn = _make_txn(await _create_approved_statement(db, other_user), amount=Decimal("6.00"))
+    db.add_all([source_collision, visible, other_txn])
+    await db.flush()
+    db.add_all(
+        [
+            JournalEntry(
+                user_id=other_user.id,
+                entry_date=date.today(),
+                memo="Foreign source-id collision",
+                source_type=JournalEntrySourceType.AUTO_PARSED,
+                source_id=source_collision.id,
+                status=JournalEntryStatus.DRAFT,
+            ),
+            ReconciliationMatchFactory.build(
+                atomic_txn_id=other_txn.id, match_score=Decimal("80"), journal_entry_ids=[]
+            ),
+        ]
+    )
+    await db.commit()
+
+    unmatched = (resp := await client.get("/reconciliation/unmatched", params={"limit": 50, "offset": 0})).json()
+    assert (
+        resp.status_code == 200
+        and unmatched["total"] == 2
+        and {i["id"] for i in unmatched["items"]} == {str(source_collision.id), str(visible.id)}
+    )
 
 
 async def _create_test_bank_account(db, user: User, currency: str = "SGD") -> Account:

@@ -63,6 +63,28 @@ def _synthetic_ibkr_multicurrency_payload():
     }
 
 
+def test_B1_looks_like_brokerage_document_routes_by_filename_and_institution():
+    assert all(
+        looks_like_brokerage_document(filename=fn, institution=inst)
+        for fn, inst in [
+            ("moomoo-2506.pdf", None),
+            ("statement.pdf", "Futu Securities"),
+            ("activity.csv", "Interactive Brokers"),
+        ]
+    )
+    assert not any(
+        looks_like_brokerage_document(filename=fn, institution=inst)
+        for fn, inst in [("dbs-statement.pdf", "DBS"), ("statement.pdf", None)]
+    )
+    brokerage_prompt, bank_prompt = get_parsing_prompt("Moomoo", document_kind="brokerage"), get_parsing_prompt("DBS")
+    assert brokerage_prompt.startswith(BROKERAGE_POSITIONS_PROMPT) and '"positions"' in brokerage_prompt
+    assert (
+        bank_prompt.startswith(SYSTEM_PROMPT)
+        and bank_prompt == get_parsing_prompt("DBS", document_kind="bank")
+        and '"positions"' not in SYSTEM_PROMPT
+    )
+
+
 @pytest.mark.parametrize(
     ("institution", "filename", "payload", "expected_prefix"),
     [
@@ -88,6 +110,83 @@ async def test_B1_extract_financial_data_selects_prompt_by_document_kind(
         filename=filename,
     )
     assert captured["prompt"].startswith(expected_prefix)
+
+
+def test_B2_positions_prompt_payload_and_ticker_preference():
+    snapshots = parse_brokerage_positions(
+        {
+            "institution": "Moomoo",
+            "snapshot_date": "2026-06-30",
+            "currency": "USD",
+            "positions": [
+                {
+                    "symbol": "AAPL",
+                    "quantity": "15",
+                    "price": "212.40",
+                    "market_value": "3186.00",
+                    "currency": "USD",
+                    "asset_type": "stock",
+                }
+            ],
+        },
+        filename="moomoo-positions-2506.pdf",
+    )
+    assert (
+        len(snapshots),
+        snapshots[0].asset_identifier,
+        snapshots[0].quantity,
+        snapshots[0].market_value,
+        snapshots[0].currency,
+    ) == (1, "AAPL", Decimal("15"), Decimal("3186.00"), "USD")
+    preferred = _parse_structured_positions(
+        {
+            "currency": "USD",
+            "positions": [
+                {
+                    "asset_identifier": "Synthetic Chips Incorporated",
+                    "symbol": "SYNC",
+                    "quantity": "100",
+                    "market_value": "12345.00",
+                    "currency": "USD",
+                }
+            ],
+        },
+        broker="SynthBroker",
+        snapshot_date=date(2025, 6, 30),
+    )
+    assert (len(preferred), preferred[0].asset_identifier) == (1, "SYNC")
+
+
+async def test_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, test_user):
+    statement_id = uuid4()
+    db.add(
+        StatementSummaryFactory.build(
+            id=statement_id,
+            user_id=test_user.id,
+            status=BankStatementStatus.PARSED,
+            stage1_status=None,
+            file_hash="b5-empty-positions",
+            institution="Futu",
+        )
+    )
+    await db.commit()
+    statement = await db.get(StatementSummary, statement_id)
+    await route_brokerage_for_review_if_present(
+        summary=statement,
+        db=db,
+        user_id=test_user.id,
+        filename="futu-empty.pdf",
+        institution="Futu",
+        payload={"institution": "Futu", "positions": []},
+    )
+    db.expire_all()
+    refreshed = await db.get(StatementSummary, statement_id)
+    assert (
+        refreshed is not None
+        and refreshed.stage1_status == Stage1Status.PENDING_REVIEW
+        and refreshed.validation_error
+        and "no positions detected" in refreshed.validation_error
+    )
 
 
 async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
@@ -198,6 +297,29 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
         )
 
 
+async def test_B6_positions_payload_imports_via_service(db, test_user):
+    fixture = _synthetic_moomoo_positions_payload()
+    res = await BrokeragePositionImportService().import_positions(
+        db,
+        user_id=test_user.id,
+        payload=fixture,
+        filename="moomoo-positions-2506.pdf",
+        source_document_id="doc-moomoo-positions",
+        reconcile=False,
+    )
+    await db.commit()
+    rows = (await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).scalars().all()
+    assert (res.broker, res.parsed_positions, res.created_atomic_positions, len(rows)) == (
+        "Moomoo",
+        len(fixture["positions"]),
+        len(fixture["positions"]),
+        len(fixture["positions"]),
+    )
+    assert sum((r.market_value for r in rows), Decimal("0")) == sum(
+        (Decimal(p["market_value"]) for p in fixture["positions"]), Decimal("0")
+    )
+
+
 async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypatch):
     payload = _synthetic_ibkr_multicurrency_payload()
     assert brokerage_currency_balances(payload, filename="ibkr-multicurrency-2506.pdf") == []
@@ -245,3 +367,60 @@ async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypa
     )
     assert (len(nav_res.balances), nav_res.balance_validated, bool(nav_res.review_reasons)) == (3, False, True)
     assert "USD" in nav_res.review_reasons[0] and "self-check failed" in nav_res.review_reasons[0].lower()
+
+
+@pytest.mark.parametrize(
+    ("filename", "institution"),
+    [
+        ("fidelity_brokerage_sample.pdf", None),
+        ("schwab_brokerage_sample.pdf", "Charles Schwab & Co., Inc."),
+        ("pershing_brokerage_sample.pdf", "Pershing LLC"),
+    ],
+)
+def test_public_us_brokerages_route_through_brokerage_prompt(filename, institution):
+    assert looks_like_brokerage_document(filename=filename, institution=institution)
+
+
+async def test_brokerage_pdf_uses_vision_without_text_layer_bypass(monkeypatch):
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+
+    from reportlab.pdfgen import canvas
+
+    from src.config import settings
+
+    monkeypatch.setattr(settings, "ai_provider", "zai")
+    service = ExtractionService()
+    service.api_key = "test-key"
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer)
+    pdf.drawString(72, 720, "Fidelity Brokerage Statement FXAIX Market Value 1500.00")
+    pdf.showPage()
+    pdf.drawString(72, 720, "Fidelity Statement Page 2 Total Holdings 1500.00")
+    pdf.showPage()
+    pdf.save()
+    pdf_bytes = buffer.getvalue()
+
+    mock_extract = AsyncMock(
+        return_value={
+            "institution": "Fidelity",
+            "positions": [{"symbol": "FXAIX", "quantity": "10", "market_value": "1500.00", "currency": "USD"}],
+            "transactions": [],
+        }
+    )
+    monkeypatch.setattr(service, "_extract_json_with_model", mock_extract)
+    vision_calls: list[tuple[str, str]] = []
+    orig_build = service._build_vision_media_payload_batches
+
+    def _spy_build(file_content: bytes, model_name: str | None, file_type: str, mime_type: str):
+        vision_calls.append((file_type, mime_type))
+        return orig_build(file_content, model_name, file_type, mime_type)
+
+    monkeypatch.setattr(service, "_build_vision_media_payload_batches", _spy_build)
+
+    result = await service.extract_financial_data(
+        pdf_bytes, institution="Fidelity", file_type="pdf", filename="fidelity_brokerage_sample.pdf"
+    )
+    assert len(result["positions"]) == 1
+    assert mock_extract.await_count >= 1
+    assert len(vision_calls) >= 1

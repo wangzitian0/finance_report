@@ -446,3 +446,114 @@ async def test_create_entry_paths_ownership_classification_and_fx_rate(db, test_
         pytest.raises(ValueError, match="FX rate required to create CNY journal entry"),
     ):
         await create_entry_from_txn(db, cny_fail, user_id=uid, base_currency="SGD")
+
+
+@pytest.mark.parametrize("auto_post", [True, False])
+@pytest.mark.parametrize(
+    ("description", "expected_length"),
+    [
+        ("x" * 499, 499),
+        ("x" * 500, 500),
+        ("x" * 501, 500),
+        ("PAYNOW " + "y" * 593, 500),
+        ("转账" * 300, 500),
+        ("a" * 499 + " " + "b" * 100, 500),
+        (" " + "c" * 100 + " ", 102),
+    ],
+    ids=["499", "500", "501", "600-ascii", "600-chinese", "space-at-the-cut", "edge-spaces"],
+)
+async def test_extraction_statement_memo_1_a_long_description_posts_one_entry_with_a_cut_memo(
+    db, test_user, description, expected_length, auto_post
+):
+    linked = await AccountFactory.create_async(db, user_id=test_user.id, name="Mapped Bank")
+    _, txn = await _seed_txn(
+        db,
+        test_user.id,
+        account_id=linked.id,
+        direction=TransactionDirection.OUT,
+        amount=Decimal("12.00"),
+        description=description,
+    )
+    entry = await _reviewed_entry(db, txn, user_id=test_user.id, auto_post=auto_post)
+    assert len(entry.memo) == expected_length and entry.memo == description[:500]
+
+
+async def test_extraction_statement_memo_1_the_anchor_covers_the_stored_memo_and_a_retry_finds_the_entry(db, test_user):
+    linked = await AccountFactory.create_async(db, user_id=test_user.id, name="Mapped Bank")
+    _, txn = await _seed_txn(
+        db,
+        test_user.id,
+        account_id=linked.id,
+        direction=TransactionDirection.OUT,
+        amount=Decimal("12.00"),
+        description="PAYNOW " + "y" * 593,
+    )
+    dec, c_acc, s_dec, emitter = await anchored_reviewed_posting_inputs(
+        db, user_id=test_user.id, transaction=txn, intent=EconomicIntent.EXPENSE
+    )
+    kw = {
+        "user_id": test_user.id,
+        "base_currency": "SGD",
+        "disposition": dec,
+        "counter_account": c_acc,
+        "source_decision": s_dec,
+        "trace_emitter": emitter,
+        "auto_post": True,
+    }
+    first = await create_entry_from_txn(db, txn, **kw)
+    await db.commit()
+    second = await create_entry_from_txn(db, txn, **kw)
+    await db.commit()
+    assert (
+        second.id == first.id
+        and (await db.execute(select(func.count(JournalEntry.id)).where(JournalEntry.source_id == txn.id))).scalar_one()
+        == 1
+    )
+    record = await emitter.repository.get(TraceScope.tenant(test_user.id), first.decision_anchor_id)
+    lines = sorted(first.lines, key=lambda item: item.direction.value != "DEBIT")
+    assert record.target == journal_command_target(
+        entry_date=first.entry_date,
+        memo=first.memo,
+        lines_data=[
+            {
+                "account_id": i.account_id,
+                "direction": i.direction,
+                "amount": i.amount,
+                "currency": i.currency,
+                "fx_rate": i.fx_rate,
+                "event_type": i.event_type,
+                "tags": i.tags,
+            }
+            for i in lines
+        ],
+        base_currency=settings.base_currency.upper(),
+        source_identity=f"statement-transaction:{txn.id}",
+    )
+
+
+async def test_resolve_statement_summary_supports_brokerage_statement(db, test_user):
+    """Posting resolves brokerage statement custody accounts rather than only bank statements."""
+    broker_cash = await AccountFactory.create_async(db, user_id=test_user.id, name="IBKR Cash")
+    doc = await UploadedDocumentFactory.create_async(
+        db, user_id=test_user.id, document_type=DocumentType.BROKERAGE_STATEMENT
+    )
+    await StatementSummaryFactory.create_async(
+        db,
+        user_id=test_user.id,
+        account_id=broker_cash.id,
+        uploaded_document_id=doc.id,
+        file_hash=doc.file_hash,
+        currency="SGD",
+    )
+    txn = await AtomicTransactionFactory.create_async(
+        db,
+        user_id=test_user.id,
+        source_doc_id=doc.id,
+        amount=Decimal("25.00"),
+        direction=TransactionDirection.OUT,
+        txn_date=date(2026, 2, 1),
+        description="Broker wire fee",
+        currency="SGD",
+    )
+    entry = await _reviewed_entry(db, txn, user_id=test_user.id, auto_post=True)
+    assert broker_cash.id in {line.account_id for line in entry.lines}

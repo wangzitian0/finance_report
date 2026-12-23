@@ -33,6 +33,19 @@ from src.schemas.reporting import (
 pytestmark = pytest.mark.no_db
 
 _PERIOD = {"report_period_start": date(2026, 5, 1), "report_period_end": date(2026, 5, 31)}
+_REQUIRED_DOMAINS = {
+    PolicyFactDomain.CASH,
+    PolicyFactDomain.LISTED_SECURITY,
+    PolicyFactDomain.FUND,
+    PolicyFactDomain.DIVIDEND_INTEREST,
+    PolicyFactDomain.BROKERAGE_FEE,
+    PolicyFactDomain.FX,
+    PolicyFactDomain.RESTRICTED_COMPENSATION,
+    PolicyFactDomain.PROPERTY_MORTGAGE_PRIVATE,
+    PolicyFactDomain.LIABILITY,
+    PolicyFactDomain.TRANSFER,
+    PolicyFactDomain.TAX_NOTE,
+}
 
 
 def _anchor(identifier: str = "statement:dbs-2026-05") -> FrameworkPolicyEvidenceAnchor:
@@ -125,6 +138,20 @@ def test_policy_schema_validation_errors() -> None:
             )
 
 
+@pytest.mark.parametrize("framework_id", list(PersonalReportingFrameworkId))
+def test_policy_matrix_covers_all_domains_and_dimensions(framework_id: PersonalReportingFrameworkId) -> None:
+    matrix = get_framework_policy_matrix(framework_id)
+    assert _REQUIRED_DOMAINS <= {rule.domain for rule in matrix.rules}
+    assert all(
+        set(rule.policy_by_dimension) == set(PolicyDimension)
+        and rule.line_mappings
+        and rule.required_evidence
+        and rule.disclosure_requirements
+        and rule.blocker_conditions
+        for rule in matrix.rules
+    )
+
+
 def test_policy_derivation_determinism_and_gaps() -> None:
     facts = [
         _fact(PolicyFactDomain.CASH),
@@ -164,3 +191,61 @@ def test_policy_derivation_determinism_and_gaps() -> None:
     gap = gap_res.gaps[0]
     assert (gap.code, gap.blocker, gap.fact_id) == ("unsupported_policy_domain", True, "fact-private-token")
     assert "market value" not in gap.remediation.lower()
+
+
+def test_same_settlement_fixture_drives_us_hk_report_policy_outputs() -> None:
+    facts = [
+        _fact(PolicyFactDomain.CASH, instrument_type="bank_account"),
+        _fact(PolicyFactDomain.LISTED_SECURITY, instrument_type="listed_equity"),
+        _fact(PolicyFactDomain.DIVIDEND_INTEREST, instrument_type="dividend"),
+        _fact(PolicyFactDomain.BROKERAGE_FEE, instrument_type="brokerage_fee"),
+        _fact(PolicyFactDomain.RESTRICTED_COMPENSATION, instrument_type="rsu"),
+        _fact(PolicyFactDomain.UNSUPPORTED, instrument_type="private_token", fact_id="settlement:private-token"),
+    ]
+    us_res = derive_framework_policy_result(PersonalReportingFrameworkId.US_GAAP_LIKE, facts=facts, **_PERIOD)
+    hk_res = derive_framework_policy_result(PersonalReportingFrameworkId.HKFRS_LIKE, facts=facts, **_PERIOD)
+    us_d = {d.domain: d for d in us_res.decisions}
+    hk_d = {d.domain: d for d in hk_res.decisions}
+    assert us_res.matrix_version == hk_res.matrix_version == "2.0"
+    assert (
+        us_res.required_statements
+        == hk_res.required_statements
+        == [
+            "balance_sheet",
+            "income_statement",
+            "cash_flow",
+            "notes",
+            "traceability_appendix",
+        ]
+    )
+    assert us_d[PolicyFactDomain.LISTED_SECURITY].line_mappings["balance_sheet"] == "assets.marketable_securities"
+    assert (
+        hk_d[PolicyFactDomain.LISTED_SECURITY].line_mappings["balance_sheet"] == "assets.financial_assets_at_fair_value"
+    )
+    assert us_d[PolicyFactDomain.LISTED_SECURITY].line_mappings["notes"] == "notes.us_like_market_price_basis"
+    assert hk_d[PolicyFactDomain.LISTED_SECURITY].line_mappings["notes"] == "notes.hk_like_fair_value_basis"
+    assert "US-like" in us_d[PolicyFactDomain.LISTED_SECURITY].presentation
+    assert "HK-like" in hk_d[PolicyFactDomain.LISTED_SECURITY].presentation
+    assert "disclose" in us_d[PolicyFactDomain.DIVIDEND_INTEREST].disclosure.lower()
+    assert "disclose" in hk_d[PolicyFactDomain.RESTRICTED_COMPENSATION].disclosure.lower()
+    assert {g.code for g in us_res.gaps} == {g.code for g in hk_res.gaps} == {"unsupported_policy_domain"}
+    assert us_res.result_id != hk_res.result_id
+
+
+@pytest.mark.parametrize("framework", list(PersonalReportingFrameworkId))
+@pytest.mark.parametrize(
+    ("resolver", "enum_cls", "attr"),
+    [
+        (_position_domain_and_instrument, AssetType, "asset_type"),
+        (_manual_domain_and_instrument, ManualValuationComponentType, "component_type"),
+    ],
+)
+def test_every_instrument_and_component_maps_to_l1_line(
+    framework: PersonalReportingFrameworkId, resolver, enum_cls, attr: str
+) -> None:
+    matrix = get_framework_policy_matrix(framework)
+    for member in enum_cls:
+        domain, instrument = resolver(SimpleNamespace(**{attr: member}))
+        assert domain != PolicyFactDomain.UNSUPPORTED
+        rule = _find_rule(matrix, SimpleNamespace(domain=domain, instrument_type=instrument))
+        assert rule is not None and rule.line_mappings, (framework.value, member.value, domain, instrument)

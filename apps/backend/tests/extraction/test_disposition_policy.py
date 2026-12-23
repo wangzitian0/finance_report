@@ -130,6 +130,93 @@ def test_extraction_disposition_1_2_never_uses_direction_and_separates_pnl():
         ), desc
 
 
+def test_extraction_disposition_rollout_and_trace_authority():
+    policy, cid = DispositionPolicy(), uuid4()
+    txn = _transaction(TransactionDirection.IN)
+    decisions = {
+        mode: policy.decide(
+            txn,
+            proposal=_proposal(EconomicIntent.INCOME, category="SALARY"),
+            context=DispositionContext(counter_account_id=cid),
+            mode=mode,
+        )
+        for mode in DispositionMode
+    }
+    assert len({d.semantic_digest for d in decisions.values()}) == 1 and all(
+        d.status is DispositionStatus.AUTHORITATIVE for d in decisions.values()
+    )
+    assert (
+        decisions[DispositionMode.OFF].should_apply,
+        decisions[DispositionMode.OBSERVE].should_apply,
+        decisions[DispositionMode.ENFORCE].should_apply,
+    ) == (False, False, True)
+
+    cases = (
+        (
+            IntentProposalOrigin.REVIEWED_RULE,
+            EconomicIntent.INCOME,
+            TransactionDirection.IN,
+            "SALARY",
+            Decimal("0.95"),
+            ("extraction", "CODE-ONLY", "exact", "deterministic", "product.runtime", Decimal("0.95")),
+        ),
+        (
+            IntentProposalOrigin.LIVE_LLM,
+            EconomicIntent.INCOME,
+            TransactionDirection.IN,
+            "SALARY",
+            Decimal("0.95"),
+            ("extraction", "LLM-LED", "invariant", "live_llm", "product.runtime", Decimal("0.95")),
+        ),
+        (
+            IntentProposalOrigin.RECONCILIATION_FACT,
+            EconomicIntent.TRANSFER,
+            TransactionDirection.OUT,
+            None,
+            Decimal("0.95"),
+            ("extraction", "CODE-LED", "property", "deterministic", "product.runtime", Decimal("0.95")),
+        ),
+        (
+            IntentProposalOrigin.MANUAL_ADJUDICATION,
+            EconomicIntent.EXPENSE,
+            TransactionDirection.OUT,
+            "DINING",
+            None,
+            ("reconciliation", "CODE-ONLY", "exact", "manual", "manual.adjudication", None),
+        ),
+    )
+    for origin, intent, direction, category, confidence, expected_auth in cases:
+        tx = _transaction(direction)
+        prop = _proposal(intent, category=category, origin=origin, confidence=confidence)
+        dec = policy.decide(
+            tx,
+            proposal=prop,
+            context=DispositionContext(
+                accepted_transfer_match=origin is IntentProposalOrigin.RECONCILIATION_FACT, counter_account_id=cid
+            ),
+        )
+        cand, _inv, guard, disp = build_disposition_trace_records(
+            user_id=uuid4(),
+            execution_id=f"test:{tx.transaction_id}",
+            occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
+            transaction=tx,
+            proposal=prop,
+            decision=dec,
+        )
+        assert (
+            (
+                cand.authority.package,
+                cand.authority.tier,
+                cand.authority.proof_kind,
+                cand.authority.provenance,
+                cand.authority.execution_stage,
+                cand.score.value if cand.score is not None else None,
+            ),
+            guard.authority.tier,
+            disp.authority.tier,
+        ) == (expected_auth, "CODE-ONLY", "CODE-ONLY")
+
+
 @pytest.mark.parametrize(
     ("origin", "intent", "direction", "category"),
     [
@@ -220,3 +307,18 @@ def test_extraction_disposition_transfer_fact_2_3_and_auto_accept_snapshot():
         context=DispositionContext(counter_account_id=cid),
     )
     assert manual_general.status is DispositionStatus.AUTHORITATIVE
+
+
+async def test_extraction_auto_accept_8_snapshot_records_user_classification_setting(db, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    test_user.ai_settings = {"enable_ai_classification": False}
+    await db.flush()
+    off_snap = current_statement_disposition_policy_snapshot(
+        policy=await statement_disposition_policy_for_user(db, test_user.id)
+    )
+    test_user.ai_settings = {"enable_ai_classification": True}
+    await db.flush()
+    on_snap = current_statement_disposition_policy_snapshot(
+        policy=await statement_disposition_policy_for_user(db, test_user.id)
+    )
+    assert (off_snap.live_llm_proposals_enabled, on_snap.live_llm_proposals_enabled) == (False, True)

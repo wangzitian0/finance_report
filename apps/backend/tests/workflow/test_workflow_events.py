@@ -268,6 +268,28 @@ def test_workflow_model_and_schema_contracts() -> None:
             fn()
 
 
+def test_statement_rejection_emits_warning_severity_and_rejected_title() -> None:
+    now = datetime.now(UTC)
+    stmt = StatementEventSource(
+        id=uuid4(),
+        user_id=uuid4(),
+        uploaded_document_id=uuid4(),
+        file_hash="dummyhash",
+        status="rejected",
+        stage1_status="_STAGE1_REJECTED",
+        created_at=now,
+        updated_at=now,
+        stage1_reviewed_at=now,
+    )
+    payload = build_review_rejected_event_payload(stmt, filename="margin_2025.csv")
+    assert (payload.severity, payload.title, "rejected" in payload.summary.lower(), payload.action_href) == (
+        WorkflowEventSeverity.WARNING,
+        "Source review rejected",
+        True,
+        f"/statements/{stmt.id}",
+    )
+
+
 async def test_active_workflow_session_concurrency_and_reactivation(db, db_engine, test_user) -> None:
     sm, first, second = await _run_concurrent(
         db_engine,

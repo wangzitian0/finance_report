@@ -56,6 +56,9 @@ from tests.factories import AccountFactory, UserFactory
 
 pytestmark = pytest.mark.asyncio
 
+_ZERO_UUID = "00000000-0000-0000-0000-000000000000"
+_FLASH_MODEL = "google/gemini-3-flash-preview"
+
 
 def _post_upload(
     client: AsyncClient,
@@ -141,6 +144,33 @@ async def test_upload_validation_rejections(
 ):
     resp = await _post_upload(client, filename, content, institution=institution)
     assert resp.status_code == expected_status and detail_part in resp.json()["detail"].lower()
+
+
+async def test_upload_file_too_large(client: AsyncClient, storage_stub, test_user, monkeypatch):
+    """#2956: Streamed upload enforces 10MB ceiling in bounded chunks and accepts exact 10MB files."""
+    from starlette.datastructures import UploadFile
+
+    read_sizes: list[int] = []
+    original_read = UploadFile.read
+
+    async def spy_read(self, size: int = -1):
+        read_sizes.append(size)
+        return await original_read(self, size)
+
+    monkeypatch.setattr(UploadFile, "read", spy_read)
+    content = b"x" * (10 * 1024 * 1024 + 1)
+    resp = await _post_upload(client, "large-statement.pdf", content, institution="DBS")
+    assert resp.status_code == status.HTTP_413_CONTENT_TOO_LARGE
+    assert "10MB" in resp.json()["detail"]
+    assert read_sizes and all(0 < size <= 10 * 1024 * 1024 + 1 for size in read_sizes), f"Unbounded read: {read_sizes}"
+
+    read_sizes.clear()
+    exact = b"y" * (10 * 1024 * 1024)
+    _patch_parse_document(monkeypatch, test_user.id)
+    ok_resp = await _post_upload(client, "exact-10mb.pdf", exact, institution="DBS")
+    assert ok_resp.status_code == status.HTTP_202_ACCEPTED
+    await statement_pipeline.wait_for_parse_tasks()
+    assert read_sizes and all(0 < size <= 10 * 1024 * 1024 + 1 for size in read_sizes)
 
 
 async def test_upload_rejects_cross_user_account_id(client: AsyncClient, db, monkeypatch):
@@ -380,6 +410,19 @@ async def test_stage1_reject_triggers_reparse(client: AsyncClient, db, monkeypat
 
 
 @pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("GET", f"/statements/{_ZERO_UUID}", {}),
+        ("POST", f"/statements/{_ZERO_UUID}/runs", {"json": {}}),
+        ("DELETE", f"/statements/{_ZERO_UUID}", {}),
+        ("GET", f"/statements/{_ZERO_UUID}/review", {}),
+    ],
+)
+async def test_statement_not_found_endpoints(client: AsyncClient, method, path, kwargs):
+    assert (await client.request(method, path, **kwargs)).status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize(
     "prior_status", [BankStatementStatus.REJECTED, BankStatementStatus.PARSED, BankStatementStatus.PARSING]
 )
 @pytest.mark.parametrize("source_available", [True, False])
@@ -411,6 +454,84 @@ async def test_retry_statement_invalid_status(client: AsyncClient, db, test_user
     await db.commit()
     resp = await client.post(f"/statements/{statement.id}/runs", json={})
     assert resp.status_code == status.HTTP_400_BAD_REQUEST and "stuck parsing statements" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("stmt_status", "extra"),
+    [
+        (BankStatementStatus.PARSING, {}),
+        (
+            BankStatementStatus.PARSED,
+            {
+                "stage1_status": Stage1Status.PENDING_REVIEW,
+                "balance_validated": False,
+                "validation_error": "Balance mismatch",
+            },
+        ),
+    ],
+)
+async def test_retry_statement_allowed_states(
+    client: AsyncClient, db, monkeypatch, storage_stub, test_user, stmt_status, extra
+):
+    statement = await add_statement(db, test_user.id, f"h_{stmt_status.value}", status=stmt_status, **extra)
+    await seed_uploaded_document(db, statement, file_path="p", original_filename="f.pdf")
+    await db.commit()
+    submit = AsyncMock(return_value=None)
+    monkeypatch.setattr("src.routers.statements.submit_parse_pipeline", submit)
+    resp = await client.post(f"/statements/{statement.id}/runs", json={})
+    await db.refresh(statement)
+    assert resp.status_code == status.HTTP_202_ACCEPTED and resp.json()["state"] in ("requested", "running")
+    assert (resp.json()["kind"], resp.json()["trigger"], statement.status) == (
+        "extract",
+        "rerun",
+        BankStatementStatus.PARSING,
+    )
+    submit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("fail_retry", [False, True])
+async def test_retry_statement_completion_and_failure(
+    client: AsyncClient, db, monkeypatch, storage_stub, test_user, fail_retry
+):
+    _patch_parse_document(monkeypatch, test_user.id, confidence_score=60)
+    upload_resp = await _post_upload(client, "statement.pdf", b"statement-retry")
+    assert upload_resp.status_code == status.HTTP_202_ACCEPTED
+    stmt_id = upload_resp.json()["id"]
+    await statement_pipeline.wait_for_parse_tasks()
+    rejected = await statement_validation_mod.reject_statement(db, stmt_id, test_user.id, reason="Low confidence")
+    await db.commit()
+    assert rejected.status == BankStatementStatus.REJECTED
+
+    release_retry = asyncio.Event()
+
+    async def _fail_after_release(*_args, **_kwargs):
+        await release_retry.wait()
+        raise ExtractionError("Retry failed")
+
+    _patch_parse_document(
+        monkeypatch,
+        test_user.id,
+        confidence_score=95,
+        side_effect=_fail_after_release if fail_retry else None,
+    )
+    resp = await client.post(f"/statements/{stmt_id}/runs", json={})
+    assert resp.status_code == status.HTTP_202_ACCEPTED
+    try:
+        if fail_retry:
+            refreshed = await db.get(StatementSummary, stmt_id, populate_existing=True)
+            assert resp.json()["state"] in ("requested", "running") and refreshed.status == BankStatementStatus.PARSING
+    finally:
+        release_retry.set()
+    await statement_pipeline.wait_for_parse_tasks()
+    final = await db.get(StatementSummary, stmt_id, populate_existing=True)
+    assert final is not None
+    if fail_retry:
+        assert final.status == BankStatementStatus.REJECTED
+        assert "Retry failed" in (final.validation_error or "")
+    else:
+        assert final.status == BankStatementStatus.PARSED
+        assert final.confidence_score == 95
+        assert final.validation_error is None
 
 
 @pytest.mark.parametrize(
@@ -460,6 +581,37 @@ async def test_background_parse_error_logging(
             and entry.get("error_type") == "Exception"
             for entry in logs
         ), logs
+
+
+@pytest.mark.parametrize("storage_fails", [False, True])
+async def test_delete_statement_success(client: AsyncClient, db, test_user, monkeypatch, storage_fails):
+    statement = await add_statement(db, test_user.id, f"hash_del_{storage_fails}", confidence=90)
+    await seed_uploaded_document(db, statement, file_path="statements/user/file.pdf")
+    statement_id = statement.id
+    await db.commit()
+    mock_storage = failing_storage(monkeypatch, method="delete_object") if storage_fails else None
+    if not storage_fails:
+        monkeypatch.setattr("src.routers.statements.StorageService", DummyStorage)
+    assert (await client.delete(f"/statements/{statement_id}")).status_code == status.HTTP_204_NO_CONTENT
+    if mock_storage is not None:
+        mock_storage.delete_object.assert_not_called()
+    assert (await db.get(StatementSummary, statement_id, populate_existing=True)).status is BankStatementStatus.RETIRED
+
+
+async def test_get_statement_for_review_omits_unused_presigned_pdf_url(client: AsyncClient, db, test_user, monkeypatch):
+    """#2959: Review response no longer mints an unused presigned pdf_url."""
+    statement = await add_statement(db, test_user.id, "hash_review_no_presign", confidence=75)
+    await seed_uploaded_document(db, statement, file_path="statements/review/no-presign.pdf")
+    await db.commit()
+    mock_storage = MagicMock()
+    monkeypatch.setattr("src.routers.statements.StorageService", MagicMock(return_value=mock_storage))
+
+    resp = await client.get(f"/statements/{statement.id}/review")
+    result = resp.json()
+    assert resp.status_code == status.HTTP_200_OK and result["id"] == str(statement.id)
+    assert "pdf_url" not in result
+    assert {"opening_balance", "closing_match"} <= result["balance_validation_result"].keys()
+    mock_storage.generate_presigned_url.assert_not_called()
 
 
 async def test_approve_statement_rejects_stale_source_result_digest(client: AsyncClient, db, test_user):
@@ -775,6 +927,84 @@ async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliat
     assert calibers["reconciled"]["page_numbers"] == [1, 2]
     assert body["caliber_reconciliation"]["agreed"] is False
     assert body["caliber_reconciliation"]["discrepancy_pages"] == [2]
+
+
+async def test_upload_receipt_image_persists_uploaded_document(
+    client: AsyncClient, db, monkeypatch, storage_stub, test_user
+) -> None:
+    _patch_parse_document(monkeypatch, test_user.id)
+    resp = await client.post(
+        "/statements",
+        files={"file": ("receipt-capture.png", b"\x89PNG\r\n\x1a\nreceipt", "image/png")},
+    )
+    assert resp.status_code == status.HTTP_202_ACCEPTED, resp.text
+    stmt_id = resp.json()["id"]
+    await statement_pipeline.wait_for_parse_tasks()
+    doc = (await db.execute(select(UploadedDocument))).scalar_one()
+    assert doc.original_filename == "receipt-capture.png"
+    assert stmt_id
+
+
+async def test_review_conflicts_returns_candidates_and_404(client: AsyncClient, db: AsyncSession, test_user):
+    account = await make_account(db, test_user.id, name=f"Conflict Account {uuid4()}")
+    doc = UploadedDocument(
+        id=uuid4(),
+        user_id=test_user.id,
+        file_path="/tmp/test.pdf",
+        file_hash="conflict-hash",
+        original_filename="test.pdf",
+        document_type=DocumentType.BANK_STATEMENT,
+    )
+    db.add(doc)
+    await db.flush()
+    stmt = StatementSummary(
+        id=uuid4(),
+        user_id=test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash="conflict-hash",
+        account_id=account.id,
+        institution="DBS",
+        currency="SGD",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 31),
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("0.00"),
+        status=BankStatementStatus.APPROVED,
+    )
+    db.add(stmt)
+    await db.flush()
+    db.add_all(
+        [
+            AtomicTransaction(
+                id=uuid4(),
+                user_id=test_user.id,
+                txn_date=d,
+                description=desc,
+                amount=amt,
+                direction=dir_,
+                currency="SGD",
+                dedup_hash=uuid4().hex + uuid4().hex,
+                source_documents=[{"doc_id": str(doc.id), "doc_type": DocumentType.BANK_STATEMENT.value}],
+            )
+            for d, desc, amt, dir_ in [
+                (date(2026, 5, 1), "Coffee", Decimal("4.20"), TransactionDirection.OUT),
+                (date(2026, 5, 1), "Coffee", Decimal("4.20"), TransactionDirection.OUT),
+                (date(2026, 5, 2), "Transfer out", Decimal("100.00"), TransactionDirection.OUT),
+                (date(2026, 5, 2), "Transfer in", Decimal("100.00"), TransactionDirection.IN),
+            ]
+        ]
+    )
+    await db.commit()
+    resp = await client.get(f"/statements/{stmt.id}/conflicts")
+    missing = await client.get("/statements/00000000-0000-0000-0000-000000000000/conflicts")
+    data = resp.json()
+    assert (
+        resp.status_code,
+        len(data["duplicates"]),
+        len(data["transfer_pairs"]),
+        data["duplicates"][0]["description"],
+        missing.status_code,
+    ) == (200, 2, 2, "Coffee", 404)
 
 
 async def test_get_statement_document_releases_db_connection_before_s3_get_object(

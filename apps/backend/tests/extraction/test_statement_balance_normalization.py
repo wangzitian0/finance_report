@@ -265,6 +265,29 @@ async def test_extraction_3112_missing_printed_opening_never_self_validates_or_a
     assert result.confidence <= Decimal("0.59")
 
 
+def test_extraction_3112_multicurrency_without_printed_balances_stays_hint_only():
+    """#3112: Multi-currency rows with balance_after but no printed balances must not synthesize printed balances."""
+    payload = {
+        "institution": "MultiBank",
+        "currency": "SGD",
+        "opening_balance": None,
+        "closing_balance": None,
+        "transactions": [
+            {
+                "date": "2025-01-01",
+                "amount": "100.00",
+                "direction": "IN",
+                "currency": "SGD",
+                "balance_after": "1100.00",
+            },
+            {"date": "2025-01-02", "amount": "50.00", "direction": "IN", "currency": "USD", "balance_after": "250.00"},
+        ],
+    }
+    analysis = analyze_statement_balance_payload(copy.deepcopy(payload))
+    assert analysis.printed_balances == ()
+    assert analysis.payload.get("balances") is None
+
+
 def test_extraction_2983_single_row_positive_owed_inverts_reserve_not_checking():
     """#2983: 1-row reserve/credit statement with positive balances inverts cleanly; normal checking never inverts."""
     reserve = analyze_statement_balance_payload(

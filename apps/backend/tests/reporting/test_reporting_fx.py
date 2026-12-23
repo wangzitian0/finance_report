@@ -167,6 +167,34 @@ async def test_historical_vs_average_discrepancy_bridge_and_spot_fallbacks(
     )["comprehensive_income"] == Decimal("150.00")
 
 
+@pytest.mark.parametrize(("rate", "expected_total"), [("1.50", "150.00"), ("1.35", "135.00")])
+async def test_reporting_fx_spot_fallback_for_income_statement_and_balance_sheet(
+    db: AsyncSession, multi_currency_accounts, test_user_id, rate: str, expected_total: str
+) -> None:
+    sgd_cash, _, _, salary, _ = multi_currency_accounts
+    await seed_fx_rates(db, ("USD", "SGD", rate, date(2025, 1, 31)))
+    await post_pair(
+        db,
+        test_user_id,
+        date(2025, 1, 10),
+        "Spot fallback",
+        sgd_cash,
+        salary,
+        "100.00",
+        currency="USD",
+        fx_rate=Decimal(rate),
+        commit=True,
+    )
+    assert (
+        await generate_income_statement(
+            db, test_user_id, start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), currency="SGD"
+        )
+    )["total_income"] == Decimal(expected_total)
+    assert (await generate_balance_sheet(db, test_user_id, as_of_date=date(2025, 1, 31), currency="SGD"))[
+        "net_income"
+    ] == Decimal(expected_total)
+
+
 @pytest.mark.parametrize(
     ("fn_name", "entry_dt", "d_idx", "c_idx", "kwargs"),
     [

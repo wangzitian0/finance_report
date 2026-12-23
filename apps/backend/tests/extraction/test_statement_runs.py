@@ -99,6 +99,84 @@ async def test_extraction_2994_1_active_run_and_create_race(db, test_user):
     )
 
 
+async def test_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, test_user):
+    maker, race_ids = create_session_maker_from_db(db), set()
+    for _ in range(5):
+        statement = await make_run_statement(db, test_user)
+        run = await create_test_run(db, statement)
+        race_ids.add(run.id)
+        outcomes = await asyncio.gather(run_claim_race(maker, run.id), run_claim_race(maker, run.id))
+        winners, losers = (
+            [o for o in outcomes if isinstance(o, StatementRun)],
+            [o for o in outcomes if isinstance(o, StaleRun)],
+        )
+        stored = await get_run(db, run.id)
+        assert (
+            len(winners) == len(losers) == 1
+            and (winners[0].state, stored.state, stored.started_at)
+            == (RunState.RUNNING, RunState.RUNNING, winners[0].started_at)
+            and sum(1 for row in await run_traces(db, statement.id, run.id) if row.assertion_id == "extract.running")
+            == 1
+        )
+
+    assert (
+        "retryable" not in StatementRun.__table__.columns and "retryable" not in inspect.signature(fail_run).parameters
+    )
+    stmt2 = await make_run_statement(db, test_user)
+    run2 = await claim_test_run(db, stmt2)
+    reaped_at = run2.heartbeat_at + timedelta(minutes=6)
+    assert set(await reap_stale_runs(db, now=reaped_at)) == race_ids | {run2.id}
+    await db.commit()
+    result = await make_result_record(db, stmt2)
+    with pytest.raises(StaleRun):
+        await finish_run(db, run2.id, extraction_result_id=result.id, result_summary={"rows": 3})
+    stored2, records = await get_run(db, run2.id), await run_traces(db, stmt2.id, run2.id)
+    assert (
+        stored2.state,
+        stored2.error_code,
+        stored2.finished_at,
+        stored2.extraction_result_id,
+        stored2.result_summary,
+        [r.assertion_id for r in records],
+        records[-1].result,
+        records[-1].reason_code,
+        records[-1].occurred_at,
+    ) == (
+        RunState.FAILED,
+        "heartbeat_lost",
+        reaped_at,
+        None,
+        None,
+        ["extract.requested", "extract.running", "extract.failed"],
+        TraceResult.FAIL,
+        "run_failed.heartbeat_lost",
+        reaped_at,
+    )
+
+
+@pytest.mark.parametrize("actor", list(RunActorKind), ids=lambda actor: actor.value)
+async def test_extraction_2994_5_user_ai_and_system_actors_give_the_same_transition_sequence(db, test_user, actor):
+    statement = await make_run_statement(db, test_user)
+    result, run = (
+        await make_result_record(db, statement),
+        await create_test_run(db, statement, actor_kind=actor, trigger=RunTrigger.RERUN, hints=HINTS),
+    )
+    states = [run.state, (await claim_run(db, run.id)).state]
+    await db.commit()
+    assert await heartbeat_run(db, run.id) is True
+    await db.commit()
+    states.append((await finish_run(db, run.id, extraction_result_id=result.id)).state)
+    await db.commit()
+    assert states == [RunState.REQUESTED, RunState.RUNNING, RunState.SUCCEEDED] and run.actor_kind is actor
+    assert [
+        (r.assertion_kind, r.assertion_id, r.result, r.reason_code) for r in await run_traces(db, statement.id, run.id)
+    ] == [
+        ("statement_run_transition", "extract.requested", TraceResult.PASS, f"run_requested.{actor.value}.rerun"),
+        ("statement_run_transition", "extract.running", TraceResult.PASS, "run_running"),
+        ("statement_run_transition", "extract.succeeded", TraceResult.PASS, "run_succeeded"),
+    ]
+
+
 async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_record(db, test_user):
     statement = await make_run_statement(db, test_user)
     result = await make_result_record(db, statement)
@@ -424,6 +502,49 @@ async def test_statement_run_record_backfills_reaped_failure_code_in_diagnostics
     assert r1.diagnostics is not None and r1.diagnostics.modality == "pdf_text"
     assert r1.diagnostics.failure_code == "heartbeat_lost"
     assert r2.diagnostics is not None and r2.diagnostics.failure_code == "heartbeat_lost"
+
+
+async def test_extraction_3029_classify_prompt_digest_includes_few_shot_examples(db, test_user) -> None:
+    """#3029: CorrectionLog few-shot examples change RunKind.CLASSIFY prompt_digest so reruns re-ask undecided rows."""
+    from src.extraction import RunActorKind, RunHints, RunKind, RunTrigger, create_run
+    from src.reconciliation.orm.correction import CorrectionLog
+    from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory
+
+    s1 = await make_run_statement(db, test_user)
+    s2 = await make_run_statement(db, test_user)
+    doc = await UploadedDocumentFactory.create_async(db, user_id=test_user.id)
+    txn = await AtomicTransactionFactory.create_async(
+        db, test_user.id, source_doc_id=doc.id, description="GRAB TRANSPORT"
+    )
+    before = await create_run(
+        db,
+        statement_id=s1.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    db.add(
+        CorrectionLog(
+            user_id=test_user.id,
+            transaction_id=txn.id,
+            transaction_description="GRAB TRANSPORT",
+            original_category="OTHER_EXPENSE",
+            corrected_category="TRANSPORT",
+        )
+    )
+    await db.flush()
+    after = await create_run(
+        db,
+        statement_id=s2.id,
+        user_id=test_user.id,
+        kind=RunKind.CLASSIFY,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.RERUN,
+        hints=RunHints(),
+    )
+    assert before.prompt_digest != after.prompt_digest
 
 
 async def test_execute_classify_run_skips_auto_approve_when_disabled(db, test_user, monkeypatch) -> None:

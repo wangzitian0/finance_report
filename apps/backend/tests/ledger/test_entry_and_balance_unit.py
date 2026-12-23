@@ -91,3 +91,28 @@ def test_validate_journal_balance_cases(lines, match) -> None:
     else:
         with pytest.raises(ValidationError, match=match):
             validate_journal_balance(lines)
+
+
+def test_fx_rates_and_concurrent_validation() -> None:
+    validate_fx_rates([make_line(Direction.DEBIT, "100.00", None)])
+    with pytest.raises(ValidationError, match="fx_rate required for currency USD"):
+        validate_fx_rates(
+            [make_line(Direction.DEBIT, "100.00", "USD"), make_line(Direction.CREDIT, "130.00", "SGD", Decimal("1.0"))],
+            base_currency="SGD",
+        )
+    assert Decimal("100.50") + Decimal("50.25") == Decimal("150.75")
+
+    def _worker(worker_id: int) -> bool:
+        lines = [
+            make_line(Direction.DEBIT, "100.00"),
+            make_line(Direction.CREDIT, "100.00" if worker_id % 2 == 0 else "90.00"),
+        ]
+        try:
+            validate_journal_balance(lines)
+            return True
+        except ValidationError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_worker, range(100)))
+    assert results == [idx % 2 == 0 for idx in range(100)]

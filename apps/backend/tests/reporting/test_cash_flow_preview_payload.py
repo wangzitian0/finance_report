@@ -24,12 +24,48 @@ from src.reporting.extension.cash_flow import _load_cash_events
 from tests.factories import seed_year_of_journal_entries
 from tests.reporting._report_fixtures import all_pages, count_sql_statements, post_lines, seed_accounts
 
+YEAR_START = date(2025, 1, 1)
+YEAR_END = date(2025, 12, 31)
+PREVIEW_BYTE_BUDGET = 100000
+MAIN_ROUTE_SQL_STATEMENTS = 11
 PERIOD = {"start_date": "2026-01-01", "end_date": "2026-01-31", "currency": "SGD"}
 SECTIONS = ("operating", "investing", "financing")
 UNCLASSIFIED_LINE_ID = "unclassified"
 OPENING_STOCK_LINE_ID = "opening_stock"
 
 _json = lambda v: json.loads(json.dumps(v, default=str))
+
+
+async def test_reporting_cash_flow_6_year_scale_preview_is_bounded(
+    client, db: AsyncSession, db_engine, test_user
+) -> None:
+    await seed_year_of_journal_entries(db, test_user.id, first_day=YEAR_START, entry_count=1000)
+    params = {"start_date": YEAR_START.isoformat(), "end_date": YEAR_END.isoformat(), "currency": "SGD"}
+    doc = await generate_cash_flow(db, test_user.id, start_date=YEAR_START, end_date=YEAR_END, currency="SGD")
+    assert (await client.get("/reports/cash-flow", params=params)).status_code == 200
+    with count_sql_statements(db_engine) as stmts:
+        resp = await client.get("/reports/cash-flow", params=params)
+    assert (
+        resp.status_code == 200
+        and len(resp.content) < PREVIEW_BYTE_BUDGET
+        and stmts["count"] <= MAIN_ROUTE_SQL_STATEMENTS
+    )
+    preview = resp.json()
+    assert "event_lineage" not in preview and preview["summary"] == _json(doc["summary"])
+    assert preview["cash_bridge"] == CashFlowBridge.model_validate(doc["cash_bridge"]).model_dump(mode="json")
+    assert "opening_stock_adjustment" not in preview["cash_bridge"]
+    assert (preview["proof_state"], preview["proof_reasons"]) == (doc["proof_state"], doc["proof_reasons"])
+    assert [(item["subcategory"], item["amount"], item["event_count"]) for item in preview["operating"]] == [
+        ("Salary", "80000.00", 800)
+    ]
+    assert preview["investing"] == preview["financing"] == []
+    assert preview["lineage_summary"] == {
+        "event_count": 1000,
+        "classified_event_count": 800,
+        "unclassified_event_count": 200,
+        "opening_stock_event_count": 0,
+    }
+    assert (len(doc["operating"]), len(doc["event_lineage"])) == (800, 1000)
 
 
 async def _transfer(db, user_id, debit: Account, credit: Account, amount: str, on: date, memo: str, **legs):

@@ -60,6 +60,95 @@ async def _commit_active_run(db, user_id, statement_id, kind: RunKind, *, runnin
     return run.id
 
 
+async def _status(db, statement_id) -> BankStatementStatus:
+    return (
+        await db.scalar(
+            select(StatementSummary)
+            .where(StatementSummary.id == statement_id)
+            .execution_options(populate_existing=True)
+        )
+    ).status
+
+
+@pytest.mark.parametrize(("replay", "parsing", "digest"), [(False, True, "b"), (True, True, "c"), (False, False, "e")])
+async def test_extraction_2994_86_active_extract_blocks_confirm(db, test_user, replay, parsing, digest):
+    statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest=digest * 64)
+    statement_id, user_id = statement.id, test_user.id
+    command = _command(account_id=account.id, source_result_digest=result.content_digest)
+    if replay:
+        await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)
+        await db.commit()
+    run_id = await _commit_active_run(db, user_id, statement_id, RunKind.EXTRACT, running=not parsing, parsing=parsing)
+    with pytest.raises(ActiveRunExists) as caught:
+        await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)
+    await db.rollback()
+    assert caught.value.active_run_id == run_id
+    if parsing:
+        assert await _status(db, statement_id) is BankStatementStatus.PARSING
+    if not replay:
+        assert await current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement_id) is None
+
+
+async def test_extraction_2994_86_a_confirmation_still_works_after_a_finished_run(db, test_user):
+    statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="d" * 64)
+    statement_id, user_id = statement.id, test_user.id
+    run = await create_run(
+        db,
+        statement_id=statement_id,
+        user_id=user_id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.UPLOAD,
+        hints=RunHints(),
+    )
+    await claim_run(db, run.id)
+    await finish_run(db, run.id)
+    await db.commit()
+    envelope = await _confirm(
+        db,
+        user_id=user_id,
+        statement_id=statement_id,
+        command=_command(account_id=account.id, source_result_digest=result.content_digest),
+    )
+    await db.commit()
+    assert envelope is not None and await _status(db, statement_id) is BankStatementStatus.PARSED
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_extraction_2994_110_a_confirmation_passes_while_a_classify_run_is_active(db, test_user, running):
+    statement, account, result, _ = await _seed_statement_source_and_account(
+        db, test_user, source_digest=("1" if running else "2") * 64
+    )
+    statement_id, user_id = statement.id, test_user.id
+    command = _command(account_id=account.id, source_result_digest=result.content_digest)
+    run_id = await _commit_active_run(db, user_id, statement_id, RunKind.CLASSIFY, running=running)
+    envelope = await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)
+    await db.commit()
+    run = await db.scalar(
+        select(StatementRun).where(StatementRun.id == run_id).execution_options(populate_existing=True)
+    )
+    assert (
+        envelope is not None,
+        await _status(db, statement_id),
+        (await current_reviewed_statement_envelope(db, user_id=user_id, statement_id=statement_id)) is not None,
+        run.state,
+    ) == (True, BankStatementStatus.PARSED, True, RunState.RUNNING if running else RunState.REQUESTED)
+
+
+async def test_extraction_2994_110_the_replay_of_a_confirmed_envelope_passes_while_a_classify_run_is_active(
+    db, test_user
+):
+    statement, account, result, _ = await _seed_statement_source_and_account(db, test_user, source_digest="3" * 64)
+    statement_id, user_id = statement.id, test_user.id
+    command = _command(account_id=account.id, source_result_digest=result.content_digest)
+    first_id = (await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)).id
+    await db.commit()
+    await _commit_active_run(db, user_id, statement_id, RunKind.CLASSIFY)
+    replay = await _confirm(db, user_id=user_id, statement_id=statement_id, command=command)
+    await db.commit()
+    assert replay.id == first_id
+
+
 _ENDED = [BankStatementStatus.APPROVED, BankStatementStatus.REJECTED]
 
 
@@ -123,6 +212,20 @@ async def test_a_new_confirmation_is_refused_after_the_review_ended(db, test_use
         first_id,
         (ended, stage1, "kept", Decimal("5.00"), False),
     )
+
+
+@pytest.mark.parametrize("ended", _ENDED)
+async def test_persisting_the_same_result_again_writes_nothing_after_the_review_ended(db, test_user, ended):
+    """#3029 item 9: a reparse of the same file persists the same result on a sibling statement whose review ended."""
+    statement_id, _user_id, _command_unused, _first_id, result, record, stage1 = await _confirmed_then_ended(
+        db, test_user, ended, "b" if ended is BankStatementStatus.APPROVED else "c"
+    )
+    statement = await _stored(db, statement_id)
+    await persist_statement_extraction_result(
+        db, statement=statement, result=result, source_trace_record_id=record.source_trace_record_id
+    )
+    await db.commit()
+    assert _projection(await _stored(db, statement_id)) == (ended, stage1, "kept", Decimal("5.00"), False)
 
 
 async def test_extraction_2994_110_the_route_answers_200_during_a_classify_run_and_409_during_an_extract_run(

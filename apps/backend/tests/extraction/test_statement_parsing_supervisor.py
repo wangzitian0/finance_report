@@ -161,6 +161,33 @@ async def _wait_for_beat(maker, run_id, since: datetime, timeout: float = 20.0) 
         await asyncio.sleep(0.01)
 
 
+async def test_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_stops(db, test_user):
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.extraction.extension.statement_parsing_supervisor import (
+        PARSING_HEARTBEAT_INTERVAL_SECONDS,
+        parsing_heartbeat,
+    )
+
+    assert PARSING_HEARTBEAT_INTERVAL_SECONDS * 3 <= DEFAULT_STALE_AFTER.total_seconds()
+    statement, run_id = await _heartbeat_row(db, test_user)
+    maker = create_session_maker_from_db(db)
+    before = (await _run_row(maker, run_id)).heartbeat_at
+    async with maker() as s:
+        statement_updated_at = (await s.get(StatementSummary, statement.id, populate_existing=True)).updated_at
+    async with parsing_heartbeat(run_id, maker, interval_seconds=0.02):
+        await _wait_for_beat(maker, run_id, before)
+        count = await reap_stale_parsing_runs(maker)
+    after_block = (await _run_row(maker, run_id)).heartbeat_at
+    await asyncio.sleep(0.1)
+    await db.refresh(statement)
+    assert (count, statement.status, statement.updated_at, (await _run_row(maker, run_id)).heartbeat_at) == (
+        0,
+        BankStatementStatus.PARSING,
+        statement_updated_at,
+        after_block,
+    )
+
+
 async def test_extraction_2960_6_the_heartbeat_does_not_touch_a_row_that_left_parsing(db, test_user):
     from src.extraction import fail_run
     from src.extraction.extension.statement_parsing_supervisor import parsing_heartbeat

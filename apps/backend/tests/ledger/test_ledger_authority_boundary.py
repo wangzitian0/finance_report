@@ -358,3 +358,22 @@ def test_balanced_posting_command_and_account_subtype_unit() -> None:
     from src.ledger.orm.journal import Direction as OrmDirection
 
     assert OrmDirection is BaseDirection
+
+
+async def test_submit_balanced_posting_command_idempotent(db, test_user) -> None:
+    uid = test_user.id
+    cash = await make_account(db, uid, f"Cash {uuid4()}", AccountType.ASSET)
+    sales = await make_account(db, uid, f"Sales {uuid4()}", AccountType.INCOME)
+    source_id = uuid4()
+    cmd = BalancedPostingCommand.from_mappings(
+        entry_date=date(2025, 6, 20),
+        memo="Command port idempotent post",
+        lines_data=lines_pair(cash.id, sales.id, "250.00"),
+        base_currency="SGD",
+        source_type=JournalEntrySourceType.SYSTEM,
+        operation="unit-command-port",
+        source_id=source_id,
+    )
+    first = await submit_balanced_posting_command(db, user_id=uid, command=cmd)
+    second = await submit_balanced_posting_command(db, user_id=uid, command=cmd)
+    assert first.id == second.id and first.status == JournalEntryStatus.POSTED

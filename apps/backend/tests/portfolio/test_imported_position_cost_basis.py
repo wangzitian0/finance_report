@@ -208,6 +208,55 @@ async def test_recorded_purchase_gives_the_cost_and_a_later_snapshot_keeps_it(db
     )
 
 
+@pytest.mark.parametrize("method", ["FIFO", "LIFO", "AvgCost"])
+async def test_cost_of_today_equals_cost_from_the_trade_rows_after_a_buy_and_a_sale(db, test_user, method):
+    cash = Account(user_id=test_user.id, name="Brokerage Cash", type=AccountType.ASSET, currency="SGD")
+    broker = Account(user_id=test_user.id, name="Moomoo", type=AccountType.ASSET, currency="SGD")
+    pnl = Account(user_id=test_user.id, name="Realized P&L", type=AccountType.INCOME, currency="SGD")
+    db.add_all([cash, broker, pnl])
+    await db.flush()
+    service, accounts = (
+        InvestmentAccountingService(),
+        TradeAccounts(cash=cash.id, investment=broker.id, realized_pnl=pnl.id),
+    )
+    for day, quantity, price in ((1, "6", "100.00"), (2, "4", "150.00")):
+        await service.post_buy(
+            db,
+            user_id=test_user.id,
+            order=TradeOrder.create(
+                transaction_date=date(2026, 6, day),
+                asset_identifier="VWRA",
+                quantity=Decimal(quantity),
+                unit_price=Decimal(price),
+                currency="SGD",
+                cost_basis_method=method,
+            ),
+            accounts=accounts,
+        )
+    sold = await service.post_sell(
+        db,
+        user_id=test_user.id,
+        order=TradeOrder.create(
+            transaction_date=date(2026, 6, 20),
+            asset_identifier="VWRA",
+            quantity=Decimal("5"),
+            unit_price=Decimal("200.00"),
+            currency="SGD",
+            cost_basis_method=method,
+        ),
+        accounts=accounts,
+    )
+    db.add(_snapshot(test_user.id, JUNE, "1000.00"))
+    await db.flush()
+    portfolio = PortfolioService()
+
+    current = (await portfolio.get_holdings(db, test_user.id, base_currency="SGD"))[0]
+    as_of_june = (await portfolio.get_holdings(db, test_user.id, as_of_date=JUNE, base_currency="SGD"))[0]
+
+    expected = {"FIFO": Decimal("700.00"), "LIFO": Decimal("500.00"), "AvgCost": Decimal("600.00")}[method]
+    assert (sold.position.cost_basis, current.cost_basis, as_of_june.cost_basis) == (expected, expected, expected)
+
+
 async def test_a_sale_without_a_recorded_purchase_gives_no_cost_at_a_past_date(db, test_user):
     position = await _import_two_snapshots(db, test_user.id)
     db.add(
@@ -268,6 +317,19 @@ async def test_a_disposed_imported_position_does_not_empty_the_schedule_total(db
         schedule.unrealized_pnl,
         [note for note in schedule.notes if note.startswith("No purchase is recorded")],
     ) == ({"VWRA": (Decimal("1800.00"), Decimal("300.00")), "ES3": (None, None)}, Decimal("300.00"), [])
+
+
+async def test_balance_sheet_adds_the_full_market_value_when_the_broker_account_holds_ledger_cash(db, test_user):
+    position = await _import_two_snapshots(db, test_user.id)
+    basis = await _portfolio_market_basis_by_account(db, test_user.id, as_of_date=SEPTEMBER, target_currency="SGD")
+
+    lines = _portfolio_market_adjustment_lines_from_basis(
+        basis,
+        asset_lines=[{"account_id": position.account_id, "amount": Decimal("5000.00")}],
+        target_currency="SGD",
+    )
+
+    assert [line["amount"] for line in lines] == [Decimal("2100.00")]
 
 
 async def test_partial_purchase_coverage_returns_no_cost_until_covered(db: AsyncSession, test_user) -> None:

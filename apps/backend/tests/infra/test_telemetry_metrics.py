@@ -137,6 +137,45 @@ def test_configure_metrics_lifecycle_and_import_failure(monkeypatch) -> None:
     assert not telemetry_metrics.is_metrics_export_active() and telemetry_metrics._instruments == {}
 
 
+async def test_red_metrics_record_low_cardinality_labels(monkeypatch) -> None:
+    from httpx import ASGITransport, AsyncClient
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from src import main as main_module
+
+    reader = InMemoryMetricReader()
+    monkeypatch.setitem(
+        main_module.app._native_telemetry.config, "meter_provider", MeterProvider(metric_readers=[reader])
+    )
+    monkeypatch.setitem(main_module.app._native_telemetry.config, "metrics", True)
+    async with AsyncClient(transport=ASGITransport(app=main_module.app), base_url="http://test") as client:
+        assert (await client.get("/openapi.json")).status_code == 200 and (await client.get("/health")).status_code in (
+            200,
+            503,
+        )
+
+    by_name = {
+        m.name: [dict(dp.attributes or {}) for dp in m.data.data_points]
+        for rm in reader.get_metrics_data().resource_metrics
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+    }
+    assert (
+        "http.server.request.duration" in by_name
+        and "http.server.request.count" not in by_name
+        and "http.server.duration" not in by_name
+    )
+    attrs = by_name["http.server.request.duration"]
+    assert any(
+        a.get("http.route") == "/openapi.json"
+        and a.get("http.response.status_code") == 200
+        and a.get("http.request.method") == "GET"
+        and "http.response.status_code_class" not in a
+        for a in attrs
+    )
+    assert not any(a.get("http.route") == "/health" for a in attrs)
+
+
 def test_endpoints_gauges_and_record_metrics(monkeypatch) -> None:
     pipeline = (REPO_ROOT / "apps/backend/src/extraction/extension/statement_pipeline.py").read_text(encoding="utf-8")
     flow = (REPO_ROOT / "apps/backend/src/statement_flow.py").read_text(encoding="utf-8")

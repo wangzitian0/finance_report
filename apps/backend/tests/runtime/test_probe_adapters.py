@@ -258,6 +258,23 @@ def test_every_declared_dependency_has_a_probe_adapter() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("make_check", "name", "target"),
+    [
+        (
+            lambda: WorkflowEngineCheck(api_url="http://prefect:4200/api"),
+            "workflow_engine",
+            "src.runtime.extension.adapters._probe_http_get",
+        ),
+        (lambda: MarketDataCheck(timeout_seconds=5), "market_data", "src.runtime.extension.adapters._probe_http_get"),
+    ],
+)
+async def test_http_adapters_return_the_sdk_probe_result_unchanged(make_check, name: str, target: str) -> None:
+    sdk_res = sdk_health.ProbeResult(name=name, ok=True, detail="HTTP 200", duration_ms=1.5)
+    with patch(target, AsyncMock(return_value=sdk_res)) as probe_fn:
+        assert await make_check().probe() is sdk_res and probe_fn.await_args.kwargs["name"] == name
+
+
 async def test_cached_s3_and_redis_probes_and_config_presence() -> None:
     import src.runtime.extension.adapters as adapters_mod
 

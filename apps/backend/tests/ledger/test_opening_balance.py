@@ -25,6 +25,41 @@ async def _api_account(client: AsyncClient, name: str, account_type: str, curren
     return resp.json()["id"]
 
 
+async def test_opening_balances_and_single_asset_equity_offset(client: AsyncClient) -> None:
+    bank = await _api_account(client, "Bank", "ASSET")
+    mortgage = await _api_account(client, "Mortgage", "LIABILITY")
+    resp = await client.post(
+        "/accounts/opening-balances",
+        json={"entry_date": "2026-01-01", "balances": {bank: "10000.00", mortgage: "5000.00"}},
+    )
+    assert resp.status_code == 201
+    lines = resp.json()["lines"]
+    assert (
+        sum(Decimal(ln["amount"]) for ln in lines if ln["direction"] == "DEBIT")
+        == sum(Decimal(ln["amount"]) for ln in lines if ln["direction"] == "CREDIT")
+        == Decimal("10000.00")
+    )
+    bs = (await client.get("/reports/balance-sheet", params={"as_of_date": "2026-12-31", "currency": "SGD"})).json()
+    assert bs["is_balanced"] is True and (
+        Decimal(bs["equation_delta"]),
+        Decimal(bs["total_assets"]),
+        Decimal(bs["total_equity"]),
+    ) == (
+        Decimal("0.00"),
+        Decimal("10000.00"),
+        Decimal("5000.00"),
+    )
+
+    savings = await _api_account(client, "Savings", "ASSET")
+    assert (
+        await client.post(
+            "/accounts/opening-balances", json={"entry_date": "2026-01-01", "balances": {savings: "8000.00"}}
+        )
+    ).status_code == 201
+    bs2 = (await client.get("/reports/balance-sheet", params={"as_of_date": "2026-12-31", "currency": "SGD"})).json()
+    assert bs2["is_balanced"] is True and Decimal(bs2["total_assets"]) == Decimal("18000.00")
+
+
 @pytest.mark.uc("UC-04")
 @pytest.mark.parametrize(
     "case", ["unknown", "prior_activity", "non_base", "acct_mismatch", "system", "equity_mismatch"]
@@ -106,3 +141,38 @@ async def test_guided_fx_and_tenant_scoping(client: AsyncClient, db, test_user, 
     )
     assert (equity_ln["currency"], Decimal(equity_ln["amount"])) == ("SGD", Decimal("135.00"))
     assert provider.await_args.args[1:3] == ("USD", "SGD") and str(provider.await_args.args[3]) == "2026-01-01"
+
+
+async def test_effective_usd_base_and_corrupted_balance_guard(client: AsyncClient, db, test_user, monkeypatch) -> None:
+    assert (await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})).status_code == 200
+    usd_bank = await _api_account(client, "USD Bank", "ASSET", "USD")
+    usd_resp = await client.post(
+        "/accounts/opening-balances", json={"entry_date": "2026-01-01", "balances": {usd_bank: "1000.00"}}
+    )
+    assert usd_resp.status_code == 201 and {ln["currency"] for ln in usd_resp.json()["lines"]} == {"USD"}
+
+    account = await make_account(db, test_user.id, "Balance guard", AccountType.ASSET, "USD")
+    called = False
+
+    async def corrupted_command(*args, **kwargs):
+        nonlocal called
+        called = True
+        lines = [dict(line) for line in kwargs["lines_data"]]
+        lines[0]["amount"] += Decimal("1.00")
+        return await submit_system_journal_entry(*args, **{**kwargs, "lines_data": lines})
+
+    monkeypatch.setattr(accounting, "submit_system_journal_entry", corrupted_command)
+    with pytest.raises(ValidationError, match="balanced"):
+        async with db.begin_nested():
+            await accounting.initialize_opening_positions(
+                db,
+                test_user.id,
+                entry_date=date(2026, 1, 1),
+                balances={account.id: Decimal("100")},
+                base_currency="USD",
+            )
+    assert (
+        called
+        and await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id))
+        == 1
+    )

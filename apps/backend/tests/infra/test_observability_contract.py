@@ -138,6 +138,17 @@ def test_observability_ssot_manifest_and_json_renderer(monkeypatch, capsys) -> N
         ) == ("startup", "backend")
 
 
+@pytest.mark.parametrize("debug", [True, False])
+def test_sql_echo_and_debug_levels(monkeypatch, debug) -> None:
+    from src import database
+
+    monkeypatch.setattr(database.settings, "debug", debug)
+    assert (
+        bool(database.create_app_engine("postgresql+asyncpg://user:password@127.0.0.1:1/unused").sync_engine.echo)
+        is debug
+    )
+
+
 def test_status_startup_redaction_and_callsites(monkeypatch) -> None:
     _set_otel(
         monkeypatch,

@@ -138,3 +138,40 @@ async def test_storage_sweep_skipped_in_preview_environment(preview_env: str):
         assert await sweep_orphaned_storage_objects() == 0
     mock_storage.assert_not_called()
     mock_list.assert_not_called()
+
+
+async def test_get_known_storage_paths_chunks_large_candidate_batches(db: AsyncSession, db_engine, test_user) -> None:
+    known_a = "statements/chunk/known-0001.pdf"
+    known_b = "statements/chunk/known-1100.pdf"
+    db.add_all(
+        [
+            UploadedDocument(
+                user_id=test_user.id,
+                file_path=known_a,
+                file_hash="hash_chunk_a",
+                original_filename="a.pdf",
+                document_type=DocumentType.BANK_STATEMENT,
+            ),
+            UploadedDocument(
+                user_id=test_user.id,
+                file_path=known_b,
+                file_hash="hash_chunk_b",
+                original_filename="b.pdf",
+                document_type=DocumentType.BANK_STATEMENT,
+            ),
+        ]
+    )
+    await db.commit()
+
+    candidates = [f"statements/chunk/key-{i:04d}.pdf" for i in range(1250)]
+    candidates[1] = known_a
+    candidates[1100] = known_b
+
+    with capture_sql(
+        db_engine,
+        predicate=lambda s: "uploaded_documents" in s and s.strip().upper().startswith("SELECT"),
+    ) as stmts:
+        found = await get_known_storage_paths(db, candidates)
+
+    assert found == {known_a, known_b}
+    assert len(stmts) == 3

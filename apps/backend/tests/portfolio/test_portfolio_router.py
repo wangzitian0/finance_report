@@ -86,6 +86,14 @@ async def portfolio_with_data(db: AsyncSession, test_user, investment_account):
     return {"position": position, "atomic": atomic, "account": investment_account}
 
 
+async def test_get_holdings_empty_and_populated(client: AsyncClient, portfolio_with_data):
+    resp = await client.get("/portfolio/holdings")
+    assert (resp.status_code, len(resp.json()["items"]) > 0) == (200, True)
+    past = (date.today() - timedelta(days=30)).isoformat()
+    assert (await client.get(f"/portfolio/holdings?as_of_date={past}")).status_code == 200
+    assert (await client.get("/portfolio/holdings?include_disposed=true")).status_code == 200
+
+
 async def test_get_holdings_empty_portfolio(client: AsyncClient):
     resp = await client.get("/portfolio/holdings")
     assert (resp.status_code, resp.json()) == (200, {"items": [], "total": 0, "warnings": []})
@@ -152,6 +160,41 @@ async def test_holding_detail_dividends_realized_and_cost_basis_endpoints(
     )
 
 
+async def test_portfolio_summary_returns_realized_and_dividend_ytd(
+    client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
+):
+    pos = portfolio_with_data["position"]
+    yr = date.today().year
+    await _commit(
+        db,
+        DividendIncome(
+            user_id=test_user.id,
+            position_id=pos.id,
+            payment_date=date(yr, 2, 15),
+            amount=Decimal("42.50"),
+            currency="SGD",
+        ),
+        InvestmentTransaction(
+            user_id=test_user.id,
+            position_id=pos.id,
+            transaction_date=date(yr, 3, 1),
+            transaction_type=InvestmentTransactionType.SELL,
+            asset_identifier="AAPL",
+            quantity=Decimal("5"),
+            unit_price=Decimal("130.00"),
+            gross_amount=Decimal("650.00"),
+            fees=Decimal("1.00"),
+            currency="SGD",
+            cost_basis=Decimal("500.00"),
+            realized_pnl=Decimal("149.00"),
+            cost_basis_method=CostBasisMethod.FIFO,
+        ),
+    )
+    resp = await client.get("/portfolio/summary")
+    data = resp.json()
+    assert (resp.status_code, data["realized_pnl_ytd"], data["dividend_income_ytd"]) == (200, "149.00", "42.50")
+
+
 async def test_portfolio_summary_zeroes_and_404_missing_holding(client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         portfolio_router.portfolio_service,
@@ -170,6 +213,82 @@ async def test_portfolio_summary_zeroes_and_404_missing_holding(client: AsyncCli
         missing.status_code,
         missing.json()["detail"],
     ) == (200, "0.00", "0.00", "0.00", 0, 404, "Holding not found")
+
+
+@pytest.mark.parametrize(("with_as_of", "expected_count"), [(False, 1), (True, 0)])
+async def test_get_holdings_future_snapshot_visibility(
+    client: AsyncClient, db: AsyncSession, test_user, investment_account, with_as_of, expected_count
+):
+    future_date = date.today() + timedelta(days=12)
+    await _commit(
+        db,
+        _make_managed_position(
+            test_user.id,
+            investment_account.id,
+            "FULLERTON-SGD-MMF",
+            cost_basis=Decimal("1000.00"),
+            acquisition_date=date.today(),
+        ),
+        _make_atomic_position(
+            test_user.id,
+            "FULLERTON-SGD-MMF",
+            broker="Moomoo E2E Portfolio",
+            market_value=Decimal("1234.00"),
+            snapshot_date=future_date,
+            dedup_hash=f"router_future_{with_as_of}",
+        ),
+    )
+    url = f"/portfolio/holdings?as_of_date={date.today().isoformat()}" if with_as_of else "/portfolio/holdings"
+    resp = await client.get(url)
+    items = resp.json()["items"]
+    assert (resp.status_code, len(items)) == (200, expected_count)
+    if expected_count:
+        assert (items[0]["asset_identifier"], Decimal(items[0]["market_value"])) == (
+            "FULLERTON-SGD-MMF",
+            Decimal("1234.00"),
+        )
+
+
+async def test_get_holdings_explicit_date_uses_historical_snapshot_quantity(
+    client: AsyncClient, db: AsyncSession, test_user, investment_account
+):
+    hist, curr = date(2025, 1, 31), date(2025, 2, 28)
+    await _commit(
+        db,
+        _make_managed_position(
+            test_user.id,
+            investment_account.id,
+            "VWRA",
+            quantity=Decimal("20"),
+            cost_basis=Decimal("3000.00"),
+            acquisition_date=hist,
+        ),
+        _make_atomic_position(
+            test_user.id,
+            "VWRA",
+            quantity=Decimal("10"),
+            market_value=Decimal("1200.00"),
+            snapshot_date=hist,
+            dedup_hash="router_vwra_hist",
+        ),
+        _make_atomic_position(
+            test_user.id,
+            "VWRA",
+            quantity=Decimal("20"),
+            market_value=Decimal("3000.00"),
+            snapshot_date=curr,
+            dedup_hash="router_vwra_curr",
+        ),
+    )
+    resp = await client.get(f"/portfolio/holdings?as_of_date={hist.isoformat()}")
+    items = resp.json()["items"]
+    assert (
+        resp.status_code,
+        len(items),
+        items[0]["asset_identifier"],
+        Decimal(items[0]["quantity"]),
+        Decimal(items[0]["market_value"]),
+    ) == (200, 1, "VWRA", Decimal("10.000000"), Decimal("1200.00"))
 
 
 async def test_portfolio_holdings_6_unreconciled_snapshot_disclosed_in_warnings(
@@ -560,6 +679,16 @@ async def test_allocation_endpoints_empty_and_with_data(
     ).status_code == 200
 
 
+async def test_portfolio_endpoints_require_auth(public_client: AsyncClient):
+    for ep in (
+        "/portfolio/holdings",
+        "/portfolio/allocation/sector",
+        "/portfolio/allocation/geography",
+        "/portfolio/allocation/asset-class",
+    ):
+        assert (await public_client.get(ep)).status_code == 401
+
+
 async def test_portfolio_2673_1_create_holding_dividend_posts_balanced_journal_entry(
     client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
 ):
@@ -626,6 +755,136 @@ async def test_portfolio_2673_1_create_holding_dividend_posts_balanced_journal_e
         Decimal("85.50"),
         Decimal("85.50"),
         True,
+    )
+
+
+def _override_holdings_default_limit(monkeypatch: pytest.MonkeyPatch, new_default: int) -> None:
+    for route in portfolio_router.router.routes:
+        if getattr(route, "path", None) == "/portfolio/holdings" and "GET" in getattr(route, "methods", set()):
+            for qp in route.dependant.query_params:
+                if qp.name == "limit":
+                    monkeypatch.setattr(qp.field_info, "default", new_default)
+                    return
+    raise AssertionError("Could not locate holdings route 'limit' query parameter")
+
+
+async def test_holdings_pagination_and_cap(
+    client: AsyncClient, db: AsyncSession, test_user, investment_account, monkeypatch: pytest.MonkeyPatch
+):
+    objs = [
+        obj
+        for i in range(3)
+        for obj in (
+            _make_managed_position(
+                test_user.id,
+                investment_account.id,
+                f"PAGE{i}",
+                quantity=Decimal("10"),
+                cost_basis=Decimal("1000.00"),
+                acquisition_date=date.today(),
+            ),
+            _make_atomic_position(
+                test_user.id,
+                f"PAGE{i}",
+                broker="Test Broker",
+                quantity=Decimal("10"),
+                market_value=Decimal("1100.00"),
+                dedup_hash=f"page_snapshot_PAGE{i}",
+            ),
+        )
+    ]
+    await _commit(db, *objs)
+    full = await client.get("/portfolio/holdings")
+    page = await client.get("/portfolio/holdings?limit=1&offset=1")
+    _override_holdings_default_limit(monkeypatch, 2)
+    capped = await client.get("/portfolio/holdings")
+    full_assets = [row["asset_identifier"] for row in full.json()["items"]]
+    assert (
+        full.status_code,
+        len(full_assets),
+        page.status_code,
+        [row["asset_identifier"] for row in page.json()["items"]],
+        capped.status_code,
+        len(capped.json()["items"]),
+        capped.json()["total"],
+    ) == (200, 3, 200, full_assets[1:2], 200, 2, 3)
+    for bad in ("limit=10000", "limit=0", "offset=-1"):
+        assert (await client.get(f"/portfolio/holdings?{bad}")).status_code == 422
+
+
+async def test_dividends_realized_allocation_pagination(
+    client: AsyncClient, db: AsyncSession, test_user, portfolio_with_data
+):
+    pos = portfolio_with_data["position"]
+    await _commit(
+        db,
+        *[
+            DividendIncome(
+                user_id=test_user.id,
+                position_id=pos.id,
+                payment_date=date(2026, 1, 1) + timedelta(days=i),
+                amount=Decimal("1.00"),
+                currency="SGD",
+            )
+            for i in range(7)
+        ],
+        *[
+            InvestmentTransaction(
+                user_id=test_user.id,
+                position_id=pos.id,
+                transaction_date=date(2026, 1, 1) + timedelta(days=i),
+                transaction_type=InvestmentTransactionType.SELL,
+                asset_identifier="AAPL",
+                quantity=Decimal("1"),
+                unit_price=Decimal("130.00"),
+                gross_amount=Decimal("130.00"),
+                fees=Decimal("0.00"),
+                currency="SGD",
+                cost_basis=Decimal("100.00"),
+                realized_pnl=Decimal("30.00"),
+                cost_basis_method=CostBasisMethod.FIFO,
+            )
+            for i in range(7)
+        ],
+    )
+    div_full, div_lim, div_off = (
+        await client.get("/portfolio/AAPL/dividends"),
+        await client.get("/portfolio/AAPL/dividends?limit=3"),
+        await client.get("/portfolio/AAPL/dividends?limit=3&offset=3"),
+    )
+    real_full, real_lim, real_off = (
+        await client.get("/portfolio/AAPL/realized"),
+        await client.get("/portfolio/AAPL/realized?limit=2"),
+        await client.get("/portfolio/AAPL/realized?limit=2&offset=2"),
+    )
+    alloc_full, alloc_lim = (
+        await client.get("/portfolio/allocation/sector"),
+        await client.get("/portfolio/allocation/sector?limit=1"),
+    )
+    assert (
+        len(div_full.json()),
+        len(div_lim.json()),
+        [r["id"] for r in div_off.json()],
+        (await client.get("/portfolio/AAPL/dividends?limit=10000")).status_code,
+        len(real_full.json()),
+        len(real_lim.json()),
+        [r["lot_id"] for r in real_off.json()],
+        (await client.get("/portfolio/AAPL/realized?offset=-1")).status_code,
+        len(alloc_lim.json()) <= 1 and len(alloc_lim.json()) <= len(alloc_full.json()),
+        (await client.get("/portfolio/allocation/geography?limit=10000")).status_code,
+        (await client.get("/portfolio/allocation/asset-class?offset=-1")).status_code,
+    ) == (
+        7,
+        3,
+        [r["id"] for r in div_full.json()[3:6]],
+        422,
+        7,
+        2,
+        [r["lot_id"] for r in real_full.json()[2:4]],
+        422,
+        True,
+        422,
+        422,
     )
 
 
@@ -711,6 +970,33 @@ async def test_record_trade_buy_sell_lifecycle_creates_lots_journal_and_realized
         Decimal("598.00"),
         Decimal("196.00"),
     )
+
+
+async def test_performance_report_schedule_accepts_non_sgd_currency(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    """#2951: GET /portfolio/performance/report-schedule supports non-SGD presentation currencies."""
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 31),
+            source="test",
+        )
+    )
+    await db.commit()
+    resp = await client.get(
+        "/portfolio/performance/report-schedule",
+        params={
+            "period_start": "2026-01-01",
+            "period_end": "2026-03-31",
+            "as_of_date": "2026-03-31",
+            "currency": "USD",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["currency"] == "USD"
 
 
 async def test_performance_report_schedule_defaults_to_user_base_currency(

@@ -387,6 +387,107 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
 
 
 @pytest.mark.no_db
+def test_multi_caliber_trace_fold_is_strictly_monotonic() -> None:
+    kwargs = dict(
+        producer_version="extractor:glm-5.3-flash",
+        source_content_digest="b" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="DBS",
+        account_last4="9999",
+        period_start=date(2026, 2, 1),
+        period_end=date(2026, 2, 28),
+        balances=(StatementBalanceFact("SGD", Decimal("100.00"), Decimal("100.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.90"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.LIVE_LLM,
+            provider="zai",
+            model="glm-5.3-flash",
+        ),
+        statement_currency="SGD",
+    )
+    reconciled = StatementExtractionResult.create(**kwargs)
+    calibers = [
+        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 4)),
+        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2, 3, 4)),
+        StatementExtractionResult.create(
+            **kwargs, caliber=ExtractionCaliber.PAGE_CHECKPOINTS, page_numbers=(1, 2, 3, 4)
+        ),
+        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.TARGETED_PAGE, page_numbers=(2,)),
+    ]
+    now = datetime.now(UTC)
+    uid = uuid4()
+    scores: list[Decimal] = []
+    for k in range(1, len(calibers) + 1):
+        records, _, _ = build_multi_caliber_extraction_traces(
+            reconciled,
+            user_id=uid,
+            execution_id=f"monotonic:{k}",
+            occurred_at=now,
+            caliber_results=calibers[:k],
+        )
+        decision = records[-1]
+        assert decision.score is not None
+        scores.append(decision.score.value)
+        if k >= 2:
+            assert decision.result is TraceResult.AUTHORITATIVE
+    assert scores[0] < scores[1] < scores[2] < scores[3]
+
+
+@pytest.mark.no_db
+def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
+    """Balanced results with non-empty review_reasons remain REVIEW and eligible for envelope review."""
+    kwargs = dict(
+        producer_version="extractor:glm-5.3-flash",
+        source_content_digest="c" * 64,
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution="Liberty National Bank",
+        account_last4="9999",
+        period_start=date(2026, 2, 1),
+        period_end=date(2026, 2, 28),
+        balances=(StatementBalanceFact("USD", Decimal("100.00"), Decimal("100.00")),),
+        transactions=(),
+        positions=(),
+        confidence=Decimal("0.80"),
+        balance_validated=True,
+        warnings=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf",
+            method=ExtractionMethod.LIVE_LLM,
+            provider="zai",
+            model="glm-5.3-flash",
+        ),
+        statement_currency="USD",
+    )
+    reconciled = StatementExtractionResult.create(**kwargs, review_reasons=("Page 2 carry-forward mismatch",))
+    calibers = [
+        StatementExtractionResult.create(
+            **kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 2), review_reasons=()
+        ),
+        StatementExtractionResult.create(
+            **kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2), review_reasons=()
+        ),
+    ]
+    records, _, _ = build_multi_caliber_extraction_traces(
+        reconciled,
+        user_id=uuid4(),
+        execution_id="disagreement:review",
+        occurred_at=datetime.now(UTC),
+        caliber_results=calibers,
+    )
+    decision = records[-1]
+    assert decision.result is TraceResult.REVIEW
+    assert supports_reviewed_statement_envelope(reconciled, promoted_authoritative=False) is True
+
+
+@pytest.mark.no_db
 def test_splice_targeted_page_rows_preserves_multi_page_order_for_non_contiguous_pages() -> None:
     base_payload = {
         "transactions": [

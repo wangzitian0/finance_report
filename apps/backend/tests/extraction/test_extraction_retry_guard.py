@@ -127,6 +127,24 @@ async def test_extraction_later_pass_is_not_started_when_the_parse_has_no_time_l
     assert (kept, calls) == (True, 1) and elapsed < 3
 
 
+async def test_extraction_without_a_parse_deadline_does_not_bound_a_later_pass():
+    """Outside a supervised parse (no deadline) the loop behaves as before: a later pass runs to its own end."""
+    first = _bank("12.50")
+    result, mock = await _run([first, _bank("0")])
+    assert result["transactions"][0]["amount"] == "100.00" and mock.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("bug"), AssertionError("bug"), OSError("disk"), NameError("bug"), ImportError("bug")],
+    ids=lambda error: type(error).__name__,
+)
+async def test_extraction_later_pass_bug_ends_the_loop_with_its_error(error):
+    """An error of another class is a bug: it does not hide behind the kept pass."""
+    with pytest.raises(type(error), match="bug|disk"):
+        await _run([_bank("12.50"), error])
+
+
 async def test_extraction_retry_guard_cases():
     first = _bank("12.50")
     res1, m1 = await _run([first, ValueError("Multiple accounts in one extraction require separate source review")])
@@ -168,6 +186,34 @@ def test_extraction_merge_and_balance_evaluable():
         balance_is_evaluable("0.00", None, None),
         balance_is_evaluable(None, None, None),
     ) == (2, True, True, False, False)
+
+
+def test_extraction_3039_prefect_worker_poll_interval_is_bounded():
+    """#3039: Worker entrypoint bounds Prefect poll wait <= 2s and keeps worker concurrency limit."""
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[2] / "scripts" / "prefect_worker_entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "PREFECT_WORKER_QUERY_SECONDS" in script
+    assert "--prefetch-seconds" in script
+    assert "--limit" in script
+    assert "PREFECT_WORKER_CONCURRENCY_LIMIT:-2" in script
+
+
+def test_extraction_page_checkpoints_and_targeted_prompts_include_rules():
+    from src.extraction.base.paged_extraction import build_page_checkpoints_prompt, build_targeted_page_prompt
+
+    cp = build_page_checkpoints_prompt("BASE", page_numbers=[1, 2, 3, 4], total_pages=4)
+    tp = build_targeted_page_prompt(
+        "BASE",
+        page_numbers=[3],
+        total_pages=4,
+        discrepancy_reason="Page 3 mismatch",
+        has_context_page=True,
+    )
+    assert "PAGE CHECKPOINTS CALIBER ONLY" in cp and "page_checkpoints" in cp
+    assert "TARGETED PAGE VERIFICATION" in tp and "Page 3 mismatch" in tp and "FIRST image is page 1" in tp
 
 
 async def test_extraction_media_batches_run_bounded_parallel_with_accurate_page_ranges():
@@ -368,6 +414,48 @@ async def test_extraction_duplicate_currency_triggers_pass2_accounts_feedback():
         )
     assert len(slices) == 2
     assert len(seen_feedback) == 2 and '"accounts"' in seen_feedback[1]
+
+
+def test_extraction_paged_merge_unnests_nested_accounts_across_batches():
+    """Batch parts carrying nested accounts[] trigger MultipleAccountsError and merge cleanly per sub-account."""
+    from src.extraction.base.paged_extraction import MultipleAccountsError, split_paged_extractions_by_account
+
+    parts = [
+        {
+            "institution": "Carson Bank",
+            "period_start": "2019-07-01",
+            "period_end": "2019-07-31",
+            "accounts": [
+                {
+                    "account_last4": "6547",
+                    "currency": "USD",
+                    "opening_balance": "3005.93",
+                    "closing_balance": "6682.22",
+                    "transactions": [{"date": "2019-07-01", "amount": "10.00", "direction": "IN"}],
+                },
+                {
+                    "account_last4": "3216",
+                    "currency": "USD",
+                    "opening_balance": "926.18",
+                    "closing_balance": "913.01",
+                    "transactions": [{"date": "2019-07-22", "amount": "13.17", "direction": "OUT"}],
+                },
+            ],
+        },
+        {
+            "institution": "Carson Bank",
+            "account_last4": "6547",
+            "currency": "USD",
+            "transactions": [{"date": "2019-07-15", "amount": "20.00", "direction": "IN"}],
+        },
+    ]
+    with pytest.raises(MultipleAccountsError):
+        merge_paged_extractions(parts)
+    accounts = split_paged_extractions_by_account(parts)
+    by_last4 = {a["account_last4"]: a for a in accounts}
+    assert set(by_last4) == {"6547", "3216"}
+    assert len(by_last4["6547"]["transactions"]) == 2
+    assert len(by_last4["3216"]["transactions"]) == 1
 
 
 async def test_extraction_cancelled_error_preserves_partial_diagnostics():
@@ -717,6 +805,36 @@ async def test_extraction_brokerage_positions_snapshot_retry_and_caliber_disagre
     assert svc_disagree.last_caliber_verdict is agreed_verdict
 
 
+def test_split_paged_extractions_preserves_different_currency_balanceless_subaccount():
+    """Different-currency sub-accounts must stay separate even when only one sub-account declares balances."""
+    from src.extraction.base.paged_extraction import split_paged_extractions_by_account
+
+    multiccy_parts = [
+        {
+            "institution": "Silk Road Banking",
+            "account_last4": "0838",
+            "currency": "HKD",
+            "opening_balance": "42580.00",
+            "closing_balance": "18364.12",
+            "transactions": [
+                {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
+            ],
+        },
+        {
+            "account_last4": "0002",
+            "currency": "USD",
+            "transactions": [
+                {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
+            ],
+        },
+    ]
+    split = {a["account_last4"]: a for a in split_paged_extractions_by_account(multiccy_parts)}
+    assert set(split) == {"0838", "0002"}
+    assert split["0838"]["currency"] == "HKD"
+    assert split["0002"]["currency"] == "USD"
+    assert len(split["0002"]["transactions"]) == 1
+
+
 async def test_single_batch_merge_rescues_null_meta_balances_and_splits_multi_account():
     """Single-batch calibers preserve rows balances when meta is null and split distinct account_last4 slices."""
     service = ExtractionService()
@@ -1003,3 +1121,97 @@ def test_split_paged_extractions_propagates_nested_paged_meta_and_folds_hyphenat
     assert single[0]["account_last4"] == "9838"
     assert single[0]["opening_balance"] == "100.00"
     assert single[0]["closing_balance"] == "90.00"
+
+
+async def test_balanceless_multipage_pdf_stops_after_attempt_1_without_targeted_fallback():
+    """Multipage PDF with continuous balance_after and unprinted header balances must stop after Attempt 1."""
+    import fitz
+
+    doc = fitz.open()
+    for page_no in range(1, 7):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"CMB Page {page_no}")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    service.multimodal_model = "glm-5.3-flash"
+    model_calls: list[str] = []
+
+    async def fake_extract(*, messages, model, seed_override=None, user_id=None, escalate=None):
+        prompt_text = str(messages[-1]["content"][0]["text"])
+        model_calls.append(prompt_text[:80])
+        if "DOCUMENT METADATA" in prompt_text or "HEADER & BALANCES CHECK ONLY" in prompt_text:
+            return {
+                "institution": "CMB",
+                "account_last4": "7788",
+                "currency": "CNY",
+                "period_start": "2025-02-01",
+                "period_end": "2025-02-28",
+                "opening_balance": None,
+                "closing_balance": None,
+                "transactions": [],
+            }
+        if "PAGE CHECKPOINTS CALIBER ONLY" in prompt_text:
+            if "pages 1, 2, 3" in prompt_text:
+                return {
+                    "page_checkpoints": [
+                        {"page": 1, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                        {"page": 2, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                        {"page": 3, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    ]
+                }
+            return {
+                "page_checkpoints": [
+                    {"page": 4, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    {"page": 5, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                    {"page": 6, "opening_balance": None, "carried_forward_balance": None, "row_count": 1},
+                ]
+            }
+        if "PARTIAL DOCUMENT (1/2):" in prompt_text:
+            return {
+                "institution": "CMB",
+                "account_last4": "7788",
+                "currency": "CNY",
+                "opening_balance": None,
+                "closing_balance": None,
+                "transactions": [
+                    {"page": 1, "date": "2025-02-01", "amount": "100.00", "direction": "IN", "balance_after": "200.00"},
+                    {"page": 2, "date": "2025-02-02", "amount": "50.00", "direction": "OUT", "balance_after": "150.00"},
+                    {"page": 3, "date": "2025-02-03", "amount": "25.00", "direction": "IN", "balance_after": "175.00"},
+                ],
+            }
+        return {
+            "institution": "CMB",
+            "account_last4": "7788",
+            "currency": "CNY",
+            "opening_balance": None,
+            "closing_balance": None,
+            "transactions": [
+                {"page": 4, "date": "2025-02-04", "amount": "25.00", "direction": "IN", "balance_after": "200.00"},
+                {"page": 5, "date": "2025-02-05", "amount": "10.00", "direction": "OUT", "balance_after": "190.00"},
+                {"page": 6, "date": "2025-02-06", "amount": "10.00", "direction": "IN", "balance_after": "200.00"},
+            ],
+        }
+
+    with (
+        patch.object(settings, "ai_extract_max_attempts", 3),
+        patch.object(service, "_extract_json_with_model", side_effect=fake_extract),
+        patch.object(
+            service, "_render_pdf_targeted_pages", side_effect=AssertionError("targeted fallback must not run")
+        ),
+    ):
+        slices, _ = await service.extract_document_slices(
+            DocumentSource.resolve(path=None, content=pdf_bytes, filename="cmb_statement_fixture.pdf"),
+            institution="CMB",
+            user_id=__import__("uuid").uuid4(),
+            file_type="pdf",
+        )
+
+    assert len(slices) == 1
+    assert len(slices[0].payload["transactions"]) == 6
+    assert service.last_caliber_verdict is not None
+    assert service.last_caliber_verdict.agreed is False
+    assert service.last_caliber_verdict.discrepancy_pages == ()
+    assert len(model_calls) == 5

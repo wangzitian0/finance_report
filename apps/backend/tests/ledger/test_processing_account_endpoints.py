@@ -18,6 +18,11 @@ from src.ledger import (
 from tests.ledger._ledger_helpers import make_account
 
 
+@pytest.mark.parametrize("path", ["/reconciliation/transfers/summary", "/reconciliation/transfers/pending"])
+async def test_processing_endpoints_require_auth(public_client: AsyncClient, path: str) -> None:
+    assert (await public_client.get(path)).status_code == 401
+
+
 async def test_processing_endpoints_empty(client: AsyncClient) -> None:
     summary = (await client.get("/reconciliation/transfers/summary")).json()
     assert (
@@ -34,6 +39,50 @@ async def test_processing_endpoints_empty(client: AsyncClient) -> None:
         None,
     )
     assert (await client.get("/reconciliation/transfers/pending")).json() == {"total": 0, "items": []}
+
+
+async def test_processing_summary_net_balance_and_paired_exclusion(
+    client: AsyncClient, db: AsyncSession, test_user
+) -> None:
+    uid = test_user.id
+    cash = await make_account(db, uid, "Cash", AccountType.ASSET, code="1001")
+    savings = await make_account(db, uid, "Savings", AccountType.ASSET, code="1002")
+    today = date.today()
+    older, newer = today - timedelta(days=10), today - timedelta(days=2)
+    await create_transfer_out_entry(
+        db,
+        user_id=uid,
+        source_account_id=cash.id,
+        amount=Decimal("100.00"),
+        txn_date=older,
+        description="Older OUT",
+        currency="SGD",
+    )
+    await create_transfer_in_entry(
+        db,
+        user_id=uid,
+        dest_account_id=savings.id,
+        amount=Decimal("40.00"),
+        txn_date=newer,
+        description="Newer IN",
+        currency="SGD",
+    )
+    await db.commit()
+
+    summary = (await client.get("/reconciliation/transfers/summary")).json()
+    assert (
+        summary["pending_count"],
+        Decimal(summary["pending_total"]),
+        Decimal(summary["current_balance"]),
+        summary["currency"],
+        summary["oldest_pending_date"],
+    ) == (
+        2,
+        Decimal("60.00"),
+        Decimal("60.00"),
+        "SGD",
+        older.isoformat(),
+    )
 
 
 @pytest.mark.uc("UC-28")
@@ -126,3 +175,18 @@ async def test_processing_currency_invariants_and_config_isolation(
                 description="sweep",
                 currency=transfer_ccy,
             )
+
+
+async def test_usd_transfer_uses_explicit_base(db: AsyncSession, test_user) -> None:
+    cash = await make_account(db, test_user.id, "USD Cash", AccountType.ASSET, "USD", code="1001")
+    entry = await create_transfer_out_entry(
+        db,
+        user_id=test_user.id,
+        source_account_id=cash.id,
+        amount=Decimal("25.00"),
+        txn_date=date.today(),
+        description="USD sweep",
+        currency="USD",
+    )
+    await db.commit()
+    assert entry.status.value == "posted" and {ln.currency for ln in entry.lines} == {"USD"}

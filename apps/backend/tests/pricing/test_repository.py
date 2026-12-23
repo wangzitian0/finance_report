@@ -23,6 +23,30 @@ async def _commit(db: AsyncSession, *objs) -> None:
     await db.commit()
 
 
+async def test_fx_candidates_id_and_as_of_cutoff(db: AsyncSession):
+    row = FxRate(
+        base_currency="USD", quote_currency="SGD", rate=Decimal("1.35"), rate_date=date(2026, 1, 1), source="test"
+    )
+    await _commit(
+        db,
+        row,
+        FxRate(
+            base_currency="USD", quote_currency="SGD", rate=Decimal("1.40"), rate_date=date(2026, 12, 1), source="test"
+        ),
+    )
+    await db.refresh(row)
+    cands = await SqlObservationRepository(db).candidates(
+        PriceableSubject.currency_pair("USD", "SGD"), date(2026, 6, 1)
+    )
+    assert (len(cands), cands[0].id, cands[0].value, cands[0].source, cands[0].authority) == (
+        1,
+        row.id,
+        Decimal("1.35"),
+        ObservationSource.CRAWLER,
+        Authority.CRAWLER,
+    )
+
+
 async def test_security_candidates_combine_sources_and_isolate_users(db: AsyncSession, test_user):
     other = User(email="other-pricing-test@example.com", hashed_password="hashed")
     db.add(other)

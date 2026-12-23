@@ -263,3 +263,74 @@ async def test_auto_fill_manual_decision_conflict_rejects_atomically(db: AsyncSe
 
     with pytest.raises(ReviewedDispositionError, match="incompatible with the already-recorded decision"):
         await auto_fill_default_statement_dispositions(db, stmt, test_user.id)
+
+
+async def test_auto_fill_kn_failure_zero_residue_rollback(db: AsyncSession, test_user) -> None:
+    """Invariant 4: mid-batch failure rolls back custody binding, traces, entries, and draft states."""
+    stmt = await add_statement(
+        db,
+        test_user.id,
+        f"hash-rollback-{uuid4().hex}",
+        account_id=None,
+        institution="UOB",
+        account_last4="5566",
+        currency="SGD",
+    )
+    rule = ClassificationRule(
+        user_id=test_user.id,
+        version_number=1,
+        effective_date=date(2025, 1, 1),
+        is_active=True,
+        rule_name="rollback-rule",
+        rule_type=RuleType.KEYWORD_MATCH,
+        rule_config={},
+        created_by=test_user.id,
+    )
+    exp_acc = Account(user_id=test_user.id, name="Utilities", type=AccountType.EXPENSE, currency="SGD", is_active=True)
+    db.add_all([rule, exp_acc])
+    await db.flush()
+
+    t1 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 7), description="Power", amount=Decimal("40.00"), direction="OUT"
+    )
+    t2 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 8), description="Water", amount=Decimal("20.00"), direction="OUT"
+    )
+    draft1 = TransactionClassification(
+        atomic_txn_id=t1.id,
+        rule_version_id=rule.id,
+        account_id=exp_acc.id,
+        tags={"category": "Utilities"},
+        confidence_score=90,
+        status=ClassificationStatus.DRAFT,
+    )
+    db.add(draft1)
+    await db.flush()
+
+    with (
+        patch(
+            "src.reconciliation.extension.auto_fill.create_entries_from_txns",
+            AsyncMock(side_effect=RuntimeError("boom on k/N")),
+        ),
+        pytest.raises(RuntimeError, match="boom on k/N"),
+    ):
+        await auto_fill_default_statement_dispositions(db, stmt, test_user.id)
+
+    await db.refresh(stmt)
+    assert stmt.account_id is None
+    entry_count = (
+        await db.execute(
+            select(func.count())
+            .select_from(JournalEntry)
+            .where(JournalEntry.user_id == test_user.id, JournalEntry.source_id.in_([t1.id, t2.id]))
+        )
+    ).scalar_one()
+    trace_count = (
+        await db.execute(
+            select(func.count()).select_from(TraceRecordRow).where(TraceRecordRow.scope_id == str(test_user.id))
+        )
+    ).scalar_one()
+    await db.refresh(draft1)
+    assert entry_count == 0
+    assert trace_count == 0
+    assert draft1.status == ClassificationStatus.DRAFT

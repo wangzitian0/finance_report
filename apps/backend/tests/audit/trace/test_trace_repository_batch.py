@@ -31,6 +31,57 @@ def _causal_set(scope: TraceScope, count: int, *, policy) -> list[TraceRecord]:
     return records
 
 
+async def _persisted(db, scope: TraceScope) -> tuple[list[dict], list[tuple]]:
+    rows = (await db.execute(select(TraceRecordRow).where(TraceRecordRow.scope_id == scope.id))).scalars().all()
+    parents = (
+        await db.execute(select(TraceRecordParentRow).where(TraceRecordParentRow.scope_id == scope.id))
+    ).scalars()
+    return (
+        sorted(
+            ({c.name: getattr(row, c.name) for c in TraceRecordRow.__table__.columns} for row in rows),
+            key=lambda item: str(item["id"]),
+        ),
+        sorted(((link.record_id, link.parent_id) for link in parents)),
+    )
+
+
+async def test_audit_trace_record_9_batch_parity_idempotence_and_statement_budget(db) -> None:
+    policy = decision_policy()
+    registry = TraceDecisionPolicyRegistry((policy,))
+    scope = TraceScope.tenant(uuid4())
+    records = _causal_set(scope, 6, policy=policy)
+    nested = await db.begin_nested()
+    for record in records:
+        await SqlTraceRecordRepository(db, registry).append(record)
+    sequential = await _persisted(db, scope)
+    await nested.rollback()
+    assert await _persisted(db, scope) == ([], [])
+
+    emitted = await SqlTraceRecordRepository(db, registry).append_many(records)
+    batch = await _persisted(db, scope)
+    db.info.clear()
+    again = await SqlTraceRecordRepository(db, registry).append_many([*records, records[0]])
+    assert (emitted, len(batch[0]), len(batch[1]), batch, again, await _persisted(db, scope)) == (
+        tuple(records),
+        12,
+        6,
+        sequential,
+        (*records, records[0]),
+        batch,
+    )
+
+    small_scope, large_scope, seq_scope = (TraceScope.tenant(uuid4()) for _ in range(3))
+    with SqlStatements(db) as small:
+        await SqlTraceRecordRepository(db, registry).append_many(_causal_set(small_scope, 2, policy=policy))
+    with SqlStatements(db) as large:
+        await SqlTraceRecordRepository(db, registry).append_many(_causal_set(large_scope, 30, policy=policy))
+    with SqlStatements(db) as seq:
+        repo = SqlTraceRecordRepository(db, registry)
+        for record in _causal_set(seq_scope, 30, policy=policy):
+            await repo.append(record)
+    assert len(large.texts) == len(small.texts) <= 6 and len(seq.texts) >= 10 * len(large.texts)
+
+
 async def test_audit_trace_record_9_batch_locks_and_fallback_paths(db) -> None:
     policy = decision_policy()
     registry = TraceDecisionPolicyRegistry((policy,))

@@ -248,6 +248,31 @@ async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_
     )
 
 
+def test_extraction_source_capability_1_declares_semantics_not_test_paths():
+    by_id = {c.capability_id: c for c in SOURCE_CAPABILITIES}
+    assert len(by_id) == len(SOURCE_CAPABILITIES) and "pytest" not in repr(SOURCE_CAPABILITIES).lower()
+    assert {cid: c.status for cid, c in by_id.items()} == {
+        "bank_statement": SourceCapabilityStatus.SUPPORTED,
+        "brokerage_statement": SourceCapabilityStatus.SUPPORTED,
+        "csv_export": SourceCapabilityStatus.MANUAL_TRUSTED,
+        "esop_rsu_plan": SourceCapabilityStatus.MANUAL_TRUSTED,
+        "liability_statement": SourceCapabilityStatus.MANUAL_TRUSTED,
+        "manual_record": SourceCapabilityStatus.MANUAL_TRUSTED,
+        "property_statement": SourceCapabilityStatus.MANUAL_TRUSTED,
+        "settlement_note": SourceCapabilityStatus.GAP,
+    }
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    completed = subprocess.run(
+        [sys.executable, "-c", "from src.extraction.base.result import SOURCE_CAPABILITIES"],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_extraction_result_envelope_1_rejects_malformed_source_facts():
     complete = _complete_result()
     checks = [

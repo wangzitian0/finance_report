@@ -38,6 +38,8 @@ from tests.factories import (
     UserFactory,
 )
 
+BACKEND_DIR = Path(__file__).parent.parent.parent
+
 
 async def _reject_integrity(db: AsyncSession, *objects: object) -> None:
     db.add_all(objects)

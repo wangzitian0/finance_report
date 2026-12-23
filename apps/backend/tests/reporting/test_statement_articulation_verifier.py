@@ -34,6 +34,17 @@ def _clean_kwargs(**overrides: object) -> dict[str, object]:
     return base
 
 
+def test_articulation_verifier_passes_when_all_statements_align() -> None:
+    verdict = verify_three_statement_articulation(**_clean_kwargs())  # type: ignore[arg-type]
+    assert isinstance(verdict, ArticulationVerdict)
+    assert verdict.is_articulated is True
+    assert verdict.is_balanced is True
+    assert verdict.net_income_aligned is True
+    assert verdict.cash_rollforward_aligned is True
+    assert verdict.missing_fx_pairs == ()
+    assert verdict.failures == ()
+
+
 def test_articulation_verifier_flags_equation_net_income_cash_and_missing_fx() -> None:
     verdict = verify_three_statement_articulation(
         **_clean_kwargs(

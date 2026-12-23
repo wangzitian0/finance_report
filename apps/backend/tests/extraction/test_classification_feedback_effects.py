@@ -78,6 +78,23 @@ async def _post(client: AsyncClient, suggestion_id: UUID, action: str, corrected
     )
 
 
+@pytest.mark.parametrize(
+    ("action", "corrected_value", "effect", "expected_status"),
+    [
+        ("accept", None, "accepted", ClassificationStatus.APPLIED),
+        ("reject", None, "rejected", ClassificationStatus.SUPERSEDED),
+        ("edit_accept", {"value": "groceries"}, "corrected", ClassificationStatus.APPLIED),
+    ],
+)
+async def test_feedback_effects_and_status_transitions(
+    client: AsyncClient, db: AsyncSession, test_user: User, action, corrected_value, effect, expected_status
+):
+    draft = await _draft(db, test_user.id)
+    resp = await _post(client, draft.id, action, corrected_value)
+    await db.refresh(draft)
+    assert (resp.status_code, resp.json()["effect"], draft.status) == (201, effect, expected_status)
+
+
 async def test_feedback_edge_cases_foreign_applied_repeat_and_pending_list(
     client: AsyncClient, db: AsyncSession, test_user: User
 ):

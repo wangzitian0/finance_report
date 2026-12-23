@@ -82,6 +82,24 @@ def test_paged_currency_and_account_conservation(conflict):
         } == {"SGD", "USD", "EUR"}
 
 
+@pytest.mark.parametrize("dimension", ["currency", "account"])
+async def test_identity_distinguishes_custody_and_currency(db, test_user, dimension):
+    account_a, account_b = (
+        AccountFactory.build(user_id=test_user.id, currency="SGD"),
+        AccountFactory.build(user_id=test_user.id, currency="USD" if dimension == "currency" else "SGD"),
+    )
+    db.add_all([account_a, account_b])
+    await db.flush()
+    doc_a, _ = await _source(db, test_user.id, account=account_a)
+    doc_b, _ = await _source(db, test_user.id, account=account_b, currency=account_b.currency)
+    first, second, duplicate = (
+        await _upsert(db, test_user.id, doc_a),
+        await _upsert(db, test_user.id, doc_b, currency=account_b.currency),
+        await _upsert(db, test_user.id, doc_b, currency=account_b.currency),
+    )
+    assert first.id != second.id and second.currency == account_b.currency and duplicate.id == second.id
+
+
 async def test_legacy_identity_reuse_and_ambiguity(db, test_user):
     account = AccountFactory.build(user_id=test_user.id, currency="SGD")
     db.add(account)
@@ -110,6 +128,33 @@ async def test_legacy_identity_reuse_and_ambiguity(db, test_user):
         await _upsert(db, other.id, amb_new)
 
 
+async def test_concurrent_identity_upsert(db, test_user):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    account = AccountFactory.build(user_id=test_user.id, currency="SGD")
+    db.add(account)
+    await db.flush()
+    doc_a, _ = await _source(db, test_user.id, account=account)
+    doc_b, _ = await _source(db, test_user.id, account=account)
+    await db.commit()
+    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+
+    async def insert(document):
+        async with sessions() as session:
+            row = await _upsert(session, test_user.id, document)
+            await session.commit()
+            return row.id
+
+    first, second = await asyncio.gather(insert(doc_a), insert(doc_b))
+    assert (
+        first == second
+        and await db.scalar(
+            select(func.count()).select_from(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id)
+        )
+        == 1
+    )
+
+
 async def test_retry_discards_provisional_institution(monkeypatch):
     statement = StatementSummaryFactory.build(institution="Pending Detection")
     monkeypatch.setattr(
@@ -127,6 +172,31 @@ async def test_retry_discards_provisional_institution(monkeypatch):
     )
     await statements._queue_statement_reparse(AsyncMock(), statement, statement.user_id, allowed_statuses=frozenset())
     assert dispatch.call_args.kwargs["job"].institution is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_brokerage"),
+    [
+        ({}, False),
+        (
+            {
+                "institution": "Interactive Brokers",
+                "positions": [],
+                "transactions": [],
+                "opening_balance": None,
+                "closing_balance": None,
+            },
+            True,
+        ),
+    ],
+)
+async def test_bank_vs_brokerage_payload_routing(overrides, expected_brokerage):
+    payload = brokerage_payload_from_extraction_result(
+        StatementExtractionResult.from_payload((await _parse(_payload(**overrides))).to_payload())
+    )
+    assert looks_like_brokerage_payload(payload) is expected_brokerage and (
+        not expected_brokerage or payload["source_type"] == "brokerage_statement"
+    )
 
 
 @pytest.mark.uc("UC-10")
@@ -150,11 +220,84 @@ async def test_legacy_result_cannot_bypass_currency_identity(db, test_user):
         await resolve_statement_transactions(db, summary)
 
 
+async def test_source_isolation_adoption_and_novel_independence(db, test_user):
+    document, summary = await _source(db, test_user.id)
+    original = await _upsert(db, test_user.id, document)
+    account = AccountFactory.build(user_id=test_user.id, currency="SGD")
+    db.add(account)
+    await db.flush()
+    summary.account_id = account.id
+    await db.flush()
+    adopted = await _upsert(db, test_user.id, document)
+    assert (adopted.id, adopted.dedup_hash) == (original.id, original.dedup_hash)
+    first_doc, _ = await _source(db, test_user.id)
+    second_doc, _ = await _source(db, test_user.id)
+    assert (await _upsert(db, test_user.id, first_doc)).id != (await _upsert(db, test_user.id, second_doc)).id
+
+
+async def test_failed_extraction_preserves_source_for_review(db, test_user):
+    document, summary = await _source(db, test_user.id)
+    statement_id, document_id, file_path = summary.id, document.id, document.file_path
+    job = ParseJob(
+        statement_id=summary.id,
+        run_id=await run_for(db, summary.id),
+        user_id=test_user.id,
+        account_id=None,
+        filename=document.original_filename,
+        institution=None,
+        file_hash=document.file_hash,
+        storage_key=document.file_path,
+    )
+    summary.status = BankStatementStatus.PARSING
+    await db.commit()
+    await handle_parse_failure(
+        summary,
+        db,
+        job=job,
+        message="Transaction identity requires review",
+        error_type=TransactionIdentityReviewRequired.__name__,
+    )
+    preserved = await db.get(StatementSummary, statement_id)
+    assert (
+        preserved.status,
+        preserved.stage1_status,
+        preserved.uploaded_document_id,
+        (await db.get(UploadedDocument, document_id)).file_path,
+    ) == (BankStatementStatus.PARSED, Stage1Status.PENDING_REVIEW, document_id, file_path)
+
+
 async def test_generated_multicurrency_pdf_preserves_every_batch(db, test_user):
     await verify_multicurrency_pdf_batches(db, test_user)
 
 
 async def test_membership_rejects_ambiguous_custody_and_excludes_superseded_sources(db, test_user):
+    await verify_membership_excludes_ambiguous_and_superseded(db, test_user)
+
+
+@pytest.fixture
+def summary_sequence():
+    """Set the process-wide counter of `StatementSummaryFactory` for one test, then put the next unused value back."""
+    unused = int(StatementSummaryFactory.build().account_last4) + 1
+    yield lambda start: StatementSummaryFactory.reset_sequence(start, force=True)
+    StatementSummaryFactory.reset_sequence(unused, force=True)
+
+
+@pytest.mark.parametrize("sequence_start", [0, 1, 2])
+async def test_synthetic_sources_never_carry_the_payload_account_suffix(
+    db, test_user, summary_sequence, sequence_start
+):
+    """#3176: a source that takes its suffix from the factory counter can equal the payload suffix `0001`."""
+    summary_sequence(sequence_start)
+    suffixes = {(await _source(db, test_user.id))[1].account_last4 for _ in range(3)}
+    assert _payload()["account_last4"] not in suffixes
+
+
+@pytest.mark.parametrize("sequence_start", [0, 1])
+async def test_membership_result_does_not_depend_on_the_summary_sequence(
+    db, test_user, summary_sequence, sequence_start
+):
+    """#3176: the test above passed only on a worker that had already used the factory twice."""
+    summary_sequence(sequence_start)
     await verify_membership_excludes_ambiguous_and_superseded(db, test_user)
 
 
@@ -173,6 +316,114 @@ async def test_membership_rejects_ambiguous_custody_and_excludes_superseded_sour
 )
 async def test_transaction_identity_rejects_unproven_adoption(db, test_user, failure):
     await verify_identity_rejection_case(db, test_user, failure)
+
+
+async def test_extraction_2983_consolidated_multi_account_pdf_creates_independent_statement_summaries(db, test_user):
+    """#2983: A consolidated multi-account PDF splits into N StatementSummary rows anchored to 1 UploadedDocument."""
+    from io import BytesIO
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf)
+    pdf.drawString(72, 720, "BNP Checking 1234 EUR Opening: 100.00 Closing: 150.00")
+    pdf.drawString(72, 700, "2025-01-05 Deposit 50.00")
+    pdf.showPage()
+    pdf.drawString(72, 720, "BNP Savings 5678 EUR Opening: 200.00 Closing: 180.00")
+    pdf.drawString(72, 700, "2025-01-06 Withdrawal 20.00")
+    pdf.showPage()
+    pdf.save()
+    pdf_bytes = buf.getvalue()
+    file_hash = hashlib.sha256(pdf_bytes).hexdigest()
+    doc = UploadedDocument(
+        user_id=test_user.id,
+        file_path=f"statements/{test_user.id}/{file_hash}.pdf",
+        file_hash=file_hash,
+        original_filename="consolidated.pdf",
+        document_type=DocumentType.BANK_STATEMENT,
+    )
+    db.add(doc)
+    await db.flush()
+    primary = StatementSummaryFactory.build(
+        user_id=test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash=file_hash,
+        institution="BNP",
+        status="parsing",
+    )
+    db.add(primary)
+    await db.flush()
+
+    service = ExtractionService()
+    service.api_key = "synthetic-provider-key"
+    service._extract_vision_source = AsyncMock(
+        return_value=(
+            split_multi_account_extraction(
+                {
+                    "institution": "BNP",
+                    "accounts": [
+                        {
+                            "account_last4": "1234",
+                            "currency": "EUR",
+                            "period_start": "2025-01-01",
+                            "period_end": "2025-01-31",
+                            "opening_balance": "100.00",
+                            "closing_balance": "150.00",
+                            "transactions": [
+                                {
+                                    "date": "2025-01-05",
+                                    "description": "Deposit",
+                                    "amount": "50.00",
+                                    "direction": "IN",
+                                    "currency": "EUR",
+                                }
+                            ],
+                        },
+                        {
+                            "account_last4": "5678",
+                            "currency": "EUR",
+                            "period_start": "2025-01-01",
+                            "period_end": "2025-01-31",
+                            "opening_balance": "200.00",
+                            "closing_balance": "180.00",
+                            "transactions": [
+                                {
+                                    "date": "2025-01-06",
+                                    "description": "Withdrawal",
+                                    "amount": "20.00",
+                                    "direction": "OUT",
+                                    "currency": "EUR",
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ),
+            None,
+        )
+    )
+    source = DocumentSource.resolve(
+        path=Path(doc.file_path), content=pdf_bytes, content_hash=file_hash, filename="consolidated.pdf"
+    )
+    results = await service.parse_documents(source, user_id=test_user.id, db=db)
+
+    assert len(results) == 2
+    assert {r.account_last4 for r in results} == {"1234", "5678"}
+    assert all(r.balance_validated is True for r in results)
+
+    summaries = list(
+        (
+            await db.scalars(
+                select(StatementSummary).where(
+                    StatementSummary.user_id == test_user.id, StatementSummary.file_hash == file_hash
+                )
+            )
+        ).all()
+    )
+    assert len(summaries) == 2
+    assert {s.account_last4 for s in summaries} == {"1234", "5678"}
+    assert {s.uploaded_document_id for s in summaries} == {doc.id}
+    assert len({s.sub_account_key for s in summaries}) == 2
+    assert len({s.account_id for s in summaries if s.account_id is not None}) == 2
 
 
 async def test_extraction_2983_paged_multiple_accounts_splits_without_rejecting(db, test_user):

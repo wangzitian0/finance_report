@@ -142,6 +142,34 @@ async def _seed_current_result(db, test_user, *, result: StatementExtractionResu
     return statement, source_record, emitter, doc
 
 
+async def test_extraction_statement_contribution_1_preserves_exact_position_source_result(db, test_user):
+    result = _result(source_digest="a" * 64, evidence_type=StatementEvidenceType.POSITION_SNAPSHOT)
+    statement, source_record, _emitter, document = await _seed_current_result(db, test_user, result=result)
+    contribution = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
+    listed = await list_statement_contributions(db, user_id=test_user.id, as_of=date(2026, 1, 31))
+    assert (
+        contribution.is_authoritative,
+        contribution.source_result_id,
+        contribution.source_result.content_digest if contribution.source_result else None,
+        contribution.source_result.positions if contribution.source_result else None,
+        contribution.effective_period_start,
+        contribution.effective_period_end,
+        contribution.source_document_id,
+        contribution.input_refs,
+        listed,
+    ) == (
+        True,
+        source_record.id,
+        result.content_digest,
+        result.positions,
+        date(2026, 1, 1),
+        date(2026, 1, 31),
+        document.id,
+        (f"statement_result:{source_record.id}", f"source_document:{document.id}"),
+        (contribution,),
+    )
+
+
 async def test_extraction_statement_contribution_2_4_reviewed_envelope_and_custody(db, test_user):
     result = _result(source_digest="b" * 64, evidence_type=StatementEvidenceType.TRANSACTION_LEDGER)
     statement, source_record, emitter, document = await _seed_current_result(db, test_user, result=result)

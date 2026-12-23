@@ -147,6 +147,22 @@ _PARSE_JOB = {
 }
 
 
+def test_llm_2953_no_caller_can_choose_a_model_for_a_parse() -> None:
+    """The three model roles come from the environment: no job, run starter or public service method takes a model."""
+    from src.extraction import ExtractionService, ParseJob, start_user_extract_run
+
+    names = {"model", "force_model", "model_to_use"}
+    assert not names & {f.name for f in dataclasses.fields(ParseJob)}
+    assert not names & inspect.signature(start_user_extract_run).parameters.keys()
+    assert not names & inspect.signature(statements_router._queue_statement_reparse).parameters.keys()
+    chosen = {
+        name: sorted(names & inspect.signature(fn).parameters.keys())
+        for name, fn in inspect.getmembers(ExtractionService, inspect.isfunction)
+        if not name.startswith("_") and names & inspect.signature(fn).parameters.keys()
+    }
+    assert chosen == {}
+
+
 def test_llm_2953_a_queued_parse_with_a_legacy_model_key_still_loads() -> None:
     """A job that the older release queued carries `model`. The durable worker must ignore it, not fail."""
     from src.extraction import ParseJob

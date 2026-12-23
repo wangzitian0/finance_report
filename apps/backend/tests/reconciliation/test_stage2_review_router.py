@@ -142,6 +142,53 @@ async def test_stage2_queue_checks_and_resolution(db, test_user):
     assert (resolved.status, resolved.resolution_note) == (CheckStatus.APPROVED, "Looks fine")
 
 
+@pytest.mark.parametrize(
+    ("txns_spec", "closing"),
+    [
+        ([("Duplicate deposit", "20.00", "IN"), ("Duplicate deposit", "20.00", "IN")], "140.00"),
+        ([("Transfer out", "20.00", "OUT"), ("Transfer in", "20.00", "IN")], "100.00"),
+    ],
+)
+async def test_stage1_approval_blocks_unresolved_conflicts(db, test_user, txns_spec, closing):
+    acc = await create_statement_account(db, test_user.id, f"Stage1 Conflict {uuid4().hex[:4]}")
+    stmt = build_statement(test_user.id, f"hash_{uuid4().hex[:8]}", 90)
+    stmt.status, stmt.stage1_status, stmt.account_id, stmt.opening_balance, stmt.closing_balance = (
+        BankStatementStatus.PARSED,
+        Stage1Status.PENDING_REVIEW,
+        acc.id,
+        Decimal("100.00"),
+        Decimal(closing),
+    )
+    db.add(stmt)
+    await db.commit()
+    for desc, amt, dir_ in txns_spec:
+        await add_txn(db, stmt, txn_date=date(2025, 1, 15), description=desc, amount=Decimal(amt), direction=dir_)
+    await db.commit()
+    with pytest.raises(DomainError) as exc:
+        await statements_router.approve_statement_stage1(
+            statement_id=stmt.id, request=Stage1ApprovalRequest(notes=None), ctx=RequestContext(db, test_user.id)
+        )
+    assert (
+        exc.value.status_code == status.HTTP_400_BAD_REQUEST
+        and "unresolved duplicate or transfer-pair" in exc.value.detail
+    )
+
+
+async def test_conflict_confirmation_has_no_action_field_and_needs_no_body(client, db, test_user):
+    """#2958: the route records one confirmation for the statement. It takes no action and links no rows."""
+    assert "action" not in ResolveConflictsRequest.model_fields
+    stmt = build_statement(test_user.id, "hash_stage1_confirm_no_body", 90)
+    stmt.status = BankStatementStatus.PARSED
+    db.add(stmt)
+    await db.commit()
+    assert stmt.stage1_conflicts_resolved_at is None
+    for body in (None, {}, {"note": "rows checked"}):
+        response = await client.post(f"/statements/{stmt.id}/conflict-resolutions", json=body)
+        assert (response.status_code, response.json()["resolved"]) == (status.HTTP_200_OK, True)
+    await db.refresh(stmt)
+    assert stmt.stage1_conflicts_resolved_at is not None
+
+
 async def test_resolve_conflicts_and_reject_reset(db, test_user):
     uid, ctx = test_user.id, RequestContext(db, test_user.id)
     acc = await create_statement_account(db, uid, "Resolve Conflict Account")
@@ -407,3 +454,78 @@ async def test_batch_accept_reject_idempotency_errors_and_evidence_graph(db, tes
     le_node = nodes["ledger_entry", "journal_entry", g_entry_id]
     assert (nodes["atomic_fact", "atomic_transaction", g_txn_id].id, le_node.id, "posted_as") in edges
     assert {(le_node.id, nodes["ledger_line", "journal_line", lid].id, "contains") for lid in g_line_ids} <= edges
+
+
+async def test_concurrent_autofill_and_reviewed_disposition_no_deadlock(db, db_engine, test_user):
+    """#3055: auto_fill_default_statement_dispositions and submit_reviewed_disposition share lock order and never deadlock."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from src.composition import compose_reviewed_disposition_dependencies
+    from src.extraction.base.disposition import EconomicIntent
+    from src.extraction.orm.statement_summary import StatementSummary
+    from src.reconciliation import (
+        ReviewedDispositionCommand,
+        auto_fill_default_statement_dispositions,
+        submit_reviewed_disposition,
+    )
+
+    uid = test_user.id
+    bank = await create_statement_account(db, uid, "Concurrent Bank")
+    counter = Account(user_id=uid, name="Shared Expense", type=AccountType.EXPENSE, currency="SGD", is_active=True)
+    db.add(counter)
+    await db.flush()
+
+    stmt = build_statement(uid, f"hash_lock_order_{uuid4().hex[:8]}", 92)
+    stmt.status = BankStatementStatus.PARSED
+    stmt.stage1_status = Stage1Status.PENDING_REVIEW
+    stmt.account_id = bank.id
+    stmt.opening_balance = Decimal("100.00")
+    stmt.closing_balance = Decimal("80.00")
+    db.add(stmt)
+    await db.flush()
+
+    await add_txn(db, stmt, txn_date=date(2025, 1, 10), description="Row 1", amount=Decimal("10.00"), direction="OUT")
+    t2 = await add_txn(
+        db, stmt, txn_date=date(2025, 1, 11), description="Row 2", amount=Decimal("10.00"), direction="OUT"
+    )
+    await db.commit()
+
+    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def run_autofill():
+        async with maker() as s1:
+            stmt_ref = await s1.get(StatementSummary, stmt.id)
+            assert stmt_ref is not None
+            await auto_fill_default_statement_dispositions(s1, stmt_ref, uid)
+            await s1.commit()
+
+    async def run_manual():
+        async with maker() as s2:
+            try:
+                await submit_reviewed_disposition(
+                    s2,
+                    transaction_id=t2.id,
+                    user_id=uid,
+                    command=ReviewedDispositionCommand(
+                        intent=EconomicIntent.EXPENSE,
+                        counter_account_id=counter.id,
+                        category="DINING",
+                        rationale="Manual review",
+                    ),
+                    dependencies=compose_reviewed_disposition_dependencies(s2),
+                    base_currency="SGD",
+                )
+                await s2.commit()
+            except Exception:
+                await s2.rollback()
+                raise
+
+    results = await asyncio.gather(run_autofill(), run_manual(), return_exceptions=True)
+    assert sum(not isinstance(res, Exception) for res in results) >= 1, results
+    for res in results:
+        if isinstance(res, Exception):
+            # A serialized conflict (entry already exists) is valid; a DB deadlock is NOT.
+            assert "deadlock" not in str(res).lower()
+            assert isinstance(res, DomainError | ValueError)

@@ -33,6 +33,21 @@ async def _account(db, user_id, *, active: bool, age_days: int = 0) -> Account:
     return account
 
 
+async def test_extraction_default_account_1_resolution_and_approval_consistency(db, test_user):
+    inactive = await _account(db, test_user.id, active=False)
+    created = await get_or_create_account(
+        db, name=NAME, account_type=AccountType.EXPENSE, currency="SGD", user_id=test_user.id
+    )
+    db.info.pop("_default_account_cache", None)
+    from_approval = await _get_or_create_default_counter_account(db, test_user.id, AccountType.EXPENSE, "SGD")
+    assert (
+        created.id != inactive.id,
+        created.is_active,
+        from_approval.id,
+        (await db.execute(select(func.count(Account.id)).where(Account.name == NAME))).scalar_one(),
+    ) == (True, True, created.id, 2)
+
+
 async def test_extraction_default_account_1_oldest_wins_and_reports_duplicates(db, test_user, monkeypatch):
     newer = await _account(db, test_user.id, active=True, age_days=1)
     older = await _account(db, test_user.id, active=True, age_days=10)

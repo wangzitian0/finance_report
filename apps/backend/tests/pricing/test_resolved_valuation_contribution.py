@@ -276,6 +276,62 @@ async def test_pricing_valuation_contribution_3_missing_or_stale_decision_is_unp
     )
 
 
+async def test_pricing_valuation_contribution_4_rollback_is_atomic(db, test_user):
+    user_id = test_user.id
+    await record_manual_valuation(
+        db,
+        user_id,
+        component_type="property_value",
+        liquidity_class="illiquid",
+        as_of=date(2026, 6, 1),
+        value=Decimal("500000"),
+        currency="SGD",
+        source="operator-appraisal",
+    )
+    await db.flush()
+    await db.rollback()
+    assert (
+        (await db.execute(select(ManualValuationSnapshot.id).where(ManualValuationSnapshot.user_id == user_id)))
+        .scalars()
+        .all(),
+        (await db.execute(select(TraceRecordRow.id).where(TraceRecordRow.scope_id == str(user_id)))).scalars().all(),
+    ) == ([], [])
+
+
+async def test_pricing_valuation_contribution_5_resolves_each_manual_lineage_without_shadow_trust(db, test_user):
+    obs = [
+        await record_manual_valuation(
+            db,
+            test_user.id,
+            component_type="property_value",
+            liquidity_class="illiquid",
+            as_of=date(2026, 6, 1),
+            value=Decimal(v),
+            currency="SGD",
+            source=s,
+        )
+        for s, v in (("home-a", "500000"), ("home-b", "750000"))
+    ]
+    contribs = await resolve_manual_valuation_contributions(
+        db, user_id=test_user.id, as_of=date(2026, 6, 15), policy=ResolutionPolicy(max_age_days=30)
+    )
+    asset_lines, _ = await build_manual_valuation_lines(
+        db, test_user.id, as_of_date=date(2026, 6, 15), target_currency="SGD"
+    )
+    pricing_src = Path(__file__).parents[2] / "src" / "pricing"
+    assert (
+        {i.observation_id for i in contribs},
+        len({i.lineage_id for i in contribs}),
+        all(i.is_authoritative and i.decision_id for i in contribs),
+        {i.component_type for i in contribs},
+        {i.liquidity_class for i in contribs},
+        {i.valuation_basis for i in contribs},
+        len(asset_lines),
+        all("confidence_tier" not in line and "trusted" not in line for line in asset_lines),
+        all("confidence_tier" not in p.read_text() for p in pricing_src.rglob("*.py")),
+    ) == ({i.id for i in obs}, 2, True, {"property_value"}, {"illiquid"}, {None}, 2, True, True)
+
+
 async def test_pricing_valuation_contribution_6_selected_market_input_requires_exact_schedule_observation(
     db, test_user
 ):

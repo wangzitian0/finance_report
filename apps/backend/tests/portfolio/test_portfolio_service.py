@@ -141,6 +141,45 @@ async def test_get_holdings_happy_and_provenance(db, test_user, svc, active_posi
     )
 
 
+async def test_get_holdings_provenance_imported_with_source_document(db, test_user, svc, active_position):
+    await _flush(
+        db,
+        _atom(
+            test_user.id,
+            asset_type="stock",
+            dedup_hash="aapl_provenance_test",
+            source_documents={
+                "documents": [{"doc_id": "11111111-1111-4111-8111-111111111111", "doc_type": "brokerage_statement"}]
+            },
+        ),
+    )
+    holdings = await svc.get_holdings(db, test_user.id, base_currency="SGD")
+    assert (len(holdings), holdings[0].provenance) == (1, "imported")
+
+
+async def test_explicit_as_of_holdings_preserve_snapshot_provenance(db, test_user, svc, account):
+    as_of = date(2025, 1, 31)
+    await _flush(
+        db,
+        _pos(test_user.id, account.id, "VWRA", qty=Decimal("10"), cost=Decimal("1200.00"), acq_date=as_of),
+        _atom(
+            test_user.id,
+            "VWRA",
+            "Test Investment",
+            qty=Decimal("10"),
+            mv=Decimal("1200.00"),
+            snap_date=as_of,
+            asset_type="etf",
+            dedup_hash="vwra_hist_prov",
+            source_documents={
+                "documents": [{"doc_id": "22222222-2222-4222-8222-222222222222", "doc_type": "brokerage_statement"}]
+            },
+        ),
+    )
+    holdings = await svc.get_holdings(db, test_user.id, as_of_date=as_of, base_currency="SGD")
+    assert (len(holdings), holdings[0].provenance) == (1, "imported")
+
+
 async def test_get_holdings_future_snapshot_default_and_explicit_as_of(db, test_user, svc, account):
     fut = date.today() + timedelta(days=12)
     await _flush(
@@ -704,6 +743,29 @@ class TestPositionService:
             (1, 0, 0, 0, PositionStatus.DISPOSED, date(2024, 1, 17)),
             (1, PositionStatus.ACTIVE, Decimal("5.0"), None),
         )
+
+    async def test_reconcile_multi_asset_multi_broker_null_broker_and_short_stores_no_cost(self, db, test_user):
+        _, positions, _ = await _reconcile(
+            db,
+            test_user.id,
+            _snap(test_user.id, "TSLA", qty="5.0", mv="1250.00", broker="Interactive Brokers", dedup="h_tsla"),
+            _snap(test_user.id, "AAPL", qty="10.0", mv="1500.00", broker="Moomoo", dedup="h_aapl_m"),
+            _snap(test_user.id, "AAPL", qty="20.0", mv="3000.00", broker="Interactive Brokers", dedup="h_aapl_ib"),
+            _snap(test_user.id, "GOOGL", qty="5.0", mv="700.00", broker="Moomoo", dedup="h_googl"),
+            _snap(test_user.id, "BTC", qty="0.5", mv="25000.00", broker=None, dedup="h_btc"),
+            _snap(test_user.id, "SHORT", qty="-10.0", mv="1500.00", broker="Moomoo", dedup="h_short"),
+        )
+        by_key = {
+            (p.asset_identifier, await db.scalar(select(Account.name).where(Account.id == p.account_id))): p
+            for p in positions
+        }
+        assert (
+            len(positions),
+            by_key[("TSLA", "Interactive Brokers")].cost_basis,
+            {name for asset, name in by_key if asset == "AAPL"},
+            by_key[("BTC", "Unknown Broker")].quantity,
+            (by_key[("SHORT", "Moomoo")].quantity, by_key[("SHORT", "Moomoo")].status),
+        ) == (6, None, {"Moomoo", "Interactive Brokers"}, Decimal("0.5"), (Decimal("-10.0"), PositionStatus.ACTIVE))
 
     async def test_reconcile_positions_skips_snapshot_with_null_fields(self, test_user):
         broken = SimpleNamespace(

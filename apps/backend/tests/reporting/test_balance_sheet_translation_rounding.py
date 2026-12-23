@@ -437,3 +437,68 @@ async def test_cross_currency_processing_transfer_balances_in_native_and_base_cu
         )
         assert bs["is_balanced"] is True, bs
         assert bs["equation_delta"] == Decimal("0.00"), bs
+
+
+async def test_single_rate_foreign_translation_absorbs_quantization_residual(db, test_user_id) -> None:
+    """Single-rate EUR->SGD translation (cta_unrounded == 0, unrealized_fx == 0) absorbs 0.01 rounding residual."""
+    cash_eur, eq_eur, inc_eur, exp_eur = await seed_accounts(
+        db,
+        test_user_id,
+        ("Continental EUR", AccountType.ASSET, "EUR"),
+        ("Opening Balance Equity", AccountType.EQUITY, "EUR"),
+        ("Income EUR", AccountType.INCOME, "EUR"),
+        ("Expense EUR", AccountType.EXPENSE, "EUR"),
+    )
+    spot = Decimal("1.500000")
+    # Also create a domestic SGD line so report stays multicurrency and triggers EUR->SGD line quantization.
+    # Choose EUR figures where sum of translated lines vs net_income differs by 0.01 under HALF_UP quantization.
+    rate = Decimal("1.491000")
+    await seed_fx_rates(
+        db,
+        ("EUR", "SGD", str(rate), date(2025, 4, 1)),
+        ("EUR", "SGD", str(rate), date(2025, 4, 15)),
+        ("EUR", "SGD", str(rate), date(2025, 4, 30)),
+        commit=False,
+    )
+    _ = spot
+    db.add_all(
+        [
+            make_pair_entry(
+                user_id=test_user_id,
+                entry_date=date(2025, 4, 1),
+                memo="Opening EUR",
+                debit_account=cash_eur,
+                credit_account=eq_eur,
+                amount="100.01",
+                currency="EUR",
+                fx_rate=rate,
+            ),
+            make_pair_entry(
+                user_id=test_user_id,
+                entry_date=date(2025, 4, 15),
+                memo="Income EUR",
+                debit_account=cash_eur,
+                credit_account=inc_eur,
+                amount="10.01",
+                currency="EUR",
+                fx_rate=rate,
+            ),
+            make_pair_entry(
+                user_id=test_user_id,
+                entry_date=date(2025, 4, 15),
+                memo="Expense EUR",
+                debit_account=exp_eur,
+                credit_account=cash_eur,
+                amount="5.01",
+                currency="EUR",
+                fx_rate=rate,
+            ),
+        ]
+    )
+    await db.commit()
+
+    bs = await generate_balance_sheet(
+        db, test_user_id, as_of_date=date(2025, 4, 30), currency="SGD", base_currency="SGD"
+    )
+    assert bs["is_balanced"] is True, bs
+    assert bs["equation_delta"] == Decimal("0.00"), bs

@@ -233,6 +233,13 @@ async def test_resolve_errors_and_list_filters(db, test_user):
     assert total == 2 and {c.id for c in by_run} == {c_dup.id, c_anom.id}
 
 
+@pytest.mark.parametrize(("limit", "expected_status"), [(10000, 422), (0, 422), (500, 200)])
+async def test_consistency_checks_list_endpoint_limit_bounds(client, limit: int, expected_status: int):
+    assert (
+        resp := await client.get("/reconciliation/consistency-checks", params={"limit": limit})
+    ).status_code == expected_status and (expected_status != 200 or {"items", "total"} <= set(resp.json()))
+
+
 @pytest.mark.parametrize(
     ("action", "desc_out", "desc_in", "expected_confidence"),
     [

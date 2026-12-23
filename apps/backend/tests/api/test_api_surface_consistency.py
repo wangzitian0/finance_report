@@ -39,6 +39,11 @@ def test_no_route_or_tag_collisions() -> None:
     )
 
 
+@pytest.mark.no_db
+def test_async_statements_uses_202(openapi_schema: dict[str, Any]) -> None:
+    assert "202" in openapi_schema["paths"]["/statements"]["post"]["responses"]
+
+
 FINITE_COLLECTION_GET_PATHS = frozenset(
     {
         "/reports/currencies",

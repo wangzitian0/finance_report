@@ -75,6 +75,24 @@ def _outcome_signature(statement, transactions) -> tuple:
     return statement.confidence_score, statement.status, statement.validation_error, txn_sig
 
 
+@pytest.mark.parametrize(
+    "payload", [_BANK_VALID, _BANK_BALANCE_INVALID, _BROKERAGE], ids=["bank_valid", "bank_balance_invalid", "brokerage"]
+)
+def test_scoring_and_routing_are_deterministic(payload):
+    opening, closing = Decimal(payload["opening_balance"]), Decimal(payload["closing_balance"])
+    net = sum(
+        Decimal(t["amount"]) if t["direction"] == "IN" else -Decimal(t["amount"]) for t in payload["transactions"]
+    )
+    results = [
+        (
+            compute_confidence_breakdown(payload, b := validate_balance_explicit(opening, closing, net)).score,
+            b["balance_valid"],
+        )
+        for _ in range(RUNS)
+    ]
+    assert len(set(results)) == 1
+
+
 async def _parse_once(db, user_id, payload, tag: str):
     service = ExtractionService()
     with patch.object(service, "extract_financial_data", return_value=payload):

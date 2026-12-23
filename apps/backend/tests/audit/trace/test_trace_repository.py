@@ -514,3 +514,111 @@ async def test_repository_ancestry_orm_listener_caches_and_isolation(db) -> None
     assert repo_empty._cache is not repo_with_policy._cache
     with pytest.raises(TraceRecordPersistenceError, match="no registered decision policy"):
         await repo_empty.get(d2.scope, d2.record_id)
+
+
+async def test_80_row_trace_creation_and_deferred_trigger_commit_budget(db) -> None:
+    index_names = set(
+        (
+            await db.scalars(
+                text(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('ix_trace_records_supersedes_lookup', 'ix_trace_record_parents_parent_lookup')"
+                )
+            )
+        ).all()
+    )
+    assert index_names == {"ix_trace_records_supersedes_lookup", "ix_trace_record_parents_parent_lookup"}
+    scope_kind, scope_id, now = TraceScope.tenant(uuid4()).kind, str(uuid4()), datetime.now(UTC)
+    common = {
+        "scope_kind": scope_kind,
+        "scope_id": scope_id,
+        "schema_version": "1",
+        "target_kind": "journal_entry",
+        "target_version": "1",
+        "target_class": TraceTargetClass.FINANCIAL,
+        "assertion_version": "v1",
+        "authority_package": "ledger",
+        "authority_tier": "CODE-ONLY",
+        "proof_kind": "invariant",
+        "provenance": "deterministic_code",
+        "execution_stage": "runtime",
+        "assertion_owner_digest": "a" * 64,
+        "producer_version": "1",
+        "evidence_manifest_digest": "b" * 64,
+        "occurred_at": now,
+        "supersedes_id": None,
+        "reason_code": "ok",
+    }
+    records, links = [], []
+    for i in range(80):
+        tid, eid, inv_id, promo_id = f"entry-{i}", f"exec-{i}", uuid4(), uuid4()
+        obs_ids = [uuid4() for _ in range(5)]
+        records.extend(
+            TraceRecordRow(
+                **common,
+                id=oid,
+                record_type=TraceRecordType.OBSERVATION,
+                target_id=tid,
+                assertion_kind="check",
+                assertion_id=f"ledger.1.{j}",
+                result=TraceResult.PASS,
+                execution_id=eid,
+                causality=None,
+                parent_count=0,
+                score=Decimal("1"),
+                content_digest=f"{scope_id[:8]}-{i:04d}-obs-{j}".ljust(64, "0"),
+            )
+            for j, oid in enumerate(obs_ids)
+        )
+        records.extend(
+            (
+                TraceRecordRow(
+                    **common,
+                    id=inv_id,
+                    record_type=TraceRecordType.DECISION,
+                    target_id=tid,
+                    assertion_kind="invariant",
+                    assertion_id="ledger.1.inv",
+                    result=TraceResult.AUTHORITATIVE,
+                    execution_id=eid,
+                    causality=TraceCausality.DIRECT,
+                    parent_count=5,
+                    score=None,
+                    content_digest=f"{scope_id[:8]}-{i:04d}-inv".ljust(64, "0"),
+                ),
+                TraceRecordRow(
+                    **common,
+                    id=promo_id,
+                    record_type=TraceRecordType.DECISION,
+                    target_id=tid,
+                    assertion_kind="promotion",
+                    assertion_id="ledger.1.promo",
+                    result=TraceResult.AUTHORITATIVE,
+                    execution_id=eid,
+                    causality=TraceCausality.DIRECT,
+                    parent_count=1,
+                    score=None,
+                    content_digest=f"{scope_id[:8]}-{i:04d}-promo".ljust(64, "0"),
+                ),
+            )
+        )
+        links.extend(
+            [
+                *(
+                    TraceRecordParentRow(scope_kind=scope_kind, scope_id=scope_id, record_id=inv_id, parent_id=oid)
+                    for oid in obs_ids
+                ),
+                TraceRecordParentRow(scope_kind=scope_kind, scope_id=scope_id, record_id=promo_id, parent_id=inv_id),
+            ]
+        )
+
+    db.add_all(records)
+    await db.flush()
+    db.add_all(links)
+    await db.flush()
+    # Refresh stats disabled by test autovacuum so the trigger uses the trace indexes (#2627).
+    await db.execute(text("ANALYZE trace_records, trace_record_parents"))
+    t0 = time.perf_counter()
+    await db.execute(
+        text("SET CONSTRAINTS trace_records_validate_links, trace_record_parents_validate_links IMMEDIATE")
+    )
+    assert (time.perf_counter() - t0) * 1000.0 < 300.0

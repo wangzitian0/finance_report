@@ -290,6 +290,58 @@ async def test_manual_journal_api_attestation_and_legacy_rows(client: AsyncClien
     assert await _find_existing_entry(db, user_id=test_user.id, transaction_id=legacy.source_id) is None
 
 
+async def test_anchored_sink_failure_rollback_and_single_persistence_boundary(
+    db: AsyncSession, test_user, monkeypatch
+) -> None:
+    uid = test_user.id
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("injected ledger sink failure")
+
+    monkeypatch.setattr(anchored_posting, "_create_anchored_journal_entry", fail)
+    with pytest.raises(RuntimeError, match="injected ledger sink failure"):
+        await anchored_posting.submit_system_journal_entry(
+            db,
+            user_id=uid,
+            entry_date=date(2026, 7, 18),
+            memo="Atomic fault",
+            lines_data=lines_pair(uuid4(), uuid4(), "1.00"),
+            base_currency="SGD",
+            operation="fault-injection",
+        )
+    await db.rollback()
+    projection = trace_decision_projection(TraceScope.tenant(uid)).subquery()
+    assert await db.scalar(select(func.count()).select_from(projection)) == 0
+    assert await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == uid)) == 0
+
+    src_root = Path(__file__).parents[2] / "src"
+    buckets: dict[str, set[str]] = {"ctor": set(), "raw_create": set(), "raw_post": set(), "anchored": set()}
+    mapping = {
+        "JournalEntry": "ctor",
+        "JournalLine": "ctor",
+        "_create_anchored_journal_entry": "raw_create",
+        "_create_anchored_journal_entries": "raw_create",
+        "post_journal_entry": "raw_post",
+        "post_journal_entries": "raw_post",
+        "submit_anchored_journal_entry": "anchored",
+        "submit_anchored_journal_entries": "anchored",
+    }
+    for path in src_root.rglob("*.py"):
+        rel = path.relative_to(src_root).as_posix()
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call):
+                name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+                if name in mapping:
+                    buckets[mapping[name]].add(rel)
+    assert buckets["ctor"] == {"ledger/extension/repository.py"}
+    assert buckets["raw_create"] == {"ledger/extension/anchored_posting.py"}
+    assert buckets["raw_post"] == {"ledger/extension/anchored_posting.py", "routers/journal.py"}
+    assert "extraction/extension/review_queue.py" in buckets["anchored"]
+    model_txt = (src_root / "ledger" / "orm" / "journal.py").read_text()
+    mig_txt = (Path(__file__).parents[2] / "migrations/versions/0056_decision_anchored_journal_entries.py").read_text()
+    assert all(f not in model_txt and f not in mig_txt for f in ("decision_anchor_target", "decision_anchor_policy"))
+
+
 @pytest.mark.parametrize("change", ["user_override", "operator_default"])
 async def test_ledger_79_9_post_uses_the_base_currency_stored_on_the_draft(
     client: AsyncClient, db: AsyncSession, test_user, change: str

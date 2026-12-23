@@ -26,6 +26,12 @@ from src.reporting.extension.reporting_calc import income_bucket
 from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_fx_rates
 
 
+def test_income_bucket_maps_report_package_income_accounts() -> None:
+    assert income_bucket("Salary Income") == "salary" and income_bucket("Monthly Payroll") == "salary"
+    assert income_bucket("Annual Bonus") == "bonus" and income_bucket("Dividend Income") == "dividend"
+    assert income_bucket("Consulting Income") is None
+
+
 async def test_annualized_schedule_income_basis_and_mixed_currency(db: AsyncSession, test_user) -> None:
     salary, bonus, dividend, sgd_cash, usd_cash, usd_div = await seed_accounts(
         db,

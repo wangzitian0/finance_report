@@ -60,3 +60,11 @@ async def test_record_increment_writes_incremented_atomically(db) -> None:
         KEY.value,
         1,
     )
+
+
+async def test_rollback_leaves_neither_tally_nor_event(db) -> None:
+    user_id = uuid4()
+    await record_increment(db, user_id=user_id, key=KEY)
+    await db.flush()
+    await db.rollback()
+    assert int(await read_count(db, key=KEY, user_id=user_id)) == 0 and await _outbox_rows(db) == []

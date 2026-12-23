@@ -97,6 +97,31 @@ async def _parse_multicaliber(
         )
 
 
+@pytest.mark.parametrize(
+    ("header_closing", "review_expected"),
+    [
+        ("4837.55", True),
+        (COMPUTED_CLOSING, False),
+    ],
+    ids=["caliber-mismatch-goes-review", "caliber-matched-keeps-high"],
+)
+async def test_extraction_closing_balance_source_2_routing(tmp_path, header_closing, review_expected):
+    res = await _parse_multicaliber(
+        tmp_path,
+        header=_header_payload("2000.00", header_closing),
+        rows=_rows_payload(),
+    )
+    if review_expected:
+        assert res.balance_validated is False
+        assert res.confidence <= Decimal("0.80")
+        assert len(res.transactions) == len(ROWS)
+        assert res.review_reasons
+    else:
+        assert res.balance_validated is True
+        assert res.confidence >= Decimal("0.85")
+        assert res.review_reasons == ()
+
+
 async def test_extraction_3112_header_rows_discrepancy_emits_caliber_discrepancy_metric(tmp_path):
     with patch("src.extraction.extension.service.record_financial_invariant_violation") as record:
         res = await _parse_multicaliber(

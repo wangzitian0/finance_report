@@ -96,6 +96,28 @@ async def test_record_manual_valuation_supersedes_and_emits_outbox(db: AsyncSess
     )
 
 
+async def test_record_manual_valuation_rollback_is_atomic(db: AsyncSession, test_user):
+    user_id = test_user.id
+    await record_manual_valuation(
+        db,
+        user_id,
+        component_type="property_value",
+        liquidity_class="illiquid",
+        as_of=date(2026, 6, 1),
+        value=Decimal("500000"),
+        currency="SGD",
+        source="user-entry",
+    )
+    await db.flush()
+    await db.rollback()
+    assert (
+        (await db.execute(select(ManualValuationSnapshot).where(ManualValuationSnapshot.user_id == user_id)))
+        .scalars()
+        .all(),
+        await _outbox_rows(db),
+    ) == ([], [])
+
+
 async def test_record_override_resolvable_and_enqueues_event(db: AsyncSession, test_user):
     obs = await record_override(
         db, test_user.id, asset_identifier="AAPL", as_of=date(2026, 6, 1), price=Decimal("185.50"), currency="usd"

@@ -18,6 +18,10 @@ from src.reporting import PackageSectionContribution, build_personal_report_pack
 
 pytestmark = pytest.mark.no_db
 
+LINEAR_SMALL_CONTRIBUTIONS = 500
+LINEAR_CONTRIBUTIONS = 5000
+LINEAR_MAX_SCALE_RATIO = 25.0
+LINEAR_CEILING_SECONDS = 2.0
 ALL_SECTIONS = (
     "traceability_appendix",
     "balance_sheet",
@@ -78,6 +82,16 @@ def _journal(
         decision=dec,
     )
     return _contrib("ledger_command", secs, j, refs=j.input_refs, dec=dec)
+
+
+@contextmanager
+def _without_line_tracer():
+    tracer = sys.gettrace()
+    sys.settrace(None)
+    try:
+        yield
+    finally:
+        sys.settrace(tracer)
 
 
 async def test_reporting_package_traceability_5_structure_and_ordering() -> None:
@@ -162,3 +176,36 @@ async def test_reporting_package_traceability_5_structure_and_ordering() -> None
         and [d["identifier"] for d in assets_ledger["details"]] != assets_ledger["identifiers"]
     )
     assert lines["annualized_income_long_term.restricted_fair_value_total"]["anchor_count"] >= 1
+
+
+async def test_reporting_package_traceability_6_builder_is_linear_in_contributions() -> None:
+    small_contribs = tuple(
+        _journal(10000 + i, ((20000 + i, AccountType.ASSET, "1.00"),), ("balance_sheet",))
+        for i in range(LINEAR_SMALL_CONTRIBUTIONS)
+    )
+    contribs = tuple(
+        _journal(10000 + i, ((20000 + i, AccountType.ASSET, "1.00"),), ("balance_sheet",))
+        for i in range(LINEAR_CONTRIBUTIONS)
+    )
+    small_timings: list[float] = []
+    for _ in range(3):
+        with _without_line_tracer():
+            t0 = time.perf_counter()
+            await build_personal_report_package_traceability_payload(contributions=small_contribs)
+            small_timings.append(time.perf_counter() - t0)
+    large_timings: list[float] = []
+    for _ in range(3):
+        with _without_line_tracer():
+            t0 = time.perf_counter()
+            payload = await build_personal_report_package_traceability_payload(contributions=contribs)
+            large_timings.append(time.perf_counter() - t0)
+    assets = {line["line_id"]: line for line in payload["lines"]}["balance_sheet.total_assets"]
+    assert (
+        len(assets["ledger_anchor"]["details"]),
+        len(assets["ledger_anchor"]["identifiers"]),
+        assets["anchor_count"],
+    ) == (LINEAR_CONTRIBUTIONS, LINEAR_CONTRIBUTIONS, LINEAR_CONTRIBUTIONS)
+    small_best = min(small_timings)
+    large_best = min(large_timings)
+    assert large_best < LINEAR_CEILING_SECONDS
+    assert large_best / max(small_best, 1e-4) < LINEAR_MAX_SCALE_RATIO
