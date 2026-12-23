@@ -22,7 +22,10 @@ from tests.e2e._journey_helpers import (
 from tests.e2e.journey_checkpoint import checkpoint
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 
-EXPECTED_PATH = Path(__file__).resolve().parents[2] / "tests/fixtures/pdf/generated/gxs_statement_fixture_expected.json"
+EXPECTED_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "tests/fixtures/pdf/generated/gxs_statement_fixture_expected.json"
+)
 DISPOSITIONS = {
     "Interest Earned": ("income", "INTEREST"),
     "PayNow from ALVIN GOH": ("income", "OTHER_INCOME"),
@@ -70,7 +73,9 @@ async def test_gxs_browser_upload_to_saved_package(
     for row in expected["events"]:
         transaction = page.get_by_role(
             "button",
-            name=re.compile(re.escape(row["description"]) + ".*" + re.escape(row["date"]), re.S),
+            name=re.compile(
+                re.escape(row["description"]) + ".*" + re.escape(row["date"]), re.S
+            ),
         )
         await transaction.click()
         detail = page.get_by_text("Transaction Review", exact=True).locator("..")
@@ -82,14 +87,22 @@ async def test_gxs_browser_upload_to_saved_package(
             "The independent generated GXS fixture declares this economic meaning."
         )
         if intent not in created_types:
-            await page.get_by_role("button", name="+ Create counter account", exact=True).click()
+            await page.get_by_role(
+                "button", name="+ Create counter account", exact=True
+            ).click()
             dialog = page.get_by_role("dialog", name="New Account", exact=True)
-            await expect(dialog.get_by_label("Type *", exact=True)).to_have_value(intent.upper())
-            await dialog.get_by_placeholder("e.g., Cash on Hand").fill(f"Generated {intent.upper()}")
+            await expect(dialog.get_by_label("Type *", exact=True)).to_have_value(
+                intent.upper()
+            )
+            await dialog.get_by_placeholder("e.g., Cash on Hand").fill(
+                f"Generated {intent.upper()}"
+            )
             async with page.expect_response(
                 lambda r: "/api/accounts" in r.url and r.request.method == "POST"
             ) as pending:
-                await dialog.get_by_role("button", name="Create Account", exact=True).click()
+                await dialog.get_by_role(
+                    "button", name="Create Account", exact=True
+                ).click()
             assert (await pending.value).status == 201
             await expect(dialog).not_to_be_visible()
             await expect(detail).to_contain_text(row["date"])
@@ -99,13 +112,19 @@ async def test_gxs_browser_upload_to_saved_package(
                 ("Counter account", ""),
             ):
                 await expect(page.get_by_label(label)).to_have_value(val)
-            await expect(page.get_by_role("button", name="Confirm and Post", exact=True)).to_be_disabled()
+            await expect(
+                page.get_by_role("button", name="Confirm and Post", exact=True)
+            ).to_be_disabled()
             created_types.add(intent)
-        await page.get_by_label("Counter account").select_option(label=f"Generated {intent.upper()} · {intent.upper()}")
+        await page.get_by_label("Counter account").select_option(
+            label=f"Generated {intent.upper()} · {intent.upper()}"
+        )
         async with page.expect_response(
             lambda r: "/reviewed-dispositions" in r.url and r.request.method == "POST"
         ) as pending:
-            await page.get_by_role("button", name="Confirm and Post", exact=True).click()
+            await page.get_by_role(
+                "button", name="Confirm and Post", exact=True
+            ).click()
         assert (await pending.value).status == 200
         await expect(transaction).not_to_be_visible()
 
@@ -118,7 +137,11 @@ async def test_gxs_browser_upload_to_saved_package(
     await page.get_by_role("link", name="Return to statement review").first.click()
     await page.get_by_role("button", name="Approve", exact=True).click()
     async with page.expect_response(lambda r: "/approvals" in r.url) as pending:
-        await page.get_by_role("dialog").get_by_role("button", name="Approve", exact=True).click()
+        await (
+            page.get_by_role("dialog")
+            .get_by_role("button", name="Approve", exact=True)
+            .click()
+        )
     assert (await pending.value).status == 200
     checkpoint(record_property, "UC-13")
 
@@ -126,14 +149,38 @@ async def test_gxs_browser_upload_to_saved_package(
     assert entries_resp.status == 200
     entries = (await entries_resp.json())["items"]
     for txn in source["transactions"]:
-        effects = [e for e in entries if e["source_id"] == txn["id"] and e["status"] in {"posted", "reconciled"}]
+        effects = [
+            e
+            for e in entries
+            if e["source_id"] == txn["id"] and e["status"] in {"posted", "reconciled"}
+        ]
         assert len(effects) == 1 and effects[0]["decision_anchor_id"]
     checkpoint(record_property, "UC-13", "UC-21", "UC-26")
 
+    # The package is trusted once the owner has said what each account is (#3508): the two counter accounts, and
+    # the statement's own account, for which "bank account" was only the suggestion of the statement.
+    await page.goto(get_url("/settings?tab=accounts"))
+    await page.get_by_role("button", name="Review 3 accounts", exact=True).click()
+    natures = page.get_by_role("dialog", name="What are these accounts?", exact=True)
+    await natures.get_by_label("What is Generated INCOME?", exact=True).select_option(
+        "operating_income"
+    )
+    await natures.get_by_label("What is Generated EXPENSE?", exact=True).select_option(
+        "operating_expense"
+    )
+    await natures.get_by_role("button", name="Confirm 3 accounts", exact=True).click()
+    await expect(natures).not_to_be_visible()
+
     statement = expected["statement"]
-    await page.goto(get_url(f"/reports?tab=package&start={statement['period_start']}&end={statement['period_end']}"))
+    await page.goto(
+        get_url(
+            f"/reports?tab=package&start={statement['period_start']}&end={statement['period_end']}"
+        )
+    )
     await page.get_by_role("button", name="US-like", exact=True).click()
-    async with page.expect_response(lambda r: "/reports/package/snapshots" in r.url) as pending:
+    async with page.expect_response(
+        lambda r: "/reports/package/snapshots" in r.url
+    ) as pending:
         await page.get_by_role("button", name="Generate Snapshot", exact=True).click()
     generated = await pending.value
     assert generated.status == 200
@@ -146,8 +193,12 @@ async def test_gxs_browser_upload_to_saved_package(
         and document["input_manifest"]
     )
     assert all(item["decision_id"] for item in document["input_manifest"])
-    manifest_refs = {ref for item in document["input_manifest"] for ref in item["input_refs"]}
-    source_review_resp = await page.request.get(get_url(f"/api/statements/{statement_id}/review"))
+    manifest_refs = {
+        ref for item in document["input_manifest"] for ref in item["input_refs"]
+    }
+    source_review_resp = await page.request.get(
+        get_url(f"/api/statements/{statement_id}/review")
+    )
     assert source_review_resp.status == 200
     source_review = await source_review_resp.json()
     source_manifest = [
@@ -158,9 +209,12 @@ async def test_gxs_browser_upload_to_saved_package(
     assert (
         len(source_manifest) == 1
         and source_manifest[0]["target_kind"] == "statement_extraction_result"
-        and source_manifest[0]["target_version"] == source_review["source_result_digest"]
+        and source_manifest[0]["target_version"]
+        == source_review["source_result_digest"]
         and f"account:{source_review['account_id']}" in manifest_refs
-        and any(r.startswith("source_document:") for r in source_manifest[0]["input_refs"])
+        and any(
+            r.startswith("source_document:") for r in source_manifest[0]["input_refs"]
+        )
         and {f"journal_entry:{e['id']}" for e in entries} <= manifest_refs
     )
     snaps_list_resp = await page.request.get(get_url("/api/reports/package/snapshots"))
@@ -169,7 +223,9 @@ async def test_gxs_browser_upload_to_saved_package(
     await page.reload()
     await page.get_by_role("button", name="US-like", exact=True).click()
     await page.get_by_role("button", name="Reopen", exact=True).click()
-    await expect(page.get_by_text(f"Frozen snapshot {snapshot['id']}", exact=True)).to_be_visible()
+    await expect(
+        page.get_by_text(f"Frozen snapshot {snapshot['id']}", exact=True)
+    ).to_be_visible()
     for fmt in ("JSON", "CSV"):
         async with page.expect_download() as pending:
             await page.locator("button").filter(has_text=re.compile(f"^{fmt}$")).click()
@@ -188,9 +244,12 @@ async def test_gxs_browser_upload_to_saved_package(
     cf_summary = sections["cash_flow"]["summary"]
     assert (
         artifact["document"] == snapshot["document"]
-        and (artifact["start_date"], artifact["end_date"]) == (statement["period_start"], statement["period_end"])
-        and Decimal(sections["balance_sheet"]["total_assets"]) == Decimal(statement["closing_balance"])
-        and Decimal(cf_summary["beginning_cash"]) == Decimal(statement["opening_balance"])
+        and (artifact["start_date"], artifact["end_date"])
+        == (statement["period_start"], statement["period_end"])
+        and Decimal(sections["balance_sheet"]["total_assets"])
+        == Decimal(statement["closing_balance"])
+        and Decimal(cf_summary["beginning_cash"])
+        == Decimal(statement["opening_balance"])
         and Decimal(cf_summary["ending_cash"]) == Decimal(statement["closing_balance"])
         and Decimal(sections["income_statement"]["total_income"]) == income
         and Decimal(sections["income_statement"]["total_expenses"]) == expense
@@ -201,19 +260,27 @@ async def test_gxs_browser_upload_to_saved_package(
     with (tmp_path / "package.csv").open() as exported:
         rows = list(csv.DictReader(exported))
     expected_refs = "|".join(
-        sorted(f"{item['decision_id']}@{ref}" for item in document["input_manifest"] for ref in item["input_refs"])
+        sorted(
+            f"{item['decision_id']}@{ref}"
+            for item in document["input_manifest"]
+            for ref in item["input_refs"]
+        )
     )
     csv_amounts = {r["line_id"]: Decimal(r["amount"]) for r in rows if r["amount"]}
     assert (
         rows
         and all(r["input_decision_references"] == expected_refs for r in rows)
-        and {r["line_id"] for r in rows} == {ln["line_id"] for ln in sections["traceability_appendix"]["lines"]}
-        and csv_amounts["balance_sheet.total_assets"] == Decimal(statement["closing_balance"])
+        and {r["line_id"] for r in rows}
+        == {ln["line_id"] for ln in sections["traceability_appendix"]["lines"]}
+        and csv_amounts["balance_sheet.total_assets"]
+        == Decimal(statement["closing_balance"])
         and csv_amounts["income_statement.total_income"] == income
         and csv_amounts["income_statement.total_expenses"] == expense
     )
 
-    cutoff = (date.fromisoformat(statement["period_start"]) + timedelta(days=14)).isoformat()
+    cutoff = (
+        date.fromisoformat(statement["period_start"]) + timedelta(days=14)
+    ).isoformat()
     mid_resp = await page.request.get(
         get_url("/api/reports/package"),
         params={
@@ -229,7 +296,9 @@ async def test_gxs_browser_upload_to_saved_package(
         midperiod["sections"],
         [r for r in expected["events"] if r["date"] <= cutoff],
     )
-    mid_income = sum((Decimal(r["amount"]) for r in included if r["direction"] == "IN"), Decimal("0"))
+    mid_income = sum(
+        (Decimal(r["amount"]) for r in included if r["direction"] == "IN"), Decimal("0")
+    )
     mid_expense = sum(
         (Decimal(r["amount"]) for r in included if r["direction"] == "OUT"),
         Decimal("0"),
@@ -243,7 +312,9 @@ async def test_gxs_browser_upload_to_saved_package(
     checkpoint(record_property, "UC-40", "UC-42", "UC-45")
 
     income_line = next(
-        ln for ln in mid_sections["traceability_appendix"]["lines"] if ln["line_id"] == "income_statement.total_income"
+        ln
+        for ln in mid_sections["traceability_appendix"]["lines"]
+        if ln["line_id"] == "income_statement.total_income"
     )
     details_resp = await page.request.get(
         get_url("/api/reports/package/line-details"),
@@ -265,13 +336,19 @@ async def test_gxs_browser_upload_to_saved_package(
         and any(d["decision_id"] for d in income_details)
     )
     checkpoint(record_property, "UC-48")
-    source_detail_resp = await page.request.get(get_url(f"/api/statements/{statement_id}"))
+    source_detail_resp = await page.request.get(
+        get_url(f"/api/statements/{statement_id}")
+    )
     assert source_detail_resp.status == 200
     cash_account_id = (await source_detail_resp.json())["account_id"]
     accounts_resp = await page.request.get(get_url("/api/accounts?limit=100"))
     assert accounts_resp.status == 200
     income_account = next(
-        (acc for acc in (await accounts_resp.json())["items"] if acc["type"] == "INCOME"),
+        (
+            acc
+            for acc in (await accounts_resp.json())["items"]
+            if acc["type"] == "INCOME"
+        ),
         None,
     )
     assert cash_account_id and income_account is not None
@@ -299,7 +376,9 @@ async def test_gxs_browser_upload_to_saved_package(
     )
     assert draft_resp.status == 201
     draft_id = (await draft_resp.json())["id"]
-    post_resp = await page.request.post(get_url(f"/api/journal-entries/{draft_id}/postings"))
+    post_resp = await page.request.post(
+        get_url(f"/api/journal-entries/{draft_id}/postings")
+    )
     assert post_resp.status == 200
     live_inc_resp = await page.request.get(
         get_url("/api/reports/income-statement"),
@@ -310,12 +389,21 @@ async def test_gxs_browser_upload_to_saved_package(
         },
     )
     assert live_inc_resp.status == 200
-    assert Decimal(str((await live_inc_resp.json())["total_income"])) == income + Decimal("1.00")
-    recheck_snap_resp = await page.request.get(get_url(f"/api/reports/package/snapshots/{snapshot['id']}"))
-    assert recheck_snap_resp.status == 200 and (await recheck_snap_resp.json())["document"] == snapshot["document"]
+    assert Decimal(
+        str((await live_inc_resp.json())["total_income"])
+    ) == income + Decimal("1.00")
+    recheck_snap_resp = await page.request.get(
+        get_url(f"/api/reports/package/snapshots/{snapshot['id']}")
+    )
+    assert (
+        recheck_snap_resp.status == 200
+        and (await recheck_snap_resp.json())["document"] == snapshot["document"]
+    )
     for fmt in ("json", "csv"):
         exp_recheck = await page.request.get(
-            get_url(f"/api/reports/package/snapshots/{snapshot['id']}/exports?format={fmt}")
+            get_url(
+                f"/api/reports/package/snapshots/{snapshot['id']}/exports?format={fmt}"
+            )
         )
         assert exp_recheck.status == 200
         assert (await exp_recheck.body()) == (tmp_path / f"package.{fmt}").read_bytes()
