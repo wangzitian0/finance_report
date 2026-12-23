@@ -1,9 +1,11 @@
 """Entering something again after its journal entry was voided.
 
-A decision authorizes at most one live entry. A void entry no longer holds the decision, so the same
-manual entry, the same category, and a derived opening balance can all be posted again.
+A decision authorizes at most one live entry. A void entry no longer holds the decision, so a person can
+enter the same manual entry, category or opening balance again. No approval brings back by itself an entry
+that a person voided.
 """
 
+import asyncio
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -77,6 +79,28 @@ async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, d
     assert third not in {first, second}
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-5.00")
+
+
+async def test_two_identical_creations_after_a_void_both_answer_with_one_entry(client: AsyncClient, db, test_user):
+    bank = Account(user_id=test_user.id, name="Bank", type=AccountType.ASSET, currency="SGD")
+    spend = Account(user_id=test_user.id, name="Dining", type=AccountType.EXPENSE, currency="SGD")
+    db.add_all([bank, spend])
+    await db.commit()
+    lines = [
+        {"account_id": str(account.id), "direction": direction, "amount": "5.00", "currency": "SGD"}
+        for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
+    ]
+    for day in range(1, 6):
+        body = {"entry_date": f"2025-01-0{day}", "memo": "Coffee", "rationale": "First note", "lines": lines}
+        first = (await client.post("/journal-entries", json=body)).json()["id"]
+        assert (await client.post(f"/journal-entries/{first}/postings")).status_code == 200
+        await _void(client, first)
+        again = {**body, "rationale": "Another note"}
+
+        responses = await asyncio.gather(*(client.post("/journal-entries", json=again) for _ in range(2)))
+
+        assert [r.status_code for r in responses] == [201, 201], [r.text for r in responses]
+        assert responses[0].json()["id"] == responses[1].json()["id"]
 
 
 async def test_a_deleted_draft_can_be_entered_again_with_another_note(client: AsyncClient, db, test_user):
@@ -210,11 +234,11 @@ async def test_a_run_posted_leg_can_be_voided_and_then_approved(client: AsyncCli
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
-@pytest.mark.parametrize("set_again_by_hand", [False, True], ids=["posted-by-approval", "set-again-by-user"])
-async def test_a_voided_opening_balance_does_not_block_the_next_statement(
+@pytest.mark.parametrize("set_again_by_hand", [False, True], ids=["stays-removed", "set-again-by-user"])
+async def test_a_voided_opening_balance_is_only_set_again_by_the_user(
     client: AsyncClient, db, test_user, monkeypatch, set_again_by_hand
 ):
-    """The next statement needs the account's opening balance: approval posts it again, or the user set it."""
+    """The next statement is approved either way. Approval does not post the voided balance again."""
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     user_id = test_user.id
     bank = await create_statement_account(db, user_id, "Opening Bank")
@@ -224,8 +248,7 @@ async def test_a_voided_opening_balance_does_not_block_the_next_statement(
     )
     await _correct(client, january_txn, "DINING")
     await _approve(client, january)
-    opening = JournalEntry.memo.startswith("Opening balance")
-    [(opening_id, _)] = await _live_entries(db, opening)
+    [(opening_id, _)] = await _live_entries(db, JournalEntry.memo.startswith("Opening balance"))
     await _void(client, opening_id)
     if set_again_by_hand:
         response = await client.post(
@@ -239,10 +262,114 @@ async def test_a_voided_opening_balance_does_not_block_the_next_statement(
 
     await _approve(client, february)
 
-    [(again_id, _)] = await _live_entries(db, JournalEntry.memo.startswith("Opening balance"))
-    assert again_id != opening_id
-    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("65.00")
+    live = await _live_entries(db, JournalEntry.memo.startswith("Opening balance"))
     positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
-    assert [(p.journal_entry_id, p.amount, p.state) for p in positions if p.account_id == bank_id] == [
-        (again_id, Decimal("100.00"), "authoritative")
-    ]
+    initialized = [(p.amount, p.state) for p in positions if p.account_id == bank_id]
+    if set_again_by_hand:
+        assert len(live) == 1 and live[0][0] != opening_id
+        assert initialized == [(Decimal("100.00"), "authoritative")]
+        assert await calculate_account_balance(db, bank_id, user_id) == Decimal("65.00")
+    else:
+        assert live == [] and initialized == []
+        assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-35.00")
+
+
+async def _gap_entries(db: AsyncSession) -> list[tuple]:
+    return await _live_entries(db, JournalEntry.memo.startswith("Unexplained statement gap"))
+
+
+@pytest.mark.parametrize(
+    "entered_by_hand,february_uploaded_again",
+    [(False, False), (True, False), (True, True)],
+    ids=["left-open", "explained-by-hand", "february-uploaded-again"],
+)
+async def test_a_voided_gap_adjustment_is_not_posted_again(
+    client: AsyncClient, db, test_user, monkeypatch, entered_by_hand, february_uploaded_again
+):
+    """January closes at 70 and February opens at 60: approval posts the missing 10 as a gap adjustment."""
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Gap Bank")
+    bank_id = bank.id
+    spend = Account(user_id=user_id, name="Found", type=AccountType.EXPENSE, currency="SGD")
+    db.add(spend)
+    await db.commit()
+    spend_id = spend.id
+    statements = {}
+    for month, opening, closing, amount in ((1, "100.00", "70.00", "30.00"), (2, "60.00", "55.00", "5.00")):
+        statement_id, txn_id = await _statement(
+            db, user_id, bank_id, f"hash_gap_{month}", month, opening, closing, "Lunch", amount
+        )
+        statements[month] = statement_id
+        await _correct(client, txn_id, "DINING")
+        await _approve(client, statement_id)
+    [(gap_id, _)] = await _gap_entries(db)
+    await _void(client, gap_id)
+    if entered_by_hand:
+        lines = [
+            {"account_id": str(account), "direction": direction, "amount": "10.00", "currency": "SGD"}
+            for account, direction in ((spend_id, "DEBIT"), (bank_id, "CREDIT"))
+        ]
+        created = await client.post(
+            "/journal-entries", json={"entry_date": "2025-02-01", "memo": "The missing 10", "lines": lines}
+        )
+        assert (await client.post(f"/journal-entries/{created.json()['id']}/postings")).status_code == 200
+    if february_uploaded_again:
+        assert (await client.delete(f"/statements/{statements[2]}")).status_code == 204
+        again, again_txn = await _statement(
+            db, user_id, bank_id, "hash_gap_2_again", 2, "60.00", "55.00", "Lunch again", "5.00"
+        )
+        await _correct(client, again_txn, "DINING")
+        await _approve(client, again)
+    march, march_txn = await _statement(db, user_id, bank_id, "hash_gap_3", 3, "55.00", "50.00", "Cafe", "5.00")
+    await _correct(client, march_txn, "DINING")
+
+    await _approve(client, march)
+
+    assert await _gap_entries(db) == []
+    expected = Decimal("50.00") if entered_by_hand else Decimal("60.00")
+    assert await calculate_account_balance(db, bank_id, user_id) == expected
+
+
+async def test_a_gap_adjustment_that_the_system_replaced_comes_back(client: AsyncClient, db, test_user, monkeypatch):
+    """March arrives before February, then February is removed again: the January-March gap returns."""
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Returning Gap Bank")
+    bank_id = bank.id
+    statements = {}
+    for month, opening, closing, amount in (
+        (1, "100.00", "70.00", "30.00"),
+        (3, "55.00", "50.00", "5.00"),
+        (2, "60.00", "55.00", "5.00"),
+    ):
+        statement_id, txn_id = await _statement(
+            db, user_id, bank_id, f"hash_back_{month}", month, opening, closing, "Lunch", amount
+        )
+        statements[month] = statement_id
+        await _correct(client, txn_id, "DINING")
+        await _approve(client, statement_id)
+    [(with_february, _)] = await _gap_entries(db)
+
+    assert (await client.delete(f"/statements/{statements[2]}")).status_code == 204
+
+    [(returned, _)] = await _gap_entries(db)
+    assert returned != with_february
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("50.00")
+
+
+async def test_a_repeated_approval_posts_no_voided_row(client: AsyncClient, db, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Twice Bank")
+    bank_id = bank.id
+    statement_id, txn_id = await _statement(db, user_id, bank_id, "hash_twice", 1, "100.00", "70.00", "Lunch", "30.00")
+    await _correct(client, txn_id, "DINING")
+    await _approve(client, statement_id)
+    [(entry_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
+    await _void(client, entry_id)
+
+    await _approve(client, statement_id)
+
+    assert await _live_entries(db, JournalEntry.source_id == txn_id) == []
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("100.00")
