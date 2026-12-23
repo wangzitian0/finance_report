@@ -232,7 +232,9 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
     # What the statement heuristic picked is only a suggestion.
     suggestions = {
         (a.name, a.currency): a.suggested_nature.value
-        for a in (await db.execute(select(Account).where(Account.user_id == uid, Account.code.like("AUTO-%")))).scalars()
+        for a in (
+            await db.execute(select(Account).where(Account.user_id == uid, Account.code.like("AUTO-%")))
+        ).scalars()
         if a.suggested_nature is not None
     }
     assert suggestions == {
