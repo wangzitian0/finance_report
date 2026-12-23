@@ -71,7 +71,6 @@ export const API_OPERATIONS = {
   "list_pending_review_statements_pending_review_get": { method: "GET", path: "/api/statements/pending-review" },
   "list_personal_report_package_line_details_reports_package_line_details_get": { method: "GET", path: "/api/reports/package/line-details" },
   "list_personal_report_package_manifest_entries_reports_package_manifest_entries_get": { method: "GET", path: "/api/reports/package/manifest-entries" },
-  "list_personal_report_package_policy_decisions_reports_package_policy_decisions_get": { method: "GET", path: "/api/reports/package/policy-decisions" },
   "list_personal_report_package_snapshots_reports_package_snapshots_get": { method: "GET", path: "/api/reports/package/snapshots" },
   "list_processing_pending_reconciliation_transfers_pending_get": { method: "GET", path: "/api/reconciliation/transfers/pending" },
   "list_statement_coverage_statements_coverage_get": { method: "GET", path: "/api/statements/coverage" },

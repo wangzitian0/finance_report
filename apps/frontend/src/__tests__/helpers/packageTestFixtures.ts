@@ -1,5 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React, { type ReactNode } from "react";
 import { expect, vi } from "vitest";
 import type { InvestmentPerformanceReportSchedule, PersonalDataQualityHealthResponse, PortfolioHolding, WorkflowEventListResponse, WorkflowStatusResponse } from "@/lib/types";
@@ -76,20 +78,6 @@ const withIds = <T extends { identifiers: string[] }>(a: T, ids: string[]) => ({
     review_state: "current_authoritative_decision", decision_id: PKG_IDS.decision, reason_code: null,
   })),
 });
-const policyAnchor = (anchor_type: string, source_system: string, source_id: string, description: string) => ({ anchor_id: `${anchor_type}:${source_id}`, anchor_type, source_system, source_id, description });
-const defaultPolicy = {
-  result_id: `policy-result:personal_us_gaap_like:${D0}:${D1}:fixture`, framework_id: "personal_us_gaap_like",
-  matrix_version: "1.0", report_period_start: D0, report_period_end: D1, generated_at: D1, required_statements: ["balance_sheet"],
-  decisions: [{
-    domain: "listed_security", recognition: "O", measurement: "Q", classification: "Marketable investment asset.", presentation: "US", disclosure: "P",
-    line_mappings: { balance_sheet: "assets.marketable_securities" }, evidence_anchors: [policyAnchor("atomic_position", "atomic_positions", "abc", "H")],
-    provenance: "deterministic_matrix", review_state: "accepted", policy_field_name: "framework_policy_decision", accepted_value: "listed_security",
-  }],
-  gaps: [{
-    code: "unsupported_policy_domain", fact_id: "atomic_position:private-token", domain: "unsupported", instrument_type: "other",
-    blocker: true, reason: "N", remediation: "A", evidence_anchors: [policyAnchor("atomic_position", "atomic_positions", "private-token", "T")],
-  }],
-};
 const anc = (s: string, k: string, t: string[], ids: string[]) => withIds({ state: s, [k]: t, identifier_fields: ["ids"], identifiers: [] as string[] }, ids);
 const defaultAppendix = {
   section_id: "traceability_appendix", label: "Traceability Appendix", status: "ready",
@@ -109,25 +97,26 @@ const defaultAppendix = {
   ],
   completeness_warnings: [{ code: "manual_only_source", label: "Manual-only source coverage", applies_to_sections: ["balance_sheet"], state: "explicit_manual_input_required" }],
 };
-export function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknown = defaultAppendix, lifecycle: "preview" | "frozen" = "preview", snapshotId: string | null = null) {
+const US = "personal_us_gaap_like", HK = "personal_hkfrs_like";
+export function makePackageDoc(r = makeReadiness(), frameworkId = US, t: unknown = defaultAppendix, lifecycle: "preview" | "frozen" = "preview", snapshotId: string | null = null) {
   return {
-    schema_version: "2" as const, lifecycle, snapshot_id: snapshotId, package_decision_id: lifecycle === "frozen" ? u("8") : null,
+    schema_version: "3" as const, lifecycle, snapshot_id: snapshotId, package_decision_id: lifecycle === "frozen" ? u("8") : null,
     generated_at: T1, frozen_at: lifecycle === "frozen" ? T1 : null, package_id: P_ID,
     status: (r as { blocking_count: number }).blocking_count === 0 ? "trusted" : "draft",
-    context: { framework_id: p.framework_id, start_date: D0, end_date: D1, as_of_date: D1, currency: "SGD" },
+    context: { framework_id: frameworkId, start_date: D0, end_date: D1, as_of_date: D1, currency: "SGD" },
     contract: {
       package_id: P_ID, version: "1.0", period_semantics: { decimal_serialization: "string" },
-      supported_frameworks: ["personal_us_gaap_like", "personal_hkfrs_like"], selected_framework_id: p.framework_id,
+      supported_frameworks: ["personal_us_gaap_like", "personal_hkfrs_like"], selected_framework_id: frameworkId,
       sections: [
         ["balance_sheet", "Balance Sheet"], ["income_statement", "Income Statement"], ["cash_flow", "Cash Flow"], ["investment_performance", "Investment Performance"],
         ["annualized_income_long_term", "Annualized Income & Long-Term Compensation"], ["notes", "Notes & Disclosures"], ["traceability_appendix", "Traceability Appendix"],
       ].map(([section_id, label]) => ({ section_id, label, owner_domain: "reporting", status: "ready" })),
       export_contract: {
         formats: ["json", "csv"],
-        csv_columns: ["package_id", "section_id", "line_id", "label", "amount", "currency", "source_state", "selected_framework_id", "framework_policy_result_id", "framework_policy_matrix_version", "evidence_bundle_references"],
+        csv_columns: ["package_id", "section_id", "line_id", "label", "amount", "currency", "source_state", "selected_framework_id", "evidence_bundle_references"],
       },
     },
-    readiness: r, framework_policy: p,
+    readiness: r,
     input_manifest: [{
       decision_id: PKG_IDS.decision, input_refs: [`journal_entry:${PKG_IDS.entry}`], target_kind: "journal_command", target_id: `statement-transaction:${PKG_IDS.stmt}`,
       target_version: "fixture-v1", assertion_kind: "promotion", assertion_id: "reviewed_statement_posting", assertion_version: "1", authority_tier: "CODE-ONLY",
@@ -159,15 +148,13 @@ export function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknow
     },
   };
 }
-function makePackagePreview(r = makeReadiness(), p = defaultPolicy, t: unknown = defaultAppendix) {
-  const { snapshot_id: _s, package_decision_id: _d, frozen_at: _f, input_manifest: _m, ...prev } = makePackageDoc(r, p, t);
+function makePackagePreview(r = makeReadiness(), frameworkId = US, t: unknown = defaultAppendix) {
+  const { snapshot_id: _s, package_decision_id: _d, frozen_at: _f, input_manifest: _m, ...prev } = makePackageDoc(r, frameworkId, t);
   const { operating: _o, investing: _i, financing: _fi, ...cf } = prev.sections.cash_flow;
   const full = t as { lines: Array<Record<string, unknown>> };
   const pa = (a: Record<string, unknown>) => { const { identifiers: _ids, details, ...s } = a; return { ...s, detail_count: Array.isArray(details) ? details.length : 0 }; };
-  const anchors = [...p.decisions, ...p.gaps].flatMap((i) => i.evidence_anchors ?? []);
   return {
     ...prev, status: "draft",
-    framework_policy: { ...p, decision_count: p.decisions.length, evidence_reference_count: new Set(anchors.map((a) => `${a.anchor_type}:${a.source_id}`)).size, decisions: p.decisions.slice(0, 25) },
     sections: {
       ...prev.sections, cash_flow: { ...cf, operating: [], investing: [], financing: [], lineage_summary: { event_count: 0, classified_event_count: 0, unclassified_event_count: 0, opening_stock_event_count: 0 } },
       traceability_appendix: { ...full, lines: full.lines.map((l) => ({ ...l, source_anchor: pa(l.source_anchor as Record<string, unknown>), ledger_anchor: pa(l.ledger_anchor as Record<string, unknown>) })) },
@@ -177,7 +164,7 @@ function makePackagePreview(r = makeReadiness(), p = defaultPolicy, t: unknown =
 const defaultSnapshot = {
   id: "snap-001", package_id: P_ID, status: "trusted", framework_id: "personal_us_gaap_like", start_date: D0, end_date: D1, as_of_date: D1, currency: "SGD",
   readiness_state: "ready", is_latest: true, created_at: T1,
-  document: makePackageDoc(makeReadiness({ state: "ready", label: "Ready", blocking_count: 0, blockers: [] }), defaultPolicy, defaultAppendix, "frozen", "snap-001"),
+  document: makePackageDoc(makeReadiness({ state: "ready", label: "Ready", blocking_count: 0, blockers: [] }), US, defaultAppendix, "frozen", "snap-001"),
 };
 const defaultLineage = {
   anchor: { id: "n5", node_kind: "ledger_line", entity_type: "journal_line", entity_id: PKG_IDS.line, properties: {} },
@@ -192,16 +179,15 @@ const defaultLineage = {
   ].map(([id, relation, direction, depth, from_node_id, to_node_id]) => ({ id, relation, direction, depth, from_node_id, to_node_id, properties: {} })),
   blockers: [], max_depth: 6,
 };
-type RouterOpts = { r?: ReturnType<typeof makeReadiness>; p?: typeof defaultPolicy; t?: unknown; lin?: unknown; snaps?: unknown[]; gen?: unknown };
-function createPackageRouter({ r = makeReadiness(), p = defaultPolicy, t = defaultAppendix, lin = defaultLineage, snaps = [defaultSnapshot], gen = defaultSnapshot }: RouterOpts = {}) {
+type RouterOpts = { r?: ReturnType<typeof makeReadiness>; t?: unknown; lin?: unknown; snaps?: unknown[]; gen?: unknown };
+function createPackageRouter({ r = makeReadiness(), t = defaultAppendix, lin = defaultLineage, snaps = [defaultSnapshot], gen = defaultSnapshot }: RouterOpts = {}) {
   return (path: string, opts?: RequestInit) => {
     if (path === "/api/reports/package/snapshots" && opts?.method === "POST") return gen instanceof Error ? Promise.reject(gen) : Promise.resolve(gen);
     if (path === "/api/reports/package/snapshots") return Promise.resolve(snaps);
     if (path === "/api/reports/package/snapshots/snap-001") return Promise.resolve(gen);
-    if (path.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(r, p, t));
+    if (path.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(r, US, t));
     if (path.startsWith("/api/reports/package/")) {
       const url = new URL(path, "http://x"), limit = Number(url.searchParams.get("limit")), offset = Number(url.searchParams.get("offset"));
-      if (url.pathname.endsWith("/policy-decisions")) return Promise.resolve({ total: p.decisions.length, limit, offset, decisions: p.decisions.slice(offset, offset + limit) });
       if (url.pathname.endsWith("/manifest-entries")) {
         const entries = makePackageDoc().input_manifest;
         return Promise.resolve({ total: entries.length, limit, offset, entries: entries.slice(offset, offset + limit) });
@@ -265,10 +251,6 @@ export async function assertLineageTriggers(triggers: (string | HTMLElement)[], 
   }
 }
 
-const pkgManyDec = (n: number) => Array.from({ length: n }, (_u, i) => ({
-  ...defaultPolicy.decisions[0], evidence_anchors: [policyAnchor("journal_line", "canonical_ledger", `line-${i}`, "A")],
-  line_mappings: { ...defaultPolicy.decisions[0].line_mappings, balance_sheet: `assets.line_${i}` },
-}));
 const pkgClosedAudit = (x: string | RegExp) => {
   const d = screen.getAllByText(x).map((n) => n.closest("details")).find((c): c is HTMLDetailsElement => c instanceof HTMLDetailsElement && Boolean(within(c).queryByText(/audit details/i)));
   if (!d) throw new Error(`Missing closed audit: ${x}`);
@@ -278,11 +260,6 @@ const pkgMonthlySnap = () => ({
   ...defaultSnapshot, start_date: "2025-03-01", end_date: "2025-03-31", as_of_date: "2025-04-01",
   document: { ...defaultSnapshot.document, context: { ...defaultSnapshot.document.context, start_date: "2025-03-01", end_date: "2025-03-31", as_of_date: "2025-04-01" } },
 });
-const pkgHkPolicy = () => ({ ...defaultPolicy, result_id: "policy-result:personal_hkfrs_like:2025-05-20:2026-05-20:fixture", framework_id: "personal_hkfrs_like", decisions: [], gaps: [] });
-const pkgOtherPolicy = () => {
-  const other = { ...defaultPolicy.decisions[0], domain: "personal_income" as const, classification: "Other income", line_mappings: { ...defaultPolicy.decisions[0].line_mappings, income_statement: "income.other" } };
-  return { ...defaultPolicy, decisions: [{ ...defaultPolicy.decisions[0], domain: "manual_private_asset", classification: "Private asset.", review_state: "pending_review" }, ...[1, 2, 3].map((i) => ({ ...other, evidence_anchors: [policyAnchor("journal_line", "canonical_ledger", String(i), "L")] }))] };
-};
 const SCOPE_EXCLUDED = [exclHolding("real_estate", "1200000.00", "650000.00", "550000.00"), exclHolding("restricted_comp", "42000.00", "0.00", "42000.00")];
 const pkgScopeSections = () => {
   const sec = makePackageDoc().sections, bal = { ...sec.balance_sheet, currency: "SGD", total_assets: "20360.65", total_liabilities: "0.00", excluded_holdings: SCOPE_EXCLUDED };
@@ -757,18 +734,17 @@ export async function assertPkgGateTocLeapScope(api: AnyMock & { mock: { calls: 
     await pkgFw(); expect(txt("Liquid net worth", (await fHdg("Balance Sheet", 2)).closest("section")!)).toBeInTheDocument();
     for (const r of ["/readiness", "/framework-policy", "/annualized-income-schedule", "/traceability"]) expect(api.mock.calls.some(([p]) => String(p).includes(r))).toBe(false);
     noAll(["framework_selection", "report_readiness", "source_trust_summary", "framework_policy_result"]);
-    pkgClosedAudit("policy-result:personal_us_gaap_like:2025-05-20:2026-05-20:fixture"); clkTxt("Reporting basis audit details"); await see("assets.marketable_securities");
   });
   api.mockImplementation(createPackageRouter() as never); setTestUrl("/reports?tab=package&period=1M&end=2024-02-29");
   await withPkg(Page, async () => {
-    await fHdg("Reporting Basis");
+    await fHdg("Report Readiness");
     const dated = (e: string) => api.mock.calls.map(([p]) => String(p)).filter((p) => p.includes(`end_date=${e}`));
     expDates(dated("2024-02-29")[0], "2024-02-29", "2024-02-01");
     clk("Previous period"); await waitFor(() => expect(dated("2024-01-31").length).toBeGreaterThan(0)); expDates(dated("2024-01-31")[0], "2024-01-31", "2024-01-01");
     clk("Next period"); clk("Next period"); await waitFor(() => expect(dated("2024-03-31").length).toBeGreaterThan(0)); expDates(dated("2024-03-31")[0], "2024-03-31", "2024-03-01");
     act(() => setTestUrl("/reports?tab=package&end=2026-04-30")); await waitFor(() => expect(dated("2026-04-30")).toHaveLength(1)); expDates(dated("2026-04-30")[0], "2026-04-30", "2025-05-01");
     const toc = screen.getByRole("navigation", { name: "Report package table of contents" });
-    for (const [l, h] of [["Report Readiness", "#package-readiness"], ["Authority Coverage", "#package-input-manifest"], ["Reporting Basis", "#package-framework-policy"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
+    for (const [l, h] of [["Report Readiness", "#package-readiness"], ["Authority Coverage", "#package-input-manifest"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
   });
 }
 export async function assertPkgSnapshotsExports(api: AnyMock, dl: AnyMock & { mockResolvedValue: (v: unknown) => unknown; mockRejectedValueOnce: (e: unknown) => unknown }, track: unknown, eventName: string, Page: React.ComponentType) {
@@ -791,26 +767,27 @@ export async function assertPkgSnapshotsExports(api: AnyMock, dl: AnyMock & { mo
   } finally { restore(); }
 }
 export async function assertPkgHkAbortGuard(api: AnyMock, Page: React.ComponentType) {
-  const sigs: AbortSignal[] = [], res: Array<() => void> = [], hk = pkgHkPolicy();
+  const sigs: AbortSignal[] = [], res: Array<() => void> = [], hkReady = makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] });
   api.mockImplementation(((p: string, o?: RequestInit) => {
     if (p.startsWith("/api/reports/package?") && !p.includes("framework_id=")) return Promise.resolve(makePackagePreview());
     if (p === "/api/reports/package/snapshots") return Promise.resolve([defaultSnapshot]);
     if (p.startsWith("/api/reports/package?framework_id=personal_us_gaap_like")) { if (o?.signal) sigs.push(o.signal); return new Promise((r) => { res.push(() => r(makePackagePreview())); }); }
-    if (p.startsWith("/api/reports/package?framework_id=personal_hkfrs_like")) return Promise.resolve(makePackagePreview(makeReadiness(), hk));
+    if (p.startsWith("/api/reports/package?framework_id=personal_hkfrs_like")) return Promise.resolve(makePackagePreview(hkReady, HK));
     return Promise.reject(new Error(`Unexpected ${p}`));
   }) as never);
   render(React.createElement(Page)); await pkgFw("US-like"); await waitFor(() => expect(sigs.length).toBeGreaterThan(0));
   await pkgFw("HK-like"); await waitFor(() => expect(sigs.every((s) => s.aborted)).toBe(true));
-  expect((await fAllTxt("policy-result:personal_hkfrs_like:2025-05-20:2026-05-20:fixture")).length).toBeGreaterThanOrEqual(1);
-  expect(txt("HK-like selected for this package.")).toBeInTheDocument(); pkgClosedAudit("personal_hkfrs_like"); pkgClosedAudit("none");
+  await see("Current package state is generated.");
+  expect(txt("HK-like selected for this package.")).toBeInTheDocument(); pkgClosedAudit("personal_hkfrs_like");
   await act(async () => { res.forEach((r) => r()); });
-  expect(screen.queryByText("policy-result:personal_us_gaap_like:2025-05-20:2026-05-20:fixture")).not.toBeInTheDocument();
+  expect(txt("Current package state is generated.")).toBeInTheDocument();
+  expect(screen.queryByText("2 blockers must be resolved before package output is trusted.")).not.toBeInTheDocument();
 }
 export async function assertPkgStandardPreselect(api: AnyMock & { mock: { calls: unknown[][] } }, Page: React.ComponentType) {
   const base = createPackageRouter();
   api.mockImplementation(((p: string, o?: RequestInit) => {
     if (p === "/api/users/me/settings/reporting-standard") return Promise.resolve({ reporting_standard: "personal_hkfrs_like" });
-    if (p.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(makeReadiness(), pkgHkPolicy()));
+    if (p.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(makeReadiness(), HK));
     return base(p, o);
   }) as never);
   await withMount(React.createElement(Page), async () => {
@@ -828,17 +805,15 @@ export async function assertPkgSectionsAndAudit(api: AnyMock, Page: React.Compon
     expect(hdg("Authority Coverage").compareDocumentPosition(hdg("Traceability Summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     hasAny(["2 blockers must be resolved before package output is trusted.", "Pending source review", "1 decisions", "SGD 100,000", "SGD 22,500", "ACME", "SHOP-RSU", "SGD 12,500", "exclude_restricted_holdings", "Basis of Preparation", "Valuation Basis", "manual_valuation_snapshots", "json, csv", "string", "4 evidence anchors", "Salary"]);
     expect(txt("Export audit details").closest("details")).toHaveClass("print:hidden");
-    for (const a of ["Framework Policy Result", "unsupported_policy_domain", "pending_review", "balance_sheet.total_assets", "static_contract_note", "manual_only_source"]) pkgClosedAudit(a);
-    for (const sum of ["Readiness audit details", "Authority manifest audit details", "Reporting basis audit details", "Traceability audit details", "Export audit details"]) {
+    for (const a of ["pending_review", "balance_sheet.total_assets", "static_contract_note", "manual_only_source"]) pkgClosedAudit(a);
+    for (const sum of ["Readiness audit details", "Authority manifest audit details", "Traceability audit details", "Export audit details"]) {
       const d = txt(sum).closest("details"); expect(d).not.toHaveAttribute("open"); clkTxt(sum); expect(d).toHaveAttribute("open");
     }
     await see(new RegExp(`${PKG_IDS.decision} journal_command:statement-transaction:${PKG_IDS.stmt}@fixture-v1`));
   });
-  api.mockImplementation(createPackageRouter({ r: makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] }), p: pkgOtherPolicy(), t: { ...defaultAppendix, status: "pending_review" } }) as never);
+  api.mockImplementation(createPackageRouter({ r: makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] }), t: { ...defaultAppendix, status: "pending_review" } }) as never);
   await withPkg(Page, async () => {
-    await see("Current package state is generated."); const basis = hdg("Reporting Basis").closest("section")!;
-    expect(within(basis).getAllByText("Personal Income")).toHaveLength(1); expect(txt("3 items", basis)).toBeInTheDocument();
-    expect(txt("Pending Review", txt("Manual Private Asset").closest("article")!)).toBeInTheDocument();
+    await see("Current package state is generated.");
     expect(within(hdg("Traceability Summary").closest("section")!).queryByText("pending_review")).not.toBeInTheDocument();
   });
 }
@@ -911,34 +886,20 @@ export async function assertPkgLineageAndMapping(api: ApiCalls, Page: React.Comp
     });
   }
 }
-export async function assertPkgPolicyPaging(api: ApiCalls, Page: React.ComponentType) {
-  const p30 = { ...defaultPolicy, decisions: pkgManyDec(30) };
-  api.mockImplementation(createPackageRouter({ p: p30 }) as never);
+/** The package that main froze as version 2, before the policy matrix was removed (#3508). */
+export async function assertPkgFrozenVersion2(api: ApiCalls, Page: React.ComponentType) {
+  const frozen = JSON.parse(readFileSync(resolve(__dirname, "../../../../backend/tests/fixtures/frozen_package_v2/trusted_us.json"), "utf-8"));
+  const snapshot = frozen.json_export;
+  expect(snapshot.document.schema_version).toBe("2");
+  const base = createPackageRouter({ snaps: [snapshot] });
+  api.mockImplementation(((p: string, o?: RequestInit) => (p === `/api/reports/package/snapshots/${snapshot.id}` ? Promise.resolve(snapshot) : base(p, o))) as never);
   await withPkg(Page, async () => {
-    await fHdg("Reporting Basis");
-    expect(txt("Showing 25 of 30 decisions. The reporting basis audit details list all of them.")).toBeInTheDocument();
-    expect(txt(/and 5 more in the snapshot export/)).toBeInTheDocument(); expect(evReqs(api, "/api/reports/package/policy-decisions?")).toEqual([]);
-    clkTxt("Reporting basis audit details"); await see("assets.line_29"); expect(txt("Policy decisions: 30 of 30")).toBeInTheDocument();
-  });
-  api.mockImplementation(createPackageRouter({ p: { ...defaultPolicy, decisions: pkgManyDec(201) } }) as never);
-  await withPkg(Page, async () => {
-    await fClkTxt("Reporting basis audit details"); const list = await fReg("Policy decisions");
-    await see("assets.line_199", list); clk("Load more policy decisions", list); await see("assets.line_200", list); expect(list).toHaveTextContent("Policy decisions: 201 of 201");
-  });
-  const b = createPackageRouter({ p: p30 });
-  api.mockImplementation(((p: string, o?: RequestInit) => (p.startsWith("/api/reports/package/policy-decisions?") ? Promise.reject(new Error("Decisions unavailable")) : b(p, o))) as never);
-  await withPkg(Page, async () => { await fClkTxt("Reporting basis audit details"); await see("Decisions unavailable"); });
-  api.mockImplementation(createPackageRouter({ p: { ...defaultPolicy, decisions: [{ ...defaultPolicy.decisions[0], evidence_anchors: [] }] } }) as never);
-  await withPkg(Page, async () => { await fClkTxt("Reporting basis audit details"); await see("Policy decisions: 1 of 1"); });
-  api.mockClear(); api.mockImplementation(createPackageRouter({ p: { ...defaultPolicy, decisions: [] } }) as never);
-  await withPkg(Page, async () => {
-    await fClkTxt("Reporting basis audit details");
-    expect(screen.queryByRole("region", { name: "Policy decisions" })).not.toBeInTheDocument(); expect(evReqs(api, "/api/reports/package/policy-decisions?")).toEqual([]);
-  });
-  const snap = { ...defaultSnapshot, document: makePackageDoc(makeReadiness(), p30, defaultAppendix, "frozen", "snap-001") };
-  api.mockImplementation(createPackageRouter({ p: p30, snaps: [snap], gen: snap }) as never);
-  await withPkg(Page, async () => {
-    await fClk("Reopen"); await see("Frozen snapshot snap-001"); clkTxt("Reporting basis audit details"); await see("assets.line_29"); expect(evReqs(api, "/api/reports/package/policy-decisions?")).toEqual([]);
+    await fClk("Reopen"); await see(`Frozen snapshot ${snapshot.id}`);
+    hasAny(["Trusted", "SGD 14,000", snapshot.document.contract.export_contract.csv_columns.join(", ")]);
+    clk("Show evidence details for Total Assets");
+    await see(snapshot.document.sections.traceability_appendix.lines[0].ledger_anchor.identifiers[0]);
+    expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Reporting Basis" })).not.toBeInTheDocument();
   });
 }
 export async function assertPkgSharedCacheAndHold(api: ApiCalls, pkgQuery: (a: never) => { queryKey: readonly unknown[] }, readFilters: (p: URLSearchParams) => { startDate: string; endDate: string }, Page: React.ComponentType) {
@@ -958,7 +919,7 @@ export async function assertPkgSharedCacheAndHold(api: ApiCalls, pkgQuery: (a: n
     expect(await fTxt(/The report below still shows/)).toHaveTextContent("Loading the package for 2024-04-01 to 2025-03-31. The report below still shows 2025-05-20 to 2026-05-20");
     dis(/Generate Snapshot/i); await act(async () => { rel(); }); await waitFor(() => expect(screen.queryByText(/The report below still shows/)).not.toBeInTheDocument());
     api.mockImplementation(((p: string, o?: RequestInit) => (p.startsWith("/api/reports/package?framework_id=personal_hkfrs_like") ? new Promise(() => {}) : s(p, o))) as never);
-    clk("HK-like"); await screen.findByRole("status", { name: "Loading report package" }); expect(screen.queryByRole("heading", { name: "Reporting Basis" })).not.toBeInTheDocument();
+    clk("HK-like"); await screen.findByRole("status", { name: "Loading report package" }); expect(screen.queryByRole("heading", { name: "Report Readiness" })).not.toBeInTheDocument();
   }, "US-like", w2);
   api.mockImplementation(s as never); const { c: c3, w: w3 } = qcWrap(); setTestUrl("/reports?tab=package");
   await withPkg(Page, async () => {

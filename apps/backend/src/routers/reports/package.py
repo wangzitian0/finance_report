@@ -37,7 +37,7 @@ from src.schemas import (
     PersonalReportPackageSnapshotSummary,
     PersonalReportPackageTraceabilityAnchorName,
 )
-from src.schemas.reporting import PackageSnapshotExportFormat, PersonalReportPackagePolicyDecisionsPage
+from src.schemas.reporting import PackageSnapshotExportFormat
 from src.schemas.streaming import ExportStreamMediaType
 
 router = APIRouter()
@@ -164,40 +164,6 @@ async def list_personal_report_package_manifest_entries(
     )
     return PersonalReportPackageManifestEntriesPage(
         entries=entries,
-        total=total,
-        limit=pagination.limit,
-        offset=pagination.offset,
-    )
-
-
-@router.get("/package/policy-decisions", response_model=PersonalReportPackagePolicyDecisionsPage)
-async def list_personal_report_package_policy_decisions(
-    framework_id: PersonalReportingFrameworkId | None = Query(
-        default=None, description="Omit to use the reporting standard of the user settings."
-    ),
-    start_date: date | None = Query(default=None),
-    end_date: date | None = Query(default=None),
-    as_of_date: date | None = Query(default=None),
-    *,
-    ctx: ReadCtx,
-    pagination: Pagination,
-) -> PersonalReportPackagePolicyDecisionsPage:
-    """Return one page of the preview framework policy decisions."""
-    report_start, report_end, report_as_of, _ = await _package_period(
-        ctx, start_date=start_date, end_date=end_date, as_of_date=as_of_date, currency=None
-    )
-    decisions, total = await _pkg.PackageAssembler().policy_decisions_page(
-        ctx.db,
-        user_id=ctx.user_id,
-        framework_id=framework_id or await ctx.get_reporting_standard(),
-        start_date=report_start,
-        end_date=report_end,
-        as_of_date=report_as_of,
-        limit=pagination.limit,
-        offset=pagination.offset,
-    )
-    return PersonalReportPackagePolicyDecisionsPage(
-        decisions=decisions,
         total=total,
         limit=pagination.limit,
         offset=pagination.offset,

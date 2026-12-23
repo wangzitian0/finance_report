@@ -191,7 +191,8 @@ async def suggest_natures_with_model(
 
     suggested = 0
     async with session_maker() as db, db.begin():
-        for account_id, nature in answers.items():
+        # Always in one order: two requests that write the same accounts must not wait for each other.
+        for account_id, nature in sorted(answers.items()):
             stored = await db.execute(
                 update(Account)
                 .where(Account.id == account_id, Account.user_id == user_id, Account.nature.is_(None))

@@ -18,7 +18,7 @@ from src.reporting import PersonalReportingFrameworkId, ReportError, personal_re
 from src.reporting.base.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
 from src.reporting.base.package_decision import personal_report_package_target
 from src.reporting.extension.package_document import PackageAssembler, _restricted_asset_treatment_disclosure
-from src.schemas.reporting import ExcludedHoldingRow, PersonalReportPackageContext, PersonalReportPackageDocument
+from src.schemas.reporting import ExcludedHoldingRow, PersonalReportPackageContext, PersonalReportPackageDocumentV2
 from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_valuations
 
 AS_OF = date(2026, 10, 23)
@@ -368,7 +368,7 @@ def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() 
         ).version
         == MAIN_SHAPE_DECISION_VERSION
     )
-    doc = PersonalReportPackageDocument.model_validate(stored)
+    doc = PersonalReportPackageDocumentV2.model_validate(stored)
     assert (
         doc.model_dump(mode="json") == stored
         and personal_report_package_decision_ref(doc).target.version == MAIN_SHAPE_DECISION_VERSION

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+import contextlib
 import json
 from uuid import UUID
 
 from httpx import AsyncClient
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.identity.extension.sql import User
-from src.ledger import AccountNature, AccountType
+from src.ledger import AccountNature, AccountType, suggest_natures_with_model
 from src.ledger.base.nature import NATURE_DEFINITIONS, SYSTEM_ONLY_NATURES
 from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed, ModelFailureKind
@@ -148,6 +151,51 @@ async def test_a_confirmation_that_arrives_during_the_call_is_left_alone(
 
     assert response.json() == {"asked": 1, "suggested": 0}
     assert (await _natures(client))["Holding"] == ("fund", None)
+
+
+async def test_overlapping_requests_with_replies_in_opposite_orders_both_store(
+    client: AsyncClient, db_engine: AsyncEngine, test_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests write the same rows. Both write them in one order, so neither waits for the other in a circle."""
+    for name in ("First", "Second"):
+        await _create(client, name, "ASSET")
+    calls, both_asked = [], asyncio.Event()
+
+    async def answer_in_opposite_orders(_site: object, _tier: object, prompt: str, **_kwargs: object) -> str:
+        calls.append(prompt)
+        indexes = [row["index"] for row in _asked(prompt)]
+        if len(calls) == 2:
+            indexes.reverse()
+            both_asked.set()
+        await asyncio.wait_for(both_asked.wait(), timeout=5)
+        return json.dumps([{"index": index, "nature": "fund"} for index in indexes])
+
+    monkeypatch.setattr("src.llm.extension.agent.complete_text", answer_in_opposite_orders)
+    wrote, both_wrote = [], asyncio.Event()
+
+    class _HoldsItsFirstRow(AsyncSession):
+        """After its first write, wait for the other request to write too, so both hold a row at the same time."""
+
+        async def execute(self, statement, *args, **kwargs):
+            result = await super().execute(statement, *args, **kwargs)
+            if isinstance(statement, Update) and self not in wrote:
+                wrote.append(self)
+                if len(wrote) == 2:
+                    both_wrote.set()
+                # The other request cannot write while it waits for this row, so go on after a while.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(both_wrote.wait(), timeout=2)
+            return result
+
+    maker = async_sessionmaker(db_engine, class_=_HoldsItsFirstRow, expire_on_commit=False)
+
+    outcomes = await asyncio.gather(
+        suggest_natures_with_model(maker, test_user.id, institutions={}),
+        suggest_natures_with_model(maker, test_user.id, institutions={}),
+    )
+
+    assert [(outcome.asked, outcome.suggested) for outcome in outcomes] == [(2, 2), (2, 2)]
+    assert await _natures(client) == {"First": (None, "fund"), "Second": (None, "fund")}
 
 
 @pytest.mark.parametrize(

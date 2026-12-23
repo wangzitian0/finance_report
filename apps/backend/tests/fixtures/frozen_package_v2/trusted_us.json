@@ -1,0 +1,4265 @@
+{
+ "csv_export": "package_id,section_id,line_id,label,amount,currency,source_state,selected_framework_id,framework_policy_result_id,framework_policy_matrix_version,evidence_bundle_references,input_decision_references\r\npersonal-financial-report-package,balance_sheet,balance_sheet.total_assets,Total Assets,14000.00,SGD,posted_reconciled_journal_lines_and_manual_valuations,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,income_statement,income_statement.total_income,Total Income,5000.00,SGD,posted_reconciled_income_journal_lines,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,income_statement,income_statement.total_expenses,Total Expenses,1000.00,SGD,posted_reconciled_expense_journal_lines,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,cash_flow,cash_flow.net_cash_flow,Net Cash Flow,3000.00,SGD,cash_bank_journal_lines,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,investment_performance,investment_performance.market_value,Investment Market Value,,SGD,brokerage_imports_market_data_and_ledger_cost_basis,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,annualized_income_long_term,annualized_income_long_term.annualized_total,Annualized Total Income,5000.00,SGD,posted_reconciled_income_journal_lines_trailing_12_months,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,annualized_income_long_term,annualized_income_long_term.restricted_fair_value_total,Restricted Fair Value Total,0.00,SGD,manual_valuation_snapshots,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\npersonal-financial-report-package,notes,notes.non_compliance_statement,Package Non-Compliance Statement,,,package_contract,personal_us_gaap_like,policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3,2.0,account:25597394-29b3-4814-ab8e-689ef3175721|account:77ea8467-8dc8-4cb6-873b-d5ed058c413d|account:89fe1d94-9c8f-45b4-9f61-630ed23ca738|account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|account:95362598-34a0-4dc1-a823-a42a7e440522|journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78,12910c5e-618e-5ea3-965f-144c8d713a8f@journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6|12910c5e-618e-5ea3-965f-144c8d713a8f@journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c|3bc4fc9a-f560-539b-95fe-07684343054f@journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:bd91256a-5059-410b-a7cb-62443a8791bb|3bc4fc9a-f560-539b-95fe-07684343054f@journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08|7a674f08-73f1-5f81-ad24-8298098c7259@journal_entry:3ab9d730-ccca-4076-9475-f23fee420204|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78|7a674f08-73f1-5f81-ad24-8298098c7259@journal_line:8123bc18-1945-41a4-830a-812acc76abc3|86a968ee-996f-5820-81b6-81b0bcf1e531@account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|86a968ee-996f-5820-81b6-81b0bcf1e531@source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b|86a968ee-996f-5820-81b6-81b0bcf1e531@statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:5d360816-188c-456c-bfc1-d256d0494b38|8d2a0560-9dd6-54b1-8343-914ceeb7c2d6@journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6|df803d39-89f9-5ab3-9eef-6f4cf9fcd86b@opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae|edce8624-9910-5a91-ba74-b537be424cfa@opening_position:25597394-29b3-4814-ab8e-689ef3175721\r\n",
+ "decision_target_version": "bef7cdf64f7fbe2c037d5dfbb1a1472429358daa4429736a89f94658109445f1",
+ "json_export": {
+  "as_of_date": "2026-06-30",
+  "created_at": "2026-12-23T21:29:59.143512Z",
+  "currency": "SGD",
+  "document": {
+   "context": {
+    "as_of_date": "2026-06-30",
+    "currency": "SGD",
+    "end_date": "2026-06-30",
+    "framework_id": "personal_us_gaap_like",
+    "include_restricted": false,
+    "start_date": "2026-06-01"
+   },
+   "contract": {
+    "export_contract": {
+     "csv_columns": [
+      "package_id",
+      "section_id",
+      "line_id",
+      "label",
+      "amount",
+      "currency",
+      "source_state",
+      "selected_framework_id",
+      "framework_policy_result_id",
+      "framework_policy_matrix_version",
+      "evidence_bundle_references",
+      "input_decision_references"
+     ],
+     "formats": [
+      "json",
+      "csv"
+     ]
+    },
+    "package_id": "personal-financial-report-package",
+    "period_semantics": {
+     "as_of_date": "required for point-in-time sections",
+     "currency": "ISO-4217 code; defaults to base currency when omitted",
+     "decimal_serialization": "string",
+     "end_date": "required for period sections",
+     "framework_id": "selected supported personal reporting framework",
+     "start_date": "required for period sections"
+    },
+    "sections": [
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [
+       "total_assets",
+       "total_liabilities",
+       "total_equity",
+       "equation_delta"
+      ],
+      "label": "Balance Sheet",
+      "owner_domain": "reporting",
+      "period_type": "as_of",
+      "required": true,
+      "section_id": "balance_sheet",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [
+       "total_income",
+       "total_expenses",
+       "net_income"
+      ],
+      "label": "Income Statement",
+      "owner_domain": "reporting",
+      "period_type": "period",
+      "required": true,
+      "section_id": "income_statement",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [
+       "operating_activities",
+       "investing_activities",
+       "financing_activities",
+       "net_cash_flow",
+       "beginning_cash",
+       "ending_cash"
+      ],
+      "label": "Cash Flow",
+      "owner_domain": "reporting",
+      "period_type": "period",
+      "required": true,
+      "section_id": "cash_flow",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [
+       "xirr",
+       "time_weighted_return",
+       "money_weighted_return",
+       "realized_pnl",
+       "unrealized_pnl",
+       "dividend_income"
+      ],
+      "label": "Investment Performance",
+      "owner_domain": "portfolio",
+      "period_type": "period_and_as_of",
+      "required": true,
+      "section_id": "investment_performance",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [
+       "annualized_salary",
+       "annualized_bonus",
+       "annualized_dividend",
+       "annualized_total",
+       "restricted_fair_value"
+      ],
+      "label": "Annualized Income & Long-Term Compensation",
+      "owner_domain": "pricing",
+      "period_type": "trailing_12_months_and_as_of",
+      "required": true,
+      "section_id": "annualized_income_long_term",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [],
+      "label": "Notes & Disclosures",
+      "owner_domain": "reporting",
+      "period_type": "package",
+      "required": true,
+      "section_id": "notes",
+      "status": "ready"
+     },
+     {
+      "blocking_issue": null,
+      "decimal_total_fields": [],
+      "label": "Traceability Appendix",
+      "owner_domain": "reconciliation",
+      "period_type": "package",
+      "required": true,
+      "section_id": "traceability_appendix",
+      "status": "ready"
+     }
+    ],
+    "selected_framework_id": "personal_us_gaap_like",
+    "supported_frameworks": [
+     "personal_us_gaap_like",
+     "personal_hkfrs_like"
+    ],
+    "version": "1.0"
+   },
+   "framework_policy": {
+    "decisions": [
+     {
+      "accepted_value": "cash",
+      "classification": "Cash and bank account asset.",
+      "disclosure": "Disclose source coverage, cutoff, currency, and unresolved bank statement gaps.",
+      "domain": "cash",
+      "evidence_anchors": [
+       {
+        "anchor_id": "account:25597394-29b3-4814-ab8e-689ef3175721",
+        "anchor_type": "account",
+        "description": "Securities",
+        "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "balance_sheet": "assets.cash_and_cash_equivalents",
+       "cash_flow": "cash.ending_cash"
+      },
+      "measurement": "Measure cash at nominal amount; translate non-reporting currencies using transaction or period-end FX rules.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like balance sheet cash and cash equivalents.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize cash movements on transaction date after source cutoff validation.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "personal_expense",
+      "classification": "Other expenses",
+      "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+      "domain": "personal_expense",
+      "evidence_anchors": [
+       {
+        "anchor_id": "account:77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+        "anchor_type": "account",
+        "description": "Expense - Housing",
+        "source_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "income_statement": "expenses.other"
+      },
+      "measurement": "Use posted amounts and the selected period-average currency conversion.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like Other expenses.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "personal_income",
+      "classification": "Other income",
+      "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+      "domain": "personal_income",
+      "evidence_anchors": [
+       {
+        "anchor_id": "account:89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+        "anchor_type": "account",
+        "description": "Income - Salary",
+        "source_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "income_statement": "income.other"
+      },
+      "measurement": "Use posted amounts and the selected period-average currency conversion.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like Other income.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "cash",
+      "classification": "Cash and bank account asset.",
+      "disclosure": "Disclose source coverage, cutoff, currency, and unresolved bank statement gaps.",
+      "domain": "cash",
+      "evidence_anchors": [
+       {
+        "anchor_id": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "anchor_type": "account",
+        "description": "DBS",
+        "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "balance_sheet": "assets.cash_and_cash_equivalents",
+       "cash_flow": "cash.ending_cash"
+      },
+      "measurement": "Measure cash at nominal amount; translate non-reporting currencies using transaction or period-end FX rules.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like balance sheet cash and cash equivalents.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize cash movements on transaction date after source cutoff validation.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "personal_income",
+      "classification": "Other income",
+      "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+      "domain": "personal_income",
+      "evidence_anchors": [
+       {
+        "anchor_id": "account:95362598-34a0-4dc1-a823-a42a7e440522",
+        "anchor_type": "account",
+        "description": "Salary",
+        "source_id": "95362598-34a0-4dc1-a823-a42a7e440522",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "income_statement": "income.other"
+      },
+      "measurement": "Use posted amounts and the selected period-average currency conversion.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like Other income.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "personal_expense",
+      "classification": "Housing",
+      "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+      "domain": "personal_expense",
+      "evidence_anchors": [
+       {
+        "anchor_id": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+        "anchor_type": "journal_line",
+        "description": "Accepted posted economic category",
+        "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "income_statement": "expenses.housing"
+      },
+      "measurement": "Use posted amounts and the selected period-average currency conversion.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like Housing.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+      "review_state": "accepted"
+     },
+     {
+      "accepted_value": "personal_income",
+      "classification": "Salary and employment income",
+      "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+      "domain": "personal_income",
+      "evidence_anchors": [
+       {
+        "anchor_id": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+        "anchor_type": "journal_line",
+        "description": "Accepted posted economic category",
+        "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+        "source_system": "canonical_ledger"
+       }
+      ],
+      "line_mappings": {
+       "income_statement": "income.salary"
+      },
+      "measurement": "Use posted amounts and the selected period-average currency conversion.",
+      "policy_field_name": "framework_policy_decision",
+      "presentation": "US-like Salary and employment income.",
+      "provenance": "deterministic_matrix",
+      "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+      "review_state": "accepted"
+     }
+    ],
+    "framework_id": "personal_us_gaap_like",
+    "gaps": [],
+    "generated_at": "2026-06-30",
+    "matrix_version": "2.0",
+    "report_period_end": "2026-06-30",
+    "report_period_start": "2026-06-01",
+    "required_statements": [
+     "balance_sheet",
+     "income_statement",
+     "cash_flow",
+     "notes",
+     "traceability_appendix"
+    ],
+    "result_id": "policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3"
+   },
+   "frozen_at": "2026-12-23T21:29:58.764071Z",
+   "generated_at": "2026-12-23T21:29:59.134512Z",
+   "input_manifest": [
+    {
+     "assertion_id": "source-disposition",
+     "assertion_kind": "financial_command",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+     "input_refs": [
+      "journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+      "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+      "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c"
+     ],
+     "target_id": "statement-transaction:b011fe36-c786-4692-9e9d-6ef8e1436bcc",
+     "target_kind": "journal_command",
+     "target_version": "1e7ef379208e32ea842048f250cfacba0177d53734dd4fd57eda92c9c53ece56"
+    },
+    {
+     "assertion_id": "balanced-command",
+     "assertion_kind": "ledger_system_command",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+     "input_refs": [
+      "journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350",
+      "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+      "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08"
+     ],
+     "target_id": "ledger-system:trusted-year-investment-purchase:b92763b6-334c-448f-abd2-dcee25f8e017",
+     "target_kind": "journal_command",
+     "target_version": "f5faad80c752dd40bbdf623b9b335b3ca627683cf6b00af06445da7dc47a26d7"
+    },
+    {
+     "assertion_id": "source-disposition",
+     "assertion_kind": "financial_command",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+     "input_refs": [
+      "journal_entry:3ab9d730-ccca-4076-9475-f23fee420204",
+      "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+      "journal_line:8123bc18-1945-41a4-830a-812acc76abc3"
+     ],
+     "target_id": "statement-transaction:3502ce7d-ffee-4bf1-862b-763868357fcc",
+     "target_kind": "journal_command",
+     "target_version": "8fd65a08f7b58633456b67985915142f5290591987c1d1c576129200ea4ed572"
+    },
+    {
+     "assertion_id": "reviewed-statement-envelope",
+     "assertion_kind": "review",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+     "input_refs": [
+      "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+      "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+      "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+     ],
+     "target_id": "aff2bb47-b731-5a96-a55f-e7ce46c60afa",
+     "target_kind": "reviewed_statement_envelope",
+     "target_version": "b966e72d7da5d5ed7cd05ec4f61cbd95ca2127d7701cc30237f13fb3c687f939"
+    },
+    {
+     "assertion_id": "balanced-command",
+     "assertion_kind": "ledger_system_command",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+     "input_refs": [
+      "journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a",
+      "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+      "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6"
+     ],
+     "target_id": "ledger-system:opening-balance:68908b9d318fb0b87a054cf48d69e027721e41ecfe5f8b835b834db7db585d87",
+     "target_kind": "journal_command",
+     "target_version": "6e35c8644654603ce6fccc6b31bd1769dea62d649fec54b4b6409ec8cac21e75"
+    },
+    {
+     "assertion_id": "initialized",
+     "assertion_kind": "ledger_opening_position",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+     "input_refs": [
+      "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+     ],
+     "target_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+     "target_kind": "opening_position",
+     "target_version": "7fca43f72edfbf734ba31bcdafcfbec5b687262732b90b064c60dfc9775b6198"
+    },
+    {
+     "assertion_id": "initialized",
+     "assertion_kind": "ledger_opening_position",
+     "assertion_version": "1",
+     "authority_tier": "CODE-ONLY",
+     "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+     "input_refs": [
+      "opening_position:25597394-29b3-4814-ab8e-689ef3175721"
+     ],
+     "target_id": "25597394-29b3-4814-ab8e-689ef3175721",
+     "target_kind": "opening_position",
+     "target_version": "1ecb88910e045b750869eaf2625555c398f8fe1143dae041ea8ec6e004c0aa2a"
+    }
+   ],
+   "lifecycle": "frozen",
+   "package_decision_id": "b500936a-fe07-53ad-ba4e-c94a111b9bf3",
+   "package_id": "personal-financial-report-package",
+   "readiness": {
+    "action_href": "/reports?tab=package",
+    "blockers": [],
+    "blocking_count": 0,
+    "input_coverage": {
+     "authoritative_input_count": 17,
+     "manifest_decision_count": 7,
+     "unproven_input_count": 0
+    },
+    "label": "Ready",
+    "package_id": "personal-financial-report-package",
+    "state": "ready"
+   },
+   "schema_version": "2",
+   "sections": {
+    "annualized_income_long_term": {
+     "as_of_date": "2026-06-30",
+     "income": {
+      "annualized_bonus": "0.00",
+      "annualized_dividend": "0.00",
+      "annualized_salary": "5000.00",
+      "annualized_total": "5000.00",
+      "calculation_basis": "posted_or_reconciled_income_journal_lines_trailing_12_months",
+      "currency": "SGD"
+     },
+     "label": "Annualized Income & Long-Term Compensation",
+     "net_worth_treatment": {
+      "exclude_restricted_query": "/api/reports/balance-sheet?include_restricted=false",
+      "include_restricted_query": "/api/reports/balance-sheet?include_restricted=true",
+      "liquid_net_worth_default": "exclude_restricted_holdings",
+      "restricted_wealth_basis": "manual_valuation_snapshot_fair_value"
+     },
+     "notes": [
+      "Personal management report only; not tax advice.",
+      "Restricted holdings are excluded from liquid net worth by default."
+     ],
+     "restricted_fair_value_total": "0.00",
+     "restricted_fair_value_total_currency": "SGD",
+     "restricted_holdings": [],
+     "section_id": "annualized_income_long_term",
+     "trailing_period_days": 365,
+     "trailing_period_end": "2026-06-30",
+     "trailing_period_start": "2025-06-30"
+    },
+    "balance_sheet": {
+     "as_of_date": "2026-06-30",
+     "assets": [
+      {
+       "account_id": "8795d4e6-4007-5763-acca-30de4a615240",
+       "amount": "13000.00",
+       "line_id": "assets.cash_and_cash_equivalents",
+       "name": "Cash and cash equivalents",
+       "parent_id": null,
+       "provenance": "derived",
+       "type": "ASSET"
+      },
+      {
+       "account_id": "6bfcb45e-f975-56fe-8110-c7964ce9f617",
+       "amount": "0.00",
+       "line_id": "assets.cash_in_transit",
+       "name": "Cash in transit",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "d653485a-ecc3-5070-9e6f-789d1c8b0a4a",
+       "amount": "1000.00",
+       "line_id": "assets.marketable_securities",
+       "name": "Marketable securities",
+       "parent_id": null,
+       "provenance": "derived",
+       "type": "ASSET"
+      },
+      {
+       "account_id": "99fb72fc-ec20-55ac-82ed-4f56c8558c1e",
+       "amount": "0.00",
+       "line_id": "assets.investments.funds",
+       "name": "Investments in funds",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "ca404b12-08b5-5671-80ad-6780510e8d32",
+       "amount": "0.00",
+       "line_id": "assets.restricted_compensation",
+       "name": "Restricted compensation",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "eae174c0-b233-5ca7-b0c1-6849c9db4bf9",
+       "amount": "0.00",
+       "line_id": "assets.manual_private_assets",
+       "name": "Manual private assets",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "f1a6bad8-60eb-5744-8684-bc1e77f89ace",
+       "amount": "0.00",
+       "line_id": "assets.biological_assets",
+       "name": "Biological assets",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "e7f381ee-e43e-5b47-ba82-c70a1519d577",
+       "amount": "0.00",
+       "line_id": "assets.financial_assets_at_fair_value",
+       "name": "Financial assets at fair value",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      },
+      {
+       "account_id": "ab47f7a6-a025-5d7b-9a9d-dd5795448c60",
+       "amount": "0.00",
+       "line_id": "assets.investment_property",
+       "name": "Investment property",
+       "parent_id": null,
+       "provenance": null,
+       "type": "ASSET"
+      }
+     ],
+     "cta_adjustment": "0.00",
+     "currency": "SGD",
+     "equation_delta": "0.00",
+     "equity": [
+      {
+       "account_id": "a4a7c2a7-3214-5e9e-80eb-82267d73a864",
+       "amount": "10000.00",
+       "line_id": "equity.opening_balances",
+       "name": "Opening balances",
+       "parent_id": null,
+       "provenance": "derived",
+       "type": "EQUITY"
+      },
+      {
+       "account_id": "696989dd-1217-5d3a-b3d0-2c41e9247af1",
+       "amount": "0.00",
+       "line_id": "equity.owner_equity",
+       "name": "Owner equity",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EQUITY"
+      },
+      {
+       "account_id": "4588dd32-f00c-5f79-bb2d-6c75b65e1363",
+       "amount": "0.00",
+       "line_id": "equity.unexplained_balance_differences",
+       "name": "Unexplained balance differences",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EQUITY"
+      },
+      {
+       "account_id": "dc7a0664-427e-58c7-b46e-eb252b000102",
+       "amount": "0.00",
+       "line_id": "equity.valuation_reserve",
+       "name": "Valuation reserve",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EQUITY"
+      },
+      {
+       "account_id": "e4b7d9d3-956f-5edc-8321-130fdee08659",
+       "amount": "0.00",
+       "line_id": "equity.fx_translation",
+       "name": "FX translation adjustment",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EQUITY"
+      }
+     ],
+     "excluded_holdings": [],
+     "fx_warnings": [],
+     "is_balanced": true,
+     "liabilities": [
+      {
+       "account_id": "072a8b16-cee1-5802-87a7-ee14e8a60c26",
+       "amount": "0.00",
+       "line_id": "liabilities.financial_liabilities",
+       "name": "Financial liabilities",
+       "parent_id": null,
+       "provenance": null,
+       "type": "LIABILITY"
+      }
+     ],
+     "net_income": "4000.00",
+     "net_worth_adjustment_gain_loss": "0.00",
+     "opening_balance_warnings": [],
+     "portfolio_warnings": [],
+     "total_assets": "14000.00",
+     "total_equity": "10000.00",
+     "total_liabilities": "0.00",
+     "unrealized_fx_gain_loss": "0.00"
+    },
+    "cash_flow": {
+     "cash_bridge": {
+      "cash_delta": "3000.00",
+      "classified_activity": "3000.00",
+      "discrepancy": "0.00",
+      "fx_effect": "0.00",
+      "reconciles": true,
+      "unclassified_cash": "0.00"
+     },
+     "currency": "SGD",
+     "end_date": "2026-06-30",
+     "event_lineage": [
+      {
+       "activity": "Operating",
+       "decision_anchor_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+       "decision_authority_state": "anchored",
+       "event_types": [
+        "bank_txn"
+       ],
+       "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+       "journal_line_ids": [
+        "8123bc18-1945-41a4-830a-812acc76abc3",
+        "6def702a-e18f-455b-aa71-2bc81e74fd78"
+       ],
+       "reason_code": null,
+       "source_id": "3502ce7d-ffee-4bf1-862b-763868357fcc",
+       "source_type": "auto_parsed"
+      },
+      {
+       "activity": "Operating",
+       "decision_anchor_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+       "decision_authority_state": "anchored",
+       "event_types": [
+        "bank_txn"
+       ],
+       "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+       "journal_line_ids": [
+        "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+        "0d447c8a-2af4-440c-b9ad-057df5561aa6"
+       ],
+       "reason_code": null,
+       "source_id": "b011fe36-c786-4692-9e9d-6ef8e1436bcc",
+       "source_type": "auto_parsed"
+      },
+      {
+       "activity": "Investing",
+       "decision_anchor_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+       "decision_authority_state": "anchored",
+       "event_types": [
+        "investment_buy"
+       ],
+       "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+       "journal_line_ids": [
+        "bd91256a-5059-410b-a7cb-62443a8791bb",
+        "d7df70a9-170d-4c46-948a-ffdf2735cf08"
+       ],
+       "reason_code": null,
+       "source_id": "b92763b6-334c-448f-abd2-dcee25f8e017",
+       "source_type": "system"
+      }
+     ],
+     "financing": [],
+     "fx_warnings": [],
+     "investing": [
+      {
+       "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+       "amount": "-1000.00",
+       "category": "Investing",
+       "description": "Outflow - Securities",
+       "subcategory": "Securities"
+      }
+     ],
+     "operating": [
+      {
+       "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+       "amount": "5000.00",
+       "category": "Operating",
+       "description": "Inflow - Income - Salary",
+       "subcategory": "Income - Salary"
+      },
+      {
+       "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+       "amount": "-1000.00",
+       "category": "Operating",
+       "description": "Outflow - Expense - Housing",
+       "subcategory": "Expense - Housing"
+      }
+     ],
+     "proof_reasons": [],
+     "proof_state": "proven",
+     "start_date": "2026-06-01",
+     "summary": {
+      "beginning_cash": "10000.00",
+      "ending_cash": "13000.00",
+      "financing_activities": "0.00",
+      "investing_activities": "-1000.00",
+      "net_cash_flow": "3000.00",
+      "operating_activities": "4000.00"
+     }
+    },
+    "income_statement": {
+     "currency": "SGD",
+     "end_date": "2026-06-30",
+     "expenses": [
+      {
+       "account_id": "afbbd950-bbf0-51a6-b444-249cf589795b",
+       "amount": "0.00",
+       "line_id": "expenses.investment_fees",
+       "name": "Investment fees and commissions",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "7e312f6f-ea82-5117-99af-6eee8bad5720",
+       "amount": "0.00",
+       "line_id": "expenses.dining",
+       "name": "Dining",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "4a718113-1449-56d5-93ed-297c8ef4edc7",
+       "amount": "0.00",
+       "line_id": "expenses.groceries",
+       "name": "Groceries",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "ee3756db-894e-57fe-9b68-f7196cbcfac4",
+       "amount": "0.00",
+       "line_id": "expenses.transport",
+       "name": "Transport",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "86b341b3-812e-5e48-9a66-eefd032e378a",
+       "amount": "1000.00",
+       "line_id": "expenses.housing",
+       "name": "Housing",
+       "parent_id": null,
+       "provenance": "imported",
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "6cd0f297-db74-5232-a885-1b72a393960a",
+       "amount": "0.00",
+       "line_id": "expenses.utilities",
+       "name": "Utilities",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "1286cae7-49d0-5f36-a94c-f30b29b1da68",
+       "amount": "0.00",
+       "line_id": "expenses.shopping",
+       "name": "Shopping",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "04cb0625-9f73-5ac7-9573-f77685797966",
+       "amount": "0.00",
+       "line_id": "expenses.healthcare",
+       "name": "Healthcare",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "a1435c85-a333-5cbf-8c35-e54a9cbe4da7",
+       "amount": "0.00",
+       "line_id": "expenses.entertainment",
+       "name": "Entertainment",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "e1b4e715-a41c-5a19-98a0-d2536627f1ed",
+       "amount": "0.00",
+       "line_id": "expenses.travel",
+       "name": "Travel",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "32b6320d-cb9f-5be6-bc95-ff7450e06c5d",
+       "amount": "0.00",
+       "line_id": "expenses.education",
+       "name": "Education",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "c588d593-397c-59c2-a5e4-e1c1e76e5643",
+       "amount": "0.00",
+       "line_id": "expenses.insurance",
+       "name": "Insurance",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "4aeaf84b-2d4d-5c3b-b144-9c8b76e23144",
+       "amount": "0.00",
+       "line_id": "expenses.fees",
+       "name": "Fees and charges",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      },
+      {
+       "account_id": "82ee2e54-e26b-58c6-bd9b-a46cd9dc1d1e",
+       "amount": "0.00",
+       "line_id": "expenses.other",
+       "name": "Other expenses",
+       "parent_id": null,
+       "provenance": null,
+       "type": "EXPENSE"
+      }
+     ],
+     "fx_warnings": [],
+     "income": [
+      {
+       "account_id": "17924c02-83b3-574a-a790-521c24305f4f",
+       "amount": "0.00",
+       "line_id": "income.dividends_and_interest",
+       "name": "Dividends and interest income",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "7b3cd492-99a2-582b-81ca-a1d561a5effd",
+       "amount": "0.00",
+       "line_id": "income.unrealized_investment_gain_loss",
+       "name": "Unrealized investment gain/loss",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "1331c9f7-572a-5406-8df1-a9766aa4145d",
+       "amount": "0.00",
+       "line_id": "income.fx_gain_loss",
+       "name": "FX gain/loss",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "28b6a4f8-a888-5b85-a233-fe7c3731b64d",
+       "amount": "5000.00",
+       "line_id": "income.salary",
+       "name": "Salary and employment income",
+       "parent_id": null,
+       "provenance": "imported",
+       "type": "INCOME"
+      },
+      {
+       "account_id": "09050e49-e469-59d1-87f0-2022270fd2dd",
+       "amount": "0.00",
+       "line_id": "income.investment_income",
+       "name": "Investment income",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "fb7b3265-1dea-53ab-bca6-8cdcd52726c5",
+       "amount": "0.00",
+       "line_id": "income.refunds",
+       "name": "Refund income",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "713cbe53-5644-56d2-b3df-c499ffe6b52b",
+       "amount": "0.00",
+       "line_id": "income.other",
+       "name": "Other income",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      },
+      {
+       "account_id": "c6887a6e-0f5b-5061-b80c-f539bebe0618",
+       "amount": "0.00",
+       "line_id": "income.fair_value_change_in_financial_assets",
+       "name": "Fair value change in financial assets",
+       "parent_id": null,
+       "provenance": null,
+       "type": "INCOME"
+      }
+     ],
+     "net_income": "4000.00",
+     "start_date": "2026-06-01",
+     "total_expenses": "1000.00",
+     "total_income": "5000.00",
+     "trends": [
+      {
+       "net_income": "4000.00",
+       "period_end": "2026-06-30",
+       "period_start": "2026-06-01",
+       "total_expenses": "1000.00",
+       "total_income": "5000.00"
+      }
+     ]
+    },
+    "investment_performance": {
+     "allocation": [],
+     "as_of_date": "2026-06-30",
+     "currency": "SGD",
+     "data_freshness": {
+      "latest_price_date": null,
+      "manual_override_basis": null,
+      "market_data_provider": null,
+      "stale": false,
+      "stale_holdings": []
+     },
+     "dividend_income": "0.00",
+     "dividend_yield": null,
+     "holdings": [],
+     "market_valuation_selections": [],
+     "money_weighted_return": null,
+     "notes": [
+      "Cost basis uses the holding-level cost-basis method where available.",
+      "Market values use the latest available brokerage or market-data snapshot on or before the as-of date; report-preparation overrides after the as-of date are disclosed when they evidence active holdings.",
+      "No portfolio holdings were available for the requested as-of date.",
+      "XIRR unavailable: Need at least one transaction and current portfolio value for XIRR calculation",
+      "TWR unavailable: Cannot calculate TWR with zero starting value",
+      "MWR unavailable: Need at least one transaction and current portfolio value for XIRR calculation",
+      "Dividend yield unavailable: Cannot calculate dividend yield with zero current portfolio value"
+     ],
+     "period_end": "2026-06-30",
+     "period_start": "2026-06-01",
+     "realized_pnl": "0.00",
+     "source_links": [
+      "report_section:investment_performance"
+     ],
+     "time_weighted_return": null,
+     "unrealized_pnl": "0.00",
+     "xirr": null
+    },
+    "notes": {
+     "label": "Notes & Disclosures",
+     "non_compliance_statement": "This personal management report is not a regulated filing, not an audit opinion, not legal advice, and not tax advice. Accounting and listed-company reporting references are used only as coverage and disclosure discipline.",
+     "notes": [
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "investment_performance",
+        "annualized_income_long_term"
+       ],
+       "basis": "personal_management_report_package_contract",
+       "disclosure": "The package assembles personal finance statements and schedules for management use. It does not assert compliance with a statutory accounting framework.",
+       "label": "Basis of Preparation",
+       "note_id": "basis-of-preparation",
+       "owner_domain": "reporting",
+       "source_state": "package_contract"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "investment_performance",
+        "annualized_income_long_term"
+       ],
+       "basis": "package_period_semantics",
+       "disclosure": "Period sections use start and end dates; point-in-time sections use as-of dates. Currency values serialize Decimal amounts as strings.",
+       "label": "Reporting Period and Currency",
+       "note_id": "reporting-period-and-currency",
+       "owner_domain": "reporting",
+       "source_state": "request_parameters"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "annualized_income_long_term"
+       ],
+       "basis": "manual_valuation_component_rules",
+       "disclosure": "Manual valuation snapshots supply property, liability, and restricted compensation values as of the selected reporting date.",
+       "label": "Valuation Basis",
+       "note_id": "valuation-basis",
+       "owner_domain": "pricing",
+       "source_state": "manual_valuation_snapshots"
+      },
+      {
+       "applies_to_sections": [
+        "investment_performance",
+        "balance_sheet"
+       ],
+       "basis": "investment_performance_schedule",
+       "disclosure": "Portfolio metrics depend on imported brokerage positions, available prices, dividend facts, and the schedule data-freshness flags.",
+       "label": "Investment Market Data",
+       "note_id": "investment-market-data",
+       "owner_domain": "portfolio",
+       "source_state": "brokerage_imports_and_market_data"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow"
+       ],
+       "basis": "trusted_or_reviewed_source_state",
+       "disclosure": "Report totals depend on posted or reconciled journal entries and reviewed source documents; unresolved extraction or reconciliation checks remain outside trusted totals.",
+       "label": "Source Confidence and Review",
+       "note_id": "source-confidence-review",
+       "owner_domain": "reconciliation",
+       "source_state": "reviewed_journal_and_statement_links"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "annualized_income_long_term"
+       ],
+       "basis": "restricted_compensation_liquidity_policy",
+       "disclosure": "Restricted ESOP, RSU, and stock option values are excluded from liquid net worth by default and shown separately in the long-term compensation schedule. On the as-of date this package excludes no restricted or illiquid holding: no such valuation is current on that date.",
+       "label": "Restricted Asset Treatment",
+       "note_id": "restricted-asset-treatment",
+       "owner_domain": "pricing",
+       "source_state": "manual_valuation_snapshots"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow",
+        "traceability_appendix"
+       ],
+       "basis": "immutable_statement_disposition_policy_snapshot",
+       "disclosure": "Statement disposition policy disposition-v1-accept-any-score ran in enforce mode. Machine authority threshold is 0; P&L authority threshold is 0. Unknown and ambiguous intent route to review. Live LLM proposals are enabled. At the time of this package the system accepts AI suggestions at any score for this user. Entries posted under that setting carry a low confidence tier, and a row that the AI could not place sits in a general account. The decision record of each entry names the policy version that ran. Deployment commit: unknown.",
+       "label": "Statement Disposition Policy",
+       "note_id": "statement-disposition-policy",
+       "owner_domain": "reconciliation",
+       "source_state": "frozen_runtime_policy_snapshot"
+      }
+     ],
+     "section_id": "notes",
+     "status": "ready"
+    },
+    "traceability_appendix": {
+     "completeness_warnings": [
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "income_statement",
+        "cash_flow"
+       ],
+       "code": "missing_source_anchor",
+       "label": "Missing source anchor",
+       "remediation": "Expose statement transaction, document, or explicit manual-input identifiers before treating totals as trusted.",
+       "state": "fail_package_proof_for_trusted_totals"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "annualized_income_long_term"
+       ],
+       "code": "manual_only_source",
+       "label": "Manual-only source coverage",
+       "remediation": "Keep manual valuation snapshot identifiers and valuation basis visible in the appendix.",
+       "state": "explicit_manual_input_required"
+      },
+      {
+       "applies_to_sections": [
+        "investment_performance",
+        "balance_sheet"
+       ],
+       "code": "stale_market_data",
+       "label": "Stale market data",
+       "remediation": "Use schedule freshness flags and refresh market data when provider prices are stale.",
+       "state": "disclose_stale_or_refresh_required"
+      },
+      {
+       "applies_to_sections": [
+        "balance_sheet",
+        "cash_flow"
+       ],
+       "code": "duplicate_source_coverage",
+       "label": "Duplicate source coverage",
+       "remediation": "Preserve duplicate detection and reconciliation state so the same source is not counted twice.",
+       "state": "exclude_or_disclose_duplicate_source"
+      },
+      {
+       "applies_to_sections": [
+        "income_statement",
+        "cash_flow"
+       ],
+       "code": "overlapping_statement_period",
+       "label": "Overlapping statement period",
+       "remediation": "Surface overlapping bank statement periods and keep affected totals out of trusted proof until reviewed.",
+       "state": "review_required_before_trusted_total"
+      }
+     ],
+     "label": "Traceability Appendix",
+     "lines": [
+      {
+       "amount_field": "total_assets",
+       "anchor_count": 13,
+       "blocker_codes": [],
+       "currency_field": "currency",
+       "label": "Total Assets",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "b0ce540a-e186-4fc1-8988-389721bf4ecb",
+          "account_type": "equity",
+          "amount": "10000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+          "identifier": "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+          "journal_entry_id": "fca6719a-4d90-4383-b40a-be2c6522108a",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "5d360816-188c-456c-bfc1-d256d0494b38",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "10000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+          "identifier": "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+          "journal_entry_id": "fca6719a-4d90-4383-b40a-be2c6522108a",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+          "account_type": "income",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+          "account_type": "expense",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+          "identifier": "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+          "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "bd91256a-5059-410b-a7cb-62443a8791bb",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+          "identifier": "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+          "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "d7df70a9-170d-4c46-948a-ffdf2735cf08",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "amount": "0.00",
+          "contribution_basis": "initial_stock",
+          "currency": "SGD",
+          "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+          "identifier": "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+          "source_kind": "opening_position",
+          "source_type": "ledger_opening_position"
+         },
+         {
+          "amount": "10000.00",
+          "contribution_basis": "initial_stock",
+          "currency": "SGD",
+          "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+          "identifier": "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "opening_position",
+          "source_type": "ledger_opening_position"
+         }
+        ],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "journal_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [
+         "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+         "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+         "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+         "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+         "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+        ],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "balance_sheet.total_assets",
+       "section_id": "balance_sheet",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "statement_transaction_ids",
+         "brokerage_statement_ids",
+         "manual_valuation_snapshot_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "bank_statement",
+         "brokerage_import",
+         "manual_valuation_snapshot"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "posted_reconciled_journal_lines_and_manual_valuations"
+      },
+      {
+       "amount_field": "total_income",
+       "anchor_count": 4,
+       "blocker_codes": [],
+       "currency_field": "currency",
+       "label": "Total Income",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+          "account_type": "income",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         }
+        ],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "journal_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [
+         "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78"
+        ],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "income_statement.total_income",
+       "section_id": "income_statement",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "statement_transaction_ids",
+         "journal_entry_source_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "bank_statement",
+         "manual_journal_entry"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "posted_reconciled_income_journal_lines"
+      },
+      {
+       "amount_field": "total_expenses",
+       "anchor_count": 4,
+       "blocker_codes": [],
+       "currency_field": "currency",
+       "label": "Total Expenses",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+          "account_type": "expense",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         }
+        ],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "journal_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [
+         "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6"
+        ],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "income_statement.total_expenses",
+       "section_id": "income_statement",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "statement_transaction_ids",
+         "journal_entry_source_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "bank_statement",
+         "manual_journal_entry"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "posted_reconciled_expense_journal_lines"
+      },
+      {
+       "amount_field": "summary.net_cash_flow",
+       "anchor_count": 9,
+       "blocker_codes": [],
+       "currency_field": "currency",
+       "label": "Net Cash Flow",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+          "identifier": "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+          "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "bd91256a-5059-410b-a7cb-62443a8791bb",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+          "identifier": "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+          "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "d7df70a9-170d-4c46-948a-ffdf2735cf08",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "amount": "0.00",
+          "contribution_basis": "initial_stock",
+          "currency": "SGD",
+          "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+          "identifier": "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+          "source_kind": "opening_position",
+          "source_type": "ledger_opening_position"
+         },
+         {
+          "amount": "10000.00",
+          "contribution_basis": "initial_stock",
+          "currency": "SGD",
+          "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+          "identifier": "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "opening_position",
+          "source_type": "ledger_opening_position"
+         }
+        ],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "journal_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [
+         "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+         "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+         "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+        ],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "cash_flow.net_cash_flow",
+       "section_id": "cash_flow",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "statement_transaction_ids",
+         "journal_entry_source_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "bank_statement",
+         "manual_journal_entry"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "cash_bank_journal_lines"
+      },
+      {
+       "amount_field": "holdings.market_value",
+       "anchor_count": 0,
+       "blocker_codes": [
+        "stale_market_data"
+       ],
+       "currency_field": "currency",
+       "label": "Investment Market Value",
+       "ledger_anchor": {
+        "details": [],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "ledger_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "investment_performance.market_value",
+       "section_id": "investment_performance",
+       "source_anchor": {
+        "details": [],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "brokerage_statement_ids",
+         "price_source_ids",
+         "ledger_entry_ids"
+        ],
+        "identifiers": [],
+        "source_types": [
+         "brokerage_import",
+         "market_data_price",
+         "journal_entry"
+        ],
+        "state": "unavailable",
+        "unavailable_reason": "no_selected_source_contribution"
+       },
+       "source_state": "brokerage_imports_market_data_and_ledger_cost_basis"
+      },
+      {
+       "amount_field": "income.annualized_total",
+       "anchor_count": 4,
+       "blocker_codes": [],
+       "currency_field": "income.currency",
+       "label": "Annualized Total Income",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+          "account_type": "income",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         }
+        ],
+        "entry_statuses": [
+         "posted",
+         "reconciled"
+        ],
+        "identifier_fields": [
+         "journal_entry_ids",
+         "journal_line_ids"
+        ],
+        "identifiers": [
+         "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78"
+        ],
+        "source_types": [],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "line_id": "annualized_income_long_term.annualized_total",
+       "section_id": "annualized_income_long_term",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "journal_entry_source_ids",
+         "statement_transaction_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "bank_statement",
+         "manual_journal_entry"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "posted_reconciled_income_journal_lines_trailing_12_months"
+      },
+      {
+       "amount_field": "restricted_fair_value_total",
+       "anchor_count": 7,
+       "blocker_codes": [
+        "manual_only_source"
+       ],
+       "currency_field": "restricted_fair_value_total_currency",
+       "label": "Restricted Fair Value Total",
+       "ledger_anchor": {
+        "details": [
+         {
+          "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+          "account_type": "income",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "5000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+          "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+          "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+          "account_type": "expense",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         },
+         {
+          "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "account_type": "asset",
+          "amount": "1000.00",
+          "contribution_basis": "ledger_line_amount",
+          "currency": "SGD",
+          "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+          "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+          "source_kind": "journal_line",
+          "source_type": "decision_anchored_journal"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [],
+        "identifiers": [
+         "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c"
+        ],
+        "source_types": [],
+        "state": "not_applicable",
+        "unavailable_reason": "Restricted compensation is disclosed as explicit manual valuation input, not posted ledger cash."
+       },
+       "line_id": "annualized_income_long_term.restricted_fair_value_total",
+       "section_id": "annualized_income_long_term",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         },
+         {
+          "amount": null,
+          "contribution_basis": "current_statement_result",
+          "currency": "SGD",
+          "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+          "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "reason_code": null,
+          "review_state": "current_authoritative_decision",
+          "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+          "source_kind": "statement_extraction_result",
+          "source_type": "bank_statement"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "manual_valuation_snapshot_ids"
+        ],
+        "identifiers": [
+         "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+        ],
+        "source_types": [
+         "manual_valuation_snapshot"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "manual_valuation_snapshots"
+      },
+      {
+       "amount_field": null,
+       "anchor_count": 1,
+       "blocker_codes": [],
+       "currency_field": null,
+       "label": "Package Non-Compliance Statement",
+       "ledger_anchor": {
+        "details": [],
+        "entry_statuses": [],
+        "identifier_fields": [],
+        "identifiers": [],
+        "source_types": [],
+        "state": "not_applicable",
+        "unavailable_reason": "Disclosure wording is not a ledger-derived amount."
+       },
+       "line_id": "notes.non_compliance_statement",
+       "section_id": "notes",
+       "source_anchor": {
+        "details": [
+         {
+          "amount": null,
+          "contribution_basis": "static_disclosure_contract",
+          "currency": null,
+          "decision_id": null,
+          "identifier": "package_contract:personal-financial-report-package",
+          "reason_code": null,
+          "review_state": "not_applicable",
+          "source_id": "personal-financial-report-package",
+          "source_kind": "package_contract",
+          "source_type": "static_contract"
+         }
+        ],
+        "entry_statuses": [],
+        "identifier_fields": [
+         "note_id"
+        ],
+        "identifiers": [
+         "package_contract:personal-financial-report-package"
+        ],
+        "source_types": [
+         "package_contract"
+        ],
+        "state": "available",
+        "unavailable_reason": null
+       },
+       "source_state": "package_contract"
+      }
+     ],
+     "section_id": "traceability_appendix",
+     "status": "ready"
+    }
+   },
+   "snapshot_id": "d3f6f4a6-aa31-457e-a728-982daab2b40e",
+   "statement_disposition_policy": {
+    "ambiguous_intent_outcome": "review",
+    "deployment_git_sha": "unknown",
+    "live_llm_proposals_enabled": true,
+    "machine_confidence_threshold": "0",
+    "mode": "enforce",
+    "pnl_effect_confidence_threshold": "0",
+    "policy_version": "disposition-v1-accept-any-score",
+    "schema_version": "1",
+    "semantic_digest": "97b7b5dbf26ff9b39c1d96d3ee2aa1c33688bb0ad7da60258446ddb7b3bdfbf3",
+    "unknown_intent_outcome": "review"
+   },
+   "status": "trusted"
+  },
+  "end_date": "2026-06-30",
+  "framework_id": "personal_us_gaap_like",
+  "id": "d3f6f4a6-aa31-457e-a728-982daab2b40e",
+  "is_latest": true,
+  "package_id": "personal-financial-report-package",
+  "readiness_state": "ready",
+  "start_date": "2026-06-01",
+  "status": "trusted"
+ },
+ "report_data": {
+  "context": {
+   "as_of_date": "2026-06-30",
+   "currency": "SGD",
+   "end_date": "2026-06-30",
+   "framework_id": "personal_us_gaap_like",
+   "include_restricted": false,
+   "start_date": "2026-06-01"
+  },
+  "contract": {
+   "export_contract": {
+    "csv_columns": [
+     "package_id",
+     "section_id",
+     "line_id",
+     "label",
+     "amount",
+     "currency",
+     "source_state",
+     "selected_framework_id",
+     "framework_policy_result_id",
+     "framework_policy_matrix_version",
+     "evidence_bundle_references",
+     "input_decision_references"
+    ],
+    "formats": [
+     "json",
+     "csv"
+    ]
+   },
+   "package_id": "personal-financial-report-package",
+   "period_semantics": {
+    "as_of_date": "required for point-in-time sections",
+    "currency": "ISO-4217 code; defaults to base currency when omitted",
+    "decimal_serialization": "string",
+    "end_date": "required for period sections",
+    "framework_id": "selected supported personal reporting framework",
+    "start_date": "required for period sections"
+   },
+   "sections": [
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [
+      "total_assets",
+      "total_liabilities",
+      "total_equity",
+      "equation_delta"
+     ],
+     "label": "Balance Sheet",
+     "owner_domain": "reporting",
+     "period_type": "as_of",
+     "required": true,
+     "section_id": "balance_sheet",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [
+      "total_income",
+      "total_expenses",
+      "net_income"
+     ],
+     "label": "Income Statement",
+     "owner_domain": "reporting",
+     "period_type": "period",
+     "required": true,
+     "section_id": "income_statement",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [
+      "operating_activities",
+      "investing_activities",
+      "financing_activities",
+      "net_cash_flow",
+      "beginning_cash",
+      "ending_cash"
+     ],
+     "label": "Cash Flow",
+     "owner_domain": "reporting",
+     "period_type": "period",
+     "required": true,
+     "section_id": "cash_flow",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [
+      "xirr",
+      "time_weighted_return",
+      "money_weighted_return",
+      "realized_pnl",
+      "unrealized_pnl",
+      "dividend_income"
+     ],
+     "label": "Investment Performance",
+     "owner_domain": "portfolio",
+     "period_type": "period_and_as_of",
+     "required": true,
+     "section_id": "investment_performance",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [
+      "annualized_salary",
+      "annualized_bonus",
+      "annualized_dividend",
+      "annualized_total",
+      "restricted_fair_value"
+     ],
+     "label": "Annualized Income & Long-Term Compensation",
+     "owner_domain": "pricing",
+     "period_type": "trailing_12_months_and_as_of",
+     "required": true,
+     "section_id": "annualized_income_long_term",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [],
+     "label": "Notes & Disclosures",
+     "owner_domain": "reporting",
+     "period_type": "package",
+     "required": true,
+     "section_id": "notes",
+     "status": "ready"
+    },
+    {
+     "blocking_issue": null,
+     "decimal_total_fields": [],
+     "label": "Traceability Appendix",
+     "owner_domain": "reconciliation",
+     "period_type": "package",
+     "required": true,
+     "section_id": "traceability_appendix",
+     "status": "ready"
+    }
+   ],
+   "selected_framework_id": "personal_us_gaap_like",
+   "supported_frameworks": [
+    "personal_us_gaap_like",
+    "personal_hkfrs_like"
+   ],
+   "version": "1.0"
+  },
+  "framework_policy": {
+   "decisions": [
+    {
+     "accepted_value": "cash",
+     "classification": "Cash and bank account asset.",
+     "disclosure": "Disclose source coverage, cutoff, currency, and unresolved bank statement gaps.",
+     "domain": "cash",
+     "evidence_anchors": [
+      {
+       "anchor_id": "account:25597394-29b3-4814-ab8e-689ef3175721",
+       "anchor_type": "account",
+       "description": "Securities",
+       "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "balance_sheet": "assets.cash_and_cash_equivalents",
+      "cash_flow": "cash.ending_cash"
+     },
+     "measurement": "Measure cash at nominal amount; translate non-reporting currencies using transaction or period-end FX rules.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like balance sheet cash and cash equivalents.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize cash movements on transaction date after source cutoff validation.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "personal_expense",
+     "classification": "Other expenses",
+     "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+     "domain": "personal_expense",
+     "evidence_anchors": [
+      {
+       "anchor_id": "account:77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+       "anchor_type": "account",
+       "description": "Expense - Housing",
+       "source_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "income_statement": "expenses.other"
+     },
+     "measurement": "Use posted amounts and the selected period-average currency conversion.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like Other expenses.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "personal_income",
+     "classification": "Other income",
+     "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+     "domain": "personal_income",
+     "evidence_anchors": [
+      {
+       "anchor_id": "account:89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+       "anchor_type": "account",
+       "description": "Income - Salary",
+       "source_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "income_statement": "income.other"
+     },
+     "measurement": "Use posted amounts and the selected period-average currency conversion.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like Other income.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "cash",
+     "classification": "Cash and bank account asset.",
+     "disclosure": "Disclose source coverage, cutoff, currency, and unresolved bank statement gaps.",
+     "domain": "cash",
+     "evidence_anchors": [
+      {
+       "anchor_id": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+       "anchor_type": "account",
+       "description": "DBS",
+       "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "balance_sheet": "assets.cash_and_cash_equivalents",
+      "cash_flow": "cash.ending_cash"
+     },
+     "measurement": "Measure cash at nominal amount; translate non-reporting currencies using transaction or period-end FX rules.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like balance sheet cash and cash equivalents.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize cash movements on transaction date after source cutoff validation.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "personal_income",
+     "classification": "Other income",
+     "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+     "domain": "personal_income",
+     "evidence_anchors": [
+      {
+       "anchor_id": "account:95362598-34a0-4dc1-a823-a42a7e440522",
+       "anchor_type": "account",
+       "description": "Salary",
+       "source_id": "95362598-34a0-4dc1-a823-a42a7e440522",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "income_statement": "income.other"
+     },
+     "measurement": "Use posted amounts and the selected period-average currency conversion.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like Other income.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "personal_expense",
+     "classification": "Housing",
+     "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+     "domain": "personal_expense",
+     "evidence_anchors": [
+      {
+       "anchor_id": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+       "anchor_type": "journal_line",
+       "description": "Accepted posted economic category",
+       "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "income_statement": "expenses.housing"
+     },
+     "measurement": "Use posted amounts and the selected period-average currency conversion.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like Housing.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+     "review_state": "accepted"
+    },
+    {
+     "accepted_value": "personal_income",
+     "classification": "Salary and employment income",
+     "disclosure": "Missing or unsupported historical categories remain other income or expenses.",
+     "domain": "personal_income",
+     "evidence_anchors": [
+      {
+       "anchor_id": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+       "anchor_type": "journal_line",
+       "description": "Accepted posted economic category",
+       "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+       "source_system": "canonical_ledger"
+      }
+     ],
+     "line_mappings": {
+      "income_statement": "income.salary"
+     },
+     "measurement": "Use posted amounts and the selected period-average currency conversion.",
+     "policy_field_name": "framework_policy_decision",
+     "presentation": "US-like Salary and employment income.",
+     "provenance": "deterministic_matrix",
+     "recognition": "Recognize the exact accepted economic category frozen into the posted command.",
+     "review_state": "accepted"
+    }
+   ],
+   "framework_id": "personal_us_gaap_like",
+   "gaps": [],
+   "generated_at": "2026-06-30",
+   "matrix_version": "2.0",
+   "report_period_end": "2026-06-30",
+   "report_period_start": "2026-06-01",
+   "required_statements": [
+    "balance_sheet",
+    "income_statement",
+    "cash_flow",
+    "notes",
+    "traceability_appendix"
+   ],
+   "result_id": "policy-result:personal_us_gaap_like:2026-06-01:2026-06-30:fcbcea25e05fe5a3"
+  },
+  "frozen_at": "2026-12-23T21:29:58.764071Z",
+  "generated_at": "2026-12-23T21:29:59.134512Z",
+  "input_manifest": [
+   {
+    "assertion_id": "source-disposition",
+    "assertion_kind": "financial_command",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+    "input_refs": [
+     "journal_entry:8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+     "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+     "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c"
+    ],
+    "target_id": "statement-transaction:b011fe36-c786-4692-9e9d-6ef8e1436bcc",
+    "target_kind": "journal_command",
+    "target_version": "1e7ef379208e32ea842048f250cfacba0177d53734dd4fd57eda92c9c53ece56"
+   },
+   {
+    "assertion_id": "balanced-command",
+    "assertion_kind": "ledger_system_command",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+    "input_refs": [
+     "journal_entry:536794c5-5f4b-44df-b7eb-c24bf2204350",
+     "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+     "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08"
+    ],
+    "target_id": "ledger-system:trusted-year-investment-purchase:b92763b6-334c-448f-abd2-dcee25f8e017",
+    "target_kind": "journal_command",
+    "target_version": "f5faad80c752dd40bbdf623b9b335b3ca627683cf6b00af06445da7dc47a26d7"
+   },
+   {
+    "assertion_id": "source-disposition",
+    "assertion_kind": "financial_command",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+    "input_refs": [
+     "journal_entry:3ab9d730-ccca-4076-9475-f23fee420204",
+     "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+     "journal_line:8123bc18-1945-41a4-830a-812acc76abc3"
+    ],
+    "target_id": "statement-transaction:3502ce7d-ffee-4bf1-862b-763868357fcc",
+    "target_kind": "journal_command",
+    "target_version": "8fd65a08f7b58633456b67985915142f5290591987c1d1c576129200ea4ed572"
+   },
+   {
+    "assertion_id": "reviewed-statement-envelope",
+    "assertion_kind": "review",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+    "input_refs": [
+     "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+     "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+     "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+    ],
+    "target_id": "aff2bb47-b731-5a96-a55f-e7ce46c60afa",
+    "target_kind": "reviewed_statement_envelope",
+    "target_version": "b966e72d7da5d5ed7cd05ec4f61cbd95ca2127d7701cc30237f13fb3c687f939"
+   },
+   {
+    "assertion_id": "balanced-command",
+    "assertion_kind": "ledger_system_command",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+    "input_refs": [
+     "journal_entry:fca6719a-4d90-4383-b40a-be2c6522108a",
+     "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+     "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6"
+    ],
+    "target_id": "ledger-system:opening-balance:68908b9d318fb0b87a054cf48d69e027721e41ecfe5f8b835b834db7db585d87",
+    "target_kind": "journal_command",
+    "target_version": "6e35c8644654603ce6fccc6b31bd1769dea62d649fec54b4b6409ec8cac21e75"
+   },
+   {
+    "assertion_id": "initialized",
+    "assertion_kind": "ledger_opening_position",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+    "input_refs": [
+     "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+    ],
+    "target_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+    "target_kind": "opening_position",
+    "target_version": "7fca43f72edfbf734ba31bcdafcfbec5b687262732b90b064c60dfc9775b6198"
+   },
+   {
+    "assertion_id": "initialized",
+    "assertion_kind": "ledger_opening_position",
+    "assertion_version": "1",
+    "authority_tier": "CODE-ONLY",
+    "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+    "input_refs": [
+     "opening_position:25597394-29b3-4814-ab8e-689ef3175721"
+    ],
+    "target_id": "25597394-29b3-4814-ab8e-689ef3175721",
+    "target_kind": "opening_position",
+    "target_version": "1ecb88910e045b750869eaf2625555c398f8fe1143dae041ea8ec6e004c0aa2a"
+   }
+  ],
+  "lifecycle": "frozen",
+  "package_decision_id": "b500936a-fe07-53ad-ba4e-c94a111b9bf3",
+  "package_id": "personal-financial-report-package",
+  "readiness": {
+   "action_href": "/reports?tab=package",
+   "blockers": [],
+   "blocking_count": 0,
+   "input_coverage": {
+    "authoritative_input_count": 17,
+    "manifest_decision_count": 7,
+    "unproven_input_count": 0
+   },
+   "label": "Ready",
+   "package_id": "personal-financial-report-package",
+   "state": "ready"
+  },
+  "schema_version": "2",
+  "sections": {
+   "annualized_income_long_term": {
+    "as_of_date": "2026-06-30",
+    "income": {
+     "annualized_bonus": "0.00",
+     "annualized_dividend": "0.00",
+     "annualized_salary": "5000.00",
+     "annualized_total": "5000.00",
+     "calculation_basis": "posted_or_reconciled_income_journal_lines_trailing_12_months",
+     "currency": "SGD"
+    },
+    "label": "Annualized Income & Long-Term Compensation",
+    "net_worth_treatment": {
+     "exclude_restricted_query": "/api/reports/balance-sheet?include_restricted=false",
+     "include_restricted_query": "/api/reports/balance-sheet?include_restricted=true",
+     "liquid_net_worth_default": "exclude_restricted_holdings",
+     "restricted_wealth_basis": "manual_valuation_snapshot_fair_value"
+    },
+    "notes": [
+     "Personal management report only; not tax advice.",
+     "Restricted holdings are excluded from liquid net worth by default."
+    ],
+    "restricted_fair_value_total": "0.00",
+    "restricted_fair_value_total_currency": "SGD",
+    "restricted_holdings": [],
+    "section_id": "annualized_income_long_term",
+    "trailing_period_days": 365,
+    "trailing_period_end": "2026-06-30",
+    "trailing_period_start": "2025-06-30"
+   },
+   "balance_sheet": {
+    "as_of_date": "2026-06-30",
+    "assets": [
+     {
+      "account_id": "8795d4e6-4007-5763-acca-30de4a615240",
+      "amount": "13000.00",
+      "line_id": "assets.cash_and_cash_equivalents",
+      "name": "Cash and cash equivalents",
+      "parent_id": null,
+      "provenance": "derived",
+      "type": "ASSET"
+     },
+     {
+      "account_id": "6bfcb45e-f975-56fe-8110-c7964ce9f617",
+      "amount": "0.00",
+      "line_id": "assets.cash_in_transit",
+      "name": "Cash in transit",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "d653485a-ecc3-5070-9e6f-789d1c8b0a4a",
+      "amount": "1000.00",
+      "line_id": "assets.marketable_securities",
+      "name": "Marketable securities",
+      "parent_id": null,
+      "provenance": "derived",
+      "type": "ASSET"
+     },
+     {
+      "account_id": "99fb72fc-ec20-55ac-82ed-4f56c8558c1e",
+      "amount": "0.00",
+      "line_id": "assets.investments.funds",
+      "name": "Investments in funds",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "ca404b12-08b5-5671-80ad-6780510e8d32",
+      "amount": "0.00",
+      "line_id": "assets.restricted_compensation",
+      "name": "Restricted compensation",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "eae174c0-b233-5ca7-b0c1-6849c9db4bf9",
+      "amount": "0.00",
+      "line_id": "assets.manual_private_assets",
+      "name": "Manual private assets",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "f1a6bad8-60eb-5744-8684-bc1e77f89ace",
+      "amount": "0.00",
+      "line_id": "assets.biological_assets",
+      "name": "Biological assets",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "e7f381ee-e43e-5b47-ba82-c70a1519d577",
+      "amount": "0.00",
+      "line_id": "assets.financial_assets_at_fair_value",
+      "name": "Financial assets at fair value",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     },
+     {
+      "account_id": "ab47f7a6-a025-5d7b-9a9d-dd5795448c60",
+      "amount": "0.00",
+      "line_id": "assets.investment_property",
+      "name": "Investment property",
+      "parent_id": null,
+      "provenance": null,
+      "type": "ASSET"
+     }
+    ],
+    "cta_adjustment": "0.00",
+    "currency": "SGD",
+    "equation_delta": "0.00",
+    "equity": [
+     {
+      "account_id": "a4a7c2a7-3214-5e9e-80eb-82267d73a864",
+      "amount": "10000.00",
+      "line_id": "equity.opening_balances",
+      "name": "Opening balances",
+      "parent_id": null,
+      "provenance": "derived",
+      "type": "EQUITY"
+     },
+     {
+      "account_id": "696989dd-1217-5d3a-b3d0-2c41e9247af1",
+      "amount": "0.00",
+      "line_id": "equity.owner_equity",
+      "name": "Owner equity",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EQUITY"
+     },
+     {
+      "account_id": "4588dd32-f00c-5f79-bb2d-6c75b65e1363",
+      "amount": "0.00",
+      "line_id": "equity.unexplained_balance_differences",
+      "name": "Unexplained balance differences",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EQUITY"
+     },
+     {
+      "account_id": "dc7a0664-427e-58c7-b46e-eb252b000102",
+      "amount": "0.00",
+      "line_id": "equity.valuation_reserve",
+      "name": "Valuation reserve",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EQUITY"
+     },
+     {
+      "account_id": "e4b7d9d3-956f-5edc-8321-130fdee08659",
+      "amount": "0.00",
+      "line_id": "equity.fx_translation",
+      "name": "FX translation adjustment",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EQUITY"
+     }
+    ],
+    "excluded_holdings": [],
+    "fx_warnings": [],
+    "is_balanced": true,
+    "liabilities": [
+     {
+      "account_id": "072a8b16-cee1-5802-87a7-ee14e8a60c26",
+      "amount": "0.00",
+      "line_id": "liabilities.financial_liabilities",
+      "name": "Financial liabilities",
+      "parent_id": null,
+      "provenance": null,
+      "type": "LIABILITY"
+     }
+    ],
+    "net_income": "4000.00",
+    "net_worth_adjustment_gain_loss": "0.00",
+    "opening_balance_warnings": [],
+    "portfolio_warnings": [],
+    "total_assets": "14000.00",
+    "total_equity": "10000.00",
+    "total_liabilities": "0.00",
+    "unrealized_fx_gain_loss": "0.00"
+   },
+   "cash_flow": {
+    "cash_bridge": {
+     "cash_delta": "3000.00",
+     "classified_activity": "3000.00",
+     "discrepancy": "0.00",
+     "fx_effect": "0.00",
+     "reconciles": true,
+     "unclassified_cash": "0.00"
+    },
+    "currency": "SGD",
+    "end_date": "2026-06-30",
+    "event_lineage": [
+     {
+      "activity": "Operating",
+      "decision_anchor_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+      "decision_authority_state": "anchored",
+      "event_types": [
+       "bank_txn"
+      ],
+      "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+      "journal_line_ids": [
+       "8123bc18-1945-41a4-830a-812acc76abc3",
+       "6def702a-e18f-455b-aa71-2bc81e74fd78"
+      ],
+      "reason_code": null,
+      "source_id": "3502ce7d-ffee-4bf1-862b-763868357fcc",
+      "source_type": "auto_parsed"
+     },
+     {
+      "activity": "Operating",
+      "decision_anchor_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+      "decision_authority_state": "anchored",
+      "event_types": [
+       "bank_txn"
+      ],
+      "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+      "journal_line_ids": [
+       "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+       "0d447c8a-2af4-440c-b9ad-057df5561aa6"
+      ],
+      "reason_code": null,
+      "source_id": "b011fe36-c786-4692-9e9d-6ef8e1436bcc",
+      "source_type": "auto_parsed"
+     },
+     {
+      "activity": "Investing",
+      "decision_anchor_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+      "decision_authority_state": "anchored",
+      "event_types": [
+       "investment_buy"
+      ],
+      "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+      "journal_line_ids": [
+       "bd91256a-5059-410b-a7cb-62443a8791bb",
+       "d7df70a9-170d-4c46-948a-ffdf2735cf08"
+      ],
+      "reason_code": null,
+      "source_id": "b92763b6-334c-448f-abd2-dcee25f8e017",
+      "source_type": "system"
+     }
+    ],
+    "financing": [],
+    "fx_warnings": [],
+    "investing": [
+     {
+      "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+      "amount": "-1000.00",
+      "category": "Investing",
+      "description": "Outflow - Securities",
+      "subcategory": "Securities"
+     }
+    ],
+    "operating": [
+     {
+      "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+      "amount": "5000.00",
+      "category": "Operating",
+      "description": "Inflow - Income - Salary",
+      "subcategory": "Income - Salary"
+     },
+     {
+      "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+      "amount": "-1000.00",
+      "category": "Operating",
+      "description": "Outflow - Expense - Housing",
+      "subcategory": "Expense - Housing"
+     }
+    ],
+    "proof_reasons": [],
+    "proof_state": "proven",
+    "start_date": "2026-06-01",
+    "summary": {
+     "beginning_cash": "10000.00",
+     "ending_cash": "13000.00",
+     "financing_activities": "0.00",
+     "investing_activities": "-1000.00",
+     "net_cash_flow": "3000.00",
+     "operating_activities": "4000.00"
+    }
+   },
+   "income_statement": {
+    "currency": "SGD",
+    "end_date": "2026-06-30",
+    "expenses": [
+     {
+      "account_id": "afbbd950-bbf0-51a6-b444-249cf589795b",
+      "amount": "0.00",
+      "line_id": "expenses.investment_fees",
+      "name": "Investment fees and commissions",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "7e312f6f-ea82-5117-99af-6eee8bad5720",
+      "amount": "0.00",
+      "line_id": "expenses.dining",
+      "name": "Dining",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "4a718113-1449-56d5-93ed-297c8ef4edc7",
+      "amount": "0.00",
+      "line_id": "expenses.groceries",
+      "name": "Groceries",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "ee3756db-894e-57fe-9b68-f7196cbcfac4",
+      "amount": "0.00",
+      "line_id": "expenses.transport",
+      "name": "Transport",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "86b341b3-812e-5e48-9a66-eefd032e378a",
+      "amount": "1000.00",
+      "line_id": "expenses.housing",
+      "name": "Housing",
+      "parent_id": null,
+      "provenance": "imported",
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "6cd0f297-db74-5232-a885-1b72a393960a",
+      "amount": "0.00",
+      "line_id": "expenses.utilities",
+      "name": "Utilities",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "1286cae7-49d0-5f36-a94c-f30b29b1da68",
+      "amount": "0.00",
+      "line_id": "expenses.shopping",
+      "name": "Shopping",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "04cb0625-9f73-5ac7-9573-f77685797966",
+      "amount": "0.00",
+      "line_id": "expenses.healthcare",
+      "name": "Healthcare",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "a1435c85-a333-5cbf-8c35-e54a9cbe4da7",
+      "amount": "0.00",
+      "line_id": "expenses.entertainment",
+      "name": "Entertainment",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "e1b4e715-a41c-5a19-98a0-d2536627f1ed",
+      "amount": "0.00",
+      "line_id": "expenses.travel",
+      "name": "Travel",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "32b6320d-cb9f-5be6-bc95-ff7450e06c5d",
+      "amount": "0.00",
+      "line_id": "expenses.education",
+      "name": "Education",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "c588d593-397c-59c2-a5e4-e1c1e76e5643",
+      "amount": "0.00",
+      "line_id": "expenses.insurance",
+      "name": "Insurance",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "4aeaf84b-2d4d-5c3b-b144-9c8b76e23144",
+      "amount": "0.00",
+      "line_id": "expenses.fees",
+      "name": "Fees and charges",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     },
+     {
+      "account_id": "82ee2e54-e26b-58c6-bd9b-a46cd9dc1d1e",
+      "amount": "0.00",
+      "line_id": "expenses.other",
+      "name": "Other expenses",
+      "parent_id": null,
+      "provenance": null,
+      "type": "EXPENSE"
+     }
+    ],
+    "fx_warnings": [],
+    "income": [
+     {
+      "account_id": "17924c02-83b3-574a-a790-521c24305f4f",
+      "amount": "0.00",
+      "line_id": "income.dividends_and_interest",
+      "name": "Dividends and interest income",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "7b3cd492-99a2-582b-81ca-a1d561a5effd",
+      "amount": "0.00",
+      "line_id": "income.unrealized_investment_gain_loss",
+      "name": "Unrealized investment gain/loss",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "1331c9f7-572a-5406-8df1-a9766aa4145d",
+      "amount": "0.00",
+      "line_id": "income.fx_gain_loss",
+      "name": "FX gain/loss",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "28b6a4f8-a888-5b85-a233-fe7c3731b64d",
+      "amount": "5000.00",
+      "line_id": "income.salary",
+      "name": "Salary and employment income",
+      "parent_id": null,
+      "provenance": "imported",
+      "type": "INCOME"
+     },
+     {
+      "account_id": "09050e49-e469-59d1-87f0-2022270fd2dd",
+      "amount": "0.00",
+      "line_id": "income.investment_income",
+      "name": "Investment income",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "fb7b3265-1dea-53ab-bca6-8cdcd52726c5",
+      "amount": "0.00",
+      "line_id": "income.refunds",
+      "name": "Refund income",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "713cbe53-5644-56d2-b3df-c499ffe6b52b",
+      "amount": "0.00",
+      "line_id": "income.other",
+      "name": "Other income",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     },
+     {
+      "account_id": "c6887a6e-0f5b-5061-b80c-f539bebe0618",
+      "amount": "0.00",
+      "line_id": "income.fair_value_change_in_financial_assets",
+      "name": "Fair value change in financial assets",
+      "parent_id": null,
+      "provenance": null,
+      "type": "INCOME"
+     }
+    ],
+    "net_income": "4000.00",
+    "start_date": "2026-06-01",
+    "total_expenses": "1000.00",
+    "total_income": "5000.00",
+    "trends": [
+     {
+      "net_income": "4000.00",
+      "period_end": "2026-06-30",
+      "period_start": "2026-06-01",
+      "total_expenses": "1000.00",
+      "total_income": "5000.00"
+     }
+    ]
+   },
+   "investment_performance": {
+    "allocation": [],
+    "as_of_date": "2026-06-30",
+    "currency": "SGD",
+    "data_freshness": {
+     "latest_price_date": null,
+     "manual_override_basis": null,
+     "market_data_provider": null,
+     "stale": false,
+     "stale_holdings": []
+    },
+    "dividend_income": "0.00",
+    "dividend_yield": null,
+    "holdings": [],
+    "market_valuation_selections": [],
+    "money_weighted_return": null,
+    "notes": [
+     "Cost basis uses the holding-level cost-basis method where available.",
+     "Market values use the latest available brokerage or market-data snapshot on or before the as-of date; report-preparation overrides after the as-of date are disclosed when they evidence active holdings.",
+     "No portfolio holdings were available for the requested as-of date.",
+     "XIRR unavailable: Need at least one transaction and current portfolio value for XIRR calculation",
+     "TWR unavailable: Cannot calculate TWR with zero starting value",
+     "MWR unavailable: Need at least one transaction and current portfolio value for XIRR calculation",
+     "Dividend yield unavailable: Cannot calculate dividend yield with zero current portfolio value"
+    ],
+    "period_end": "2026-06-30",
+    "period_start": "2026-06-01",
+    "realized_pnl": "0.00",
+    "source_links": [
+     "report_section:investment_performance"
+    ],
+    "time_weighted_return": null,
+    "unrealized_pnl": "0.00",
+    "xirr": null
+   },
+   "notes": {
+    "label": "Notes & Disclosures",
+    "non_compliance_statement": "This personal management report is not a regulated filing, not an audit opinion, not legal advice, and not tax advice. Accounting and listed-company reporting references are used only as coverage and disclosure discipline.",
+    "notes": [
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "income_statement",
+       "cash_flow",
+       "investment_performance",
+       "annualized_income_long_term"
+      ],
+      "basis": "personal_management_report_package_contract",
+      "disclosure": "The package assembles personal finance statements and schedules for management use. It does not assert compliance with a statutory accounting framework.",
+      "label": "Basis of Preparation",
+      "note_id": "basis-of-preparation",
+      "owner_domain": "reporting",
+      "source_state": "package_contract"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "income_statement",
+       "cash_flow",
+       "investment_performance",
+       "annualized_income_long_term"
+      ],
+      "basis": "package_period_semantics",
+      "disclosure": "Period sections use start and end dates; point-in-time sections use as-of dates. Currency values serialize Decimal amounts as strings.",
+      "label": "Reporting Period and Currency",
+      "note_id": "reporting-period-and-currency",
+      "owner_domain": "reporting",
+      "source_state": "request_parameters"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "annualized_income_long_term"
+      ],
+      "basis": "manual_valuation_component_rules",
+      "disclosure": "Manual valuation snapshots supply property, liability, and restricted compensation values as of the selected reporting date.",
+      "label": "Valuation Basis",
+      "note_id": "valuation-basis",
+      "owner_domain": "pricing",
+      "source_state": "manual_valuation_snapshots"
+     },
+     {
+      "applies_to_sections": [
+       "investment_performance",
+       "balance_sheet"
+      ],
+      "basis": "investment_performance_schedule",
+      "disclosure": "Portfolio metrics depend on imported brokerage positions, available prices, dividend facts, and the schedule data-freshness flags.",
+      "label": "Investment Market Data",
+      "note_id": "investment-market-data",
+      "owner_domain": "portfolio",
+      "source_state": "brokerage_imports_and_market_data"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "income_statement",
+       "cash_flow"
+      ],
+      "basis": "trusted_or_reviewed_source_state",
+      "disclosure": "Report totals depend on posted or reconciled journal entries and reviewed source documents; unresolved extraction or reconciliation checks remain outside trusted totals.",
+      "label": "Source Confidence and Review",
+      "note_id": "source-confidence-review",
+      "owner_domain": "reconciliation",
+      "source_state": "reviewed_journal_and_statement_links"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "annualized_income_long_term"
+      ],
+      "basis": "restricted_compensation_liquidity_policy",
+      "disclosure": "Restricted ESOP, RSU, and stock option values are excluded from liquid net worth by default and shown separately in the long-term compensation schedule. On the as-of date this package excludes no restricted or illiquid holding: no such valuation is current on that date.",
+      "label": "Restricted Asset Treatment",
+      "note_id": "restricted-asset-treatment",
+      "owner_domain": "pricing",
+      "source_state": "manual_valuation_snapshots"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "income_statement",
+       "cash_flow",
+       "traceability_appendix"
+      ],
+      "basis": "immutable_statement_disposition_policy_snapshot",
+      "disclosure": "Statement disposition policy disposition-v1-accept-any-score ran in enforce mode. Machine authority threshold is 0; P&L authority threshold is 0. Unknown and ambiguous intent route to review. Live LLM proposals are enabled. At the time of this package the system accepts AI suggestions at any score for this user. Entries posted under that setting carry a low confidence tier, and a row that the AI could not place sits in a general account. The decision record of each entry names the policy version that ran. Deployment commit: unknown.",
+      "label": "Statement Disposition Policy",
+      "note_id": "statement-disposition-policy",
+      "owner_domain": "reconciliation",
+      "source_state": "frozen_runtime_policy_snapshot"
+     }
+    ],
+    "section_id": "notes",
+    "status": "ready"
+   },
+   "traceability_appendix": {
+    "completeness_warnings": [
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "income_statement",
+       "cash_flow"
+      ],
+      "code": "missing_source_anchor",
+      "label": "Missing source anchor",
+      "remediation": "Expose statement transaction, document, or explicit manual-input identifiers before treating totals as trusted.",
+      "state": "fail_package_proof_for_trusted_totals"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "annualized_income_long_term"
+      ],
+      "code": "manual_only_source",
+      "label": "Manual-only source coverage",
+      "remediation": "Keep manual valuation snapshot identifiers and valuation basis visible in the appendix.",
+      "state": "explicit_manual_input_required"
+     },
+     {
+      "applies_to_sections": [
+       "investment_performance",
+       "balance_sheet"
+      ],
+      "code": "stale_market_data",
+      "label": "Stale market data",
+      "remediation": "Use schedule freshness flags and refresh market data when provider prices are stale.",
+      "state": "disclose_stale_or_refresh_required"
+     },
+     {
+      "applies_to_sections": [
+       "balance_sheet",
+       "cash_flow"
+      ],
+      "code": "duplicate_source_coverage",
+      "label": "Duplicate source coverage",
+      "remediation": "Preserve duplicate detection and reconciliation state so the same source is not counted twice.",
+      "state": "exclude_or_disclose_duplicate_source"
+     },
+     {
+      "applies_to_sections": [
+       "income_statement",
+       "cash_flow"
+      ],
+      "code": "overlapping_statement_period",
+      "label": "Overlapping statement period",
+      "remediation": "Surface overlapping bank statement periods and keep affected totals out of trusted proof until reviewed.",
+      "state": "review_required_before_trusted_total"
+     }
+    ],
+    "label": "Traceability Appendix",
+    "lines": [
+     {
+      "amount_field": "total_assets",
+      "anchor_count": 13,
+      "blocker_codes": [],
+      "currency_field": "currency",
+      "label": "Total Assets",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "b0ce540a-e186-4fc1-8988-389721bf4ecb",
+         "account_type": "equity",
+         "amount": "10000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+         "identifier": "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+         "journal_entry_id": "fca6719a-4d90-4383-b40a-be2c6522108a",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "5d360816-188c-456c-bfc1-d256d0494b38",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "10000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "8d2a0560-9dd6-54b1-8343-914ceeb7c2d6",
+         "identifier": "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+         "journal_entry_id": "fca6719a-4d90-4383-b40a-be2c6522108a",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+         "account_type": "income",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+         "account_type": "expense",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+         "identifier": "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+         "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "bd91256a-5059-410b-a7cb-62443a8791bb",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+         "identifier": "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "amount": "0.00",
+         "contribution_basis": "initial_stock",
+         "currency": "SGD",
+         "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+         "identifier": "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+         "source_kind": "opening_position",
+         "source_type": "ledger_opening_position"
+        },
+        {
+         "amount": "10000.00",
+         "contribution_basis": "initial_stock",
+         "currency": "SGD",
+         "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+         "identifier": "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "opening_position",
+         "source_type": "ledger_opening_position"
+        }
+       ],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "journal_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [
+        "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+        "journal_line:5d360816-188c-456c-bfc1-d256d0494b38",
+        "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+        "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+        "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+        "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+        "journal_line:da1c5f45-d12e-4c9f-9a3a-f2a61f47cbd6",
+        "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+        "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+        "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+       ],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "balance_sheet.total_assets",
+      "section_id": "balance_sheet",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "statement_transaction_ids",
+        "brokerage_statement_ids",
+        "manual_valuation_snapshot_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "bank_statement",
+        "brokerage_import",
+        "manual_valuation_snapshot"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "posted_reconciled_journal_lines_and_manual_valuations"
+     },
+     {
+      "amount_field": "total_income",
+      "anchor_count": 4,
+      "blocker_codes": [],
+      "currency_field": "currency",
+      "label": "Total Income",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+         "account_type": "income",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        }
+       ],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "journal_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [
+        "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78"
+       ],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "income_statement.total_income",
+      "section_id": "income_statement",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "statement_transaction_ids",
+        "journal_entry_source_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "bank_statement",
+        "manual_journal_entry"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "posted_reconciled_income_journal_lines"
+     },
+     {
+      "amount_field": "total_expenses",
+      "anchor_count": 4,
+      "blocker_codes": [],
+      "currency_field": "currency",
+      "label": "Total Expenses",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+         "account_type": "expense",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        }
+       ],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "journal_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [
+        "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6"
+       ],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "income_statement.total_expenses",
+      "section_id": "income_statement",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "statement_transaction_ids",
+        "journal_entry_source_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "bank_statement",
+        "manual_journal_entry"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "posted_reconciled_expense_journal_lines"
+     },
+     {
+      "amount_field": "summary.net_cash_flow",
+      "anchor_count": 9,
+      "blocker_codes": [],
+      "currency_field": "currency",
+      "label": "Net Cash Flow",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+         "identifier": "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+         "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "bd91256a-5059-410b-a7cb-62443a8791bb",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "25597394-29b3-4814-ab8e-689ef3175721",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "3bc4fc9a-f560-539b-95fe-07684343054f",
+         "identifier": "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "journal_entry_id": "536794c5-5f4b-44df-b7eb-c24bf2204350",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "d7df70a9-170d-4c46-948a-ffdf2735cf08",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "amount": "0.00",
+         "contribution_basis": "initial_stock",
+         "currency": "SGD",
+         "decision_id": "edce8624-9910-5a91-ba74-b537be424cfa",
+         "identifier": "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "25597394-29b3-4814-ab8e-689ef3175721",
+         "source_kind": "opening_position",
+         "source_type": "ledger_opening_position"
+        },
+        {
+         "amount": "10000.00",
+         "contribution_basis": "initial_stock",
+         "currency": "SGD",
+         "decision_id": "df803d39-89f9-5ab3-9eef-6f4cf9fcd86b",
+         "identifier": "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "opening_position",
+         "source_type": "ledger_opening_position"
+        }
+       ],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "journal_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [
+        "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+        "journal_line:bd91256a-5059-410b-a7cb-62443a8791bb",
+        "journal_line:d7df70a9-170d-4c46-948a-ffdf2735cf08",
+        "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+        "opening_position:25597394-29b3-4814-ab8e-689ef3175721",
+        "opening_position:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae"
+       ],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "cash_flow.net_cash_flow",
+      "section_id": "cash_flow",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "statement_transaction_ids",
+        "journal_entry_source_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "bank_statement",
+        "manual_journal_entry"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "cash_bank_journal_lines"
+     },
+     {
+      "amount_field": "holdings.market_value",
+      "anchor_count": 0,
+      "blocker_codes": [
+       "stale_market_data"
+      ],
+      "currency_field": "currency",
+      "label": "Investment Market Value",
+      "ledger_anchor": {
+       "details": [],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "ledger_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "investment_performance.market_value",
+      "section_id": "investment_performance",
+      "source_anchor": {
+       "details": [],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "brokerage_statement_ids",
+        "price_source_ids",
+        "ledger_entry_ids"
+       ],
+       "identifiers": [],
+       "source_types": [
+        "brokerage_import",
+        "market_data_price",
+        "journal_entry"
+       ],
+       "state": "unavailable",
+       "unavailable_reason": "no_selected_source_contribution"
+      },
+      "source_state": "brokerage_imports_market_data_and_ledger_cost_basis"
+     },
+     {
+      "amount_field": "income.annualized_total",
+      "anchor_count": 4,
+      "blocker_codes": [],
+      "currency_field": "income.currency",
+      "label": "Annualized Total Income",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+         "account_type": "income",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        }
+       ],
+       "entry_statuses": [
+        "posted",
+        "reconciled"
+       ],
+       "identifier_fields": [
+        "journal_entry_ids",
+        "journal_line_ids"
+       ],
+       "identifiers": [
+        "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78"
+       ],
+       "source_types": [],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "line_id": "annualized_income_long_term.annualized_total",
+      "section_id": "annualized_income_long_term",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "journal_entry_source_ids",
+        "statement_transaction_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "bank_statement",
+        "manual_journal_entry"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "posted_reconciled_income_journal_lines_trailing_12_months"
+     },
+     {
+      "amount_field": "restricted_fair_value_total",
+      "anchor_count": 7,
+      "blocker_codes": [
+       "manual_only_source"
+      ],
+      "currency_field": "restricted_fair_value_total_currency",
+      "label": "Restricted Fair Value Total",
+      "ledger_anchor": {
+       "details": [
+        {
+         "account_id": "89fe1d94-9c8f-45b4-9f61-630ed23ca738",
+         "account_type": "income",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "6def702a-e18f-455b-aa71-2bc81e74fd78",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "5000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "7a674f08-73f1-5f81-ad24-8298098c7259",
+         "identifier": "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+         "journal_entry_id": "3ab9d730-ccca-4076-9475-f23fee420204",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8123bc18-1945-41a4-830a-812acc76abc3",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "77ea8467-8dc8-4cb6-873b-d5ed058c413d",
+         "account_type": "expense",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "0d447c8a-2af4-440c-b9ad-057df5561aa6",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        },
+        {
+         "account_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "account_type": "asset",
+         "amount": "1000.00",
+         "contribution_basis": "ledger_line_amount",
+         "currency": "SGD",
+         "decision_id": "12910c5e-618e-5ea3-965f-144c8d713a8f",
+         "identifier": "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "journal_entry_id": "8ed1b818-6ad8-4075-9c5e-8e50624e27ff",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "e0df9cd7-e4df-4b19-ba05-9bc7f037505c",
+         "source_kind": "journal_line",
+         "source_type": "decision_anchored_journal"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [],
+       "identifiers": [
+        "journal_line:0d447c8a-2af4-440c-b9ad-057df5561aa6",
+        "journal_line:6def702a-e18f-455b-aa71-2bc81e74fd78",
+        "journal_line:8123bc18-1945-41a4-830a-812acc76abc3",
+        "journal_line:e0df9cd7-e4df-4b19-ba05-9bc7f037505c"
+       ],
+       "source_types": [],
+       "state": "not_applicable",
+       "unavailable_reason": "Restricted compensation is disclosed as explicit manual valuation input, not posted ledger cash."
+      },
+      "line_id": "annualized_income_long_term.restricted_fair_value_total",
+      "section_id": "annualized_income_long_term",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8dfd8184-faa9-4d38-9825-b42bab050ce6",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        },
+        {
+         "amount": null,
+         "contribution_basis": "current_statement_result",
+         "currency": "SGD",
+         "decision_id": "86a968ee-996f-5820-81b6-81b0bcf1e531",
+         "identifier": "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "reason_code": null,
+         "review_state": "current_authoritative_decision",
+         "source_id": "8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+         "source_kind": "statement_extraction_result",
+         "source_type": "bank_statement"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "manual_valuation_snapshot_ids"
+       ],
+       "identifiers": [
+        "account:8a3b9e46-ab51-4efe-a2d2-e66c9c73e8ae",
+        "source_document:7319f8c6-b1d8-492d-8f5e-aa5949883b4b",
+        "statement_result:8dfd8184-faa9-4d38-9825-b42bab050ce6"
+       ],
+       "source_types": [
+        "manual_valuation_snapshot"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "manual_valuation_snapshots"
+     },
+     {
+      "amount_field": null,
+      "anchor_count": 1,
+      "blocker_codes": [],
+      "currency_field": null,
+      "label": "Package Non-Compliance Statement",
+      "ledger_anchor": {
+       "details": [],
+       "entry_statuses": [],
+       "identifier_fields": [],
+       "identifiers": [],
+       "source_types": [],
+       "state": "not_applicable",
+       "unavailable_reason": "Disclosure wording is not a ledger-derived amount."
+      },
+      "line_id": "notes.non_compliance_statement",
+      "section_id": "notes",
+      "source_anchor": {
+       "details": [
+        {
+         "amount": null,
+         "contribution_basis": "static_disclosure_contract",
+         "currency": null,
+         "decision_id": null,
+         "identifier": "package_contract:personal-financial-report-package",
+         "reason_code": null,
+         "review_state": "not_applicable",
+         "source_id": "personal-financial-report-package",
+         "source_kind": "package_contract",
+         "source_type": "static_contract"
+        }
+       ],
+       "entry_statuses": [],
+       "identifier_fields": [
+        "note_id"
+       ],
+       "identifiers": [
+        "package_contract:personal-financial-report-package"
+       ],
+       "source_types": [
+        "package_contract"
+       ],
+       "state": "available",
+       "unavailable_reason": null
+      },
+      "source_state": "package_contract"
+     }
+    ],
+    "section_id": "traceability_appendix",
+    "status": "ready"
+   }
+  },
+  "snapshot_id": "d3f6f4a6-aa31-457e-a728-982daab2b40e",
+  "statement_disposition_policy": {
+   "ambiguous_intent_outcome": "review",
+   "deployment_git_sha": "unknown",
+   "live_llm_proposals_enabled": true,
+   "machine_confidence_threshold": "0",
+   "mode": "enforce",
+   "pnl_effect_confidence_threshold": "0",
+   "policy_version": "disposition-v1-accept-any-score",
+   "schema_version": "1",
+   "semantic_digest": "97b7b5dbf26ff9b39c1d96d3ee2aa1c33688bb0ad7da60258446ddb7b3bdfbf3",
+   "unknown_intent_outcome": "review"
+  },
+  "status": "trusted"
+ },
+ "row": {
+  "as_of_date": "2026-06-30",
+  "created_at": "2026-12-23T21:29:59.143512+00:00",
+  "id": "d3f6f4a6-aa31-457e-a728-982daab2b40e",
+  "start_date": "2026-06-01"
+ },
+ "zip_export": {
+  "balance_sheet.csv": "Balance Sheet,2026-06-30,,\r\nsection,account,amount,currency\r\nAssets,Cash and cash equivalents,13000.00,SGD\r\nAssets,Cash in transit,0.00,SGD\r\nAssets,Marketable securities,1000.00,SGD\r\nAssets,Investments in funds,0.00,SGD\r\nAssets,Restricted compensation,0.00,SGD\r\nAssets,Manual private assets,0.00,SGD\r\nAssets,Biological assets,0.00,SGD\r\nAssets,Financial assets at fair value,0.00,SGD\r\nAssets,Investment property,0.00,SGD\r\nLiabilities,Financial liabilities,0.00,SGD\r\nEquity,Opening balances,10000.00,SGD\r\nEquity,Owner equity,0.00,SGD\r\nEquity,Unexplained balance differences,0.00,SGD\r\nEquity,Valuation reserve,0.00,SGD\r\nEquity,FX translation adjustment,0.00,SGD\r\nTotal Assets,,14000.00,SGD\r\nTotal Liabilities,,0.00,SGD\r\nOpening Equity,,10000.00,SGD\r\nNet Income,,4000.00,SGD\r\nEnding Total Equity,,14000.00,SGD\r\nTotal Liabilities and Equity,,14000.00,SGD\r\n",
+  "cash_flow.csv": "section,account,amount,currency,description\r\nOperating,Income - Salary,5000.00,SGD,Inflow - Income - Salary\r\nOperating,Expense - Housing,-1000.00,SGD,Outflow - Expense - Housing\r\nInvesting,Securities,-1000.00,SGD,Outflow - Securities\r\nOperating Activities,,4000.00,SGD,\r\nInvesting Activities,,-1000.00,SGD,\r\nFinancing Activities,,0.00,SGD,\r\nNet Cash Flow,,3000.00,SGD,\r\nBeginning Cash,,10000.00,SGD,\r\nEnding Cash,,13000.00,SGD,\r\n",
+  "income_statement.csv": "section,account,amount,currency\r\nIncome,Dividends and interest income,0.00,SGD\r\nIncome,Unrealized investment gain/loss,0.00,SGD\r\nIncome,FX gain/loss,0.00,SGD\r\nIncome,Salary and employment income,5000.00,SGD\r\nIncome,Investment income,0.00,SGD\r\nIncome,Refund income,0.00,SGD\r\nIncome,Other income,0.00,SGD\r\nIncome,Fair value change in financial assets,0.00,SGD\r\nExpenses,Investment fees and commissions,0.00,SGD\r\nExpenses,Dining,0.00,SGD\r\nExpenses,Groceries,0.00,SGD\r\nExpenses,Transport,0.00,SGD\r\nExpenses,Housing,1000.00,SGD\r\nExpenses,Utilities,0.00,SGD\r\nExpenses,Shopping,0.00,SGD\r\nExpenses,Healthcare,0.00,SGD\r\nExpenses,Entertainment,0.00,SGD\r\nExpenses,Travel,0.00,SGD\r\nExpenses,Education,0.00,SGD\r\nExpenses,Insurance,0.00,SGD\r\nExpenses,Fees and charges,0.00,SGD\r\nExpenses,Other expenses,0.00,SGD\r\nTotal Income,,5000.00,SGD\r\nTotal Expenses,,1000.00,SGD\r\nNet Income,,4000.00,SGD\r\n",
+  "manifest.json": "{\n  \"as_of_date\": \"2026-06-30\",\n  \"blockers\": [],\n  \"files\": [\n    {\n      \"filename\": \"balance_sheet.csv\",\n      \"sha256\": \"2775468bb4d46a82a0e9f525247820476942085ad4169587765a65c7b4e0738c\",\n      \"size_bytes\": 851\n    },\n    {\n      \"filename\": \"income_statement.csv\",\n      \"sha256\": \"1d7f32dd675b9cf3fc149b3dd7516088c0e0af5d31fd4d73dfa0397a545dd813\",\n      \"size_bytes\": 879\n    },\n    {\n      \"filename\": \"cash_flow.csv\",\n      \"sha256\": \"899fa873852050905bbec93ac4a11f25d5abf768bb76ae3cd4120bf03634248d\",\n      \"size_bytes\": 429\n    }\n  ],\n  \"package_id\": \"d3f6f4a6-aa31-457e-a728-982daab2b40e\",\n  \"readiness\": \"ready\",\n  \"reporting_currency\": \"SGD\",\n  \"status\": \"trusted\",\n  \"tax_year\": 2026\n}"
+ }
+}

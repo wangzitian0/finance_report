@@ -60,7 +60,7 @@ describe("PersonalReportPackagePage", () => {
   it("HK-like package and stale aborted US-like guard", () =>
     F.assertPkgHkAbortGuard(mockedApi, ReportsPage));
   it(
-    "#2727 sections, basis, disclosures",
+    "#2727 sections, disclosures",
     () => F.assertPkgSectionsAndAudit(mockedApi, ReportsPage),
   );
   it(
@@ -69,8 +69,8 @@ describe("PersonalReportPackagePage", () => {
   );
   it("Evidence Lineage dialog, missing anchor, error, source mapping", () =>
     F.assertPkgLineageAndMapping(mockedApi, ReportsPage));
-  it("policy decisions lazy load, paging, errors, empty, no-anchor, snapshot", () =>
-    F.assertPkgPolicyPaging(mockedApi, ReportsPage));
+  it("#3508 reopens a version 2 snapshot that was frozen before the policy matrix was removed", () =>
+    F.assertPkgFrozenVersion2(mockedApi, ReportsPage));
   it(
     " shared preview cache, stale period hold, framework switch, snapshot invalidation",
     () =>

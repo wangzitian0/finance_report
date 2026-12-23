@@ -42,7 +42,6 @@ from src.reporting.extension.package_document import (
     _cash_inputs_from_contributions,
     _package_notes,
     _package_statement_disposition_policy,
-    _policy_blockers,
     _section_invariant_blockers,
     _valuation_section_contribution,
     current_package_readiness,
@@ -54,6 +53,7 @@ from src.schemas.reporting import (
     BalanceSheetResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
+    PersonalReportPackageDocumentV2,
     PersonalReportPackageInputCoverage,
     PersonalReportPackageReadinessState,
 )
@@ -104,7 +104,6 @@ def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
         "status",
         "contract",
         "readiness",
-        "framework_policy",
         "input_manifest",
         "sections",
     } <= set(schema["required"])
@@ -119,12 +118,12 @@ def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
         "traceability_appendix",
     } <= set(sec_schema["required"]) and sec_schema["additionalProperties"] is False
 
+    assert "framework_policy" not in schema["properties"]
+
     ready = PackageAssembler._readiness(
-        policy=SimpleNamespace(gaps=[]),
         coverage=PersonalReportPackageInputCoverage(manifest_decision_count=1, authoritative_input_count=1),
     )
     draft = PackageAssembler._readiness(
-        policy=SimpleNamespace(gaps=[]),
         coverage=PersonalReportPackageInputCoverage(
             manifest_decision_count=1, authoritative_input_count=1, unproven_input_count=3
         ),
@@ -296,7 +295,6 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
     b_auth = blockers((SimpleNamespace(is_authoritative=True, section_ids=("balance_sheet",)),))
     assert (
         PackageAssembler._readiness(
-            policy=SimpleNamespace(gaps=[]),
             coverage=PersonalReportPackageInputCoverage(manifest_decision_count=1, authoritative_input_count=1),
             section_blockers=b_auth,
         ).state
@@ -438,17 +436,6 @@ def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
         )
     )
     assert (ci.reason_code, ci.input_refs) == ("cash_balance_input_unproven", ("statement:bank-1",))
-    assert [
-        (b.code, b.count)
-        for b in _policy_blockers(
-            SimpleNamespace(
-                gaps=[
-                    SimpleNamespace(blocker=True, code="unsupported_policy_domain"),
-                    SimpleNamespace(blocker=False, code="non_blocking_gap"),
-                ]
-            )
-        )
-    ] == [("unsupported_policy_domain", 1)]
 
 
 async def test_reporting_package_document_9_requires_exact_decision_coordinates() -> None:
@@ -558,6 +545,13 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
     assert personal_report_package_decision_ref(doc) == TraceDecisionRef(
         decision_id=did, target=target, assertion=PackageReadinessDecisionPolicy().assertion
     )
+    # A version 3 document has no policy, so the same content is another decision target.
+    current = {key: value for key, value in sem.items() if key != "framework_policy"}
+    written = personal_report_package_target(snapshot_id=sid, **current)
+    assert written != target
+    assert (
+        personal_report_package_decision_ref(SimpleNamespace(**vars(doc) | {"schema_version": "3"})).target == written
+    )
     for upd, m in (
         ({"schema_version": "1"}, "schema version"),
         ({"lifecycle": PersonalReportPackageDocumentLifecycle.PREVIEW}, "frozen document"),
@@ -582,8 +576,8 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
     pre_stored = copy.deepcopy(post_stored)
     pre_stored["sections"]["balance_sheet"].pop("excluded_holdings")
     pre_doc, post_doc = (
-        PersonalReportPackageDocument.model_validate(pre_stored),
-        PersonalReportPackageDocument.model_validate(post_stored),
+        PersonalReportPackageDocumentV2.model_validate(pre_stored),
+        PersonalReportPackageDocumentV2.model_validate(post_stored),
     )
     assert (
         "excluded_holdings" not in pre_doc.sections.balance_sheet.model_fields_set
@@ -608,7 +602,7 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
     )
     legacy_stored = json.loads(json.dumps(post_stored).replace('"owner_domain"', '"owner_epic"'))
     with pytest.raises(ValidationError):
-        PersonalReportPackageDocument.model_validate(legacy_stored)
+        PersonalReportPackageDocumentV2.model_validate(legacy_stored)
 
     visited, defaults = set(), set()
 
@@ -623,7 +617,7 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
                 walk(fi.annotation)
 
     [
-        walk(PersonalReportPackageDocument.model_fields[r].annotation)
+        walk(PersonalReportPackageDocumentV2.model_fields[r].annotation)
         for r in ("context", "framework_policy", "statement_disposition_policy", "input_manifest", "sections")
     ]
     assert defaults == {

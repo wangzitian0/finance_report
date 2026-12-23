@@ -164,6 +164,7 @@ def test_package_contract_and_notes():
         (sections[s]["status"], sections[s]["blocking_issue"]) == ("ready", None)
         for s in ("annualized_income_long_term", "notes", "traceability_appendix")
     )
+    assert payload["supported_frameworks"] == ["personal_us_gaap_like", "personal_hkfrs_like"]
     assert payload["period_semantics"] == {
         "start_date": "required for period sections",
         "end_date": "required for period sections",
@@ -183,8 +184,6 @@ def test_package_contract_and_notes():
             "currency",
             "source_state",
             "selected_framework_id",
-            "framework_policy_result_id",
-            "framework_policy_matrix_version",
             "evidence_bundle_references",
             "input_decision_references",
         ],
@@ -416,10 +415,6 @@ async def _install_trace_anchored_package_fixture(
             raise RuntimeError("fault_after_package_trace_flush")
 
     monkeypatch.setattr("src.routers.reports.PackageAssembler", PackageAssembler)
-    monkeypatch.setattr(
-        "src.reporting.extension.package_document.derive_user_framework_policy_result",
-        AsyncMock(return_value=fixture.framework_policy),
-    )
     monkeypatch.setattr(PackageAssembler, "_sections", AsyncMock(return_value=fixture.sections))
 
     async def fixture_contributions(assembler, *args, **kwargs):
@@ -626,7 +621,7 @@ async def test_export_snapshot_user_scoped_and_immutable(
     assert (
         "Frozen CSV" in json_body
         and "Live Changed" not in json_body
-        and '"schema_version": "2"' in json_body
+        and '"schema_version": "3"' in json_body
         and '"document"' in json_body
         and "personal-report-package" in json_resp.headers["content-disposition"]
     )

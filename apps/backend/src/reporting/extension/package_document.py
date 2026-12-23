@@ -34,6 +34,7 @@ from src.extraction import (
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
     extraction_trace_policy_registry,
+    list_atomic_positions_for_user,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
@@ -89,25 +90,21 @@ from src.reporting.extension.cash_flow import (
 )
 from src.reporting.extension.reporting_calc import ReportError
 from src.reporting.extension.reporting_standard import get_effective_reporting_standard
-from src.reporting.extension.framework_policy import derive_user_framework_policy_result
 from src.reporting.extension.framework_report import (
     assemble_framework_balance_sheet,
     assemble_framework_income_statement,
 )
-from src.reporting.extension.report_package import package_evidence_references
 from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
 from src.portfolio import InvestmentPerformanceReportScheduleResponse
 from src.reporting.base.package_types import (
     BalanceSheetResponse,
     ExcludedHoldingRow,
-    FrameworkPolicyDecision,
-    FrameworkPolicyPreview,
-    FrameworkPolicyResult,
     IncomeStatementResponse,
     PersonalReportPackageContext,
     PersonalReportPackageContractResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
+    PersonalReportPackageDocumentV2,
     PersonalReportPackageInputCoverage,
     PersonalReportPackageNotesResponse,
     PersonalReportPackagePreview,
@@ -128,7 +125,6 @@ from src.reporting.base.package_types import (
 )
 
 RESTRICTED_ASSET_TREATMENT_NOTE_ID = "restricted-asset-treatment"
-PACKAGE_POLICY_PREVIEW_DECISIONS = 25
 _COORD_KEYS = (
     "target_kind",
     "target_id",
@@ -162,8 +158,10 @@ def _decision_sections_dump(sections: Any) -> dict[str, Any]:
     return dumped
 
 
-def personal_report_package_decision_ref(document: PersonalReportPackageDocument) -> TraceDecisionRef:
-    if document.schema_version != "2":
+def personal_report_package_decision_ref(
+    document: PersonalReportPackageDocument | PersonalReportPackageDocumentV2,
+) -> TraceDecisionRef:
+    if document.schema_version not in ("2", "3"):
         raise ValueError("unsupported package document schema version")
     if document.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
         raise ValueError("package decision coordinates require a frozen document")
@@ -176,7 +174,9 @@ def personal_report_package_decision_ref(document: PersonalReportPackageDocument
         target=personal_report_package_target(
             snapshot_id=document.snapshot_id,
             context=document.context.model_dump(mode="json"),
-            framework_policy=document.framework_policy.model_dump(mode="json"),
+            framework_policy=(
+                document.framework_policy.model_dump(mode="json") if document.schema_version == "2" else None
+            ),
             statement_disposition_policy=document.statement_disposition_policy.model_dump(mode="json"),
             input_manifest=[item.model_dump(mode="json") for item in document.input_manifest],
             sections=_decision_sections_dump(document.sections),
@@ -288,10 +288,6 @@ def _package_notes(
     if untyped_holdings:
         notes.append(_untyped_holdings_note(untyped_holdings))
     return PersonalReportPackageNotesResponse.model_validate({**PERSONAL_REPORT_PACKAGE_NOTES, "notes": notes})
-
-
-def _policy_decisions_by_source_id(policy: Any) -> dict[str, Any]:
-    return {str(anchor.source_id): d for d in policy.decisions for anchor in d.evidence_anchors}
 
 
 def _section_contribution(
@@ -458,22 +454,6 @@ def _blocker(
     )
 
 
-def _policy_blockers(policy: Any) -> list[PersonalReportPackageReadinessBlocker]:
-    grouped: dict[str, int] = defaultdict(int)
-    for gap in policy.gaps:
-        if gap.blocker:
-            grouped[gap.code] += 1
-    return [
-        _blocker(
-            code,
-            "An explicit framework policy gap must be resolved before the package is trusted.",
-            label="Unsupported policy domain" if code == "unsupported_policy_domain" else "Framework policy gap",
-            count=count,
-        )
-        for code, count in sorted(grouped.items())
-    ]
-
-
 _NAMED_IN_BLOCKER = 10
 
 
@@ -500,7 +480,7 @@ def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalR
 
 
 def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
-    """Say which holdings have no asset type. It never blocks: the app cannot state the type of a holding."""
+    """Say which holdings on the sheet have no asset type, and so sit on the securities line."""
     return {
         "note_id": "holding-asset-type-unknown",
         "label": "Holdings Of Unknown Asset Type",
@@ -513,6 +493,34 @@ def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
             f"{_named(identifiers)}."
         ),
     }
+
+
+async def _positions_without_asset_type(db: AsyncSession, *, user_id: UUID, as_of_date: date) -> list[str]:
+    """Every position whose newest statement snapshot on the as-of date states no asset type.
+
+    Also where the portfolio does not hold it yet. A holding that only a trade records is not listed:
+    nothing in the app can state its type, so it gets a note and never blocks.
+    """
+    newest: dict[str, str | None] = {}
+    for position in await list_atomic_positions_for_user(db, user_id, as_of_date=as_of_date):
+        key = position.asset_identifier.strip().upper()
+        newest.setdefault(key, None if position.asset_type else position.asset_identifier)
+    return sorted(identifier for identifier in newest.values() if identifier is not None)
+
+
+def _asset_type_blockers(identifiers: Sequence[str]) -> list[PersonalReportPackageReadinessBlocker]:
+    if not identifiers:
+        return []
+    return [
+        _blocker(
+            "position_asset_type_missing",
+            f"No statement states the asset type of these holdings: {_named(identifiers)}. "
+            "A later statement that states it clears this.",
+            label="Holdings without an asset type",
+            count=len(identifiers),
+            href="/upload",
+        )
+    ]
 
 
 _FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
@@ -729,7 +737,6 @@ def _section_invariant_blockers(
 
 @dataclass(frozen=True)
 class _PackageEvaluation:
-    policy: Any
     contributions: tuple[PackageSectionContribution[Any], ...]
     sections: PersonalReportPackageSections
     input_manifest: list[PersonalReportPackageTraceManifestEntry]
@@ -797,13 +804,12 @@ class PackageAssembler:
                 snapshot_id=snapshot_id,
                 occurred_at=frozen_at,
                 context=context.model_dump(mode="json"),
-                framework_policy=ev.policy.model_dump(mode="json"),
                 statement_disposition_policy=sdp.model_dump(mode="json"),
                 input_manifest=ev.input_manifest,
                 sections=sections,
             )
         return PersonalReportPackageDocument(
-            schema_version="2",
+            schema_version="3",
             lifecycle=lifecycle,
             snapshot_id=snapshot_id,
             package_decision_id=package_decision_id,
@@ -818,7 +824,6 @@ class PackageAssembler:
             context=context,
             contract=contract,
             readiness=ev.readiness,
-            framework_policy=ev.policy,
             statement_disposition_policy=sdp,
             input_manifest=ev.input_manifest,
             sections=sections,
@@ -939,14 +944,6 @@ class PackageAssembler:
     ) -> _PackageEvaluation:
         async with shared_current_authority(db, TraceScope.tenant(user_id)):
             resolved_base_currency = require_base_currency(base_currency or currency)
-            policy = await derive_user_framework_policy_result(
-                db,
-                user_id,
-                framework_id=framework_id,
-                report_period_start=start_date,
-                report_period_end=end_date,
-                as_of_date=as_of_date,
-            )
             base_contributions = await self._contributions(
                 db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
             )
@@ -964,7 +961,6 @@ class PackageAssembler:
                 currency=currency,
                 base_currency=resolved_base_currency,
                 include_restricted=include_restricted,
-                decisions_by_source_id=_policy_decisions_by_source_id(policy),
                 contributions=base_contributions,
                 cash_inputs=cash_inputs,
                 untyped_holdings=untyped_holdings,
@@ -1005,8 +1001,10 @@ class PackageAssembler:
                 placing_categories=PLACING_CATEGORIES,
             )
             classification_blockers = _classification_blockers([account.name for account in unclassified])
+            asset_type_blockers = _asset_type_blockers(
+                await _positions_without_asset_type(db, user_id=user_id, as_of_date=as_of_date)
+            )
             readiness = self._readiness(
-                policy=policy,
                 coverage=coverage,
                 section_blockers=_section_invariant_blockers(
                     sections,
@@ -1021,10 +1019,10 @@ class PackageAssembler:
                     balance_sheet_cash_total=bs_cash_total,
                     has_nonzero_3198_gap=has_nonzero_3198_gap,
                 )
-                + classification_blockers,
+                + classification_blockers
+                + asset_type_blockers,
             )
             return _PackageEvaluation(
-                policy=policy,
                 contributions=contributions,
                 sections=sections,
                 input_manifest=input_manifest,
@@ -1040,7 +1038,6 @@ class PackageAssembler:
         snapshot_id: UUID,
         occurred_at: datetime,
         context: dict[str, Any],
-        framework_policy: dict[str, Any],
         statement_disposition_policy: dict[str, Any],
         input_manifest: list[PersonalReportPackageTraceManifestEntry],
         sections: PersonalReportPackageSections,
@@ -1065,7 +1062,6 @@ class PackageAssembler:
         target = personal_report_package_target(
             snapshot_id=snapshot_id,
             context=context,
-            framework_policy=framework_policy,
             statement_disposition_policy=statement_disposition_policy,
             input_manifest=[item.model_dump(mode="json") for item in input_manifest],
             sections=sections.model_dump(mode="json"),
@@ -1099,11 +1095,10 @@ class PackageAssembler:
     @staticmethod
     def _readiness(
         *,
-        policy: Any,
         coverage: PersonalReportPackageInputCoverage,
         section_blockers: list[PersonalReportPackageReadinessBlocker] | None = None,
     ) -> PersonalReportPackageReadinessResponse:
-        blockers = [*_policy_blockers(policy), *(section_blockers or [])]
+        blockers = list(section_blockers or [])
         if coverage.unproven_input_count:
             blockers.append(
                 _blocker(
@@ -1142,7 +1137,6 @@ class PackageAssembler:
         currency: str,
         base_currency: str | None = None,
         include_restricted: bool,
-        decisions_by_source_id: dict[str, Any],
         contributions: tuple[PackageSectionContribution[Any], ...],
         cash_inputs: PackageCashInputs,
         untyped_holdings: set[str],
@@ -1156,7 +1150,6 @@ class PackageAssembler:
             currency=currency,
             base_currency=base_currency,
             include_restricted=include_restricted,
-            decisions_by_source_id=decisions_by_source_id,
             untyped_holdings=untyped_holdings,
         )
         inc = await assemble_framework_income_statement(
@@ -1167,7 +1160,6 @@ class PackageAssembler:
             end_date=end_date,
             currency=currency,
             base_currency=base_currency,
-            decisions_by_source_id=decisions_by_source_id,
             ending_unrealized_fx_gain_loss=bs.get("unrealized_fx_gain_loss") if end_date == as_of_date else None,
         )
         cf = await generate_cash_flow(
@@ -1356,27 +1348,6 @@ class PackageAssembler:
             )
         return manifest
 
-    async def policy_decisions(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        framework_id: PersonalReportingFrameworkId,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-    ) -> list[FrameworkPolicyDecision]:
-        return (
-            await derive_user_framework_policy_result(
-                db,
-                user_id,
-                framework_id=framework_id,
-                report_period_start=start_date,
-                report_period_end=end_date,
-                as_of_date=as_of_date,
-            )
-        ).decisions
-
     async def line_details_page(
         self,
         db: AsyncSession,
@@ -1428,28 +1399,6 @@ class PackageAssembler:
             base_currency=base_currency,
         )
         return _slice_page(entries, limit=limit, offset=offset)
-
-    async def policy_decisions_page(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        framework_id: PersonalReportingFrameworkId,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        limit: int,
-        offset: int,
-    ) -> tuple[list[FrameworkPolicyDecision], int]:
-        decisions = await self.policy_decisions(
-            db,
-            user_id=user_id,
-            framework_id=framework_id,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=as_of_date,
-        )
-        return _slice_page(decisions, limit=limit, offset=offset)
 
     async def _selected_market_contributions(
         self, db: AsyncSession, *, user_id: UUID, selections: list[Any]
@@ -1564,17 +1513,6 @@ def traceability_summary(
     )
 
 
-def framework_policy_preview(policy: FrameworkPolicyResult) -> FrameworkPolicyPreview:
-    return FrameworkPolicyPreview(
-        **{
-            **dict(policy),
-            "decisions": policy.decisions[:PACKAGE_POLICY_PREVIEW_DECISIONS],
-            "decision_count": len(policy.decisions),
-            "evidence_reference_count": len(package_evidence_references(policy)),
-        }
-    )
-
-
 def package_preview(document: PersonalReportPackageDocument) -> PersonalReportPackagePreview:
     if document.lifecycle is not PersonalReportPackageDocumentLifecycle.PREVIEW:
         raise ValueError("only a preview document has a preview payload")
@@ -1590,7 +1528,6 @@ def package_preview(document: PersonalReportPackageDocument) -> PersonalReportPa
         context=document.context,
         contract=document.contract,
         readiness=document.readiness,
-        framework_policy=framework_policy_preview(document.framework_policy),
         statement_disposition_policy=document.statement_disposition_policy,
         sections=PersonalReportPackagePreviewSections(
             balance_sheet=s.balance_sheet,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID, uuid5
@@ -14,10 +14,15 @@ from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountNature, AccountType
 from src.observability import get_logger
 from src.reporting.base.balance_sheet_calculator import calculate_balance_sheet_equation
 from src.reporting.base.l1_registry import get_framework_ordered_lines, is_valid_line_for_framework
-from src.reporting.base.nature_policy import NATURE_BY_ASSET_TYPE, NATURE_PLACEMENTS, nature_of_manual_valuation
+from src.reporting.base.nature_policy import (
+    NATURE_BY_ASSET_TYPE,
+    NATURE_PLACEMENTS,
+    holding_intent_of,
+    nature_of_manual_valuation,
+    unclassified_balance_sheet_line,
+)
 from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId, ReportLineId
 from src.reporting.extension.balance_sheet import generate_balance_sheet
-from src.reporting.extension.framework_policy import derive_user_framework_policy_result, parse_notes_metadata
 from src.reporting.extension.income_statement import generate_income_statement
 from src.portfolio import (
     portfolio_market_basis_by_account,
@@ -56,19 +61,13 @@ def _stable_line_uuid(line_id: str) -> UUID:
     return uuid5(_L1_NAMESPACE, line_id)
 
 
-def _map_l2_line(
-    line: dict[str, Any],
-    decisions_by_source_id: dict[str, Any],
-    framework_id: PersonalReportingFrameworkId,
-    statement: str,
-) -> str:
-    """Map a raw L2 report line to a registered L1 ReportLineId using policy result decisions."""
+def _map_l2_line(line: dict[str, Any], framework_id: PersonalReportingFrameworkId, statement: str) -> str:
+    """Map a raw L2 report line to a registered L1 ReportLineId."""
     if statement not in _VALID_STATEMENT_TARGETS:
         raise ReportError(f"Unsupported framework report statement '{statement}'")
 
     line_type = line.get("type")
     source_type = line.get("allocation_source_type")
-    account_id = line.get("account_id")
 
     # 1. The nature of what the line holds decides it, where the standard gives that nature a line.
     if (nature := line.get("report_nature")) is not None:
@@ -97,25 +96,19 @@ def _map_l2_line(
             else:
                 return ReportLineId.FAIR_VALUE_CHANGE_IN_FINANCIAL_ASSETS.value
 
-    # 2. Try to map via matching policy result decision by source_id anchor.
-    if account_id:
-        acc_str = str(account_id)
-        if acc_str in decisions_by_source_id:
-            mapped_line = decisions_by_source_id[acc_str].line_mappings.get(statement)
-            if mapped_line and is_valid_line_for_framework(mapped_line, framework_id):
-                return mapped_line
-            if mapped_line:
-                raise ReportError(
-                    f"Policy mapped source {acc_str} to invalid L1 line '{mapped_line}' for {framework_id.value}"
-                )
-
-    # 3. Equity that nobody has classified is the owner's equity.
-    if statement == "balance_sheet" and line_type == AccountType.EQUITY:
-        return ReportLineId.OWNER_EQUITY.value
+    # 2. An account that nobody has classified takes the line of its type. It never fails the report.
+    # An income or expense line always states its category above.
+    if statement == "balance_sheet" and line_type is not None:
+        # The allocation class states whether the code of the account marks it as holding securities.
+        holds_securities = line.get("allocation_asset_class") == "public_equity"
+        if (
+            fallback := unclassified_balance_sheet_line(line_type, framework_id, holds_securities=holds_securities)
+        ) is not None:
+            return fallback.value
 
     raise ReportError(
         f"No registered L1 mapping for {statement} line "
-        f"source_type={source_type!r} account_id={account_id!s} line_type={line_type!s}"
+        f"source_type={source_type!r} account_id={line.get('account_id')!s} line_type={line_type!s}"
     )
 
 
@@ -195,7 +188,7 @@ async def _with_report_natures(
     valuation_natures: dict[UUID, AccountNature] = {}
     if any(line.get("allocation_source_type") == "manual_valuation" for line in lines):
         valuation_natures = {
-            fact.id: nature_of_manual_valuation(fact.component_type, parse_notes_metadata(fact.notes)[0])
+            fact.id: nature_of_manual_valuation(fact.component_type, holding_intent_of(fact.notes))
             for fact in await list_current_manual_valuation_facts(db, user_id, as_of_date=as_of_date)
         }
     natures_by_source = {"ledger_account": account_natures, "manual_valuation": valuation_natures}
@@ -267,17 +260,12 @@ async def assemble_framework_balance_sheet(
     currency: str | None = None,
     base_currency: str | None = None,
     include_restricted: bool = PACKAGE_INCLUDE_RESTRICTED,
-    decisions_by_source_id: dict[str, Any] | None = None,
     untyped_holdings: set[str] | None = None,
 ) -> dict[str, Any]:
     """Assemble a framework-ordered and framework-categorized balance sheet.
 
     Exactly aggregates the raw L2 balance sheet lines onto the L1 registry lines
     applicable to the framework. Missing lines are present but set to 0.00.
-
-    If ``decisions_by_source_id`` is provided it is reused as-is, avoiding a
-    redundant ``derive_user_framework_policy_result`` DB call (the router
-    typically already has the policy result for the snapshot payload).
 
     ``untyped_holdings`` collects the holdings on the sheet whose asset type no statement states.
     """
@@ -295,22 +283,6 @@ async def assemble_framework_balance_sheet(
             include_trust_signals=True,
         ),
     )
-
-    if decisions_by_source_id is None:
-        policy = await derive_user_framework_policy_result(
-            db,
-            user_id,
-            framework_id=framework_id,
-            # Approximate 1-year lookback for policy derivation context.
-            # Not calendar-year precise for leap years, but sufficient for policy matching.
-            report_period_start=as_of_date - timedelta(days=365),
-            report_period_end=as_of_date,
-            as_of_date=as_of_date,
-        )
-        decisions_by_source_id = {}
-        for decision in policy.decisions:
-            for anchor in decision.evidence_anchors:
-                decisions_by_source_id[str(anchor.source_id)] = decision
 
     asset_lines, holdings_by_account = await _split_portfolio_cost_basis_lines(
         db,
@@ -336,7 +308,7 @@ async def assemble_framework_balance_sheet(
         )
     mapped_groups: dict[str, list[dict[str, Any]]] = {}
     for line in raw_lines:
-        l1_line = _map_l2_line(line, decisions_by_source_id, framework_id, "balance_sheet")
+        l1_line = _map_l2_line(line, framework_id, "balance_sheet")
         mapped_groups.setdefault(l1_line, []).append(line)
 
     registry_lines = get_framework_ordered_lines(framework_id, "balance_sheet")
@@ -422,7 +394,6 @@ async def assemble_framework_income_statement(
     end_date: date,
     currency: str | None = None,
     base_currency: str | None = None,
-    decisions_by_source_id: dict[str, Any] | None = None,
     ending_unrealized_fx_gain_loss: Decimal | None = None,
 ) -> dict[str, Any]:
     """Assemble a framework-ordered and framework-categorized income statement."""
@@ -441,24 +412,10 @@ async def assemble_framework_income_statement(
         ),
     )
 
-    if decisions_by_source_id is None:
-        policy = await derive_user_framework_policy_result(
-            db,
-            user_id,
-            framework_id=framework_id,
-            report_period_start=start_date,
-            report_period_end=end_date,
-            as_of_date=end_date,
-        )
-        decisions_by_source_id = {}
-        for decision in policy.decisions:
-            for anchor in decision.evidence_anchors:
-                decisions_by_source_id[str(anchor.source_id)] = decision
-
     raw_lines = [*raw_is["income"], *raw_is["expenses"]]
     mapped_groups: dict[str, list[dict[str, Any]]] = {}
     for line in raw_lines:
-        l1_line = _map_l2_line(line, decisions_by_source_id, framework_id, "income_statement")
+        l1_line = _map_l2_line(line, framework_id, "income_statement")
         mapped_groups.setdefault(l1_line, []).append(line)
 
     registry_lines = get_framework_ordered_lines(framework_id, "income_statement")

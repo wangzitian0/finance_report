@@ -99,7 +99,6 @@ export interface paths {
   "/reports/package": _P<{ get: _O["preview_personal_report_package_reports_package_get"] }>;
   "/reports/package/line-details": _P<{ get: _O["list_personal_report_package_line_details_reports_package_line_details_get"] }>;
   "/reports/package/manifest-entries": _P<{ get: _O["list_personal_report_package_manifest_entries_reports_package_manifest_entries_get"] }>;
-  "/reports/package/policy-decisions": _P<{ get: _O["list_personal_report_package_policy_decisions_reports_package_policy_decisions_get"] }>;
   "/reports/package/snapshots": _P<{ get: _O["list_personal_report_package_snapshots_reports_package_snapshots_get"]; post: _O["generate_personal_report_package_snapshot_reports_package_snapshots_post"] }>;
   "/reports/package/snapshots/{snapshot_id}": _P<{ get: _O["get_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__get"] }>;
   "/reports/package/snapshots/{snapshot_id}/exports": _P<{ get: _O["export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get"] }>;
@@ -792,7 +791,7 @@ export interface components {
       accepted_value?: string | null;
       classification?: string | null;
       disclosure?: string | null;
-      domain: _S["PolicyFactDomain"];
+      domain: string;
       evidence_anchors?: _S["FrameworkPolicyEvidenceAnchor"][];
       line_mappings: {
         [key: string]: string;
@@ -800,9 +799,9 @@ export interface components {
       measurement?: string | null;
       policy_field_name: string;
       presentation?: string | null;
-      provenance: _S["PolicyProvenance"];
+      provenance: string;
       recognition?: string | null;
-      review_state: _S["PolicyReviewState"];
+      review_state: string;
     };
     FrameworkPolicyEvidenceAnchor: {
       anchor_id: string;
@@ -814,25 +813,12 @@ export interface components {
     FrameworkPolicyGap: {
       blocker: boolean;
       code: string;
-      domain: _S["PolicyFactDomain"];
+      domain: string;
       evidence_anchors?: _S["FrameworkPolicyEvidenceAnchor"][];
       fact_id: string;
       instrument_type: string;
       reason: string;
       remediation: string;
-    };
-    FrameworkPolicyPreview: {
-      decision_count: number;
-      decisions: _S["FrameworkPolicyDecision"][];
-      evidence_reference_count: number;
-      framework_id: _S["PersonalReportingFrameworkId"];
-      gaps?: _S["FrameworkPolicyGap"][];
-      generated_at: string;
-      matrix_version: string;
-      report_period_end: string;
-      report_period_start: string;
-      required_statements: string[];
-      result_id: string;
     };
     FrameworkPolicyResult: {
       decisions: _S["FrameworkPolicyDecision"][];
@@ -1229,6 +1215,23 @@ export interface components {
     PersonalReportPackageDocument: {
       context: _S["PersonalReportPackageContext"];
       contract: _S["PersonalReportPackageContractResponse"];
+      frozen_at?: string | null;
+      generated_at: string;
+      input_manifest: _S["PersonalReportPackageTraceManifestEntry"][];
+      lifecycle: _S["PersonalReportPackageDocumentLifecycle"];
+      package_decision_id?: string | null;
+      package_id: string;
+      readiness: _S["PersonalReportPackageReadinessResponse"];
+      schema_version: "3";
+      sections: _S["PersonalReportPackageSections"];
+      snapshot_id?: string | null;
+      statement_disposition_policy?: _S["PersonalReportPackageStatementDispositionPolicy"] | null;
+      status: _S["PersonalReportPackageSnapshotStatus"];
+    };
+    PersonalReportPackageDocumentLifecycle: "preview" | "frozen";
+    PersonalReportPackageDocumentV2: {
+      context: _S["PersonalReportPackageContext"];
+      contract: _S["PersonalReportPackageContractResponse"];
       framework_policy: _S["FrameworkPolicyResult"];
       frozen_at?: string | null;
       generated_at: string;
@@ -1243,7 +1246,6 @@ export interface components {
       statement_disposition_policy?: _S["PersonalReportPackageStatementDispositionPolicy"] | null;
       status: _S["PersonalReportPackageSnapshotStatus"];
     };
-    PersonalReportPackageDocumentLifecycle: "preview" | "frozen";
     PersonalReportPackageExportContract: {
       csv_columns: string[];
       formats: string[];
@@ -1293,21 +1295,14 @@ export interface components {
       section_id: string;
       status: string;
     };
-    PersonalReportPackagePolicyDecisionsPage: {
-      decisions?: _S["FrameworkPolicyDecision"][];
-      limit: number;
-      offset: number;
-      total: number;
-    };
     PersonalReportPackagePreview: {
       context: _S["PersonalReportPackageContext"];
       contract: _S["PersonalReportPackageContractResponse"];
-      framework_policy: _S["FrameworkPolicyPreview"];
       generated_at: string;
       lifecycle: "preview";
       package_id: string;
       readiness: _S["PersonalReportPackageReadinessResponse"];
-      schema_version: "2";
+      schema_version: "3";
       sections: _S["PersonalReportPackagePreviewSections"];
       statement_disposition_policy?: _S["PersonalReportPackageStatementDispositionPolicy"] | null;
       status: "draft";
@@ -1362,7 +1357,7 @@ export interface components {
       as_of_date: string;
       created_at?: string | null;
       currency: string;
-      document: _S["PersonalReportPackageDocument"];
+      document: _S["PersonalReportPackageDocument"] | _S["PersonalReportPackageDocumentV2"];
       end_date: string;
       framework_id: _S["PersonalReportingFrameworkId"];
       id: string;
@@ -1468,9 +1463,6 @@ export interface components {
       status: string;
     };
     PersonalReportingFrameworkId: "personal_us_gaap_like" | "personal_hkfrs_like";
-    PolicyFactDomain: "cash" | "listed_security" | "fund" | "personal_income" | "personal_expense" | "dividend_interest" | "brokerage_fee" | "fx" | "restricted_compensation" | "property_mortgage_private" | "liability" | "transfer" | "tax_note" | "unsupported";
-    PolicyProvenance: "deterministic_matrix" | "reviewed_ai_suggestion" | "explicit_manual_input";
-    PolicyReviewState: "accepted" | "pending_review" | "rejected" | "not_required";
     PortfolioSummaryDashboardResponse: {
       active_positions_count: number;
       currency: string;
@@ -2512,18 +2504,6 @@ export interface operations {
       }>;
     requestBody?: never;
     responses: _R<_S["PersonalReportPackageManifestEntriesPage"]>;
-  };
-  list_personal_report_package_policy_decisions_reports_package_policy_decisions_get: {
-    parameters: _QP<{
-        framework_id?: _S["PersonalReportingFrameworkId"] | null;
-        start_date?: string | null;
-        end_date?: string | null;
-        as_of_date?: string | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["PersonalReportPackagePolicyDecisionsPage"]>;
   };
   list_personal_report_package_snapshots_reports_package_snapshots_get: {
     parameters: _QP<{
