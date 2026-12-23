@@ -43,7 +43,7 @@ def _write(root: Path, files: dict[str, str]) -> None:
 # --- a fixture repository ---------------------------------------------------
 
 _COMMANDS = """\
-pytest ${{ matrix.select }} -n auto -m "not e2e and not integration"
+pytest tests -n auto -m "not e2e and not integration"
 pytest tests/integration -m "integration"
 pytest tests/schema_migrations
 pytest tests/tooling/

@@ -22,76 +22,13 @@ env:
   NODE_VERSION: "20.19.0"
   UV_VERSION: "0.9.18"
 
+# Every run runs every check job: no path or event picks which ones. Only the image
+# publication differs, because a pull request never publishes.
 jobs:
-  changes:
-    name: Classify Changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      pr_required: ${{ steps.gates.outputs.pr_required }}
-      pr_reason: ${{ steps.gates.outputs.pr_reason }}
-      # True when Docker build inputs or backend/frontend app source changed.
-      # PR runs dry-run container image builds for the changed component(s).
-      image_build_required: ${{ steps.classify.outputs.image_build_required }}
-      # Per-lane change flags consumed by downstream jobs.
-      vitest_required: ${{ steps.classify.outputs.vitest_required }}
-      backend_required: ${{ steps.classify.outputs.backend_required }}
-      tooling_required: ${{ steps.classify.outputs.tooling_required }}
-      frontend_changed: ${{ steps.classify.outputs.frontend_changed }}
-      openapi_inputs_changed: ${{ steps.classify.outputs.openapi_inputs_changed }}
-      e2e_smoke_required: ${{ steps.classify.outputs.e2e_smoke_required }}
-      # JSON list of the jobs this run needs; every job `if` and `finish` read it.
-      lanes: ${{ steps.classify.outputs.lanes }}
-      # True on a main push or a manual run: publish the verified :<sha7> images.
-      publish_images: ${{ steps.classify.outputs.publish_images }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Classify changed paths
-        id: classify
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-
-          base_sha="${BASE_SHA:-}"
-          head_sha="${HEAD_SHA:-}"
-
-          if [ -z "$base_sha" ] || [[ "$base_sha" =~ ^0+$ ]]; then
-            base_sha="$(git rev-parse "${head_sha}^" 2>/dev/null || git rev-parse HEAD^)"
-          fi
-
-          if ! git diff --name-only "$base_sha...$head_sha" > changed-files.txt; then
-            git diff --name-only HEAD^ HEAD > changed-files.txt
-          fi
-
-          python -m common.testing.change_classifier \
-            --changed-files changed-files.txt \
-            --github-output "$GITHUB_OUTPUT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
-
-      - name: Normalize Env x Stage gates
-        id: gates
-        env:
-          HEAVY_REQUIRED: ${{ steps.classify.outputs.heavy_required }}
-          REASON: ${{ steps.classify.outputs.reason }}
-        run: |
-          set -euo pipefail
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import os
-
-          print(f"pr_required={os.environ['HEAVY_REQUIRED']}")
-          print(f"pr_reason={os.environ['REASON']}")
-          PY
-
   lint:
     name: Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [changes]
     permissions:
       contents: read
       # Needed by the PR Review Thread Merge Gate step: `gh api graphql` reads
@@ -121,14 +58,13 @@ jobs:
           apps/backend/.venv/bin/python -m infra2_sdk.delivery doctor --cwd . --env-manifest common/runtime/required-env.generated.json --hooks-manifest runtime-hooks.manifest.json
           apps/backend/.venv/bin/python -m infra2_sdk.delivery run ci.pre
       - name: Set up frontend environment
-        if: needs.changes.outputs.frontend_changed == 'true' || needs.changes.outputs.openapi_inputs_changed == 'true' || github.event_name != 'pull_request'
         uses: ./.github/actions/setup-frontend-env
         with:
           node-version: ${{ env.NODE_VERSION }}
       # Blocks a PR that changes dependencies. New advisories against unchanged
       # dependencies are reported by dependency-audit.yml, not on `main` commits.
       - name: Audit frontend production dependencies
-        if: github.event_name == 'pull_request' && needs.changes.outputs.frontend_changed == 'true'
+        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -144,21 +80,12 @@ jobs:
           cd apps/frontend
           npm run audit:prod
       - name: Run Preflight Static Gates
-        env:
-          CI_EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "${CI_EVENT_NAME}" = "pull_request" ]; then
-            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --ci --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
-          else
-            apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --all --ci
-          fi
+        run: apps/backend/.venv/bin/python -m common.testing.preflight --tier=static --all --ci
 
   schema-migrations:
     name: Schema Migration Contract
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'schema-migrations')
 
     services:
       postgres:
@@ -252,32 +179,9 @@ jobs:
           overwrite: true
           retention-days: 14
   backend:
-    name: Backend Tests (${{ matrix.group }})
+    name: Backend Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'backend')
-    strategy:
-      fail-fast: false
-      matrix:
-        # Two jobs, split by directory: under coverage on `main`, one job was the
-        # longest in the pipeline. `rest` ignores what `ingest` names, so a new
-        # directory runs there without an edit.
-        include:
-          - group: ingest
-            select: >-
-              tests/extraction tests/api tests/ai tests/llm tests/identity tests/audit
-          - group: rest
-            select: >-
-              tests
-              --ignore=tests/integration
-              --ignore=tests/schema_migrations
-              --ignore=tests/extraction
-              --ignore=tests/api
-              --ignore=tests/ai
-              --ignore=tests/llm
-              --ignore=tests/identity
-              --ignore=tests/audit
     services:
       postgres:
         image: postgres:16.16-alpine
@@ -316,21 +220,23 @@ jobs:
           mkdir -p test-results
           COV_ARGS=(--no-cov)
           if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
-            export COVERAGE_FILE="cov-data-backend-${{ matrix.group }}"
+            export COVERAGE_FILE="cov-data-backend"
             COV_ARGS=(--cov=src --cov-config=coverage-ci.rc --cov-fail-under=0)
           fi
-          uv run --no-sync pytest ${{ matrix.select }} -n auto -v \
+          uv run --no-sync pytest tests -n auto -v \
+            --ignore=tests/integration \
+            --ignore=tests/schema_migrations \
             -m "not e2e and not integration" \
             "${COV_ARGS[@]}" \
             --dist load \
-            --junit-xml=test-results/backend-${{ matrix.group }}.xml
+            --junit-xml=test-results/backend.xml
 
       - name: Upload coverage artifact
         if: ${{ always() && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-backend-${{ matrix.group }}
-          path: apps/backend/cov-data-backend-${{ matrix.group }}*
+          name: coverage-backend
+          path: apps/backend/cov-data-backend*
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -339,9 +245,9 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: backend-${{ matrix.group }}-test-context
+          name: backend-test-context
           path: |
-            apps/backend/test-results/backend-${{ matrix.group }}.xml
+            apps/backend/test-results/backend.xml
           overwrite: true
           retention-days: 14
 
@@ -349,8 +255,6 @@ jobs:
     name: Backend Integration Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'backend-integration')
 
     services:
       postgres:
@@ -451,8 +355,6 @@ jobs:
     name: Frontend Vitest
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'frontend-vitest')
 
     steps:
       - uses: actions/checkout@v7
@@ -498,8 +400,6 @@ jobs:
     name: Tooling Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'tooling')
     steps:
       - uses: actions/checkout@v7
 
@@ -583,8 +483,6 @@ jobs:
     name: Browser E2E on Built Images
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [changes]
-    if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'browser-e2e-smoke')
     # The change's code and its dependencies run on this runner: read access only.
     # publish-images pushes the images, image-cache writes :buildcache.
     permissions:
@@ -673,7 +571,7 @@ jobs:
             --out image-report/verification.json
 
       - name: Save the verified images
-        if: needs.changes.outputs.publish_images == 'true'
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           docker save \
@@ -682,7 +580,7 @@ jobs:
             | zstd -T0 -q -o "$RUNNER_TEMP/images.tar.zst"
 
       - name: Upload the verified images
-        if: needs.changes.outputs.publish_images == 'true'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: verified-images
@@ -693,7 +591,7 @@ jobs:
           retention-days: 3
 
       - name: Upload the verification record
-        if: needs.changes.outputs.publish_images == 'true'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: image-verification
@@ -708,7 +606,7 @@ jobs:
 
       # A run that publishes reports from publish-images, after the images are pushed.
       - name: Report what was verified
-        if: ${{ always() && needs.changes.outputs.publish_images != 'true' }}
+        if: ${{ always() && github.event_name == 'pull_request' }}
         run: |
           python3 -I common/testing/image_release.py report \
             --sha "$GITHUB_SHA" \
@@ -718,7 +616,7 @@ jobs:
             --out image-report/report.md
 
       - name: Upload the image report
-        if: ${{ always() && needs.changes.outputs.publish_images != 'true' }}
+        if: ${{ always() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: image-report
@@ -744,13 +642,11 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    needs: [changes, schema-migrations, backend, backend-integration, frontend-vitest, tooling, browser-e2e-smoke, lint]
+    needs: [schema-migrations, backend, backend-integration, frontend-vitest, tooling, browser-e2e-smoke, lint]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-
       # The finish job's merge authority is the "Check job status" step alone. The
       # coverage-effect summary step below is non-gating reporting and carries
       # continue-on-error so a step-summary write can never fail the merge gate.
@@ -775,16 +671,27 @@ jobs:
         if: ${{ always() }}
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        # A script, not `-m`: importing the package would load backend code.
-        run: python3 -I common/testing/ci_lanes.py
+          # Every job this verdict must see: one dropped from `needs` fails here.
+          REQUIRED_JOBS: >-
+            backend backend-integration browser-e2e-smoke frontend-vitest
+            lint schema-migrations tooling
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS_JSON"
+          if ! jq -e --arg required "$REQUIRED_JOBS" \
+            'keys == ($required | split(" ") | sort) and all(.[]; .result == "success")' \
+            <<<"$NEEDS_JSON" >/dev/null; then
+            echo "::error::finish needs success from exactly these jobs: $REQUIRED_JOBS"
+            exit 1
+          fi
+          echo "✅ All checks passed!"
 
   # Writes :buildcache for later builds, apart from the journeys, so the job that
   # runs code on the runner holds no registry write token. It runs nothing of the
   # change outside `docker build`, and it is no check of the commit.
   image-cache:
     name: Write Image Build Cache
-    needs: [changes]
-    if: needs.changes.outputs.publish_images == 'true'
+    if: github.event_name != 'pull_request'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -819,12 +726,12 @@ jobs:
         timeout-minutes: 15
         run: bash common/testing/image_stack.sh cache
 
-  # The only job that pushes a :<sha7> image, and only when every planned lane passed:
+  # The only job that pushes a :<sha7> image, and only when every check job passed:
   # a commit whose CI is red has no image tag. It writes the report of a publishing run.
   publish-images:
     name: Publish Images
-    needs: [changes, finish, browser-e2e-smoke]
-    if: ${{ !cancelled() && needs.changes.outputs.publish_images == 'true' }}
+    needs: [finish, browser-e2e-smoke]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

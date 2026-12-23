@@ -67,7 +67,7 @@ _WRONG_MARKS = ("xfail", "known_invariant_gap")
 
 # Commands ci.yml must hold for the matching ``ci/`` stage to exist.
 CI_STAGE_ANCHORS: Mapping[str, tuple[str, ...]] = {
-    "ci/backend": ("pytest ${{ matrix.select }} -n auto", '-m "not e2e and not integration"'),
+    "ci/backend": ("pytest tests -n auto", '-m "not e2e and not integration"'),
     "ci/backend-integration": ("pytest tests/integration", '-m "integration"'),
     "ci/schema-migrations": ("pytest tests/schema_migrations",),
     "ci/tooling": ("pytest tests/tooling/",),

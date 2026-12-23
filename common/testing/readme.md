@@ -8,14 +8,12 @@
 
 [`matrix.py`](./matrix.py) is the SSOT for path -> stage routing (`common/testing/matrix.py`), staging/preview/audit corpora (`common.testing.test_selection --stage ... --run`). `run_pytest` loads [`test_timing.py`](./test_timing.py), which prints one `[test-time] <file>::<test> <phase> <seconds>s <outcome>` line per test (the call; a setup or teardown only from 5 s) and a `[test-running]` line every 30 s that names the tests still running, so the 2000-character log tail of a timed-out gate check holds all core tests and the ones that did not finish. [`db_isolation.py`](./db_isolation.py) is the SSOT for isolated test DB naming, `fcntl.flock`-guarded namespace leases, dirty-table detection, and orphan test DB reaping (`python -m common.testing.db_isolation --all`).
 
-### CI lane plan
+### CI jobs
 
-[`ci_lanes.py`](./ci_lanes.py) turns the classified paths and the event into the one list of jobs a `ci.yml` run needs. Invariants, proved by `tests/tooling/test_ci_lanes.py`:
+Every CI run runs every check job; see [ci-cd.md](./ci-cd.md#ci-job-structure). Invariants, proved by `tests/tooling/test_ci_jobs.py`:
 
-- Each job's `if` and the `finish` verdict read that list; neither restates a condition.
-- A planned job must succeed. An unplanned one may be skipped. A failure, a cancellation or an unreadable plan fails `finish`.
-- A planned job's prerequisite jobs are planned too.
-- A file that a lane's tests read requires that lane, wherever the file lives.
+- No check job has a job condition or a prerequisite job, and no trigger filters by path.
+- `finish` requires success of exactly the check jobs; anything else fails it.
 
 ### Test board
 

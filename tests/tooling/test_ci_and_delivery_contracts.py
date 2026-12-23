@@ -1,4 +1,4 @@
-"""CI lane routing, preflight, migration risk and OpenAPI input contracts."""
+"""CI job, preflight, migration risk and OpenAPI input contracts."""
 
 from __future__ import annotations
 
@@ -26,12 +26,10 @@ from common.meta.base.gate_util import (  # noqa: E402
     read_text_cached,
 )
 from common.meta.extension import migration_risk  # noqa: E402
-from common.testing import change_classifier as classifier  # noqa: E402
 from common.testing import preflight  # noqa: E402
-from common.testing.change_classifier import classify_changed_paths  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
-from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
+from common.testing import matrix, test_inventory, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
 from tests.e2e.deployment_pin import (  # noqa: E402
     assert_pinned_deployment,
@@ -50,64 +48,6 @@ PYPROJECT = BACKEND / "pyproject.toml"
 def _lint_steps() -> list[dict]:
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     return workflow["jobs"]["lint"]["steps"]
-
-
-def _paths_read_by(files: list[Path], pattern: str) -> set[str]:
-    found: set[str] = set()
-    chain_pat = (
-        r"""['"]apps['"]\s*/\s*['"]frontend['"](?:\s*/\s*['"][^'"]+['"])*"""
-        if "frontend" in pattern
-        else r"""['"]apps['"]\s*/\s*['"]backend['"](?:\s*/\s*['"][^'"]+['"])*"""
-    )
-    for f in files:
-        try:
-            text = f.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        found |= set(re.findall(pattern, text))
-        for chain in re.findall(chain_pat, text):
-            found.add("/".join(re.findall(r"""['"]([^'"]+)['"]""", chain)))
-    return found
-
-
-def _overlaps(literal: str, prefix: str) -> bool:
-    return literal.startswith(prefix) or prefix.startswith(literal.rstrip("/"))
-
-
-def _tooling_read_paths() -> set[str]:
-    test_files = sorted((ROOT / "tests/tooling").glob("test_*.py"))
-    path_pat = re.compile(r"""['"]([A-Za-z0-9_.@-]+(?:/[A-Za-z0-9_.@-]+)*)['"]""")
-    join_pat = re.compile(r"""(?:_?ROOT(?:_DIR)?|REPO(?:_ROOT)?)\s*/\s*([^\n;)]+)""")
-    discovered: set[str] = set()
-    for test_file in test_files:
-        text = test_file.read_text(encoding="utf-8")
-        for m in path_pat.finditer(text):
-            cand = m.group(1).removeprefix("./")
-            if (
-                not cand
-                or cand == "."
-                or cand.startswith(("tests/tooling/", ".git/"))
-                or cand in {"tests", ".git"}
-                or cand.isupper()
-            ):
-                continue
-            if (ROOT / cand).exists():
-                discovered.add(cand)
-        for m in join_pat.finditer(text):
-            parts = re.findall(r"""['"]([^'"]+)['"]""", m.group(1))
-            if not parts:
-                continue
-            cand = "/".join(parts).removeprefix("./")
-            if (
-                not cand
-                or cand == "."
-                or cand.startswith(("tests/tooling/", ".git/"))
-                or cand in {"tests", ".git"}
-            ):
-                continue
-            if (ROOT / cand).exists():
-                discovered.add(cand)
-    return discovered
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +155,7 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         preflight.select_checks(["common/x.py"], tier="bogus")
 
     optional_watch_paths = {".env", "package-lock.json"}
+    assert [p for p in preflight.CI_DEFINITION_PATHS if not (ROOT / p).is_file()] == []
     missing = [
         f"{check.name}:{glob}"
         for check in preflight.CHECKS
@@ -311,7 +252,8 @@ def test_testing_preflight_2_openapi_spec_ci_and_route_coverage() -> None:
     assert len(matching) == 1
     lint_preflight_step = steps[matching[0]]
     lint_run = str(lint_preflight_step["run"])
-    assert "--tier=static --ci" in lint_run and "--tier=static --all --ci" in lint_run
+    assert "--tier=static --all --ci" in lint_run
+    assert "--base" not in lint_run and "--changed" not in lint_run
     assert names.index("Set up backend environment") < matching[0]
     assert names.index("Set up frontend environment") < matching[0]
     assert "if" not in lint_preflight_step and not lint_preflight_step.get(
@@ -701,380 +643,25 @@ def test_preflight_mutation_guard_pytest_changed_and_static_cache(
 
 
 # ---------------------------------------------------------------------------
-# Change classifier & CI routing contracts
+# CI job contracts
 # ---------------------------------------------------------------------------
 
 
-def test_classifier_lightweight_image_build_outputs_and_workflow_gates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    light = classify_changed_paths(
-        ["README.md", "docs/ssot/README.md", ".github/workflows/docs.yml"]
-    )
-    assert (light.heavy_required, light.heavy_files, light.reason) == (
-        False,
-        (),
-        "lightweight-docs-or-docs-workflow-only",
-    )
-    assert (
-        light.image_build_required,
-        light.image_build_files,
-        light.frontend_changed,
-    ) == (False, (), False)
-
-    src_only = classify_changed_paths(
-        ["apps/backend/src/main.py", "apps/frontend/src/app/page.tsx"]
-    )
-    assert (
-        src_only.heavy_required is True
-        and src_only.image_build_required is True
-        and src_only.image_build_files
-        == ("apps/backend/src/main.py", "apps/frontend/src/app/page.tsx")
-        and src_only.frontend_changed is True
-        and src_only.backend_required is True
-    )
-
-    for path in (
-        "apps/backend/.dockerignore",
-        "apps/backend/Dockerfile",
-        "apps/backend/uv.lock",
-        "apps/backend/pyproject.toml",
-        "apps/frontend/.dockerignore",
-        "apps/frontend/Dockerfile",
-        "apps/frontend/package-lock.json",
-        "apps/frontend/tsconfig.json",
-        "apps/backend/scripts/entrypoint.sh",
-    ):
-        res = classify_changed_paths([path])
-        assert res.image_build_required is True and res.image_build_files == (path,), (
-            path
-        )
-
-    empty = classify_changed_paths([])
-    assert (
-        empty.heavy_required,
-        empty.reason,
-        empty.image_build_required,
-        empty.frontend_changed,
-    ) == (
-        True,
-        "no-changed-files-detected",
-        True,
-        True,
-    )
-    assert classify_changed_paths([".github/workflows/ci.yml"]).heavy_required is True
-    assert (
-        classify_changed_paths(["runtime-hooks.manifest.json"]).heavy_required is True
-    )
-    assert (
-        classify_changed_paths([".github/workflows/docs.yml"]).heavy_required is False
-    )
-    assert classify_changed_paths(["apps/backend/README.md"]).heavy_required is True
-
-    out_path = tmp_path / "github-output.txt"
-    sum_path = tmp_path / "github-summary.md"
-    mixed = classify_changed_paths(
-        ["docs/ssot/README.md", "common/testing/change_classifier.py"]
-    )
-    classifier.write_github_outputs(mixed, out_path)
-    classifier.write_github_summary(mixed, sum_path)
-    out_map = dict(
-        line.split("=", maxsplit=1)
-        for line in out_path.read_text(encoding="utf-8").splitlines()
-    )
-    assert set(out_map) == {
-        "lanes",
-        "heavy_required",
-        "image_build_required",
-        "reason",
-        "frontend_changed",
-        "vitest_required",
-        "backend_required",
-        "tooling_required",
-        "openapi_inputs_changed",
-        "e2e_smoke_required",
-        "publish_images",
-    }
-    assert out_map["heavy_required"] == "true" and out_map["frontend_changed"] == "true"
-    assert "common/testing/change_classifier.py" in sum_path.read_text(encoding="utf-8")
-
-    changed_file = tmp_path / "changed.txt"
-    changed_file.write_text(
-        "docs/ssot/README.md\n.github/workflows/docs.yml\n", encoding="utf-8"
-    )
-    gh_out2 = tmp_path / "out2.txt"
-    gh_sum2 = tmp_path / "sum2.md"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "ci_change_classifier.py",
-            "--changed-files",
-            str(changed_file),
-            "--github-output",
-            str(gh_out2),
-            "--github-summary",
-            str(gh_sum2),
-        ],
-    )
-    assert classifier.main() == 0
-    stdout = capsys.readouterr().out
-    assert "heavy_required=false" in stdout and "changed_files=2" in stdout
-    assert "heavy_required=false" in gh_out2.read_text(encoding="utf-8")
-    assert "Changed files: `2`" in gh_sum2.read_text(encoding="utf-8")
-
-    for exact_set in (classifier.IMAGE_BUILD_EXACT, classifier.CI_DEFINITION_PATHS):
-        for path_str in exact_set:
-            assert (ROOT / path_str).exists(), (
-                f"Exact classifier path missing: {path_str}"
-            )
-    for prefix_tuple in (
-        matrix.CI_LIGHTWEIGHT_PREFIXES,
-        classifier.IMAGE_BUILD_PREFIXES,
-    ):
-        for prefix in prefix_tuple:
-            clean_prefix = prefix.rstrip("/")
-            assert (ROOT / clean_prefix).exists(), (
-                f"Classifier prefix missing: {prefix}"
-            )
-
-    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    gates_step = next(
-        s for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "gates"
-    )
-    assert "steps.classify.outputs.heavy_required" in str(
-        gates_step["env"]["HEAVY_REQUIRED"]
-    )
-    assert "steps.classify.outputs.reason" in str(gates_step["env"]["REASON"])
-    assert (
-        workflow["jobs"]["changes"]["outputs"]["openapi_inputs_changed"]
-        == "${{ steps.classify.outputs.openapi_inputs_changed }}"
-    )
-
-
-def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
-    """"""
-    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    jobs = workflow["jobs"]
-
-    assert not hasattr(classifier, "VITEST_SKIP_PREFIXES")
-    assert not hasattr(classifier, "BACKEND_TESTS_SKIP_PREFIXES")
-    assert not hasattr(classifier, "TOOLING_LANE_PREFIXES")
-
-    for path in (
-        "docs/project/sample-001.md",
-        "AGENTS.md",
-        "README.md",
-        "vision.md",
-        ".github/workflows/docs.yml",
-        ".github/copilot-instructions.md",
-    ):
-        res = classify_changed_paths([path])
-        assert (
-            res.heavy_required,
-            res.backend_required,
-            res.vitest_required,
-            res.tooling_required,
-            res.frontend_changed,
-            res.openapi_inputs_changed,
-            res.e2e_smoke_required,
-        ) == (False, False, False, True, False, False, False), path
-
-    be = classify_changed_paths(
-        ["apps/backend/src/services/journal_service.py", "apps/backend/tests/t.py"]
-    )
-    assert (
-        be.heavy_required,
-        be.backend_required,
-        be.vitest_required,
-        be.tooling_required,
-        be.frontend_changed,
-        be.openapi_inputs_changed,
-        be.e2e_smoke_required,
-    ) == (True, True, False, True, False, False, True)
-
-    for backend_openapi_path in (
-        "apps/backend/src/main.py",
-        "apps/backend/src/routers/statements.py",
-        "apps/backend/src/schemas/statement.py",
-        "apps/backend/src/routers/auth.py",
-    ):
-        be_api = classify_changed_paths([backend_openapi_path])
-        assert (
-            be_api.openapi_inputs_changed is False and be_api.backend_required is True
-        )
-        assert be_api.tooling_required is True
-
-    for openapi_path in (
-        "apps/frontend/openapi.json",
-        "apps/frontend/src/lib/api-types.ts",
-        "apps/frontend/src/lib/api-operations.ts",
-        "common/platform/check_api_types.py",
-        "common/meta/extension/generate_api_operations.py",
-        "common/runtime/dev/compact_api_types.py",
-    ):
-        api_cls = classify_changed_paths([openapi_path])
-        assert api_cls.openapi_inputs_changed is True
-        assert api_cls.tooling_required is True
-
-    fe = classify_changed_paths(["apps/frontend/src/app/page.tsx"])
-    assert (
-        fe.heavy_required,
-        fe.backend_required,
-        fe.vitest_required,
-        fe.tooling_required,
-        fe.frontend_changed,
-        fe.openapi_inputs_changed,
-        fe.e2e_smoke_required,
-    ) == (True, False, True, True, True, False, True)
-
-    e2e_tl = classify_changed_paths(["tests/e2e/test_auth_flows.py"])
-    assert (
-        e2e_tl.heavy_required,
-        e2e_tl.backend_required,
-        e2e_tl.vitest_required,
-        e2e_tl.tooling_required,
-        e2e_tl.frontend_changed,
-        e2e_tl.e2e_smoke_required,
-    ) == (True, False, False, True, False, True)
-
-    for tooling_path in (
-        "tests/tooling/test_ci_and_delivery_contracts.py",
-        "common/testing/lockfile_registry.py",
-    ):
-        tl = classify_changed_paths([tooling_path])
-        assert (
-            tl.heavy_required,
-            tl.backend_required,
-            tl.vitest_required,
-            tl.tooling_required,
-            tl.frontend_changed,
-            tl.e2e_smoke_required,
-        ) == (True, False, False, True, False, False), tooling_path
-
-    for shared_path in ("common/audit/money/x.py", "runtime-hooks.manifest.json"):
-        sh = classify_changed_paths([shared_path])
-        assert (
-            sh.heavy_required,
-            sh.backend_required,
-            sh.vitest_required,
-            sh.tooling_required,
-        ) == (True, True, True, True), shared_path
-
-    for fail_closed_path in (
-        ".github/workflows/ci.yml",
-        "common/testing/change_classifier.py",
-        "common/testing/matrix.py",
-        "common/testing/preflight.py",
-        "unlisted/unrelated.txt",
-        "toolchain.toml",
-    ):
-        fc = classify_changed_paths([fail_closed_path])
-        assert (
-            fc.heavy_required,
-            fc.backend_required,
-            fc.vitest_required,
-            fc.tooling_required,
-            fc.frontend_changed,
-        ) == (True, True, True, True, True), fail_closed_path
-
-    empty = classify_changed_paths([])
-    assert (
-        empty.backend_required,
-        empty.vitest_required,
-        empty.tooling_required,
-        empty.frontend_changed,
-        empty.openapi_inputs_changed,
-        empty.e2e_smoke_required,
-    ) == (True, True, True, True, True, True)
+def test_no_frontend_browser_job_and_the_tooling_job_runs_the_tooling_tests() -> None:
+    jobs = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     assert "frontend-telemetry-e2e" not in jobs
     assert "frontend-playwright" not in jobs
     assert not (ROOT / "apps/frontend/playwright.config.ts").exists()
     assert not (ROOT / "apps/frontend/playwright.telemetry.config.ts").exists()
 
-    # Ensure Vitest does not read backend paths (cross-layer isolation)
-    fe_files = [f for f in (ROOT / "apps/frontend/src").rglob("*") if f.is_file()] + [
-        ROOT / "apps/frontend/package.json",
-        ROOT / "apps/frontend/vitest.config.ts",
-        ROOT / "apps/frontend/vitest.setup.ts",
-    ]
-    direct = _paths_read_by(
-        fe_files, r"(?:apps/backend|common|tools)(?:/[A-Za-z0-9_./@-]*)?"
-    )
-    assert "common/audit/money/conformance/vectors.json" in direct
     fe_sources = "\n".join(
         f.read_text(encoding="utf-8", errors="ignore")
         for f in (ROOT / "apps/frontend/src").rglob("*")
         if f.is_file()
     )
     assert "backend_test_ref" not in fe_sources
-    indirect: set[str] = set()
-    for p in direct:
-        target = ROOT / p.rstrip(".")
-        if target.is_file() and target.suffix == ".json":
-            indirect |= _paths_read_by([target], r"apps/backend[A-Za-z0-9_./@-]*")
-    clashes = sorted(
-        (r, p)
-        for r in (direct | indirect)
-        for p in ("apps/backend/",)
-        if _overlaps(r, p)
-    )
-    assert clashes == [], f"Vitest reads a backend-only path: {clashes}"
 
-    be_files = [
-        f
-        for d in (
-            "apps/backend/tests",
-            "apps/backend/scripts",
-            "apps/backend/migrations",
-        )
-        for f in (ROOT / d).rglob("*")
-        if f.is_file()
-    ]
-    be_read = _paths_read_by(be_files, r"apps/frontend(?:/[A-Za-z0-9_./@-]*)?")
-    be_clashes = sorted(
-        (r, p) for r in be_read for p in ("apps/frontend/",) if _overlaps(r, p)
-    )
-    assert be_clashes == [], f"Backend tests read a frontend-only path: {be_clashes}"
-
-    read_paths = _tooling_read_paths()
-    assert read_paths, (
-        "expected tests/tooling/ to read repo paths outside tools/ and tests/tooling/"
-    )
-    uncovered = sorted(
-        p
-        for p in read_paths
-        if not p.startswith("apps/")
-        and not classify_changed_paths([p]).tooling_required
-    )
-    assert uncovered == [], (
-        f"Tooling lane misses non-app paths read by tests/tooling/: {uncovered}"
-    )
-
-    # Concrete app files governed by tests/tooling/ must be covered either by
-    # tooling_required or by a static preflight gate running on every PR in lint.
-    non_governed_app_paths = {
-        "apps/backend/.dockerignore",
-        "apps/backend/README.md",
-        "apps/backend/scripts/entrypoint.sh",
-        "apps/backend/uv.lock",
-        "apps/frontend/.dockerignore",
-    }
-    uncovered_apps = sorted(
-        p
-        for p in read_paths
-        if p.startswith("apps/")
-        and (ROOT / p).is_file()
-        and p not in non_governed_app_paths
-        and not classify_changed_paths([p]).tooling_required
-        and not preflight.select_checks([p], tier="static")
-    )
-    assert uncovered_apps == [], (
-        f"App files read by tests/tooling/ lack both tooling_required and preflight static gates: {uncovered_apps}"
-    )
-
-    assert "tooling" in jobs and jobs["tooling"]["needs"] == ["changes"]
     assert "tests/tooling/" in "\n".join(
         str(s.get("run", "")) for s in jobs["tooling"]["steps"] if isinstance(s, dict)
     )
@@ -1727,28 +1314,6 @@ def test_backend_ruff_format_is_enabled_and_non_empty() -> None:
     assert any(c.name == "backend-format" for c in preflight.CHECKS)
 
 
-def test_finish_job_gates_main_jobs_outside_pr_required() -> None:
-    """Lightweight main pushes must fail closed when the image verification fails."""
-    planned = ci_lanes.plan_lanes(
-        classify_changed_paths(["docs/x.md"]),
-        event_name="push",
-        ref="refs/heads/main",
-    )
-    assert "browser-e2e-smoke" in planned
-    needs = {
-        job: {"result": "success" if job in planned else "skipped"}
-        for job in ci_lanes.LANES
-    }
-    needs["lint"] = {"result": "success"}
-    needs["changes"] = {
-        "result": "success",
-        "outputs": {"lanes": json.dumps(planned)},
-    }
-    assert ci_lanes.verdict(needs) == []
-    needs["browser-e2e-smoke"] = {"result": "failure"}
-    assert ci_lanes.verdict(needs) != []
-
-
 def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
     """#3404/#3408: GHCR :buildcache, written on main and dispatch, read by non-fork PRs."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
@@ -1774,7 +1339,7 @@ def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
     assert "CACHE_WRITE" not in env
     assert job["permissions"] == {"contents": "read", "packages": "read"}
     cache = workflow["jobs"]["image-cache"]
-    assert cache["if"] == "needs.changes.outputs.publish_images == 'true'"
+    assert cache["if"] == "github.event_name != 'pull_request'"
     assert cache["permissions"] == {"contents": "read", "packages": "write"}
     assert any("image_stack.sh cache" in str(s.get("run", "")) for s in cache["steps"])
     # Its failure must not turn the run of a verified commit red.
@@ -1785,16 +1350,6 @@ def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
         if (each.get("permissions") or {}).get("packages") == "write"
     }
     assert writers == {"publish-images", "image-cache"}
-
-    for path in (
-        *classifier.IMAGE_BUILD_EXACT,
-        *(f"{p}entrypoint.sh" for p in classifier.IMAGE_BUILD_PREFIXES),
-    ):
-        res = classify_changed_paths([path])
-        if path.startswith("apps/backend/"):
-            assert res.backend_required is True and res.frontend_changed is False, path
-        elif path.startswith("apps/frontend/"):
-            assert res.frontend_changed is True and res.backend_required is False, path
 
 
 def test_frontend_env_action_and_check_api_types_fail_closed(
@@ -1816,18 +1371,7 @@ def test_frontend_env_action_and_check_api_types_fail_closed(
             and s.get("uses") == "./.github/actions/setup-frontend-env"
         ]
         assert len(setup_steps) == 1, f"{job_name} must use setup-frontend-env once"
-        if job_name == "lint":
-            assert setup_steps[0].get("if") == (
-                "needs.changes.outputs.frontend_changed == 'true' "
-                "|| needs.changes.outputs.openapi_inputs_changed == 'true' "
-                "|| github.event_name != 'pull_request'"
-            )
-
-    assert "frontend-vitest" in ci_lanes.plan_lanes(
-        classify_changed_paths(["docs/x.md", "apps/frontend/src/lib/api.ts"]),
-        event_name="pull_request",
-        ref="refs/pull/1/merge",
-    )
+        assert "if" not in setup_steps[0], job_name
 
     with pytest.raises(FileNotFoundError, match="npm --prefix apps/frontend ci"):
         check_api_types._openapi_typescript_cmd(
@@ -1970,22 +1514,7 @@ def test_openapi_input_globs_cover_all_fastapi_route_models_and_enums() -> None:
 def test_ci_preflight_seam_guards_and_fail_closed_diff(
     tmp_path: Path,
 ) -> None:
-    """CI diff, lint preflight --base/--head, 2-parent merge diff, and fail-closed checks stay wired."""
-    ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    ci = yaml.safe_load(ci_text)
-    jobs = ci["jobs"]
-
-    changes_run = "\n".join(
-        str(s.get("run", "")) for s in jobs["changes"]["steps"] if isinstance(s, dict)
-    )
-    assert 'git diff --name-only "$base_sha...$head_sha"' in changes_run
-
-    lint_run = "\n".join(
-        str(s.get("run", "")) for s in jobs["lint"]["steps"] if isinstance(s, dict)
-    )
-    assert "--tier=static --ci --base" in lint_run
-    assert "--head" in lint_run
-
+    """Preflight's 2-parent merge diff and fail-closed checks."""
     with pytest.raises(RuntimeError, match="merge-base"):
         preflight.changed_files(git=lambda _a: "", fail_closed=True)
     with pytest.raises(RuntimeError, match="Base ref"):
@@ -2081,7 +1610,7 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
     assert exec_text.count('grep -q "ROLLBACK_CLASS: A"') >= 2
     assert "pre-deploy-n-minus-1-check-schema-plus-migrated-db-tests" in raw_run
 
-    assert "--ignore=tests/schema_migrations" in _backend_selections()["rest"]
+    assert "--ignore=tests/schema_migrations" in _pytest_arguments("backend", "tests")
 
 
 def _pytest_arguments(job: str, root_argument: str) -> list[str]:
@@ -2089,9 +1618,6 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     script = "\n".join(
         str(step.get("run", "")) for step in workflow["jobs"][job]["steps"]
     ).replace("\\\n", " ")
-    script = script.replace("${{ matrix.select }}", "SELECT").replace(
-        "${{ matrix.group }}", "GROUP"
-    )
     [command] = [
         line for line in script.splitlines() if f"pytest {root_argument} " in line
     ]
@@ -2099,38 +1625,21 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     return words[words.index("pytest") + 1 :]
 
 
-def _backend_selections() -> dict[str, list[str]]:
-    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    matrix_rows = workflow["jobs"]["backend"]["strategy"]["matrix"]["include"]
-    return {row["group"]: row["select"].split() for row in matrix_rows}
-
-
 def test_every_backend_test_is_selected_by_a_ci_job() -> None:
     """A test no job selects passes by not running: pin the two commands and the marks."""
-    groups = _backend_selections()
-    assert sorted(groups) == ["ingest", "rest"]
-    ingest = groups["ingest"]
-    assert ingest and all(
-        path.startswith("tests/") and (BACKEND / path).is_dir() for path in ingest
-    )
-    assert not {"tests/integration", "tests/schema_migrations"} & set(ingest)
-    assert groups["rest"] == [
+    assert _pytest_arguments("backend", "tests") == [
         "tests",
-        "--ignore=tests/integration",
-        "--ignore=tests/schema_migrations",
-        *[f"--ignore={path}" for path in ingest],
-    ]
-    assert _pytest_arguments("backend", "SELECT") == [
-        "SELECT",
         "-n",
         "auto",
         "-v",
+        "--ignore=tests/integration",
+        "--ignore=tests/schema_migrations",
         "-m",
         "not e2e and not integration",
         "${COV_ARGS[@]}",
         "--dist",
         "load",
-        "--junit-xml=test-results/backend-GROUP.xml",
+        "--junit-xml=test-results/backend.xml",
     ]
     assert _pytest_arguments("backend-integration", "tests/integration") == [
         "tests/integration",
@@ -2196,32 +1705,22 @@ def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
     fake_uv = tmp_path / "bin" / "uv"
     fake_uv.parent.mkdir()
     (tmp_path / "apps" / "backend").mkdir(parents=True)
-    for group, selection in _backend_selections().items():
-        calls = tmp_path / f"uv-calls-{group}"
-        fake_uv.write_text(
-            f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8"
-        )
-        fake_uv.chmod(0o755)
+    calls = tmp_path / "uv-calls"
+    fake_uv.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8")
+    fake_uv.chmod(0o755)
 
-        result = subprocess.run(
-            [
-                "bash",
-                "-e",
-                "-c",
-                script.replace("${{ matrix.select }}", " ".join(selection)).replace(
-                    "${{ matrix.group }}", group
-                ),
-            ],
-            cwd=tmp_path,
-            env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
-            capture_output=True,
-            text=True,
-        )
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=tmp_path,
+        env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
 
-        assert result.returncode == 3, result.stderr
-        assert calls.read_text(encoding="utf-8").startswith(
-            f"run --no-sync pytest {' '.join(selection)} -n auto "
-        )
+    assert result.returncode == 3, result.stderr
+    assert calls.read_text(encoding="utf-8").startswith(
+        "run --no-sync pytest tests -n auto "
+    )
 
 
 def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:

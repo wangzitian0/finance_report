@@ -15,17 +15,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from common.testing import ci_lanes, image_release
+from common.testing import image_release
 import sys  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-JOBS = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[
-    "jobs"
-]
+CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+JOBS = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 STACK = ROOT / "common" / "testing" / "image_stack.sh"
 BACKEND = "ghcr.io/o/finance_report-backend:abc1234"
 FRONTEND = "ghcr.io/o/finance_report-frontend:abc1234"
 IMAGE_JOB, PUBLISH_JOB = "browser-e2e-smoke", "publish-images"
+# A main push or a manual run; a pull request never publishes.
+PUBLISHES = "github.event_name != 'pull_request'"
 
 
 # --- the stack script -------------------------------------------------------
@@ -502,7 +503,7 @@ def test_only_the_job_after_the_verdict_publishes_images() -> None:
                 and "image_release.py publish" in str(step.get("run", ""))
             ), name
     publish = JOBS[PUBLISH_JOB]
-    assert set(publish["needs"]) == {"changes", "finish", IMAGE_JOB}
+    assert set(publish["needs"]) == {"finish", IMAGE_JOB}
     record = _step(IMAGE_JOB, "image_release.py verify")
     assert JOBS[IMAGE_JOB]["outputs"]["image_ids"] == (
         f"${{{{ steps.{record['id']}.outputs.image_ids }}}}"
@@ -512,10 +513,7 @@ def test_only_the_job_after_the_verdict_publishes_images() -> None:
         f"${{{{ needs.{IMAGE_JOB}.outputs.image_ids }}}}"
     )
     assert '--expected-ids "$EXPECTED_IDS"' in push["run"]
-    assert (
-        publish["if"]
-        == "${{ !cancelled() && needs.changes.outputs.publish_images == 'true' }}"
-    )
+    assert publish["if"] == f"${{{{ !cancelled() && {PUBLISHES} }}}}"
     assert (
         _step(PUBLISH_JOB, "image_release.py publish")["if"]
         == "needs.finish.result == 'success'"
@@ -545,27 +543,15 @@ def test_the_journeys_run_against_the_built_stack_before_it_is_recorded() -> Non
     ):
         step = _step(IMAGE_JOB, needle)
         assert "if" not in step and not step.get("continue-on-error"), needle
-    assert (
-        _step(IMAGE_JOB, "docker save")["if"]
-        == "needs.changes.outputs.publish_images == 'true'"
-    )
+    assert _step(IMAGE_JOB, "docker save")["if"] == PUBLISHES
     report = _step(IMAGE_JOB, "image_release.py report")
-    assert (
-        report["if"]
-        == "${{ always() && needs.changes.outputs.publish_images != 'true' }}"
-    )
+    assert report["if"] == "${{ always() && github.event_name == 'pull_request' }}"
 
 
-@pytest.mark.parametrize(
-    ("event", "ref", "publishes"),
-    [
-        ("push", "refs/heads/main", True),
-        ("workflow_dispatch", "refs/heads/topic", True),
-        ("pull_request", "refs/pull/1/merge", False),
-        ("push", "refs/heads/topic", False),
-    ],
-)
-def test_only_a_main_push_or_a_manual_run_publishes(
-    event: str, ref: str, publishes: bool
-) -> None:
-    assert ci_lanes.publishes(event_name=event, ref=ref) is publishes
+def test_only_a_main_push_or_a_manual_run_publishes() -> None:
+    """The only push trigger is ``main``, so every event but a pull request publishes."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    triggers = workflow[True]  # PyYAML reads the `on:` key as True
+    assert set(triggers) == {"push", "pull_request", "workflow_dispatch"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert JOBS["image-cache"]["if"] == PUBLISHES
