@@ -23,17 +23,22 @@ from src.extraction import (
     lock_atomic_transaction,
 )
 from src.ledger import (
+    JournalEntryStatus,
     get_owned_account_or_none,
     list_non_void_entry_ids_for_transaction,
+    list_owned_journal_entries_by_ids,
     void_journal_entry,
     void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
+from src.reconciliation.base.errors import SplitEntryCorrectionError
+from src.reconciliation.base.types import ReconciliationStatus
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.correction import CorrectionLog
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 
 logger = get_logger(__name__)
 
@@ -48,6 +53,27 @@ async def _resolve_statement_for_transaction(
     """Resolve the parent StatementSummary for an AtomicTransaction."""
     doc_ids = await list_atomic_txn_source_document_ids(db, txn)
     return await find_statement_for_document_ids(db, user_id, doc_ids, for_update=for_update)
+
+
+async def _refuse_to_collapse_a_split_entry(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
+    """Refuse a correction that would void a split entry: the repost would book its whole amount to one account.
+
+    The correction voids the entries of the row and the entries that its match holds, so both are read.
+    """
+    entry_ids = set(await list_non_void_entry_ids_for_transaction(db, user_id=user_id, transaction_id=transaction_id))
+    matched = await db.scalars(
+        select(ReconciliationMatch.journal_entry_ids).where(
+            ReconciliationMatch.atomic_txn_id == transaction_id,
+            ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
+        )
+    )
+    entry_ids.update(UUID(entry_id) for held in matched for entry_id in held or [])
+    entries = await list_owned_journal_entries_by_ids(db, user_id=user_id, entry_ids=entry_ids, include_lines=True)
+    if any(entry.status != JournalEntryStatus.VOID and len(entry.lines) > 2 for entry in entries):
+        raise SplitEntryCorrectionError(
+            "This transaction is in a journal entry split over several accounts, and one category cannot replace it. "
+            "Void that entry in the journal, then record the transaction again."
+        )
 
 
 async def record_correction(
@@ -79,6 +105,9 @@ async def record_correction(
     # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
     statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
     await lock_atomic_transaction(db, transaction_id, user_id=user_id)
+    # Before any change: a refused correction leaves no trace.
+    if statement is not None and statement.status == BankStatementStatus.APPROVED:
+        await _refuse_to_collapse_a_split_entry(db, user_id=user_id, transaction_id=transaction_id)
 
     from src.reconciliation.extension.transaction_classification import (
         apply_user_transaction_correction,

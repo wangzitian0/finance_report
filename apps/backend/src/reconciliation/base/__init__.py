@@ -11,6 +11,7 @@ from src.reconciliation.base.config import (
     MatchCandidate,
     ReconciliationConfig,
 )
+from src.reconciliation.base.entry_claims import EntryClaims
 from src.reconciliation.base.errors import (
     AdjustmentValidationError,
     AmountMismatchError,
@@ -21,6 +22,7 @@ from src.reconciliation.base.errors import (
     MatchNotFoundError,
     ReconciliationError,
     ReviewedDispositionError,
+    SplitEntryCorrectionError,
     UnresolvedConsistencyChecksError,
 )
 from src.reconciliation.base.prompts import (
@@ -44,6 +46,7 @@ __all__ = [
     "ClassificationStatus",
     "ConsistencyCheckNotFoundError",
     "DEFAULT_CONFIG",
+    "EntryClaims",
     "EntryCreationError",
     "FxConversionFact",
     "InvalidCheckActionError",
@@ -60,6 +63,7 @@ __all__ = [
     "ReviewedDispositionLeg",
     "ReviewedSplitCommand",
     "RuleType",
+    "SplitEntryCorrectionError",
     "UnresolvedConsistencyChecksError",
     "build_reconciliation_prompt",
     "detect_transfer_pattern",

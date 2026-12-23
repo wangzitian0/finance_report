@@ -39,13 +39,12 @@ async def run_many_to_one_phase(
             continue
         group_total = sum((txn.amount for txn in group), Decimal("0.00"))
         group_date = max(txn.txn_date for txn in group)
+        account_id = context.account_ids.get(group[0].id)
         candidates = [
             entry
             for entry in context.get_candidates_for_date(group_date)
-            if str(entry.id) not in context.consumed_entry_ids
-            and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
+            if context.claims.is_free(entry, account_id, group[0].id)
         ]
-        account_id = context.account_ids.get(group[0].id)
         candidates = settling_entries(candidates, group[0].direction, currency=group[0].currency, account_id=account_id)
         if not candidates:
             continue
@@ -54,6 +53,8 @@ async def run_many_to_one_phase(
             txn_date=group_date,
             target_amount=group_total,
             currency=group[0].currency,
+            direction=group[0].direction,
+            account_id=account_id,
         )
 
         best_candidate = None
@@ -83,7 +84,7 @@ async def run_many_to_one_phase(
                 best_entry = entry
 
         if best_candidate and best_entry:
-            context.consumed_entry_ids.update(best_candidate.journal_entry_ids or [])
+            context.claims.hold(best_candidate.journal_entry_ids or [], account_id)
             status = (
                 ReconciliationStatus.AUTO_ACCEPTED
                 if auto_accept(best_candidate.score, context.config)

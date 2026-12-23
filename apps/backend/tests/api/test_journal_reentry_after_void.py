@@ -504,3 +504,126 @@ async def test_a_row_confirmed_in_review_can_be_confirmed_again_after_a_void(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-30.00")
     live = await _live_entries(db, JournalEntry.source_id == txn_id)
     assert [str(entry_id) for entry_id, _decision in live] == [second]
+
+
+AUTO_FILL = {"create_account_if_missing": False, "auto_fill_default_categories": True}
+
+
+async def _approve_with_auto_fill(client: AsyncClient, statement_id) -> None:
+    response = await client.post(f"/statements/{statement_id}/approvals", json=AUTO_FILL)
+    assert response.status_code == 200, response.text
+
+
+async def _two_rows_in_review(db: AsyncSession, user_id, file_hash: str) -> tuple:
+    """A statement still in review: 30.00 and 12.00 out of an account that opens at 100.00."""
+    bank = await create_statement_account(db, user_id, "Fill Bank")
+    statement = build_statement(user_id, file_hash, 88)
+    statement.account_id = bank.id
+    statement.opening_balance, statement.closing_balance = Decimal("100.00"), Decimal("58.00")
+    db.add(statement)
+    await db.flush()
+    rows = [
+        await add_txn(db, statement, txn_date=date(2025, 1, 5), description=name, amount=Decimal(a), direction="OUT")
+        for name, a in (("Unlabeled movement", "30.00"), ("Cafe", "12.00"))
+    ]
+    accounts = [
+        Account(user_id=user_id, name=name, type=AccountType.EXPENSE, currency="SGD") for name in ("Dining", "Travel")
+    ]
+    db.add_all(accounts)
+    await db.flush()
+    ids = bank.id, statement.id, rows[0].id, [str(account.id) for account in accounts]
+    await db.commit()
+    return ids
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["one-account", "split"])
+async def test_auto_fill_posts_a_statement_whose_reviewed_row_was_voided(client: AsyncClient, db, test_user, split):
+    user_id = test_user.id
+    bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{split}")
+    decision = (
+        {
+            "rationale": "Receipt",
+            "legs": [
+                {"account_id": dining, "intent": "expense", "amount": "20.00", "category": "Dining"},
+                {"account_id": travel, "intent": "expense", "amount": "10.00", "category": "Travel"},
+            ],
+        }
+        if split
+        else {"intent": "expense", "counter_account_id": dining, "category": "Dining", "rationale": "Receipt"}
+    )
+    reviewed = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)
+    assert reviewed.status_code == 200, reviewed.text
+    await _void(client, reviewed.json()["id"])
+
+    await _approve_with_auto_fill(client, statement_id)
+
+    assert len(await _live_entries(db, JournalEntry.source_id == txn_id)) == 1
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")
+
+
+async def test_a_repeated_auto_fill_approval_posts_no_voided_row(client: AsyncClient, db, test_user):
+    """The same approval twice: the person voided a row in between, and the second one leaves it out."""
+    user_id = test_user.id
+    bank_id, statement_id, txn_id, _ = await _two_rows_in_review(db, user_id, "hash_fill_twice")
+    await _approve_with_auto_fill(client, statement_id)
+    [(entry_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
+    await _void(client, entry_id)
+
+    await _approve_with_auto_fill(client, statement_id)
+
+    assert await _live_entries(db, JournalEntry.source_id == txn_id) == []
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("88.00")
+
+
+@pytest.mark.parametrize(
+    "target,category", [("split", "DINING"), ("card-match", "OTHER_INCOME")], ids=["split-row", "matched-card-row"]
+)
+async def test_one_category_cannot_replace_a_split_entry(client: AsyncClient, db, test_user, target, category):
+    """A correction would void the entry and post the whole amount to one account. It says so and changes nothing."""
+    user_id = test_user.id
+    bank_id, statement_id, txn_id, (dining, _travel) = await _two_rows_in_review(db, user_id, f"hash_cor_{target}")
+    card = Account(user_id=user_id, name="Card", type=AccountType.LIABILITY, currency="SGD")
+    db.add(card)
+    await db.flush()
+    card_id = card.id
+    await db.commit()
+    reviewed = await client.post(
+        f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
+        json={
+            "rationale": "Bank advice",
+            "legs": [
+                {"account_id": str(card_id), "intent": "card_repayment", "amount": "20.00"},
+                {"account_id": dining, "intent": "expense", "amount": "10.00", "category": "Dining"},
+            ],
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    await _approve_with_auto_fill(client, statement_id)
+    corrected_row = txn_id
+    if target == "card-match":
+        receipt = build_statement(user_id, "hash_cor_card_receipt", 88)
+        receipt.account_id, receipt.institution, receipt.account_last4 = card_id, "Card Issuer", "0001"
+        receipt.opening_balance, receipt.closing_balance = Decimal("0.00"), Decimal("20.00")
+        db.add(receipt)
+        await db.flush()
+        row = await add_txn(
+            db, receipt, txn_date=date(2025, 1, 5), description="Received", amount=Decimal("20.00"), direction="IN"
+        )
+        corrected_row, receipt_id = row.id, receipt.id
+        await db.commit()
+        run = await client.post("/reconciliation/runs", json={})
+        assert run.status_code == 200, run.text
+        for suggestion in (await client.get("/reconciliation/pending")).json()["items"]:
+            accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+            assert accepted.status_code == 200, accepted.text
+        await _approve(client, receipt_id)
+    before = await _live_entries(db)
+
+    response = await client.post(
+        "/statements/corrections", json={"transaction_id": str(corrected_row), "corrected_category": category}
+    )
+
+    assert response.status_code == 409, response.text
+    assert "split over several accounts" in response.json()["detail"]
+    assert await _live_entries(db) == before
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")

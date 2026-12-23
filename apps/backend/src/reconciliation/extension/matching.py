@@ -19,11 +19,9 @@ from src.extraction import (
     AtomicTransactionView,
     get_atomic_transaction_user_ids,
     reconciliation_enabled,
-    resolve_custody_accounts_for_transactions,
 )
 from src.ledger import (
     JournalEntryLike,
-    JournalEntryStatus,
     find_transfer_pairs,
     list_journal_entry_owners_by_ids,
     mark_journal_entry_reconciled,
@@ -34,6 +32,7 @@ from src.reconciliation.base.config import (
     MatchCandidate,
     ReconciliationConfig,
 )
+from src.reconciliation.base.entry_claims import EntryClaims
 from src.reconciliation.base.prompts import build_reconciliation_prompt
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.extension.candidate_policy import (
@@ -45,7 +44,7 @@ from src.reconciliation.extension.candidate_policy import (
 )
 from src.reconciliation.extension.config import load_reconciliation_config
 from src.reconciliation.extension.entry_reads import is_entry_balanced, settling_entries
-from src.reconciliation.extension.repository import SqlReconciliationRepository
+from src.reconciliation.extension.repository import SqlReconciliationRepository, statement_account_ids
 from src.reconciliation.extension.scoring import extract_merchant_tokens, score_description, score_pattern
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.reconciliation import (
@@ -67,7 +66,7 @@ class MatchingContext:
     get_candidates_for_date: Callable[[date], list[JournalEntryLike]]
     get_cached_pattern_score: Callable[[AtomicTransactionView], Awaitable[float]]
     semantic_scores: Mapping[str, int | None] | None = None
-    consumed_entry_ids: set[str] = field(default_factory=set)
+    claims: EntryClaims = field(default_factory=EntryClaims)
     # The account of each row's statement; a row is absent while its statement has no account.
     account_ids: Mapping[UUID, UUID] = field(default_factory=dict)
 
@@ -226,6 +225,7 @@ def _collect_ambiguous_semantic_prompts(
     get_candidates_for_date: Callable[[date], list[JournalEntryLike]],
     history_scores: Mapping[UUID, float],
     account_ids: Mapping[UUID, UUID] | None = None,
+    claims: EntryClaims | None = None,
 ) -> list[str]:
     """Collect unique semantic prompts for candidates scoring in the 60-84 hybrid range."""
     prompts: list[str] = []
@@ -247,12 +247,13 @@ def _collect_ambiguous_semantic_prompts(
             prompts.append(prompt)
 
     account_ids = account_ids or {}
+    claims = claims or EntryClaims()
     for group in build_many_to_one_groups(transactions, account_ids):
         group_total = sum((txn.amount for txn in group), Decimal("0.00"))
         group_date = max(txn.txn_date for txn in group)
         account_id = account_ids.get(group[0].id)
         candidates = settling_entries(
-            get_candidates_for_date(group_date),
+            [e for e in get_candidates_for_date(group_date) if claims.is_free(e, account_id, group[0].id)],
             group[0].direction,
             currency=group[0].currency,
             account_id=account_id,
@@ -264,6 +265,8 @@ def _collect_ambiguous_semantic_prompts(
             txn_date=group_date,
             target_amount=group_total,
             currency=group[0].currency,
+            direction=group[0].direction,
+            account_id=account_id,
         )
         history_score = history_scores.get(group[0].id, 0.0)
         for entry in candidates:
@@ -281,17 +284,15 @@ def _collect_ambiguous_semantic_prompts(
             _record_if_ambiguous(group[0], [entry], candidate)
 
     for txn in transactions:
-        available_entries = [
-            entry
-            for entry in get_candidates_for_date(txn.txn_date)
-            if getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
-        ]
         account_id = account_ids.get(txn.id)
+        available_entries = [e for e in get_candidates_for_date(txn.txn_date) if claims.is_free(e, account_id, txn.id)]
         candidates = prune_candidates(
             settling_entries(available_entries, txn.direction, currency=txn.currency, account_id=account_id),
             txn_date=txn.txn_date,
             target_amount=txn.amount,
             currency=txn.currency,
+            direction=txn.direction,
+            account_id=account_id,
         )
         if not candidates:
             continue
@@ -363,18 +364,6 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
     return {match.atomic_txn_id for match in result.scalars().all() if match.journal_entry_ids}
 
 
-async def statement_account_ids(
-    db: AsyncSession, transactions: Sequence[AtomicTransactionView], *, user_id: UUID
-) -> dict[UUID, UUID]:
-    """The account of each row's statement, where that account holds the row's currency."""
-    accounts = await resolve_custody_accounts_for_transactions(db, transactions, user_id=user_id)
-    return {
-        txn.id: account.id
-        for txn in transactions
-        if (account := accounts.get(txn.id)) is not None and account.currency.upper() == txn.currency.upper()
-    }
-
-
 def _mark_auto_accepted_entry_reconciled(entry: Any) -> None:
     mark_journal_entry_reconciled(entry, promote_source_type=JournalEntrySourceType.AUTO_MATCHED)
 
@@ -442,6 +431,7 @@ async def execute_matching(
         return score
 
     account_ids = await statement_account_ids(db, transactions, user_id=user_id)
+    claims = await repo.load_entry_claims(user_id=user_id, entries=all_candidates)
     semantic_scores: dict[str, int | None] | None = None
     if config.enable_ai_reconciliation:
         history_scores = {txn.id: await get_cached_pattern_score(txn) for txn in transactions}
@@ -452,6 +442,7 @@ async def execute_matching(
             get_candidates_for_date=get_candidates_for_date,
             history_scores=history_scores,
             account_ids=account_ids,
+            claims=claims,
         )
         if prompts:
             if (
@@ -479,6 +470,7 @@ async def execute_matching(
                 )
                 entries_by_id = {str(entry.id): entry for entry in all_candidates}
                 account_ids = await statement_account_ids(db, transactions, user_id=user_id)
+                claims = await repo.load_entry_claims(user_id=user_id, entries=all_candidates)
             else:
                 semantic_scores = await _resolve_semantic_scores(prompts)
         else:
@@ -492,6 +484,7 @@ async def execute_matching(
         get_cached_pattern_score=get_cached_pattern_score,
         semantic_scores=semantic_scores,
         account_ids=account_ids,
+        claims=claims,
     )
 
     # Imported after this module's helpers are defined so phase modules can

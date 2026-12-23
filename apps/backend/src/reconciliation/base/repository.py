@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Any, Protocol
 from uuid import UUID
+
+from src.reconciliation.base.entry_claims import EntryClaims
 
 
 # ``score_breakdown`` key of a row that a person's void released: the matching run never posts such a row.
@@ -22,7 +25,13 @@ class ReconciliationRepository(Protocol):
         user_id: UUID,
         start_date: date,
         end_date: date,
-    ) -> list[Any]: ...
+    ) -> list[Any]:
+        """Entries that a row can match. An entry that a match holds stays listed: its other sides are open."""
+        ...
+
+    async def load_entry_claims(self, *, user_id: UUID, entries: Sequence[Any]) -> EntryClaims:
+        """The account sides of ``entries`` that statement rows already hold."""
+        ...
 
     async def get_active_match(self, txn_id: UUID) -> Any | None: ...
 

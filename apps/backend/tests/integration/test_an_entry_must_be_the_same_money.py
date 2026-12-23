@@ -1,7 +1,8 @@
 """A statement row is money moving on one account, one way, by one amount.
 
-An entry is that money only when it moves the same account, the same way. Every expected result below is worked out
-by hand from the entry and the row that the test sends in.
+An entry is that money only when it moves the same account, the same way. An entry that moves money on several
+accounts holds one row for each of them, and never two for one. Every expected result below is worked out by hand from
+the entry and the rows that the test sends in.
 """
 
 from decimal import Decimal
@@ -23,6 +24,8 @@ async def _books(client: AsyncClient) -> dict[str, str]:
             ("dbs", "DBS Savings", "ASSET"),
             ("ocbc", "OCBC Savings", "ASSET"),
             ("card", "Citi Card", "LIABILITY"),
+            ("amex", "Amex Card", "LIABILITY"),
+            ("fees", "Bank Fees", "EXPENSE"),
             ("rent", "Office Rent", "EXPENSE"),
             ("sales", "Sales", "INCOME"),
         ]
@@ -193,3 +196,168 @@ async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_ac
     approved = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
     assert approved.status_code == 200, approved.text
     assert await _entry_statuses(client) == ["posted", "reconciled"]  # the opening balance and the rent, once
+
+
+async def _statement_of(
+    client: AsyncClient, account: str, opening: str, closing: str, rows: list[tuple[str, str, str, str]]
+) -> str:
+    return await _upload(
+        client,
+        f"{account[:8]}-{rows[0][0]}.csv",
+        _bank_csv("2026-05-01", "2026-05-31", opening, closing, rows),
+        "DBS",
+        account_id=account,
+    )
+
+
+async def _row_ids(client: AsyncClient, statement: str) -> dict[str, str]:
+    review = await _get(client, f"/statements/{statement}/review")
+    return {row["description"]: row["id"] for row in review["transactions"]}
+
+
+async def _paid_from_dbs_in_parts(client: AsyncClient, total: str, closing: str, legs: list[dict]) -> str:
+    """One bank row, reviewed into ``legs``, on an approved statement that opens at 5000.00."""
+    books = await _books(client)
+    statement = await _statement_of(
+        client, books["dbs"], "5000.00", closing, [("2026-05-08", "CARD PAYMENTS", total, "")]
+    )
+    [row] = (await _row_ids(client, statement)).values()
+    split = await client.post(
+        f"/reconciliation/unmatched/{row}/reviewed-dispositions",
+        json={
+            "rationale": "Bank advice",
+            "legs": [{**leg, "account_id": books[leg["account_id"]]} for leg in legs],
+        },
+    )
+    assert split.status_code == 200, split.text
+    approved = await _approve(client, statement)
+    assert approved.status_code == 200, approved.text
+    return books
+
+
+async def _run_matching(client: AsyncClient) -> None:
+    run = await client.post("/reconciliation/runs", json={})
+    assert run.status_code == 200, run.text
+
+
+async def _unmatched(client: AsyncClient, statement: str) -> list[str]:
+    rows = (await _get(client, f"/reconciliation/unmatched?statement_id={statement}"))["items"]
+    return sorted(row["description"] for row in rows)
+
+
+REPAYS_TWO_CARDS = [
+    {"account_id": "card", "intent": "card_repayment", "amount": "2000.00"},
+    {"account_id": "amex", "intent": "card_repayment", "amount": "1000.00"},
+]
+
+
+async def test_each_card_of_a_split_payment_is_matched_and_neither_is_paid_twice(client: AsyncClient) -> None:
+    """3000.00 from the bank repays 2000.00 on one card and 1000.00 on another, and both cards show their receipt."""
+    books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
+    citi = await _statement_of(client, books["card"], "0.00", "2000.00", [("2026-05-08", "RECEIVED", "", "2000.00")])
+    amex = await _statement_of(client, books["amex"], "0.00", "1000.00", [("2026-05-09", "THANK YOU", "", "1000.00")])
+    # Were the Amex row left unmatched, this answer would post it again, as a transfer.
+    corrected = await client.post(
+        "/statements/corrections",
+        json={"transaction_id": (await _row_ids(client, amex))["THANK YOU"], "corrected_category": "TRANSFER"},
+    )
+    assert corrected.status_code == 201, corrected.text
+
+    await _run_matching(client)
+
+    for statement in (citi, amex):
+        assert await _unmatched(client, statement) == []
+    for suggestion in (await _get(client, "/reconciliation/pending"))["items"]:
+        accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+        assert accepted.status_code == 200, accepted.text
+    for statement in (citi, amex):
+        approved = await _approve(client, statement, auto_fill_default_categories=True)
+        assert approved.status_code == 200, approved.text
+    # The opening balance of the bank and the split: nothing else.
+    assert (await _get(client, "/journal-entries"))["total"] == 2
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Citi Card"], balances["Amex Card"]) == (
+        Decimal("2000.00"),
+        Decimal("-2000.00"),
+        Decimal("-1000.00"),
+    )
+
+
+async def test_a_card_receipt_matches_its_part_of_a_payment_that_also_paid_a_fee(client: AsyncClient) -> None:
+    books = await _paid_from_dbs_in_parts(
+        client,
+        "1050.00",
+        "3950.00",
+        [
+            {"account_id": "card", "intent": "card_repayment", "amount": "1000.00"},
+            {"account_id": "fees", "intent": "expense", "amount": "50.00", "category": "Bank Fees"},
+        ],
+    )
+    citi = await _statement_of(client, books["card"], "0.00", "1000.00", [("2026-05-08", "RECEIVED", "", "1000.00")])
+
+    await _run_matching(client)
+
+    assert await _unmatched(client, citi) == []
+
+
+async def test_a_suggestion_for_the_smaller_part_of_a_split_can_be_accepted(client: AsyncClient) -> None:
+    books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
+    amex = await _statement_of(client, books["amex"], "0.00", "1000.00", [("2026-05-12", "THANK YOU", "", "1000.00")])
+    await _run_matching(client)
+
+    [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
+    assert "amount_gap" not in suggestion["score_breakdown"]
+    accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+
+    assert accepted.status_code == 200, accepted.text
+    assert await _unmatched(client, amex) == []
+
+
+async def test_one_side_of_a_split_payment_holds_one_row(client: AsyncClient) -> None:
+    """The Amex shows two receipts of 1000.00 and the bank a second 3000.00: the split is one of each, not two."""
+    books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
+    citi = await _statement_of(client, books["card"], "0.00", "2000.00", [("2026-05-08", "RECEIVED", "", "2000.00")])
+    amex = await _statement_of(
+        client,
+        books["amex"],
+        "0.00",
+        "2000.00",
+        [("2026-05-08", "THANK YOU", "", "1000.00"), ("2026-05-09", "THANK YOU AGAIN", "", "1000.00")],
+    )
+    await _run_matching(client)
+    assert await _unmatched(client, citi) == []
+    assert len(await _unmatched(client, amex)) == 1
+
+    again = await _upload(
+        client,
+        "dbs-again.csv",
+        _bank_csv(
+            "2026-05-09", "2026-06-30", "2000.00", "-1000.00", [("2026-05-09", "CARD PAYMENTS TWO", "3000.00", "")]
+        ),
+        "DBS",
+        account_id=books["dbs"],
+    )
+    await _run_matching(client)
+
+    assert await _unmatched(client, again) == ["CARD PAYMENTS TWO"]
+
+
+@pytest.mark.parametrize("receiving_first", [False, True], ids=["paying-statement-first", "receiving-statement-first"])
+async def test_a_hand_recorded_transfer_is_the_row_of_both_accounts(client: AsyncClient, receiving_first: bool) -> None:
+    books = await _books(client)
+    await _manual_entry(client, books, [("DEBIT", "ocbc", "1000.00"), ("CREDIT", "dbs", "1000.00")])
+    uploads = [("dbs", "5000.00", "4000.00", "1000.00", ""), ("ocbc", "0.00", "1000.00", "", "1000.00")]
+    statements = []
+    for name, opening, closing, out, into in sorted(uploads, reverse=receiving_first):
+        rows = [("2026-05-08", MEMO, out, into)]
+        statements.append(await _statement_of(client, books[name], opening, closing, rows))
+        await _run_matching(client)
+
+    for statement in statements:
+        assert await _unmatched(client, statement) == []
+    assert await _entry_statuses(client) == ["reconciled"]
+    for statement in statements:
+        approved = await _approve(client, statement)
+        assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("1000.00"))

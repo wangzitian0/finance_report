@@ -39,6 +39,10 @@ class UnresolvedConsistencyChecksError(ConflictError, ReconciliationError):
     """Batch approval is blocked while unresolved consistency checks remain."""
 
 
+class SplitEntryCorrectionError(ConflictError, ReconciliationError):
+    """One category cannot replace a journal entry that is split over several accounts."""
+
+
 class AdjustmentValidationError(ReconciliationError):
     """A reconciliation rounding adjustment fails threshold or FX preconditions."""
 

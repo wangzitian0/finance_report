@@ -389,6 +389,20 @@ async def list_non_void_anchored_source_ids(
     return [entry.source_id for entry in rows if entry.source_id is not None]
 
 
+async def list_voided_source_ids(db: AsyncSession, *, user_id: UUID, source_ids: Collection[UUID]) -> set[UUID]:
+    """Return the ``source_ids`` that have a void journal entry."""
+    if not source_ids:
+        return set()
+    rows = await db.scalars(
+        select(JournalEntry.source_id).where(
+            JournalEntry.user_id == user_id,
+            JournalEntry.source_id.in_(source_ids),
+            JournalEntry.status == JournalEntryStatus.VOID,
+        )
+    )
+    return {source_id for source_id in rows if source_id is not None}
+
+
 async def list_legacy_unproven_statement_source_ids(
     db: AsyncSession,
     *,
@@ -766,24 +780,33 @@ def posted_statement_source_ids_subquery(
     )
 
 
-async def list_unreconciled_journal_candidates(
+async def list_journal_match_candidates(
     db: AsyncSession,
     *,
     user_id: UUID,
     start_date: date,
     end_date: date,
-    exclude_entry_ids_query: Select[tuple[UUID]],
+    matched_entry_ids_query: Select[tuple[UUID]],
 ) -> list[JournalEntryView]:
-    """Return unreconciled, unclaimed journal entry views, without void reversals, with lines and line accounts."""
+    """Return the entry views that a statement row can match, with lines and line accounts.
+
+    Void entries and void reversals are never candidates. A reconciled entry stays a candidate while a journal match
+    holds it, because a match takes one account side of the entry and the other sides are open.
+    """
     rows = (
         (
             await db.execute(
                 select(JournalEntry)
                 .where(JournalEntry.user_id == user_id)
                 .where(JournalEntry.entry_date.between(start_date, end_date))
-                .where(JournalEntry.status.notin_((JournalEntryStatus.VOID, JournalEntryStatus.RECONCILED)))
+                .where(JournalEntry.status != JournalEntryStatus.VOID)
                 .where(not_void_reversal_filter(JournalEntry))
-                .where(JournalEntry.id.notin_(exclude_entry_ids_query))
+                .where(
+                    or_(
+                        JournalEntry.status != JournalEntryStatus.RECONCILED,
+                        JournalEntry.id.in_(matched_entry_ids_query),
+                    )
+                )
                 .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
             )
         )
@@ -923,6 +946,7 @@ async def lock_legacy_unproven_source_entry(
 
 
 __all__ = [
+    "list_voided_source_ids",
     "CHAIN_RETIRED_VOID_REASON",
     "CHAIN_SUPERSEDED_VOID_REASON",
     "OPENING_SUPERSEDED_VOID_REASON",
@@ -958,7 +982,7 @@ __all__ = [
     "list_non_void_processing_entry_ids",
     "list_non_void_source_ids",
     "list_owned_journal_entries_by_ids",
-    "list_unreconciled_journal_candidates",
+    "list_journal_match_candidates",
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",
     "owned_account_ids_subquery",
