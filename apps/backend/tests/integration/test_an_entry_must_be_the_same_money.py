@@ -5,16 +5,24 @@ by hand from the entry and the row that the test sends in.
 """
 
 import asyncio
+from datetime import date
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from src.extraction.base.source_vocabulary import TransactionDirection
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity.extension.sql import User
-from src.reconciliation.extension.matching import acquire_matching_run_lock
+from src.reconciliation.extension.matching import (
+    acquire_matching_run_lock,
+    execute_matching,
+    match_rows_with_hand_entries,
+)
+from src.reconciliation.orm.reconciliation import ReconciliationStatus
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
 
 pytestmark = pytest.mark.integration
@@ -193,15 +201,11 @@ async def test_approval_waits_while_a_hand_recorded_entry_may_be_the_row(
     assert (await _balances(client))["DBS Savings"] == Decimal(dbs_after)
 
 
-@pytest.mark.parametrize("matching_ran", [True, False], ids=["after a matching run", "approval alone"])
-async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(
-    client: AsyncClient, matching_ran: bool
-) -> None:
-    """The statement names no account when it is uploaded; the held approval then creates one."""
+async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(client: AsyncClient) -> None:
+    """The statement names no account when it is matched; the held approval then creates one."""
     books = await _books(client)
     await _manual_entry(client, books, PAID_FROM_DBS, memo="May rent")
-    upload = _run_matching_for_one_row if matching_ran else _upload_one_row
-    statement = await upload(client, None, "1000.00", "")
+    statement = await _run_matching_for_one_row(client, None, "1000.00", "")
 
     held = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
 
@@ -248,28 +252,62 @@ async def test_approval_alone_still_books_a_row_paid_from_another_account(client
     assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("-1000.00"))
 
 
-async def test_a_payment_from_another_account_never_covers_a_row_by_itself(client: AsyncClient) -> None:
-    """The approval makes the statement's account, so that account cannot rule an OCBC entry out. The entry reads
-    like the bank's line, yet only the person can say that it is the same money."""
+async def test_a_payment_from_another_account_does_not_cover_a_row_of_an_account_the_approval_makes(
+    client: AsyncClient,
+) -> None:
+    """The entry reads like the bank's line, but it left OCBC. The new account gets the row."""
     books = await _books(client)
     await _manual_entry(client, books, PAID_FROM_OCBC)
     statement = await _upload_one_row(client, None, "1000.00", "")
-    options = {"create_account_if_missing": True, "auto_fill_default_categories": True}
 
-    held = await _approve(client, statement, **options)
+    approved = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
 
-    assert held.status_code == 409, held.text
-    assert "match_pending" in held.json()["detail"]
-    [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
-    rejected = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "reject"})
-    assert rejected.status_code == 200, rejected.text
-    approved = await _approve(client, statement, **options)
     assert approved.status_code == 200, approved.text
     accounts = await _get(client, "/accounts?include_balance=true")
     [new_account] = [a for a in accounts["items"] if a["id"] == approved.json()["account_id"]]
-    # The new account holds what the statement closes on, and the OCBC payment stays its own.
-    assert Decimal(new_account["balance"]) == Decimal("4000.00")
+    assert Decimal(new_account["balance"]) == Decimal("4000.00")  # what the statement closes on
     assert (await _balances(client))["OCBC Savings"] == Decimal("-1000.00")
+
+
+async def test_a_row_without_a_known_posting_account_is_not_compared(
+    client: AsyncClient, db: AsyncSession, test_user: User
+) -> None:
+    """Nothing says which account the row will be posted to, so no entry can be taken for it."""
+    books = await _books(client)
+    await _manual_entry(client, books, PAID_FROM_DBS)
+    row = AtomicTransaction(
+        user_id=test_user.id,
+        txn_date=date(2026, 5, 8),
+        description=MEMO,
+        amount=Decimal("1000.00"),
+        direction=TransactionDirection.OUT,
+        currency="SGD",
+        dedup_hash=uuid4().hex + uuid4().hex,
+        source_documents=[],
+    )
+    db.add(row)
+    await db.commit()
+
+    assert await match_rows_with_hand_entries(db, user_id=test_user.id, transactions=[row], currency="SGD") == []
+
+
+async def test_a_category_correction_posts_the_row_again_whatever_was_typed_in_since(client: AsyncClient) -> None:
+    """The row is booked already. A payment typed in later is another payment, and a correction is not the place
+    to merge the two."""
+    books = await _books(client)
+    statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
+    approved = await _approve(client, statement, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    await _manual_entry(client, books, PAID_FROM_DBS)
+    [row] = (await _get(client, f"/statements/{statement}/review"))["transactions"]
+
+    corrected = await client.post(
+        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "DINING"}
+    )
+
+    assert corrected.status_code == 201, corrected.text
+    # 5000.00 opening less the statement's row and the payment typed in later.
+    assert (await _balances(client))["DBS Savings"] == Decimal("3000.00")
 
 
 async def test_nothing_of_a_statement_is_posted_while_one_row_waits_for_a_decision(client: AsyncClient) -> None:
@@ -306,42 +344,27 @@ _WAITING_FOR_AN_ADVISORY_LOCK = text(
 )
 
 
-@pytest.mark.parametrize("request_kind", ["approval", "category correction"])
-async def test_a_request_holds_no_row_while_it_waits_for_a_matching_run(
-    client: AsyncClient, db_engine: AsyncEngine, test_user: User, request_kind: str
+async def test_an_approval_waits_for_a_matching_run_that_started_first(
+    client: AsyncClient, db_engine: AsyncEngine, test_user: User
 ) -> None:
-    """A matching run takes its lock and then the rows. A request that held a row while it waited for that lock
-    would deadlock with the run."""
+    """A run takes its lock and then the rows. An approval that held a row while it waited would deadlock with it,
+    and one that had read the rows before it waited would not know what the run decided."""
     books = await _books(client)
-    # A hand entry that is no row's money: the request has something to compare with, and nothing to ask about.
-    await _manual_entry(client, books, [("DEBIT", "rent", "40.00"), ("CREDIT", "dbs", "40.00")], memo="Cash")
-    statement = await _upload_one_row(client, books["dbs"], "700.00", "")
-    [row] = (await _get(client, f"/statements/{statement}/review"))["transactions"]
-    if request_kind == "category correction":
-        approved = await _approve(client, statement, auto_fill_default_categories=True)
-        assert approved.status_code == 200, approved.text
-
-        async def send():
-            return await client.post(
-                "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "DINING"}
-            )
-    else:
-
-        async def send():
-            return await _approve(client, statement, auto_fill_default_categories=True)
+    await _manual_entry(client, books, PAID_FROM_DBS)
+    statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
+    user_id = UUID(str(test_user.id))
 
     async with async_sessionmaker(db_engine, class_=AsyncSession)() as run:
-        await acquire_matching_run_lock(run, user_id=UUID(str(test_user.id)))  # a matching run is under way
-        pending = asyncio.create_task(send())
+        await acquire_matching_run_lock(run, user_id=user_id)  # the run is under way
+        approval = asyncio.create_task(_approve(client, statement, auto_fill_default_categories=True))
         async with asyncio.timeout(20):
             while not (await run.execute(_WAITING_FOR_AN_ADVISORY_LOCK)).scalar_one():
-                assert not pending.done(), pending.result().text
+                assert not approval.done(), approval.result().text
                 await asyncio.sleep(0.05)
-        # The run now takes the row. NOWAIT fails at once if the waiting request holds it.
-        await run.execute(
-            text("SELECT 1 FROM atomic_transactions WHERE id = :id FOR NO KEY UPDATE NOWAIT"), {"id": row["id"]}
-        )
+        [match] = await execute_matching(run, user_id=user_id, currency="SGD")  # the run claims the row
         await run.commit()
 
-    response = await pending
-    assert response.status_code in (200, 201), response.text
+    response = await approval
+    assert response.status_code == 200, response.text
+    assert match.status == ReconciliationStatus.AUTO_ACCEPTED
+    assert (await _balances(client))["DBS Savings"] == Decimal("4000.00")  # the payment, once
