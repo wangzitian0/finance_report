@@ -61,8 +61,9 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
     ),
     "cash_event_classification_ambiguous": (
         "A cash movement is not classified as operating, investing, or financing. "
-        "For an entry you typed that is not a transfer between your own accounts, void it and enter it again "
-        "with a cash-flow type on the other line. Reconciled entries and imported rows cannot be retyped."
+        "For an imported row, check its category on the statement page. "
+        "For an entry you typed, you can void it and enter it again with a cash-flow type on the other line, "
+        "unless it is reconciled or is a transfer between your own accounts."
     ),
 }
 
@@ -179,8 +180,11 @@ class _CashEvent:
         if account.type in (AccountType.INCOME, AccountType.EXPENSE):
             return "Operating"
         if account.type == AccountType.EQUITY:
+            # A system producer's equity line restates a balance. The reserve name also covers an adjustment that
+            # reconciliation has since relabelled.
             restates_a_balance = (
                 account.is_system
+                or self.entry.source_type == JournalEntrySourceType.SYSTEM
                 or account.name == VALUATION_RESERVE_ACCOUNT_NAME
                 or line.event_type in _STOCK_EVENT_TYPES
             )

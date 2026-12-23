@@ -571,8 +571,14 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
     async def cash_out(memo: str, other: Account, amount: str, category: str | None = None) -> JournalEntry:
         return await post(memo, [(other, Direction.DEBIT, amount, category), (cash, Direction.CREDIT, amount, None)])
 
-    contributed = await cash_in("contributed", capital, "1000.00")
-    withdrawn = await cash_out("withdrawn", capital, "150.00")
+    async def typed(memo: str, debit: Account, credit: Account, amount: str) -> JournalEntry:
+        lines = [(debit, Direction.DEBIT, amount), (credit, Direction.CREDIT, amount)]
+        return await post_lines(db, test_user.id, date(2026, 1, 15), memo, lines)
+
+    contributed = await typed("contributed", cash, capital, "1000.00")
+    withdrawn = await typed("withdrawn", capital, cash, "150.00")
+    # A system producer restates balances with equity lines, whatever the account is called.
+    system_posted = await cash_in("system-posted", capital, "20.00")
     system_equity = await cash_in("system-equity", opening_equity, "50.00")
     collected = await cash_in("collected", receivable, "500.00", "SETTLEMENT")
     bought = await cash_out("bought", shares, "600.00", "INVESTMENT_TRADE")
@@ -597,7 +603,7 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
     )
     bill_paid = await cash_out("bill-paid", payable, "45.00", "SETTLEMENT")
     # A valuation adjustment restates a balance. Nobody put money in.
-    revalued = await cash_in("revalued", reserve, "70.00")
+    revalued = await typed("revalued", cash, reserve, "70.00")
     # The ledger accepts one cent of imbalance. The parts then do not add up to the cash, so no part is claimed.
     off_by_a_cent = await post(
         "off-by-a-cent",
@@ -618,6 +624,7 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
         contributed.id: {"Financing"},
         withdrawn.id: {"Financing"},
         system_equity.id: {None},
+        system_posted.id: {None},
         collected.id: {"Operating"},
         bought.id: {"Investing"},
         repaid.id: {"Financing"},
@@ -630,14 +637,15 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
         off_by_a_cent.id: {None},
     }
     # Operating: +500 collected, -800 interest, -30 fees, -45 bill. Investing: -600. Financing: +1000 -150 -300 -1200.
-    # Unclassified: +50 system equity, -40 wrong side, -25 card, -70 card share, +70 revaluation, -2000 off by a cent.
+    # Unclassified: +50 system equity, +20 system posted, -40 wrong side, -25 card, -70 card share, +70 revaluation,
+    # -2000 off by a cent.
     assert (
         rep["summary"]["operating_activities"],
         rep["summary"]["investing_activities"],
         rep["summary"]["financing_activities"],
         rep["cash_bridge"]["unclassified_cash"],
         rep["cash_bridge"]["reconciles"],
-    ) == (Decimal("-375.00"), Decimal("-600.00"), Decimal("-650.00"), Decimal("-2015.00"), True)
+    ) == (Decimal("-375.00"), Decimal("-600.00"), Decimal("-650.00"), Decimal("-1995.00"), True)
     assert sorted((item["subcategory"], item["amount"]) for item in rep["financing"]) == [
         ("Home Loan", Decimal("-1200.00")),
         ("Home Loan", Decimal("-300.00")),
