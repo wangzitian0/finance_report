@@ -256,41 +256,34 @@ SUGGESTION_PREVIOUS = "0087_user_reporting_standard"
 SUGGESTION_REVISION = "0088_statement_nature_guess"
 
 # (key, code, type, nature and suggestion before, after the upgrade, after the downgrade)
-#: (key, account name, code, type, link to a statement, before, after the upgrade, after the downgrade). The name of
-#: the institution of the link is "Bank". The states are (nature, suggested nature).
+#: (key, account name, code, type, link to a statement, before, after the upgrade). The name of the institution of
+#: the link is "Bank". The states are (nature, suggested nature). The downgrade changes no row: it cannot tell a
+#: suggestion that the upgrade moved from one that nobody ever confirmed.
 _OLD = "Created from confirmed statement import "
 _CASH, _SUGGESTED_CASH, _BOTH_CASH = ("cash", None), (None, "cash"), ("cash", "cash")
-_CARD, _SUGGESTED_CARD, _BOTH_CARD = ("credit_card", None), (None, "credit_card"), ("credit_card", "credit_card")
+_CARD, _SUGGESTED_CARD = ("credit_card", None), (None, "credit_card")
 STATEMENT_ROWS: list[tuple] = [
     # The statement heuristic picked bank or card, so the confirmation becomes a suggestion.
-    ("bank", "bank", "AUTO-BANK", "ASSET", None, _CASH, _SUGGESTED_CASH, _BOTH_CASH),
-    ("card", "card", "AUTO-CARD", "LIABILITY", None, _CARD, _SUGGESTED_CARD, _BOTH_CARD),
+    ("bank", "bank", "AUTO-BANK", "ASSET", None, _CASH, _SUGGESTED_CASH),
+    ("card", "card", "AUTO-CARD", "LIABILITY", None, _CARD, _SUGGESTED_CARD),
     # An early confirmation made every statement account an asset without a code, a card statement too.
-    (_OLD + "old.pdf", "Bank *1111", None, "ASSET", "binding", _CASH, _SUGGESTED_CASH, _BOTH_CASH),
+    (_OLD + "old.pdf", "Bank *1111", None, "ASSET", "binding", _CASH, _SUGGESTED_CASH),
     # The confirm screen picked bank or card with the same heuristic and offers "<institution> account" as the name.
-    ("screen_bank", "Bank account", None, "ASSET", "binding", _CASH, _SUGGESTED_CASH, _BOTH_CASH),
-    ("screen_card", "Bank account", None, "LIABILITY", "statement", _CARD, _SUGGESTED_CARD, _BOTH_CARD),
+    ("screen_bank", "Bank account", None, "ASSET", "binding", _CASH, _SUGGESTED_CASH),
+    ("screen_card", "Bank account", None, "LIABILITY", "statement", _CARD, _SUGGESTED_CARD),
     # What the heuristic cannot have written stays: a person chose it.
-    ("relabelled", "relabelled", "AUTO-BANK", "ASSET", None, ("fund", None), ("fund", None), ("fund", None)),
-    ("loan_on_card_code", "loan", "AUTO-CARD", "LIABILITY", None, ("loan", None), ("loan", None), ("loan", None)),
+    ("relabelled", "relabelled", "AUTO-BANK", "ASSET", None, ("fund", None), ("fund", None)),
+    ("loan_on_card_code", "loan", "AUTO-CARD", "LIABILITY", None, ("loan", None), ("loan", None)),
     # Code that knows what it creates, and a person's own account, keep their confirmation.
-    ("broker_cash", "broker", "1120", "ASSET", None, _CASH, _CASH, _CASH),
-    (
-        "positions",
-        "positions",
-        "AUTO-ASSET",
-        "ASSET",
-        None,
-        ("listed_security", None),
-        ("listed_security", None),
-        ("listed_security", None),
-    ),
-    ("own", "own", None, "ASSET", None, _BOTH_CASH, _BOTH_CASH, _BOTH_CASH),
-    ("renamed", "My savings", None, "ASSET", "binding", _CASH, _CASH, _CASH),
-    ("default name, no statement", "Bank account", None, "ASSET", None, _CASH, _CASH, _CASH),
-    # No statement proves these two: nothing confirmed them, and the downgrade must not.
-    (_OLD + "unbound.pdf", "Bank *2222", None, "ASSET", None, _CASH, _CASH, _CASH),
-    (_OLD + "guess.pdf", "Bank *3333", None, "ASSET", None, _SUGGESTED_CASH, _SUGGESTED_CASH, _SUGGESTED_CASH),
+    ("broker_cash", "broker", "1120", "ASSET", None, _CASH, _CASH),
+    ("positions", "positions", "AUTO-ASSET", "ASSET", None, ("listed_security", None), ("listed_security", None)),
+    ("own", "own", None, "ASSET", None, _BOTH_CASH, _BOTH_CASH),
+    ("renamed", "My savings", None, "ASSET", "binding", _CASH, _CASH),
+    ("default name, no statement", "Bank account", None, "ASSET", None, _CASH, _CASH),
+    # No statement proves these two, and a suggestion that nobody confirmed stays a suggestion.
+    (_OLD + "unbound.pdf", "Bank *2222", None, "ASSET", None, _CASH, _CASH),
+    ("never confirmed", "new statement account", "AUTO-BANK", "ASSET", None, _SUGGESTED_CASH, _SUGGESTED_CASH),
+    ("never confirmed card", "Bank account", None, "LIABILITY", "statement", _SUGGESTED_CARD, _SUGGESTED_CARD),
 ]
 
 
@@ -346,14 +339,14 @@ async def test_migration_0088_turns_what_the_statement_heuristic_confirmed_into_
                             "status, created_at, updated_at) VALUES (:id, :user_id, :file_hash, :account_id, 'Bank', "
                             "'parsed', now(), now())"
                         ),
-                        {"id": uuid.uuid4(), "user_id": user_id, "file_hash": "a" * 64, "account_id": account_id},
+                        {"id": uuid.uuid4(), "user_id": user_id, "file_hash": f"{index:064d}", "account_id": account_id},
                     )
 
         _alembic(url, "upgrade", SUGGESTION_REVISION)
         assert await _backfilled(engine) == {row[0]: row[6] for row in STATEMENT_ROWS}
 
         _alembic(url, "downgrade", SUGGESTION_PREVIOUS)
-        assert await _backfilled(engine) == {row[0]: row[7] for row in STATEMENT_ROWS}
+        assert await _backfilled(engine) == {row[0]: row[6] for row in STATEMENT_ROWS}
 
         _alembic(url, "upgrade", SUGGESTION_REVISION)
         assert await _backfilled(engine) == {row[0]: row[6] for row in STATEMENT_ROWS}

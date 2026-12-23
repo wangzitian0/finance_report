@@ -31,14 +31,14 @@ down_revision: str | None = "0087_user_reporting_standard"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: A row of the current nature pair: an asset that is cash, or a liability that is a credit card.
-_BANK_OR_CARD = "(type = 'ASSET' AND {column} = 'cash') OR (type = 'LIABILITY' AND {column} = 'credit_card')"
+#: An asset confirmed as cash, or a liability confirmed as a credit card.
+_BANK_OR_CARD = "(type = 'ASSET' AND nature = 'cash') OR (type = 'LIABILITY' AND nature = 'credit_card')"
 _AUTOMATION_CODE = (
-    "(code = 'AUTO-BANK' AND type = 'ASSET' AND {column} = 'cash') OR "
-    "(code = 'AUTO-CARD' AND type = 'LIABILITY' AND {column} = 'credit_card')"
+    "(code = 'AUTO-BANK' AND type = 'ASSET' AND nature = 'cash') OR "
+    "(code = 'AUTO-CARD' AND type = 'LIABILITY' AND nature = 'credit_card')"
 )
 _EARLY_CONFIRMATION = (
-    "code IS NULL AND type = 'ASSET' AND {column} = 'cash' "
+    "code IS NULL AND type = 'ASSET' AND nature = 'cash' "
     "AND starts_with(description, 'Created from confirmed statement import ') "
     "AND EXISTS (SELECT 1 FROM bank_custody_bindings b "
     "WHERE b.account_id = accounts.id AND b.user_id = accounts.user_id)"
@@ -50,19 +50,18 @@ _CONFIRM_SCREEN = (
     "EXISTS (SELECT 1 FROM statement_summaries s WHERE s.account_id = accounts.id "
     "AND s.user_id = accounts.user_id AND accounts.name = btrim(s.institution) || ' account'))"
 )
-#: The rows that a heuristic wrote, matched on the nature column named in ``{column}``.
+#: The rows that a heuristic wrote.
 _GUESSED = f"NOT is_system AND (({_AUTOMATION_CODE}) OR ({_EARLY_CONFIRMATION}) OR ({_CONFIRM_SCREEN}))"
 
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.execute(f"UPDATE accounts SET suggested_nature = nature, nature = NULL WHERE {_GUESSED.format(column='nature')}")
+    op.execute(f"UPDATE accounts SET suggested_nature = nature, nature = NULL WHERE {_GUESSED}")
 
 
 def downgrade() -> None:
-    """Confirm the guesses again, as the previous release records them."""
-    op.execute("SET LOCAL lock_timeout = '10s'")
-    op.execute(
-        "UPDATE accounts SET nature = suggested_nature "
-        f"WHERE nature IS NULL AND {_GUESSED.format(column='suggested_nature')}"
-    )
+    """Change no row.
+
+    A suggestion that the upgrade moved looks like one that nobody ever confirmed, so confirming any of them
+    would invent a confirmation. The previous release reads an unconfirmed account as it is.
+    """
