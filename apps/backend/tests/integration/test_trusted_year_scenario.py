@@ -59,6 +59,7 @@ from src.reconciliation.extension.transaction_classification import CategoryProp
 from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.ledger import (
+    AccountNature,
     AccountType,
     Entry,
     initialize_opening_positions,
@@ -252,8 +253,15 @@ async def test_trusted_year_deterministic_executor_proves_package_lifecycle(db, 
             ]
         ),
     )
-    bank = Account(user_id=test_user.id, name="DBS", type=AccountType.ASSET, currency="SGD")
-    securities = Account(user_id=test_user.id, name="Asset - Securities", type=AccountType.ASSET, currency="SGD")
+    # A package is only trusted when the person has said what each account is (#3508).
+    bank = Account(user_id=test_user.id, name="DBS", type=AccountType.ASSET, currency="SGD", nature=AccountNature.CASH)
+    securities = Account(
+        user_id=test_user.id,
+        name="Asset - Securities",
+        type=AccountType.ASSET,
+        currency="SGD",
+        nature=AccountNature.LISTED_SECURITY,
+    )
     db.add_all((bank, securities))
     await db.flush()
     await initialize_opening_positions(

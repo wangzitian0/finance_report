@@ -16,8 +16,10 @@ from src.identity import (
     UserAiSettingsUpdate,
     get_user_ai_settings,
     set_base_currency,
+    set_user_reporting_standard,
     update_user_ai_settings,
 )
+from src.schemas.reporting import ReportingStandardResponse, ReportingStandardUpdate
 
 router = APIRouter(prefix="/users/me/settings", tags=["user-settings"])
 
@@ -70,3 +72,21 @@ async def update_base_currency(
     """Persist the caller's own base currency. Invalid ISO 4217 code -> HTTP 422."""
     stored = await set_base_currency(ctx.db, payload.base_currency, user_id=ctx.user_id)
     return BaseCurrencyResponse(base_currency=stored)
+
+
+@router.get("/reporting-standard", response_model=ReportingStandardResponse)
+async def get_reporting_standard(
+    ctx: ReadCtx,
+) -> ReportingStandardResponse:
+    """Return the standard that the caller's reports follow."""
+    return ReportingStandardResponse(reporting_standard=await ctx.get_reporting_standard())
+
+
+@router.put("/reporting-standard", response_model=ReportingStandardResponse)
+async def update_reporting_standard(
+    payload: ReportingStandardUpdate,
+    ctx: Ctx,
+) -> ReportingStandardResponse:
+    """Persist the caller's reporting standard. An unknown standard -> HTTP 422."""
+    await set_user_reporting_standard(ctx.db, payload.reporting_standard.value, user_id=ctx.user_id)
+    return ReportingStandardResponse(reporting_standard=payload.reporting_standard)

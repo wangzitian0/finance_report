@@ -268,7 +268,12 @@ async def test_workflow_status_endpoint_returns_priority_summaries(
     assert {
         b.code: b.count
         for b in (await current_package_readiness(db, user_id=unproven_user.id, base_currency="SGD")).blockers
-    } == {"cash_identity_missing": 1, "cash_balance_input_missing": 1, "unproven_package_input": 3}
+    } == {
+        "account_nature_unclassified": 2,
+        "cash_identity_missing": 1,
+        "cash_balance_input_missing": 1,
+        "unproven_package_input": 3,
+    }
     assert (
         unproven["primary_state"],
         unproven["next_action"],
@@ -278,13 +283,13 @@ async def test_workflow_status_endpoint_returns_priority_summaries(
         "blocked",
         _next_action(
             "resolve_blocker",
-            count=5,
+            count=7,
             href="/reports?tab=package",
             label="Resolve blocker",
             summary="Resolve the blocking condition before the report package can be trusted.",
         ),
-        {"state": "blocked", "blocking_count": 5, "href": "/reports?tab=package"},
-        {"unread": 4, "action_required": 0, "blocked": 3},
+        {"state": "blocked", "blocking_count": 7, "href": "/reports?tab=package"},
+        {"unread": 5, "action_required": 0, "blocked": 4},
     )
 
 

@@ -9,19 +9,21 @@ from uuid import UUID, uuid5
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ledger import AccountType
+from src.extraction import AssetType
+from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountNature, AccountType
 from src.observability import get_logger
 from src.reporting.base.balance_sheet_calculator import calculate_balance_sheet_equation
 from src.reporting.base.l1_registry import get_framework_ordered_lines, is_valid_line_for_framework
+from src.reporting.base.nature_policy import NATURE_BY_ASSET_TYPE, NATURE_PLACEMENTS, nature_of_manual_valuation
 from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId, ReportLineId
 from src.reporting.extension.balance_sheet import generate_balance_sheet
-from src.reporting.extension.framework_policy import derive_user_framework_policy_result
+from src.reporting.extension.framework_policy import derive_user_framework_policy_result, parse_notes_metadata
 from src.reporting.extension.income_statement import generate_income_statement
 from src.portfolio import (
     portfolio_market_basis_by_account,
     split_cost_basis_and_residual as _split_cost_basis_and_residual,
 )
-from src.pricing import PricingError
+from src.pricing import PricingError, list_current_manual_valuation_facts
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -34,6 +36,19 @@ logger = get_logger(__name__)
 _L1_NAMESPACE = UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
 _VALID_STATEMENT_TARGETS = frozenset({"balance_sheet", "income_statement", "cash_flow", "notes"})
 _PORTFOLIO_L1_SOURCE_TYPES = frozenset({"portfolio_market_adjustment", "portfolio_cost_basis"})
+
+
+def _nets_against_income(framework_id: PersonalReportingFrameworkId) -> frozenset[AccountNature]:
+    """The expense natures that share a line of the income section, so their amounts reduce it."""
+    income_lines = {
+        reg.line_id for reg in get_framework_ordered_lines(framework_id, "income_statement") if reg.section == "income"
+    }
+    return frozenset(
+        nature
+        for nature in AccountNature
+        if ACCOUNT_TYPE_BY_NATURE[nature] is AccountType.EXPENSE
+        and NATURE_PLACEMENTS[(nature, framework_id)].income_statement_line in income_lines
+    )
 
 
 def _stable_line_uuid(line_id: str) -> UUID:
@@ -55,14 +70,21 @@ def _map_l2_line(
     source_type = line.get("allocation_source_type")
     account_id = line.get("account_id")
 
+    # 1. The nature of what the line holds decides it, where the standard gives that nature a line.
+    if (nature := line.get("report_nature")) is not None:
+        placement = NATURE_PLACEMENTS[(nature, framework_id)]
+        placed = placement.balance_sheet_line if statement == "balance_sheet" else placement.income_statement_line
+        if placed is not None:
+            return placed.value
+
     economic_line = line.get("economic_report_line_id")
     if statement == "income_statement" and economic_line:
         if not is_valid_line_for_framework(economic_line, framework_id):
             raise ReportError(f"Unknown economic report line {economic_line}")
         return economic_line
 
-    # 1. Portfolio L2 lines have deterministic framework presentation. They may
-    # carry the broker account_id, so this must run before account-anchor mapping.
+    # A holding without an asset type keeps the securities line of the standard. Portfolio lines carry the broker
+    # account_id, so this must run before account-anchor mapping.
     if source_type in _PORTFOLIO_L1_SOURCE_TYPES:
         if statement == "balance_sheet":
             if framework_id == PersonalReportingFrameworkId.US_GAAP_LIKE:
@@ -87,10 +109,9 @@ def _map_l2_line(
                     f"Policy mapped source {acc_str} to invalid L1 line '{mapped_line}' for {framework_id.value}"
                 )
 
-    # 3. Equity is still framework-neutral in v1; the current registry has one
-    # equity line, so keep this structural mapping explicit instead of guessing.
+    # 3. Equity that nobody has classified is the owner's equity.
     if statement == "balance_sheet" and line_type == AccountType.EQUITY:
-        return ReportLineId.FX_TRANSLATION.value
+        return ReportLineId.OWNER_EQUITY.value
 
     raise ReportError(
         f"No registered L1 mapping for {statement} line "
@@ -105,14 +126,14 @@ async def _split_portfolio_cost_basis_lines(
     as_of_date: date,
     target_currency: str,
     asset_lines: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[UUID, list[_Holding]]]:
     """Split broker ledger assets into securities cost basis plus residual cash.
 
     The base balance sheet carries broker account balances as ledger asset lines
     and adds only the market-value delta as a separate portfolio adjustment. L1
     framework statements need the full securities line, so the ledger cost basis
     portion must follow the portfolio line while any residual broker cash stays
-    in cash.
+    with the account. Also returns the holdings of each broker account.
     """
     try:
         fw_portfolio_warnings: list[dict[str, str]] = []
@@ -126,7 +147,8 @@ async def _split_portfolio_cost_basis_lines(
     except PricingError as exc:
         raise ReportError(str(exc)) from exc
     if not portfolio_basis_by_account:
-        return asset_lines
+        return asset_lines, {}
+    holdings = {account_id: basis["holdings"] for account_id, basis in portfolio_basis_by_account.items()}
 
     split_lines: list[dict[str, Any]] = []
     for line in asset_lines:
@@ -154,7 +176,86 @@ async def _split_portfolio_cost_basis_lines(
             residual_line["amount"] = residual
             split_lines.append(residual_line)
 
-    return split_lines
+    return split_lines, holdings
+
+
+#: (identifier, asset type or None, market value, cost basis) of one holding.
+_Holding = tuple[str, AssetType | None, Decimal, Decimal]
+
+
+async def _with_report_natures(
+    db: AsyncSession,
+    user_id: UUID,
+    lines: list[dict[str, Any]],
+    *,
+    account_natures: dict[UUID, AccountNature | None],
+    as_of_date: date,
+) -> list[dict[str, Any]]:
+    """State the nature of each ledger account line and each manual valuation line."""
+    valuation_natures: dict[UUID, AccountNature] = {}
+    if any(line.get("allocation_source_type") == "manual_valuation" for line in lines):
+        valuation_natures = {
+            fact.id: nature_of_manual_valuation(fact.component_type, parse_notes_metadata(fact.notes)[0])
+            for fact in await list_current_manual_valuation_facts(db, user_id, as_of_date=as_of_date)
+        }
+    natures_by_source = {"ledger_account": account_natures, "manual_valuation": valuation_natures}
+    return [
+        {**line, "report_nature": natures[line["account_id"]]}
+        if (natures := natures_by_source.get(str(line.get("allocation_source_type")))) is not None
+        else line
+        for line in lines
+    ]
+
+
+def _split_portfolio_lines_by_nature(
+    lines: list[dict[str, Any]], holdings_by_account: dict[UUID, list[_Holding]]
+) -> list[dict[str, Any]]:
+    """Give the securities lines of each brokerage account the nature of what it holds.
+
+    An account with holdings of several natures gets one cost and one market-value line per nature. Both
+    account totals are kept to the cent: the last nature takes the rounding remainder.
+    """
+    result: list[dict[str, Any]] = []
+    portfolio_lines: dict[UUID, dict[str, dict[str, Any]]] = {}
+    for line in lines:
+        source_type = str(line.get("allocation_source_type"))
+        if source_type in _PORTFOLIO_L1_SOURCE_TYPES:
+            portfolio_lines.setdefault(line["account_id"], {})[source_type] = line
+        else:
+            result.append(line)
+
+    for account_id, by_source in portfolio_lines.items():
+        groups: dict[AccountNature | None, tuple[Decimal, Decimal]] = {}
+        for _identifier, asset_type, market_value, cost_basis in holdings_by_account.get(account_id, []):
+            nature = NATURE_BY_ASSET_TYPE.get(asset_type) if asset_type is not None else None
+            market, cost = groups.get(nature, (Decimal("0"), Decimal("0")))
+            groups[nature] = (market + market_value, cost + cost_basis)
+        if len(groups) <= 1:
+            result.extend({**line, "report_nature": next(iter(groups), None)} for line in by_source.values())
+            continue
+
+        cost_line = by_source.get("portfolio_cost_basis")
+        adjustment_line = by_source.get("portfolio_market_adjustment")
+        invested = cost_line["amount"] if cost_line else Decimal("0.00")
+        total = invested + (adjustment_line["amount"] if adjustment_line else Decimal("0.00"))
+        cost_total = sum((cost for _market, cost in groups.values()), Decimal("0"))
+        ordered = sorted(groups.items(), key=lambda item: item[0].value if item[0] else "")
+        invested_left, total_left = invested, total
+        for index, (nature, (market_value, cost_basis)) in enumerate(ordered):
+            is_last = index == len(ordered) - 1
+            share = invested_left
+            value = total_left
+            if not is_last:
+                share = _quantize_money(invested * cost_basis / cost_total) if cost_total else Decimal("0.00")
+                value = _quantize_money(market_value)
+            invested_left -= share
+            total_left -= value
+            if cost_line and share:
+                result.append({**cost_line, "amount": share, "report_nature": nature})
+            if value - share:
+                template = adjustment_line or {**cost_line, "allocation_source_type": "portfolio_market_adjustment"}
+                result.append({**template, "amount": value - share, "report_nature": nature})
+    return result
 
 
 async def assemble_framework_balance_sheet(
@@ -167,6 +268,7 @@ async def assemble_framework_balance_sheet(
     base_currency: str | None = None,
     include_restricted: bool = PACKAGE_INCLUDE_RESTRICTED,
     decisions_by_source_id: dict[str, Any] | None = None,
+    untyped_holdings: set[str] | None = None,
 ) -> dict[str, Any]:
     """Assemble a framework-ordered and framework-categorized balance sheet.
 
@@ -176,7 +278,10 @@ async def assemble_framework_balance_sheet(
     If ``decisions_by_source_id`` is provided it is reused as-is, avoiding a
     redundant ``derive_user_framework_policy_result`` DB call (the router
     typically already has the policy result for the snapshot payload).
+
+    ``untyped_holdings`` collects the holdings on the sheet whose asset type no statement states.
     """
+    account_natures: dict[UUID, AccountNature | None] = {}
     raw_bs = cast(
         dict[str, Any],
         await generate_balance_sheet(
@@ -186,6 +291,7 @@ async def assemble_framework_balance_sheet(
             currency=currency,
             base_currency=base_currency,
             include_restricted=include_restricted,
+            account_natures=account_natures,
             include_trust_signals=True,
         ),
     )
@@ -206,14 +312,28 @@ async def assemble_framework_balance_sheet(
             for anchor in decision.evidence_anchors:
                 decisions_by_source_id[str(anchor.source_id)] = decision
 
-    asset_lines = await _split_portfolio_cost_basis_lines(
+    asset_lines, holdings_by_account = await _split_portfolio_cost_basis_lines(
         db,
         user_id,
         as_of_date=as_of_date,
         target_currency=str(raw_bs["currency"]),
         asset_lines=list(raw_bs["assets"]),
     )
-    raw_lines = [*asset_lines, *raw_bs["liabilities"], *raw_bs["equity"]]
+    natured_lines = await _with_report_natures(
+        db,
+        user_id,
+        [*asset_lines, *raw_bs["liabilities"], *raw_bs["equity"]],
+        account_natures=account_natures,
+        as_of_date=as_of_date,
+    )
+    raw_lines = _split_portfolio_lines_by_nature(natured_lines, holdings_by_account)
+    if untyped_holdings is not None:
+        untyped_holdings.update(
+            identifier
+            for holdings in holdings_by_account.values()
+            for identifier, asset_type, _market, _cost in holdings
+            if asset_type is None
+        )
     mapped_groups: dict[str, list[dict[str, Any]]] = {}
     for line in raw_lines:
         l1_line = _map_l2_line(line, decisions_by_source_id, framework_id, "balance_sheet")
@@ -317,6 +437,7 @@ async def assemble_framework_income_statement(
             base_currency=base_currency,
             include_economic_categories=True,
             ending_unrealized_fx_gain_loss=ending_unrealized_fx_gain_loss,
+            netted_against_income=_nets_against_income(framework_id),
         ),
     )
 
@@ -347,7 +468,13 @@ async def assemble_framework_income_statement(
 
     for reg in registry_lines:
         contributors = mapped_groups.get(reg.line_id.value, [])
-        amount = sum((c["amount"] for c in contributors), Decimal("0.00"))
+        amount = sum(
+            (
+                -c["amount"] if reg.section == "income" and c["type"] == AccountType.EXPENSE else c["amount"]
+                for c in contributors
+            ),
+            Decimal("0.00"),
+        )
 
         provenance = _combine_provenance([c.get("provenance") for c in contributors])
 

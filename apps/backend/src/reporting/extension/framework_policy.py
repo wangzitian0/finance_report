@@ -439,7 +439,7 @@ def derive_framework_policy_result(
     )
 
 
-def _parse_notes_metadata(notes: str | None) -> tuple[str | None, str | None]:
+def parse_notes_metadata(notes: str | None) -> tuple[str | None, str | None]:
     if not notes:
         return None, None
     intent_m = re.search(r"holding_intent:\s*(\w+)", notes, re.IGNORECASE)
@@ -541,7 +541,7 @@ async def framework_policy_facts_for_user(
 
     for snapshot in await list_current_manual_valuation_facts(db, user_id, as_of_date=as_of_date):
         domain, instrument_type = _manual_domain_and_instrument(snapshot)
-        intent, horizon = _parse_notes_metadata(snapshot.notes)
+        intent, horizon = parse_notes_metadata(snapshot.notes)
         facts.append(
             FrameworkPolicyFact(
                 fact_id=f"manual_valuation_snapshot:{snapshot.id}",

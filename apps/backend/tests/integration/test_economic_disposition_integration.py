@@ -17,6 +17,7 @@ from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
+    AccountNature,
     AccountType,
     Direction,
     JournalEntryStatus,
@@ -267,12 +268,23 @@ async def test_reconciliation_economic_disposition_4_and_5_transfer_pair_round_t
         entry_total_amount(mixed)
 
 
-@pytest.mark.known_invariant_gap(
-    "articulation: cash_flow_bridge_failed (delta -100.00; unclassified cash -100.00, discrepancy 0.00)",
-    reason="The cash identity is guessed from account names, so one side of an own-account transfer is not cash",
+@pytest.mark.parametrize(
+    "nature",
+    [
+        pytest.param(AccountNature.CASH, id="both accounts confirmed as cash"),
+        pytest.param(
+            None,
+            id="nobody has classified them",
+            marks=pytest.mark.known_invariant_gap(
+                "articulation: cash_flow_bridge_failed (delta -100.00; unclassified cash -100.00, discrepancy 0.00)",
+                reason="Until a person confirms them, the names of a user without statements decide which accounts "
+                "are cash (#3508), so one side of an own-account transfer is not",
+            ),
+        ),
+    ],
 )
 async def test_reconciliation_economic_disposition_6_retry_and_phase_permutation_are_idempotent(
-    db: AsyncSession, db_engine, test_user
+    db: AsyncSession, db_engine, test_user, nature: AccountNature | None
 ) -> None:
     txn = await AtomicTransactionFactory.create_async(
         db,
@@ -283,8 +295,8 @@ async def test_reconciliation_economic_disposition_6_retry_and_phase_permutation
         currency="SGD",
     )
     cash, checking = (
-        Account(user_id=test_user.id, name="Retry cash", code="1096", type=AccountType.ASSET, currency="SGD"),
-        Account(user_id=test_user.id, name="Retry chk", code="1097", type=AccountType.ASSET, currency="SGD"),
+        Account(user_id=test_user.id, name=name, code=code, type=AccountType.ASSET, currency="SGD", nature=nature)
+        for name, code in (("Retry cash", "1096"), ("Retry chk", "1097"))
     )
     db.add_all([cash, checking])
     await db.commit()

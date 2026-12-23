@@ -176,14 +176,14 @@ describe("StatementReviewPage", () => {
     );
   });
 
-  it("creates the account of a card statement as a credit card", async () => {
+  it("creates the account of a card statement as a liability that a person still classifies (#3508)", async () => {
     const posted = mv.inlineAcc("Amex Credit Card");
     renP();
     const create = await fBtn(R.createAcc);
     await act(async () => {});
     fireEvent.click(create);
     await wFor(() =>
-      eq(posted(), { name: "Amex Credit Card account", type: "LIABILITY", nature: "credit_card", currency: "SGD" }),
+      eq(posted(), { name: "Amex Credit Card account", type: "LIABILITY", currency: "SGD" }),
     );
   });
 
@@ -200,7 +200,7 @@ describe("StatementReviewPage", () => {
         "acc-1",
       ),
     );
-    eq(posted(), { name: "DBS account", type: "ASSET", nature: "cash", currency: "SGD" });
+    eq(posted(), { name: "DBS account", type: "ASSET", currency: "SGD" });
     v1.unmount();
     const body = mv.cust2826();
     renP();

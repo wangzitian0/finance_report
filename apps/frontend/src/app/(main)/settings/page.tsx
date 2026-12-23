@@ -9,6 +9,7 @@ import {
     GeneralSettingsPanel,
     AiSettingsPanel,
 } from "@/components/settings/SettingsPanels";
+import { ReportingStandardPanel } from "@/components/settings/ReportingStandardPanel";
 
 type SettingsTab = "general" | "ai" | "accounts";
 
@@ -101,7 +102,12 @@ export default function SettingsPage() {
                 tabIndex={0}
                 className="mt-2"
             >
-                {tab === "general" && <GeneralSettingsPanel />}
+                {tab === "general" && (
+                    <>
+                        <GeneralSettingsPanel />
+                        <ReportingStandardPanel />
+                    </>
+                )}
                 {tab === "ai" && <AiSettingsPanel />}
                 {tab === "accounts" && <AccountsPanel />}
             </div>

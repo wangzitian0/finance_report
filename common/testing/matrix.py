@@ -405,8 +405,10 @@ STAGE_PARALLELISM: dict[str, int] = {
     CI_BROWSER_SMOKE_STAGE: CORE_E2E_PARALLELISM,
     STAGING_AI_OCR_STAGE: 2,
     PREVIEW_REAL_MODEL_STAGE: 2,
-    # One worker for each document case: they wait for the model together.
-    STAGING_DOCUMENT_FLOWS_STAGE: 5,
+    # Two documents at a time: one PDF or photo parse makes two model calls at once, and
+    # five documents together drew HTTP 429 from the provider. One at a time would leave
+    # a slow parse (390 s) little of the 600 s step for the other four.
+    STAGING_DOCUMENT_FLOWS_STAGE: 2,
 }
 
 

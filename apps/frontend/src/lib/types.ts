@@ -101,6 +101,7 @@ export type PackageCashFlow = Pick<
   | "cash_bridge"
   | "proof_state"
   | "proof_reasons"
+  | "unconfirmed_cash_accounts"
   | "fx_warnings"
 >;
 
@@ -375,6 +376,7 @@ function normalizePackagePayload(
         cash_bridge: cash_flow.cash_bridge,
         proof_state: cash_flow.proof_state,
         proof_reasons: cash_flow.proof_reasons,
+        unconfirmed_cash_accounts: cash_flow.unconfirmed_cash_accounts,
         fx_warnings: normalizeFxWarningRows(cash_flow.fx_warnings),
       },
       traceability_appendix: identity.traceability_appendix,

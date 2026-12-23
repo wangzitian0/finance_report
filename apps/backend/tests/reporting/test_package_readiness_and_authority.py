@@ -16,7 +16,7 @@ from src.audit.money import Money
 from src.config import settings
 from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
-from src.ledger import AccountType, Entry, initialize_opening_positions, post_entry
+from src.ledger import AccountNature, AccountType, Entry, initialize_opening_positions, post_entry
 from src.reporting import PackageAssembler, current_package_readiness
 from src.request_context import RequestContext
 from src.routers.reports import (
@@ -83,7 +83,7 @@ SEEDS = {
     "blocked": (
         _seed_blocked,
         PersonalReportPackageReadinessState.BLOCKED,
-        [("cash_balance_input_missing", 1), ("cash_identity_missing", 1)],
+        [("account_nature_unclassified", 2), ("cash_balance_input_missing", 1), ("cash_identity_missing", 1)],
     ),
     "ready": (seed_ready_package_state, PersonalReportPackageReadinessState.READY, []),
 }
@@ -200,6 +200,9 @@ async def _assert_prior_period_lifecycle(db, user_id: UUID, monkeypatch: pytest.
         ("Prior income", AccountType.INCOME),
         ("Prior expense", AccountType.EXPENSE),
     )
+    # A package is only ready when every account has a confirmed nature (#3508).
+    bank.nature, securities.nature = AccountNature.CASH, AccountNature.LISTED_SECURITY
+    income.nature, expense.nature = AccountNature.OPERATING_INCOME, AccountNature.OPERATING_EXPENSE
     await initialize_opening_positions(
         db,
         user_id,

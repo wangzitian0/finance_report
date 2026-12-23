@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, case, exists, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, case, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -127,6 +127,89 @@ async def list_user_accounts(
     stmt = select(Account).where(Account.user_id == user_id)
     if account_types is not None:
         stmt = stmt.where(Account.type.in_(account_types))
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_to_account_view(row) for row in rows]
+
+
+async def list_unclassified_accounts_with_activity(
+    db: AsyncSession, user_id: UUID, *, as_of_date: date
+) -> list[AccountView]:
+    """Return the person's accounts without a nature that have active posted lines on or before ``as_of_date``."""
+    has_activity = exists(
+        select(JournalLine.id)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalLine.account_id == Account.id,
+            JournalEntry.user_id == user_id,
+            active_journal_entry_filter(JournalEntry),
+            JournalEntry.entry_date <= as_of_date,
+        )
+    )
+    stmt = (
+        select(Account)
+        .where(Account.user_id == user_id, Account.nature.is_(None), Account.is_system.is_(False), has_activity)
+        .order_by(Account.name, Account.id)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_to_account_view(row) for row in rows]
+
+
+async def list_unclassified_accounts_that_move_money(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    start_date: date,
+    end_date: date,
+    as_of_date: date,
+    placing_categories: Mapping[AccountType, Collection[str]],
+) -> list[AccountView]:
+    """The unclassified accounts, among those with activity, whose missing nature changes where an amount lands.
+
+    Every asset and liability account is one. An account of a type in ``placing_categories`` is one only when it
+    has a line between ``start_date`` and ``end_date`` whose category is not one of those listed for its type. A
+    line states its category only on an anchored decision. Any other account type is never one.
+    """
+
+    def lines_of_the_account(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+        return exists(
+            select(JournalLine.id)
+            .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+            .where(
+                JournalLine.account_id == Account.id,
+                JournalEntry.user_id == user_id,
+                active_journal_entry_filter(JournalEntry),
+                *conditions,
+            )
+        )
+
+    category = case(
+        (
+            (JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED)
+            & JournalEntry.decision_anchor_id.is_not(None),
+            JournalLine.tags["economic_category"].astext,
+        ),
+        else_=None,
+    )
+    unplaced = [
+        (Account.type == account_type)
+        & lines_of_the_account(
+            JournalEntry.entry_date >= start_date,
+            JournalEntry.entry_date <= end_date,
+            func.coalesce(category, "").not_in(sorted(categories)),
+        )
+        for account_type, categories in placing_categories.items()
+    ]
+    stmt = (
+        select(Account)
+        .where(
+            Account.user_id == user_id,
+            Account.nature.is_(None),
+            Account.is_system.is_(False),
+            lines_of_the_account(JournalEntry.entry_date <= as_of_date),
+            or_(Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)), *unplaced),
+        )
+        .order_by(Account.name, Account.id)
+    )
     rows = (await db.execute(stmt)).scalars().all()
     return [_to_account_view(row) for row in rows]
 

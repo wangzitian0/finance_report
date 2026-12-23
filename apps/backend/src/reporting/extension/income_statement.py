@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import (
+    AccountNature,
     AccountLike,
     AccountType,
     JournalEntryAuthorityState,
@@ -69,8 +70,8 @@ def _fold_and_deduplicate_lines(
     *,
     filter_zero: bool = True,
 ) -> list[dict[str, Any]]:
-    """Aggregate lines by canonical name, type, currency, and economic category."""
-    aggregated: dict[tuple[str, str, str, str | None], dict[str, Any]] = {}
+    """Aggregate lines by canonical name, type, currency, economic category and account nature."""
+    aggregated: dict[tuple[str, str, str, str | None, AccountNature | None], dict[str, Any]] = {}
     for line in lines:
         amount = Decimal(str(line.get("amount", "0")))
         name = str(line.get("name", "")).strip()
@@ -79,6 +80,7 @@ def _fold_and_deduplicate_lines(
             str(line.get("type", "")),
             str(line.get("source_currency", "")).upper(),
             line.get("economic_report_line_id"),
+            line.get("report_nature"),
         )
         if key not in aggregated:
             aggregated[key] = {**line, "name": name, "amount": amount}
@@ -107,8 +109,13 @@ async def generate_income_statement(
     account_type: AccountType | None = None,
     include_economic_categories: bool = False,
     ending_unrealized_fx_gain_loss: Decimal | None = None,
+    netted_against_income: frozenset[AccountNature] = frozenset(),
 ) -> dict[str, object]:
-    """Generate income statement report for a date range."""
+    """Generate income statement report for a date range.
+
+    ``include_economic_categories`` also states each line's category and account nature, which the framework
+    statement needs. Expense accounts of a nature in ``netted_against_income`` reduce income in the trend points.
+    """
     if start_date > end_date:
         raise ReportError("start_date must be before end_date")
 
@@ -208,9 +215,11 @@ async def generate_income_statement(
                 converted_monthly = line.amount * rate_monthly
 
             bucket = period_totals.setdefault(period_key, {"income": Decimal("0"), "expense": Decimal("0")})
-            bucket["income" if account.type == AccountType.INCOME else "expense"] += _signed_amount(
-                account.type, line.direction, converted_monthly
-            )
+            signed_monthly = _signed_amount(account.type, line.direction, converted_monthly)
+            if account.nature in netted_against_income:
+                bucket["income"] -= signed_monthly
+            else:
+                bucket["income" if account.type == AccountType.INCOME else "expense"] += signed_monthly
 
     provenance_by_account = {aid: _combine_provenance(vals) for aid, vals in provenance_inputs_by_account.items()}
     income_lines = _build_account_lines(
@@ -220,8 +229,14 @@ async def generate_income_statement(
         accounts, balances, AccountType.EXPENSE, provenance_by_account=provenance_by_account
     )
     if include_economic_categories:
-        income_lines = _category_lines(income_lines, category_balances)
-        expense_lines = _category_lines(expense_lines, category_balances)
+        nature_by_account = {account.id: account.nature for account in accounts}
+        income_lines, expense_lines = (
+            [
+                {**line, "report_nature": nature_by_account[line["account_id"]]}
+                for line in _category_lines(lines, category_balances)
+            ]
+            for lines in (income_lines, expense_lines)
+        )
 
     fee_account_name_by_id = {account.id: account.name for account in accounts}
     for from_account_id, converted_fee in transfer_adjustment.fee_by_account.items():

@@ -33,6 +33,7 @@ from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, Positi
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
+    AccountNature,
     AccountType,
     Direction,
     JournalEntryStatus,
@@ -353,6 +354,8 @@ async def _install_trace_anchored_package_fixture(
         await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored cash", type=AccountType.ASSET),
         await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored income", type=AccountType.INCOME),
     )
+    # A package is only trusted when every account has a confirmed nature (#3508).
+    asset.nature, income.nature = AccountNature.CASH, AccountNature.OPERATING_INCOME
     entry = await submit_system_journal_entry(
         db,
         user_id=test_user.id,

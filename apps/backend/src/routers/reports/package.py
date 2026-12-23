@@ -62,7 +62,9 @@ async def _package_period(
 
 @router.get("/package", response_model=PersonalReportPackagePreview)
 async def preview_personal_report_package(
-    framework_id: PersonalReportingFrameworkId = PersonalReportingFrameworkId.US_GAAP_LIKE,
+    framework_id: PersonalReportingFrameworkId | None = Query(
+        default=None, description="Omit to use the reporting standard of the user settings."
+    ),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     as_of_date: date | None = Query(default=None),
@@ -78,7 +80,7 @@ async def preview_personal_report_package(
     document = await _pkg.PackageAssembler().assemble(
         ctx.db,
         user_id=ctx.user_id,
-        framework_id=framework_id,
+        framework_id=framework_id or await ctx.get_reporting_standard(),
         start_date=report_start,
         end_date=report_end,
         as_of_date=report_as_of,
@@ -170,7 +172,9 @@ async def list_personal_report_package_manifest_entries(
 
 @router.get("/package/policy-decisions", response_model=PersonalReportPackagePolicyDecisionsPage)
 async def list_personal_report_package_policy_decisions(
-    framework_id: PersonalReportingFrameworkId = PersonalReportingFrameworkId.US_GAAP_LIKE,
+    framework_id: PersonalReportingFrameworkId | None = Query(
+        default=None, description="Omit to use the reporting standard of the user settings."
+    ),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     as_of_date: date | None = Query(default=None),
@@ -185,7 +189,7 @@ async def list_personal_report_package_policy_decisions(
     decisions, total = await _pkg.PackageAssembler().policy_decisions_page(
         ctx.db,
         user_id=ctx.user_id,
-        framework_id=framework_id,
+        framework_id=framework_id or await ctx.get_reporting_standard(),
         start_date=report_start,
         end_date=report_end,
         as_of_date=report_as_of,
@@ -211,13 +215,14 @@ async def generate_personal_report_package_snapshot(
         start_date=request.start_date, end_date=request.end_date, as_of_date=request.as_of_date
     )
     base_currency = await ctx.get_base_currency()
+    framework_id = request.framework_id or await ctx.get_reporting_standard()
     target_currency = _package_currency(request.currency or base_currency)
     snapshot_id = uuid4()
     frozen_at = datetime.now(UTC)
     document = await _pkg.PackageAssembler().assemble(
         db=db,
         user_id=user_id,
-        framework_id=request.framework_id,
+        framework_id=framework_id,
         start_date=report_start,
         end_date=report_end,
         as_of_date=report_as_of,
@@ -239,7 +244,7 @@ async def generate_personal_report_package_snapshot(
         report_data=document.model_dump(mode="json"),
         snapshot_id=snapshot_id,
     )
-    _pkg._track_analytics("report_generated", {"framework_id": request.framework_id.value, "currency": target_currency})
+    _pkg._track_analytics("report_generated", {"framework_id": framework_id.value, "currency": target_currency})
     return _package_snapshot_response(snapshot)
 
 
