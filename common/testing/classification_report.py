@@ -457,6 +457,9 @@ def render_markdown(
     lines += [
         f"**Accuracy: {_number(score)}.** {_delta(report, previous, note)}.",
         "",
+        "This is one recording, so one sample: two recordings of the same prompt have differed by 5 rows.",
+        "A difference of a few rows between two reports is not evidence of a better or a worse prompt.",
+        "",
         f"No answer: {score['no_answer']}; outside the catalog: {score['off_catalog']}; "
         f"unreadable batches: {score['unreadable_batches']}.",
         f"Answered OTHER_INCOME or OTHER_EXPENSE: {other['answered']} of {score['total']} "

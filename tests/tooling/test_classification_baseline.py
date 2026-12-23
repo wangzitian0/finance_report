@@ -421,6 +421,7 @@ def test_a_recording_replays_to_the_score_with_no_server_and_no_key(
         "answered": TOTAL,
     }
     assert "6 of 111 (5.4%)" in page
+    assert "one sample" in page  # a single score moves between runs, and the reader is told
     assert report["last_measured"]["correct"] == 6
 
 
