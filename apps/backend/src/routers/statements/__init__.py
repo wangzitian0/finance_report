@@ -65,6 +65,7 @@ from src.platform import ContentTooLargeError, ResourceNotFoundError
 from src.reconciliation import (
     CorrectionLoopService,
     auto_fill_default_statement_dispositions,
+    hold_for_match_decision,
     classification_suggestions,
     list_pending_classification_suggestions_page,
     record_classification_feedback,
@@ -275,6 +276,7 @@ __all__ = [
     "approve_statement_workflow",
     "assign_statement_account",
     "auto_fill_default_statement_dispositions",
+    "hold_for_match_decision",
     "build_statement_storage_key",
     "classification_suggestions",
     "classifications",

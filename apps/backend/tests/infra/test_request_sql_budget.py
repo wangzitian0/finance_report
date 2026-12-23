@@ -272,9 +272,10 @@ async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
         APPROVE_SMALL_ROWS,
         APPROVE_LARGE_ROWS,
     )
-    # 98 + 1 for same-month other-account check (#2917) + 1 for suggestions that wait for a decision.
-    assert len(small_sql) <= 100, len(small_sql)
-    assert len(large_sql) <= 101 and per_entry == 0 and slope <= 0.5
+    # 98 + 1 for same-month other-account check (#2917) + 3 to hold for suggestions that wait for a decision: one
+    # in the posting plan, two before the route creates the account.
+    assert len(small_sql) <= 102, len(small_sql)
+    assert len(large_sql) <= 103 and per_entry == 0 and slope <= 0.5
 
 
 async def _approve_batch_and_count(

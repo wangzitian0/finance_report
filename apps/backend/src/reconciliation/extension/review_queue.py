@@ -170,10 +170,13 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 )
                 for i in ids
             )
-            tolerance = max(txn.amount * Decimal("0.01"), Decimal("0.10"))
-            if abs(total_entry_amount - txn.amount) > tolerance:
+            # A suggestion for several rows and one entry records the rows' total: that is what the entry must equal.
+            group_total = (match.score_breakdown or {}).get("group_total")
+            row_amount = Decimal(group_total) if group_total else txn.amount
+            tolerance = max(row_amount * Decimal("0.01"), Decimal("0.10"))
+            if abs(total_entry_amount - row_amount) > tolerance:
                 raise AmountMismatchError(
-                    f"Amount mismatch: transaction={txn.amount}, entries={total_entry_amount}, tolerance={tolerance}"
+                    f"Amount mismatch: transaction={row_amount}, entries={total_entry_amount}, tolerance={tolerance}"
                 )
         match.status = ReconciliationStatus.ACCEPTED
         match.version += 1

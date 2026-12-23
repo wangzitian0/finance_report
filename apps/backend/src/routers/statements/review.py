@@ -233,6 +233,13 @@ async def approve_statement_stage1(
         raise PreconditionFailedError(
             "Approve must name the extraction result that you reviewed. Send expected_source_result_digest."
         )
+    # A held approval changes nothing: no account is created or linked and no row is filled in or posted.
+    if statement.status == _pkg.BankStatementStatus.PARSED:
+        transactions = await _pkg.resolve_statement_transactions(db, statement)
+        held = await _pkg.hold_for_match_decision(db, statement, user_id, transactions)
+        if held is not None:
+            await db.commit()
+            _pkg._posting_count_or_conflict(held)
     preloaded_account: Any | None = None
     if request and request.account_id is not None:
         await _pkg.assign_statement_account(db, statement, request.account_id)

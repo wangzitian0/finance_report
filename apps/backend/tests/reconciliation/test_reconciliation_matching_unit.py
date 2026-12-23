@@ -104,7 +104,7 @@ async def _seed_scenario(
     txn_amount: Decimal | str | list[Decimal | str] = "100.00",
     direction: str = "OUT",
     pair_specs: list[tuple[Decimal | str, str]] | None = None,
-    credit_account: Account | None = None,
+    counter_account: Account | None = None,
     txn_date: date = date(2024, 1, 1),
 ):
     await StatementSummaryFactory.create_async(
@@ -119,7 +119,7 @@ async def _seed_scenario(
     ]
     db.add_all(txns)
     acc = await AccountFactory.create_async(db, user_id=uid)
-    other = credit_account or await AccountFactory.create_async(db, user_id=uid, name="Counter")
+    other = counter_account or await AccountFactory.create_async(db, user_id=uid, name="Counter")
     # Money out credits the row's account and money in debits it; the other line is on a second account.
     debit, credit = (acc, other) if direction == "IN" else (other, acc)
     entries = []
@@ -576,7 +576,7 @@ async def test_execute_matching_errors_repo_links_and_phases(db: AsyncSession, t
     uid4 = (await UserFactory.create_async(db)).id
     exp = await AccountFactory.create_async(db, user_id=uid4, type=AccountType.EXPENSE)
     _, txns4, entries4 = await _seed_scenario(
-        db, uid4, txn_desc="Metric", txn_amount="100.00", pair_specs=[("100.00", "Metric")], credit_account=exp
+        db, uid4, txn_desc="Metric", txn_amount="100.00", pair_specs=[("100.00", "Metric")], counter_account=exp
     )
     m4 = await execute_matching(db, user_id=uid4, currency="SGD")
     assert len(m4) == 1 and (m4[0].status, m4[0].atomic_txn_id, outcomes) == (
@@ -679,7 +679,7 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         txn_amount=["10.00", "11.00"],
         txn_date=date(2024, 6, 10),
         pair_specs=[("1.00", "seed")],
-        credit_account=exp,
+        counter_account=exp,
     )
     txns[1].description, txns[1].txn_date = "ACME dinner", date(2024, 6, 11)
     await db.commit()
@@ -888,7 +888,7 @@ async def test_phase_mocks_unbalanced_inflow_fx_and_exclusivity(db: AsyncSession
         txn_amount=["18.50", "18.50"],
         txn_date=date(2026, 4, 10),
         pair_specs=[("18.50", "微信支付-星巴克")],
-        credit_account=exp3,
+        counter_account=exp3,
     )
     m1 = await execute_matching(db, user_id=uid3, currency="SGD")
     assert (
@@ -1102,7 +1102,7 @@ async def test_execute_matching_releases_session_before_llm_and_computes_hybrid_
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
 
     in_tx_during_llm: list[bool] = []
@@ -1228,7 +1228,7 @@ async def _ambiguous_matching(db: AsyncSession, monkeypatch, fake_ai_semantic):
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
     monkeypatch.setattr(matching_mod, "ai_semantic_score", fake_ai_semantic)
     monkeypatch.setattr(matching_mod, "load_reconciliation_config", lambda: _cfg(enable_ai_reconciliation=True))
@@ -1432,7 +1432,7 @@ async def test_execute_matching_defaults_to_releasing_connection_for_llm(
         txn_amount="100.00",
         txn_date=date(2024, 1, 10),
         pair_specs=[("100.00", "QQQ")],
-        credit_account=exp,
+        counter_account=exp,
     )
     await db.close()
 
