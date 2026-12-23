@@ -66,10 +66,10 @@ _SKIP_MARKS = ("skipif", "xfail")
 # Commands ci.yml must hold for the matching ``ci/`` stage to exist.
 CI_STAGE_ANCHORS: Mapping[str, tuple[str, ...]] = {
     "ci/backend": (
-        "-m common.testing.backend_shard",
+        "pytest tests -n auto",
         '-m "not e2e and not integration"',
-        "--exclude-subdir integration",
-        "--exclude-subdir schema_migrations",
+        "--ignore=tests/integration",
+        "--ignore=tests/schema_migrations",
     ),
     "ci/backend-integration": ("pytest tests/integration", '-m "integration"'),
     "ci/schema-migrations": ("pytest tests/schema_migrations",),

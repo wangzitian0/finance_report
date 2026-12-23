@@ -7,9 +7,11 @@ import json
 import runpy
 import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
 
 import pytest
+
+from common.platform import api_response_vectors as arv_impl
+from common.platform import generate_openapi_spec as gen
 from sqlalchemy import (
     CheckConstraint,
     Column,
@@ -19,13 +21,11 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
-)
-
-from common.meta.extension import generate_db_schema_reference as gdsr
-from common.platform import api_response_vectors as arv_impl
-from common.platform import generate_api_reference as gar
-from common.platform import generate_openapi_spec as gen
-from common.runtime.dev.compact_api_types import compact_api_types, main as compact_main
+)  # noqa: E402
+from common.meta.extension import generate_db_schema_reference as gdsr  # noqa: E402
+from common.platform import generate_api_reference as gar  # noqa: E402
+from types import ModuleType, SimpleNamespace  # noqa: E402
+from common.runtime.dev.compact_api_types import compact_api_types, main as compact_main  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 

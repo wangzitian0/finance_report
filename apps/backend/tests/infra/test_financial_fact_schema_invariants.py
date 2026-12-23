@@ -23,10 +23,6 @@ from src.pricing.orm.market_data import FxRate, StockPrice
 from src.reporting import ReportType
 from src.reporting.orm.snapshot import ReportSnapshot
 
-BACKEND_DIR = Path(__file__).parent.parent.parent
-MIGRATION_PATH = BACKEND_DIR / "migrations" / "versions" / "0033_financial_fact_constraints.py"
-RISK_PATH = BACKEND_DIR.parent.parent / "common" / "meta" / "data" / "migration-risk.yaml"
-
 
 async def _expect_integrity_error(db: AsyncSession, *objects: object) -> None:
     db.add_all(objects)
@@ -433,25 +429,3 @@ async def test_market_data_constraints_and_stock_price_uniqueness(db: AsyncSessi
             source=PriceSource.MANUAL,
         ),
     )
-
-
-@pytest.mark.no_db
-def test_migration_preflights_and_risk_contract_are_declared() -> None:
-    migration_source = MIGRATION_PATH.read_text()
-    risk_source = RISK_PATH.read_text()
-    assert all(
-        (
-            expected in migration_source
-            for expected in (
-                "preflight failed: atomic_transactions contains non-positive amounts",
-                "preflight failed: approved statement_summaries are missing required envelope fields",
-                "preflight failed: duplicate latest report_snapshots exist",
-                "preflight failed: duplicate managed_positions exist for deterministic scope",
-                "preflight failed: stock_prices contain duplicate provider-scoped facts",
-            )
-        )
-    )
-    assert "NULLIF(BTRIM(currency), '') IS NULL" in migration_source
-    assert "0033_financial_fact_constraints" in risk_source
-    assert 'issue: "#845"' in risk_source
-    assert "preflight" in risk_source

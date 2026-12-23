@@ -8,8 +8,8 @@
 
 - **Backend**:
   - `apps/backend/pyproject.toml` keeps default `addopts` single-process and coverage-free for fast focused TDD (`pytest -n0 --no-cov -o addopts=`).
-  - **PR CI (`pull_request`)**: Backend shards, integration tests, and tooling run with `--no-cov` to meet the PR pipeline time budget.
-  - **`main` CI (`push` / `workflow_dispatch`)**: Shards emit `cov-data-*` artifacts across `backend` and `backend-integration` (`tooling` runs `--no-cov`); no separate `backend-coverage-gate` job runs.
+  - **PR CI (`pull_request`)**: Backend tests, integration tests, and tooling run with `--no-cov` to meet the PR pipeline time budget.
+  - **`main` CI (`push` / `workflow_dispatch`)**: `backend` and `backend-integration` emit `cov-data-*` artifacts (`tooling` runs `--no-cov`); no separate `backend-coverage-gate` job runs.
 - **Frontend**: `apps/frontend/vitest.config.ts` emits `coverage-summary.json` and `lcov.info` without blocking thresholds.
 
 ## Source-Root Registration

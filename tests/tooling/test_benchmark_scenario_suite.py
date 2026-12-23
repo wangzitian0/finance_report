@@ -2,28 +2,28 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import sys
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import httpx
 import pytest
-import yaml
-from infra2_sdk.delivery import RuntimeHooksManifest
 
-from common.testing.matrix import CORE_E2E_MARKER
-from tests.benchmarks.benchmark_summary import extract_summary_data
-from tests.benchmarks.cases import case_3
 from tests.benchmarks.oracles import assert_triple_accounting_articulation
+import yaml  # noqa: E402
+from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
+from common.testing.matrix import CORE_E2E_MARKER  # noqa: E402
+from tests.tooling.hook_text import hook_text  # noqa: E402
+import csv  # noqa: E402
+import io  # noqa: E402
+from unittest.mock import MagicMock  # noqa: E402
+from tests.benchmarks.benchmark_summary import extract_summary_data  # noqa: E402
+from tests.benchmarks.cases import case_3  # noqa: E402
 from tests.benchmarks.statement_generators import (
     generate_credit_card_repayment_bank_csv,
-)
-from tests.tooling.hook_text import hook_text
+)  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "apps" / "backend") not in sys.path:
@@ -1116,7 +1116,6 @@ def test_strict_oracle_rejects_http500_plugs_multi_account_bypass_and_delete_res
 ):
     """#3192: Zero silent fallbacks on HTTP 500, 0.02 delta, missing equity, multi-account 3199, IS mismatch, and DELETE residue."""
     from tests.benchmarks import pdf_corpus_oracle as oracle_mod
-    from tests.benchmarks.oracles import assert_triple_accounting_articulation
 
     specs = oracle_mod.load_pdf_benchmark_corpus()
     by_id = {s.fixture_id: s for s in specs}
@@ -1756,7 +1755,9 @@ def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -
             get_calls += 1
             get_headers.append(dict(kwargs.get("headers") or {}))
             if get_calls == 1:
-                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+                raise httpx.RemoteProtocolError(
+                    "Server disconnected without sending a response."
+                )
             return httpx.Response(200, json={"ok": True})
 
         def delete(self, url: str, **kwargs: Any) -> httpx.Response:
@@ -1776,7 +1777,9 @@ def test_retrying_oracle_client_retries_idempotent_get_and_delete(monkeypatch) -
             client.post("/api/statements")
 
 
-def test_execute_fixtures_prefetches_and_runs_longest_pdfs_first(monkeypatch, tmp_path) -> None:
+def test_execute_fixtures_prefetches_and_runs_longest_pdfs_first(
+    monkeypatch, tmp_path
+) -> None:
     """_execute_fixtures prefetches missing PDFs before LPT ranking and preserves manifest return order."""
     from concurrent.futures import ThreadPoolExecutor
     from decimal import Decimal

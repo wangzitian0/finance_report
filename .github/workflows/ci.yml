@@ -252,19 +252,11 @@ jobs:
           overwrite: true
           retention-days: 14
   backend:
-    name: Backend Tests (Shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    name: Backend Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
     if: contains(fromJSON(needs.changes.outputs.lanes || '[]'), 'backend')
-    strategy:
-      fail-fast: false
-      matrix:
-        # The matrix is the one place that sets the shard count: the job name and
-        # --splits read strategy.job-total. Raise it when the slowest shard
-        # drives the run past its time budget (#2688).
-        shard: [1, 2, 3, 4, 5, 6]
-
     services:
       postgres:
         image: postgres:16.16-alpine
@@ -290,9 +282,7 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
 
-
-
-      - name: Run Tests (Shard ${{ matrix.shard }}/${{ strategy.job-total }})
+      - name: Run Tests
         env:
           DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
           S3_ACCESS_KEY: minio
@@ -303,54 +293,36 @@ jobs:
         run: |
           cd apps/backend
           mkdir -p test-results
-          # File-level seeded split (common/testing/backend_shard.py): every
-          # tests/**/test_*.py file lands in exactly one shard (falls back cleanly if unseeded).
-          PYTHONPATH=../.. python -m common.testing.backend_shard \
-            --splits ${{ strategy.job-total }} \
-            --group ${{ matrix.shard }} \
-            --splitting-algorithm=least_duration \
-            --durations-path ci/backend-test-durations.json \
-            --exclude-subdir integration \
-            --exclude-subdir schema_migrations \
-            > "$RUNNER_TEMP/backend-shard-tests.txt"
-          BACKEND_SHARD_TESTS=()
-          while IFS= read -r test_file; do
-            BACKEND_SHARD_TESTS+=("$test_file")
-          done < "$RUNNER_TEMP/backend-shard-tests.txt"
-          if [ "${#BACKEND_SHARD_TESTS[@]}" -eq 0 ]; then
-            echo "::error::backend shard ${{ matrix.shard }}/${{ strategy.job-total }} selected no test files"
-            exit 1
-          fi
-          echo "Shard ${{ matrix.shard }}/${{ strategy.job-total }} runs ${#BACKEND_SHARD_TESTS[@]} test files"
           COV_ARGS=(--no-cov)
           if [ "${CI_EVENT_NAME:-pull_request}" != "pull_request" ]; then
-            export COVERAGE_FILE="cov-data-shard-${{ matrix.shard }}"
+            export COVERAGE_FILE="cov-data-backend"
             COV_ARGS=(--cov=src --cov-fail-under=0)
           fi
-          uv run --no-sync pytest -n auto -v \
+          uv run --no-sync pytest tests -n auto -v \
             -m "not e2e and not integration" \
+            --ignore=tests/integration \
+            --ignore=tests/schema_migrations \
             "${COV_ARGS[@]}" \
             --dist load \
-            --junit-xml=test-results/backend-shard-${{ matrix.shard }}.xml \
-            "${BACKEND_SHARD_TESTS[@]}"
+            --junit-xml=test-results/backend.xml
 
       - name: Upload coverage artifact
         if: ${{ always() && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-backend-shard-${{ matrix.shard }}
-          path: apps/backend/cov-data-shard-${{ matrix.shard }}*
+          name: coverage-backend
+          path: apps/backend/cov-data-backend*
           if-no-files-found: error
           overwrite: true
           retention-days: 14
 
-      - name: Upload backend shard test context
+      - name: Upload backend test context
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: backend-shard-${{ matrix.shard }}-test-context
+          name: backend-test-context
           path: |
-            apps/backend/test-results/backend-shard-${{ matrix.shard }}.xml
+            apps/backend/test-results/backend.xml
           overwrite: true
           retention-days: 14
 
@@ -767,7 +739,7 @@ jobs:
           | Stage | Coverage Effect | Behavior Proof |
           |---|---|---|
           | schema-migrations | not included in backend coverage summary | yes (Alembic DDL/schema drift) |
-          | backend (sharded) | contributes on non-PR runs (`--no-cov` on PR) | yes |
+          | backend | contributes on non-PR runs (`--no-cov` on PR) | yes |
           | backend-integration | contributes on non-PR runs (`--no-cov` on PR) | yes (marker 'integration') |
           | tooling | not included in backend coverage summary (`--no-cov`) | yes (contracts & tools) |
           | browser-e2e-smoke | not included in coverage | yes (journeys against the built images) |

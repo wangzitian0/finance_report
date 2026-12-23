@@ -124,7 +124,7 @@ timeout_method = "thread"
 faulthandler_timeout = 45
 
 # Default: run non-e2e, non-integration tests in a single process without coverage.
-# Pass explicit -n auto/4 and --cov flags for CI shards and full coverage verification.
+# Pass explicit -n auto/4 and --cov flags for CI and full coverage verification.
 addopts = [
     "-v",
     "-ra",

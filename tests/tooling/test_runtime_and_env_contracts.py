@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import runpy
-import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 from infra2_sdk.delivery import CELL_POLICIES, RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,14 +17,16 @@ for _path in (ROOT, BACKEND_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from common.runtime import check_toolchain_contract as toolchain_contract  # noqa: E402
 from common.runtime import sdk_pin  # noqa: E402
 from common.runtime.sdk_pin import read_sdk_pin  # noqa: E402
-from common.testing import lockfile_registry, preflight  # noqa: E402
+from common.testing import preflight  # noqa: E402
+import shutil  # noqa: E402
+import yaml  # noqa: E402
+from common.runtime import check_toolchain_contract as toolchain_contract  # noqa: E402
+from common.testing import lockfile_registry  # noqa: E402
+import tomllib  # noqa: E402
 
 HOOKS_PATH = ROOT / "runtime-hooks.manifest.json"
-NEXT_CONFIG = ROOT / "apps" / "frontend" / "next.config.mjs"
-ANALYTICS = ROOT / "apps" / "frontend" / "src" / "components" / "RootClients.tsx"
 
 _TOOLCHAIN_INPUTS = (
     "toolchain.toml",

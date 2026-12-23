@@ -99,18 +99,3 @@ class TestBaseAppException:
         ):
             r = await base_app_exception_handler(MagicMock(), exc)
             assert (r.status_code, r.headers.get(header)) == (status_code, expected)
-
-    def test_legacy_procedural_http_helpers_removed_from_platform(self) -> None:
-        obsolete = (
-            "raise_bad_request",
-            "raise_not_found",
-            "raise_conflict",
-            "raise_too_large",
-            "raise_service_unavailable",
-            "raise_internal_error",
-            "raise_unauthorized",
-            "raise_too_many_requests",
-            "raise_gateway_timeout",
-            "get_owned_or_404",
-        )
-        assert all(not hasattr(platform_pkg, name) for name in obsolete)

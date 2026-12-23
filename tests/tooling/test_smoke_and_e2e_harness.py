@@ -2,25 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 import threading
-from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
 
 import httpx
 import pytest
-from _pytest.outcomes import Failed
 from pydantic import ValidationError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,9 +26,6 @@ for _p in (str(ROOT), _BACKEND_DIR):
 
 from common.testing import db_isolation as rtd  # noqa: E402
 from src.identity.base.types.auth import LoginRequest  # noqa: E402
-from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
-from tests.e2e import pdf_fixture_paths  # noqa: E402
-from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
 from tests.e2e.deployment_pin import assert_pinned_deployment, expected_version_from_env  # noqa: E402
 
 from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
@@ -41,6 +33,14 @@ from tests.e2e.test_runtime_surface_smoke import (  # noqa: E402
     verify_health_dependencies_and_cors,
     verify_routes_and_auth_contract,
 )
+import asyncio  # noqa: E402
+import shlex  # noqa: E402
+from decimal import Decimal  # noqa: E402
+from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+from _pytest.outcomes import Failed  # noqa: E402
+from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
+from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
+from tests.e2e import pdf_fixture_paths  # noqa: E402
 
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
 
@@ -1064,13 +1064,28 @@ def test_run_pytest_prints_the_seconds_of_every_finished_test(
     )
     assert calls[-1][calls[-1].index("-p") + 1] == "common.testing.test_timing"
     test_timing.pytest_runtest_logreport(
-        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="call", duration=12.34, outcome="passed")
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="call",
+            duration=12.34,
+            outcome="passed",
+        )
     )
     test_timing.pytest_runtest_logreport(
-        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="setup", duration=1.0, outcome="passed")
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="setup",
+            duration=1.0,
+            outcome="passed",
+        )
     )
     test_timing.pytest_runtest_logreport(
-        SimpleNamespace(nodeid="tests/e2e/test_a_journey.py::test_x_tie_out", when="teardown", duration=7.0, outcome="passed")
+        SimpleNamespace(
+            nodeid="tests/e2e/test_a_journey.py::test_x_tie_out",
+            when="teardown",
+            duration=7.0,
+            outcome="passed",
+        )
     )
     out = capsys.readouterr().out.splitlines()
     # One short line per test: the call seconds. A setup or teardown that took 5 s or more has its own line; a fast one has none.
@@ -1087,10 +1102,17 @@ def test_the_running_tests_are_named_while_they_run() -> None:
     from common.testing import test_timing
 
     tracker = test_timing.RunningTests()
-    tracker.start("tests/e2e/test_confidence_metrics_journey.py::test_confidence", now=100.0)
-    tracker.start("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements", now=110.0)
+    tracker.start(
+        "tests/e2e/test_confidence_metrics_journey.py::test_confidence", now=100.0
+    )
+    tracker.start(
+        "tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements", now=110.0
+    )
     tracker.finish("tests/e2e/test_confidence_metrics_journey.py::test_confidence")
-    assert tracker.summary(now=400.0) == "[test-running] sparse_then_fill_journey::sparse_statements 290s"
+    assert (
+        tracker.summary(now=400.0)
+        == "[test-running] sparse_then_fill_journey::sparse_statements 290s"
+    )
     tracker.finish("tests/e2e/test_sparse_then_fill_journey.py::test_sparse_statements")
     assert tracker.summary(now=410.0) == "[test-running] none"
 
@@ -1598,13 +1620,17 @@ async def test_ai_provider_connectivity_records_timeout_sentinel_on_read_timeout
     fake_state = SimpleNamespace(
         email="probe@example.com", password="pw", user_id="u-1", access_token="tok-1"
     )
-    monkeypatch.setattr(probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state))
+    monkeypatch.setattr(
+        probe_mod, "register_e2e_user", AsyncMock(return_value=fake_state)
+    )
     monkeypatch.setattr(probe_mod, "release_ephemeral_e2e_user", lambda _s: None)
 
     mock_client = AsyncMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
-    mock_client.post = AsyncMock(side_effect=httpx.ReadTimeout("timed out waiting for first byte"))
+    mock_client.post = AsyncMock(
+        side_effect=httpx.ReadTimeout("timed out waiting for first byte")
+    )
 
     with patch.object(probe_mod.httpx, "AsyncClient", return_value=mock_client):
         with pytest.raises(httpx.ReadTimeout):
@@ -1773,3 +1799,14 @@ def test_critical_skip_gate_fails_closed_on_any_skipped_e2e() -> None:
     assert "tests/e2e/test_foo.py::test_bar" in critical_skip_failure_message(
         "tests/e2e/test_foo.py::test_bar"
     )
+
+
+def test_every_e2e_dependency_is_pinned() -> None:
+    lines = [
+        line.strip()
+        for line in (ROOT / "tests/e2e/requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert lines and all("==" in line for line in lines), lines

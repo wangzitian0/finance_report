@@ -1,24 +1,19 @@
-"""CI workflow, change classifier, preflight, sharding, PR review threads, migration risk, and test selection contracts."""
+"""CI lane routing, preflight, migration risk and OpenAPI input contracts."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-import ast
-import json
 import re
-import runpy
-import shutil
+import shlex
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from textwrap import dedent
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
-from infra2_sdk.delivery import RuntimeHooksManifest
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "apps" / "backend"
@@ -32,30 +27,23 @@ from common.meta.base.gate_util import (  # noqa: E402
 )
 from common.meta.extension import migration_risk  # noqa: E402
 from common.testing import change_classifier as classifier  # noqa: E402
-from common.testing import ci_lanes, matrix, preflight, test_selection  # noqa: E402
-from common.testing.backend_shard import (  # noqa: E402
-    discover_test_files,
-    file_durations,
-    main as shard_main,
-    split_files,
-)
+from common.testing import preflight  # noqa: E402
 from common.testing.change_classifier import classify_changed_paths  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
+from common.testing import ci_lanes, matrix, test_inventory, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
+import ast  # noqa: E402
+import json  # noqa: E402
+import shutil  # noqa: E402
 
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = BACKEND / "pyproject.toml"
-SEED = BACKEND / "ci" / "backend-test-durations.json"
-BASH = shutil.which("bash") or "/bin/bash"
 
 
 def _lint_steps() -> list[dict]:
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     return workflow["jobs"]["lint"]["steps"]
-
-
-def _backend_job() -> dict:
-    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    return workflow["jobs"]["backend"]
 
 
 def _paths_read_by(files: list[Path], pattern: str) -> set[str]:
@@ -950,7 +938,6 @@ def test_cross_layer_routing_skip_sets_and_tooling_lane_coverage() -> None:
 
     for fail_closed_path in (
         ".github/workflows/ci.yml",
-        "common/testing/backend_shard.py",
         "common/testing/change_classifier.py",
         "common/testing/matrix.py",
         "common/testing/preflight.py",
@@ -1273,7 +1260,7 @@ def test_core_e2e_stage_runs_in_xdist_workers(
 
 
 # ---------------------------------------------------------------------------
-# Migration risk, backend sharding, CI & xdist
+# Migration risk and CI
 # ---------------------------------------------------------------------------
 
 
@@ -1431,277 +1418,6 @@ def test_migration_risk_contract_classification_and_ci(
     assert "Status: fail" in capsys.readouterr().err
 
 
-def test_testing_ci_structure_13_backend_shard_and_workflow(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """"""
-    shard_count = len(_backend_job()["strategy"]["matrix"]["shard"])
-    all_files = discover_test_files(BACKEND)
-    files = discover_test_files(
-        BACKEND, exclude_subdirs=("integration", "schema_migrations")
-    )
-    assert files and len(files) < len(all_files)
-    assert all(
-        not p.startswith(("tests/integration/", "tests/schema_migrations/"))
-        for p in files
-    )
-    durations = json.loads(SEED.read_text(encoding="utf-8"))
-    groups = split_files(files, durations, shard_count)
-    assigned = [path for group in groups for path in group]
-    assert (
-        len(groups) == shard_count
-        and all(groups)
-        and sorted(assigned) == files
-        and len(assigned) == len(set(assigned))
-    )
-    per_file = file_durations(durations)
-    weights = [sum(per_file.get(p, 0.0) for p in group) for group in groups]
-    assert max(weights) <= 1.1 * (sum(weights) / len(weights))
-
-    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    options = pyproject["tool"]["pytest"]["ini_options"]
-    assert (
-        options["testpaths"] == ["tests"]
-        and options["python_files"] == ["test_*.py"]
-        and options.get("norecursedirs") is None
-    )
-    for conftest in (BACKEND / "tests").rglob("conftest.py"):
-        text = conftest.read_text(encoding="utf-8")
-        assert not any(
-            hook in text for hook in ("collect_ignore", "pytest_ignore_collect")
-        )
-
-    synth_durs = {
-        "tests/test_heavy.py::test_a": 30.0,
-        "tests/test_heavy.py::test_b": 30.0,
-        "tests/test_mid.py::test_a": 40.0,
-        "tests/test_light.py::test_a": 10.0,
-        "tests/test_tiny.py::test_a": 1.0,
-    }
-    synth_files = [
-        "tests/test_tiny.py",
-        "tests/test_new.py",
-        "tests/test_light.py",
-        "tests/test_mid.py",
-        "tests/test_heavy.py",
-    ]
-    assert file_durations(synth_durs)["tests/test_heavy.py"] == 60.0
-    assert split_files(synth_files, synth_durs, 2) == [
-        ["tests/test_heavy.py", "tests/test_light.py"],
-        ["tests/test_mid.py", "tests/test_new.py", "tests/test_tiny.py"],
-    ]
-    with pytest.raises(ValueError):
-        split_files(synth_files, synth_durs, 0)
-
-    cli_tmp = tmp_path / "shard_cli"
-    for name in ("test_a.py", "test_b.py", "sub/test_c.py", "helpers.py"):
-        p = cli_tmp / "tests" / name
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("", encoding="utf-8")
-    (cli_tmp / "seed.json").write_text(
-        json.dumps({"tests/test_a.py::t": 5.0, "tests/sub/test_c.py::t": 3.0}),
-        encoding="utf-8",
-    )
-    printed = []
-    for grp in ("1", "2"):
-        assert (
-            shard_main(
-                [
-                    "--splits",
-                    "2",
-                    "--durations-path",
-                    "seed.json",
-                    "--backend-root",
-                    str(cli_tmp),
-                    "--group",
-                    grp,
-                ]
-            )
-            == 0
-        )
-        printed.append(capsys.readouterr().out.split())
-    assert sorted(printed[0] + printed[1]) == [
-        "tests/sub/test_c.py",
-        "tests/test_a.py",
-        "tests/test_b.py",
-    ]
-    assert (
-        shard_main(
-            [
-                "--splits",
-                "2",
-                "--durations-path",
-                "seed.json",
-                "--backend-root",
-                str(cli_tmp),
-                "--group",
-                "3",
-            ]
-        )
-        == 2
-    )
-    empty_dir = tmp_path / "empty_shard_root"
-    (empty_dir / "tests").mkdir(parents=True)
-    assert (
-        shard_main(
-            [
-                "--splits",
-                "2",
-                "--durations-path",
-                str(cli_tmp / "seed.json"),
-                "--backend-root",
-                str(empty_dir),
-                "--group",
-                "1",
-            ]
-        )
-        == 1
-    )
-
-    from common.testing import backend_shard as backend_shard_files
-
-    argv = [
-        "--splits",
-        str(shard_count),
-        "--group",
-        "1",
-        "--splitting-algorithm=least_duration",
-        "--durations-path",
-        str(SEED),
-        "--backend-root",
-        str(BACKEND),
-        "--exclude-subdir",
-        "integration",
-        "--exclude-subdir",
-        "schema_migrations",
-    ]
-    assert (
-        backend_shard_files.main(argv) == 0
-        and capsys.readouterr().out.split() == groups[0]
-    )
-    monkeypatch.setattr(sys, "argv", ["common.testing.backend_shard", *argv])
-    with pytest.raises(SystemExit) as exc:
-        runpy.run_path(
-            str(ROOT / "common/testing/backend_shard.py"), run_name="__main__"
-        )
-    assert exc.value.code == 0 and capsys.readouterr().out.split() == groups[0]
-    isolated = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-S",
-            str(ROOT / "common/testing/backend_shard.py"),
-            "--splits",
-            str(shard_count),
-            "--group",
-            "1",
-            "--splitting-algorithm=least_duration",
-            "--durations-path",
-            "ci/backend-test-durations.json",
-            "--exclude-subdir",
-            "integration",
-            "--exclude-subdir",
-            "schema_migrations",
-        ],
-        cwd=BACKEND,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert isolated.stdout.split() == groups[0]
-
-    script = next(
-        str(s["run"])
-        for s in _backend_job()["steps"]
-        if isinstance(s, dict) and "pytest" in str(s.get("run", ""))
-    )
-    empty_shard_dir = tmp_path / "empty_shard_bin"
-    empty_shard_dir.mkdir()
-    uv_marker = tmp_path / "uv-should-not-run"
-    (empty_shard_dir / "uv").write_text(
-        f"#!/bin/sh\ntouch {uv_marker}\n", encoding="utf-8"
-    )
-    (empty_shard_dir / "uv").chmod(0o755)
-    (empty_shard_dir / "python").write_text(
-        f'#!/bin/sh\ncase "$*" in *common.testing.backend_shard*) exit 0;; esac\nexec "{sys.executable}" "$@"\n',
-        encoding="utf-8",
-    )
-    (empty_shard_dir / "python").chmod(0o755)
-    empty_res = subprocess.run(
-        [
-            BASH,
-            "-e",
-            "-c",
-            script.replace("${{ matrix.shard }}", "1").replace(
-                "${{ strategy.job-total }}", str(shard_count)
-            ),
-        ],
-        cwd=ROOT,
-        env={"PATH": f"{empty_shard_dir}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
-        capture_output=True,
-        text=True,
-    )
-    assert empty_res.returncode == 1 and not uv_marker.exists()
-    for shard in (1, shard_count):
-        bin_dir = tmp_path / f"bin_{shard}"
-        bin_dir.mkdir()
-        recorded = tmp_path / f"uv-args-{shard}.json"
-        (bin_dir / "uv").write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" -c "import json, sys; json.dump(sys.argv[1:], open(\'{recorded}\', \'w\'))" "$@"\n',
-            encoding="utf-8",
-        )
-        (bin_dir / "python").symlink_to(sys.executable)
-        (bin_dir / "uv").chmod(0o755)
-        rendered_script = script.replace("${{ matrix.shard }}", str(shard)).replace(
-            "${{ strategy.job-total }}", str(shard_count)
-        )
-        subprocess.run(
-            [BASH, "-e", "-c", rendered_script],
-            cwd=ROOT,
-            env={"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        args = json.loads(recorded.read_text(encoding="utf-8"))
-        assert (
-            args[:3] == ["run", "--no-sync", "pytest"]
-            and args[-len(groups[shard - 1]) :] == groups[shard - 1]
-        )
-        assert not {"--splits", "--group", "--durations-path"} & set(args)
-
-    # Integration marker exclusivity: every integration test lives under tests/integration/,
-    # and ci.yml scopes backend-integration directly to tests/integration while backend excludes it.
-    integration_dir = BACKEND / "tests" / "integration"
-    outside_integration = []
-    missing_integration_mark = []
-    for path in sorted((BACKEND / "tests").rglob("test_*.py")):
-        rel = path.relative_to(BACKEND).as_posix()
-        text = path.read_text(encoding="utf-8")
-        has_mark = "mark.integration" in text
-        if path.is_relative_to(integration_dir):
-            if not has_mark:
-                missing_integration_mark.append(rel)
-        elif has_mark:
-            outside_integration.append(rel)
-    assert outside_integration == [], (
-        f"Unexpected integration markers outside tests/integration: {outside_integration}"
-    )
-    assert missing_integration_mark == [], (
-        f"Missing integration marker under tests/integration: {missing_integration_mark}"
-    )
-    assert "--exclude-subdir integration" in script
-    ci_workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    )
-    integration_script = next(
-        str(s["run"])
-        for s in ci_workflow["jobs"]["backend-integration"]["steps"]
-        if isinstance(s, dict) and "pytest" in str(s.get("run", ""))
-    )
-    assert "pytest tests/integration " in integration_script
-
-
 def test_ci_compose_addopts_and_corpus_contracts() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose.get("services") or {}
@@ -1811,9 +1527,7 @@ def test_image_job_reads_the_registry_cache_and_no_coverage_gate() -> None:
     cache = workflow["jobs"]["image-cache"]
     assert cache["if"] == "needs.changes.outputs.publish_images == 'true'"
     assert cache["permissions"] == {"contents": "read", "packages": "write"}
-    assert any(
-        "image_stack.sh cache" in str(s.get("run", "")) for s in cache["steps"]
-    )
+    assert any("image_stack.sh cache" in str(s.get("run", "")) for s in cache["steps"])
     # Its failure must not turn the run of a verified commit red.
     assert cache["continue-on-error"] is True
     writers = {
@@ -1890,51 +1604,6 @@ def test_install_infra2_sdk_caches_and_verifies_sha256() -> None:
     install_step = next(s for s in steps if "pip install" in str(s.get("run", "")))
     install_run = str(install_step["run"])
     assert install_run.index("sha256sum --check") < install_run.index("pip install")
-
-
-def test_backend_duration_seed_refresh(
-    tmp_path: Path,
-) -> None:
-    """JUnit duration refresh covers every test file and missing seeds fall back cleanly."""
-    from common.testing.backend_shard import refresh_durations_from_junit, split_files
-
-    backend_dir = tmp_path / "apps" / "backend"
-    (backend_dir / "tests" / "pkg").mkdir(parents=True)
-    (backend_dir / "tests" / "pkg" / "test_alpha.py").write_text(
-        "def test_one(): pass\n", encoding="utf-8"
-    )
-    (backend_dir / "tests" / "pkg" / "test_beta.py").write_text(
-        "def test_two(): pass\n", encoding="utf-8"
-    )
-
-    junit_dir = tmp_path / "junit"
-    junit_dir.mkdir()
-    (junit_dir / "shard1.xml").write_text(
-        '<testsuites><testsuite name="pytest" tests="2">'
-        '<testcase classname="tests.pkg.test_alpha.TestSuite" name="test_one" time="1.23456" />'
-        '<testcase classname="tests.pkg.test_beta" name="test_two" time="0.0001" />'
-        "</testsuite></testsuites>",
-        encoding="utf-8",
-    )
-    refreshed = refresh_durations_from_junit(junit_dir, backend_dir)
-    assert refreshed == {
-        "tests/pkg/test_alpha.py::TestSuite::test_one": 1.2346,
-        "tests/pkg/test_beta.py::test_two": 0.001,
-    }
-    groups = split_files(
-        ["tests/pkg/test_alpha.py", "tests/pkg/test_beta.py"],
-        {},
-        2,
-        backend_root=backend_dir,
-    )
-    assert sorted(path for g in groups for path in g) == [
-        "tests/pkg/test_alpha.py",
-        "tests/pkg/test_beta.py",
-    ]
-    assert any(
-        c.name == "frontend-static"
-        for c in preflight.select_checks(["apps/frontend/package-lock.json"])
-    )
 
 
 def test_docs_workflow_uses_path_filtered_push_and_setup_backend_env() -> None:
@@ -2168,4 +1837,125 @@ def test_schema_migrations_job_runs_n_minus_1_and_post_upgrade_check_schema() ->
         for s in ci["jobs"]["backend"]["steps"]
         if isinstance(s, dict)
     )
-    assert "--exclude-subdir schema_migrations" in backend_run
+    assert "--ignore=tests/schema_migrations" in backend_run
+
+
+def _pytest_arguments(job: str, root_argument: str) -> list[str]:
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    script = "\n".join(
+        str(step.get("run", "")) for step in workflow["jobs"][job]["steps"]
+    ).replace("\\\n", " ")
+    [command] = [
+        line for line in script.splitlines() if f"pytest {root_argument} " in line
+    ]
+    words = shlex.split(command)
+    return words[words.index("pytest") + 1 :]
+
+
+def test_every_backend_test_is_selected_by_a_ci_job() -> None:
+    """A test no job selects passes by not running: pin the two commands and the marks."""
+    assert _pytest_arguments("backend", "tests") == [
+        "tests",
+        "-n",
+        "auto",
+        "-v",
+        "-m",
+        "not e2e and not integration",
+        "--ignore=tests/integration",
+        "--ignore=tests/schema_migrations",
+        "${COV_ARGS[@]}",
+        "--dist",
+        "load",
+        "--junit-xml=test-results/backend.xml",
+    ]
+    assert _pytest_arguments("backend-integration", "tests/integration") == [
+        "tests/integration",
+        "-n",
+        "auto",
+        "-v",
+        "--override-ini",
+        "addopts=",
+        "-m",
+        "integration",
+        "${COV_ARGS[@]}",
+        "--dist",
+        "load",
+        "--junit-xml=test-results/backend-integration.xml",
+    ]
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "PYTEST_ADDOPTS" not in workflow_text
+    for added in re.findall(r"COV_ARGS=\(([^)]*)\)", workflow_text):
+        assert all(
+            word == "--no-cov" or word.startswith("--cov") for word in added.split()
+        ), added
+    pytest_options = tomllib.loads(
+        (BACKEND / "pyproject.toml").read_text(encoding="utf-8")
+    )["tool"]["pytest"]["ini_options"]
+    assert pytest_options["addopts"] == [
+        "-v",
+        "-ra",
+        "-m",
+        "not e2e and not integration",
+    ]
+    assert pytest_options["testpaths"] == ["tests"]
+    assert pytest_options["python_files"] == ["test_*.py"]
+    assert pytest_options.get("norecursedirs") is None
+    for conftest in (BACKEND / "tests").rglob("conftest.py"):
+        text = conftest.read_text(encoding="utf-8")
+        assert "collect_ignore" not in text and "pytest_ignore_collect" not in text
+
+    runs_nowhere = []
+    for path in sorted((BACKEND / "tests").rglob("test_*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        journey = path.is_relative_to(BACKEND / "tests" / "integration")
+        nodes, _ = test_inventory.scan_source(
+            relative, path.read_text(encoding="utf-8")
+        )
+        runs_nowhere += [
+            f"{relative}::{node.name}"
+            for node in nodes
+            if ("integration" in node.markers) is not journey or "e2e" in node.markers
+        ]
+    assert runs_nowhere == []
+
+
+def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
+    tmp_path: Path,
+) -> None:
+    """An early ``exit 0`` or a swallowed status turns the job green with nothing tested."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    [script] = [
+        str(step["run"])
+        for step in workflow["jobs"]["backend"]["steps"]
+        if "pytest" in str(step.get("run", ""))
+    ]
+    calls = tmp_path / "uv-calls"
+    fake_uv = tmp_path / "bin" / "uv"
+    fake_uv.parent.mkdir()
+    fake_uv.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 3\n', encoding="utf-8")
+    fake_uv.chmod(0o755)
+    (tmp_path / "apps" / "backend").mkdir(parents=True)
+
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=tmp_path,
+        env={"PATH": f"{fake_uv.parent}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 3, result.stderr
+    assert calls.read_text(encoding="utf-8").startswith("run --no-sync pytest tests ")
+
+
+def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:
+    selected = preflight.select_checks(["apps/frontend/package-lock.json"])
+    assert any(check.name == "frontend-static" for check in selected)
+
+
+def test_the_money_journey_runs_before_merge() -> None:
+    """The multi-month money journey must fail a pull request, not first a deploy."""
+    selected = matrix.ci_browser_smoke_selection()
+    assert "tests/e2e/test_sparse_then_fill_journey.py" in selected
+    assert "tests/e2e/test_ci_pdf_sse_stub_journey.py" in selected
+    assert "tests/e2e/test_production_readonly_smoke.py" not in selected

@@ -5,7 +5,7 @@
 ## CI Job Structure
 
 `.github/workflows/ci.yml` runs `changes` then fans out to `lint` and the test lanes:
-- `changes` fans out to `lint`, `schema-migrations`, `backend` (seeded file shards), `backend-integration`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `browser-e2e-smoke` (the images built, started and tested; see Verified Images). `publish-images` follows `finish`.
+- `changes` fans out to `lint`, `schema-migrations`, `backend` (one job, `pytest -n auto`), `backend-integration`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `browser-e2e-smoke` (the images built, started and tested; see Verified Images). `publish-images` follows `finish`.
 - `changes` computes the lane plan (`common/testing/ci_lanes.py`) from the path flags in `common/testing/matrix.py`; every job `if` and `finish` read that plan.
 - On PRs, the changed paths select the lanes:
   - `docs/**`, `AGENTS.md`, `README.md`, `vision.md`, `.github/workflows/docs.yml`, and `.github/copilot-instructions.md`: `lint` and `tooling`.
@@ -69,6 +69,6 @@ Local verification is one command: the focused single-process test of the change
 
 ## Test Optimization
 
-- Backend shards use `python -m common.testing.backend_shard` (`--splitting-algorithm=least_duration` over `apps/backend/ci/backend-test-durations.json`), running `--no-cov` on PRs and emitting `cov-data-shard-*` on `main`.
+- The backend unit/API tests run in one job (`pytest -n auto`), with `--no-cov` on PRs and `cov-data-backend` on `main`.
 - Provider-free journeys use seeded fixtures (`@pytest.mark.e2e` without `@pytest.mark.llm`).
 - Related: [development.md](../meta/development.md) · [environments.md](../runtime/environments.md) · [coverage.md](./coverage.md) · [tdd.md](./tdd.md) · [common/runtime/ci-cd.md](../runtime/ci-cd.md)
