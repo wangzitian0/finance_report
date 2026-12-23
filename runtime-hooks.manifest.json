@@ -150,26 +150,23 @@
       ]
     },
     {
-      "id": "staging_document_flows",
+      "id": "staging_core_e2e",
       "argv": [
         "python",
         "-m",
         "common.testing.test_selection",
         "--stage",
-        "staging_document_flows",
+        "core_e2e",
         "--run"
       ],
       "needs": [
         "code",
-        "running_service",
-        "real_llm",
-        "staging_data",
-        "real_provider"
+        "running_service"
       ],
       "writes": true,
       "accepts_scale": false,
       "timeout_seconds": 450,
-      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt",
+      "bootstrap": "uv pip install --python \"$(command -v python)\" -r tests/e2e/requirements.txt && python -m playwright install chromium",
       "optional_env": [
         "TEST_USER_EMAIL",
         "TEST_USER_PASSWORD"

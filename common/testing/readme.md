@@ -34,18 +34,18 @@ The `Tooling Tests` job writes the first three to its job summary and the `test-
 
 Domain packages verify invariants through focused backend/frontend tests, while `tests/e2e/` and `tests/benchmarks/` cover end-to-end business journeys.
 
-Every journey ends with a check of the books it left (`journey_books.py`): entry balance, line ownership, a cleared processing account, and three statements that agree with the ledger. A journey that posted nothing fails. The integration journeys run it from `apps/backend/tests/integration/conftest.py` over the database; the `ci_browser_smoke` journeys on PR CI, and the Staging document flows, from `tests/e2e/conftest.py` over the public API of their users. A test says it posts nothing with `no_ledger_journey(reason=...)`, and names a broken invariant exactly with `known_invariant_gap(violation, ..., reason=...)`.
+Every journey ends with a check of the books it left (`journey_books.py`): entry balance, line ownership, a cleared processing account, and three statements that agree with the ledger. A journey that posted nothing fails. The integration journeys run it from `apps/backend/tests/integration/conftest.py` over the database; the `ci_browser_smoke` journeys, on PR CI and on Staging, from `tests/e2e/conftest.py` over the public API of their users. A test says it posts nothing with `no_ledger_journey(reason=...)`, and names a broken invariant exactly with `known_invariant_gap(violation, ..., reason=...)`.
 
 ### Test Stratification (L1-L4)
 
 - **L1 (Dependency and wiring contracts)**: OpenAPI parity, env manifests, toolchain contracts, router boundaries, and import-layer rules (`tests/tooling/`).
 - **L2 (Honest smoke)**: Environment-branched runtime smoke probes (`tests/e2e/test_runtime_surface_smoke.py`, `tests/e2e/test_production_readonly_smoke.py`, `infra2_sdk.delivery surface`).
 - **L3 (Invariant core)**: Financial and security invariant tests across backend and frontend suites.
-- **L4 (End-to-end flows)**: Deterministic `core_e2e` browser flows (CI against the built images), real-model document flows (`staging.post`) and live-LLM `scheduled_audit` suites.
+- **L4 (End-to-end flows)**: Deterministic `core_e2e` browser flows (CI against the built images, then `staging.post`) and live-LLM `scheduled_audit` suites.
 
 ### E2E extension layer
 
-Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_provider`, `market_data`, `deployed_env`, `state_sensitive`, `audited`). Deterministic provider-free UI specs form `core_e2e`, run in CI against the built images; `--run` executes them in `matrix.stage_parallelism()` pytest-xdist workers (#3241); live-LLM checks (`canary` and `audit_replay`), `ai_provider_connectivity`, and `market_data_e2e` run in `scheduled_audit`. Diagnostic hooks capture `e2e_rate_limit.py` 429s, E2E failure bundles, and `transport_retry.py` reconnects.
+Root specs under `tests/e2e/` are declared per file in `matrix.E2E_ROWS` (`llm_provider`, `market_data`, `deployed_env`, `state_sensitive`, `audited`). Deterministic provider-free UI specs form `core_e2e`, run in CI against the built images and in Staging; `--run` executes them in `matrix.stage_parallelism()` pytest-xdist workers (#3241); live-LLM checks (`canary` and `audit_replay`), `ai_provider_connectivity`, and `market_data_e2e` run in `scheduled_audit`. Diagnostic hooks capture `e2e_rate_limit.py` 429s, E2E failure bundles, and `transport_retry.py` reconnects.
 
 ### Fast interception
 

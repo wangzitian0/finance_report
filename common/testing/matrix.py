@@ -329,7 +329,7 @@ E2E_ROWS: tuple[E2ERow, ...] = (
     _e2e(
         "test_document_type_flows.py",
         (NEEDS_LLM_PROVIDER,),
-        "Real provider: one document of each upload path to its reports; Staging gate.",
+        "Real provider: one document of each upload path to its reports; no Staging row until the cell has the time.",
     ),
     _e2e(
         "test_sparse_then_fill_soak.py",
@@ -416,7 +416,7 @@ def stage_parallelism(stage: str) -> int:
 
 
 def core_e2e_selection() -> tuple[str, ...]:
-    """Derive the non-LLM E2E set of the CI image journeys from E2E_ROWS."""
+    """Derive the non-LLM E2E set of Staging and of the CI image journeys from E2E_ROWS."""
     return tuple(row.file for row in E2E_ROWS if row.core_e2e)
 
 
@@ -493,8 +493,8 @@ def preview_real_model_selection() -> tuple[str, ...]:
 
 
 def staging_document_flows_selection() -> tuple[str, ...]:
-    """One document of each upload path, plus the surface smoke of the deploy."""
-    return (_DOCUMENT_FLOWS_FILE, _SURFACE_SMOKE_FILE)
+    """One document of each upload path; core_e2e runs the surface smoke of the deploy."""
+    return (_DOCUMENT_FLOWS_FILE,)
 
 
 def sparse_soak_selection() -> tuple[str, ...]:

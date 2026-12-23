@@ -1083,8 +1083,10 @@ def test_deployed_model_selections_cover_every_upload_path() -> None:
     for case in DOCUMENT_CASES:
         assert case.source is None or (ROOT / case.source).is_file(), case
 
+    # core_e2e runs the surface smoke on Staging, so the flows do not repeat it.
+    assert surface_file in matrix.core_e2e_selection()
     assert matrix.stage_selection("staging_document_flows") == (
-        (flows_file, surface_file),
+        (flows_file,),
         "e2e or smoke",
     )
     assert matrix.stage_parallelism("staging_document_flows") == len(DOCUMENT_CASES)
@@ -1191,10 +1193,7 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
             in audit_cmd
         )
     staging_cmd = hook_text(manifest, "staging.post")
-    assert (
-        "common.testing.test_selection --stage staging_document_flows --run"
-        in staging_cmd
-    )
+    assert "common.testing.test_selection --stage core_e2e --run" in staging_cmd
     assert "staging_ai_ocr" not in staging_cmd
     assert "test_ai_provider_connectivity.py" not in staging_cmd
     assert "test_ai_provider_connectivity.py" in audit_cmd
@@ -1202,10 +1201,10 @@ def test_testing_deploy_gates_37_corpus_disjointness_and_junit_emission(
     assert "common.testing.test_selection --stage core_e2e --run" not in audit_cmd
 
     core_selection = set(matrix.core_e2e_selection())
-    # CI ran the journeys against the images (#3479): no deployed cell repeats them.
+    # Preview does not repeat the journeys that CI ran against the images (#3479).
     preview_cmd = hook_text(manifest, "preview.post")
     assert "--stage preview_wiring --run" in preview_cmd
-    assert "--stage core_e2e" not in preview_cmd + staging_cmd
+    assert "--stage core_e2e" not in preview_cmd
     assert "test_deterministic_worker_smoke.py" not in preview_cmd
     assert core_selection.isdisjoint(
         {
