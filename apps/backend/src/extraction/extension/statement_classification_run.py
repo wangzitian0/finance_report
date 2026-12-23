@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from src.reconciliation import (
         ClassificationOutcome,
         ClassificationPlan,
+        OwnAccountLine,
         RunAsk,
         StatementClassificationContext,
     )
@@ -207,26 +208,49 @@ async def _beat(session: AsyncSession, run_id: UUID, progress: dict | None = Non
         raise StaleRun(run_id, RunState.RUNNING)
 
 
+async def read_own_account_lines(session: AsyncSession, user_id: UUID) -> tuple[OwnAccountLine, ...]:
+    """The user's own accounts as the classification prompt names them, in the order of their account names.
+
+    The prompt of a classify run and the digest of that run read them here, so the digest holds what is sent.
+    """
+    from src.reconciliation import OWN_ACCOUNT_LIMIT, OwnAccountLine
+
+    accounts = await list_active_custody_accounts(
+        session, user_id=user_id, limit=OWN_ACCOUNT_LIMIT, include_system=False
+    )
+    bindings = (
+        (
+            await session.execute(
+                select(BankCustodyBinding)
+                .where(BankCustodyBinding.user_id == user_id)
+                .where(BankCustodyBinding.account_id.in_([account.id for account in accounts]))
+                .order_by(BankCustodyBinding.account_id, BankCustodyBinding.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_account_id = {binding.account_id: binding for binding in bindings}
+    lines: list[OwnAccountLine] = []
+    for account in accounts:
+        binding = by_account_id.get(account.id)
+        lines.append(
+            OwnAccountLine(
+                account=f"{binding.institution} *{binding.account_last4}" if binding is not None else account.name,
+                type=account.type.value,
+                currency=account.currency,
+                nature=account.nature.value if account.nature is not None else None,
+            )
+        )
+    return tuple(lines)
+
+
 async def _build_statement_context(
     session: AsyncSession, statement: StatementSummary, user_id: UUID
 ) -> StatementClassificationContext:
     from src.reconciliation import StatementClassificationContext
 
     custody = await get_account_by_id(session, statement.account_id) if statement.account_id is not None else None
-    custody_accounts = await list_active_custody_accounts(session, user_id=user_id, limit=20)
-    bindings = (
-        (await session.execute(select(BankCustodyBinding).where(BankCustodyBinding.user_id == user_id).limit(20)))
-        .scalars()
-        .all()
-    )
-    by_account_id = {b.account_id: b for b in bindings}
-    own_labels: list[str] = []
-    for acc in custody_accounts:
-        b = by_account_id.get(acc.id)
-        if b is not None:
-            own_labels.append(f"{b.institution} *{b.account_last4} ({acc.type.value}, {acc.currency})")
-        else:
-            own_labels.append(f"{acc.name} ({acc.type.value}, {acc.currency})")
     return StatementClassificationContext(
         institution=statement.institution,
         currency=statement.currency,
@@ -235,7 +259,7 @@ async def _build_statement_context(
         period_end=statement.period_end.isoformat() if statement.period_end else None,
         custody_account_name=custody.name if custody is not None else None,
         custody_account_type=custody.type.value if custody is not None else None,
-        own_accounts=tuple(own_labels),
+        own_accounts=await read_own_account_lines(session, user_id),
     )
 
 

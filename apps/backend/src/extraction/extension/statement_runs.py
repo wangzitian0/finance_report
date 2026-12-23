@@ -410,12 +410,18 @@ async def create_run(
     with the id of the active run.
     """
     if prompt_template_version is None and prompt_digest is None:
-        own_accounts: tuple[str, ...] = ()
+        own_accounts: list[dict[str, str]] = []
+        category_table = ""
         if kind is RunKind.CLASSIFY:
             from src.config import settings
+            from src.extraction.extension.statement_classification_run import read_own_account_lines
             from src.extraction.extension.statement_validation import resolve_statement_transactions
-            from src.ledger import list_active_custody_accounts
-            from src.reconciliation import CLASSIFICATION_PROMPT_TEMPLATE_VERSION, get_few_shot_examples
+            from src.reconciliation import (
+                CLASSIFICATION_PROMPT_TEMPLATE_VERSION,
+                get_few_shot_examples,
+                own_account_data,
+                rendered_category_table,
+            )
 
             if model is None:
                 model = settings.small_model
@@ -437,8 +443,8 @@ async def create_run(
                     current_descriptions=current_descriptions,
                 )
             )
-            custody_accounts = await list_active_custody_accounts(db, user_id=user_id, limit=20)
-            own_accounts = tuple(sorted(f"{acc.name}|{acc.type.value}|{acc.currency}" for acc in custody_accounts))
+            own_accounts = own_account_data(await read_own_account_lines(db, user_id))
+            category_table = rendered_category_table()
         else:
             prompt_template_version = _TEMPLATE_VERSIONS[kind]
             examples = ()
@@ -448,6 +454,7 @@ async def create_run(
             hints,
             few_shot_examples=examples,
             own_accounts=own_accounts,
+            category_table=category_table,
         )
     requested_at = _now()
     last_error: IntegrityError | None = None

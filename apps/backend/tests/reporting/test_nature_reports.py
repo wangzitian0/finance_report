@@ -16,6 +16,7 @@ from src.ledger import AccountNature, AccountType, Direction
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.market_data import StockPrice
+from src.reconciliation import CATEGORY_TABLE, TransactionCategory
 from src.reporting import PersonalReportingFrameworkId, generate_cash_flow
 from src.reporting.base import package_decision
 from src.reporting.extension import package_document
@@ -245,6 +246,34 @@ async def test_one_ledger_renders_under_both_standards(
         "/reports/cash-flow/line-events", params={**CASH_PERIOD, "line_id": dividend_line["line_id"]}
     )
     assert (events.status_code, [e["activity"] for e in events.json()["events"]]) == (200, [cash_items["Dividends"]])
+
+
+@pytest.mark.parametrize(("standard", "operating", "financing"), [(US, "-750.00", "0.00"), (HK, "-300.00", "-450.00")])
+async def test_interest_paid_and_income_tax_of_the_category_table_are_placed_by_their_nature(
+    client, db: AsyncSession, test_user, standard: str, operating: str, financing: str
+) -> None:
+    """Both categories are other expenses. The cash of interest paid follows the standard, income tax does not."""
+    definitions = {definition.category: definition for definition in CATEGORY_TABLE}
+    interest, tax = (
+        definitions[category] for category in (TransactionCategory.INTEREST_EXPENSE, TransactionCategory.INCOME_TAX)
+    )
+    bank, interest_account, tax_account = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        (interest.account_name, AccountType.EXPENSE, "SGD", _nature(interest.counterpart_nature)),
+        (tax.account_name, AccountType.EXPENSE, "SGD", _nature(tax.counterpart_nature)),
+    )
+    await _pay(db, test_user.id, 5, "Loan interest", interest_account, bank, "450.00")
+    await _pay(db, test_user.id, 6, "Income tax", tax_account, bank, "300.00")
+    await db.commit()
+    await _choose(client, standard)
+
+    sections = (await _package(client))["sections"]
+
+    assert _amounts(sections["income_statement"], "expenses") == {"expenses.other": "750.00"}
+    summary = sections["cash_flow"]["summary"]
+    assert (summary["operating_activities"], summary["financing_activities"]) == (operating, financing)
 
 
 async def test_an_explicit_framework_id_wins_over_the_setting(client, db: AsyncSession, test_user) -> None:
