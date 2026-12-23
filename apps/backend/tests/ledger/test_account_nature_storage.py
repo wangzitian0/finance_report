@@ -216,11 +216,11 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         ("Realized Capital Gains (SGD)", "SGD"): "investment_gain",
         ("Dividend Income (SGD)", "SGD"): "dividend_income",
         ("Dividend Withholding Tax (SGD)", "SGD"): "withholding_tax",
-        ("DBS ••1234", "SGD"): "cash",
-        ("Amex Credit Card ••5678", "SGD"): "credit_card",
-        ("UOB ••1111", "SGD"): "cash",
-        ("Citi Card ••2222", "SGD"): "credit_card",
-        ("Statement Account (USD)", "USD"): "cash",
+        ("DBS ••1234", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
+        ("Amex Credit Card ••5678", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
+        ("UOB ••1111", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
+        ("Citi Card ••2222", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
+        ("Statement Account (USD)", "USD"): None,  # a heuristic picked bank or card, so a person confirms
         ("General Expense (SGD)", "SGD"): None,  # a fallback: code does not know what it holds
         ("Home", "SGD"): None,  # typed by the user
         ("Valuation Adjustment Reserve", "SGD"): "valuation_reserve",
@@ -229,6 +229,22 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         ("BankRoundingDifference", "SGD"): "operating_income",
         ("BankRoundingDifference", "USD"): "operating_expense",
     }
+    # What the statement heuristic picked is only a suggestion.
+    suggestions = {
+        (a.name, a.currency): a.suggested_nature.value
+        for a in (await db.execute(select(Account).where(Account.user_id == uid, Account.code.like("AUTO-%")))).scalars()
+        if a.suggested_nature is not None
+    }
+    assert suggestions == {
+        ("DBS ••1234", "SGD"): "cash",
+        ("Amex Credit Card ••5678", "SGD"): "credit_card",
+        ("UOB ••1111", "SGD"): "cash",
+        ("Citi Card ••2222", "SGD"): "credit_card",
+    }
+    nameless_account = await db.scalar(
+        select(Account).where(Account.user_id == uid, Account.name == "Statement Account (USD)")
+    )
+    assert (nameless_account.nature, nameless_account.suggested_nature) == (None, AccountNature.CASH)
 
 
 async def test_category_accounts_take_the_nature_of_their_category(db: AsyncSession, test_user):
@@ -350,8 +366,11 @@ async def test_the_next_statement_cash_skips_an_account_that_a_person_relabelled
     await _statement_custody(db, test_user.id, "DBS", "1234")
 
     named = (await db.execute(select(Account).where(Account.name == "DBS ••1234"))).scalars().all()
-    received = {(account.id == relabelled.id, account.nature.value): await _posted(db, account.id) for account in named}
-    assert received == {(True, "fund"): [], (False, "cash"): [("CREDIT", Decimal("5.00"))]}
+    received = {(a.id == relabelled.id, a.nature, a.suggested_nature): await _posted(db, a.id) for a in named}
+    assert received == {
+        (True, AccountNature.FUND, None): [],
+        (False, None, AccountNature.CASH): [("CREDIT", Decimal("5.00"))],
+    }
 
 
 async def test_a_broker_account_confirmed_as_a_fund_still_receives_the_import(db: AsyncSession, test_user):

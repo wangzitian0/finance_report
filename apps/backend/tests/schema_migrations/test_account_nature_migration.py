@@ -234,8 +234,9 @@ async def test_migration_0086_backfills_only_code_owned_accounts_and_round_trips
             )
             assert left.all() == []
 
-        _alembic(url, "upgrade", "head")
+        _alembic(url, "upgrade", REVISION)
         assert await _backfilled(engine) == expected
+        _alembic(url, "upgrade", "head")
 
         # `alembic check` compares neither check constraints nor enum labels, so both are compared here.
         async with orm_engine.begin() as conn:
@@ -249,3 +250,75 @@ async def test_migration_0086_backfills_only_code_owned_accounts_and_round_trips
     finally:
         await engine.dispose()
         await orm_engine.dispose()
+
+
+SUGGESTION_PREVIOUS = "0087_user_reporting_standard"
+SUGGESTION_REVISION = "0088_statement_nature_guess"
+
+# (key, code, type, nature and suggestion before, after the upgrade, after the downgrade)
+STATEMENT_ROWS = [
+    # The statement heuristic picked bank or card, so the confirmation becomes a suggestion.
+    ("bank", "AUTO-BANK", "ASSET", ("cash", None), (None, "cash"), ("cash", "cash")),
+    ("card", "AUTO-CARD", "LIABILITY", ("credit_card", None), (None, "credit_card"), ("credit_card", "credit_card")),
+    # What the heuristic cannot have written stays: a person chose it.
+    ("relabelled", "AUTO-BANK", "ASSET", ("fund", None), ("fund", None), ("fund", None)),
+    ("loan_on_card_code", "AUTO-CARD", "LIABILITY", ("loan", None), ("loan", None), ("loan", None)),
+    # Code that knows what it creates, and a person's own account, keep their confirmation.
+    ("broker_cash", "1120", "ASSET", ("cash", None), ("cash", None), ("cash", None)),
+    (
+        "positions",
+        "AUTO-ASSET",
+        "ASSET",
+        ("listed_security", None),
+        ("listed_security", None),
+        ("listed_security", None),
+    ),
+    ("own", None, "ASSET", ("cash", "cash"), ("cash", "cash"), ("cash", "cash")),
+]
+
+
+async def test_migration_0088_turns_what_the_statement_heuristic_confirmed_into_a_suggestion(
+    scratch: dict[str, str],
+) -> None:
+    url = scratch["migrated"]
+    _alembic(url, "upgrade", SUGGESTION_PREVIOUS)
+    engine = create_async_engine(url)
+    try:
+        user_id = uuid.uuid4()
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO users (id, email, hashed_password, ai_settings, is_deleted, created_at, updated_at) "
+                    "VALUES (:id, 'guess@example.com', 'x', '{}', false, now(), now())"
+                ),
+                {"id": user_id},
+            )
+            for key, code, type_, (nature, suggested), *_after in STATEMENT_ROWS:
+                await conn.execute(
+                    text(
+                        "INSERT INTO accounts (id, user_id, name, code, type, currency, is_active, is_system, "
+                        "description, nature, suggested_nature, created_at, updated_at) VALUES (:id, :user_id, :key, "
+                        ":code, :type, 'SGD', true, false, :key, CAST(:nature AS account_nature_enum), "
+                        "CAST(:suggested AS account_nature_enum), now(), now())"
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "user_id": user_id,
+                        "key": key,
+                        "code": code,
+                        "type": type_,
+                        "nature": nature,
+                        "suggested": suggested,
+                    },
+                )
+
+        _alembic(url, "upgrade", SUGGESTION_REVISION)
+        assert await _backfilled(engine) == {row[0]: row[4] for row in STATEMENT_ROWS}
+
+        _alembic(url, "downgrade", SUGGESTION_PREVIOUS)
+        assert await _backfilled(engine) == {row[0]: row[5] for row in STATEMENT_ROWS}
+
+        _alembic(url, "upgrade", SUGGESTION_REVISION)
+        assert await _backfilled(engine) == {row[0]: row[4] for row in STATEMENT_ROWS}
+    finally:
+        await engine.dispose()

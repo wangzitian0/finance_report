@@ -170,6 +170,16 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
         Decimal("400"),
         Decimal("1400"),
     )
+    # Bank or card was a heuristic, so the statement's own account waits for its owner before the package is
+    # trusted (#3508): the package names it, the account list shows the suggestion, and a confirmation clears it.
+    [own] = [a for a in (await client.get("/accounts")).json()["items"] if a["id"] == str(statement.account_id)]
+    assert (own["nature"], own["suggested_nature"]) == (None, "cash")
+    blockers = (await client.get("/reports/package", params=query)).json()["readiness"]["blockers"]
+    assert [(b["code"], b["count"], own["name"] in b["reason"]) for b in blockers] == [
+        ("account_nature_unclassified", 1, True)
+    ]
+    confirmed = await client.put(f"/accounts/{own['id']}", json={"nature": own["suggested_nature"]})
+    assert confirmed.status_code == 200, confirmed.text
     frozen = (await client.post("/reports/package/snapshots", json=query)).json()
     cats = {
         line["line_id"]: Decimal(line["amount"])
