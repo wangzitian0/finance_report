@@ -11,7 +11,7 @@ from collections.abc import Mapping
 import enum
 from types import MappingProxyType
 
-from src.ledger.base.vocabulary import AccountType
+from src.ledger.base.vocabulary import NON_CASH_ASSET_CODES, AccountType
 
 
 class AccountNature(str, enum.Enum):
@@ -109,4 +109,49 @@ def compatible_natures(nature: AccountNature) -> frozenset[AccountNature]:
     return _SECURITY_HOLDINGS if nature in _SECURITY_HOLDINGS else frozenset({nature})
 
 
-__all__ = ["ACCOUNT_TYPE_BY_NATURE", "SYSTEM_ONLY_NATURES", "AccountNature", "compatible_natures"]
+# The cash rule that the cash-flow statement applies when no statement names the cash accounts.
+# Migration ``0086_account_nature`` keeps its own copy.
+_STATEMENT_CASH_ACCOUNT_CODE = "AUTO-BANK"
+_CASH_CODE_PREFIXES = ("100", "101", "102", "CASH", "BANK")
+_CASH_NAME_KEYWORDS = ("cash", "bank", "checking", "savings", "money market", "petty cash")
+
+
+def looks_like_cash_account(*, name: str, code: str | None) -> bool:
+    """Whether the name or the code of an asset account reads as cash. A securities code contradicts both."""
+    normalized_code = (code or "").strip().upper()
+    if normalized_code in NON_CASH_ASSET_CODES:
+        return False
+    return (
+        code == _STATEMENT_CASH_ACCOUNT_CODE
+        or normalized_code.startswith(_CASH_CODE_PREFIXES)
+        or any(keyword in name.lower() for keyword in _CASH_NAME_KEYWORDS)
+    )
+
+
+def suggest_account_nature(
+    *, account_type: AccountType, name: str, code: str | None, custody_bound: bool = False
+) -> AccountNature | None:
+    """What code can guess about an account that nobody has classified. ``None`` when the evidence is weak.
+
+    ``custody_bound`` means that a bank or card statement of the account exists. A suggestion waits for a
+    person: it never becomes ``Account.nature``.
+    """
+    if account_type is AccountType.EQUITY:
+        return AccountNature.OWNER_EQUITY  # the only nature that a person can give an equity account
+    if (code or "").strip().upper() in NON_CASH_ASSET_CODES:
+        return None
+    if account_type is AccountType.ASSET and (custody_bound or looks_like_cash_account(name=name, code=code)):
+        return AccountNature.CASH
+    if account_type is AccountType.LIABILITY and custody_bound:
+        return AccountNature.CREDIT_CARD
+    return None
+
+
+__all__ = [
+    "ACCOUNT_TYPE_BY_NATURE",
+    "SYSTEM_ONLY_NATURES",
+    "AccountNature",
+    "compatible_natures",
+    "looks_like_cash_account",
+    "suggest_account_nature",
+]

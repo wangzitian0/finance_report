@@ -572,6 +572,7 @@ async def resolve_bank_custody(
     )
     db.add(binding)
     await db.flush()
+    await account_service.suggest_nature_of_bound_account(db, account.id)
     return BankCustodyAllocation(account, binding, created, True)
 
 

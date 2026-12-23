@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, text_digest
 from src.ledger import (
-    NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
@@ -24,6 +23,7 @@ from src.ledger import (
     has_unbacked_asset_cash_lines as _has_unbacked_asset_cash_lines,
     list_accounts_by_ids,
     list_cash_event_rows,
+    looks_like_cash_account,
 )
 from src.platform import require_base_currency
 from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME, PrefetchedFxRates
@@ -38,7 +38,6 @@ from src.reporting.extension._core import (
 from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money
 
 _PROCESSING_ACCOUNT = ProcessingAccount()
-_AUTO_BANK_ACCOUNT_CODE = "AUTO-BANK"
 
 CASH_FLOW_UNPROVEN_FALLBACK_TEXT = (
     "Cash-flow event classification or lineage is unproven and cannot authorize a package."
@@ -467,18 +466,11 @@ def _select_cash_account_ids(
     account_ids = {account.id for account in accounts}
     exact_selected_ids: set[UUID] = set()
     if cash_account_ids is None:
-        cash_code_prefixes = ("100", "101", "102", "CASH", "BANK")
-        keywords = ("cash", "bank", "checking", "savings", "money market", "petty cash")
         selected_ids = {
             account.id
             for account in accounts
             if account.type == AccountType.ASSET
-            and (getattr(account, "code", None) or "").strip().upper() not in NON_CASH_ASSET_CODES
-            and (
-                account.code == _AUTO_BANK_ACCOUNT_CODE
-                or (account.code is not None and account.code.strip().upper().startswith(cash_code_prefixes))
-                or any(kw in account.name.lower() for kw in keywords)
-            )
+            and looks_like_cash_account(name=account.name, code=getattr(account, "code", None))
         }
     else:
         selected_ids = {account_id for account_id in cash_account_ids if account_id in account_ids}

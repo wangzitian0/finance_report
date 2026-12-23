@@ -15,6 +15,7 @@ from src.ledger.base.nature import (
     SYSTEM_ONLY_NATURES,
     AccountNature,
     compatible_natures,
+    suggest_account_nature,
 )
 from src.ledger.base.validators import ValidationError
 from src.ledger.base.vocabulary import (
@@ -76,6 +77,28 @@ async def opening_balance_currencies(
     return currencies
 
 
+def _with_suggestion(account: Account) -> Account:
+    """Give a new account that nobody has classified the suggestion of code. It stays unclassified."""
+    if account.nature is None:
+        account.suggested_nature = suggest_account_nature(
+            account_type=account.type, name=account.name, code=account.code
+        )
+    return account
+
+
+async def suggest_nature_of_bound_account(db: AsyncSession, account_id: UUID) -> None:
+    """A statement was bound to this account. Suggest what that proves, unless the nature is confirmed."""
+    account = await db.get(Account, account_id)
+    if account is None or account.nature is not None:
+        return
+    suggestion = suggest_account_nature(
+        account_type=account.type, name=account.name, code=account.code, custody_bound=True
+    )
+    if suggestion is not None:
+        account.suggested_nature = suggestion
+        await db.flush()
+
+
 def _require_settable_nature(nature: AccountNature | None, account_type: AccountType) -> None:
     """Reject a nature that the caller of ``create_account`` or ``update_account`` cannot set."""
     if nature in SYSTEM_ONLY_NATURES:
@@ -104,7 +127,7 @@ async def create_account(
         description=account_data.description,
         nature=nature,
     )
-    db.add(account)
+    db.add(_with_suggestion(account))
     await db.flush()
     await db.refresh(account)
     return account
@@ -141,7 +164,7 @@ async def find_or_create_account(
     await db.execute(_ACCOUNT_CREATION_LOCK, {"key": f"account-creation:{user_id}"})
     account = await find(db)
     if account is None:
-        account = build()
+        account = _with_suggestion(build())
         db.add(account)
         await db.flush()
         await db.refresh(account)
@@ -169,7 +192,7 @@ async def _ensure_in_own_transaction(
             return False
         await own.execute(_ACCOUNT_CREATION_LOCK, {"key": f"account-creation:{user_id}"})
         if await find(own) is None:
-            own.add(build())
+            own.add(_with_suggestion(build()))
             await own.flush()
         return True
 

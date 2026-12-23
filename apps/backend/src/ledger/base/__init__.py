@@ -10,7 +10,12 @@ from __future__ import annotations
 from src.ledger.base.contribution import JournalLineContribution, ResolvedJournalContribution
 from src.ledger.base.decision_anchor import DecisionAnchor, DecisionAnchorError, journal_command_target
 from src.ledger.base.memo import fit_journal_memo
-from src.ledger.base.nature import ACCOUNT_TYPE_BY_NATURE, AccountNature
+from src.ledger.base.nature import (
+    ACCOUNT_TYPE_BY_NATURE,
+    AccountNature,
+    looks_like_cash_account,
+    suggest_account_nature,
+)
 from src.ledger.base.opening import OpeningPosition
 from src.ledger.base.read_models import (
     AccountBalanceAggregateRow,
@@ -146,6 +151,8 @@ __all__ = [
     "fit_journal_memo",
     "general_account_name",
     "journal_command_target",
+    "looks_like_cash_account",
+    "suggest_account_nature",
     "validate_fx_rates",
     "validate_journal_balance",
     "validate_journal_line_amount",
