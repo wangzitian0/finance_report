@@ -22,7 +22,7 @@ from src.reconciliation.base.errors import (
     MatchNotFoundError,
     ReconciliationError,
     ReviewedDispositionError,
-    SplitEntryCorrectionError,
+    SharedEntryCorrectionError,
     UnresolvedConsistencyChecksError,
 )
 from src.reconciliation.base.prompts import (
@@ -63,7 +63,7 @@ __all__ = [
     "ReviewedDispositionLeg",
     "ReviewedSplitCommand",
     "RuleType",
-    "SplitEntryCorrectionError",
+    "SharedEntryCorrectionError",
     "UnresolvedConsistencyChecksError",
     "build_reconciliation_prompt",
     "detect_transfer_pattern",

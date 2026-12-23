@@ -688,6 +688,6 @@ async def test_one_category_cannot_replace_a_split_entry(client: AsyncClient, db
     )
 
     assert response.status_code == 409, response.text
-    assert "split over several accounts" in response.json()["detail"]
+    assert "Void the entry in the journal" in response.json()["detail"]
     assert await _live_entries(db) == before
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")

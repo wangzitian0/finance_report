@@ -11,7 +11,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -536,3 +536,148 @@ async def test_an_approval_waits_for_a_matching_run_that_started_first(
     response = await approval
     assert response.status_code == 200, response.text
     assert (await _balances(client))["DBS Savings"] == Decimal("4000.00")  # the payment, once
+
+
+async def _correct_category(client: AsyncClient, row: str, category: str) -> Response:
+    return await client.post("/statements/corrections", json={"transaction_id": row, "corrected_category": category})
+
+
+async def _transfer_on_both_statements(client: AsyncClient) -> tuple[dict[str, str], str, str]:
+    """A hand-recorded transfer of 100.00 that the statements of both accounts show, matched and approved."""
+    books = await _books(client)
+    await _manual_entry(client, books, [("DEBIT", "ocbc", "100.00"), ("CREDIT", "dbs", "100.00")])
+    dbs = await _statement_of(client, books["dbs"], "5000.00", "4900.00", [("2026-05-08", MEMO, "100.00", "")])
+    ocbc = await _statement_of(client, books["ocbc"], "0.00", "100.00", [("2026-05-08", MEMO, "", "100.00")])
+    await _run_matching(client)
+    for statement in (dbs, ocbc):
+        approved = await _approve(client, statement)
+        assert approved.status_code == 200, approved.text
+    [paying] = (await _row_ids(client, dbs)).values()
+    [receiving] = (await _row_ids(client, ocbc)).values()
+    return books, paying, receiving
+
+
+async def _repayment_on_both_statements(client: AsyncClient) -> tuple[dict[str, str], str, str]:
+    """A card repayment booked from the bank statement and matched by the card statement's receipt."""
+    books = await _paid_from_dbs_in_parts_of_one(client)
+    card = await _statement_of(client, books["card"], "0.00", "1000.00", [("2026-05-08", "RECEIVED", "", "1000.00")])
+    await _run_matching(client)
+    for suggestion in (await _get(client, "/reconciliation/pending"))["items"]:
+        accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+        assert accepted.status_code == 200, accepted.text
+    approved = await _approve(client, card)
+    assert approved.status_code == 200, approved.text
+    [dbs] = [s["id"] for s in (await _get(client, "/statements"))["items"] if s["account_id"] == books["dbs"]]
+    [paying] = (await _row_ids(client, dbs)).values()
+    [receiving] = (await _row_ids(client, card)).values()
+    return books, paying, receiving
+
+
+async def _paid_from_dbs_in_parts_of_one(client: AsyncClient) -> dict[str, str]:
+    books = await _books(client)
+    statement = await _statement_of(
+        client, books["dbs"], "5000.00", "4000.00", [("2026-05-08", "CARD PAYMENT", "1000.00", "")]
+    )
+    [row] = (await _row_ids(client, statement)).values()
+    reviewed = await client.post(
+        f"/reconciliation/unmatched/{row}/reviewed-dispositions",
+        json={"intent": "card_repayment", "counter_account_id": books["card"], "rationale": "Bank advice"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    approved = await _approve(client, statement)
+    assert approved.status_code == 200, approved.text
+    return books
+
+
+@pytest.mark.parametrize(
+    "setup", [_transfer_on_both_statements, _repayment_on_both_statements], ids=["hand-transfer", "card-repayment"]
+)
+@pytest.mark.parametrize("side", ["paying", "receiving"])
+async def test_a_correction_does_not_void_an_entry_that_is_also_another_row(client: AsyncClient, setup, side) -> None:
+    """Voiding it would take the money off the other account, whose row would stay matched to a void entry."""
+    _books_of_it, paying, receiving = await setup(client)
+    row, category = (paying, "OTHER_EXPENSE") if side == "paying" else (receiving, "OTHER_INCOME")
+    balances, statuses = await _balances(client), await _entry_statuses(client)
+
+    refused = await _correct_category(client, row, category)
+
+    assert refused.status_code == 409, refused.text
+    assert "Void the entry in the journal" in refused.json()["detail"]
+    assert (await _balances(client), await _entry_statuses(client)) == (balances, statuses)
+    # The way out that the message names. The entry under test is the one that is not the bank's opening balance.
+    [entry] = [
+        e
+        for e in (await _get(client, "/journal-entries"))["items"]
+        if e["status"] != "void" and all(Decimal(line["amount"]) != Decimal("5000.00") for line in e["lines"])
+    ]
+    voided = await client.post(f"/journal-entries/{entry['id']}/voidings", json={"reason": "Not a transfer"})
+    assert voided.status_code == 200, voided.text
+    corrected = await _correct_category(client, row, category)
+    assert corrected.status_code == 201, corrected.text
+
+
+@pytest.mark.parametrize("matched_first", [True, False], ids=["after-matching", "without-matching"])
+async def test_an_overlapping_statement_is_refused_before_anything_is_posted(
+    client: AsyncClient, matched_first: bool
+) -> None:
+    """The same purchase under another description. Posting it and then plugging the gap would hide it."""
+    books = await _books(client)
+    first = await _statement_of(
+        client, books["dbs"], "1000.00", "950.00", [("2026-05-25", "NTUC FAIRPRICE", "50.00", "")]
+    )
+    approved = await _approve(client, first, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    export = _bank_csv(
+        "2026-05-20", "2026-06-30", "1000.00", "950.00", [("2026-05-25", "NTUC FAIRPRICE #12", "50.00", "")]
+    )
+    again = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
+    if matched_first:
+        await _run_matching(client)
+    balances, statuses = await _balances(client), await _entry_statuses(client)
+
+    refused = await _approve(client, again, auto_fill_default_categories=True)
+
+    assert refused.status_code == 400, refused.text
+    assert "overlaps an approved statement" in refused.json()["detail"]
+    assert (await _balances(client), await _entry_statuses(client)) == (balances, statuses)
+
+
+async def test_the_matching_run_does_not_post_an_overlapping_row_again_as_a_transfer(client: AsyncClient) -> None:
+    """The payee reads like a transfer. The entry that the first statement posted is this row, not its second leg."""
+    books = await _books(client)
+    first = await _statement_of(client, books["dbs"], "1000.00", "950.00", [("2026-05-25", "FAST NTUC", "50.00", "")])
+    approved = await _approve(client, first, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    export = _bank_csv("2026-05-20", "2026-06-30", "1000.00", "950.00", [("2026-05-25", "FAST NTUC #12", "50.00", "")])
+    await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
+    balances, statuses = await _balances(client), await _entry_statuses(client)
+
+    await _run_matching(client)
+
+    assert await _balances(client) == balances
+    assert len(await _entry_statuses(client)) == len(statuses)
+
+
+async def test_a_voided_row_that_was_typed_in_by_hand_since_is_that_entry(client: AsyncClient) -> None:
+    """The person replaces a wrong posting with their own entry. Approval takes the row for it and holds nothing."""
+    books = await _books(client)
+    statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
+    [row] = (await _row_ids(client, statement)).values()
+    reviewed = await client.post(
+        f"/reconciliation/unmatched/{row}/reviewed-dispositions",
+        json={"intent": "expense", "counter_account_id": books["fees"], "category": "Bank Fees", "rationale": "Guess"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    voided = await client.post(f"/journal-entries/{reviewed.json()['id']}/voidings", json={"reason": "It was rent"})
+    assert voided.status_code == 200, voided.text
+    await _manual_entry(client, books, PAID_FROM_DBS)
+
+    approved = await _approve(client, statement, auto_fill_default_categories=True)
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Office Rent"], balances["Bank Fees"]) == (
+        Decimal("4000.00"),
+        Decimal("1000.00"),
+        Decimal("0"),
+    )

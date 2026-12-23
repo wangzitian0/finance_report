@@ -17,7 +17,9 @@ class EntryClaims:
     """Account sides already held, keyed by entry id.
 
     ``matched`` holds the accounts of the rows with a live journal match, where ``None`` is a row with no known
-    account. ``posted_from`` is the row that the entry was posted from and its account: it needs no match.
+    account. ``posted_from`` is the row that the entry was posted from and its account. It has no match of its own,
+    so it keeps its side once another row's match shares the entry. An entry that no match holds is open to any row:
+    a row of an overlapping statement can be that very money under another description.
     """
 
     matched: dict[str, set[UUID | None]] = field(default_factory=dict)
@@ -29,11 +31,11 @@ class EntryClaims:
         if account_id is None:
             # With no account there is no side to compare, so the row needs an entry that no match holds.
             return not held
+        if not held:
+            return True
         source = self.posted_from.get(str(entry.id))
         if source is not None and source[1] == account_id and source[0] != txn_id:
             return False
-        if not held:
-            return True
         moved = {line.account_id for line in entry.lines}
         # A holder with no account, or on an account that the entry does not move, holds the whole entry.
         return all(holder is not None and holder != account_id and holder in moved for holder in held)

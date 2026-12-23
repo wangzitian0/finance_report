@@ -50,6 +50,7 @@ from src.extraction import (
     posted_entry_txn_ids,
     resolve_statement_transactions,
     statement_disposition_policy_for_user,
+    validate_statement_period_unique,
 )
 from src.identity import get_effective_base_currency
 from src.ledger import (
@@ -351,10 +352,11 @@ async def auto_fill_default_statement_dispositions(
     # A matching run takes its lock and then the rows. Take it before the rows are read or locked: after a run that
     # is under way, this reads what the run decided, and holds no row that the run waits for.
     await acquire_matching_run_lock(db, user_id=user_id)
+    # A row that an overlapping statement posted already can read differently here. Posting it again, then booking the
+    # gap that makes, would hide the double. Refuse the period before anything is posted.
+    if statement.account_id and statement.currency and statement.period_start and statement.period_end:
+        await validate_statement_period_unique(db, statement, user_id, statement.account_id)
     unmatched_txns = await _list_statement_unmatched_txns(db, statement, user_id)
-    # Only a person's decision posts a row that a void released: a default category would be a guess.
-    released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
-    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in released]
     if not unmatched_txns:
         return 0
 
@@ -376,7 +378,10 @@ async def auto_fill_default_statement_dispositions(
     if await rows_awaiting_a_match_decision(db, user_id, statement_txn_ids):
         return 0
     found = {match.atomic_txn_id for match in matched}
-    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found]
+    # Only a person's decision posts a row that a void released: a default category would be a guess. The comparison
+    # above still reads it, because the person's own entry may be what replaced the voided one.
+    released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found | released]
     if not unmatched_txns:
         return 0
     txn_ids = [txn.id for txn in unmatched_txns]
