@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import AccountType, JournalEntryStatus, calculate_account_balance, list_opening_positions
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
@@ -536,43 +537,106 @@ async def _two_rows_in_review(db: AsyncSession, user_id, file_hash: str) -> tupl
     return ids
 
 
-@pytest.mark.parametrize("split", [False, True], ids=["one-account", "split"])
-async def test_auto_fill_posts_a_statement_whose_reviewed_row_was_voided(client: AsyncClient, db, test_user, split):
+async def _every_entry(db: AsyncSession, user_id) -> list[tuple]:
+    """All journal entries of the user as (source row, status, is a void reversal)."""
+    await db.rollback()
+    rows = await db.execute(
+        select(JournalEntry.source_id, JournalEntry.status, JournalEntry.memo.startswith("VOID:")).where(
+            JournalEntry.user_id == user_id
+        )
+    )
+    return sorted(((source_id, status.value, reversal) for source_id, status, reversal in rows), key=str)
+
+
+async def _nonzero_balances(db: AsyncSession, user_id) -> dict[str, Decimal]:
+    await db.rollback()
+    accounts = (await db.execute(select(Account.id, Account.name).where(Account.user_id == user_id))).all()
+    balances = {name: await calculate_account_balance(db, account_id, user_id) for account_id, name in accounts}
+    return {name: balance for name, balance in balances.items() if balance}
+
+
+@pytest.mark.parametrize("decided", ["one-account", "split", "split-of-a-categorised-row"])
+async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, db, test_user, decided):
+    """Default categories would replace the person's void with a guess. The other rows still post."""
     user_id = test_user.id
-    bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{split}")
+    _bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{decided}")
+    cafe_id = await db.scalar(select(AtomicTransaction.id).where(AtomicTransaction.description == "Cafe"))
+    if decided == "split-of-a-categorised-row":
+        # The row also carries a category, which the approval on its own would post.
+        await _correct(client, txn_id, "DINING")
     decision = (
-        {
+        {"intent": "expense", "counter_account_id": dining, "category": "Dining", "rationale": "Receipt"}
+        if decided == "one-account"
+        else {
             "rationale": "Receipt",
             "legs": [
                 {"account_id": dining, "intent": "expense", "amount": "20.00", "category": "Dining"},
                 {"account_id": travel, "intent": "expense", "amount": "10.00", "category": "Travel"},
             ],
         }
-        if split
-        else {"intent": "expense", "counter_account_id": dining, "category": "Dining", "rationale": "Receipt"}
     )
     reviewed = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)
     assert reviewed.status_code == 200, reviewed.text
     await _void(client, reviewed.json()["id"])
+    held = await client.post(f"/statements/{statement_id}/approvals", json=AUTO_FILL)
 
+    assert held.status_code == 409, held.text
+    review = (await client.get(f"/statements/{statement_id}/review")).json()
+    assert (review["status"], review["validation_error"]) == (
+        "parsed",
+        "Economic review required: voided_transaction_needs_decision",
+    )
+    unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
+    assert [row["id"] for row in unmatched] == [str(txn_id)]
+    # The other row is booked. No entry books the voided row, and no opening balance or gap adjustment does.
+    entries = await _every_entry(db, user_id)
+    reversal_source = next(source for source, _status, reversal in entries if reversal)
+    assert entries == sorted(
+        [(cafe_id, "posted", False), (txn_id, "void", False), (reversal_source, "posted", True)], key=str
+    )
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("-12.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+    }
+
+    # The person decides the row again, and the same approval then completes.
+    again = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)
+    assert again.status_code == 200, again.text
     await _approve_with_auto_fill(client, statement_id)
 
-    assert len(await _live_entries(db, JournalEntry.source_id == txn_id)) == 1
-    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("58.00")
+    assert (await client.get(f"/statements/{statement_id}/review")).json()["validation_error"] is None
+    spent = (
+        {"Dining": Decimal("30.00")}
+        if decided == "one-account"
+        else {"Dining": Decimal("20.00"), "Travel": Decimal("10.00")}
+    )
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("58.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+        "Opening Balance Equity": Decimal("100.00"),
+        **spent,
+    }
 
 
 async def test_a_repeated_auto_fill_approval_posts_no_voided_row(client: AsyncClient, db, test_user):
     """The same approval twice: the person voided a row in between, and the second one leaves it out."""
     user_id = test_user.id
-    bank_id, statement_id, txn_id, _ = await _two_rows_in_review(db, user_id, "hash_fill_twice")
+    _bank_id, statement_id, txn_id, _ = await _two_rows_in_review(db, user_id, "hash_fill_twice")
     await _approve_with_auto_fill(client, statement_id)
     [(entry_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
     await _void(client, entry_id)
+    before = await _every_entry(db, user_id)
 
     await _approve_with_auto_fill(client, statement_id)
 
-    assert await _live_entries(db, JournalEntry.source_id == txn_id) == []
-    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("88.00")
+    assert await _every_entry(db, user_id) == before
+    assert await _nonzero_balances(db, user_id) == {
+        "Fill Bank": Decimal("88.00"),
+        "General Expense (SGD)": Decimal("12.00"),
+        "Opening Balance Equity": Decimal("100.00"),
+    }
+    unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
+    assert [row["id"] for row in unmatched] == [str(txn_id)]
 
 
 @pytest.mark.parametrize(

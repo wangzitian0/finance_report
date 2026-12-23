@@ -58,7 +58,6 @@ from src.ledger import (
     account_service,
     ledger_trace_policy_registry,
     list_accounts_by_ids,
-    list_voided_source_ids,
 )
 from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
@@ -344,10 +343,9 @@ async def auto_fill_default_statement_dispositions(
     if active_run is not None:
         raise ActiveRunExists(active_run.id)
     unmatched_txns = await _list_statement_unmatched_txns(db, statement, user_id)
-    # A repeated approval posts no row that a void released, with default categories or without them.
-    if statement.status == BankStatementStatus.APPROVED:
-        released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
-        unmatched_txns = [txn for txn in unmatched_txns if txn.id not in released]
+    # Only a person's decision posts a row that a void released: a default category would be a guess.
+    released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in released]
     if not unmatched_txns:
         return 0
 
@@ -555,38 +553,31 @@ async def auto_fill_default_statement_dispositions(
         existing_decisions = await repo.current_decisions(
             scope, [item.trace_bundle[3].lineage for item in planned_items]
         )
-        recorded: dict[UUID, TraceRecord] = {}
         for item in planned_items:
             current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
-            if current_decision is None:
-                continue
-            parents = await repo.get_many(scope, current_decision.parent_ids)
-            manual_observation = next(
-                (
-                    parent
-                    for parent in parents.values()
-                    if parent.assertion.kind == "economic_intent" and parent.authority.provenance == "manual"
-                ),
-                None,
-            )
-            if manual_observation is not None:
-                recorded[item.txn.id] = manual_observation
-
-        # A voided row can be decided again, with the same answer or another one. A recorded decision binds a row
-        # only while its entry is live, or while nothing was ever posted from it.
-        live = await posted_entry_txn_ids(db, user_id, list(recorded))
-        voided = await list_voided_source_ids(db, user_id=user_id, source_ids=list(recorded.keys() - live))
-        for item in planned_items:
-            manual_observation = recorded.get(item.txn.id)
-            if manual_observation is not None and item.txn.id not in voided:
-                if manual_observation.evidence_manifest_digest != item.trace_bundle[0].evidence_manifest_digest:
-                    raise ReviewedDispositionError(
-                        "Reviewed disposition is incompatible with the already-recorded decision"
-                    )
-                if item.txn.id in live:
+            if current_decision is not None:
+                parents = await repo.get_many(scope, current_decision.parent_ids)
+                manual_observation = next(
+                    (
+                        parent
+                        for parent in parents.values()
+                        if parent.assertion.kind == "economic_intent" and parent.authority.provenance == "manual"
+                    ),
+                    None,
+                )
+                if manual_observation is not None:
+                    if manual_observation.evidence_manifest_digest != item.trace_bundle[0].evidence_manifest_digest:
+                        raise ReviewedDispositionError(
+                            "Reviewed disposition is incompatible with the already-recorded decision"
+                        )
                     idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
                     continue
             new_items.append(item)
+
+        if idempotent_settlements:
+            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
+            if len(existing_idem) != len(idempotent_settlements):
+                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
 
         if new_items:
             new_txn_ids = [item.txn.id for item in new_items]

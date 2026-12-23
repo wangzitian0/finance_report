@@ -389,20 +389,6 @@ async def list_non_void_anchored_source_ids(
     return [entry.source_id for entry in rows if entry.source_id is not None]
 
 
-async def list_voided_source_ids(db: AsyncSession, *, user_id: UUID, source_ids: Collection[UUID]) -> set[UUID]:
-    """Return the ``source_ids`` that have a void journal entry."""
-    if not source_ids:
-        return set()
-    rows = await db.scalars(
-        select(JournalEntry.source_id).where(
-            JournalEntry.user_id == user_id,
-            JournalEntry.source_id.in_(source_ids),
-            JournalEntry.status == JournalEntryStatus.VOID,
-        )
-    )
-    return {source_id for source_id in rows if source_id is not None}
-
-
 async def list_legacy_unproven_statement_source_ids(
     db: AsyncSession,
     *,
@@ -946,7 +932,6 @@ async def lock_legacy_unproven_source_entry(
 
 
 __all__ = [
-    "list_voided_source_ids",
     "CHAIN_RETIRED_VOID_REASON",
     "CHAIN_SUPERSEDED_VOID_REASON",
     "OPENING_SUPERSEDED_VOID_REASON",
