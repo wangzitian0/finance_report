@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import NatureSelect from "@/components/accounts/NatureSelect";
 import { DetailDialog, Sheet } from "@/components/ui/Overlay";
-import { type AccountNature, preselectedNature, systemNatureLabel } from "@/lib/accountNature";
+import { type AccountNature, natureOptions, preselectedNature, systemNatureLabel } from "@/lib/accountNature";
 import { apiOperation } from "@/lib/api";
 import { formatCurrencyLocale } from "@/lib/audit/money";
 import { Account } from "@/lib/types";
@@ -58,6 +58,11 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
   });
   const createType = createForm.watch("type");
   const systemNature = systemNatureLabel(editAccount?.nature);
+  // A suggestion is shown, never filled in: saving an unrelated change must not confirm it.
+  const suggestion =
+    editAccount && !editAccount.nature
+      ? natureOptions(editAccount.type).find((option) => option.value === preselectedNature(editAccount))
+      : undefined;
 
   const editForm = useForm<EditAccountForm>({
     resolver: zodResolver(editAccountSchema),
@@ -65,7 +70,7 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
       name: editAccount?.name ?? "",
       code: editAccount?.code ?? "",
       is_active: editAccount?.is_active ?? true,
-      nature: editAccount ? preselectedNature(editAccount) : "",
+      nature: editAccount?.nature ?? "",
     },
   });
 
@@ -131,8 +136,13 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
             <div>
               <label htmlFor="edit-account-nature" className="block text-sm font-medium mb-1.5">What is this account?</label>
               <NatureSelect id="edit-account-nature" accountType={editAccount.type} {...editForm.register("nature")} />
-              {!editAccount.nature && preselectedNature(editAccount) && (
-                <p className="text-xs text-muted mt-1">Suggested. Saving confirms it.</p>
+              {suggestion && (
+                <p className="text-xs text-muted mt-1">
+                  Suggested: {suggestion.label}.{" "}
+                  <button type="button" className="underline" onClick={() => editForm.setValue("nature", suggestion.value)}>
+                    Use suggestion
+                  </button>
+                </p>
               )}
             </div>
           )}

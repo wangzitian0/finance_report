@@ -91,12 +91,29 @@ describe("the account form", () => {
     );
   });
 
-  it("pre-selects the suggestion and saves it only when the person saves", async () => {
+  it("shows the suggestion, and a save that did not take it confirms nothing", async () => {
     api.mockResolvedValue(SAVINGS as never);
     open({ editAccount: SAVINGS });
 
+    expect(screen.getByLabelText(QUESTION)).toHaveValue("");
+    expect(screen.getByText(/Suggested: Bank account or cash/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(UPDATE, {
+        path: { account_id: "a1" },
+        body: { name: "DBS Savings", code: null, is_active: true },
+      }),
+    );
+    expect(Object.keys((updates()[0][1] as { body: object }).body)).toHaveLength(3);
+  });
+
+  it("confirms the suggestion when the person takes it and saves", async () => {
+    api.mockResolvedValue(SAVINGS as never);
+    open({ editAccount: SAVINGS });
+
+    fireEvent.click(screen.getByRole("button", { name: "Use suggestion" }));
     expect(screen.getByLabelText(QUESTION)).toHaveValue("cash");
-    expect(screen.getByText(/Suggested\. Saving confirms it\./)).toBeInTheDocument();
     expect(api).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
