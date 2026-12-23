@@ -344,14 +344,15 @@ async def auto_fill_default_statement_dispositions(
     active_run = await get_active_run(db, statement.id)
     if active_run is not None:
         raise ActiveRunExists(active_run.id)
+    # A matching run takes its lock and then the rows. Take it before the rows are read or locked: after a run that
+    # is under way, this reads what the run decided, and holds no row that the run waits for.
+    await acquire_matching_run_lock(db, user_id=user_id)
     unmatched_txns = await _list_statement_unmatched_txns(db, statement, user_id)
     if not unmatched_txns:
         return 0
 
     # Global #3055 lock order step 1b & 2: additional StatementSummary rows -> AtomicTransaction in UUID order.
     await lock_effective_transactions_statements_many(db, user_id, unmatched_txns)
-    # A matching run takes its lock and then the rows. Take it here before the rows, or the two can deadlock.
-    await acquire_matching_run_lock(db, user_id=user_id)
     txn_ids = [txn.id for txn in unmatched_txns]
     locked_txns = await lock_effective_atomic_transactions(db, user_id, txn_ids)
     unmatched_txns = [locked_txns[txn.id] for txn in unmatched_txns if txn.id in locked_txns]

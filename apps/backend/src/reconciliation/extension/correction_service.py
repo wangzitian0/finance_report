@@ -31,7 +31,6 @@ from src.ledger import (
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
-from src.reconciliation.extension.matching import acquire_matching_run_lock
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.correction import CorrectionLog
@@ -77,11 +76,8 @@ async def record_correction(
         if await get_owned_account_or_none(db, user_id=user_id, account_id=corrected_account_id) is None:
             raise ResourceNotFoundError(f"Account {corrected_account_id} not found")
 
-    # Lock StatementSummary -> matching run -> AtomicTransaction -> ClassificationRule/TransactionClassification ->
-    # Account (#3055). A correction of an approved statement posts again, and posting compares with the books; a
-    # matching run takes its lock and then the rows.
+    # Lock StatementSummary -> AtomicTransaction -> ClassificationRule/TransactionClassification -> Account (#3055).
     statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
-    await acquire_matching_run_lock(db, user_id=user_id)
     await lock_atomic_transaction(db, transaction_id, user_id=user_id)
 
     from src.reconciliation.extension.transaction_classification import (

@@ -364,28 +364,15 @@ async def accepted_transfer_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -
 
 
 async def statement_account_ids(
-    db: AsyncSession,
-    transactions: Sequence[AtomicTransactionView],
-    *,
-    user_id: UUID,
-    older_than_statement: bool = False,
+    db: AsyncSession, transactions: Sequence[AtomicTransactionView], *, user_id: UUID
 ) -> dict[UUID, UUID]:
-    """The account of each row's statement, where that account holds the row's currency.
-
-    ``older_than_statement`` keeps only accounts that were in the books when the statement arrived.
-    """
-    accounts = await resolve_custody_accounts_for_transactions(
-        db, transactions, user_id=user_id, older_than_statement=older_than_statement
-    )
+    """The account of each row's statement, where that account holds the row's currency."""
+    accounts = await resolve_custody_accounts_for_transactions(db, transactions, user_id=user_id)
     return {
         txn.id: account.id
         for txn in transactions
         if (account := accounts.get(txn.id)) is not None and account.currency.upper() == txn.currency.upper()
     }
-
-
-# A score that no candidate reaches: what is found under this threshold is only ever a suggestion.
-_NEVER = 10**6
 
 
 def _candidates_by_date(
@@ -425,11 +412,8 @@ async def match_rows_with_hand_entries(
 
     The system posts a statement row only after this. It is the matching run's own comparison, limited to these rows
     and hand-recorded entries, with no model call: an auto-accepted match covers its row, and a suggestion holds the
-    approval. A row that has a match already, a rejected one too, has had its answer.
-
-    A statement's account that was made after the statement arrived, by the approval itself for one, cannot rule out
-    the entries of other accounts: a row that its account leaves unmatched is compared with all of them, and what
-    is found there is only ever a suggestion.
+    approval. A row that has a match already, a rejected one too, has had its answer. A row is compared only with
+    entries that move the account it will be posted to; a row whose account is not known yet is not compared.
     """
     if not transactions:
         return []
@@ -444,7 +428,8 @@ async def match_rows_with_hand_entries(
     await acquire_matching_run_lock(db, user_id=user_id)
     entries = await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED)
     answered = await repo.transactions_with_a_match([txn.id for txn in transactions])
-    rows = [txn for txn in transactions if txn.id not in answered]
+    account_ids = await statement_account_ids(db, transactions, user_id=user_id)
+    rows = [txn for txn in transactions if txn.id in account_ids and txn.id not in answered]
     if not rows:
         return []
 
@@ -454,18 +439,9 @@ async def match_rows_with_hand_entries(
         entries_by_id={str(entry.id): entry for entry in entries},
         get_candidates_for_date=_candidates_by_date(entries, config),
         get_cached_pattern_score=_pattern_scores(db, config, user_id),
-        account_ids=await statement_account_ids(db, rows, user_id=user_id),
+        account_ids=account_ids,
     )
     matches = await _match_against_books(db, rows, set(), context, repo, user_id)
-
-    older = await statement_account_ids(db, rows, user_id=user_id, older_than_statement=True)
-    matched = {match.atomic_txn_id for match in matches}
-    under_a_new_account = [
-        txn for txn in rows if txn.id in context.account_ids and txn.id not in older and txn.id not in matched
-    ]
-    if under_a_new_account:
-        suggest_only = replace(context, config=replace(config, auto_accept=_NEVER), account_ids={})
-        matches += await _match_against_books(db, under_a_new_account, set(), suggest_only, repo, user_id)
     await db.flush()
     await sync_reconciliation_matches_journal_entry_links_batch(
         db, matches, user_id=user_id, known_candidates=context.entries_by_id

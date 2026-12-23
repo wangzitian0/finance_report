@@ -770,8 +770,13 @@ async def orchestrate_statement_disposition(
     post_named_transfers: NamedTransferPoster | None = None,
     fx_rate_provider: ExchangeRateLookup = get_exchange_rate,
     fx_rate_error: type[Exception] = PricingError,
+    compare_with_hand_entries: bool = True,
 ) -> StatementPostingOutcome:
-    """Reconciliation's unified disposition orchestrator for approved statements."""
+    """Reconciliation's unified disposition orchestrator for approved statements.
+
+    ``compare_with_hand_entries`` is False when a row that was booked before is posted again: whether it is a
+    hand-recorded payment was settled when it was first booked.
+    """
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
     txn_ids = [txn.id for txn in transactions]
@@ -807,7 +812,10 @@ async def orchestrate_statement_disposition(
     resolved_base_currency = require_base_currency(base_currency)
     # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
     # An accepted match covers its row; a suggestion holds the approval below.
-    await match_rows_with_hand_entries(db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency)
+    if compare_with_hand_entries:
+        await match_rows_with_hand_entries(
+            db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency
+        )
     transfer_txn_ids = await exclusions_fn(db, txn_ids)
     awaiting_decision = await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in txns_to_post])
     policy = await statement_disposition_policy_for_user(db, user_id)

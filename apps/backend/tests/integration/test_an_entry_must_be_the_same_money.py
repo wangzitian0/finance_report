@@ -362,9 +362,9 @@ async def test_an_approval_waits_for_a_matching_run_that_started_first(
                 assert not approval.done(), approval.result().text
                 await asyncio.sleep(0.05)
         [match] = await execute_matching(run, user_id=user_id, currency="SGD")  # the run claims the row
+        assert match.status == ReconciliationStatus.AUTO_ACCEPTED
         await run.commit()
 
     response = await approval
     assert response.status_code == 200, response.text
-    assert match.status == ReconciliationStatus.AUTO_ACCEPTED
     assert (await _balances(client))["DBS Savings"] == Decimal("4000.00")  # the payment, once
