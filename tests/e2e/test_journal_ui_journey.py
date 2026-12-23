@@ -36,7 +36,7 @@ async def _open_new_entry_modal(
     line2_amount: str,
 ) -> None:
     await setup_runner_page(
-        page, prefix, (("Operating Cash", "ASSET", "cash"), ("Owner Capital", "EQUITY", "owner_equity"))
+        page, prefix, (("Operating Cash", "ASSET"), ("Owner Capital", "EQUITY"))
     )
     await page.goto(get_url("/journal"), wait_until="domcontentloaded")
     assert "/login" not in page.url
@@ -114,7 +114,7 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     stmt_id = await setup_runner_page(
         page,
         "journal_void_lineage",
-        (("Operating Cash", "ASSET", "cash"), ("Owner Capital", "EQUITY", "owner_equity")),
+        (("Operating Cash", "ASSET"), ("Owner Capital", "EQUITY")),
         csv_bytes=generate_standard_operations_csv(),
     )
     async with httpx.AsyncClient(

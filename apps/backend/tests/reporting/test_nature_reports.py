@@ -3,16 +3,24 @@
 Every expected number in this module is worked out by hand from the ledger that the test posts.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import JournalEntrySourceType
 from src.extraction.orm.layer2 import AssetType, AtomicPosition
-from src.ledger import AccountNature, AccountType, Direction
+from src.ledger import (
+    AccountNature,
+    AccountType,
+    Direction,
+    post_journal_entry,
+    submit_manual_journal_entry,
+    submit_system_journal_entry,
+)
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.market_data import StockPrice
@@ -303,8 +311,10 @@ async def test_unclassified_accounts_block_readiness_and_never_fail(client, db: 
     package = await _package(client)
 
     blocker = next(b for b in package["readiness"]["blockers"] if b["code"] == "account_nature_unclassified")
-    assert (blocker["count"], blocker["action_href"]) == (4, "/settings?tab=accounts")
-    assert all(name in blocker["reason"] for name in ("Family gift", "Mystery box", "Odds and ends", "Old bank"))
+    assert (blocker["count"], blocker["action_href"]) == (3, "/settings?tab=accounts")
+    assert all(name in blocker["reason"] for name in ("Mystery box", "Odds and ends", "Old bank"))
+    # Owner capital is all a person can make of an equity account, so its missing nature moves nothing.
+    assert "Family gift" not in blocker["reason"]
     assert package["readiness"]["state"] == "blocked"
     # Equity without a nature is owner equity, not the FX translation adjustment.
     assert _amounts(package["sections"]["balance_sheet"], "equity") == {"equity.owner_equity": "1000.00"}
@@ -473,3 +483,119 @@ async def test_the_cash_flow_export_names_the_accounts_without_a_nature(client, 
     assert exported.status_code == 200, exported.text
     verification = next(line for line in exported.text.splitlines() if line.startswith("Verification,"))
     assert "accounts without a nature: Old bank" in verification
+
+
+async def _post(db: AsyncSession, user_id, day: int, memo: str, debit, credit, amount: str, **stated: Any) -> UUID:
+    """Post one anchored entry. ``category`` goes on the ``on`` line, ``source_type`` says who stated it."""
+    lines = [
+        {
+            "account_id": account.id,
+            "direction": direction,
+            "amount": Decimal(amount),
+            "currency": "SGD",
+            "tags": {"economic_category": stated["category"]} if account is stated.get("on") else None,
+        }
+        for account, direction in ((debit, Direction.DEBIT), (credit, Direction.CREDIT))
+    ]
+    source_type = stated.get("source_type", JournalEntrySourceType.MANUAL)
+    entry_date = date(2026, 3, 1) + timedelta(days=day - 1)
+    # A typed entry goes through the draft that the journal form creates, then is posted.
+    if source_type is JournalEntrySourceType.MANUAL:
+        draft = await submit_manual_journal_entry(
+            db,
+            user_id=user_id,
+            entry_date=entry_date,
+            memo=memo,
+            rationale=memo,
+            lines_data=lines,
+            base_currency="SGD",
+        )
+        return (await post_journal_entry(db, draft.id, user_id)).id
+    return (
+        await submit_system_journal_entry(
+            db,
+            user_id=user_id,
+            entry_date=entry_date,
+            memo=memo,
+            lines_data=lines,
+            base_currency="SGD",
+            operation=f"nature-{memo}",
+            source_type=source_type,
+        )
+    ).id
+
+
+async def test_a_choice_a_person_made_on_a_line_wins_over_the_nature(db: AsyncSession, test_user) -> None:
+    """The order is: what a person stated on the line, then the confirmed nature, then what a machine stated."""
+    bank, owed_to_me, bill, tax = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Owed to me", AccountType.ASSET, "SGD", _nature(AccountNature.RECEIVABLE)),
+        ("Bills", AccountType.LIABILITY, "SGD", _nature(AccountNature.OTHER_LIABILITY)),
+        ("Tax due", AccountType.LIABILITY, "SGD", _nature(AccountNature.TAX_PAYABLE)),
+    )
+    uid = test_user.id
+    confirmed, parsed = JournalEntrySourceType.USER_CONFIRMED, JournalEntrySourceType.AUTO_PARSED
+    principal: dict[str, Any] = {"category": "LOAN_PRINCIPAL", "on": tax}
+    settled: dict[str, Any] = {"category": "SETTLEMENT"}
+    entries = {
+        "collected, type chosen": await _post(db, uid, 1, "a", bank, owed_to_me, "500.00", on=owed_to_me, **settled),
+        "lent, no type": await _post(db, uid, 2, "b", owed_to_me, bank, "200.00"),
+        "bill paid, type chosen": await _post(db, uid, 3, "c", bill, bank, "45.00", on=bill, **settled),
+        "bill paid, no type": await _post(db, uid, 4, "d", bill, bank, "70.00"),
+        "principal a person confirmed": await _post(
+            db, uid, 5, "e", tax, bank, "30.00", source_type=confirmed, **principal
+        ),
+        "principal a machine read": await _post(db, uid, 6, "f", tax, bank, "20.00", source_type=parsed, **principal),
+    }
+    await db.commit()
+
+    report = await generate_cash_flow(
+        db, uid, start_date=date(2026, 3, 1), end_date=date(2026, 3, 31), currency="SGD", cash_account_ids={bank.id}
+    )
+
+    activities = {item["journal_entry_id"]: item["activity"] for item in report["event_lineage"]}
+    assert {name: activities[entry_id] for name, entry_id in entries.items()} == {
+        "collected, type chosen": "Operating",  # nature: Investing
+        "lent, no type": "Investing",
+        "bill paid, type chosen": "Operating",  # nature: Financing
+        "bill paid, no type": "Financing",
+        "principal a person confirmed": "Financing",  # nature: Operating
+        "principal a machine read": "Operating",  # the nature wins over what a machine stated
+    }
+
+
+async def test_a_line_with_a_category_needs_no_nature_on_its_account(client, db: AsyncSession, test_user) -> None:
+    """The category places the line and its cash, so only an account with a line without a category is named."""
+    bank, borrowing, pay = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Cost of borrowing", AccountType.EXPENSE),
+        ("Day job", AccountType.INCOME),
+    )
+    uid = test_user.id
+    # A line without a category before the period changes no amount of the period.
+    await _post(db, uid, -20, "old borrowing", borrowing, bank, "10.00")
+    await _post(db, uid, 5, "loan interest", borrowing, bank, "450.00", category="INTEREST_EXPENSE", on=borrowing)
+    await _post(db, uid, 6, "salary", bank, pay, "5000.00", category="SALARY", on=pay)
+    await db.commit()
+    await _choose(client, HK)
+
+    package = await _package(client)
+
+    codes = [blocker["code"] for blocker in package["readiness"]["blockers"]]
+    assert "account_nature_unclassified" not in codes
+    assert _amounts(package["sections"]["income_statement"], "expenses") == {"expenses.other": "450.00"}
+    summary = package["sections"]["cash_flow"]["summary"]
+    # Interest paid is financing under the HK standard, although nobody classified its account.
+    assert (summary["operating_activities"], summary["financing_activities"]) == ("5000.00", "-450.00")
+
+    await _post(db, uid, 7, "a bonus nobody categorized", bank, pay, "100.00")
+    await db.commit()
+    blocker = next(
+        b for b in (await _package(client))["readiness"]["blockers"] if b["code"] == "account_nature_unclassified"
+    )
+    assert blocker["count"] == 1
+    assert "Day job" in blocker["reason"] and "Cost of borrowing" not in blocker["reason"]

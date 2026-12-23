@@ -154,6 +154,38 @@ async def list_unclassified_accounts_with_activity(
     return [_to_account_view(row) for row in rows]
 
 
+async def list_line_categories(
+    db: AsyncSession, user_id: UUID, *, account_ids: Collection[UUID], start_date: date, end_date: date
+) -> list[tuple[UUID, str | None]]:
+    """The distinct (account, category) of the active lines of these accounts in a period.
+
+    A line states its category only on an anchored decision; without one the category is ``None``.
+    """
+    if not account_ids:
+        return []
+    category = case(
+        (
+            (JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED)
+            & JournalEntry.decision_anchor_id.is_not(None),
+            JournalLine.tags["economic_category"].astext,
+        ),
+        else_=None,
+    )
+    stmt = (
+        select(JournalLine.account_id, category)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalEntry.user_id == user_id,
+            JournalLine.account_id.in_(account_ids),
+            active_journal_entry_filter(JournalEntry),
+            JournalEntry.entry_date >= start_date,
+            JournalEntry.entry_date <= end_date,
+        )
+        .distinct()
+    )
+    return [(account_id, value) for account_id, value in (await db.execute(stmt)).all()]
+
+
 async def list_cash_eligible_asset_account_ids(db: AsyncSession, user_id: UUID) -> frozenset[UUID]:
     """Return active non-system asset account IDs excluding non-cash investment codes."""
     stmt = select(Account.id).where(

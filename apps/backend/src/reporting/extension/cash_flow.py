@@ -40,6 +40,7 @@ from src.reporting.extension._core import (
     _prefetch_fx_rates,
     _require_prefetched_rate,
 )
+from src.reporting.extension.category_nature import category_nature
 from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money
 from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 
@@ -191,14 +192,33 @@ class _CashEvent:
             return None
         return _EXPLICIT_EVENT_ACTIVITIES.get(event_type)
 
+    @property
+    def stated_by_person(self) -> bool:
+        """Whether a person typed the entry or confirmed what it says."""
+        return self.entry.source_type in (JournalEntrySourceType.MANUAL, JournalEntrySourceType.USER_CONFIRMED)
+
+    def _stated_activity(self, line: _LineFacts, account: AccountLike) -> CashActivity | None:
+        """What the event itself says about one counterpart line: the reviewed intent, then the line's category."""
+        if not self.has_authoritative_decision:
+            return None
+        for key, rules in (
+            (self.entry.reviewed_intent, _INTENT_ACTIVITIES),
+            (line.economic_category, _CATEGORY_ACTIVITIES),
+        ):
+            rule = rules.get(key or "")
+            if rule is not None and account.type in rule[1]:
+                return rule[0]
+        return None
+
     def _counterpart_activity(
         self, line: _LineFacts, account: AccountLike, framework_id: PersonalReportingFrameworkId
     ) -> CashActivity | None:
         """Activity of the cash that moved against one counterpart line, or None when nothing states it.
 
-        A confirmed nature decides it under the standard. Without one, equity that a person holds is financing
-        (owner capital is the only nature a person can give it), then the reviewed intent of the event decides,
-        then an income or expense line is operating, and a liability that an internal transfer paid is financing.
+        In this order: what a person stated on the line, the confirmed nature under the standard, then what a
+        machine stated. Without any of these, equity that a person holds is financing (owner capital is the only
+        nature a person can give it), an income or expense line follows the nature of its category and else is
+        operating, and a liability that an internal transfer paid is financing.
         """
         if account.type == AccountType.EQUITY and (
             # A system producer's equity line restates a balance. The reserve name also covers an adjustment that
@@ -209,20 +229,19 @@ class _CashEvent:
             or line.event_type in _STOCK_EVENT_TYPES
         ):
             return None
+        stated = self._stated_activity(line, account)
+        if stated is not None and self.stated_by_person:
+            return stated
         if account.nature is not None:
             return NATURE_PLACEMENTS[(account.nature, framework_id)].cash_flow_activity
         if account.type == AccountType.EQUITY:
             return "Financing"
-        if self.has_authoritative_decision:
-            for key, rules in (
-                (self.entry.reviewed_intent, _INTENT_ACTIVITIES),
-                (line.economic_category, _CATEGORY_ACTIVITIES),
-            ):
-                rule = rules.get(key or "")
-                if rule is not None and account.type in rule[1]:
-                    return rule[0]
+        if stated is not None:
+            return stated
         if account.type in (AccountType.INCOME, AccountType.EXPENSE):
-            return "Operating"
+            category = line.economic_category if self.has_authoritative_decision else None
+            nature = category_nature(category, account.type)
+            return NATURE_PLACEMENTS[(nature, framework_id)].cash_flow_activity if nature else "Operating"
         cash_event_types = {cash_line.event_type for cash_line, _account in self.cash_lines}
         if account.type == AccountType.LIABILITY and cash_event_types <= {"transfer_in", "transfer_out"}:
             return "Financing"

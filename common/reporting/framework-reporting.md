@@ -32,7 +32,7 @@ Covers across `recognition`, `measurement`, `classification`, `presentation`, an
 - **Balance sheet:** the confirmed nature of a ledger account decides its line. A manual valuation takes the nature of its component type (a property whose note carries `holding_intent: investment` is `investment_property`). The securities of a brokerage account are split by the asset type of each holding; the account totals are kept to the cent. A holding without an asset type keeps the securities line.
 - **Income statement:** a nature with its own line (interest and dividends received, investment gain, FX gain and loss, interest expense, investment fee, withholding tax, investment loss) wins over the transaction category. Operating and unclassified accounts keep the category line.
 - **Cash flow:** see the activity table in `readme.md`.
-- **No nature:** the line stays where the policy matrix puts it, equity goes to `equity.owner_equity`, and readiness shows `account_nature_unclassified`.
+- **No nature:** the line stays where the policy matrix puts it, equity goes to `equity.owner_equity`, and readiness shows `account_nature_unclassified` where the missing nature changes where an amount lands (`readme.md`).
 
 The standards differ in: the listed-securities line; investment property (HK-like has its own line, US-like shows manual private assets); interest and dividends received (US-like operating, HK-like investing); interest paid (US-like operating, HK-like financing). `FX_LOSS` shares the FX gain/loss line of the income section, so its amount is subtracted there.
 
