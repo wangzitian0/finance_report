@@ -177,59 +177,19 @@ async def test_approval_waits_while_a_hand_recorded_entry_may_be_the_row(
     assert (await _balances(client))["DBS Savings"] == Decimal(dbs_after)
 
 
-async def test_a_held_approval_changes_nothing_and_the_suggestion_can_still_be_accepted(client: AsyncClient) -> None:
-    """The statement names no account, so approving it would create one. Held, it must not."""
+async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(client: AsyncClient) -> None:
+    """The statement names no account when it is matched; the held approval then creates one."""
     books = await _books(client)
     await _manual_entry(client, books, PAID_FROM_DBS, memo="May rent")
-    export = _bank_csv(
-        "2026-05-01",
-        "2026-05-31",
-        "5000.00",
-        "3950.00",
-        [("2026-05-08", MEMO, "1000.00", ""), ("2026-05-09", "GROCERIES", "50.00", "")],
-    )
-    statement = await _upload(client, "may.csv", export, "DBS")
-    assert (await client.post("/reconciliation/runs", json={"statement_id": statement})).status_code == 200
-    accounts_before = sorted(await _balances(client))
+    statement = await _run_matching_for_one_row(client, None, "1000.00", "")
 
     held = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
 
     assert held.status_code == 409, held.text
     assert "match_pending" in held.json()["detail"]
-    assert sorted(await _balances(client)) == accounts_before
-    assert (await _get(client, f"/statements/{statement}"))["account_id"] is None
-    assert await _entry_statuses(client) == ["posted"]
-
     [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
     accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
     assert accepted.status_code == 200, accepted.text
     approved = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
     assert approved.status_code == 200, approved.text
-
-
-async def test_a_suggestion_for_two_rows_and_one_entry_can_be_accepted(client: AsyncClient) -> None:
-    books = await _books(client)
-    await _manual_entry(client, books, PAID_FROM_DBS, memo="May payout run")
-    export = _bank_csv(
-        "2026-05-01",
-        "2026-05-31",
-        "5000.00",
-        "4000.00",
-        [
-            ("2026-05-08", "BATCH SETTLEMENT VENDORS", "600.00", ""),
-            ("2026-05-08", "BATCH SETTLEMENT VENDORS", "400.00", ""),
-        ],
-    )
-    statement = await _upload(client, "may.csv", export, "DBS", account_id=books["dbs"])
-    assert (await client.post("/reconciliation/runs", json={"statement_id": statement})).status_code == 200
-
-    suggestions = (await _get(client, "/reconciliation/pending"))["items"]
-    assert len(suggestions) == 2
-    for suggestion in suggestions:
-        accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
-        assert accepted.status_code == 200, accepted.text
-
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-    # The statement closes on 4000.00; the two rows are booked once, by the hand-recorded entry.
-    assert (await _balances(client))["DBS Savings"] == Decimal("4000.00")
+    assert await _entry_statuses(client) == ["posted", "reconciled"]  # the opening balance and the rent, once

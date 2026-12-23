@@ -659,7 +659,7 @@ export default function StatementDetailPage() {
       {awaitsMatchDecision && isParsed && (
         <section className="mb-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-4">
           <h2 className="font-semibold text-[var(--foreground)]">A suggested match needs your decision</h2>
-          <p className="mt-1 text-sm text-muted">A journal entry that you typed in may be the same payment as a row of this statement, so nothing was posted. Accept or reject the suggestion, or void your entry, then approve again.</p>
+          <p className="mt-1 text-sm text-muted">A journal entry that you typed in may be the same payment as a row of this statement, so the statement is not approved yet. Accept or reject the suggestion, or void your entry, then approve again.</p>
           <div className="mt-3">
             <Link href={APP_ROUTES.RECONCILIATION_MATCHES} className="btn-primary inline-flex">Review suggested matches</Link>
           </div>

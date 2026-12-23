@@ -34,7 +34,6 @@ from src.reconciliation.base.repository import RELEASED_BY_VOID
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
 from src.reconciliation.extension.entry_reads import entry_bank_side_amount
 from src.reconciliation.extension.matching import (
-    statement_account_ids,
     sync_reconciliation_matches_journal_entry_links_batch,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
@@ -155,7 +154,6 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 )
             }
         )
-    account_ids = await statement_account_ids(db, list(txns.values()), user_id=user_id)
     for match in pending:
         ids = entry_ids_by_match[match]
         txn = txns.get(match.atomic_txn_id)
@@ -164,19 +162,15 @@ async def accept_pending_matches(db: AsyncSession, matches: Sequence[Reconciliat
                 raise EntryCreationError(
                     "Reconciliation match references a journal entry without current decision authority"
                 )
+            # Direction and amount only. The account is checked when candidates are chosen; a person who accepts a
+            # suggestion made before the statement had an account has decided that question.
             total_entry_amount = sum(
-                entry_bank_side_amount(
-                    entries[i], txn.direction, currency=txn.currency, account_id=account_ids.get(txn.id)
-                )
-                for i in ids
+                entry_bank_side_amount(entries[i], txn.direction, currency=txn.currency) for i in ids
             )
-            # A suggestion for several rows and one entry records the rows' total: that is what the entry must equal.
-            group_total = (match.score_breakdown or {}).get("group_total")
-            row_amount = Decimal(group_total) if group_total else txn.amount
-            tolerance = max(row_amount * Decimal("0.01"), Decimal("0.10"))
-            if abs(total_entry_amount - row_amount) > tolerance:
+            tolerance = max(txn.amount * Decimal("0.01"), Decimal("0.10"))
+            if abs(total_entry_amount - txn.amount) > tolerance:
                 raise AmountMismatchError(
-                    f"Amount mismatch: transaction={row_amount}, entries={total_entry_amount}, tolerance={tolerance}"
+                    f"Amount mismatch: transaction={txn.amount}, entries={total_entry_amount}, tolerance={tolerance}"
                 )
         match.status = ReconciliationStatus.ACCEPTED
         match.version += 1

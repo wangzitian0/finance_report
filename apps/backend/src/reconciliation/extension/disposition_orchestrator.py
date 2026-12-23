@@ -755,27 +755,6 @@ async def applied_rows_the_policy_accepts(
     return accepted
 
 
-async def hold_for_match_decision(
-    db: AsyncSession,
-    statement: StatementSummaryView,
-    user_id: UUID,
-    transactions: Sequence[AtomicTransactionView],
-) -> StatementPostingOutcome | None:
-    """Hold the approval while a suggestion with a hand-recorded entry waits for the user.
-
-    A held approval changes nothing, so call this before an account is created or linked and before a row is posted:
-    the suggestion was judged against the statement as it is now.
-    """
-    if not await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in transactions]):
-        return None
-    reasons = await mark_statement_economic_review_required(db, statement, ("match_pending",))
-    return StatementPostingOutcome(
-        status=StatementPostingStatus.REVIEW_REQUIRED,
-        created_count=0,
-        review_reasons=reasons,
-    )
-
-
 async def orchestrate_statement_disposition(
     db: AsyncSession,
     *,
@@ -816,9 +795,7 @@ async def orchestrate_statement_disposition(
     if not txns_to_post:
         clear_statement_economic_review_notice(statement)
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-    held = await hold_for_match_decision(db, statement, user_id, txns_to_post)
-    if held is not None:
-        return held
+    awaiting_decision = await rows_awaiting_a_match_decision(db, user_id, [txn.id for txn in txns_to_post])
 
     if (
         preloaded_bank_account is None
@@ -992,6 +969,7 @@ async def orchestrate_statement_disposition(
             for _txn, _proposal, decision, _counter_account, _transaction in rows_planned
             if decision.status is DispositionStatus.REVIEW
         ]
+        reasons.extend("match_pending" for txn, *_rest in rows_planned if txn.id in awaiting_decision)
         if disposition_mode is not DispositionMode.ENFORCE:
             reasons.extend(
                 f"authoritative_command_not_applied_in_{disposition_mode.value}"
