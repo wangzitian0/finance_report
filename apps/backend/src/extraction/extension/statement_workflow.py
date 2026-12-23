@@ -138,6 +138,7 @@ async def approve_statement_workflow(
         statement_id,
         user_id,
         expected_source_result_digest=expected_source_result_digest,
+        released_by_a_person=dependencies.void_released_txn_ids,
     )
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies

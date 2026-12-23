@@ -51,7 +51,10 @@ from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
+    CHAIN_RETIRED_VOID_REASON,
+    CHAIN_SUPERSEDED_VOID_REASON,
     NON_CASH_ASSET_CODES,
+    OpeningPosition,
     AccountLike,
     AccountType,
     Direction,
@@ -66,6 +69,8 @@ from src.ledger import (
     initialize_opening_positions,
     list_active_account_movement_lines_between,
     list_active_gap_plug_lines_for_account,
+    list_gap_plug_lines_voided_by_a_person,
+    opening_balance_voided_by_a_person,
     list_active_statement_journal_entry_ids,
     list_legacy_unproven_statement_source_ids,
     list_non_void_anchored_source_ids,
@@ -680,6 +685,24 @@ async def _active_gap_plug_entries_for_account(
     )
 
 
+async def _is_statement_import_opening(db: AsyncSession, position: OpeningPosition) -> bool:
+    """The statement chain derived this opening position. One that the user set is not."""
+    if position.source_decision is not None:
+        return True
+    if position.journal_entry_id is None:
+        return False
+    entry = await get_journal_entry_by_id(db, position.journal_entry_id)
+    return entry is not None and entry.memo == "Opening balance (statement import)"
+
+
+def _gap_boundaries(s_prev: StatementSummary, s_next: StatementSummary) -> tuple[str, str]:
+    """The period boundaries that name a cross-period gap, as the plug tags store them."""
+    return (
+        s_prev.period_end.isoformat() if s_prev.period_end else "",
+        s_next.period_start.isoformat() if s_next.period_start else "",
+    )
+
+
 async def _non_plug_account_movement_between(
     db: AsyncSession,
     user_id: UUID,
@@ -899,20 +922,17 @@ async def reconcile_account_statement_chain(
                 pair.entry.id,
                 user_id=user_id,
                 base_currency=base_currency,
-                reason="All statements for account retired or rejected",
+                reason=CHAIN_RETIRED_VOID_REASON,
             )
             changed = True
         if existing_opening is not None and existing_opening.journal_entry_id is not None:
-            entry_obj = await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
-            if existing_opening.source_decision is not None or (
-                entry_obj is not None and entry_obj.memo == "Opening balance (statement import)"
-            ):
+            if await _is_statement_import_opening(db, existing_opening):
                 await _void_reconciled_entry(
                     db,
                     existing_opening.journal_entry_id,
                     user_id=user_id,
                     base_currency=base_currency,
-                    reason="All statements for account retired or rejected",
+                    reason=CHAIN_RETIRED_VOID_REASON,
                 )
                 changed = True
         return changed
@@ -928,18 +948,11 @@ async def reconcile_account_statement_chain(
 
     need_opening_post = True
     allow_supersede = False
+    existing_is_derived = existing_opening is not None and await _is_statement_import_opening(db, existing_opening)
     if existing_opening is not None:
         if existing_opening.state != "authoritative":
             raise ValidationFailedError("Opening balance authority needs review")
         if existing_opening.effective_date < earliest.period_start:
-            existing_entry_obj = (
-                await get_journal_entry_by_id(db, existing_opening.journal_entry_id)
-                if existing_opening.journal_entry_id is not None
-                else None
-            )
-            is_statement_import_opening = existing_opening.source_decision is not None or (
-                existing_entry_obj is not None and existing_entry_obj.memo == "Opening balance (statement import)"
-            )
             inactive_at_existing = await db.scalar(
                 select(StatementSummary.id)
                 .where(
@@ -959,7 +972,7 @@ async def reconcile_account_statement_chain(
                     period_start_filter=existing_opening.effective_date,
                 )
                 inactive_at_existing = inactive_secondary[0].id if inactive_secondary else None
-            if is_statement_import_opening and inactive_at_existing is not None:
+            if existing_is_derived and inactive_at_existing is not None:
                 allow_supersede = True
             else:
                 need_opening_post = False
@@ -973,6 +986,32 @@ async def reconcile_account_statement_chain(
                     "Opening balance conflicts with existing opening position for the same date"
                 )
 
+    # An opening balance that a person voided stays removed: approval does not post the same one again.
+    if need_opening_post and await opening_balance_voided_by_a_person(
+        db,
+        user_id=user_id,
+        account_id=account_id,
+        effective_date=earliest.period_start,
+        amount=to_money(earliest_opening),
+        currency=currency,
+    ):
+        need_opening_post = False
+        # An opening that the chain derived from a statement that is no longer the earliest still goes.
+        # One that the user set stays.
+        if (
+            existing_is_derived
+            and existing_opening.journal_entry_id is not None
+            and existing_opening.effective_date != earliest.period_start
+        ):
+            await _void_reconciled_entry(
+                db,
+                existing_opening.journal_entry_id,
+                user_id=user_id,
+                base_currency=base_currency,
+                reason=CHAIN_SUPERSEDED_VOID_REASON,
+            )
+            changed = True
+
     if need_opening_post:
         remaining_plugs: list[JournalLineEntryPairView] = []
         for pair in existing_plugs:
@@ -982,7 +1021,7 @@ async def reconcile_account_statement_chain(
                     pair.entry.id,
                     user_id=user_id,
                     base_currency=base_currency,
-                    reason="Superseded by statement chain reconciliation",
+                    reason=CHAIN_SUPERSEDED_VOID_REASON,
                 )
                 changed = True
             else:
@@ -1071,28 +1110,51 @@ async def reconcile_account_statement_chain(
 
     debit_normal = account.type in (AccountType.ASSET, AccountType.EXPENSE)
     kept_pairs: set[tuple[str, str]] = set()
-    for pair in existing_plugs:
-        entry, line = pair.entry, pair.line
-        tags = line.tags if isinstance(line.tags, dict) else {}
-        pair_key = (str(tags.get("gap_from_statement_id") or ""), str(tags.get("gap_to_statement_id") or ""))
-        signed_existing = _signed_line_amount(line, debit_normal=debit_normal)
+
+    def _same_plug(pair: JournalLineEntryPairView, pair_key: tuple[str, str]) -> bool:
+        """The desired plug of ``pair_key`` has the day and the amount of this entry."""
         desired = desired_plugs.get(pair_key)
-        if (
+        return (
             desired is not None
-            and pair_key not in kept_pairs
-            and entry.entry_date == desired[2]
-            and abs(signed_existing - desired[3]) <= STATEMENT_BALANCE_TOLERANCE
-        ):
-            kept_pairs.add(pair_key)
+            and pair.entry.entry_date == desired[2]
+            and abs(_signed_line_amount(pair.line, debit_normal=debit_normal) - desired[3])
+            <= STATEMENT_BALANCE_TOLERANCE
+        )
+
+    for pair in existing_plugs:
+        entry = pair.entry
+        tags = pair.line.tags if isinstance(pair.line.tags, dict) else {}
+        covered = (str(tags.get("gap_from_statement_id") or ""), str(tags.get("gap_to_statement_id") or ""))
+        if _same_plug(pair, covered) and covered not in kept_pairs:
+            kept_pairs.add(covered)
             continue
         await _void_reconciled_entry(
             db,
             entry.id,
             user_id=user_id,
             base_currency=base_currency,
-            reason="Superseded by statement chain reconciliation",
+            reason=CHAIN_SUPERSEDED_VOID_REASON,
         )
         changed = True
+
+    # A plug that a person voided stays removed: approval does not post the same one again. The gap is
+    # named by its period boundaries, so a statement that is uploaded again does not bring it back.
+    voided_plugs = (
+        await list_gap_plug_lines_voided_by_a_person(
+            db,
+            user_id=user_id,
+            account_id=account_id,
+            event_type=account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+        )
+        if desired_plugs.keys() - kept_pairs
+        else []
+    )
+    for pair in voided_plugs:
+        tags = pair.line.tags if isinstance(pair.line.tags, dict) else {}
+        boundaries = (tags.get("gap_start"), tags.get("gap_end"))
+        for pair_key, (s_prev, s_next, _plug_date, _delta) in desired_plugs.items():
+            if boundaries == _gap_boundaries(s_prev, s_next) and _same_plug(pair, pair_key):
+                kept_pairs.add(pair_key)
 
     for pair_key, (s_prev, s_next, plug_date, delta) in desired_plugs.items():
         if pair_key in kept_pairs:
@@ -1114,11 +1176,12 @@ async def reconcile_account_statement_chain(
         debit_custody = debit_normal if delta > 0 else not debit_normal
         custody_direction = Direction.DEBIT if debit_custody else Direction.CREDIT
         equity_direction = Direction.CREDIT if debit_custody else Direction.DEBIT
+        gap_start, gap_end = _gap_boundaries(s_prev, s_next)
         plug_tags = {
             "gap_from_statement_id": str(s_prev.id),
             "gap_to_statement_id": str(s_next.id),
-            "gap_start": s_prev.period_end.isoformat() if s_prev.period_end else "",
-            "gap_end": s_next.period_start.isoformat() if s_next.period_start else "",
+            "gap_start": gap_start,
+            "gap_end": gap_end,
         }
         line_common = {
             "amount": abs(delta),

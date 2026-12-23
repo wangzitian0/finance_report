@@ -74,6 +74,16 @@ class JournalEntry(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
             "void_reversal_entry_id",
             postgresql_where=text("void_reversal_entry_id IS NOT NULL"),
         ),
+        # One decision authorizes at most one live entry. A void entry keeps its decision, so the
+        # same fact can be entered again.
+        Index(
+            "uq_journal_entries_live_decision_anchor",
+            "decision_anchor_id",
+            unique=True,
+            postgresql_where=text("status <> 'void'"),
+        ),
+        # The foreign key, and the reads that include void entries.
+        Index("ix_journal_entries_decision_anchor_id", "decision_anchor_id"),
     )
 
     entry_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -93,7 +103,6 @@ class JournalEntry(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         PGUUID(as_uuid=True),
         ForeignKey("trace_records.id", ondelete="RESTRICT"),
         nullable=True,
-        unique=True,
     )
     decision_authority_state: Mapped[JournalEntryAuthorityState] = mapped_column(
         Enum(
