@@ -29,7 +29,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 <a id="account-nature"></a>
 ### Account Nature
 
-`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. No report reads a nature yet (#3508).
+`AccountType` says which side of the equation an account is on; `AccountNature` says what it holds. Each nature belongs to exactly one type (`ACCOUNT_TYPE_BY_NATURE`). An unclassified account has no nature (`None`); there is no "unknown" member. The framework statements, the cash-flow statement and package readiness read it (`common/reporting/framework-reporting.md`, Nature Placement).
 
 - **Two columns** (`accounts.nature`, `accounts.suggested_nature`, both nullable): `nature` is confirmed, by a person or by the code that owns the account. `suggested_nature` is a guess that waits for a person. A check constraint on each column refuses a nature of another account type.
 - **Every constructor states it** (`apps/backend/tests/ledger/test_account_nature_storage.py`): each function that can create an account takes `nature` without a default, and `None` is an explicit statement. An account that a lookup finds keeps its own nature, and a child never takes the nature of its parent.

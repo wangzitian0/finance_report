@@ -131,6 +131,29 @@ async def list_user_accounts(
     return [_to_account_view(row) for row in rows]
 
 
+async def list_unclassified_accounts_with_activity(
+    db: AsyncSession, user_id: UUID, *, as_of_date: date
+) -> list[AccountView]:
+    """Return the person's accounts without a nature that have active posted lines on or before ``as_of_date``."""
+    has_activity = exists(
+        select(JournalLine.id)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalLine.account_id == Account.id,
+            JournalEntry.user_id == user_id,
+            active_journal_entry_filter(JournalEntry),
+            JournalEntry.entry_date <= as_of_date,
+        )
+    )
+    stmt = (
+        select(Account)
+        .where(Account.user_id == user_id, Account.nature.is_(None), Account.is_system.is_(False), has_activity)
+        .order_by(Account.name, Account.id)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_to_account_view(row) for row in rows]
+
+
 async def list_cash_eligible_asset_account_ids(db: AsyncSession, user_id: UUID) -> frozenset[UUID]:
     """Return active non-system asset account IDs excluding non-cash investment codes."""
     stmt = select(Account.id).where(

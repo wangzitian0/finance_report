@@ -47,6 +47,8 @@ describe("PersonalReportPackagePage", () => {
     F.assertPkgLoadUnmountAbortPrint(mockedApi, ReportsPage));
   it("#2645 framework gate, TOC, leap year, scope", () =>
     F.assertPkgGateTocLeapScope(mockedApi, ReportsPage));
+  it("#3508 opens with the reporting standard of the settings", () =>
+    F.assertPkgStandardPreselect(mockedApi, ReportsPage));
   it("snapshots, exports, analytics, errors, timestamps", () =>
     F.assertPkgSnapshotsExports(
       mockedApi,

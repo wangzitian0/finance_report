@@ -1,0 +1,446 @@
+"""Reports read the account nature and the one reporting standard of the user (#3508, upper layer).
+
+Every expected number in this module is worked out by hand from the ledger that the test posts.
+"""
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.extraction.orm.layer2 import AssetType, AtomicPosition
+from src.ledger import AccountNature, AccountType, Direction
+from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
+from src.pricing.orm.market_data import StockPrice
+from src.reporting import PersonalReportingFrameworkId, generate_cash_flow
+from src.reporting.base import package_decision
+from src.reporting.extension import package_document
+from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_valuations
+
+US = "personal_us_gaap_like"
+HK = "personal_hkfrs_like"
+#: Restricted holdings are in scope, so the property valuations are on the balance sheet.
+PERIOD = {
+    "start_date": "2026-03-01",
+    "end_date": "2026-03-31",
+    "as_of_date": "2026-03-31",
+    "currency": "SGD",
+    "include_restricted": "true",
+}
+CASH_PERIOD = {"start_date": "2026-03-01", "end_date": "2026-03-31", "currency": "SGD"}
+STANDARD_URL = "/users/me/settings/reporting-standard"
+
+
+def _nature(nature: AccountNature) -> dict[str, Any]:
+    return {"nature": nature}
+
+
+async def _pay(db: AsyncSession, user_id, day: int, memo: str, debit, credit, amount: str) -> None:
+    await post_lines(
+        db,
+        user_id,
+        date(2026, 3, day),
+        memo,
+        [(debit, Direction.DEBIT, amount), (credit, Direction.CREDIT, amount)],
+    )
+
+
+async def _seed_classified_ledger(db: AsyncSession, user_id) -> None:
+    """One month in SGD. Every account has a confirmed nature.
+
+    Cash: +100000 capital +50000 mortgage -60000 flat -10000 shares +5000 salary +70 interest +300 dividend
+    -450 interest paid +200 FX gain -80 FX loss -120 dining -25 broker fee -1000 principal = 83895.
+    """
+    (
+        bank,
+        shares,
+        flat,
+        mortgage,
+        capital,
+        salary,
+        interest,
+        dividends,
+        fx_gain,
+        interest_paid,
+        fx_loss,
+        dining,
+        fee,
+    ) = await seed_accounts(
+        db,
+        user_id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Shares", AccountType.ASSET, "SGD", _nature(AccountNature.LISTED_SECURITY)),
+        ("Rented flat", AccountType.ASSET, "SGD", _nature(AccountNature.INVESTMENT_PROPERTY)),
+        ("Home loan", AccountType.LIABILITY, "SGD", _nature(AccountNature.MORTGAGE)),
+        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
+        ("Salary", AccountType.INCOME, "SGD", _nature(AccountNature.OPERATING_INCOME)),
+        ("Deposit interest", AccountType.INCOME, "SGD", _nature(AccountNature.INTEREST_INCOME)),
+        ("Dividends", AccountType.INCOME, "SGD", _nature(AccountNature.DIVIDEND_INCOME)),
+        ("Exchange gain", AccountType.INCOME, "SGD", _nature(AccountNature.FX_GAIN)),
+        ("Loan interest", AccountType.EXPENSE, "SGD", _nature(AccountNature.INTEREST_EXPENSE)),
+        ("Exchange loss", AccountType.EXPENSE, "SGD", _nature(AccountNature.FX_LOSS)),
+        ("Dining", AccountType.EXPENSE, "SGD", _nature(AccountNature.OPERATING_EXPENSE)),
+        ("Broker fee", AccountType.EXPENSE, "SGD", _nature(AccountNature.INVESTMENT_FEE)),
+    )
+    await _pay(db, user_id, 1, "Capital in", bank, capital, "100000.00")
+    await _pay(db, user_id, 2, "Mortgage drawdown", bank, mortgage, "50000.00")
+    await _pay(db, user_id, 3, "Flat bought", flat, bank, "60000.00")
+    await _pay(db, user_id, 4, "Shares bought", shares, bank, "10000.00")
+    await _pay(db, user_id, 5, "Salary", bank, salary, "5000.00")
+    await _pay(db, user_id, 6, "Interest received", bank, interest, "70.00")
+    await _pay(db, user_id, 7, "Dividend received", bank, dividends, "300.00")
+    await _pay(db, user_id, 8, "Interest paid", interest_paid, bank, "450.00")
+    await _pay(db, user_id, 9, "Realized FX gain", bank, fx_gain, "200.00")
+    await _pay(db, user_id, 10, "Realized FX loss", fx_loss, bank, "80.00")
+    await _pay(db, user_id, 11, "Dinner", dining, bank, "120.00")
+    await _pay(db, user_id, 12, "Broker fee", fee, bank, "25.00")
+    await _pay(db, user_id, 13, "Principal", mortgage, bank, "1000.00")
+    await seed_valuations(
+        db,
+        user_id,
+        (
+            ManualValuationComponentType.PROPERTY_VALUE,
+            ManualValuationLiquidityClass.ILLIQUID,
+            "500000.00",
+            "SGD",
+            date(2026, 3, 31),
+            "Second flat",
+            {"notes": "holding_intent: investment"},
+        ),
+        (
+            ManualValuationComponentType.PROPERTY_VALUE,
+            ManualValuationLiquidityClass.ILLIQUID,
+            "800000.00",
+            "SGD",
+            date(2026, 3, 31),
+            "Home",
+        ),
+    )
+    await db.commit()
+
+
+def _amounts(section: dict[str, Any], key: str) -> dict[str, str]:
+    return {line["line_id"]: line["amount"] for line in section[key] if Decimal(line["amount"])}
+
+
+async def _package(client, **params: str) -> dict[str, Any]:
+    response = await client.get("/reports/package", params={**PERIOD, **params})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _choose(client, standard: str) -> None:
+    response = await client.put(STANDARD_URL, json={"reporting_standard": standard})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"reporting_standard": standard}
+
+
+async def test_reporting_standard_is_one_user_setting(client) -> None:
+    assert (await client.get(STANDARD_URL)).json() == {"reporting_standard": US}
+    await _choose(client, HK)
+    assert (await client.get(STANDARD_URL)).json() == {"reporting_standard": HK}
+    refused = await client.put(STANDARD_URL, json={"reporting_standard": "ifrs"})
+    assert refused.status_code == 422
+    assert (await client.get(STANDARD_URL)).json() == {"reporting_standard": HK}
+
+
+@pytest.mark.parametrize(
+    ("standard", "activities", "assets", "cash_items"),
+    [
+        (
+            US,
+            {
+                "operating_activities": "4920.00",
+                "investing_activities": "-70025.00",
+                "financing_activities": "149000.00",
+            },
+            {
+                "assets.cash_and_cash_equivalents": "83895.00",
+                "assets.marketable_securities": "10000.00",
+                "assets.manual_private_assets": "1360000.00",
+            },
+            {"Deposit interest": "Operating", "Dividends": "Operating", "Loan interest": "Operating"},
+        ),
+        (
+            HK,
+            {
+                "operating_activities": "5000.00",
+                "investing_activities": "-69655.00",
+                "financing_activities": "148550.00",
+            },
+            {
+                "assets.cash_and_cash_equivalents": "83895.00",
+                "assets.financial_assets_at_fair_value": "10000.00",
+                "assets.manual_private_assets": "800000.00",
+                "assets.investment_property": "560000.00",
+            },
+            {"Deposit interest": "Investing", "Dividends": "Investing", "Loan interest": "Financing"},
+        ),
+    ],
+)
+async def test_one_ledger_renders_under_both_standards(
+    client,
+    db: AsyncSession,
+    test_user,
+    standard: str,
+    activities: dict[str, str],
+    assets: dict[str, str],
+    cash_items: dict[str, str],
+) -> None:
+    await _seed_classified_ledger(db, test_user.id)
+    await _choose(client, standard)
+
+    package = await _package(client)
+    sections = package["sections"]
+
+    assert package["context"]["framework_id"] == standard
+    cash_flow = sections["cash_flow"]
+    assert {key: cash_flow["summary"][key] for key in activities} == activities
+    assert (cash_flow["summary"]["net_cash_flow"], cash_flow["summary"]["ending_cash"]) == ("83895.00", "83895.00")
+    by_name = {
+        line["subcategory"]: line["category"]
+        for activity in ("operating", "investing", "financing")
+        for line in cash_flow[activity]
+    }
+    assert {name: by_name[name] for name in cash_items} == cash_items
+
+    balance_sheet = sections["balance_sheet"]
+    assert _amounts(balance_sheet, "assets") == assets
+    assert _amounts(balance_sheet, "liabilities") == {"liabilities.financial_liabilities": "49000.00"}
+    assert _amounts(balance_sheet, "equity") == {"equity.owner_equity": "100000.00"}
+    assert (balance_sheet["total_assets"], balance_sheet["equation_delta"]) == ("1453895.00", "0.00")
+
+    income = sections["income_statement"]
+    assert _amounts(income, "income") == {
+        "income.other": "5000.00",
+        "income.dividends_and_interest": "370.00",
+        "income.fx_gain_loss": "120.00",  # 200 gain - 80 loss
+    }
+    assert _amounts(income, "expenses") == {
+        "expenses.other": "570.00",  # 450 interest + 120 dinner
+        "expenses.investment_fees": "25.00",
+    }
+    assert (income["total_income"], income["total_expenses"], income["net_income"]) == (
+        "5490.00",
+        "595.00",
+        "4895.00",
+    )
+    codes = {blocker["code"] for blocker in package["readiness"]["blockers"]}
+    assert not codes & {"account_nature_unclassified", "position_asset_type_missing"}
+
+    preview = (await client.get("/reports/cash-flow", params=CASH_PERIOD)).json()
+    assert {key: preview["summary"][key] for key in activities} == activities
+    dividend_line = next(
+        line
+        for activity in ("operating", "investing", "financing")
+        for line in preview[activity]
+        if line["subcategory"] == "Dividends"
+    )
+    assert dividend_line["category"] == cash_items["Dividends"]
+    events = await client.get(
+        "/reports/cash-flow/line-events", params={**CASH_PERIOD, "line_id": dividend_line["line_id"]}
+    )
+    assert (events.status_code, [e["activity"] for e in events.json()["events"]]) == (200, [cash_items["Dividends"]])
+
+
+async def test_an_explicit_framework_id_wins_over_the_setting(client, db: AsyncSession, test_user) -> None:
+    await _seed_classified_ledger(db, test_user.id)
+    await _choose(client, HK)
+
+    package = await _package(client, framework_id=US)
+
+    assert package["context"]["framework_id"] == US
+    assert package["sections"]["cash_flow"]["summary"]["operating_activities"] == "4920.00"
+
+
+async def test_unclassified_accounts_block_readiness_and_never_fail(client, db: AsyncSession, test_user) -> None:
+    bank, gift, box, odds = await seed_accounts(
+        db,
+        test_user.id,
+        ("Old bank", AccountType.ASSET),
+        ("Family gift", AccountType.EQUITY),
+        ("Mystery box", AccountType.ASSET),
+        ("Odds and ends", AccountType.EXPENSE),
+    )
+    await _pay(db, test_user.id, 1, "Gift", bank, gift, "1000.00")
+    await _pay(db, test_user.id, 2, "Box", box, bank, "300.00")
+    await _pay(db, test_user.id, 3, "Odds", odds, bank, "40.00")
+    await db.commit()
+
+    package = await _package(client)
+
+    blocker = next(b for b in package["readiness"]["blockers"] if b["code"] == "account_nature_unclassified")
+    assert (blocker["count"], blocker["action_href"]) == (4, "/settings?tab=accounts")
+    assert all(name in blocker["reason"] for name in ("Family gift", "Mystery box", "Odds and ends", "Old bank"))
+    assert package["readiness"]["state"] == "blocked"
+    # Equity without a nature is owner equity, not the FX translation adjustment.
+    assert _amounts(package["sections"]["balance_sheet"], "equity") == {"equity.owner_equity": "1000.00"}
+
+    cash_flow = package["sections"]["cash_flow"]
+    # The package takes no account for cash by its name. It says which accounts are open.
+    assert cash_flow["summary"]["ending_cash"] == "0.00"
+    assert cash_flow["proof_state"] == "unproven"
+    assert cash_flow["unconfirmed_cash_accounts"] == ["Mystery box", "Old bank"]
+
+    # The cash-flow statement of a user without any statement keeps the name rule, unproven: "Old bank" is cash.
+    # The gift is financing (owner capital is all a person can make of equity), the expense is operating, and the
+    # box states nothing.
+    preview = (await client.get("/reports/cash-flow", params=CASH_PERIOD)).json()
+    assert preview["summary"]["ending_cash"] == "660.00"
+    assert preview["summary"]["financing_activities"] == "1000.00"
+    assert preview["summary"]["operating_activities"] == "-40.00"
+    assert preview["cash_bridge"]["unclassified_cash"] == "-300.00"
+    assert preview["proof_state"] == "unproven"
+    assert preview["unconfirmed_cash_accounts"] == ["Mystery box", "Old bank"]
+
+    bank.nature = AccountNature.CASH
+    await db.commit()
+    confirmed = (await _package(client))["sections"]["cash_flow"]
+    assert (confirmed["summary"]["ending_cash"], confirmed["unconfirmed_cash_accounts"]) == ("660.00", ["Mystery box"])
+
+
+async def test_a_confirmed_nature_decides_which_accounts_are_cash(db: AsyncSession, test_user) -> None:
+    wallet, owed, old_bank, salary = await seed_accounts(
+        db,
+        test_user.id,
+        ("Wallet", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Cash back receivable", AccountType.ASSET, "SGD", _nature(AccountNature.RECEIVABLE)),
+        ("Old bank", AccountType.ASSET),
+        ("Salary", AccountType.INCOME, "SGD", _nature(AccountNature.OPERATING_INCOME)),
+    )
+    await _pay(db, test_user.id, 1, "Salary to wallet", wallet, salary, "100.00")
+    await _pay(db, test_user.id, 2, "Salary to old bank", old_bank, salary, "10.00")
+    await _pay(db, test_user.id, 3, "Cash back earned", owed, salary, "7.00")
+    await db.commit()
+    period = {"start_date": date(2026, 3, 1), "end_date": date(2026, 3, 31), "currency": "SGD"}
+
+    report = await generate_cash_flow(db, test_user.id, **period)
+
+    assert report["summary"]["ending_cash"] == Decimal("110.00")  # the receivable is not cash despite its name
+    assert report["unconfirmed_cash_accounts"] == ["Old bank"]
+    assert "cash_identity_compatibility_fallback" in report["proof_reasons"]
+
+    old_bank.nature = AccountNature.CASH
+    await db.commit()
+    confirmed = await generate_cash_flow(db, test_user.id, **period)
+
+    assert confirmed["summary"]["ending_cash"] == Decimal("110.00")
+    assert confirmed.get("unconfirmed_cash_accounts", []) == []
+    assert "cash_identity_compatibility_fallback" not in confirmed["proof_reasons"]
+
+
+@pytest.mark.parametrize(
+    ("standard", "securities"),
+    [
+        (PersonalReportingFrameworkId.US_GAAP_LIKE, "assets.marketable_securities"),
+        (PersonalReportingFrameworkId.HKFRS_LIKE, "assets.financial_assets_at_fair_value"),
+    ],
+)
+async def test_holdings_go_to_the_line_of_their_asset_type(
+    client, db: AsyncSession, test_user, standard: PersonalReportingFrameworkId, securities: str
+) -> None:
+    """A fund, a share and a trade-only holding in one brokerage account of 1000 SGD."""
+    (broker, capital) = await seed_accounts(
+        db,
+        test_user.id,
+        ("Broker", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
+    )
+    await _pay(db, test_user.id, 1, "Capital in", broker, capital, "1000.00")
+    holdings = (("FUND1", AssetType.MUTUAL_FUND, "300", "33"), ("SHARE1", AssetType.STOCK, "400", "44"),
+                ("TRADE1", None, "100", "11"))  # fmt: skip
+    for identifier, asset_type, cost, price in holdings:
+        db.add(
+            ManagedPosition(
+                user_id=test_user.id,
+                account_id=broker.id,
+                asset_identifier=identifier,
+                quantity=Decimal("10"),
+                cost_basis=Decimal(cost),
+                currency="SGD",
+                acquisition_date=date(2026, 3, 1),
+                status=PositionStatus.ACTIVE,
+                cost_basis_method=CostBasisMethod.FIFO,
+            )
+        )
+        db.add(
+            StockPrice(
+                symbol=identifier, price=Decimal(price), currency="SGD", price_date=date(2026, 3, 31), source="test"
+            )
+        )
+        if asset_type is not None:
+            db.add(
+                AtomicPosition(
+                    user_id=test_user.id,
+                    snapshot_date=date(2026, 3, 31),
+                    asset_identifier=identifier,
+                    broker=broker.name,
+                    quantity=Decimal("10"),
+                    market_value=Decimal(price) * 10,
+                    currency="SGD",
+                    asset_type=asset_type,
+                    dedup_hash=f"nature-{uuid4().hex}",
+                    source_documents={},
+                )
+            )
+    await db.commit()
+
+    package = await _package(client, framework_id=standard.value)
+
+    # Market values 330 + 440 + 110; cash left after the recorded cost 1000 - 800.
+    assert _amounts(package["sections"]["balance_sheet"], "assets") == {
+        "assets.cash_and_cash_equivalents": "200.00",
+        "assets.investments.funds": "330.00",
+        securities: "550.00",
+    }
+    blocker = next(b for b in package["readiness"]["blockers"] if b["code"] == "position_asset_type_missing")
+    assert (blocker["count"], "TRADE1" in blocker["reason"]) == (1, True)
+
+
+async def test_a_package_frozen_under_the_earlier_decision_policy_still_reads(
+    client, db: AsyncSession, test_user, monkeypatch
+) -> None:
+    """The decision policy version moved with the line rules. A document frozen before stays as it was recorded."""
+    (bank, capital) = await seed_accounts(
+        db,
+        test_user.id,
+        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
+        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
+    )
+    await _pay(db, test_user.id, 1, "capital", bank, capital, "1000.00")
+    await db.commit()
+
+    body = {key: value for key, value in PERIOD.items() if key != "include_restricted"}
+    with monkeypatch.context() as earlier:
+        for module in (package_decision, package_document):
+            earlier.setattr(module, "PACKAGE_DECISION_POLICY_VERSION", "2026-07-18")
+        created = await client.post("/reports/package/snapshots", json=body)
+        assert created.status_code == 200, created.text
+    assert package_decision.PACKAGE_DECISION_POLICY_VERSION != "2026-07-18"
+
+    read = await client.get(f"/reports/package/snapshots/{created.json()['id']}")
+    assert read.status_code == 200, read.text
+    assert read.json()["document"] == created.json()["document"]
+    exported = await client.get(f"/reports/package/snapshots/{created.json()['id']}/exports?format=csv")
+    assert exported.status_code == 200, exported.text
+
+
+async def test_the_cash_flow_export_names_the_accounts_without_a_nature(client, db: AsyncSession, test_user) -> None:
+    (old_bank, capital) = await seed_accounts(
+        db,
+        test_user.id,
+        ("Old bank", AccountType.ASSET),
+        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
+    )
+    await _pay(db, test_user.id, 1, "capital", old_bank, capital, "1000.00")
+    await db.commit()
+
+    exported = await client.get("/reports/exports", params={"report_type": "cash-flow", **CASH_PERIOD})
+
+    assert exported.status_code == 200, exported.text
+    verification = next(line for line in exported.text.splitlines() if line.startswith("Verification,"))
+    assert "accounts without a nature: Old bank" in verification

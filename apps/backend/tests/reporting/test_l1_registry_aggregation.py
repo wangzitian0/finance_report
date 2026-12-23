@@ -86,7 +86,7 @@ def test_l1_registry_lookup_and_validation() -> None:
             {"type": AccountType.EQUITY},
             PersonalReportingFrameworkId.US_GAAP_LIKE,
             "balance_sheet",
-            "equity.fx_translation",
+            "equity.owner_equity",
         ),
     ],
 )

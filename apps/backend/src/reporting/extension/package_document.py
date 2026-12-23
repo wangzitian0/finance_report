@@ -43,6 +43,7 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
+    list_unclassified_accounts_with_activity,
     list_journal_contributions,
 )
 from src.portfolio import build_investment_performance_report_schedule
@@ -85,6 +86,7 @@ from src.reporting.extension.cash_flow import (
     generate_cash_flow,
 )
 from src.reporting.extension.reporting_calc import ReportError
+from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 from src.reporting.extension.framework_policy import derive_user_framework_policy_result
 from src.reporting.extension.framework_report import (
     assemble_framework_balance_sheet,
@@ -467,6 +469,45 @@ def _policy_blockers(policy: Any) -> list[PersonalReportPackageReadinessBlocker]
     ]
 
 
+_NAMED_IN_BLOCKER = 10
+
+
+def _named(names: list[str]) -> str:
+    """List up to ten names, then count the rest."""
+    rest = len(names) - _NAMED_IN_BLOCKER
+    return ", ".join(names[:_NAMED_IN_BLOCKER]) + (f" and {rest} more" if rest > 0 else "")
+
+
+def _classification_blockers(
+    unclassified_accounts: list[str], untyped_holdings: list[str]
+) -> list[PersonalReportPackageReadinessBlocker]:
+    """What a person still has to classify before every amount is on its right line."""
+    blockers = []
+    if unclassified_accounts:
+        blockers.append(
+            _blocker(
+                "account_nature_unclassified",
+                "Set the nature of these accounts so the report puts them on the right lines: "
+                f"{_named(unclassified_accounts)}.",
+                label="Unclassified accounts",
+                count=len(unclassified_accounts),
+                href="/settings?tab=accounts",
+            )
+        )
+    if untyped_holdings:
+        blockers.append(
+            _blocker(
+                "position_asset_type_missing",
+                "No statement states the asset type of these holdings, so they stay on the securities line: "
+                f"{_named(untyped_holdings)}.",
+                label="Holdings without an asset type",
+                count=len(untyped_holdings),
+                href="/portfolio",
+            )
+        )
+    return blockers
+
+
 _FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
 _VERIFIER_BLOCKER_LABELS: dict[str, tuple[str, str]] = {
     "missing_fx_rates": ("Missing FX rates", "/reports?tab=package"),
@@ -589,7 +630,7 @@ def _section_invariant_blockers(
         (
             bool(contributions) and cf.proof_state != "proven",
             proof_code,
-            cash_flow_proof_reason_text(proof_code),
+            cash_flow_proof_reason_text(proof_code, cf.unconfirmed_cash_accounts),
             "Package section invariant failed",
             "/reports?tab=package",
         ),
@@ -851,8 +892,6 @@ class PackageAssembler:
         base_currency: str,
         cash_account_ids: frozenset[UUID],
     ) -> Decimal | None:
-        if not cash_account_ids:
-            return Decimal("0.00")
         asset_accounts = await _load_accounts(db, user_id, (AccountType.ASSET,))
         effective_cash_ids, _ = _select_cash_account_ids(asset_accounts, cash_account_ids)
         if not effective_cash_ids:
@@ -902,6 +941,7 @@ class PackageAssembler:
             cash_inputs = await _resolve_package_cash_inputs(
                 db, user_id=user_id, as_of_date=as_of_date, contributions=base_contributions
             )
+            untyped_holdings: set[str] = set()
             sections = await self._sections(
                 db,
                 user_id=user_id,
@@ -915,6 +955,7 @@ class PackageAssembler:
                 decisions_by_source_id=_policy_decisions_by_source_id(policy),
                 contributions=base_contributions,
                 cash_inputs=cash_inputs,
+                untyped_holdings=untyped_holdings,
             )
             contributions = await self._with_market_contributions(
                 db,
@@ -943,6 +984,13 @@ class PackageAssembler:
                 else None
             )
             has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
+            classification_blockers = _classification_blockers(
+                [
+                    account.name
+                    for account in await list_unclassified_accounts_with_activity(db, user_id, as_of_date=as_of_date)
+                ],
+                sorted(untyped_holdings),
+            )
             readiness = self._readiness(
                 policy=policy,
                 coverage=coverage,
@@ -958,7 +1006,8 @@ class PackageAssembler:
                     period_net_income=_quantize_money(per_raw),
                     balance_sheet_cash_total=bs_cash_total,
                     has_nonzero_3198_gap=has_nonzero_3198_gap,
-                ),
+                )
+                + classification_blockers,
             )
             return _PackageEvaluation(
                 policy=policy,
@@ -1081,6 +1130,7 @@ class PackageAssembler:
         decisions_by_source_id: dict[str, Any],
         contributions: tuple[PackageSectionContribution[Any], ...],
         cash_inputs: PackageCashInputs,
+        untyped_holdings: set[str],
     ) -> PersonalReportPackageSections:
         del contributions
         bs = await assemble_framework_balance_sheet(
@@ -1092,6 +1142,7 @@ class PackageAssembler:
             base_currency=base_currency,
             include_restricted=include_restricted,
             decisions_by_source_id=decisions_by_source_id,
+            untyped_holdings=untyped_holdings,
         )
         inc = await assemble_framework_income_statement(
             db,
@@ -1112,6 +1163,7 @@ class PackageAssembler:
             currency=currency,
             cash_account_ids=cash_inputs.account_ids,
             empty_custody_proven=(cash_inputs.is_complete and not cash_inputs.account_ids),
+            framework_id=framework_id,
         )
         inv = await self._investment_performance(
             db,
@@ -1565,7 +1617,7 @@ async def current_package_readiness(
         return await PackageAssembler().evaluate_readiness(
             db,
             user_id=user_id,
-            framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+            framework_id=await get_effective_reporting_standard(db, user_id=user_id),
             start_date=report_start,
             end_date=report_end,
             as_of_date=report_end,

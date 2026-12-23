@@ -85,6 +85,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
     ),
     "src.reporting.base.types": (
         "DEFAULT_INCLUDE_RESTRICTED",
+        "DEFAULT_REPORTING_STANDARD",
         "PACKAGE_INCLUDE_RESTRICTED",
         "PersonalReportingFrameworkId",
         "PolicyDimension",
@@ -145,6 +146,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "resolve_line_currency",
     ),
     "src.reporting.extension.reporting_snapshot": ("ReportingSnapshotService",),
+    "src.reporting.extension.reporting_standard": ("get_effective_reporting_standard",),
     "src.reporting.orm": ("ReportType",),
 }
 _EXPORTS = {
@@ -164,6 +166,7 @@ __all__ = [
     "personal_report_package_target",
     "personal_report_package_decision_ref",
     "current_package_readiness",
+    "get_effective_reporting_standard",
     "report_coverage",
     "package_preview",
     "PackageDocumentVersionError",
@@ -232,6 +235,7 @@ __all__ = [
     "ReportLine",
     "compute_personal_data_quality",
     "DEFAULT_INCLUDE_RESTRICTED",
+    "DEFAULT_REPORTING_STANDARD",
     "PACKAGE_INCLUDE_RESTRICTED",
     "PersonalReportingFrameworkId",
     "PolicyDimension",
@@ -372,6 +376,7 @@ if TYPE_CHECKING:
     )
     from src.reporting.base.types import (
         DEFAULT_INCLUDE_RESTRICTED,
+        DEFAULT_REPORTING_STANDARD,
         PACKAGE_INCLUDE_RESTRICTED,
         PersonalReportingFrameworkId,
         PolicyDimension,
@@ -436,4 +441,5 @@ if TYPE_CHECKING:
         resolve_line_currency,
     )
     from src.reporting.extension.reporting_snapshot import ReportingSnapshotService
+    from src.reporting.extension.reporting_standard import get_effective_reporting_standard
     from src.reporting.orm import ReportType

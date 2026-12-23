@@ -21,6 +21,10 @@ class PersonalReportingFrameworkId(str, Enum):
     HKFRS_LIKE = "personal_hkfrs_like"
 
 
+#: The standard of a user who has not chosen one.
+DEFAULT_REPORTING_STANDARD = PersonalReportingFrameworkId.US_GAAP_LIKE
+
+
 class ReportLineId(str, Enum):
     """Enumerated canonical L1 reporting lines for personal report packages."""
 

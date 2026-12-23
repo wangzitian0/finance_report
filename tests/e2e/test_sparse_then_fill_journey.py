@@ -135,7 +135,7 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
                 client, record_property, reconnects=reconnects
             )
             account_id = await create_account(
-                client, "Sparse Fill Proof Savings", currency=CURRENCY
+                client, "Sparse Fill Proof Savings", currency=CURRENCY, nature="cash"
             )
             await create_opening_balances(
                 client,

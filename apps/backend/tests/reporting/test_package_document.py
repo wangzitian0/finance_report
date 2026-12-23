@@ -255,6 +255,7 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
             currency="SGD",
             proof_state="proven",
             proof_reasons=[],
+            unconfirmed_cash_accounts=[],
             cash_bridge=CashFlowBridge(
                 classified_activity=Decimal("5.00"),
                 unclassified_cash=Decimal("0.00"),
@@ -649,6 +650,8 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
         ("CashFlowResponse", "cash_bridge"),
         ("CashFlowResponse", "event_lineage"),
         ("CashFlowResponse", "fx_warnings"),
+        # Absent from documents frozen before #3508; an empty list is not serialized.
+        ("CashFlowResponse", "unconfirmed_cash_accounts"),
         ("ExcludedHoldingRow", "warnings"),
         ("FrameworkPolicyDecision", "accepted_value"),
         ("FrameworkPolicyDecision", "classification"),

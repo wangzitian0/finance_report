@@ -861,13 +861,14 @@ class ScenarioBenchmarkRunner:
         name: str,
         type: str,
         currency: str = "SGD",
+        nature: str | None = None,
     ) -> dict[str, Any]:
         return _post_json(
             client,
             "/api/accounts",
             f"Failed to create account '{name}'",
             expected=(200, 201),
-            json={"name": name, "type": type, "currency": currency},
+            json={"name": name, "type": type, "currency": currency} | ({"nature": nature} if nature else {}),
         )
 
     def post_manual_journal_entry(

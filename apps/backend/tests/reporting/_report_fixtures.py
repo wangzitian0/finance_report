@@ -17,6 +17,7 @@ from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
 from src.reconciliation.orm.classification import ClassificationRule
 from src.ledger import (
+    AccountNature,
     AccountType,
     Direction,
     JournalEntryStatus,
@@ -290,6 +291,9 @@ async def seed_ready_package_state(
     bank, securities, income = await seed_accounts(
         db, user_id, ("DBS", AccountType.ASSET), ("Securities", AccountType.ASSET), ("Salary", AccountType.INCOME)
     )
+    # A package is only ready when every account has a confirmed nature (#3508).
+    bank.nature, securities.nature = AccountNature.CASH, AccountNature.LISTED_SECURITY
+    income.nature = AccountNature.OPERATING_INCOME
     await initialize_opening_positions(
         db,
         user_id,
@@ -300,6 +304,7 @@ async def seed_ready_package_state(
     )
     if with_card:
         [card] = await seed_accounts(db, user_id, ("Visa card", AccountType.LIABILITY))
+        card.nature = AccountNature.CREDIT_CARD
         db.add(
             StatementSummary(
                 user_id=user_id,

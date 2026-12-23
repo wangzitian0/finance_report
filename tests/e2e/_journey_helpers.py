@@ -580,7 +580,7 @@ async def upload_statement_via_ui(
 async def setup_runner_page(
     page: Page,
     prefix: str,
-    accounts: tuple[tuple[str, str], ...],
+    accounts: tuple[tuple[str, ...], ...],
     *,
     csv_bytes: bytes | None = None,
     base_url: str = APP_URL,
@@ -589,8 +589,9 @@ async def setup_runner_page(
     # auto-accept would approve the statement while the page reads it (#3359).
     runner = ScenarioBenchmarkRunner(base_url=base_url, timeout=120.0, enable_ai=False)
     client, _, _ = runner.create_ephemeral_client(prefix)
-    for name, acc_type in accounts:
-        runner.create_account(client, name=name, type=acc_type, currency="SGD")
+    # Each account is (name, type) or (name, type, nature).
+    for name, acc_type, *nature in accounts:
+        runner.create_account(client, name=name, type=acc_type, currency="SGD", nature=nature[0] if nature else None)
     stmt_id = None
     if csv_bytes is not None:
         stmt_id = runner.upload_statement(client, csv_bytes, "operations.csv")
@@ -607,6 +608,7 @@ async def create_account(
     *,
     account_type: str = "ASSET",
     currency: str = "SGD",
+    nature: str | None = None,
     base_url: str = APP_URL,
 ) -> str:
     return str(
@@ -614,7 +616,8 @@ async def create_account(
             await post_json(
                 client,
                 "/accounts",
-                json={"name": name, "type": account_type, "currency": currency},
+                json={"name": name, "type": account_type, "currency": currency}
+                | ({"nature": nature} if nature else {}),
                 expected_status=(201,),
                 base_url=base_url,
                 label=f"account {name}",

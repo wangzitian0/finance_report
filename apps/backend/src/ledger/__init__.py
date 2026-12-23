@@ -168,6 +168,7 @@ if TYPE_CHECKING:
         list_processing_transfer_legs,
         list_processing_transfer_legs_page,
         list_unreconciled_journal_candidates,
+        list_unclassified_accounts_with_activity,
         list_user_accounts,
         lock_anchored_non_void_entry_for_transaction,
         lock_legacy_unproven_source_entry,
@@ -345,6 +346,7 @@ __all__ = [
     "list_processing_transfer_legs",
     "list_processing_transfer_legs_page",
     "list_unreconciled_journal_candidates",
+    "list_unclassified_accounts_with_activity",
     "list_user_accounts",
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",
@@ -572,6 +574,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "list_cash_eligible_asset_account_ids",
         "list_cash_event_rows",
         "list_foreign_currency_translation_lines",
+        "list_unclassified_accounts_with_activity",
         "list_user_accounts",
     ),
     "src.ledger.data": (

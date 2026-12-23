@@ -20,7 +20,7 @@ from src.audit import (
     text_digest,
 )
 
-PACKAGE_DECISION_POLICY_VERSION = "2026-07-18"
+PACKAGE_DECISION_POLICY_VERSION = "2026-12-23"
 
 
 def personal_report_package_target(

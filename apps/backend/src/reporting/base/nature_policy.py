@@ -4,7 +4,7 @@ Code alone maps a nature to its report lines and cash-flow activity, so no model
 is called while a report is built. Every ``(nature, standard)`` pair is present.
 An account without a nature has no placement; its caller decides what to show.
 
-Nothing in report assembly reads this module yet.
+The framework balance sheet and income statement, the cash-flow statement and readiness read this module.
 """
 
 from __future__ import annotations
@@ -146,6 +146,16 @@ NATURE_BY_COMPONENT_TYPE: Mapping[ManualValuationComponentType, AccountNature] =
     }
 )
 
+
+def nature_of_manual_valuation(
+    component_type: ManualValuationComponentType, holding_intent: str | None
+) -> AccountNature:
+    """The nature of one manual valuation. A property that is held as an investment is investment property."""
+    if component_type is ManualValuationComponentType.PROPERTY_VALUE and holding_intent == "investment":
+        return AccountNature.INVESTMENT_PROPERTY
+    return NATURE_BY_COMPONENT_TYPE[component_type]
+
+
 #: The nature of a holding of each asset type. A holding without an asset type has none.
 NATURE_BY_ASSET_TYPE: Mapping[AssetType, AccountNature] = MappingProxyType(
     {
@@ -164,4 +174,5 @@ __all__ = [
     "NATURE_BY_COMPONENT_TYPE",
     "NATURE_PLACEMENTS",
     "NaturePlacement",
+    "nature_of_manual_valuation",
 ]

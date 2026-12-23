@@ -30,14 +30,15 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
     page = authenticated_page_unique
     entry_day = date.today().isoformat()
     created_ids: dict[str, str] = {}
-    for name, acc_type in (
-        ("Cockpit Cash", "ASSET"),
-        ("Cockpit Card", "LIABILITY"),
-        ("Cockpit Capital", "EQUITY"),
+    # The natures say what the cash that moved against each account was, so the cash-flow statement classifies it.
+    for name, acc_type, nature in (
+        ("Cockpit Cash", "ASSET", "cash"),
+        ("Cockpit Card", "LIABILITY", "loan"),
+        ("Cockpit Capital", "EQUITY", "owner_equity"),
     ):
         acc_resp = await page.request.post(
             get_url("/api/accounts"),
-            data={"name": name, "type": acc_type, "currency": "SGD"},
+            data={"name": name, "type": acc_type, "currency": "SGD", "nature": nature},
         )
         assert acc_resp.status == 201, await acc_resp.text()
         created_ids[acc_type] = (await acc_resp.json())["id"]
@@ -50,14 +51,7 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
             "rationale": "Seed non-zero assets, liabilities, and equity for UC-40 cockpit proof.",
             "lines": [
                 {"account_id": created_ids["ASSET"], "direction": "DEBIT", "amount": "5000.00", "currency": "SGD"},
-                {
-                    "account_id": created_ids["LIABILITY"],
-                    "direction": "CREDIT",
-                    "amount": "1200.00",
-                    "currency": "SGD",
-                    # The cash-flow type the form offers for a borrowed amount; without it the cash stays unclassified.
-                    "tags": {"economic_category": "LOAN_PRINCIPAL"},
-                },
+                {"account_id": created_ids["LIABILITY"], "direction": "CREDIT", "amount": "1200.00", "currency": "SGD"},
                 {
                     "account_id": created_ids["EQUITY"],
                     "direction": "CREDIT",

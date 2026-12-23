@@ -22,24 +22,9 @@ const journalLineSchema = z.object({
   amount: z.string().min(1, "Amount is required"),
   currency: z.string(),
   fx_rate: z.string().optional(),
-  cash_flow_type: z.string().optional(),
 });
 
 const BASE_CURRENCY = "SGD";
-
-// What the cash that moved against a balance-sheet line was. The cash-flow statement cannot infer it for a
-// typed entry, so an unset line stays unclassified there.
-const CASH_FLOW_TYPES: Record<string, { value: string; label: string }[]> = {
-  ASSET: [
-    { value: "INVESTMENT_TRADE", label: "Investment bought or sold" },
-    { value: "SETTLEMENT", label: "Money owed to you, collected or paid out" },
-  ],
-  LIABILITY: [
-    { value: "LOAN_PRINCIPAL", label: "Loan principal" },
-    { value: "CARD_REPAYMENT", label: "Card repayment" },
-    { value: "SETTLEMENT", label: "Bill you owed, paid" },
-  ],
-};
 
 function lineBaseAmount(line: z.infer<typeof journalLineSchema>) {
   const currency = line.currency.trim().toUpperCase();
@@ -113,8 +98,6 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
     }
   }, [isOpen]);
 
-  const cashFlowTypes = (accountId: string | undefined) =>
-    CASH_FLOW_TYPES[accounts.find((account) => account.id === accountId)?.type ?? ""] ?? [];
   const baseLines = lines.map(lineBaseAmount);
   const hasMissingFxRate = baseLines.some((amount) => amount === null);
   const sumByDir = (dir: "DEBIT" | "CREDIT") =>
@@ -142,10 +125,6 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
             amount: formatAmount(l.amount, 2),
             currency: l.currency.trim().toUpperCase(),
             fx_rate: l.currency.trim().toUpperCase() === BASE_CURRENCY || !l.fx_rate ? undefined : formatAmount(l.fx_rate, 6),
-            // A choice made for one account does not carry over when the line's account changes type.
-            tags: cashFlowTypes(l.account_id).some((type) => type.value === l.cash_flow_type)
-              ? { economic_category: l.cash_flow_type }
-              : undefined,
           })),
         },
       });
@@ -214,19 +193,6 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
                     <option key={acc.id} value={acc.id}>{acc.code ? `${acc.code} - ` : ""}{acc.name}</option>
                   ))}
                 </select>
-                {cashFlowTypes(lines[index]?.account_id).length > 0 && (
-                  // Under its own account on a phone, where the fields stack; a full row below the line on wider screens.
-                  <select
-                    {...register(`lines.${index}.cash_flow_type`)}
-                    className="input text-sm md:order-last md:col-span-full"
-                    aria-label={`Line ${index + 1} cash-flow type`}
-                  >
-                    <option value="">Cash-flow type: not set</option>
-                    {cashFlowTypes(lines[index]?.account_id).map((type) => (
-                      <option key={type.value} value={type.value}>{type.label}</option>
-                    ))}
-                  </select>
-                )}
                 <select
                   {...register(`lines.${index}.direction`)}
                   className={`input w-24 text-sm ${lines[index]?.direction === "DEBIT" ? "text-[var(--info)]" : "text-[var(--success)]"}`}
@@ -277,11 +243,6 @@ export default function JournalEntryForm({ isOpen, onClose, onSuccess }: Journal
               </div>
             ))}
           </div>
-          {lines.some((line) => cashFlowTypes(line.account_id).length > 0) && (
-            <p className="mt-1 text-xs text-muted">
-              If money moved, set the cash-flow type on the line that is not your bank account. Leave it unset for a transfer between your own accounts.
-            </p>
-          )}
           {errors.lines && "message" in errors.lines && <p className="text-sm text-[var(--error)] mt-1">{errors.lines.message}</p>}
         </div>
 

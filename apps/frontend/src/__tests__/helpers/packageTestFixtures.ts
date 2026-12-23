@@ -109,7 +109,7 @@ const defaultAppendix = {
   ],
   completeness_warnings: [{ code: "manual_only_source", label: "Manual-only source coverage", applies_to_sections: ["balance_sheet"], state: "explicit_manual_input_required" }],
 };
-function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknown = defaultAppendix, lifecycle: "preview" | "frozen" = "preview", snapshotId: string | null = null) {
+export function makePackageDoc(r = makeReadiness(), p = defaultPolicy, t: unknown = defaultAppendix, lifecycle: "preview" | "frozen" = "preview", snapshotId: string | null = null) {
   return {
     schema_version: "2" as const, lifecycle, snapshot_id: snapshotId, package_decision_id: lifecycle === "frozen" ? u("8") : null,
     generated_at: T1, frozen_at: lifecycle === "frozen" ? T1 : null, package_id: P_ID,
@@ -805,6 +805,21 @@ export async function assertPkgHkAbortGuard(api: AnyMock, Page: React.ComponentT
   expect(txt("HK-like selected for this package.")).toBeInTheDocument(); pkgClosedAudit("personal_hkfrs_like"); pkgClosedAudit("none");
   await act(async () => { res.forEach((r) => r()); });
   expect(screen.queryByText("policy-result:personal_us_gaap_like:2025-05-20:2026-05-20:fixture")).not.toBeInTheDocument();
+}
+export async function assertPkgStandardPreselect(api: AnyMock & { mock: { calls: unknown[][] } }, Page: React.ComponentType) {
+  const base = createPackageRouter();
+  api.mockImplementation(((p: string, o?: RequestInit) => {
+    if (p === "/api/users/me/settings/reporting-standard") return Promise.resolve({ reporting_standard: "personal_hkfrs_like" });
+    if (p.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(makeReadiness(), pkgHkPolicy()));
+    return base(p, o);
+  }) as never);
+  await withMount(React.createElement(Page), async () => {
+    await see("HK-like selected for this package.");
+    expect(await fHdg("Balance Sheet", 2)).toBeInTheDocument();
+    expect(screen.queryByText("Select a framework before package output is loaded.")).toBeNull();
+    // The server applies the setting, so the preview names no framework and shares the Overview answer.
+    expect(evReqs(api, "/api/reports/package?").some((p) => p.includes("framework_id="))).toBe(false);
+  });
 }
 export async function assertPkgSectionsAndAudit(api: AnyMock, Page: React.ComponentType) {
   api.mockImplementation(createPackageRouter() as never);

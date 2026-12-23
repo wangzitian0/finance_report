@@ -47,6 +47,7 @@ def _to_account_view(row: Account) -> AccountView:
         code=getattr(row, "code", None),
         parent_id=getattr(row, "parent_id", None),
         description=getattr(row, "description", None),
+        nature=getattr(row, "nature", None),
     )
 
 

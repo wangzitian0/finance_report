@@ -5,8 +5,8 @@
 
 - API title: `Finance Report API`
 - API version: `contract`
-- Endpoint count: `103`
-- Schema count: `257`
+- Endpoint count: `105`
+- Schema count: `259`
 
 Paths below are backend OpenAPI paths. The production reverse proxy exposes them under `/api`.
 
@@ -24,7 +24,7 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `reconciliation` | 16 |
 | `reports` | 20 |
 | `statements` | 20 |
-| `user-settings` | 4 |
+| `user-settings` | 6 |
 | `workflow` | 3 |
 
 ## Endpoints
@@ -183,6 +183,8 @@ Paths below are backend OpenAPI paths. The production reverse proxy exposes them
 | `PATCH` | `/users/me/settings` | yes | - | `UserAiSettingsUpdate` | `200` `UserAiSettingsResponse` | Patch Current User Settings |
 | `GET` | `/users/me/settings/base-currency` | yes | - | - | `200` `BaseCurrencyResponse` | Get Base Currency |
 | `PUT` | `/users/me/settings/base-currency` | yes | - | `BaseCurrencyUpdate` | `200` `BaseCurrencyResponse` | Update Base Currency |
+| `GET` | `/users/me/settings/reporting-standard` | yes | - | - | `200` `ReportingStandardResponse` | Get Reporting Standard |
+| `PUT` | `/users/me/settings/reporting-standard` | yes | - | `ReportingStandardUpdate` | `200` `ReportingStandardResponse` | Update Reporting Standard |
 
 ### workflow
 

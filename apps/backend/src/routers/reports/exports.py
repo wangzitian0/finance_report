@@ -48,7 +48,7 @@ async def export_report(
 ) -> StreamingResponse:
     """Export reports in CSV format."""
     db, user_id = ctx.db, ctx.user_id
-    _ = (format, framework_id)
+    _ = format
     base_currency = await ctx.get_base_currency()
     target_currency = currency or base_currency
     if report_type == ExportReportType.BALANCE_SHEET:
@@ -93,6 +93,7 @@ async def export_report(
                 end_date=end_date,
                 currency=target_currency,
                 cash_account_ids=custody_ids,
+                framework_id=framework_id,
             ),
         )
         csv_text, filename = render_cash_flow_csv(cf), f"cash-flow-{start_date}-to-{end_date}.csv"

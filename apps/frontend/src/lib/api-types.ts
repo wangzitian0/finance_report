@@ -121,6 +121,7 @@ export interface paths {
   "/statements/{statement_id}/runs": _P<{ get: _O["list_statement_runs_statements__statement_id__runs_get"]; post: _O["create_statement_run_statements__statement_id__runs_post"] }>;
   "/users/me/settings": _P<{ get: _O["get_current_user_settings_users_me_settings_get"]; patch: _O["patch_current_user_settings_users_me_settings_patch"] }>;
   "/users/me/settings/base-currency": _P<{ get: _O["get_base_currency_users_me_settings_base_currency_get"]; put: _O["update_base_currency_users_me_settings_base_currency_put"] }>;
+  "/users/me/settings/reporting-standard": _P<{ get: _O["get_reporting_standard_users_me_settings_reporting_standard_get"]; put: _O["update_reporting_standard_users_me_settings_reporting_standard_put"] }>;
   "/workflow/events": _P<{ get: _O["list_workflow_events_endpoint_workflow_events_get"] }>;
   "/workflow/events/{event_id}": _P<{ patch: _O["update_workflow_event_status_endpoint_workflow_events__event_id__patch"] }>;
   "/workflow/status": _P<{ get: _O["get_workflow_status_endpoint_workflow_status_get"] }>;
@@ -579,6 +580,7 @@ export interface components {
       proof_state: "proven" | "unproven";
       start_date: string;
       summary: _S["CashFlowSummary"];
+      unconfirmed_cash_accounts?: string[];
     };
     CashFlowResponse: {
       cash_bridge?: _S["CashFlowBridge"] | null;
@@ -595,6 +597,7 @@ export interface components {
       proof_state: "proven" | "unproven";
       start_date: string;
       summary: _S["CashFlowSummary"];
+      unconfirmed_cash_accounts?: string[];
     };
     CashFlowSummary: {
       beginning_cash: string;
@@ -1244,7 +1247,7 @@ export interface components {
       as_of_date?: string | null;
       currency?: string | null;
       end_date?: string | null;
-      framework_id: _S["PersonalReportingFrameworkId"];
+      framework_id?: _S["PersonalReportingFrameworkId"] | null;
       include_restricted?: boolean | null;
       start_date?: string | null;
     };
@@ -1656,6 +1659,12 @@ export interface components {
       type: _S["AccountType"];
     };
     ReportLineId: "assets.cash_and_cash_equivalents" | "assets.cash_in_transit" | "income.salary" | "income.investment_income" | "income.refunds" | "income.other" | "expenses.dining" | "expenses.groceries" | "expenses.transport" | "expenses.housing" | "expenses.utilities" | "expenses.shopping" | "expenses.healthcare" | "expenses.entertainment" | "expenses.travel" | "expenses.education" | "expenses.insurance" | "expenses.fees" | "expenses.other" | "assets.marketable_securities" | "assets.financial_assets_at_fair_value" | "assets.investments.funds" | "assets.restricted_compensation" | "assets.investment_property" | "assets.biological_assets" | "assets.manual_private_assets" | "liabilities.financial_liabilities" | "equity.opening_balances" | "equity.owner_equity" | "equity.unexplained_balance_differences" | "equity.valuation_reserve" | "equity.fx_translation" | "income.dividends_and_interest" | "income.unrealized_investment_gain_loss" | "income.fair_value_change_in_financial_assets" | "income.fx_gain_loss" | "expenses.investment_fees" | "cash.ending_cash" | "investing.fees" | "cash.internal_transfers" | "notes.fund_liquidity" | "notes.tax_hooks" | "notes.restricted_asset_treatment" | "notes.manual_valuation_basis" | "notes.liability_coverage" | "notes.transfer_matching" | "notes.tax_relevant_items" | "notes.us_like_market_price_basis" | "notes.hk_like_fair_value_basis";
+    ReportingStandardResponse: {
+      reporting_standard: _S["PersonalReportingFrameworkId"];
+    };
+    ReportingStandardUpdate: {
+      reporting_standard: _S["PersonalReportingFrameworkId"];
+    };
     ResolveCheckRequest: {
       action: string;
       note?: string | null;
@@ -2455,7 +2464,7 @@ export interface operations {
   };
   preview_personal_report_package_reports_package_get: {
     parameters: _QP<{
-        framework_id?: _S["PersonalReportingFrameworkId"];
+        framework_id?: _S["PersonalReportingFrameworkId"] | null;
         start_date?: string | null;
         end_date?: string | null;
         as_of_date?: string | null;
@@ -2493,7 +2502,7 @@ export interface operations {
   };
   list_personal_report_package_policy_decisions_reports_package_policy_decisions_get: {
     parameters: _QP<{
-        framework_id?: _S["PersonalReportingFrameworkId"];
+        framework_id?: _S["PersonalReportingFrameworkId"] | null;
         start_date?: string | null;
         end_date?: string | null;
         as_of_date?: string | null;
@@ -2704,6 +2713,8 @@ export interface operations {
   patch_current_user_settings_users_me_settings_patch: _Op<_S["UserAiSettingsResponse"], _NP, _S["UserAiSettingsUpdate"]>;
   get_base_currency_users_me_settings_base_currency_get: _OpN<_S["BaseCurrencyResponse"]>;
   update_base_currency_users_me_settings_base_currency_put: _Op<_S["BaseCurrencyResponse"], _NP, _S["BaseCurrencyUpdate"]>;
+  get_reporting_standard_users_me_settings_reporting_standard_get: _OpN<_S["ReportingStandardResponse"]>;
+  update_reporting_standard_users_me_settings_reporting_standard_put: _Op<_S["ReportingStandardResponse"], _NP, _S["ReportingStandardUpdate"]>;
   list_workflow_events_endpoint_workflow_events_get: {
     parameters: _QP<{
         status?: _S["WorkflowEventStatus"] | null;

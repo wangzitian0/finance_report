@@ -7,6 +7,7 @@ import { infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useQueryClien
 import { SankeyChart } from "@/components/charts/SankeyChart";
 import { AccountLineageDrawer, type AccountLineageTarget } from "@/components/reports/AccountLineageDrawer";
 import { ExportCsvButton, FxWarningBanner, ReportPageShell, ReportToolbar } from "@/components/reports/ReportShell";
+import { UnconfirmedCashAccounts } from "@/components/reports/UnconfirmedCashAccounts";
 import {
   FRAMEWORK_LABELS,
   LineagePanelModal,
@@ -35,6 +36,7 @@ import { formatDateDisplay } from "@/lib/date";
 import { lineageQuery } from "@/lib/reporting/lineage";
 import { loadLineageAnchorForLine } from "@/lib/reporting/packageEvidence";
 import { useApiQuery } from "@/hooks/useApiQuery";
+import { useReportingStandard } from "@/hooks/useReportingStandard";
 import {
   generatePackageSnapshot,
   invalidateReportPackageQueries,
@@ -333,6 +335,7 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
                   : "Cash flow evidence needs review before this report can be verified."}
               </p>
             )}
+            <UnconfirmedCashAccounts names={report?.unconfirmed_cash_accounts} />
             {!reconciles && (
               <p className="mt-2 text-xs text-[var(--warning)]">
                 Expected ending {formatCurrencyLocale(expectedEnding, cur)} differs from the reported ending by {formatCurrencyLocale(drift.abs(), cur)} — the reported ending is {drift.isPositive() ? "lower" : "higher"} than expected.
@@ -388,7 +391,8 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
 export function PackagePanel({ filters }: { filters: ReportFilters }) {
   const { startDate, endDate: reportDate, currency } = filters;
   const queryClient = useQueryClient();
-  const [selectedFrameworkId, setSelectedFrameworkId] = useState<PersonalReportingFrameworkId | null>(null);
+  // What the person picked on this page. Without a pick, the standard of the settings applies.
+  const [pickedFrameworkId, setSelectedFrameworkId] = useState<PersonalReportingFrameworkId | null>(null);
   const periodKey = `${startDate}|${reportDate}|${currency ?? ""}`;
   const [openSnapshot, setOpenSnapshot] = useState<{ id: string; periodKey: string } | null>(null);
   const selectedSnapshotId = openSnapshot?.periodKey === periodKey ? openSnapshot.id : null;
@@ -404,7 +408,10 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
     isPackageRefreshing,
     isPackageLoading,
     error,
-  } = usePersonalReportPackage(selectedFrameworkId, reportDate, selectedSnapshotId, startDate, currency, filters.ready);
+    // No pick asks for no framework: the server applies the setting, and the Overview tab shares the answer.
+  } = usePersonalReportPackage(pickedFrameworkId, reportDate, selectedSnapshotId, startDate, currency, filters.ready);
+  const reportingStandard = useReportingStandard();
+  const selectedFrameworkId = pickedFrameworkId ?? reportingStandard.standard;
 
   async function openLineagePanel(shownDocument: PersonalReportPackageDocument, line: PersonalReportPackageTraceabilityLineSummary) {
     setLineagePanel({ line, response: null, isLoading: true, error: null });
