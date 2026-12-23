@@ -40,8 +40,11 @@ The chain of a commit's `:<sha7>` images (#3479):
 | `preview.post` | `health`, `preview_wiring` | The deploy answers, and its routes, auth gate, database and storage work as one app. No model call. It runs no journeys. |
 | `staging.post` | `health`, `deterministic_worker_smoke`, `staging_core_e2e` | The deploy answers, the worker runs a task, and the `core_e2e` browser journeys pass. |
 | [`sparse-soak.yml`](../../.github/workflows/sparse-soak.yml), daily | `sparse_soak` | The 12-month sparse-then-fill journey on the release that Staging serves. It gates nothing; a red run is the alert. |
+| the same job | `staging_document_flows` | One document of each upload path (`tests/e2e/document_type_cases.py`) through the real model to approval and reports. It gates nothing. |
 
-The `staging_document_flows` selection takes one document of each upload path (`tests/e2e/document_type_cases.py`) through the real model to approval and reports. No cell runs it yet: the checks of `staging.post` declare its whole 600 s budget, which `infra2-sdk` owns.
+A document flow is red when the flow does not work: the statement is rejected, it has no rows, it cannot be approved (the balance chain does not close), or a report does not balance. It does not compare the model's reading field by field; the `scheduled_audit` oracle owns accuracy. No delivery cell runs the flows yet: the checks of `staging.post` declare its whole 600 s budget, which `infra2-sdk` owns.
+
+Each nightly run leaves its test users on Staging, with their statements, files and books: the API has no call that deletes them.
 
 ### Env x Stage Contract
 

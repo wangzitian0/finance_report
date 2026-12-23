@@ -1123,6 +1123,32 @@ def test_twelve_month_soak_runs_on_a_schedule_and_gates_nothing() -> None:
     assert not any(step.get("continue-on-error") for step in steps)
 
 
+def test_nightly_job_runs_the_document_flows_beside_the_soak() -> None:
+    """A signal, not a gate, and each of the two reports even when the other is red."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["soak"]["steps"]
+    [soak] = [s for s in steps if "--stage sparse_soak" in str(s.get("run", ""))]
+    [flows] = [
+        s for s in steps if "--stage staging_document_flows" in str(s.get("run", ""))
+    ]
+    [browser] = [
+        s for s in steps if str(s.get("uses", "")).endswith("/install-playwright")
+    ]
+
+    assert "--run" in flows["run"]
+    assert flows["if"] == (
+        "${{ !cancelled() && steps.%s.outcome == 'success' }}" % browser["id"]
+    )
+    assert not flows.get("continue-on-error")
+    # Neither step can use up the time of the other.
+    assert (
+        soak["timeout-minutes"] + flows["timeout-minutes"]
+        < workflow["jobs"]["soak"]["timeout-minutes"]
+    )
+
+
 def test_twelve_month_soak_pins_the_release_that_staging_serves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

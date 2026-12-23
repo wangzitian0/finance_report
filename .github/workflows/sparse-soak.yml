@@ -1,17 +1,23 @@
-name: Sparse Soak
+name: Staging Nightly
 
-# The 12-month sparse-then-fill journey against Staging (#3488). The gate runs the
-# four-month window (#3479); this holds the report totals over a full year. It is
-# not a required check and gates nothing: a red run is the alert. It needs no secret.
+# Two signals against Staging, neither a required check nor a gate: a red run is
+# the alert. It needs no secret.
+# - The 12-month sparse-then-fill journey (#3488). The gate runs the four-month
+#   window (#3479); this holds the report totals over a full year.
+# - One document of each upload path through the real model to approval and
+#   reports (tests/e2e/document_type_cases.py).
 #
 # It does not run the tree of `main`: it checks out the commit that Staging serves,
-# so it stays red until a released version contains the test.
+# so it stays red until a released version contains both.
 #
-# Each run leaves on Staging one new user (e2e-unique-<hex>@test.example.com) with
-# twelve statements, their files and books. Nothing in the run removes them: the API
-# has no call that does (deleting a statement only retires it). The operator script
-# apps/backend/scripts/purge_test_accounts.py removes such a user only with
-# --rotate-append-only, since posted entries are immutable; nothing schedules it.
+# Each run leaves on Staging six new users: one e2e-unique-<hex> with twelve
+# statements, and five e2e-flow-<type>-<hex> with one statement each
+# (@test.example.com), with their files, accounts, books and the brokerage
+# holdings. It reads the documents with the real model, on the Staging key. Nothing
+# in the run removes the data: the API has no call that does (deleting a statement
+# only retires it). The operator script apps/backend/scripts/purge_test_accounts.py
+# removes such a user only with --rotate-append-only, since posted entries are
+# immutable; nothing schedules it.
 on:
   schedule:
     - cron: '43 20 * * *'
@@ -26,9 +32,9 @@ concurrency:
 
 jobs:
   soak:
-    name: Twelve-Month Sparse Soak on Staging
+    name: Nightly Staging Signals
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       APP_URL: https://report-staging.zitian.party
       ENVIRONMENT: staging
@@ -59,6 +65,7 @@ jobs:
         run: cd apps/backend && uv sync --frozen --group e2e
 
       - name: Install Playwright browser
+        id: browser
         uses: ./.github/actions/install-playwright
         with:
           command: apps/backend/.venv/bin/playwright
@@ -66,11 +73,22 @@ jobs:
           browser: chromium
 
       - name: Run the twelve-month journey
+        timeout-minutes: 12
         run: |
           apps/backend/.venv/bin/python -m common.testing.test_selection \
             --stage sparse_soak \
             --run \
             --junit-path test-results/sparse-soak.junit.xml
+
+      # A red soak must not skip the document flows: each is its own signal.
+      - name: Run one real-model document of each type
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.test_selection \
+            --stage staging_document_flows \
+            --run \
+            --junit-path test-results/staging-document-flows.junit.xml
 
       - name: Keep the failure evidence
         if: failure()
