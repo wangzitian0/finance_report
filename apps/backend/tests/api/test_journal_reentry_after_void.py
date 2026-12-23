@@ -274,6 +274,99 @@ async def test_a_voided_opening_balance_is_only_set_again_by_the_user(
         assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-35.00")
 
 
+async def _openings(db: AsyncSession, user_id, bank_id) -> list[tuple]:
+    """The account's current opening positions, as (date, amount)."""
+    await db.rollback()
+    positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
+    return [(p.effective_date, p.amount) for p in positions if p.account_id == bank_id]
+
+
+async def _approve_row(client, db, user_id, bank_id, file_hash, month, opening, closing, amount):
+    statement_id, txn_id = await _statement(
+        db, user_id, bank_id, file_hash, month, opening, closing, f"Row {file_hash}", amount
+    )
+    await _correct(client, txn_id, "DINING")
+    await _approve(client, statement_id)
+    return statement_id
+
+
+async def _account_with_a_voided_opening(client, db, test_user, monkeypatch, month: int):
+    """An approved statement of 100 to 70 whose derived opening balance the user voided."""
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    user_id = test_user.id
+    bank = await create_statement_account(db, user_id, "Voided Opening Bank")
+    bank_id = bank.id
+    statement_id = await _approve_row(client, db, user_id, bank_id, "hash_main", month, "100.00", "70.00", "30.00")
+    [(opening_id, _)] = await _live_entries(db, JournalEntry.memo.startswith("Opening balance"))
+    await _void(client, opening_id)
+    return user_id, bank_id, statement_id
+
+
+async def _set_opening(client: AsyncClient, bank_id, on: str, amount: str) -> None:
+    response = await client.post(
+        "/accounts/opening-balances", json={"entry_date": on, "balances": {str(bank_id): amount}}
+    )
+    assert response.status_code == 201, response.text
+
+
+async def test_an_opening_set_on_a_later_day_is_not_replaced_by_the_voided_one(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    user_id, bank_id, january = await _account_with_a_voided_opening(client, db, test_user, monkeypatch, 1)
+    await _set_opening(client, bank_id, "2025-01-03", "120.00")
+
+    await _approve(client, january)
+    await _approve_row(client, db, user_id, bank_id, "hash_next", 2, "70.00", "65.00", "5.00")
+
+    assert await _openings(db, user_id, bank_id) == [(date(2025, 1, 3), Decimal("120.00"))]
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("85.00")
+
+
+async def test_removing_an_earlier_statement_does_not_bring_back_a_voided_opening(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    user_id, bank_id, _ = await _account_with_a_voided_opening(client, db, test_user, monkeypatch, 2)
+    earlier = await _approve_row(client, db, user_id, bank_id, "hash_earlier", 1, "110.00", "100.00", "10.00")
+    assert await _openings(db, user_id, bank_id) == [(date(2025, 1, 1), Decimal("110.00"))]
+
+    assert (await client.delete(f"/statements/{earlier}")).status_code == 204
+
+    assert await _openings(db, user_id, bank_id) == []
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-30.00")
+
+
+async def test_a_later_statement_opening_does_not_outlive_the_earlier_statement(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    """An opening derived from February must not stay once January, which precedes it, is back."""
+    user_id, bank_id, january = await _account_with_a_voided_opening(client, db, test_user, monkeypatch, 1)
+    assert (await client.delete(f"/statements/{january}")).status_code == 204
+    await _approve_row(client, db, user_id, bank_id, "hash_feb", 2, "70.00", "65.00", "5.00")
+    assert await _openings(db, user_id, bank_id) == [(date(2025, 2, 1), Decimal("70.00"))]
+
+    await _approve_row(client, db, user_id, bank_id, "hash_again", 1, "100.00", "70.00", "30.00")
+
+    assert await _openings(db, user_id, bank_id) == []
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-35.00")
+
+
+async def test_an_opening_that_the_user_set_again_is_derived_again_later(
+    client: AsyncClient, db, test_user, monkeypatch
+):
+    """The user's last word on this opening was to set it, so a later upload derives it."""
+    user_id, bank_id, main = await _account_with_a_voided_opening(client, db, test_user, monkeypatch, 2)
+    await _set_opening(client, bank_id, "2025-02-01", "100.00")
+    earlier = await _approve_row(client, db, user_id, bank_id, "hash_earlier", 1, "110.00", "100.00", "10.00")
+    for statement_id in (earlier, main):
+        assert (await client.delete(f"/statements/{statement_id}")).status_code == 204
+    assert await _openings(db, user_id, bank_id) == []
+
+    await _approve_row(client, db, user_id, bank_id, "hash_again", 2, "100.00", "70.00", "30.00")
+
+    assert await _openings(db, user_id, bank_id) == [(date(2025, 2, 1), Decimal("100.00"))]
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
+
+
 async def _gap_entries(db: AsyncSession) -> list[tuple]:
     return await _live_entries(db, JournalEntry.memo.startswith("Unexplained statement gap"))
 
