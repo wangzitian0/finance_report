@@ -134,8 +134,10 @@ async def test_sparse_statements_surface_gaps_and_converge_when_middle_months_ar
             await assert_pinned_via_client(
                 client, record_property, reconnects=reconnects
             )
+            # The owner says what the account is: a trusted package needs the nature of every account that holds
+            # money (#3508). The counter accounts of the review need none, because their categories place them.
             account_id = await create_account(
-                client, "Sparse Fill Proof Savings", currency=CURRENCY
+                client, "Sparse Fill Proof Savings", currency=CURRENCY, nature="cash"
             )
             await create_opening_balances(
                 client,
