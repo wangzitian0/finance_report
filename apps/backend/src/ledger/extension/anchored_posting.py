@@ -429,6 +429,9 @@ async def manual_journal_decision_anchor(
     repository = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,)))
     scope = TraceScope.tenant(user_id)
     rationale_digest = text_digest(rationale)
+    # This read takes the target lock first, so a concurrent create cannot add a live entry between the
+    # two reads below.
+    live_entry = await _existing_for_target(db, user_id=user_id, target=target)
     current = await repository.current_decision(scope, TraceLineage.from_refs(target, policy.assertion))
     if current is not None:
         parent_records = [await repository.get(scope, parent_id) for parent_id in current.parent_ids]
@@ -436,7 +439,7 @@ async def manual_journal_decision_anchor(
             return DecisionAnchor.from_record(current)
         # The attestation of a live entry is immutable. Once no live entry uses it (voided or deleted),
         # a new note supersedes it.
-        if await _existing_for_target(db, user_id=user_id, target=target) is not None:
+        if live_entry is not None:
             raise DecisionAnchorError("a different manual attestation already owns this immutable journal payload")
 
     return await _emit_financial_decision_anchor(

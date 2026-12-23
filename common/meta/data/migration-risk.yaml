@@ -262,5 +262,5 @@ migrations:
     issue: "#3506"
     proof: Replaces the unique constraint on journal_entries.decision_anchor_id with a unique index over entries that are not void, plus a plain index for the foreign key. No row is read for change or rewritten. API tests enter a voided manual entry, statement decision and opening balance again, and prove that two live entries still cannot share a decision.
     staging_validation: Deploy the pinned release to staging. Void a journal entry, enter it again, and confirm it posts and the account balance counts it once.
-    production_preflight: Take a database backup. The index build holds a write lock on journal_entries and aborts after a 10s lock wait.
-    rollback_strategy: Roll back the application only; the previous release works with the new indexes. Downgrading the schema fails without change once a void entry shares its decision with a newer entry, so restore the backup if the old constraint is required.
+    production_preflight: Take a database backup. The migration blocks reads and writes of journal_entries while the indexes build, and aborts after a 10s lock wait.
+    rollback_strategy: An older release does not start on this revision, because its entrypoint runs `alembic upgrade head` and cannot locate 0085. First run `alembic downgrade 0084_owner_domain_comments` from this release. The downgrade fails without change once a void entry shares its decision with a newer entry; then fix forward, or restore the backup.

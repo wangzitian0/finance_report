@@ -1,6 +1,7 @@
 """Stage 1 statement review and balance-chain validation on StatementSummary."""
 
 from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -781,7 +782,13 @@ async def approve_statement_with_transactions(
     ignore_run_id: UUID | None = None,
     statement: StatementSummary | None = None,
     expected_source_result_digest: str | None = None,
+    released_by_a_person: Callable[[AsyncSession, Sequence[UUID]], Awaitable[set[UUID]]] | None = None,
 ) -> tuple[StatementSummary, list[AtomicTransaction]]:
+    """Validate the statement, mark it APPROVED and return the rows to post.
+
+    A repeated approval of an APPROVED statement posts nothing new, so it leaves out the rows that
+    ``released_by_a_person`` names: a person voided their entries since.
+    """
     await acquire_user_statement_approval_lock(db, user_id)
     if statement is None:
         statement = await _get_statement_for_update(db, statement_id, user_id)
@@ -819,6 +826,10 @@ async def approve_statement_with_transactions(
 
     _raise_if_balance_chain_invalid(validation_result)
     await _raise_if_statement_conflicts_unresolved(db, statement, transactions, current_result_digest=current_digest)
+
+    if statement.status == BankStatementStatus.APPROVED and released_by_a_person is not None:
+        released = await released_by_a_person(db, [txn.id for txn in transactions])
+        transactions = [txn for txn in transactions if txn.id not in released]
 
     statement.stage1_status = Stage1Status.APPROVED
     statement.stage1_reviewed_at = datetime.now(UTC)

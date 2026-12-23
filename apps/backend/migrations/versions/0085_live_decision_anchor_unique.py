@@ -25,6 +25,8 @@ _LOCK_TIMEOUT = "10s"
 
 def upgrade() -> None:
     op.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+    # Dropping the constraint needs this lock. Taking it first avoids a lock upgrade, which can deadlock.
+    op.execute("LOCK TABLE journal_entries IN ACCESS EXCLUSIVE MODE")
     op.create_index(
         "uq_journal_entries_live_decision_anchor",
         "journal_entries",
@@ -39,6 +41,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Fails, and changes nothing, once a void entry shares its decision with a newer entry.
     op.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+    op.execute("LOCK TABLE journal_entries IN ACCESS EXCLUSIVE MODE")
     op.create_unique_constraint("uq_journal_entries_decision_anchor", "journal_entries", ["decision_anchor_id"])
     op.drop_index("ix_journal_entries_decision_anchor_id", table_name="journal_entries")
     op.drop_index("uq_journal_entries_live_decision_anchor", table_name="journal_entries")
