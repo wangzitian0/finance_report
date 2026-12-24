@@ -3,6 +3,7 @@
 Usage::
 
     LLM_API_KEY=<key> python -m common.testing.files_to_report [CASE ...]
+    python -m common.testing.files_to_report --app https://report-staging.zitian.party
 
 Each case of ``data/files_to_report/`` names a public file by address and SHA-256, the pages that are
 one statement each, and the totals of the owner's own report. One user uploads every statement at once,
@@ -10,7 +11,9 @@ presses the review page's default button on each one that waits, and reads the b
 income statement. The real model answers.
 
 The file and the model's answers are cached on the machine, so a second run downloads nothing and pays
-only for the requests that the code changed. Neither is committed. The run reports; it never fails a build.
+only for the requests that the code changed. Neither is committed. With ``--app`` the files go to a deployed
+app, which asks the model itself; Staging gets them every night. The exit code is 1 when a file or a total is
+wrong. No merge waits for it.
 """
 
 from __future__ import annotations
@@ -68,6 +71,21 @@ def fetch(
     return response.content
 
 
+def load(name: str) -> dict[str, Any]:
+    """A case, with the address of its pack beside each file. A case of ``cases`` uploads all their files."""
+    case = yaml.safe_load((CASES / f"{name}.yaml").read_text(encoding="utf-8"))
+    if "cases" in case:
+        case["files"] = {
+            f"{part}/{file}": spec
+            for part in case["cases"]
+            for file, spec in load(part)["files"].items()
+        }
+        return case
+    pack = {"url": case["url"], "sha256": case["sha256"]}
+    case["files"] = {name: pack | spec for name, spec in case["files"].items()}
+    return case
+
+
 def pages(document: bytes, numbers: Sequence[int]) -> bytes:
     """One statement of the pack, as a file of its own. The same pages give the same bytes."""
     with fitz.open(stream=document, filetype="pdf") as pack, fitz.open() as statement:
@@ -85,6 +103,14 @@ class Result:
     totals: dict[str, Decimal] = field(default_factory=dict)
     lines: list[tuple[str, str, Decimal]] = field(default_factory=list)
     seconds: float = 0
+    model: str = "the app asked it"
+
+    @property
+    def is_wrong(self) -> bool:
+        return any(state != "in the books" for state in self.files.values()) or any(
+            self.totals.get(name) != Decimal(stated)
+            for name, stated in self.case["report"].items()
+        )
 
 
 class _User:
@@ -108,7 +134,7 @@ class _User:
                 run["state"] == "failed" for run in runs if run["kind"] == "extract"
             ):
                 return None
-            time.sleep(0.5)
+            time.sleep(1)
         return None
 
     def approve(self, statement_id: str, card: bool) -> str:
@@ -210,58 +236,70 @@ class _User:
         )
 
 
-def run(case: dict[str, Any], model_url: str) -> Result:
-    result, started = Result(case), time.monotonic()
-    document = fetch(case["url"], case["sha256"])
+def local(case: dict[str, Any]) -> Result:
+    """Run on the working tree's own backend, with a database that is gone afterwards."""
+    answers = CACHE / "answers"
+    answers.mkdir(parents=True, exist_ok=True)
     book = SimpleNamespace(
         start=case["start"], end=date.today(), rates={}, base_currency=case["currency"]
     )
-    with product.running_backend(book, model_url) as url:
-        with httpx.Client(
-            base_url=url, timeout=WAIT_SECONDS, trust_env=False
-        ) as client:
-            person = {
-                "email": f"user-{uuid.uuid4().hex[:8]}@example.com",
-                "password": "files-to-report-1",
-                "name": "U",
-            }
-            token = product._ok(
-                client.post("/auth/register", json=person), "POST /auth/register"
-            )["access_token"]
-            client.headers["Authorization"] = f"Bearer {token}"
-            setting = client.put(
-                "/users/me/settings/base-currency",
-                json={"base_currency": case["currency"]},
-            )
-            product._ok(setting, "PUT /users/me/settings/base-currency")
-            user, uploads = _User(client, result), {}
-            for name, spec in case["files"].items():
-                content = pages(document, spec["pages"])
-                response = client.post(
-                    "/statements",
-                    files={"file": (f"{name}.pdf", content, "application/pdf")},
-                )
-                uploads[name] = product._ok(response, f"uploading {name}")["id"]
-            read = {
-                name: user.settle(statement_id)
-                for name, statement_id in uploads.items()
-            }
-            for name, statement in read.items():
-                if statement is None:
-                    result.files[name] = "never read"
-                elif statement["status"] == "rejected":
-                    result.files[name] = (
-                        f"rejected: {statement.get('validation_error')}"
-                    )
-                elif statement["status"] == "approved":
-                    result.files[name] = "in the books"
-                else:
-                    card = bool(case["files"][name].get("card"))
-                    result.files[name] = (
-                        user.approve(uploads[name], card) or "in the books"
-                    )
-                    user.settle(uploads[name])
-            user.read()
+    key = os.environ.get("LLM_API_KEY", "")
+    with (
+        LlmReplayServer(answers, upstream_url=MODEL_URL, upstream_api_key=key) as model,
+        product.running_backend(book, model.base_url) as url,
+        httpx.Client(base_url=url, timeout=WAIT_SECONDS, trust_env=False) as client,
+    ):
+        result = run(case, client)
+        result.model = (
+            f"{model.recorded} answers paid for, {model.served} from the cache"
+        )
+        return result
+
+
+def deployed(case: dict[str, Any], app: str) -> Result:
+    with httpx.Client(base_url=f"{app.rstrip('/')}/api", timeout=120) as client:
+        return run(case, client)
+
+
+def run(case: dict[str, Any], client: httpx.Client) -> Result:
+    result, started = Result(case), time.monotonic()
+    person = {
+        "email": f"e2e-files-{uuid.uuid4().hex[:8]}@test.example.com",
+        "password": uuid.uuid4().hex,
+        "name": "U",
+    }
+    token = product._ok(
+        client.post("/auth/register", json=person), "POST /auth/register"
+    )["access_token"]
+    client.headers["Authorization"] = f"Bearer {token}"
+    setting = client.put(
+        "/users/me/settings/base-currency",
+        json={"base_currency": case["currency"]},
+    )
+    product._ok(setting, "PUT /users/me/settings/base-currency")
+    user, uploads = _User(client, result), {}
+    for name, spec in case["files"].items():
+        content = pages(fetch(spec["url"], spec["sha256"]), spec["pages"])
+        response = client.post(
+            "/statements",
+            files={
+                "file": (f"{name.replace('/', '-')}.pdf", content, "application/pdf")
+            },
+        )
+        uploads[name] = product._ok(response, f"uploading {name}")["id"]
+    read = {name: user.settle(statement_id) for name, statement_id in uploads.items()}
+    for name, statement in read.items():
+        if statement is None:
+            result.files[name] = "never read"
+        elif statement["status"] == "rejected":
+            result.files[name] = f"rejected: {statement.get('validation_error')}"
+        elif statement["status"] == "approved":
+            result.files[name] = "in the books"
+        else:
+            card = bool(case["files"][name].get("card"))
+            result.files[name] = user.approve(uploads[name], card) or "in the books"
+            user.settle(uploads[name])
+    user.read()
     result.seconds = time.monotonic() - started
     return result
 
@@ -300,6 +338,7 @@ def render(result: Result) -> str:
         "",
     ]
     lines += [f"- {side}: {name} {amount:,.2f}" for side, name, amount in result.lines]
+    lines += ["", f"Model: {result.model}."]
     return "\n".join(lines) + "\n"
 
 
@@ -309,20 +348,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "case", nargs="*", choices=[*known, []], help="default: every case"
     )
-    for name in parser.parse_args(argv).case or known:
-        case = yaml.safe_load((CASES / f"{name}.yaml").read_text(encoding="utf-8"))
-        answers = CACHE / "answers" / name
-        answers.mkdir(parents=True, exist_ok=True)
-        with LlmReplayServer(
-            answers,
-            upstream_url=MODEL_URL,
-            upstream_api_key=os.environ.get("LLM_API_KEY", ""),
-        ) as model:
-            print(render(run(case, model.base_url)))
-            print(
-                f"Model: {model.recorded} answers paid for, {model.served} from the cache.\n"
-            )
-    return 0
+    parser.add_argument("--app", help="address of a deployed app; default: a local one")
+    args, wrong = parser.parse_args(argv), False
+    for name in args.case or known:
+        case = load(name)
+        try:
+            result = deployed(case, args.app) if args.app else local(case)
+        except (httpx.HTTPError, ValueError, product.RunFailed) as problem:
+            # One pack that is gone, or that the app breaks on, does not hide the others.
+            print(f"### {case['title']}\n\nNo report: {problem}\n")
+            wrong = True
+        else:
+            print(render(result))
+            wrong |= result.is_wrong
+    return int(wrong)
 
 
 if __name__ == "__main__":

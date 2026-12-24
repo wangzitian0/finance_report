@@ -812,7 +812,7 @@ def test_twelve_month_soak_runs_on_a_schedule_and_gates_nothing() -> None:
 
 
 def test_nightly_job_runs_the_document_flows_beside_the_soak() -> None:
-    """A signal, not a gate, and each of the two reports even when the other is red."""
+    """Signals, not gates, and each one reports even when another is red."""
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/sparse-soak.yml").read_text(encoding="utf-8")
     )
@@ -830,9 +830,13 @@ def test_nightly_job_runs_the_document_flows_beside_the_soak() -> None:
         "${{ !cancelled() && steps.%s.outcome == 'success' }}" % browser["id"]
     )
     assert not flows.get("continue-on-error")
-    # Neither step can use up the time of the other.
+    [files] = [s for s in steps if "files_to_report" in str(s.get("run", ""))]
+    assert files["if"] == "${{ !cancelled() }}" and not files.get("continue-on-error")
+    # The table goes to the page of the run, and the pipe does not hide a wrong total.
+    assert "GITHUB_STEP_SUMMARY" in files["run"] and "pipefail" in files["run"]
+    # No step can use up the time of another.
     assert (
-        soak["timeout-minutes"] + flows["timeout-minutes"]
+        sum(step["timeout-minutes"] for step in (soak, flows, files))
         < workflow["jobs"]["soak"]["timeout-minutes"]
     )
 

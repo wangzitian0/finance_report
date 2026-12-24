@@ -1,0 +1,15 @@
+# Both packages at once: ten statements of six accounts, and no statement for the weeks between them. The totals
+# are those of December, which the earlier statements must not change, with one exception. The club had a new card
+# by December. The last bill of the old one says that it owed 29.20, and none of the ten statements shows that
+# the club paid it, so the liabilities are 8,521.77 + 29.20.
+title: "The same club, both months at once, with the month between them missing"
+cases: [club, club-december]
+currency: USD
+start: 2024-12-01
+end: 2025-01-01
+report:
+  assets: "75640.76"
+  liabilities: "8550.97"
+  net_worth: "67089.79"
+  income: "18427.83"
+  expenses: "14095.99"

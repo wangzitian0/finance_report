@@ -1,20 +1,24 @@
 name: Staging Nightly
 
-# Two signals against Staging, neither a required check nor a gate: a red run is
-# the alert. It needs no secret.
+# Three signals against Staging, none of them a required check or a gate: a red run
+# is the alert. It needs no secret.
 # - The 12-month sparse-then-fill journey (#3488). The gate runs the four-month
 #   window (#3479); this holds the report totals over a full year. It calls no
 #   model: its user has every AI setting off, and code parses its CSV files.
 # - One document of each upload path through the real model to approval and
 #   reports (tests/e2e/document_type_cases.py).
+# - Files in, report out: real statements that their owner published, uploaded at
+#   once, and our report beside the owner's (common/testing/files_to_report.py). The
+#   table is on the page of the run. A wrong total is red.
 #
 # It does not run the tree of `main`: it checks out the commit that Staging serves,
-# so it stays red until a released version contains both.
+# so it stays red until a released version contains all three.
 #
-# Each run leaves on Staging six new users: one e2e-unique-<hex> with twelve
-# statements, and five e2e-flow-<type>-<hex> with one statement each
-# (@test.example.com), with their files, accounts, books and the brokerage
-# holdings. Only the five document flows call the real model, on the Staging key.
+# Each run leaves on Staging ten new users: one e2e-unique-<hex> with twelve
+# statements, five e2e-flow-<type>-<hex> with one statement each, and one
+# e2e-files-<hex> for each of the four cases (@test.example.com), with their files,
+# accounts, books and the brokerage holdings. All but the first call the real model,
+# on the Staging key.
 # Nothing in the run removes the data: the API has no call that does (deleting a
 # statement only retires it). The operator script
 # apps/backend/scripts/purge_test_accounts.py removes such a user only with
@@ -35,7 +39,7 @@ jobs:
   soak:
     name: Nightly Staging Signals
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       APP_URL: https://report-staging.zitian.party
       ENVIRONMENT: staging
@@ -90,6 +94,23 @@ jobs:
             --stage staging_document_flows \
             --run \
             --junit-path test-results/staging-document-flows.junit.xml
+
+      # A file is downloaded once: its SHA-256 is pinned in the case.
+      - name: Restore the published statements
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/finance_report/files_to_report
+          key: files-to-report-${{ hashFiles('common/testing/data/files_to_report/*.yaml') }}
+          restore-keys: files-to-report-
+
+      - name: Compare our report with the owner's
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          apps/backend/.venv/bin/python -m common.testing.files_to_report --app "$APP_URL" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the failure evidence
         if: failure()

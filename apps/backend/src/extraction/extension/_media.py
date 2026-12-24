@@ -20,6 +20,9 @@ settings = src.config.settings
 _PDF_BATCH_SIZE_OVERRIDE_CV: ContextVar[int | None] = ContextVar("pdf_batch_size_override", default=None)
 
 
+PICTURE_SHARE_OF_A_SCAN = 0.5
+
+
 class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
     """Lazy per-batch PDF vision payload sequence that bounds in-process memory (#2595).
 
@@ -65,6 +68,11 @@ class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
                 "PDF_VISION_MAX_TOTAL_IMAGE_BYTES",
                 _MediaMixin.PDF_VISION_MAX_TOTAL_IMAGE_BYTES,
             )
+            if max_page_bytes_override is None and max_total_bytes > 0:
+                # The first batch and the last page are drawn for the header too. A page that is over its share is
+                # drawn smaller, so a long scan is read and not refused.
+                share = max_total_bytes // (self.total_pages + self.batch_size + 1)
+                max_page_bytes_override = min(share, self._owner.PDF_VISION_MAX_PAGE_IMAGE_BYTES)
             for page_index in page_indices:
                 payload, page_bytes = self._owner._render_pdf_page_image_payload(
                     document,
@@ -242,6 +250,12 @@ class _MediaMixin:
         except (fitz.FileDataError, RuntimeError, ValueError, OSError, TypeError) as e:
             raise ExtractionError("PDF vision fallback could not open PDF content") from e
 
+    @staticmethod
+    def _is_scan(page: Any) -> bool:
+        """Whether the page is a picture of paper. Its small print loses digits when it is drawn too small."""
+        pictures = sum(abs(page.rect & image["bbox"]) for image in page.get_image_info())
+        return pictures >= PICTURE_SHARE_OF_A_SCAN * abs(page.rect)
+
     def _render_pdf_page_image_payload(
         self,
         document: Any,
@@ -252,11 +266,6 @@ class _MediaMixin:
         max_page_bytes_override: int | None = None,
     ) -> tuple[dict[str, Any], int]:
         """Render a single PDF page to a PNG data-URI payload and shrink MuPDF's store (#2595)."""
-        scale = (
-            render_scale
-            if render_scale is not None
-            else getattr(self, "PDF_VISION_RENDER_SCALE", _MediaMixin.PDF_VISION_RENDER_SCALE)
-        )
         fallback_scale = getattr(
             self,
             "PDF_VISION_FALLBACK_RENDER_SCALE",
@@ -278,6 +287,9 @@ class _MediaMixin:
         except (RuntimeError, ValueError) as exc:
             raise ExtractionError(f"Failed to render page {page_index + 1}: {type(exc).__name__}") from exc
         try:
+            scale = render_scale or (
+                self.PDF_VISION_TARGETED_RENDER_SCALE if self._is_scan(page) else self.PDF_VISION_RENDER_SCALE
+            )
             pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
             image_bytes = pixmap.tobytes("png")
             del pixmap

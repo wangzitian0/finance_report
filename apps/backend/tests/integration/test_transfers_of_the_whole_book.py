@@ -114,6 +114,25 @@ async def _entry(client: AsyncClient, memo: str) -> dict:
     return entry
 
 
+@pytest.mark.parametrize("other_side_shows", [False, True])
+async def test_a_guess_that_a_deposit_is_a_transfer_needs_its_other_side(
+    client: AsyncClient, model_names_rows, other_side_shows: bool
+) -> None:
+    """The row says only "deposit". Another account starts the day before, so its first balance could hold the money."""
+    model_names_rows({"DEPOSIT": "TRANSFER", "WITHDRAWAL": "TRANSFER"}, confidence=60)
+    dbs = await _account(client, "DBS Savings", "ASSET")
+    ocbc = await _account(client, "OCBC Savings", "ASSET")
+    sent = [("2026-03-02", "WITHDRAWAL", "323.00" if other_side_shows else "80.00", "")]
+    closing = "677.00" if other_side_shows else "920.00"
+    await _post(client, "ocbc.csv", _bank_csv(*MARCH, "1000.00", closing, sent), "OCBC", ocbc)
+    deposit = _bank_csv(*MARCH, "100.00", "423.00", [("2026-03-02", "DEPOSIT", "", "323.00")])
+    await _post(client, "dbs.csv", deposit, "DBS", dbs)
+
+    by_hand = _money("0.00", "0.00", "0.00") if other_side_shows else _money("323.00", "80.00", "243.00")
+    assert await _flows(client) == by_hand
+    assert await _in_transit(client) == Decimal("0.00")
+
+
 async def test_a_person_who_says_it_is_a_transfer_keeps_it_out_of_spending(
     client: AsyncClient, model_names_rows
 ) -> None:
