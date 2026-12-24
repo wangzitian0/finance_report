@@ -38,11 +38,8 @@ async def test_portfolio_trade_price_override_holdings_and_schedule(page: Page) 
     await page.goto(get_url("/portfolio?panel=prices"), wait_until="domcontentloaded")
     prices_dialog = page.get_by_role("dialog", name="Update Market Prices", exact=True)
     await expect(prices_dialog).to_be_visible(timeout=15000)
-    ticker_select = prices_dialog.locator("select")
-    if await ticker_select.count() > 0:
-        await ticker_select.first.select_option("AAPL")
-    else:
-        await prices_dialog.get_by_placeholder("AAPL, MSFT...").fill("AAPL")
+    # The dialog shows a text field until the holdings are loaded, and then the list with AAPL.
+    await prices_dialog.locator("select").first.select_option("AAPL")
     await prices_dialog.locator('input[type="number"]').fill("120.00")
     await prices_dialog.locator('input[maxlength="3"]').fill("SGD")
     await prices_dialog.locator('input[type="date"]').fill(date.today().isoformat())
