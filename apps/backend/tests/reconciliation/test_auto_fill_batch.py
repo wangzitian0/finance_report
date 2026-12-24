@@ -16,18 +16,19 @@ from src.audit.orm.trace_record import TraceRecordRow
 from src.composition import compose_reviewed_disposition_dependencies
 from src.extraction import (
     BankStatementStatus,
+    DispositionContext,
+    DispositionMode,
     EconomicIntent,
+    IntentProposal,
+    IntentProposalOrigin,
+    StatementTransaction,
+    emit_disposition_trace_records,
 )
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType, JournalEntryStatus
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.reconciliation import (
-    ClassificationStatus,
-    ReviewedDispositionCommand,
-    RuleType,
-    submit_reviewed_disposition,
-)
+from src.reconciliation import ClassificationStatus, ReviewedDispositionError, RuleType
 from src.reconciliation.extension.auto_fill import auto_fill_default_statement_dispositions
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from tests.api._statement_router_fixtures import add_statement, add_txn, create_statement_account
@@ -217,8 +218,8 @@ async def test_auto_fill_auto_bank_custody_resolution(db: AsyncSession, test_use
     assert posted == 2
 
 
-async def test_auto_fill_leaves_a_row_that_a_person_booked(db: AsyncSession, test_user) -> None:
-    """Invariant 2: a person's booked decision stays the only entry of its row."""
+async def test_auto_fill_manual_decision_conflict_rejects_atomically(db: AsyncSession, test_user) -> None:
+    """Invariant 2: conflicting pre-recorded manual decision fails with ReviewedDispositionError."""
     bank = await create_statement_account(db, test_user.id, "Conflict Bank")
     stmt = await add_statement(db, test_user.id, f"hash-conflict-{uuid4().hex}", account_id=bank.id)
     t1 = await add_txn(
@@ -229,19 +230,44 @@ async def test_auto_fill_leaves_a_row_that_a_person_booked(db: AsyncSession, tes
     )
     db.add(custom_acc)
     await db.flush()
-    booked = await submit_reviewed_disposition(
-        db,
-        transaction_id=t1.id,
-        user_id=test_user.id,
-        command=ReviewedDispositionCommand(
-            intent=EconomicIntent.EXPENSE, counter_account_id=custom_acc.id, category="Custom Dining", rationale="Lunch"
-        ),
-        dependencies=compose_reviewed_disposition_dependencies(db),
-        base_currency="SGD",
-    )
 
-    assert await auto_fill_default_statement_dispositions(db, stmt, test_user.id) == 0
-    assert list(await db.scalars(select(JournalEntry.id).where(JournalEntry.source_id == t1.id))) == [booked.id]
+    deps = compose_reviewed_disposition_dependencies(db)
+    stxn = StatementTransaction(
+        transaction_id=t1.id,
+        transaction_date=t1.txn_date,
+        amount=t1.amount,
+        currency=t1.currency,
+        direction=t1.direction,
+        description=t1.description,
+    )
+    proposal = IntentProposal(
+        schema_version="1",
+        policy_version="reviewed-disposition-v1",
+        origin=IntentProposalOrigin.MANUAL_ADJUDICATION,
+        intent=EconomicIntent.EXPENSE,
+        category="Custom Dining",
+        confidence=None,
+        evidence=("reviewed-command:manual-custom",),
+    )
+    decision = deps.disposition_policy.decide(
+        stxn,
+        proposal=proposal,
+        context=DispositionContext(counter_account_id=custom_acc.id, counter_account_type=custom_acc.type.value),
+        mode=DispositionMode.ENFORCE,
+    )
+    await emit_disposition_trace_records(
+        emitter=deps.trace_emitter,
+        user_id=test_user.id,
+        execution_id=f"reviewed-disposition:{t1.id}:manual-custom",
+        occurred_at=datetime.now(UTC),
+        transaction=stxn,
+        proposal=proposal,
+        decision=decision,
+    )
+    await db.flush()
+
+    with pytest.raises(ReviewedDispositionError, match="incompatible with the already-recorded decision"):
+        await auto_fill_default_statement_dispositions(db, stmt, test_user.id)
 
 
 async def test_auto_fill_kn_failure_zero_residue_rollback(db: AsyncSession, test_user) -> None:

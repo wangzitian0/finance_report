@@ -180,26 +180,7 @@ async def create_uploading_statement(
     file_hash: str,
     institution: str | None,
 ) -> StatementSummary:
-    """Flush the ``StatementSummary`` of an upload in ``PARSING`` state: a new one, or the deleted one of this file."""
-    deleted = await db.scalar(
-        select(StatementSummary)
-        .where(
-            StatementSummary.user_id == user_id,
-            StatementSummary.file_hash == file_hash,
-            StatementSummary.sub_account_key == "",
-            StatementSummary.status == BankStatementStatus.RETIRED,
-        )
-        .with_for_update(key_share=True)
-    )
-    if deleted is not None:
-        deleted.account_id = account_id
-        deleted.institution = institution or "Pending Detection"
-        deleted.status = BankStatementStatus.PARSING
-        deleted.stage1_status = None
-        deleted.validation_error = None
-        deleted.clear_conflict_resolution()
-        await db.flush()
-        return deleted
+    """Create and flush a new uploading ``StatementSummary`` aggregate in ``PARSING`` state."""
     statement = StatementSummary(
         id=statement_id,
         user_id=user_id,

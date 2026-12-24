@@ -93,26 +93,6 @@ async def test_every_upload_order_gives_the_same_books(client: AsyncClient, mode
     assert await _in_transit(client) == Decimal("0.00")
 
 
-@pytest.mark.parametrize("answers", [CATEGORIES, {}], ids=["the model names the rows", "Auto-Fill takes the default"])
-async def test_a_deleted_file_can_be_uploaded_again(client: AsyncClient, model_names_rows, answers: dict) -> None:
-    """The first time it went to the wrong account. The second time it is booked once, in the right one."""
-    model_names_rows(answers)
-    wrong, right = await _account(client, "UOB Savings", "ASSET"), await _account(client, "DBS Savings", "ASSET")
-    export = _bank_csv(*MARCH, "1000.00", "800.00", [("2026-03-12", "CHEQUE 000123", "200.00", "")])
-
-    for account in (wrong, right, right):
-        uploaded = await _upload(client, "dbs.csv", export, "DBS", account_id=account)
-        await _approve_if_waiting(client, uploaded)
-        assert await _flows(client) == _money("0.00", "200.00", "-200.00")
-        balances = await _balances(client)
-        assert (balances["UOB Savings"], balances["DBS Savings"]) == (
-            (Decimal("800.00"), Decimal("0")) if account == wrong else (Decimal("0"), Decimal("800.00"))
-        )
-
-        assert (await client.delete(f"/statements/{uploaded}")).status_code == 204
-        assert await _flows(client) == _money("0.00", "0.00", "0.00")
-
-
 async def test_a_deleted_statement_takes_its_side_of_the_transfer_with_it_and_brings_it_back(
     client: AsyncClient, model_names_rows
 ) -> None:
@@ -171,10 +151,10 @@ async def _a_dollar_is_worth_1_35(db: AsyncSession) -> None:
     await db.commit()
 
 
-async def test_an_exchange_whose_one_side_is_uploaded_again_is_an_exchange(
+async def test_an_exchange_whose_one_side_comes_back_is_an_exchange(
     client: AsyncClient, db: AsyncSession, model_names_rows
 ) -> None:
-    """680.00 left for 500.00 US dollars, worth 675.00. The dollar statement is deleted and comes back."""
+    """680.00 left for 500.00 US dollars, worth 675.00. The dollar statement is deleted and exported again."""
     await _a_dollar_is_worth_1_35(db)
     model_names_rows({"FX OUT": "TRANSFER", "FX IN": "TRANSFER"})
     ocbc = await _account(client, "OCBC Savings", "ASSET")
@@ -188,8 +168,8 @@ async def test_an_exchange_whose_one_side_is_uploaded_again_is_an_exchange(
     opened = await client.post("/accounts", json={"name": "Citi Dollars", "type": "ASSET", "currency": "USD"})
     dollars = _bank_csv(*MARCH, "100.00", "600.00", [("2026-03-05", "FX IN", "", "500.00")]).replace(b"SGD,", b"USD,")
 
-    for _ in range(2):
-        statement = await _upload(client, "citi.csv", dollars, "Citi", account_id=opened.json()["id"])
+    for export in (dollars, dollars.replace(b"\n", b"\r\n")):
+        statement = await _upload(client, "citi.csv", export, "Citi", account_id=opened.json()["id"])
         await _approve_if_waiting(client, statement)
         assert await _flows(client) == _money("0.00", "5.00", "-5.00")
         assert await _in_transit(client) == Decimal("0.00")

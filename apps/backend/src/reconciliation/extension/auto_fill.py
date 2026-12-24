@@ -567,30 +567,64 @@ async def auto_fill_default_statement_dispositions(
             )
         )
 
+    new_items: list[_PlannedAutoFillItem] = []
+    idempotent_settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = []
     if planned_items:
-        planned_txn_ids = [item.txn.id for item in planned_items]
-        if await posted_entry_txn_ids(db, user_id, planned_txn_ids):
-            raise ReviewedDispositionError("A source journal entry already exists; reconcile that entry instead")
-        if await legacy_entry_txn_ids(db, user_id, planned_txn_ids):
-            raise ReviewedDispositionError(
-                "A legacy unanchored source journal entry must be corrected or voided before review"
-            )
+        repo = dependencies.trace_emitter.repository
+        scope = TraceScope.tenant(user_id)
+        existing_decisions = await repo.current_decisions(
+            scope, [item.trace_bundle[3].lineage for item in planned_items]
+        )
+        for item in planned_items:
+            current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
+            if current_decision is not None:
+                parents = await repo.get_many(scope, current_decision.parent_ids)
+                manual_observation = next(
+                    (
+                        parent
+                        for parent in parents.values()
+                        if parent.assertion.kind == "economic_intent" and parent.authority.provenance == "manual"
+                    ),
+                    None,
+                )
+                if manual_observation is not None:
+                    if manual_observation.evidence_manifest_digest != item.trace_bundle[0].evidence_manifest_digest:
+                        raise ReviewedDispositionError(
+                            "Reviewed disposition is incompatible with the already-recorded decision"
+                        )
+                    idempotent_settlements.append((item.txn.id, item.accepted_id, "default"))
+                    continue
+            new_items.append(item)
+
+        if idempotent_settlements:
+            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
+            if len(existing_idem) != len(idempotent_settlements):
+                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
+
+        if new_items:
+            new_txn_ids = [item.txn.id for item in new_items]
+            if await posted_entry_txn_ids(db, user_id, new_txn_ids):
+                raise ReviewedDispositionError("A source journal entry already exists; reconcile that entry instead")
+            if await legacy_entry_txn_ids(db, user_id, new_txn_ids):
+                raise ReviewedDispositionError(
+                    "A legacy unanchored source journal entry must be corrected or voided before review"
+                )
 
     # Atomic savepoint guarantees K/N failure zero-residue rollback across custody, trace, ledger, and drafts.
     async with db.begin_nested():
         resolved_count = 0
-        if planned_items:
+        if new_items:
             bank_account = await ensure_statement_cash_account(
                 db,
                 statement=statement,
-                fallback_currency=planned_items[0].txn.currency,
+                fallback_currency=new_items[0].txn.currency,
                 user_id=user_id,
             )
             emitted_bundles = await _emit_batch_disposition_traces(
                 emitter=dependencies.trace_emitter,
                 user_id=user_id,
                 occurred_at=occurred_at,
-                items=planned_items,
+                items=new_items,
             )
             requests = [
                 StatementEntryRequest(
@@ -600,7 +634,7 @@ async def auto_fill_default_statement_dispositions(
                     source_decision=records[-1],
                     source_type=JournalEntrySourceType.USER_CONFIRMED,
                 )
-                for item, records in zip(planned_items, emitted_bundles, strict=True)
+                for item, records in zip(new_items, emitted_bundles, strict=True)
             ]
             await create_entries_from_txns(
                 db,
@@ -614,7 +648,7 @@ async def auto_fill_default_statement_dispositions(
                 fx_rate_error=None,
                 trace_emitter=dependencies.trace_emitter,
             )
-            resolved_count += len(planned_items)
+            resolved_count += len(new_items)
 
         if matched_trade_anchors:
             await anchor_matched_investment_trades(
@@ -627,9 +661,12 @@ async def auto_fill_default_statement_dispositions(
 
         all_settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = [
             *skipped_settlements,
-            *((item.txn.id, item.accepted_id, "default") for item in planned_items),
+            *idempotent_settlements,
+            *((item.txn.id, item.accepted_id, "default") for item in new_items),
         ]
         await settle_drafts_after_posting_many(db, all_settlements)
+        resolved_count += len(idempotent_settlements)
+
         resolved_count += await post_and_settle_named_transfers(
             db, user_id, named_transfers, suggestions, base_currency=base_currency
         )
