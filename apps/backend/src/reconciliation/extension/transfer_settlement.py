@@ -12,6 +12,7 @@ from src.identity import get_effective_base_currency
 from src.ledger import settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
+from src.reconciliation.orm.correction import CorrectionLog
 from src.reconciliation.orm.reconciliation import (
     ReconciliationMatch,
     ReconciliationMatchJournalEntry,
@@ -25,10 +26,11 @@ _UNNAMED = (TransactionCategory.OTHER_INCOME.value, TransactionCategory.OTHER_EX
 _NOT_SPENT = (TransactionCategory.LOAN_PRINCIPAL.value, TransactionCategory.INVESTMENT_TRADE.value)
 
 
-async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> int:
+async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> set[UUID]:
     """Decide where the other side of each transfer is, from every statement in the books.
 
-    Call it last in each operation that posts or voids a row, or that changes which statements are approved.
+    Call it last in each operation that posts or voids a row, or that changes which statements are approved. It
+    returns the accounts with statements on which it moved money.
     """
     # Before anything is read: an approval that commits while this one waits is then part of the book.
     await db.execute(
@@ -70,12 +72,17 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
             {leg.journal_entry_id for leg in legs if leg.is_named},
         )
 
-    return await settle_open_transfers(
+    periods = await approved_periods_by_account(db, user_id)
+    touched = await settle_open_transfers(
         db,
         user_id,
         base_currency=base_currency or await get_effective_base_currency(db, user_id=user_id),
-        periods_by_account=await approved_periods_by_account(db, user_id),
+        periods_by_account=periods,
         unnamed_categories=_UNNAMED,
+        decided_rows=select(CorrectionLog.transaction_id).where(
+            CorrectionLog.user_id == user_id, CorrectionLog.corrected_category.in_(_UNNAMED)
+        ),
         rows_that_came_in=came_in,
         paired_and_named_legs=paired_and_named,
     )
+    return touched & periods.keys()

@@ -78,6 +78,7 @@ from src.ledger.extension.read_ports import (
     posted_statement_source_ids_subquery,
 )
 from src.ledger.extension.processing import (
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
     FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
     TRANSFER_OPENING_EVENT_TYPE,
     TRANSFER_SETTLEMENT_EVENT_TYPE,
@@ -226,6 +227,7 @@ __all__ = [
     "lock_anchored_non_void_entry_for_transaction",
     "lock_legacy_unproven_source_entry",
     "owned_account_ids_subquery",
+    "DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "TRANSFER_OPENING_EVENT_TYPE",
     "TRANSFER_SETTLEMENT_EVENT_TYPE",

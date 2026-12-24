@@ -21,6 +21,7 @@ from src.ledger import (
     Direction,
     JournalEntryAuthorityState,
     ProcessingAccount,
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
     TRANSFER_OPENING_EVENT_TYPE,
     TRANSFER_SETTLEMENT_EVENT_TYPE,
     account_service,
@@ -96,10 +97,12 @@ def cash_flow_proof_reason_text(reason_code: str, unconfirmed_cash_accounts: Seq
 _EXPLICIT_EVENT_ACTIVITIES: dict[str, CashActivity] = {
     "investment_buy": "Investing",
     "investment_sell": "Investing",
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: "Financing",
 }
 _EXPLICIT_EVENT_COMPANIONS: dict[str, frozenset[str]] = {
     "investment_buy": frozenset({"investment_buy"}),
     "investment_sell": frozenset({"investment_sell", "investment_realized_pnl"}),
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: frozenset({DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE}),
 }
 # Each key classifies a counterpart line only on the account types listed with it.
 _INTENT_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {

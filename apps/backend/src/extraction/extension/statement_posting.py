@@ -94,7 +94,7 @@ ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awai
 PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
-TransferSettler = Callable[[AsyncSession, UUID, str], Awaitable[int]]
+TransferSettler = Callable[[AsyncSession, UUID, str], Awaitable[set[UUID]]]
 
 ECONOMIC_REVIEW_NOTICE = "Economic review required:"
 
@@ -259,7 +259,11 @@ async def settle_transfers_after_change(
         base = await resolve_statement_base_currency(
             db, user_id, base_currency=base_currency, dependencies=dependencies
         )
-        await dependencies.settle_transfers(db, user_id, base)
+        for account_id in sorted(await dependencies.settle_transfers(db, user_id, base)):
+            # Its statements were joined before the settlement moved money on it.
+            await reconcile_account_statement_chain(
+                db, user_id, account_id, dependencies=dependencies, base_currency=base
+            )
 
 
 async def auto_create_posted_entries_for_statement(

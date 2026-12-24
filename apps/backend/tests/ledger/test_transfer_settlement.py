@@ -18,7 +18,7 @@ MAY = [(date(2026, 5, 1), date(2026, 5, 31))]
 
 
 def _row(account: UUID, on: date, amount: str, *, leg: bool = True, named: bool = False, currency: str = "USD"):
-    return MovedMoney(uuid4(), account, on, Decimal(amount), currency, leg, named)
+    return MovedMoney(uuid4(), account, on, Decimal(amount), currency, leg, abs(Decimal(amount)), named)
 
 
 def _answers(rows, periods):
@@ -116,16 +116,20 @@ def test_a_row_named_as_a_transfer_is_taken_before_one_that_nobody_named():
     assert _answers([cheque, transfer, received], {bank: MAY, savings: MAY}) == {}
 
 
-@pytest.mark.parametrize("leg", [True, False], ids=["a leg", "a row that nobody named"])
-def test_a_payment_that_names_the_card_is_booked_once(leg):
-    """The refund has the same amount, and came first. The payment is the closer one."""
+def test_a_payment_that_names_the_card_waits_in_transit_until_the_card_lists_it():
+    """So the card owes what its own statement says on every day. The refund has the same amount, and came first."""
     bank, card = uuid4(), uuid4()
     paid = replace(_row(bank, date(2026, 5, 14), "-185.00", leg=False), other_account_id=card)
-    refund = _row(card, date(2026, 5, 10), "185.00", leg=False)
-    listed = _row(card, date(2026, 5, 15), "185.00", leg=leg)
+    refund = _row(card, date(2026, 5, 12), "185.00", leg=False)
+    listed = _row(card, date(2026, 5, 16), "185.00", leg=False)
 
     assert _answers([refund, paid, listed], {bank: MAY, card: MAY}) == {
-        listed.entry_id: (TransferOutcome.BOOKED_TWICE, listed.on, paid.entry_id)
+        paid.entry_id: (TransferOutcome.OWN_TRANSFER, paid.on, listed.entry_id),
+        listed.entry_id: (TransferOutcome.OWN_TRANSFER, listed.on, paid.entry_id),
+    }
+    leg = replace(listed, is_leg=True)
+    assert _answers([paid, leg], {bank: MAY, card: MAY}) == {
+        paid.entry_id: (TransferOutcome.OWN_TRANSFER, paid.on, leg.entry_id)
     }
 
 
@@ -135,9 +139,68 @@ def test_two_entries_that_name_each_other_are_one_movement():
     listed = replace(_row(card, date(2026, 5, 15), "185.00", leg=False), other_account_id=bank)
     elsewhere = replace(_row(other_card, date(2026, 5, 14), "185.00", leg=False), other_account_id=bank)
 
-    assert _answers([paid, listed, elsewhere], {bank: MAY, card: MAY, other_card: MAY}) == {
-        listed.entry_id: (TransferOutcome.BOOKED_TWICE, listed.on, paid.entry_id)
+    assert _answers([paid, listed, elsewhere], {bank: MAY, card: MAY, other_card: MAY}).keys() == {
+        paid.entry_id,
+        listed.entry_id,
     }
+
+
+@pytest.mark.parametrize(("day", "meets"), [(11, True), (10, False)], ids=["over a weekend", "long before"])
+def test_a_card_may_show_the_payment_before_the_bank_does(day, meets):
+    bank, card = uuid4(), uuid4()
+    paid = _row(bank, date(2026, 5, 14), "-185.00", leg=False)
+    listed = _row(card, date(2026, 5, day), "185.00", leg=False)
+
+    assert bool(_answers([paid, listed], {bank: MAY, card: MAY})) is meets
+
+
+@pytest.mark.parametrize(
+    ("other_account", "answer"),
+    [
+        ([(date(2026, 5, 1), date(2026, 5, 31))], (TransferOutcome.LEFT_THE_BOOKS, date(2026, 5, 2), None)),
+        ([(date(2026, 8, 1), date(2026, 8, 31))], (TransferOutcome.LEFT_THE_BOOKS, date(2026, 5, 2), None)),
+        ([(date(2026, 5, 9), date(2026, 5, 31))], (TransferOutcome.IN_OPENING_BALANCE, date(2026, 5, 9), None)),
+        (
+            [(date(2026, 3, 1), date(2026, 3, 31)), (date(2026, 7, 1), date(2026, 7, 31))],
+            (TransferOutcome.IN_OPENING_BALANCE, date(2026, 7, 1), None),
+        ),
+        ([(date(2026, 3, 1), date(2026, 3, 31))], None),
+    ],
+    ids=["covers those days", "starts months later", "starts within the week", "has a gap there", "ended before"],
+)
+def test_where_a_wire_went_depends_on_what_the_other_account_shows(other_account, answer):
+    bank, savings = uuid4(), uuid4()
+    wire = _row(bank, date(2026, 5, 2), "-700.00")
+
+    assert _answers([wire], {bank: MAY, savings: other_account}).get(wire.entry_id) == answer
+
+
+def test_a_leg_that_someone_placed_leaves_transit_only_by_meeting_its_other_side():
+    bank, savings = uuid4(), uuid4()
+    loan = _row(bank, date(2026, 5, 2), "-700.00", named=True)
+
+    for starts in (date(2026, 5, 1), date(2026, 5, 9), date(2026, 8, 1)):
+        assert _answers([loan], {bank: MAY, savings: [(starts, date(2026, 8, 31))]}) == {}
+
+
+def test_two_legs_of_an_exchange_wait_for_the_exchange_rate():
+    bank, wise = uuid4(), uuid4()
+    sent = _row(bank, date(2026, 5, 14), "-1000.00", currency="SGD")
+    received = replace(_row(wise, date(2026, 5, 15), "740.00"), in_transit=Decimal("995.00"))
+    unrelated = replace(received, in_transit=Decimal("900.00"))
+
+    assert _answers([sent, received], {bank: MAY, wise: MAY}) == {}
+    assert len(_answers([sent, unrelated], {bank: MAY, wise: MAY})) == 2
+
+
+def test_rows_that_tie_are_decided_by_their_day_and_not_by_their_ids():
+    """The same statements uploaded again get new ids, and must give the same months again."""
+    bank, savings = uuid4(), uuid4()
+    for _ in range(20):
+        sent = _row(bank, date(2026, 5, 14), "-100.00", leg=False)
+        before = _row(savings, date(2026, 5, 13), "100.00", leg=False)
+        after = _row(savings, date(2026, 5, 15), "100.00", leg=False)
+        assert after.entry_id in _answers([before, sent, after], {bank: MAY, savings: MAY})
 
 
 def test_the_order_of_the_rows_changes_nothing():

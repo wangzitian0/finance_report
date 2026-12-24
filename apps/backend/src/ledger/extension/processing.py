@@ -51,12 +51,15 @@ logger = get_logger(__name__)
 
 FX_TRANSFER_SETTLEMENT_EVENT_TYPE = "fx_transfer_settlement"
 TRANSFER_SETTLEMENT_EVENT_TYPE = "transfer_settlement"
+#: The same for a row of a card or a loan account: its money paid back a debt, or was borrowed.
+DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE = "debt_transfer_settlement"
 #: A settlement that corrects what an account started with, so it is no movement of the period.
 TRANSFER_OPENING_EVENT_TYPE = "transfer_in_opening_balance"
 #: The tags of each settlement line that name the transfer legs it closes.
 _SETTLED_LEG_TAGS = {
     FX_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_out_entry_id", "settled_in_entry_id"),
     TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
     TRANSFER_OPENING_EVENT_TYPE: ("settled_entry_id",),
 }
 
