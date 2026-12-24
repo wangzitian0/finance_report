@@ -5,15 +5,21 @@ Usage (from the repository root, with Postgres and an S3 store running)::
     apps/backend/.venv/bin/python -m common.testing.household_book \\
         --json household_report.json --markdown household_report.md [--previous MAIN.json]
 
-``DATABASE_URL`` and ``S3_ENDPOINT`` name the services. The run uploads every statement of
-``data/household_book/ledger.yaml`` to one user over the HTTP API, approves them as the review
-page does, and compares the merged balance sheets, income statement, cash flow and per-account
-balances with the ledger. It does so on two paths (keeping every choice the page starts with,
-and with accounts made by hand), each in the declared and in a shuffled upload order.
+``DATABASE_URL`` and ``S3_ENDPOINT`` name the services. The run renders every statement of
+``data/household_book/ledger.yaml`` as the household gets it (a PDF, or a CSV export), uploads
+them all to one user over the HTTP API, approves them as the review page does (a broker's
+positions are imported as its page button does), and compares the merged balance sheets, income
+statement, cash flow and per-account balances with the ledger. It does so on two paths (keeping
+every choice the page starts with, and with accounts made by hand), each in the declared and in
+a shuffled upload order. On the declared order the user then takes the ledger's ``actions``
+and the books are compared again.
+
+The model is a stub that answers from the ledger, so the figures say what the product does with an
+ideal reading. The server runs under coverage and the report states which of its functions ran.
 
 A report only: a difference from the truth never fails the command. It fails when there is no
 measurement: the run can not execute, a declared statement is not uploaded, the model stub fails
-or leaves a row unanswered that the ledger answers, or the books hold nothing to compare.
+or leaves a row or a page unanswered, or the books hold nothing to compare.
 """
 
 from __future__ import annotations
@@ -23,37 +29,54 @@ import hashlib
 import random
 import re
 import sys
+import tempfile
+import time
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from common.testing import board_io, household_client
+from common.testing import board_io, household_client, household_coverage, household_pdf, household_stub
 from common.testing import household_ledger as truth
-from common.testing.household_client import Books, ModelStub, RunFailed, keep_books, running_backend
+from common.testing.household_client import BACKEND, Books, RunFailed, keep_books, running_backend
+from common.testing.household_stub import ModelStub
 
 SCHEMA_VERSION = 1
 DECLARED, SHUFFLED = "declared order", "shuffled order"
 # The first path is the headline: it changes nothing that the review page selects by itself.
 DEFAULT_PATH, BY_HAND = "default path", "accounts by hand"
 PATHS = {DEFAULT_PATH: False, BY_HAND: True}
+# The seed of the other upload order. With it, every account of several statements gets them out of order.
+SEED = 9
 # How far the date of a booked line may be from the statement row it books.
 DATE_TOLERANCE_DAYS = 5
 OPENING_MEMO = "Opening balance (statement import)"
 GAP_MEMO = "Unexplained statement gap adjustment"
 PROCESSING = "Processing"
 STUBBED = (
-    "the model: a row is answered with the ledger's category at confidence 95, the rows the ledger "
-    "marks unanswered get no answer, and a run that leaves any other row unanswered fails",
+    "the model is ideal: a PDF page is answered with what the ledger says that page prints and a row with "
+    "the ledger's category at confidence 95, so a real model's reading errors are not in these numbers; "
+    "rows the ledger marks unanswered get no category, and a run that leaves any other row unread or "
+    "unanswered fails",
     "exchange rates: the ledger's constant rate is written to fx_rates for every day",
     "no market data is fetched",
 )
 ZERO = Decimal("0")
 # The code that renders, drives, answers for the model and scores. A change to it can move a number.
-HARNESS = (Path(truth.__file__), Path(household_client.__file__), Path(__file__))
+HARNESS = (
+    Path(truth.__file__),
+    Path(household_client.__file__),
+    Path(__file__),
+    Path(household_stub.__file__),
+    Path(household_pdf.__file__),
+    Path(household_coverage.__file__),
+    household_pdf.BASE_GENERATOR,
+    *sorted(household_pdf.TEMPLATES.glob("household_*.yaml")),
+)
 
 
 # --- What the books say --------------------------------------------------------------------------
@@ -81,7 +104,8 @@ def product_lines(ledger: truth.Ledger, books: Books) -> truth.Figures:
                 else:
                     add(report, f"other {side}: {line['name']}", value)
 
-    income = {f"Income - {c.title()}": f"income {c}" for c in truth.INCOME_CATEGORIES}
+    income = {f"Income - {c.title()}": f"income {c}" for c in truth.INCOME_CATEGORIES - {"REFUND"}}
+    income["Income - Refunds"] = "income REFUND"
     expense = {f"Expense - {c.title()}": f"expense {c}" for c in truth.EXPENSE_CATEGORIES - {"OTHER_EXPENSE"}}
     # The product's two names for spending that no category describes: the model's and Auto-Fill's.
     expense |= {"Expense - Other": "expense OTHER_EXPENSE", "General Expense": "expense OTHER_EXPENSE"}
@@ -329,18 +353,34 @@ def _delta(now: Any, before: Any) -> str:
     return f"+{change}" if change > 0 else str(change)
 
 
+AFTER_HEADLINES: tuple[tuple[str, Any], ...] = (
+    *HEADLINES,
+    ("steps the product did not take", lambda r: sum(not s["done"] for s in r["user_steps_taken"])),
+    ("rows left for the user", lambda r: r["open_items"]["unmatched rows"]),
+)
+
+
 def _labels(path: str) -> tuple[str, str]:
     """The names of the two runs of one path: the declared and the shuffled upload order."""
     return path, f"{path}, shuffled"
 
 
-def _numbers(report: dict[str, Any], previous: dict[str, Any] | None, labels: Sequence[str]) -> str:
-    runs = report["runs"]
+def _numbers(
+    report: dict[str, Any],
+    previous: dict[str, Any] | None,
+    labels: Sequence[str],
+    *,
+    after: bool = False,
+) -> str:
+    def run(source: dict[str, Any], label: str) -> dict[str, Any]:
+        found = source["runs"][label]
+        return found["after"] if after else found
+
     rows = []
-    for name, read in HEADLINES:
-        row = [name, *[read(runs[label]) for label in labels]]
+    for name, read in AFTER_HEADLINES if after else HEADLINES:
+        row = [name, *[read(run(report, label)) for label in labels]]
         if previous:
-            row += [_delta(read(runs[label]), read(previous["runs"][label])) for label in labels]
+            row += [_delta(read(run(report, label)), read(run(previous, label))) for label in labels]
         rows.append(row)
     headers = ["measure", *labels]
     if previous:
@@ -365,6 +405,26 @@ def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -
     if note:
         out += [note + ".", ""]
     out.append(_numbers(report, previous, list(PATHS)))
+    out += ["### After what the user does next", ""]
+    out += [
+        "The same file again, a statement deleted and uploaded again, one entry voided and one category "
+        "corrected, compared with the ledger after those steps.",
+        "",
+    ]
+    out.append(_numbers(report, previous, list(PATHS), after=True))
+    for label in PATHS:
+        steps = [
+            f"- {s['step']}: {'done' if s['done'] else 'NOT done'}{' (' + s['note'] + ')' if s['note'] else ''}"
+            for s in runs[label]["after"]["user_steps_taken"]
+        ]
+        out += [f"{label.capitalize()}:", "", *steps, ""]
+    out += [
+        "### What the run executed",
+        "",
+        f"Functions under apps/backend/src that ran at least one line of their own, in {report['seconds']:.0f} s.",
+        "",
+        household_coverage.table(report["functions"], previous.get("functions") if previous else None),
+    ]
     out += ["The same statements in another upload order:", ""]
     out.append(_numbers(report, previous, [_labels(path)[1] for path in PATHS]))
 
@@ -408,7 +468,9 @@ def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -
             + ", ".join(f"{k} {v}" for k, v in run["model_rows"].items())
             + ".\n"
         )
-        if run["model_calls"].keys() - {"classify", "account nature"}:
+        kinds = ("meta", "rows", "checkpoints", "positions")
+        answered = {"classify", "account nature"} | {f"extraction {k}" for k in kinds}
+        if run["model_calls"].keys() - answered:
             out.append(f"Model calls the stub did not answer: {run['model_calls']}.\n")
 
     out += ["### What the upload order changed", ""]
@@ -437,12 +499,25 @@ def shuffled(ids: Sequence[str], seed: int) -> list[str]:
 
 
 def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory() as scratch:
+        coverage_run = household_coverage.Measure(BACKEND / "src", Path(scratch))
+        report = _measure_books(ledger, seed, coverage_run)
+        try:
+            report["functions"] = coverage_run.shares()
+        except RuntimeError as exc:
+            raise RunFailed(str(exc)) from exc
+    report["seconds"] = round(time.monotonic() - started, 1)
+    return report
+
+
+def _measure_books(ledger: truth.Ledger, seed: int, coverage_run: household_coverage.Measure) -> dict[str, Any]:
     declared = [s.id for s in ledger.statements]
     runs: dict[str, Any] = {}
     stub = ModelStub(ledger)
     model_url = stub.start()
     try:
-        with running_backend(ledger, model_url) as url:
+        with running_backend(ledger, model_url, coverage_run) as url:
             for path, by_hand in PATHS.items():
                 for label, order in zip(_labels(path), (declared, shuffled(declared, seed)), strict=True):
                     stub.begin()
@@ -452,7 +527,8 @@ def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
                         "password": "Password123!",
                         "name": "Household",
                     }
-                    books = keep_books(url, ledger, order, user, by_hand=by_hand)
+                    # The user takes the ledger's steps once on each path, after the declared order.
+                    books = keep_books(url, ledger, order, user, by_hand=by_hand, actions=label == path)
                     calls = stub.calls - before
                     try:
                         model_rows = stub.check([s.id for s in books.statements if s.parsed])
@@ -463,6 +539,11 @@ def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
                         "model_calls": dict(sorted(calls.items())),
                         "model_rows": model_rows,
                     }
+                    if books.after:
+                        runs[label]["after"] = {
+                            **score(truth.after_actions(ledger), books.after),
+                            "user_steps_taken": [asdict(step) for step in books.after.user_steps_taken],
+                        }
     finally:
         stub.stop()
     return {
@@ -492,7 +573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     board_io.add_report_arguments(parser)
     parser.add_argument("--ledger", type=Path, default=truth.LEDGER_PATH)
-    parser.add_argument("--seed", type=int, default=7, help="seed of the shuffled upload order")
+    parser.add_argument("--seed", type=int, default=SEED, help="seed of the shuffled upload order")
     args = parser.parse_args(argv)
     previous, note = board_io.load_previous(args.previous, SCHEMA_VERSION)
     try:

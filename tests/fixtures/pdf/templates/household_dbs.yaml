@@ -1,0 +1,35 @@
+# Household benchmark layout of a DBS account: a summary page, four rows to a page, notices last.
+# Format metadata only; the rows come from common/testing/data/household_book/ledger.yaml.
+source: dbs
+
+page:
+  size: A4
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Helvetica-Bold, size: 14}
+  body: {family: Helvetica, size: 9}
+  table_header: {family: Helvetica-Bold, size: 9}
+
+heading: DBS Bank - Consolidated Statement
+number_label: Account No
+currency_label: Currency
+opening_label: Opening Balance
+closing_label: Closing Balance
+date_format: "%d/%m/%Y"
+amounts: two_columns
+rows_per_page: 4
+summary_page: true
+notices_page: true
+carried_forward: true
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Date, field: date, width: 62, align: left}
+      - {name: Description, field: description, width: 205, align: left}
+      - {name: Withdrawal, field: out, width: 68, align: right}
+      - {name: Deposit, field: in, width: 68, align: right}
+      - {name: Balance, field: balance, width: 72, align: right}
+    header_style: {background: "#CCCCCC", text_color: "#000000"}
+    row_style: {border: true}

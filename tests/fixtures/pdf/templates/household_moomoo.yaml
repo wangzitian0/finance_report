@@ -1,0 +1,30 @@
+# Household benchmark layout of a broker's month-end holdings.
+# Format metadata only; the holdings come from common/testing/data/household_book/ledger.yaml.
+source: moomoo
+
+page:
+  size: A4
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Helvetica-Bold, size: 14}
+  body: {family: Helvetica, size: 9}
+  table_header: {family: Helvetica-Bold, size: 9}
+
+heading: Moomoo Monthly Statement - Holdings
+number_label: Account
+currency_label: Account Currency
+opening_label: Opening Value
+closing_label: Total Market Value
+date_format: "%Y-%m-%d"
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Symbol, field: symbol, width: 110, align: left}
+      - {name: Quantity, field: quantity, width: 60, align: right}
+      - {name: Price, field: price, width: 80, align: right}
+      - {name: Market Value, field: market_value, width: 100, align: right}
+      - {name: Cost Basis, field: cost_basis, width: 100, align: right}
+    header_style: {background: "#FFE9D6", text_color: "#000000"}
+    row_style: {border: true}

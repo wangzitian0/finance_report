@@ -7,6 +7,7 @@ worked out by hand, and a set of books with a known defect gets the number that 
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import csv
@@ -20,6 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import fitz
 import httpx
 import pytest
 import yaml
@@ -27,13 +29,15 @@ import yaml
 from common.testing import board_baseline
 from common.testing import household_book as book
 from common.testing import household_ledger as truth
+from common.testing import household_pdf as pdf
 from common.testing.household_client import (
     Books,
-    ModelStub,
     RunFailed,
     StatementOutcome,
+    UserStep,
     _Household,
 )
+from common.testing.household_stub import ModelStub
 
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = truth.load_ledger()
@@ -57,8 +61,9 @@ def _csv_rows(statement: truth.Statement) -> list[dict[str, str]]:
 
 
 def test_the_household_has_the_accounts_and_months_the_owner_asked_for() -> None:
-    accounts = LEDGER.accounts.values()
+    accounts = [a for a in LEDGER.accounts.values() if not a.brokerage]
     assert 4 <= len(accounts) <= 6
+    assert sum(a.brokerage for a in LEDGER.accounts.values()) == 1
     assert sum(a.currency == "SGD" and not a.card for a in accounts) >= 2
     assert any(a.currency == "USD" for a in accounts)
     assert any(a.card for a in accounts)
@@ -102,10 +107,185 @@ def test_the_ledger_holds_every_case_it_exists_to_measure() -> None:
     assert overlapping_export
 
 
+def test_the_statements_are_pdf_files_and_at_least_one_is_a_csv_export() -> None:
+    formats = {s.id: s.format for s in LEDGER.statements}
+    assert formats["ocbc-savings-recent"] == formats["sc-paynow-2026-01"] == "csv"
+    assert sum(f == "pdf" for f in formats.values()) >= 12
+    assert {s.filename.rsplit(".", 1)[1] for s in LEDGER.statements} == {"pdf", "csv"}
+    numbers = [a.number for a in LEDGER.accounts.values() if a.number]
+    assert len({n[-4:] for n in numbers}) == len(numbers)
+
+
+def test_income_that_looks_like_a_transfer_stands_beside_the_transfer() -> None:
+    """A commission and a refund of a transfer's amount, on its day or the next, elsewhere."""
+    legs = [r for r in LEDGER.rows if r.category == "TRANSFER"]
+    lookalikes = {
+        r.event
+        for r in LEDGER.rows
+        if r.category not in truth.MOVE_CATEGORIES
+        and any(
+            r.amount == -leg.amount
+            or (r.amount == leg.amount and r.account != leg.account)
+            for leg in legs
+            if abs((r.day - leg.day).days) <= 1
+        )
+    }
+    assert {"bonus", "refund"} <= lookalikes
+
+
+def test_the_truth_after_the_users_steps_drops_the_voided_and_moves_the_corrected() -> (
+    None
+):
+    assert [a.kind for a in LEDGER.actions] == [
+        truth.UPLOAD_AGAIN,
+        truth.REPLACE_STATEMENT,
+        truth.VOID_ENTRY,
+        truth.CORRECT_CATEGORY,
+    ]
+    before = truth.truth_lines(LEDGER)
+    after = truth.truth_lines(truth.after_actions(LEDGER))
+    march = "balance sheet 2026-03-31"
+
+    # The 149.90 pair of shoes is void: the card owes 140.05 - 149.90.
+    assert after[march, "UOB Credit Card"] == _money("-9.85")
+    assert after[truth.INCOME_STATEMENT, "expense SHOPPING"] == _money("59.00")
+    # The 42.80 dinner of 02-17 was on a trip.
+    assert before[truth.INCOME_STATEMENT, "expense TRAVEL"] == _money("243.00")
+    assert after[truth.INCOME_STATEMENT, "expense TRAVEL"] == _money("285.80")
+    assert after[truth.INCOME_STATEMENT, "expense DINING"] == _money("51.60")
+    assert after[march, "DBS Current"] == before[march, "DBS Current"]
+
+
+@pytest.mark.parametrize(
+    ("action", "message"),
+    [
+        ({"do": "void_entry", "event": "to-savings"}, "income and expenses only"),
+        ({"do": "upload_again", "statement": "no-such"}, "not a statement"),
+        (
+            {"do": "correct_category", "event": "shoes", "category": "SHOPPING"},
+            "not another category",
+        ),
+        ({"do": "export", "statement": "no-such"}, "unknown step"),
+    ],
+)
+def test_a_step_that_the_truth_can_not_state_is_refused(
+    action: dict[str, str], message: str
+) -> None:
+    data = _ledger_data()
+    data["actions"] = [action]
+    with pytest.raises(truth.LedgerError, match=message):
+        truth.parse_ledger(data)
+
+
+# --- The PDF statements --------------------------------------------------------------------------
+
+
+def _pdf_documents() -> list[pdf.Document]:
+    return [pdf.document(LEDGER, s) for s in LEDGER.statements if s.format == "pdf"]
+
+
+def test_every_row_is_printed_once_between_the_opening_and_the_closing_balance() -> (
+    None
+):
+    for printed in _pdf_documents():
+        listed = LEDGER.listed(printed.statement)
+        if LEDGER.accounts[printed.statement.account].brokerage:
+            holdings = [p for page in printed.pages for p in page.positions]
+            assert tuple(holdings) == printed.statement.positions
+            continue
+        rows = [r for page in printed.pages for r in page.rows]
+        assert [(r.day, r.amount, r.text) for r in rows] == [
+            (row.day, row.amount, text) for row, text in listed
+        ], printed.statement.id
+        opening = [p.opening for p in printed.pages if p.opening is not None][0]
+        closing = [p.closing for p in printed.pages if p.closing is not None][-1]
+        sign = -1 if printed.debt else 1
+        moved = sum((r.amount for r in rows), ZERO)
+        assert closing == opening + sign * moved, printed.statement.id
+        assert [p.number for p in printed.pages] == list(
+            range(1, len(printed.pages) + 1)
+        )
+
+
+def test_the_pdf_prints_what_each_page_says_it_prints() -> None:
+    """Read back with PyMuPDF, which knows nothing of how the file was made."""
+    for printed in _pdf_documents():
+        data = pdf.render(printed)
+        assert data == pdf.render(printed), "a second upload is the same file"
+        with fitz.open(stream=data, filetype="pdf") as file:
+            assert file.page_count == len(printed.pages), printed.statement.id
+            for page, content in zip(file, printed.pages, strict=True):
+                text = page.get_text()
+                for row in content.rows:
+                    assert row.text in text, printed.statement.id
+                    assert f"{abs(row.amount):,.2f}" in text, printed.statement.id
+                for balance in (content.opening, content.closing):
+                    if balance is not None:
+                        assert f"{balance:,.2f}" in text, printed.statement.id
+            assert printed.account_number in file[0].get_text()
+
+
+def test_the_institutions_lay_their_statements_out_differently() -> None:
+    headers = {}
+    for printed in (d for d in _pdf_documents() if d.statement.positions == ()):
+        with fitz.open(stream=pdf.render(printed), filetype="pdf") as file:
+            text = "\n".join(page.get_text() for page in file)
+        headers[printed.institution] = tuple(
+            word
+            for word in (
+                "Withdrawal",
+                "Debit",
+                "Amount",
+                "CR",
+                "Balance",
+                "Minimum Payment",
+            )
+            if word in text
+        )
+    assert len(headers) == len(set(headers.values())) == 4
+    # One account runs to more pages than one model call reads.
+    assert max(len(d.pages) for d in _pdf_documents()) > 3
+
+
+@pytest.mark.parametrize(
+    ("scale", "gray", "encoding"),
+    [
+        (1.0, False, "png"),
+        (1.6, False, "png"),
+        (2.5, False, "png"),
+        (1.25, True, "jpeg"),
+    ],
+)
+def test_the_marker_of_a_page_is_read_from_its_image(
+    scale: float, gray: bool, encoding: str
+) -> None:
+    printed = _pdf_documents()[5]
+    with fitz.open(stream=pdf.render(printed), filetype="pdf") as file:
+        read = [
+            pdf.read_marker(
+                page.get_pixmap(
+                    matrix=fitz.Matrix(scale, scale),
+                    colorspace=fitz.csGRAY if gray else fitz.csRGB,
+                    alpha=False,
+                ).tobytes(encoding)
+            )
+            for page in file
+        ]
+    assert read == [(printed.index, p.number) for p in printed.pages]
+
+
+def test_an_image_without_a_marker_names_no_page() -> None:
+    blank = fitz.open()
+    blank.new_page()
+    assert pdf.read_marker(blank[0].get_pixmap().tobytes("png")) is None
+
+
 def test_every_statement_is_consistent_and_joined_statements_repeat_the_shared_day() -> (
     None
 ):
     for statement in LEDGER.statements:
+        if LEDGER.accounts[statement.account].brokerage:
+            continue
         rows = _csv_rows(statement)
         moved = sum(
             (
@@ -136,6 +316,17 @@ def test_every_statement_is_consistent_and_joined_statements_repeat_the_shared_d
     assert Decimal(_csv_rows(february)[0]["Statement Opening Balance"]) == before
 
 
+def test_the_other_upload_order_brings_months_of_every_account_out_of_order() -> None:
+    """Otherwise the second run repeats the first and "what the order changed" reads as nothing."""
+    order = book.shuffled([s.id for s in LEDGER.statements], book.SEED)
+    position = {statement_id: index for index, statement_id in enumerate(order)}
+    for key in LEDGER.accounts:
+        months = [s.id for s in LEDGER.statements if s.account == key]
+        if len(months) > 1:
+            arrived = [position[m] for m in months]
+            assert arrived != sorted(arrived), key
+
+
 def test_the_truth_agrees_with_figures_worked_out_by_hand() -> None:
     lines = truth.truth_lines(LEDGER)
     totals = truth.totals(LEDGER, lines)
@@ -151,10 +342,54 @@ def test_the_truth_agrees_with_figures_worked_out_by_hand() -> None:
     # 600 + 101.45 + 38.60 - 600 - 197: the debt left on the card
     assert lines[march, "UOB Credit Card"] == _money("140.05")
     # 3 * 5800 + 4.10 + 3.85 + 4.45
-    assert totals[truth.INCOME_STATEMENT, "total income"] == _money("17412.40")
+    # ... and the 1000.00 commission and the 500.00 refund that look like transfers
+    assert totals[truth.INCOME_STATEMENT, "total income"] == _money("18912.40")
     # 180 USD at 1.35, and the three savings accounts plus 2000 USD before any row
     assert lines[truth.INCOME_STATEMENT, "expense TRAVEL"] == _money("243.00")
     assert lines[truth.CASH_FLOW, "beginning cash"] == _money("26600.00")
+
+
+def test_a_brokerage_account_is_worth_what_its_latest_statement_lists() -> None:
+    lines = truth.truth_lines(LEDGER)
+    # (524.00 + 506.00) * 1.35, then the prices of March: (536.00 + 510.00) * 1.35
+    assert lines["balance sheet 2026-01-31", "Moomoo"] == _money("1390.50")
+    assert lines["balance sheet 2026-03-31", "Moomoo"] == _money("1412.10")
+    assert LEDGER.balance("moomoo", date(2026, 1, 30)) == ZERO
+    # Holdings are not cash, and a change of price is not income.
+    assert lines[truth.CASH_FLOW, "beginning cash"] == _money("26600.00")
+    totals = truth.totals(LEDGER, lines)
+    assert totals[truth.INCOME_STATEMENT, "total income"] == _money("18912.40")
+
+
+def test_the_broker_statement_prints_its_holdings_and_the_stub_reads_them() -> None:
+    statement = _statement("moomoo-2026-01")
+    printed = pdf.document(LEDGER, statement)
+    text = "".join(
+        page.get_text()
+        for page in fitz.open(stream=pdf.render(printed), filetype="pdf")
+    )
+    for position in statement.positions:
+        assert position.symbol in text
+        assert f"{position.market_value:,.2f}" in text
+
+    stub = ModelStub(LEDGER)
+    stub.begin()
+    answer = json.loads(
+        stub.reply(
+            "You are a brokerage / securities statement parser.", _images(printed, [1])
+        )
+        or ""
+    )
+    assert answer["account_last4"] == printed.last4
+    assert answer["snapshot_date"] == "2026-01-31"
+    assert [
+        (p["symbol"], p["quantity"], p["market_value"], p["cost_basis"])
+        for p in answer["positions"]
+    ] == [
+        (p.symbol, str(p.quantity), f"{p.market_value:.2f}", f"{p.cost_basis:.2f}")
+        for p in statement.positions
+    ]
+    assert stub.calls["extraction positions"] == 1
 
 
 def test_every_converted_amount_is_exact_to_the_cent() -> None:
@@ -174,9 +409,11 @@ def test_net_worth_is_the_opening_worth_plus_what_was_earned_less_what_was_spent
     opening = sum(
         (LEDGER.to_base(a.opening, a.currency) for a in LEDGER.accounts.values()), ZERO
     )
+    # What the holdings are worth is wealth that no income event states.
+    held = lines["balance sheet 2026-03-31", "Moomoo"]
     assert (
         totals["balance sheet 2026-03-31", "net worth"]
-        == opening + totals[truth.INCOME_STATEMENT, "net income"]
+        == opening + totals[truth.INCOME_STATEMENT, "net income"] + held
     )
 
 
@@ -185,7 +422,7 @@ def _bank_balances(day: date) -> Decimal:
         (
             LEDGER.to_base(LEDGER.balance(a.key, day), a.currency)
             for a in LEDGER.accounts.values()
-            if not a.card
+            if not a.card and not a.brokerage
         ),
         ZERO,
     )
@@ -222,6 +459,10 @@ def test_cash_flow_counts_the_money_that_is_between_two_accounts_at_the_end() ->
     assert truth.cash(LEDGER, LEDGER.end) == _bank_balances(LEDGER.end)
 
 
+def _broker_statement(data: dict[str, Any]) -> dict[str, Any]:
+    return next(s for s in data["statements"] if s["id"] == "moomoo-2026-01")
+
+
 def _ledger_data() -> dict[str, Any]:
     return yaml.safe_load(truth.LEDGER_PATH.read_text(encoding="utf-8"))
 
@@ -243,6 +484,18 @@ def _ledger_data() -> dict[str, Any]:
                 1
             ].update(amount="499.00"),
             "add up to nothing",
+        ),
+        (
+            lambda d: _broker_statement(d)["positions"][0].update(market_value="1.00"),
+            "quantity times price",
+        ),
+        (
+            lambda d: _broker_statement(d).pop("positions"),
+            "lists its holdings",
+        ),
+        (
+            lambda d: d["events"][0]["rows"][0].update(account="moomoo"),
+            "has no rows",
         ),
     ],
 )
@@ -281,7 +534,9 @@ def _entry(
 def _category_account(category: str) -> tuple[str, str]:
     """The name and type of the account the product books one category to."""
     side = "Income" if category in truth.INCOME_CATEGORIES else "Expense"
-    title = "Other" if category == "OTHER_EXPENSE" else category.title()
+    title = {"OTHER_EXPENSE": "Other", "REFUND": "Refunds"}.get(
+        category, category.title()
+    )
     return f"{side} - {title}", side.upper()
 
 
@@ -399,7 +654,7 @@ def test_a_wrong_exchange_rate_changes_the_converted_figures(rate: str) -> None:
         if f["truth"] != f["product"]
     }
     end = "balance sheet 2026-03-31"
-    assert result["accounts_with_wrong_balance"] == ["Citibank USD"]
+    assert result["accounts_with_wrong_balance"] == ["Citibank USD", "Moomoo"]
     assert (end, "Citibank USD") in wrong
     # The two legs of the SGD to USD conversion no longer cancel.
     assert (end, truth.IN_TRANSIT) in wrong
@@ -481,7 +736,7 @@ def test_a_row_is_matched_once_and_only_near_its_date() -> None:
 def test_there_is_no_report_when_a_declared_statement_was_not_uploaded() -> None:
     books = _perfect_books()
     books.statements[0].uploaded = False
-    with pytest.raises(RunFailed, match="uploaded 17 of 18"):
+    with pytest.raises(RunFailed, match="uploaded 20 of 21"):
         book.score(LEDGER, books)
 
 
@@ -524,6 +779,8 @@ def _report(run: dict[str, Any]) -> dict[str, Any]:
         "ledger": {"accounts": 6, "period": "three months"},
         "stubbed": list(book.STUBBED),
         "runs": dict.fromkeys(LABELS, run),
+        "functions": _shares(50),
+        "seconds": 100.0,
         "order_difference": {
             path: book.order_difference(run, run) for path in book.PATHS
         },
@@ -531,11 +788,26 @@ def _report(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run() -> dict[str, Any]:
+    after = truth.after_actions(LEDGER)
     return {
         **book.score(LEDGER, _perfect_books()),
         "model_calls": {"classify": 1},
         "model_rows": {"rows the ledger answers": 1, "answered by the stub": 1},
+        "after": {
+            **book.score(after, _perfect_books(after)),
+            "user_steps_taken": [
+                {"step": "void_entry shoes", "done": True, "note": ""}
+            ],
+        },
     }
+
+
+def _shares(total: int) -> dict[str, dict[str, int]]:
+    shares = {
+        area: {"executed": 1, "functions": 10} for area in book.household_coverage.AREAS
+    }
+    shares["total"] = {"executed": total, "functions": 100}
+    return shares
 
 
 def test_the_report_shows_the_change_against_an_earlier_one() -> None:
@@ -554,6 +826,24 @@ def test_the_report_shows_the_change_against_an_earlier_one() -> None:
     assert "| amount-weighted difference | 0.00 | 0.00 | -120.00 | -120.00 |" in page
     assert "| events counted twice | 0 | 0 | -1 | -1 |" in page
     assert book.order_difference(run, worse) != []
+
+
+def test_the_report_states_the_books_after_the_users_steps() -> None:
+    page = book.render(_report(_run()), None, "no baseline")
+
+    assert "### After what the user does next" in page
+    assert "void_entry shoes" in page
+    assert "| measure | default path | accounts by hand |" in page
+
+
+def test_the_report_states_the_functions_the_run_executed_and_the_change() -> None:
+    before, now = _report(_run()), _report(_run())
+    now["functions"] = _shares(60)
+
+    page = book.render(now, before, "")
+
+    assert "| total | 60 of 100 | 60.0% | +10.0 points |" in page
+    assert "| extraction | 1 of 10 | 10.0% | +0.0 points |" in page
 
 
 @pytest.mark.parametrize("same_instrument", [True, False])
@@ -589,6 +879,15 @@ def test_a_change_to_the_ledger_the_harness_or_the_stub_ends_the_comparison(
         "household_ledger.py",
         "household_client.py",
         "household_book.py",
+        "household_stub.py",
+        "household_pdf.py",
+        "household_coverage.py",
+        "base_generator.py",
+        "household_citibank.yaml",
+        "household_dbs.yaml",
+        "household_moomoo.yaml",
+        "household_ocbc.yaml",
+        "household_uob.yaml",
     ]
     copies = []
     for source in sources:
@@ -739,25 +1038,48 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
         "raises": _prompt(statements),
     }[stub_behaviour]
     paths: list[bool] = []
+    acted: list[bool] = []
+    read_every_page = [_rows_request(printed) for printed in _pdf_documents()]
 
     @contextlib.contextmanager
-    def backend(ledger: truth.Ledger, model_url: str) -> Iterator[str]:
+    def backend(
+        ledger: truth.Ledger, model_url: str, measure: Any = None
+    ) -> Iterator[str]:
         yield model_url
 
     def keep_books(
-        url: str, ledger: truth.Ledger, order: Any, user: Any, *, by_hand: bool
+        url: str,
+        ledger: truth.Ledger,
+        order: Any,
+        user: Any,
+        *,
+        by_hand: bool,
+        actions: bool = False,
     ) -> Books:
         paths.append(by_hand)
+        acted.append(actions)
         with httpx.Client(base_url=url, trust_env=False) as client:
             body = {"messages": [{"role": "user", "content": asked}]}
             assert client.post("/chat/completions", json=body).status_code == 200
+            if stub_behaviour == "answers":
+                for request in read_every_page:
+                    assert (
+                        client.post("/chat/completions", json=request).status_code
+                        == 200
+                    )
             if stub_behaviour == "raises":
                 broken = client.post("/chat/completions", content=b"not json")
                 assert broken.status_code == 500
-        return _perfect_books()
+        books = _perfect_books()
+        if actions:
+            books.after = _perfect_books(truth.after_actions(ledger))
+        return books
 
     monkeypatch.setattr(book, "running_backend", backend)
     monkeypatch.setattr(book, "keep_books", keep_books)
+    monkeypatch.setattr(
+        book.household_coverage.Measure, "shares", lambda self: _shares(1)
+    )
 
     if failure:
         with pytest.raises(RunFailed, match=f"default path: .*{failure}"):
@@ -767,9 +1089,298 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
 
     assert list(report["runs"]) == LABELS
     assert paths == [False, False, True, True]
+    # The user's steps are taken once on each path, in the declared order.
+    assert acted == [True, False, True, False]
+    assert [("after" in run) for run in report["runs"].values()] == acted
     for run in report["runs"].values():
         rows = run["model_rows"]
         assert rows["answered by the stub"] == rows["rows the ledger answers"] > 40
+
+
+def _images(printed: pdf.Document, numbers: list[int]) -> list[bytes]:
+    with fitz.open(stream=pdf.render(printed), filetype="pdf") as file:
+        return [
+            file[n - 1]
+            .get_pixmap(matrix=fitz.Matrix(1.6, 1.6), alpha=False)
+            .tobytes("png")
+            for n in numbers
+        ]
+
+
+def _long_statement() -> pdf.Document:
+    return next(d for d in _pdf_documents() if len(d.pages) > 3)
+
+
+PARSER = "You are a financial statement parser.\n"
+
+
+def _rows_request(printed: pdf.Document) -> dict[str, Any]:
+    """The request the product sends for the rows, or the holdings, of one statement."""
+    asked = PARSER + "TRANSACTION ROWS EXTRACTION"
+    if printed.statement.positions:
+        asked = "You are a brokerage / securities statement parser."
+    content: list[dict[str, Any]] = [{"type": "text", "text": asked}]
+    for image in _images(
+        printed, [p.number for p in printed.pages if p.rows or p.positions]
+    ):
+        url = "data:image/png;base64," + base64.b64encode(image).decode()
+        content.append({"type": "image_url", "image_url": {"url": url}})
+    return {"messages": [{"role": "user", "content": content}]}
+
+
+def test_the_stubbed_model_reads_the_pages_it_was_sent() -> None:
+    stub = ModelStub(LEDGER)
+    printed = _long_statement()
+    every = list(range(1, len(printed.pages) + 1))
+
+    meta = json.loads(
+        stub.reply(PARSER + "STAGE 1 — DOCUMENT METADATA", _images(printed, every))
+        or ""
+    )
+    assert meta["account_last4"] == printed.last4
+    assert meta["opening_balance"] == f"{printed.pages[0].opening:.2f}"
+    assert meta["closing_balance"] == f"{printed.pages[0].closing:.2f}"
+    assert meta["transactions"] == []
+
+    rows = json.loads(
+        stub.reply(PARSER + "TRANSACTION ROWS EXTRACTION", _images(printed, [3])) or ""
+    )
+    assert rows["opening_balance"] is None
+    assert [(r["page"], r["description"]) for r in rows["transactions"]] == [
+        (3, r.text) for r in printed.pages[2].rows
+    ]
+    first = printed.pages[2].rows[0]
+    assert rows["transactions"][0] == {
+        "date": first.day.isoformat(),
+        "description": first.text,
+        "amount": f"{abs(first.amount):.2f}",
+        "direction": "IN" if first.amount > 0 else "OUT",
+        "currency": printed.currency,
+        "balance_after": f"{first.balance_after:.2f}",
+        "page": 3,
+    }
+
+
+def test_the_stubbed_model_leaves_the_context_page_to_its_own_part() -> None:
+    stub = ModelStub(LEDGER)
+    printed = _long_statement()
+
+    part = json.loads(
+        stub.reply(
+            PARSER + "PARTIAL DOCUMENT (2/2): page 1, included only as context",
+            _images(printed, [1, 2, 3]),
+        )
+        or ""
+    )
+
+    assert {r["page"] for r in part["transactions"]} == {2, 3}
+
+
+def test_the_stubbed_model_states_the_balances_printed_on_each_page() -> None:
+    stub = ModelStub(LEDGER)
+    printed = _long_statement()
+
+    answer = json.loads(
+        stub.reply(PARSER + "PAGE CHECKPOINTS CALIBER ONLY", _images(printed, [2, 3]))
+        or ""
+    )
+
+    assert [(c["page"], c["row_count"]) for c in answer["page_checkpoints"]] == [
+        (2, len(printed.pages[1].rows)),
+        (3, len(printed.pages[2].rows)),
+    ]
+    assert answer["page_checkpoints"][0]["carried_forward_balance"] == (
+        f"{printed.pages[1].carried_forward:.2f}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("read_pages", "failure"),
+    [
+        ("all", None),
+        ("first", "pages whose rows or holdings no call asked for"),
+        ("none", "pages whose rows or holdings no call asked for"),
+    ],
+)
+def test_there_is_no_report_unless_every_page_with_rows_was_read(
+    read_pages: str, failure: str | None
+) -> None:
+    stub = ModelStub(LEDGER)
+    printed = _long_statement()
+    statement = printed.statement
+    numbers = [p.number for p in printed.pages if p.rows]
+    if read_pages == "all":
+        stub.reply(PARSER + "TRANSACTION ROWS EXTRACTION", _images(printed, numbers))
+    elif read_pages == "first":
+        stub.reply(
+            PARSER + "TRANSACTION ROWS EXTRACTION", _images(printed, numbers[:1])
+        )
+    else:
+        stub.reply(PARSER + "STAGE 1 — DOCUMENT METADATA", _images(printed, numbers))
+    stub.reply(_prompt([statement]), [])
+
+    if failure:
+        with pytest.raises(RunFailed, match=failure):
+            stub.check([statement.id])
+        return
+    assert stub.check([statement.id])["pdf pages with rows read"] == len(numbers)
+
+
+def test_a_page_image_the_stub_can_not_name_fails_the_run() -> None:
+    stub = ModelStub(LEDGER)
+    blank = fitz.open()
+    blank.new_page()
+
+    assert stub.reply(PARSER, [blank[0].get_pixmap().tobytes("png")]) is None
+    with pytest.raises(RunFailed, match="the model stub failed"):
+        stub.check([LEDGER.statements[0].id])
+
+
+# --- What the user does next ----------------------------------------------------------------------
+
+
+def test_the_same_file_again_is_recorded_as_refused() -> None:
+    uploads: list[bytes] = []
+
+    def product(request: httpx.Request) -> httpx.Response:
+        uploads.append(request.read())
+        return httpx.Response(409, json={"detail": "Duplicate statement upload"})
+
+    household = _household(product)
+    action = truth.Action(truth.UPLOAD_AGAIN, statement="dbs-current-2026-01")
+
+    assert household.act(action) == UserStep(
+        "upload_again dbs-current-2026-01", True, "refused: 409"
+    )
+    assert len(uploads) == 1
+
+
+def test_a_replaced_statement_is_deleted_and_the_same_file_uploaded() -> None:
+    seen: list[str] = []
+
+    def product(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if request.method == "POST":
+            return httpx.Response(422, json={"detail": "no"})
+        return httpx.Response(200, json={})
+
+    household = _household(product)
+    household.uploads["citibank-usd-2026-02"] = "old"
+
+    step = household.act(
+        truth.Action(truth.REPLACE_STATEMENT, statement="citibank-usd-2026-02")
+    )
+
+    assert seen == ["DELETE /statements/old", "POST /statements"]
+    assert (step.done, step.note) == (False, "upload 422: no")
+
+
+def test_a_brokers_holdings_are_imported_as_the_page_button_does() -> None:
+    """The statement is uploaded, its positions are imported, and the line is that account."""
+    seen: list[tuple[str, str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        body = (
+            json.loads(request.content)
+            if request.content and "json" in request.headers.get("content-type", "")
+            else None
+        )
+        seen.append((request.method, path, body))
+        if path == "/statements":
+            return httpx.Response(202, json={"id": "s1"})
+        if path == "/statements/s1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "s1",
+                    "status": "parsed",
+                    "account_id": None,
+                    "transactions": [],
+                },
+            )
+        if path == "/statements/s1/runs":
+            return httpx.Response(200, json={"items": []})
+        if path == "/portfolio/brokerage-imports":
+            return httpx.Response(200, json={"account_id": "broker-1"})
+        return httpx.Response(404, json={})
+
+    with httpx.Client(
+        base_url="http://test", transport=httpx.MockTransport(answer)
+    ) as client:
+        household = _Household(client, LEDGER, Books(order=[]), by_hand=False)
+        outcome = household.put(_statement("moomoo-2026-01"))
+
+    assert (outcome.parsed, outcome.approved, outcome.problem) == (True, True, "")
+    assert ("POST", "/portfolio/brokerage-imports", {"statement_id": "s1"}) in seen
+    assert household.books.held == {"broker-1": {"moomoo"}}
+
+
+def test_voiding_picks_the_live_entry_of_the_row() -> None:
+    shoes = next(r for r in LEDGER.rows if r.event == "shoes")
+    voided: list[str] = []
+
+    def entry(entry_id: str, status: str) -> dict[str, Any]:
+        return _entry(
+            entry_id,
+            shoes.day.isoformat(),
+            shoes.text,
+            ("card", "CREDIT", -shoes.amount, "SGD"),
+        ) | {"status": status}
+
+    def product(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            voided.append(request.url.path)
+            return httpx.Response(200, json={})
+        items = [entry("gone", "void"), entry("live", "posted")]
+        return httpx.Response(200, json={"items": items, "total": 2})
+
+    step = _household(product).act(truth.Action(truth.VOID_ENTRY, event="shoes"))
+
+    assert step.done
+    assert voided == ["/journal-entries/live/voidings"]
+
+
+def test_a_correction_names_the_transaction_of_the_row() -> None:
+    dinner = next(r for r in LEDGER.rows if r.event == "dinner-02")
+    posted: list[dict[str, str]] = []
+
+    def product(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posted.append(json.loads(request.read()))
+            return httpx.Response(201, json={})
+        row = {
+            "id": "txn-7",
+            "txn_date": dinner.day.isoformat(),
+            "description": dinner.text,
+            "amount": str(-dinner.amount),
+        }
+        return httpx.Response(200, json={"status": "approved", "transactions": [row]})
+
+    household = _household(product)
+    household.uploads["uob-credit-card-2026-02"] = "s"
+    action = truth.Action(truth.CORRECT_CATEGORY, event="dinner-02", category="TRAVEL")
+
+    assert household.act(action).done
+    assert posted == [{"transaction_id": "txn-7", "corrected_category": "TRAVEL"}]
+
+
+@pytest.mark.parametrize(
+    "kind", [truth.VOID_ENTRY, truth.CORRECT_CATEGORY, truth.REPLACE_STATEMENT]
+)
+def test_a_step_the_books_can_not_take_is_reported_not_skipped(kind: str) -> None:
+    def product(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"items": [], "total": 0, "transactions": []})
+
+    step = _household(product).act(
+        truth.Action(
+            kind, statement="citibank-usd-2026-02", event="shoes", category="TRAVEL"
+        )
+    )
+
+    assert step.done is False and step.note
 
 
 # --- CI ------------------------------------------------------------------------------------------
